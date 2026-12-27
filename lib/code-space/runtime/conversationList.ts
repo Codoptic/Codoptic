@@ -20,6 +20,8 @@ const Changes = z.object({
   moved: z.record(z.string(), z.string()),
   /** Conversations put under another project, by id. */
   placed: z.record(z.string(), z.string()).default({}),
+  /** Conversations put away under Archived, by id, with when. Still on the list for whoever looks for them; the mark is kept with the conversation. */
+  archived: z.record(z.string(), z.number()).default({}),
 });
 type Changes = z.infer<typeof Changes>;
 
@@ -29,7 +31,7 @@ const bare = (root: string) => root.replace(/\/+$/, '');
 const file = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_conversations', 'list.json');
 
 async function read(): Promise<Changes> {
-  const none: Changes = { version: 1, removed: {}, titles: {}, moved: {}, placed: {} };
+  const none: Changes = { version: 1, removed: {}, titles: {}, moved: {}, placed: {}, archived: {} };
   try {
     const parsed = Changes.safeParse(JSON.parse(await fs.readFile(file(), 'utf8')));
     return parsed.success ? parsed.data : none;
@@ -45,7 +47,7 @@ function change(edit: (changes: Changes) => void): Promise<void> {
   const mine = line.last.then(async () => {
     const changes = await read();
     edit(changes);
-    for (const key of ['removed', 'titles', 'moved', 'placed'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
+    for (const key of ['removed', 'titles', 'moved', 'placed', 'archived'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
     await writeFileAtomic(file(), JSON.stringify(changes), 0o600);
   });
   line.last = mine.catch(() => undefined);
@@ -85,6 +87,19 @@ export const removeConversations = (sessionIds: readonly string[], now = Date.no
       delete changes.titles[id];
     }
   });
+
+export const archiveConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
+  change((changes) => {
+    for (const id of sessionIds) changes.archived[id] = now;
+  });
+
+export const unarchiveConversations = (sessionIds: readonly string[]): Promise<void> =>
+  change((changes) => {
+    for (const id of sessionIds) delete changes.archived[id];
+  });
+
+/** The conversations put away under Archived. */
+export const archivedIds = async (): Promise<Set<string>> => new Set(Object.keys((await read()).archived));
 
 export const renameConversation = (sessionId: string, title: string): Promise<void> => change((changes) => void (changes.titles[sessionId] = title));
 

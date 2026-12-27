@@ -63,7 +63,7 @@ describe('RunFeed', () => {
     const end = (payload: unknown) => { const feed = new RunFeed(); feed.add(event('run.completed', payload)); return feed.items[0]!.text; };
     expect(end({ status: 'verified' })).toBe('Finished and checked.');
     expect(end({ status: 'needs_review' })).toBe('Finished, but some of it needs a look. See the last message.');
-    expect(end({ status: 'cancelled' })).toBe('The run was stopped.');
+    expect(end({ status: 'cancelled' })).toBe('The work was stopped.');
     expect(end({ phase: 'awaiting_clarification' })).toBe('It has a question for you.');
   });
 });

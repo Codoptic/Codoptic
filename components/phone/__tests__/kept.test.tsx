@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { draftOf, heldFor, KEEP_MS, keep, keptAt, saveDraft, saveHeld } from '../kept';
+import { vi } from 'vitest';
+import { draftOf, heldQueue, KEEP_MS, keep, keptAt, saveDraft, saveHeldQueue } from '../kept';
 
 describe('what the person typed, kept on this phone', () => {
   beforeEach(() => localStorage.clear());
@@ -25,12 +26,15 @@ describe('what the person typed, kept on this phone', () => {
     expect(draftOf('run:r')).toBeNull();
   });
 
-  it('holds a message per session, in the order written', () => {
-    saveHeld('r', [{ requestId: 'a', runId: 'r', text: 'first', at: 1 }, { requestId: 'b', runId: 'r', text: 'second', at: 2 }]);
-    expect(heldFor('r').map((item) => item.text)).toEqual(['first', 'second']);
-    expect(heldFor('other')).toEqual([]);
-    saveHeld('r', []);
-    expect(heldFor('r')).toEqual([]);
+  it('holds messages for every session in the order written, and keeps them for as long as it takes', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 27, 9).getTime());
+    saveHeldQueue([{ requestId: 'a', runId: 'r', sessionId: 's', text: 'first', at: 1 }, { requestId: 'b', runId: 'q', sessionId: 't', text: 'second', at: 2 }]);
+    vi.setSystemTime(new Date(2026, 11, 30, 9).getTime());
+    expect(heldQueue().map((item) => item.text)).toEqual(['first', 'second']);
+    saveHeldQueue([]);
+    expect(heldQueue()).toEqual([]);
+    vi.useRealTimers();
   });
 
   it('survives a broken store without throwing', () => {

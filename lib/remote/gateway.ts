@@ -32,6 +32,10 @@ const APP_GET = [
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier)?$/,
   // What helpers and commands are at work in a run. Read only.
   /^\/api\/phone\/runs\/[^/]{1,200}\/tasks$/,
+  // The loop journal of a run's conversation, and the research reports on this Mac. Read only.
+  /^\/api\/phone\/runs\/[^/]{1,200}\/journal$/,
+  /^\/api\/phone\/research$/,
+  /^\/api\/phone\/research\/[^/]{1,200}$/,
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
 ];
@@ -206,7 +210,7 @@ async function auth(req: http.IncomingMessage, res: http.ServerResponse, site: S
     case '/auth/pair/verify': {
       const { token: opened, phone } = await finishPairing(site, { code: text('code'), challengeId: text('challengeId'), name: text('name'), response });
       // Said on the Mac too: a phone nobody meant to pair must not go unnoticed.
-      void notifyMac('A phone was paired with Codoptic', `${phone.name} can now follow and steer your runs. Not you? Remove it in Settings, Phone.`).catch(() => undefined);
+      void notifyMac('A phone was paired with Codoptic', `${phone.name} can now follow and steer your work. Not you? Remove it in Settings, Phone.`).catch(() => undefined);
       return send(res, 200, { ok: true }, setCookie(opened));
     }
     case '/auth/options': return send(res, 200, await signInOptions(site));

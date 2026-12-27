@@ -9,12 +9,12 @@ const PREFIX = 'codoptic:phone-kept:';
 interface Stored<T> { value: T; at: number }
 
 /** The value kept under this name, or null when there is none or it is over a day old. */
-export function keptAt<T>(name: string, now = Date.now()): T | null {
+export function keptAt<T>(name: string, now = Date.now(), maxAge = KEEP_MS): T | null {
   try {
     const raw = localStorage.getItem(PREFIX + name);
     if (!raw) return null;
     const stored = JSON.parse(raw) as Stored<T>;
-    if (!stored || typeof stored.at !== 'number' || now - stored.at > KEEP_MS) {
+    if (!stored || typeof stored.at !== 'number' || now - stored.at > maxAge) {
       localStorage.removeItem(PREFIX + name);
       return null;
     }
@@ -42,6 +42,7 @@ export const draftOf = (scope: string): Draft | null => keptAt<Draft>(`draft:${s
 export const saveDraft = (scope: string, draft: Draft): void => keep(`draft:${scope}`, draft.text || draft.names.length ? draft : null);
 
 /** A message sent while the line was down. It goes once the line is back, under the same name, so the Mac counts it once. */
-export interface Held { requestId: string; runId: string; text: string; at: number }
-export const heldFor = (runId: string): Held[] => keptAt<Held[]>(`held:${runId}`) ?? [];
-export const saveHeld = (runId: string, held: Held[]): void => keep(`held:${runId}`, held.length ? held : null);
+export interface Held { requestId: string; runId: string; sessionId: string; text: string; at: number }
+/** Held messages for every session. They are never dropped by age: only sending one, or the person discarding it, removes it. */
+export const heldQueue = (): Held[] => keptAt<Held[]>('held', Date.now(), Infinity) ?? [];
+export const saveHeldQueue = (held: Held[]): void => keep('held', held.length ? held : null);

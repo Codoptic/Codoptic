@@ -51,7 +51,7 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
       case 'approval':
         return (
           <div className="flex w-full flex-col gap-2">
-            {need.site && !need.atMac && <Button tone="good" className="w-full" busy={busy === 'site'} disabled={off} onClick={() => void approve(true)}>Approve, and allow this site for this run</Button>}
+            {need.site && !need.atMac && <Button tone="good" className="w-full" busy={busy === 'site'} disabled={off} onClick={() => void approve(true)}>Approve, and allow this site for this work</Button>}
             <div className="flex gap-3">
               <Button icon={X} className="flex-1" busy={busy === 'decline'} disabled={off} onClick={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })}>Decline</Button>
               {!need.atMac && <Button icon={need.critical ? Fingerprint : Check} tone="good" filled className="flex-[1.4]" busy={busy === 'approve'} disabled={off} onClick={() => void approve(false)}>Approve</Button>}
@@ -132,10 +132,10 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
         )}
 
         <p className="text-sm leading-5 text-ink-400">
-          {left !== null ? (left > 0 ? `Declined by itself in ${Math.floor(left / 60_000)}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')} if nobody answers. The run goes on without it.` : 'Its time has run out.') : `Asked ${ago(need.since, now)}. ${need.kind === 'interrupted' ? '' : 'The run waits for you.'}`}
+          {left !== null ? (left > 0 ? `Declined by itself in ${Math.floor(left / 60_000)}:${String(Math.floor((left % 60_000) / 1000)).padStart(2, '0')} if nobody answers. It goes on without it.` : 'Its time has run out.') : `Asked ${ago(need.since, now)}. ${need.kind === 'interrupted' ? '' : 'It waits for you.'}`}
         </p>
         {need.kind === 'approval' && need.runId && (
-          <button type="button" disabled={off} onClick={() => void run('stop', { do: 'stop', runId: need.runId })} className="inline-flex min-h-11 items-center gap-2 text-danger disabled:opacity-50"><Square size={16} aria-hidden />Stop the whole run</button>
+          <button type="button" disabled={off} onClick={() => void run('stop', { do: 'stop', runId: need.runId })} className="inline-flex min-h-11 items-center gap-2 text-danger disabled:opacity-50"><Square size={16} aria-hidden />Stop all the work</button>
         )}
         {!live && <p role="status" className="text-warn">No connection to your Mac. You can decide as soon as it is back.</p>}
         {error && <p role="alert" className="text-danger">{error}</p>}

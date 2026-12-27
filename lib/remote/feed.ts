@@ -81,7 +81,7 @@ export class RunFeed {
         for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.heard(words(message.text), at);
         return;
       }
-      case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The run ended before it read your last message. Send it again to go on.', at });
+      case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The work ended before it read your last message. Send it again to go on.', at });
       case 'tool.approval.required': return typeof payload.toolCallId === 'string' ? void this.push({ kind: 'note', tone: 'wait', text: 'It asked for your approval.', at }) : undefined;
       case 'tool.approved': return void this.push({ kind: 'note', tone: 'good', text: 'Approved.', at });
       case 'tool.rejected': return void this.push({ kind: 'note', text: words(payload.reason) || 'Declined.', at });
@@ -89,8 +89,8 @@ export class RunFeed {
       case 'goal.updated': return this.aim(payload, at);
       case 'terminal.output': return this.output(payload, at);
       case 'run.completed': return this.end(payload, at);
-      case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The run failed.', detail: clip(words(payload.message)), at });
-      case 'run.cancelled': return void this.push({ kind: 'end', text: 'The run was stopped.', at });
+      case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The work failed.', detail: clip(words(payload.message)), at });
+      case 'run.cancelled': return void this.push({ kind: 'end', text: 'The work was stopped.', at });
     }
   }
 
@@ -107,7 +107,7 @@ export class RunFeed {
 
   private end(payload: Record<string, unknown>, at: number): void {
     const [text, tone] =
-      payload.status === 'cancelled' ? (['The run was stopped.', 'plain'] as const)
+      payload.status === 'cancelled' ? (['The work was stopped.', 'plain'] as const)
       : payload.phase === 'awaiting_clarification' ? (['It has a question for you.', 'wait'] as const)
       : payload.status === 'awaiting_review' ? (['Its changes are ready for you to review.', 'wait'] as const)
       : payload.status === 'verified' ? (['Finished and checked.', 'good'] as const)

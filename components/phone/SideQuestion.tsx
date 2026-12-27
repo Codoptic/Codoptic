@@ -29,7 +29,7 @@ export function SideQuestion({ runId, live, onClose }: { runId: string; live: bo
     void ask(question);
   };
   return (
-    <Dialog title="Side question" description="Asks about this run without stopping it. The agent does not see your question or the answer." onClose={onClose} actions={undefined}>
+    <Dialog title="Side question" description="Asks about this work without stopping it. The agent does not see your question or the answer." onClose={onClose} actions={undefined}>
       <div className="space-y-5">
         {asked.map((item, index) => (
           <div key={index} className="space-y-2">
@@ -42,7 +42,7 @@ export function SideQuestion({ runId, live, onClose }: { runId: string; live: bo
             )}
           </div>
         ))}
-        {busy && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Looking at the run…</p>}
+        {busy && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Looking at the work…</p>}
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); sendNew(); }}>
           <label className="block">
             <span className="sr-only">Your side question</span>

@@ -4,9 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RunView } from '@/lib/remote/types';
 import { spoken } from '@/components/code-space/voice/useVoiceInput';
 import { addWords, RunScreen } from '../RunScreen';
-import { heldFor, saveHeld } from '../kept';
+import { heldQueue, saveHeldQueue, type Held } from '../kept';
+import { useHeld } from '../useHeld';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+/** The app's queue, as PhoneApp holds it, around one screen. */
+function Harness({ live, runId = 'r' }: { live: boolean; runId?: string }) {
+  const queue = useHeld(live, () => undefined);
+  return <RunScreen run={run(live)} feed={{ runId, items: [], plan: [], loaded: true }} needs={[]} live={live} line={live ? 'live' : 'waiting'} heardAt={null} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={() => {}} onBack={() => {}} onGone={() => {}} onNeed={() => {}} onSaid={() => {}} />;
+}
+
 const run = (live: boolean): RunView => ({ runId: 'r', project: 'p', title: 'Task', mode: 'code', state: live ? 'working' : 'done', startedAt: 1, updatedAt: 1, turns: 1, tokens: 0, live, canSay: true }) as RunView;
 
 describe('the phone’s message box', () => {
@@ -14,7 +21,7 @@ describe('the phone’s message box', () => {
   let host: HTMLDivElement;
   beforeEach(() => { host = document.body.appendChild(document.createElement('div')); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
-  const show = (live: boolean, goal?: object) => act(() => root.render(<RunScreen run={run(live)} feed={{ runId: 'r', items: [], plan: [], loaded: true, goal: goal as never }} needs={[]} live line="live" heardAt={null} onRetry={() => {}} onBack={() => {}} onGone={() => {}} onNeed={() => {}} onSaid={() => {}} />));
+  const show = (live: boolean, goal?: object) => act(() => root.render(<RunScreen run={run(live)} feed={{ runId: 'r', items: [], plan: [], loaded: true, goal: goal as never }} needs={[]} live line="live" heardAt={null} held={[]} onHold={() => {}} onDiscard={() => {}} onRetry={() => {}} onBack={() => {}} onGone={() => {}} onNeed={() => {}} onSaid={() => {}} />));
   const button = (label: string) => host.querySelector(`button[aria-label="${label}"]`);
 
   it('offers the microphone until there are words, then Send', () => {
@@ -35,7 +42,7 @@ describe('the phone’s message box', () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, words);
     box.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  const showLine = (live: boolean) => act(() => root.render(<RunScreen run={run(live)} feed={{ runId: 'r', items: [], plan: [], loaded: true }} needs={[]} live={live} line={live ? 'live' : 'waiting'} heardAt={null} onRetry={() => {}} onBack={() => {}} onGone={() => {}} onNeed={() => {}} onSaid={() => {}} />));
+  const showLine = (live: boolean) => act(() => root.render(<Harness live={live} />));
 
   it('holds a message written while the line is down, and says it is waiting', () => {
     localStorage.clear();
@@ -44,14 +51,14 @@ describe('the phone’s message box', () => {
     expect(host.querySelector('textarea')!.disabled).toBe(false);
     act(() => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
     expect(host.textContent).toContain('1 message waiting');
-    expect(heldFor('r').map((item) => item.text)).toEqual(['Check the login']);
+    expect(heldQueue().map((item) => item.text)).toEqual(['Check the login']);
     expect(host.querySelector('textarea')!.value).toBe('');
     localStorage.clear();
   });
 
   it('sends a held message once, under its own name, when the line is back', async () => {
     localStorage.clear();
-    saveHeld('r', [{ requestId: 'held-1', runId: 'r', text: 'Held words', at: Date.now() }]);
+    saveHeldQueue([{ requestId: 'held-1', runId: 'r', sessionId: 'r', text: 'Held words', at: Date.now() }]);
     const bodies: Array<Record<string, unknown>> = [];
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
       bodies.push(JSON.parse(String(init.body)));
@@ -60,7 +67,7 @@ describe('the phone’s message box', () => {
     showLine(true);
     await act(async () => undefined);
     expect(bodies).toEqual([expect.objectContaining({ do: 'say', runId: 'r', text: 'Held words', requestId: 'held-1' })]);
-    expect(heldFor('r')).toEqual([]);
+    expect(heldQueue()).toEqual([]);
     vi.unstubAllGlobals();
     localStorage.clear();
   });
@@ -90,5 +97,22 @@ describe('the phone’s message box', () => {
   it('adds spoken words after written ones', () => {
     expect(addWords('', 'run the tests')).toBe('run the tests');
     expect(addWords('First ', 'run the tests')).toBe('First run the tests');
+  });
+
+  it('sends a held message for another session as soon as the line is back, though its screen is not open', async () => {
+    localStorage.clear();
+    const held: Held = { requestId: 'held-2', runId: 'other-run', sessionId: 'other', text: 'Check the build', at: Date.now() };
+    saveHeldQueue([held]);
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      return Response.json({ ok: true, said: 'Sent.' });
+    }));
+    showLine(true);
+    await act(async () => undefined);
+    expect(bodies).toEqual([expect.objectContaining({ do: 'say', runId: 'other-run', text: 'Check the build' })]);
+    expect(heldQueue()).toEqual([]);
+    vi.unstubAllGlobals();
+    localStorage.clear();
   });
 });

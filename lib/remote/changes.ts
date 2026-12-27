@@ -48,7 +48,7 @@ export async function setFileChange(runId: string, file: string, undo: boolean):
   const { files, waiting } = await changesOf(runId);
   const change = files.get(file);
   if (waiting) return no('waiting', 'These changes are not written yet. Keep or undo them together first.');
-  if (!change) return no('gone', 'The run did not change that file.');
+  if (!change) return no('gone', 'The work did not change that file.');
   const now = await standing(run.projectRoot, file, change);
   if (now === 'moved_on') return no('moved_on', 'This file was changed again since. Nothing was touched, so that newer work is safe.');
   if (now === (undo ? 'undone' : 'changed')) return { ok: true, said: undo ? 'Already undone.' : 'Already there.', runId };

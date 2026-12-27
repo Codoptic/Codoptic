@@ -105,7 +105,8 @@ export function usePhoneLine(runId: string | null): { line: Line; heardAt: numbe
   return { line, heardAt, home, feed, reconnect: useCallback(() => again.current(), []) };
 }
 
-function merge(items: FeedItem[], changed: FeedItem[]): FeedItem[] {
+/** The run's items with the changed ones in place. Nothing is cut from the top: a long run's first steps stay where the person can read them. */
+export function merge(items: FeedItem[], changed: FeedItem[]): FeedItem[] {
   if (!changed.length) return items;
   const next = [...items];
   for (const item of changed) {
@@ -113,7 +114,7 @@ function merge(items: FeedItem[], changed: FeedItem[]): FeedItem[] {
     if (at < 0) next.push(item);
     else next[at] = item;
   }
-  return next.slice(-200);
+  return next;
 }
 
 const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');

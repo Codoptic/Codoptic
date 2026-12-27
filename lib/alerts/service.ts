@@ -163,19 +163,20 @@ const LONG_RUN_MS = 30 * 60_000;
 
 const HEADLINES: Record<AlertEvent, string> = {
   needsYou: 'Codoptic needs you',
-  finished: 'A Codoptic run finished',
-  stuck: 'A Codoptic run is stuck',
-  scheduleFailing: 'A scheduled Codoptic run keeps failing',
-  stillGoing: 'A Codoptic run is still going',
+  finished: 'Codoptic finished the work',
+  stuck: 'Codoptic is stuck',
+  scheduleFailing: 'A scheduled task keeps failing',
+  stillGoing: 'Codoptic is still working',
 };
 
 function headline({ event, run }: Alert): string {
-  return event === 'finished' && run.state === 'failed' ? 'A Codoptic run failed' : HEADLINES[event];
+  return event === 'finished' && run.state === 'failed' ? 'Codoptic could not finish the work' : HEADLINES[event];
 }
 
 async function sendToMac(alert: Alert, settings: AlertSettings): Promise<void> {
   if (!settings.mac.enabled || !settings.mac.events[alert.event]) return;
-  const notice: AlertNotice = { event: alert.event, title: headline(alert), text: redactSecretText(`${alert.run.projectName}: ${alert.run.title}`).slice(0, 180) };
+  const name = (await givenName(alert.run.sessionId)) ?? alert.run.title;
+  const notice: AlertNotice = { event: alert.event, title: headline(alert), text: redactSecretText(`${alert.run.projectName}: ${name}`).slice(0, 180) };
   for (const tab of state.tabs) tab.send(notice);
   // An open page that may show notifications does it itself, because a click there opens the run.
   if (![...state.tabs].some((tab) => tab.notify)) await notifyMac(notice.title, notice.text);
@@ -198,10 +199,10 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
       message: {
         ...base,
         headline: 'Your turn on the live screen',
-        body: `${call.yours}\nOpen the run in Codoptic, on your phone or Mac: the page is ready for you there. The agent carries on by itself when it is done.`,
+        body: `${call.yours}\nOpen the session in Codoptic, on your phone or Mac: the page is ready for you there. The agent carries on by itself when it is done.`,
         choices: [{ label: 'Done', say: 'APPROVE', tone: 'go' }, { label: 'Skip', say: 'DECLINE', tone: 'stop' }, { label: 'Stop', say: 'STOP', tone: 'stop' }],
         ownWords: 'Done says you have finished it. Skip lets the agent go on without it. Stop ends the run.',
-        otherwise: call.expiresAt ? `Skipped at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody does it, and the run carries on without it.` : 'The run waits for you.',
+        otherwise: call.expiresAt ? `Skipped at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody does it, and the work carries on without it.` : 'The run waits for you.',
         urgent: true,
       },
       target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
@@ -214,8 +215,8 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
         headline: 'A tool server asks you something',
         body: `“${serverOf(call.name)}” asks: ${brief(String(call.input.message ?? ''), 400)}\nOpen Codoptic on your phone or Mac to answer.`,
         choices: [{ label: 'Decline', say: 'DECLINE', tone: 'stop' }, { label: 'Stop', say: 'STOP', tone: 'stop' }],
-        ownWords: 'Decline gives the server no answer, and the run carries on. Stop ends the run. Other declines this and gives the agent your words as an instruction.',
-        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the run carries on without it.` : 'The run waits until you answer.',
+        ownWords: 'Decline gives the server no answer, and the work carries on. Stop ends the run. Other declines this and gives the agent your words as an instruction.',
+        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the work carries on without it.` : 'The run waits until you answer.',
         urgent: true,
       },
       target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
@@ -239,7 +240,7 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
           { label: 'Stop', say: 'STOP', tone: 'stop' },
         ],
         ownWords: 'Approve covers this one request. Stop ends the run. Other declines this and gives the agent your words as an instruction.',
-        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the run carries on without it.` : 'The run waits until you answer.',
+        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the work carries on without it.` : 'The run waits until you answer.',
         urgent: true,
       },
       target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
@@ -328,19 +329,19 @@ export async function alertNoProgress(runId: string, note: string): Promise<void
 }
 
 /**
- * Tells the person a schedule has failed several runs in a row. It goes through the same channels and settings as the other
+ * Tells the person a schedule has failed several times in a row. It goes through the same channels and settings as the other
  * alerts (Mac, ntfy, email), and the caller sends it once per run of failures. Nothing here names a model's answer or a key.
  */
 export async function alertScheduleFailing(detail: { projectName: string; name: string; streak: number }): Promise<void> {
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const title = HEADLINES.scheduleFailing;
-  const text = redactSecretText(`${detail.projectName}: ${detail.name} failed ${detail.streak} runs in a row. Open Codoptic to see why.`).slice(0, 180);
+  const text = redactSecretText(`${detail.projectName}: ${detail.name} failed ${detail.streak} times in a row. Open Codoptic to see why.`).slice(0, 180);
   const sends: Array<Promise<void>> = [];
   if (settings.mac.enabled && settings.mac.events.scheduleFailing) {
     for (const tab of state.tabs) tab.send({ event: 'scheduleFailing', title, text });
     if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
   }
-  const message: AlertMessage = { headline: title, project: detail.projectName, task: detail.name, body: `It failed ${detail.streak} runs in a row. Open Codoptic to see the last error and when it tries again.`, choices: [], urgent: false };
+  const message: AlertMessage = { headline: title, project: detail.projectName, task: detail.name, body: `It failed ${detail.streak} times in a row. Open Codoptic to see the last error and when it tries again.`, choices: [], urgent: false };
   if (settings.ntfy.enabled && settings.ntfy.events.scheduleFailing) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
   if (settings.email.enabled && settings.email.events.scheduleFailing) sends.push(sendEmail(settings, secrets, mailMessage(message)));
   const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
@@ -421,7 +422,8 @@ async function answerWithCode(code: string, text: string): Promise<void> {
   // Empty: the next question is on its way, and that says it.
   if (answer === '') return;
   const run = target && target.kind !== 'test' ? await readRunRecord(target.runId, () => true) : null;
-  await tellPhone(answer ?? 'That was already answered, or its time ran out.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined, run ? `${run.projectName}: ${brief(run.title)}` : undefined);
+  const name = run ? ((await givenName(run.sessionId)) ?? run.title) : undefined;
+  await tellPhone(answer ?? 'That was already answered, or its time ran out.', target && peekReplyCode(code) === null ? sequenceFor(target.runId, target.toolCallId) : undefined, run ? `${run.projectName}: ${brief(name ?? run.title)}` : undefined);
 }
 
 const HELD_MS = 60 * 60_000;
@@ -445,10 +447,12 @@ async function askWhich(text: string, codes: string[]): Promise<void> {
   state.held.set(id, { text, until: now + HELD_MS });
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const runs = await Promise.all(codes.map((code) => readRunRecord(peekReplyCode(code)?.runId ?? '', () => true)));
-  const choices = codes.map((code, index) => ({ code, label: runs[index]?.projectName ?? `Conversation ${index + 1}`, about: brief(runs[index]?.title ?? 'No title', 70) }));
+  // The name the person gave the conversation tells two of them apart; the project says where it is.
+  const names = await Promise.all(runs.map((run) => (run ? givenName(run.sessionId) : undefined)));
+  const choices = codes.map((code, index) => ({ code, label: brief(names[index] ?? runs[index]?.title ?? `Conversation ${index + 1}`, 40), about: runs[index]?.projectName ?? 'No project' }));
   await sendNtfy(settings, secrets, {
     title: 'Who is this for?',
-    message: redactSecretText([`“${brief(text, 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label}: ${choice.about}`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
+    message: redactSecretText([`“${brief(text, 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label} (${choice.about})`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
     priority: 4,
     tags: ['raised_hand'],
     actions: choices.map((choice, index) => ({ action: 'http' as const, label: `${index + 1}. ${redactSecretText(choice.label)}`.slice(0, 40), url: replyUrl(settings, secrets), method: 'POST' as const, body: `${choice.code} WORDS-${id}`, clear: true as const })),
@@ -519,7 +523,7 @@ async function continueFrom(code: string, target: ReplyTarget, said: string): Pr
   if (readAction(text).type === 'stop') {
     takeReplyCode(code);
     if (target.kind === 'review') return 'The changes are still waiting for you in Codoptic. Nothing was written.';
-    return target.kind === 'question' ? 'The run stays paused. Answer its question in Codoptic when you want it to go on.' : 'The run had already ended, so there was nothing to stop.';
+    return target.kind === 'question' ? 'The work stays paused. Answer its question in Codoptic when you want it to go on.' : 'The work had already ended, so there was nothing to stop.';
   }
   if (target.kind === 'question') {
     const question = saved.questions.find((item) => item.id === target.questionId);
@@ -538,22 +542,22 @@ async function continueFrom(code: string, target: ReplyTarget, said: string): Pr
       return '';
     }
     const result = await continueSession(sessionId, target.runId);
-    return result.ok ? 'Answer received. The agent is carrying on.' : `Your answer is saved, but the run did not start. ${result.message}`;
+    return result.ok ? 'Answer received. The agent is carrying on.' : `Your answer is saved, but the work did not start. ${result.message}`;
   }
   if (!takeReplyCode(code)) return null;
   const build = saved.planPath !== undefined && /^build( it)?[.!]?$/i.test(text);
   const result = await continueSession(sessionId, target.runId, build ? { build: true } : text);
   if (result.ok && build) return 'The agent is building the plan.';
-  return result.ok ? 'The agent has started on it.' : `The run did not start. ${result.message}`;
+  return result.ok ? 'The agent has started on it.' : `The work did not start. ${result.message}`;
 }
 
 async function act(target: ReplyTarget, action: ReplyInstruction): Promise<string> {
   const { runId, toolCallId } = target;
   const live = getRunAbortSignal(runId);
-  if (!live || live.aborted) return 'The run had already ended, so your reply changed nothing.';
+  if (!live || live.aborted) return 'The work had already ended, so your reply changed nothing.';
   if (action.type === 'stop') {
     abortRun(runId, 'Stopped from an alert.');
-    return 'The run was stopped.';
+    return 'The work was stopped.';
   }
   if (action.type === 'approve' || action.type === 'decline') {
     if (!toolCallId) return 'Nothing was changed. That alert had no request to approve or decline.';

@@ -26,7 +26,7 @@ export function useTasks(runId: string, live: boolean): { running: TaskItem[]; r
   return { running: board.running, reload: load };
 }
 
-const KIND = { helper: 'Helper', command: 'Command', run: 'Run' } as const;
+const KIND = { helper: 'Helper', command: 'Command', run: 'Work' } as const;
 
 /** A quiet row above the message box while something is at work. Hidden when nothing is. */
 export function TasksRow({ count, onOpen }: { count: number; onOpen: () => void }) {

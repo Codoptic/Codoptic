@@ -29,7 +29,7 @@ export async function switchSchedule(id: string, on: boolean): Promise<ActResult
   });
   if (!saved) return gone;
   await refreshScheduler();
-  return { ok: true, said: on ? 'The schedule is on.' : 'The schedule is off. A run already going carries on.' };
+  return { ok: true, said: on ? 'The schedule is on.' : 'The schedule is off. Work already going carries on.' };
 }
 
 export async function startSchedule(id: string): Promise<ActResult> {

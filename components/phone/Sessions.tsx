@@ -1,11 +1,58 @@
 'use client';
 
-import { CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Archive, FileText, CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Button } from '@/components/ui';
 import type { HomeView, NeedView, SessionView } from '@/lib/remote/types';
+
+/** One page of sessions, from the server, for a search or for the sessions after the first page. */
+interface Page { query: string; sessions: SessionView[]; cursor: string | null }
+
+/** The conversations put away under Archived, a page at a time. Loaded when the view is opened. */
+function useArchived(on: boolean) {
+  const [page, setPage] = useState<Page | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!on) return undefined;
+    let stale = false;
+    fetch('/api/phone/home?archived=1').then((response) => response.json()).then((next: { sessions: SessionView[]; nextCursor: string | null }) => { if (!stale) setPage({ query: '', sessions: next.sessions, cursor: next.nextCursor }); }).catch(() => undefined);
+    return () => { stale = true; };
+  }, [on]);
+  const more = () => {
+    if (!page?.cursor || busy) return;
+    setBusy(true);
+    fetch(`/api/phone/home?archived=1&cursor=${encodeURIComponent(page.cursor)}`).then((response) => response.json()).then((next: { sessions: SessionView[]; nextCursor: string | null }) => setPage((now) => now && { ...now, sessions: [...now.sessions, ...next.sessions], cursor: next.nextCursor })).catch(() => undefined).finally(() => setBusy(false));
+  };
+  return { page, busy, more };
+}
+
+/** Search runs on the Mac over every conversation. The list after the first page loads when asked for. */
+function usePages(asked: string, home: HomeView) {
+  const [search, setSearch] = useState<Page | null>(null);
+  const [older, setOlder] = useState<Page>({ query: '', sessions: [], cursor: null });
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!asked) return undefined;
+    const timer = setTimeout(() => {
+      fetch(`/api/phone/home?q=${encodeURIComponent(asked)}`).then((response) => response.json()).then((page: { sessions: SessionView[]; nextCursor: string | null }) => setSearch({ query: asked, sessions: page.sessions, cursor: page.nextCursor })).catch(() => undefined);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [asked]);
+  const cursor = asked ? search?.cursor : older.cursor ?? home.sessionsCursor ?? null;
+  const more = () => {
+    if (!cursor || busy) return;
+    setBusy(true);
+    fetch(`/api/phone/home?${asked ? `q=${encodeURIComponent(asked)}&` : ''}cursor=${encodeURIComponent(cursor)}`).then((response) => response.json()).then((page: { sessions: SessionView[]; nextCursor: string | null }) => {
+      if (asked) setSearch((now) => now && { ...now, sessions: [...now.sessions, ...page.sessions], cursor: page.nextCursor });
+      else setOlder((now) => ({ query: '', sessions: [...now.sessions, ...page.sessions], cursor: page.nextCursor }));
+    }).catch(() => undefined).finally(() => setBusy(false));
+  };
+  const found = asked && search?.query === asked ? search.sessions : null;
+  return { found, older: older.sessions, cursor, more, busy };
+}
 import { ago, StateWord, useNow } from './parts';
 import { seenUntil } from './RunRecap';
+import { ReportsSheet } from './Reports';
 
 const NEED_ICON = { approval: ShieldAlert, question: CircleHelp, review: FileDiff, plan: FileDiff, interrupted: CircleAlert } as const;
 /** Fewer than this fit on one screen, so a search field would only take room. */
@@ -45,16 +92,26 @@ export function groups(sessions: readonly SessionView[], now: number): Array<{ n
 }
 
 /** Every conversation on the Mac under its own name, with those that wait for an answer on top. */
-export function Sessions({ home, onNeed, onOpen, onNew }: { home: HomeView; onNeed: (need: NeedView) => void; onOpen: (session: SessionView) => void; onNew: () => void }) {
+/** `heldBy` counts the messages each session has waiting for the line. */
+export function Sessions({ home, heldBy = {}, onNeed, onOpen, onNew }: { home: HomeView; heldBy?: Record<string, number>; onNeed: (need: NeedView) => void; onOpen: (session: SessionView) => void; onNew: () => void }) {
   const now = useNow();
   const [since] = useState(firstShown);
   const [find, setFind] = useState('');
   const asked = find.trim().toLowerCase();
+  const pages = usePages(asked, home);
+  const [archivedView, setArchivedView] = useState(false);
+  const put = useArchived(archivedView);
+  const [reports, setReports] = useState(false);
   const shown = useMemo(() => {
+    const seen = new Set<string>();
+    const unique = (list: readonly SessionView[]) => list.filter((session) => !seen.has(session.sessionId) && seen.add(session.sessionId));
+    const loaded = [...home.sessions, ...pages.older];
+    // A search shows what is loaded at once, then every match the Mac finds across all sessions.
+    if (asked) return unique([...loaded.filter((session) => `${session.title} ${session.project}`.toLowerCase().includes(asked)), ...(pages.found ?? [])]);
     const waiting = new Set(home.needs.map((need) => need.runId));
-    // A search looks through all of them. Otherwise one that is already on top is not listed twice.
-    return home.sessions.filter((session) => (asked ? `${session.title} ${session.project}`.toLowerCase().includes(asked) : !waiting.has(session.runId)));
-  }, [home.sessions, home.needs, asked]);
+    // One that is already on top under Needs you is not listed twice.
+    return unique(loaded).filter((session) => !waiting.has(session.runId));
+  }, [home.sessions, home.needs, asked, pages.found, pages.older]);
 
   if (!home.sessions.length && !home.needs.length) {
     return (
@@ -64,9 +121,22 @@ export function Sessions({ home, onNeed, onOpen, onNew }: { home: HomeView; onNe
       </div>
     );
   }
+  if (archivedView) return (
+    <div className="space-y-6">
+      <Toggle archivedView={archivedView} onChange={setArchivedView} onReports={() => setReports(true)} />
+      <section aria-label="Archived">
+        <h2 className="mb-0.5 text-sm font-semibold text-ink-400">Archived</h2>
+        {put.page && !put.page.sessions.length && <p className="text-base text-ink-300">Nothing is archived. Archive a session from its menu to put it away here.</p>}
+        <ul>{put.page?.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={false} held={heldBy[session.sessionId] ?? 0} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
+      </section>
+      {put.page?.cursor && <Button tone="plain" className="min-h-11 w-full !text-base" disabled={put.busy} onClick={put.more}>{put.busy ? 'Loading…' : 'Show older sessions'}</Button>}
+    </div>
+  );
   return (
     <div className="space-y-6">
-      {home.sessions.length >= SEARCH_FROM && (
+      {reports && <ReportsSheet onClose={() => setReports(false)} />}
+      <Toggle archivedView={archivedView} onChange={setArchivedView} onReports={() => setReports(true)} />
+      {(home.sessions.length >= SEARCH_FROM || pages.cursor) && (
         <div className="relative">
           <Search size={18} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
           <input type="search" value={find} onChange={(event) => setFind(event.target.value)} aria-label="Search sessions" placeholder="Search" className="h-11 w-full rounded-xl border border-ink-700 bg-ink-900 pl-10 pr-11 text-base text-ink-100 placeholder:text-ink-400 [&::-webkit-search-cancel-button]:hidden" />
@@ -82,10 +152,21 @@ export function Sessions({ home, onNeed, onOpen, onNew }: { home: HomeView; onNe
       {groups(shown, now).map((group) => (
         <section key={group.name} aria-label={group.name}>
           <h2 className="mb-0.5 text-sm font-semibold text-ink-400">{group.name}</h2>
-          <ul>{group.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={isNew(session, since)} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
+          <ul>{group.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={isNew(session, since)} held={heldBy[session.sessionId] ?? 0} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
         </section>
       ))}
-      {asked && !shown.length && <p className="text-base text-ink-300">No session matches “{find.trim()}”.</p>}
+      {pages.cursor && <Button tone="plain" className="min-h-11 w-full !text-base" disabled={pages.busy} onClick={pages.more}>{pages.busy ? 'Loading…' : 'Show older sessions'}</Button>}
+      {asked && pages.found && !shown.length && <p className="text-base text-ink-300">No session matches “{find.trim()}”.</p>}
+    </div>
+  );
+}
+
+/** The way into the conversations put away under Archived. */
+function Toggle({ archivedView, onChange, onReports }: { archivedView: boolean; onChange: (on: boolean) => void; onReports: () => void }) {
+  return (
+    <div className="flex justify-end gap-1">
+      <button type="button" onClick={onReports} className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-[15px] text-ink-300 active:bg-ink-800"><FileText size={18} aria-hidden />Reports</button>
+      <button type="button" aria-pressed={archivedView} onClick={() => onChange(!archivedView)} className="inline-flex min-h-11 items-center gap-2 rounded-xl px-3 text-[15px] text-ink-300 active:bg-ink-800"><Archive size={18} aria-hidden />{archivedView ? 'Back to sessions' : 'Archived'}</button>
     </div>
   );
 }
@@ -106,7 +187,7 @@ function Need({ need, now, onPress }: { need: NeedView; now: number; onPress: ()
   );
 }
 
-function Row({ session, fresh, now, onPress }: { session: SessionView; fresh: boolean; now: number; onPress: () => void }) {
+function Row({ session, fresh, held, now, onPress }: { session: SessionView; fresh: boolean; held: number; now: number; onPress: () => void }) {
   // One that ended well needs no word: the list is quiet, and what is not finished stands out.
   const quiet = session.state === 'done' && !session.needsLook;
   return (
@@ -116,7 +197,7 @@ function Row({ session, fresh, now, onPress }: { session: SessionView; fresh: bo
           <span className={`truncate text-base leading-6 text-ink-100 ${fresh ? 'font-semibold' : ''}`}>{session.title}</span>
           <span className="shrink-0 text-[13px] tabular-nums text-ink-400">{ago(session.updatedAt, now)}</span>
         </span>
-        <span className="flex items-center gap-2 text-[13px] leading-5 text-ink-400"><span className="truncate">{session.project}</span>{!quiet && <span className="shrink-0"><StateWord state={session.state} needsLook={session.needsLook} /></span>}</span>
+        <span className="flex items-center gap-2 text-[13px] leading-5 text-ink-400"><span className="truncate">{session.project}</span>{held > 0 && <span className="shrink-0 text-warn">{held} held</span>}{!quiet && <span className="shrink-0"><StateWord state={session.state} needsLook={session.needsLook} /></span>}</span>
       </span>
       {fresh && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent"><span className="sr-only">New</span></span>}
     </button>

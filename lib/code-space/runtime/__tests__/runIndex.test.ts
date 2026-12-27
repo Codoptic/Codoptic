@@ -78,3 +78,23 @@ it('knows which unfinished runs were carried on by a later one, and leaves chang
 it('names a restarted run by what the person asked, not by the restart', () => {
   expect(askedFor([{ role: 'user', content: 'Fix the login bug' }, { role: 'assistant', content: 'ok' }, { role: 'user', content: `${RESTART_HEADING} Carry on.` }])).toBe('Fix the login bug');
 });
+
+describe('run records are never dropped by age', () => {
+  it('keeps all 305 runs, so the oldest conversation is still listed', async () => {
+    for (let index = 0; index < 305; index += 1) {
+      const run = new RunRecorder({ runId: `run:${index}`, sessionId: index === 0 ? 'oldest' : `s${index}`, projectRoot: '/p', projectName: 'p', mode: 'code', request: `Task ${index}` });
+      send(run, 'run.created');
+      await run.close(false);
+    }
+    const all = await listRunRecords(() => false, Number.POSITIVE_INFINITY);
+    expect(all).toHaveLength(305);
+    expect(all.some((run) => run.sessionId === 'oldest')).toBe(true);
+    expect(await readdir(path.join(dir, '_runs'))).toHaveLength(305);
+  });
+});
+
+it('records that a run worked in its conversation\'s own copy', async () => {
+  const run = new RunRecorder({ runId: 'run:copy', sessionId: 's', projectRoot: '/p', projectName: 'p', mode: 'code', request: 'Try it', ownCopy: true });
+  await run.close(false);
+  expect((await listRunRecords(() => false, Number.POSITIVE_INFINITY)).find((item) => item.runId === 'run:copy')?.ownCopy).toBe(true);
+});

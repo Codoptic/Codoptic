@@ -13,7 +13,7 @@ import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runReca
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, requestId, send, type Line, type RunFeedState } from './connection';
-import { heldFor, saveHeld, type Held } from './kept';
+import type { Held } from './kept';
 import { useDraft } from './useDraft';
 import { useVisibleView, visibleStyle } from './viewport';
 import { CommandSheet } from './CommandSheet';
@@ -25,6 +25,7 @@ import { AttachedFiles } from '@/components/shared/AttachedFiles';
 import { SessionMenu } from './SessionMenu';
 import { SideQuestion } from './SideQuestion';
 import { useEarlier } from './useEarlier';
+import { JournalSheet, latestStage, useJournal } from './Journal';
 import { ScreenPane, ScreenPeek } from '@/components/screen/ScreenPane';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
@@ -36,14 +37,15 @@ const ALL_STEPS = 'codoptic:phone-all-steps';
 /** One tap, one message. The words the agent gets are fuller than the button. */
 const WHILE_WORKING = [
   { label: 'What are you doing?', say: 'In two or three plain sentences: what are you doing right now, why, and what is left? Then carry on with the work.' },
-  { label: 'Run the tests now', say: 'Run the project’s tests now, tell me the result in one sentence, fix what your changes broke, then carry on.' },
+  { label: 'Test it now', say: 'Run the project’s tests now, tell me the result in one sentence, fix what your changes broke, then carry on.' },
 ] as const;
 const WHEN_ENDED = [
   { label: 'Explain the changes', say: 'Explain what you changed and why, in plain words, file by file and shortly. Do not change anything.' },
-  { label: 'Run the tests', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
+  { label: 'Test it', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
 ] as const;
 
-export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; line: Line; heardAt: number | null; onRetry: () => void; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
+/** `held` is the app's queue of messages waiting for the line: this screen shows its own and sends new ones into it. */
+export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold, onDiscard, onRetry, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; line: Line; heardAt: number | null; held: Held[]; onHold: (runId: string, sessionId: string, text: string) => void; onDiscard: (sessionId: string) => void; onRetry: () => void; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
   const now = useNow(1_000);
   const view = useVisibleView();
   const box = useRef<HTMLDivElement>(null);
@@ -53,6 +55,10 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
   const [changes, setChanges] = useState(false);
   const [asking, setAsking] = useState(false);
   const [menu, setMenu] = useState(false);
+  // The loop journal of the conversation: its latest stage shows under the title, and the table opens with a tap.
+  const rounds = useJournal(feed.runId, live);
+  const stage = latestStage(rounds);
+  const [journal, setJournal] = useState(false);
   const [commanding, setCommanding] = useState(false);
   const [working, setWorking] = useState(false);
   const tasks = useTasks(feed.runId, live);
@@ -61,8 +67,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
   // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
   useEffect(() => { if (turn) setScreen(true); }, [turn]);
   const [text, setText] = useState('');
-  // Messages sent while the line was down. They go, once, when it is back.
-  const [held, setHeld] = useState<Held[]>(() => heldFor(feed.runId));
+  const sessionId = run?.sessionId ?? feed.runId;
+  const mine = held.filter((item) => item.sessionId === sessionId);
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
   const [recap, setRecap] = useState<Recap | null>(null);
@@ -98,21 +104,6 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
   const names = useMemo(() => [...pictures.items, ...attached.items].map((item) => item.name), [pictures.items, attached.items]);
   const { kept, forget } = useDraft(`run:${feed.runId}`, text, setText, names);
   const voice = useVoiceInput(useCallback((words: string) => setText((now) => addWords(now, words)), []), phoneTranscribe);
-  // One at a time, in the order they were written. A held message that the Mac refuses is dropped, and the reason shown.
-  const flying = useRef(false);
-  useEffect(() => {
-    const first = held[0];
-    if (!live || !first || flying.current) return;
-    flying.current = true;
-    void send('act', { do: 'say', runId: first.runId, text: first.text }, first.requestId).then((result) => {
-      flying.current = false;
-      if (!result.ok && result.code === 'no_line') return;
-      setHeld((now) => { const next = now.filter((item) => item.requestId !== first.requestId); saveHeld(feed.runId, next); return next; });
-      if (result.ok) onSaid(result);
-      else setError(result.said);
-    });
-  }, [live, held, feed.runId, onSaid]);
-
   // New lines are followed only while the reader is at the end. Someone reading further up is never moved.
   useLayoutEffect(() => {
     const el = box.current;
@@ -151,9 +142,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
     // Words wait for the line. Pictures and files need it now, so they are not held.
     if (!live) {
       if (pictures.items.length || attached.items.length) return setError('Pictures and files go once your Mac is back. Words can be sent now.');
-      const next = [...held, { requestId: requestId(), runId: feed.runId, text: text.trim(), at: Date.now() }];
-      setHeld(next);
-      saveHeld(feed.runId, next);
+      onHold(feed.runId, sessionId, text.trim());
       setText('');
       forget();
       return toEnd();
@@ -179,10 +168,13 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
               <LineState line={line} heardAt={heardAt} onRetry={onRetry} />
               {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
+              {mine.length > 0 && <span className="shrink-0 text-warn">{mine.length} held</span>}
+              {run?.ownCopy && <span className="shrink-0">In its own copy</span>}
             </p>
           </div>
+        {stage && <button type="button" onClick={() => setJournal(true)} className="ml-11 inline-flex min-h-11 items-center text-[13px] text-ink-300 underline underline-offset-2">Stage: {stage}</button>}
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
-          {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
+          {run?.live && <IconButton icon={Square} label="Stop the work" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
           {run && <IconButton icon={Ellipsis} label="More" className="!h-11 !w-11" onClick={() => setMenu(true)} />}
         </div>
         {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} usage={run ? <Usage run={run} now={now} /> : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
@@ -236,7 +228,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
         {tasks.running.length > 0 && <TasksRow count={tasks.running.length} onOpen={() => setWorking(true)} />}
-        {held.length > 0 && <p role="status" className="px-1 text-sm leading-5 text-warn">{held.length === 1 ? '1 message' : `${held.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</p>}
+        {mine.length > 0 && <p role="status" className="flex items-center justify-between gap-2 px-1 text-sm leading-5 text-warn"><span>{mine.length === 1 ? '1 message' : `${mine.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</span><button type="button" onClick={() => onDiscard(sessionId)} className="min-h-11 shrink-0 px-2 text-ink-200 underline">Discard</button></p>}
         {run?.canSay && live && !needs.length && !text && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
             {(run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
@@ -267,16 +259,17 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
 
       {screen && (
         <div role="dialog" aria-modal="true" aria-label="Live screen" className="fixed inset-0 z-40 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
-          <div className="flex shrink-0 items-center gap-1 pl-1"><button type="button" autoFocus aria-label="Back to the run" onClick={() => setScreen(false)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button><h2 className="text-base font-semibold text-ink-100">Screen</h2></div>
+          <div className="flex shrink-0 items-center gap-1 pl-1"><button type="button" autoFocus aria-label="Back to the session" onClick={() => setScreen(false)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button><h2 className="text-base font-semibold text-ink-100">Screen</h2></div>
           <ScreenPane touch address={`/api/phone/runs/${encodeURIComponent(feed.runId)}/screen`} />
         </div>
       )}
       {stopping && (
-        <Dialog title="Stop this run?" onClose={() => setStopping(false)} actions={<div className="flex w-full gap-3"><Button className="flex-1" onClick={() => setStopping(false)}>Keep going</Button><Button icon={Square} tone="stop" filled className="flex-1" busy={busy} disabled={!live} onClick={() => void act({ do: 'stop', runId: feed.runId }).then(() => setStopping(false))}>Stop the run</Button></div>}>
+        <Dialog title="Stop this work?" onClose={() => setStopping(false)} actions={<div className="flex w-full gap-3"><Button className="flex-1" onClick={() => setStopping(false)}>Keep going</Button><Button icon={Square} tone="stop" filled className="flex-1" busy={busy} disabled={!live} onClick={() => void act({ do: 'stop', runId: feed.runId }).then(() => setStopping(false))}>Stop the run</Button></div>}>
           <p className="text-base leading-6">Files it has already written stay as they are. You can carry on in the same conversation later.</p>
         </Dialog>
       )}
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
+      {journal && <JournalSheet rounds={rounds} onClose={() => setJournal(false)} />}
       {menu && run && <SessionMenu run={run} live={live} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
       {commanding && run && <CommandSheet run={run} live={live} usage={usageText(run, now)} onClose={() => setCommanding(false)} onChanges={() => setChanges(true)} onSaid={onSaid} />}

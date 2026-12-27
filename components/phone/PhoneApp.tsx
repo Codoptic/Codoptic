@@ -1,5 +1,6 @@
 'use client';
 
+import { useHeld } from './useHeld';
 import { Bell, BellOff, CalendarClock, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
@@ -99,13 +100,16 @@ export function PhoneApp() {
     // The conversation went on in a new run: follow it.
     if (result.ok && result.runId && place?.run && result.runId !== place.run) go({ ...place, run: result.runId });
   };
+  // Held messages belong to the app: they go for any session once the line is back, not only while its screen is open.
+  const queue = useHeld(live, done);
+  const heldBy = useMemo(() => queue.held.reduce<Record<string, number>>((count, item) => ({ ...count, [item.sessionId]: (count[item.sessionId] ?? 0) + 1 }), {}), [queue.held]);
 
   if (!place) return <div className="h-dvh bg-ink-950" />;
   const run = place.run ? (home?.runs.find((item) => item.runId === place.run) ?? null) : null;
   return (
     <>
       {place.run && feed ? (
-        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
       ) : place.tab === 'new' ? (
         <NewSession live={live} full={Boolean(home?.access?.full)} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />
       ) : (
@@ -120,7 +124,7 @@ export function PhoneApp() {
               <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />
               {home ? <div className="space-y-6">
                 {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={done} />}
-                <Sessions home={home} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
+                <Sessions home={home} heldBy={heldBy} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
                 <Schedules live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />
                 <Today home={home} />
               </div> : <Waiting onRetry={reconnect} />}
@@ -206,7 +210,7 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
               <span className="block text-[13px] leading-[18px] text-ink-400">{item.project}. {item.when}.</span>
               {item.lastRunAt && <button type="button" disabled={!item.lastRunId} onClick={() => item.lastRunId && onRun(item.lastRunId)} className="min-h-11 text-left text-[13px] text-ink-300 underline-offset-2 enabled:underline">Last: {LAST_WORDS[item.lastResult ?? ''] ?? 'ran'}, {ago(item.lastRunAt, now)}</button>}
             </span>
-            <IconButton icon={Play} label={`Run ${item.name} now`} tip="Run now" tone="go" className="!h-11 !w-11" disabled={!live || item.running || busy !== null} busy={busy === item.id} onClick={() => void press(item, { do: 'run_schedule' })} />
+            <IconButton icon={Play} label={`Start ${item.name} now`} tip="Start now" tone="go" className="!h-11 !w-11" disabled={!live || item.running || busy !== null} busy={busy === item.id} onClick={() => void press(item, { do: 'run_schedule' })} />
             <button type="button" role="switch" aria-checked={item.on} aria-label={`${item.name} is ${item.on ? 'on' : 'off'}`} disabled={!live || busy !== null} onClick={() => void press(item, { do: 'schedule', on: !item.on })} className="flex h-11 w-14 shrink-0 items-center justify-center disabled:opacity-50"><span className={`flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${item.on ? 'bg-accent' : 'bg-ink-600'}`}><span className={`h-6 w-6 rounded-full bg-ink-950 transition-transform ${item.on ? 'translate-x-5' : ''}`} /></span></button>
           </li>
         ))}
@@ -260,7 +264,7 @@ function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { n
 
 const NEWS = [
   { key: 'needs', label: 'Needs you', hint: 'An approval, a question or changes to review.' },
-  { key: 'done', label: 'Finished', hint: 'A run ends.' },
+  { key: 'done', label: 'Finished', hint: 'The work ends.' },
   { key: 'stuck', label: 'Stuck', hint: 'The model has not answered for a while.' },
 ] as const;
 

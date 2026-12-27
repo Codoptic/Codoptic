@@ -31,7 +31,7 @@ export async function askAside(runId: string, question: string): Promise<ActResu
     const run = await readRunRecord(runId, isLive);
     if (!run) return no('gone', 'That run is no longer in the list.');
     const saved = await loadSessionThread(run.sessionId, run.projectRoot).catch(() => null);
-    if (!saved) return no('gone', 'There is no saved conversation for this run yet.');
+    if (!saved) return no('gone', 'There is no saved session for this work yet.');
     messages = saved.messages;
     root = run.projectRoot;
     session = { id: 'freerouter', model: run.model ?? '', apiKey: '' };
@@ -44,7 +44,7 @@ export async function askAside(runId: string, question: string): Promise<ActResu
   }
   if (!credentials.apiKey && session.id !== 'local') return no('not_possible', `No API key is set for ${session.id}, so the side question cannot be answered.`);
   const release = acquireSideSlot(runId);
-  if (!release) return no('busy', 'This run already has side questions in progress. Wait for one to finish.');
+  if (!release) return no('busy', 'This work already has side questions in progress. Wait for one to finish.');
   try {
     const snapshot = buildSideSnapshot(messages, sideSnapshotBudget(session.model));
     const answer = await streamSideAnswer({

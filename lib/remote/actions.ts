@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
-import { removeConversations, renameConversation } from '@/lib/code-space/runtime/conversationList';
+import { archiveConversations, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
@@ -64,6 +64,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('wake'), requestId, runId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('rename'), requestId, sessionId: id, title: z.string().trim().min(1).max(200) }),
   z.strictObject({ do: z.literal('remove'), requestId, sessionId: id }),
+  z.strictObject({ do: z.literal('archive'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
   z.strictObject({ do: z.literal('compact'), requestId, runId: id, focus: z.string().trim().max(500).optional() }),
   z.strictObject({ do: z.literal('watch'), requestId, sessionId: id, on: z.boolean() }),
@@ -137,7 +138,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'answer': return answerFor(action);
     case 'review': {
       const run = await readRunRecord(action.runId, isLive);
-      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!run) return no('gone', 'That session is no longer in the list.');
       const said = await settleReview(run.sessionId, run.runId, action.keep ? 'confirm' : 'cancel');
       return said.startsWith('Nothing was changed') ? no('gone', said) : yes(said, run.runId);
     }
@@ -155,7 +156,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
         return yes('Sent. The agent reads it now.', action.runId);
       }
       const run = await readRunRecord(action.runId, isLive);
-      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!run) return no('gone', 'That session is no longer in the list.');
       const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined);
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
@@ -177,7 +178,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'file': return setFileChange(action.runId, action.path, action.undo);
     case 'wake': {
       const run = await readRunRecord(action.runId, isLive);
-      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!run) return no('gone', 'That session is no longer in the list.');
       if (!action.on) return (await cancelWake(run.sessionId)) ? yes('It stays asleep. Write a message to go on.') : no('gone', 'It was no longer waiting.');
       if (!(await wakeNow(run.sessionId))) return no('gone', 'It was no longer waiting.');
       return (await loadWake(run.sessionId)) ? no('busy', 'Another run is working in this project. It tries again by itself.') : yes('It is awake.');
@@ -191,10 +192,15 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       await removeConversations([action.sessionId]);
       return yes('Removed from the list.');
     }
+    // Put away, not removed: it stays on the list for the Archived view, and comes back with Unarchive.
+    case 'archive':
+      if (action.on) await archiveConversations([action.sessionId]);
+      else await unarchiveConversations([action.sessionId]);
+      return yes(action.on ? 'Archived. Find it under Archived.' : 'Back in the list.');
     case 'side': return askAside(action.runId, action.text);
     case 'compact': {
       const run = await readRunRecord(action.runId, isLive);
-      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!run) return no('gone', 'That session is no longer in the list.');
       askToCompact(run.sessionId, action.focus ?? '');
       return yes('It will shorten this conversation at its next step.');
     }
@@ -203,7 +209,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       return yes(action.on ? 'I will tell you when it finishes. Then this is off again.' : 'Off.');
     case 'task_stop': {
       const run = await readRunRecord(action.runId, isLive);
-      if (!run) return no('gone', 'That run is no longer in the list.');
+      if (!run) return no('gone', 'That session is no longer in the list.');
       return (await stopTasks(run.sessionId, action.runId, action.task)) > 0 ? yes('Stopped.') : no('gone', 'It had already ended.');
     }
     case 'stop':

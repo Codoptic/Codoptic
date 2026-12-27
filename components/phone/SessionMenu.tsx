@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, BellOff, CircleHelp, Pencil, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, BellOff, CircleHelp, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, RunView } from '@/lib/remote/types';
@@ -45,6 +45,8 @@ export function SessionMenu({ run, live, onAside, onClose, onSaid, onGone }: { r
         <button type="button" className={ROW} onClick={() => { onClose(); onAside(); }}><CircleHelp size={20} aria-hidden className="text-accent" />Ask on the side</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'watch', on: !run.watching })}>{run.watching ? <BellOff size={20} aria-hidden className="text-ink-400" /> : <Bell size={20} aria-hidden className="text-ink-400" />}{run.watching ? 'Stop telling me when it finishes' : 'Tell me when this finishes'}</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => setStep('rename')}><Pencil size={20} aria-hidden className="text-ink-400" />Rename</button>
+        {/* Put away, not removed: the conversation stays under Archived until it is brought back. */}
+        <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'archive', on: !run.archived })}>{run.archived ? <ArchiveRestore size={20} aria-hidden className="text-ink-400" /> : <Archive size={20} aria-hidden className="text-ink-400" />}{run.archived ? 'Bring back from Archived' : 'Archive'}</button>
         <button type="button" className={ROW} disabled={!live || run.live} onClick={() => setStep('remove')}><Trash2 size={20} aria-hidden className="text-danger" />{run.live ? 'Remove (stop it first)' : 'Remove from the list'}</button>
       </div>
     </Dialog>

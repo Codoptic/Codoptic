@@ -8,14 +8,15 @@ import type { ConversationState } from '@/lib/code-space/client/conversationStat
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-const SHOWN = 150;
+/** Conversations the desktop list receives, newest first. */
+const SHOWN = 1_000;
 
 /** Where each conversation on this Mac stands, by its latest run, whichever page, phone, schedule or run started it. */
 export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
   const seen = new Set<string>();
   const conversations: ConversationState[] = [];
-  for (const run of await asListed(await listRunRecords((id) => live.has(id), 300))) {
+  for (const run of await asListed(await listRunRecords((id) => live.has(id), Number.POSITIVE_INFINITY))) {
     if (run.comparisonId || seen.has(run.sessionId) || conversations.length >= SHOWN) continue;
     seen.add(run.sessionId);
     conversations.push({

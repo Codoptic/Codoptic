@@ -33,7 +33,7 @@ export function questionMessage(base: Pick<AlertMessage, 'project' | 'task'>, as
     detail: undefined,
     choices: questionLabels(question).map((label, index) => ({ label, description: about.get(label)?.description, say: String(index + 1), suggested: about.get(label)?.recommended, tone: 'plain' })),
     ownWords: question.allowMultiple ? 'Pick one, send several numbers such as 1 3, or choose Other to write your own answer.' : 'Pick one, or choose Other to write your own answer.',
-    otherwise: 'The run waits until you answer.',
+    otherwise: 'It waits until you answer.',
     urgent: true,
   };
 }
@@ -123,7 +123,7 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
     detail,
     reply && message.choices.map((choice) => `  ${choice.say}${choice.say.toLowerCase() === choice.label.toLowerCase() ? '' : `  ${clean(choice.label)}`}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${clean(choice.description)}` : ''}`).join('\n'),
     answerNote,
-    message.open && `Open the run: ${message.open}`,
+    message.open && `Open the session: ${message.open}`,
     message.otherwise,
     !reply && message.urgent && 'Answer in Codoptic on your Mac.',
     reply && `----- ${REPLY_MARKER} -----`,

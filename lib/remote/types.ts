@@ -33,6 +33,10 @@ export interface RunView {
   runId: string;
   sessionId: string;
   project: string;
+  /** It works in its conversation's own copy of the project. */
+  ownCopy?: boolean;
+  /** Its conversation is put away under Archived. */
+  archived?: boolean;
   /** The conversation's name: the one the person gave it, or what it was first asked. */
   title: string;
   mode: string;
@@ -73,6 +77,8 @@ export interface SessionView {
   needsLook?: boolean;
   live: boolean;
   updatedAt: number;
+  /** Put away under Archived. */
+  archived?: boolean;
 }
 
 /** An earlier run of a conversation, read when the person scrolls up to it. */
@@ -81,7 +87,7 @@ export interface EarlierView { runId: string; items: FeedItem[]; /** There is on
 /** Totals for runs that started today, from the most recent runs on this Mac. */
 export interface TodayUsage { runs: number; turns: number; tokens: number; usd: number }
 
-export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage }
+export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage; /** The cursor for the next page of sessions, or null at the end. */ sessionsCursor?: string | null }
 
 /** One line of what happened while the phone was away. */
 export interface RecapLine { runId: string; at: number; tone: FeedTone; text: string }

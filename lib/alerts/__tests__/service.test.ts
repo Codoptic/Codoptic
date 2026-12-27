@@ -3,11 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const sent = vi.hoisted(() => ({ mail: [] as Array<{ subject: string; text: string; html?: string }>, ntfy: [] as Array<{ title: string; message: string; actions?: Array<{ label: string; url: string; body: string }> }>, mac: [] as string[] }));
+const sent = vi.hoisted(() => ({ mail: [] as Array<{ subject: string; text: string; html?: string }>, ntfy: [] as Array<{ title: string; message: string; actions?: Array<{ label: string; url: string; body: string }> }>, mac: [] as string[], macText: [] as string[] }));
 vi.mock('../channels', () => ({
   sendEmail: async (_s: unknown, _k: unknown, mail: { subject: string; text: string }) => void sent.mail.push(mail),
   sendNtfy: async (_s: unknown, _k: unknown, message: { title: string; message: string }) => void sent.ntfy.push(message),
-  notifyMac: async (title: string) => void sent.mac.push(title),
+  notifyMac: async (title: string, text?: string) => void (sent.mac.push(title), sent.macText.push(text ?? '')),
 }));
 const started = vi.hoisted(() => [] as Array<{ sessionId: string; apiKey: string; messages: Array<{ role: string; content: string }> }>);
 const settled = vi.hoisted(() => [] as string[]);
@@ -33,6 +33,7 @@ import { RunRecorder, type RunIndexRecord } from '@/lib/code-space/runtime/runIn
 import { sendRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { clearSteerQueue, peekSteerQueue } from '@/lib/code-space/runtime/steerQueue';
 import { openReplyCode, openReplyCodes, replyCodesSaved, resetReplyCodes, restoreReplyCodes, soleReplyCode } from '../replies';
+import { renameConversation } from '@/lib/code-space/runtime/conversationList';
 import { STUCK_MS, alertFor, answerFromPhone, applyReply, composeAlert, startAlerts } from '../service';
 import { mailMessage, ntfyMessage } from '../message';
 import { parseNtfyReply, NtfyReplies } from '../ntfyReplies';
@@ -50,7 +51,7 @@ beforeEach(async () => {
   dir = await mkdtemp(path.join(os.tmpdir(), 'alerts-'));
   vi.stubEnv('CODOPTIC_STATE_DIR', dir);
   for (const [name, value] of Object.entries({ SMTP_HOST: 'smtp.example.com', SMTP_USER: 'box@example.com', SMTP_PASSWORD: 'x' })) vi.stubEnv(name, value);
-  sent.mail.length = sent.ntfy.length = sent.mac.length = started.length = 0;
+  sent.mail.length = sent.ntfy.length = sent.mac.length = sent.macText.length = started.length = 0;
   resetPendingApprovals();
   resetReplyCodes();
   registerRunAbort('r1');
@@ -102,7 +103,7 @@ describe('a reply', () => {
 
   it('stops the run', async () => {
     const signal = registerRunAbort('r1').signal;
-    expect(await applyReply({ code: openReplyCode({ kind: 'run', runId: 'r1' }), text: 'stop' })).toBe('The run was stopped.');
+    expect(await applyReply({ code: openReplyCode({ kind: 'run', runId: 'r1' }), text: 'stop' })).toBe('The work was stopped.');
     expect(signal.aborted).toBe(true);
   });
 
@@ -318,7 +319,7 @@ describe('sending', () => {
     await vi.advanceTimersByTimeAsync(2_000);
     vi.useRealTimers();
     await vi.waitFor(() => expect(sent.mail).toHaveLength(1));
-    expect(sent.mac).toEqual(['A Codoptic run is stuck']);
+    expect(sent.mac).toEqual(['Codoptic is stuck']);
   });
 });
 
@@ -453,4 +454,15 @@ it('asks who words without a code are for when they fit two conversations, and n
   expect(soleReplyCode()).toBe(newest);
   openReplyCode({ kind: 'followUp', runId: 'b1', sessionId: 'b' });
   expect(soleReplyCode()).toBeNull();
+});
+
+it('names a conversation by the name the person gave it in the Mac notice', async () => {
+  await renameConversation('s', 'Fix login redirect');
+  await saveAlertSettings(AlertSettingsSchema.parse({ delaySeconds: 0, email: { enabled: true, to: 'me@example.com' } }));
+  startAlerts();
+  park();
+  sendRunSignal({ run: run({ state: 'waiting', title: 'Please look at the redirect loop on login' }), before: 'working', toolCallId: 'c1' });
+  await vi.waitFor(() => expect(sent.macText).toHaveLength(1));
+  expect(sent.macText[0]).toContain('Fix login redirect');
+  expect(sent.macText[0]).not.toContain('redirect loop');
 });

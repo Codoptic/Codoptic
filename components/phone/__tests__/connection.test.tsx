@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_MS, answerLimitFor, send, TRIES } from '../connection';
+import { ANSWER_MS, answerLimitFor, merge, send, TRIES } from '../connection';
 
 /** A line that never answers: each request waits until the phone gives up on it. */
 function silentLine() {
@@ -56,4 +56,13 @@ describe('a press on a weak line', () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, said: 'Approved.' })));
     await expect(send('act', { do: 'approve', toolCallId: 'a' })).resolves.toEqual({ ok: true, said: 'Approved.' });
   });
+});
+
+it('keeps the first steps of a long run when a later step changes', () => {
+  const step = (id: number, text = `step ${id}`) => ({ id: `i${id}`, kind: 'tool', text }) as never;
+  const items = Array.from({ length: 300 }, (_, index) => step(index));
+  const merged = merge(items, [step(299, 'changed')]);
+  expect(merged).toHaveLength(300);
+  expect(merged[0]).toMatchObject({ id: 'i0' });
+  expect(merged[299]).toMatchObject({ id: 'i299', text: 'changed' });
 });

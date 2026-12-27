@@ -30,7 +30,7 @@ export async function runFile(runId: string, relative: string): Promise<RunFile>
   const { files, waiting } = await changesOf(runId);
   if (waiting) return refuse(409, 'These changes are not written yet. Keep or undo them first.');
   const change = files.get(relative);
-  if (!change || change.deleted) return refuse(404, 'The run did not leave that file.');
+  if (!change || change.deleted) return refuse(404, 'The work did not leave that file.');
   if (isSecretFilePath(relative)) return refuse(403, 'That is a secret file, so it is not sent to a phone.');
   const root = await fs.realpath(run.projectRoot).catch(() => null);
   if (!root) return refuse(404, 'The project folder is not there.');

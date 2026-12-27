@@ -2,13 +2,13 @@ import { screenState } from '@/lib/live-view/hub';
 import { isWatchingFinish } from './watchFinish';
 import path from 'node:path';
 import { composeAlert } from '@/lib/alerts/service';
-import { asListed } from '@/lib/code-space/runtime/conversationList';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { accessState } from '@/lib/code-space/runtime/fullAccess';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
+import { archivedIds, asListed } from '@/lib/code-space/runtime/conversationList';
 import { hasEnded, listRunRecords, wentOn, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { listWakes, wakeView, type WakeView } from '@/lib/code-space/runtime/wakes/store';
@@ -19,7 +19,8 @@ import type { HomeView, NeedView, RunView, SessionView, TodayUsage } from './typ
 /** What waits for the person, most urgent first, and the runs around it. */
 
 const RUNS_SHOWN = 40;
-const SESSIONS_SHOWN = 80;
+const SESSIONS_SHOWN = 40;
+/** The newest runs that are checked for what waits for the person. Sessions are listed from every run on the Mac. */
 const RUNS_READ = 400;
 /** A run that stopped short longer ago than this is history, not something waiting. */
 const INTERRUPTED_MS = 3 * 24 * 60 * 60_000;
@@ -61,7 +62,7 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   const live = isLive(run.runId);
   return {
     runId: run.runId, sessionId: run.sessionId, project: run.projectName, title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
-    model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
+    ...(run.ownCopy ? { ownCopy: true } : {}), model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
     ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}),
   };
 }
@@ -72,30 +73,63 @@ export function todayOf(records: readonly RunIndexRecord[], now: number): TodayU
   return records.filter((run) => run.startedAt >= midnight).reduce<TodayUsage>((sum, run) => ({ runs: sum.runs + 1, turns: sum.turns + run.turns, tokens: sum.tokens + run.tokens, usd: sum.usd + (run.usd ?? 0) }), { runs: 0, turns: 0, tokens: 0, usd: 0 });
 }
 
-export async function home(): Promise<HomeView> {
-  const all = await listRunRecords(isLive, RUNS_READ);
+/** The runs the list shows: each conversation under its name, plus any run at work on this Mac, even one whose conversation was taken off the list. */
+async function visibleRuns(all: RunIndexRecord[]): Promise<{ records: RunIndexRecord[]; titles: Map<string, string> }> {
   const listed = await asListed(all);
-  // Nothing at work on this Mac is out of sight, also when its conversation was taken off the list.
   const shown = new Set(listed.map((run) => run.runId));
   const records = [...listed, ...all.filter((run) => !shown.has(run.runId) && isLive(run.runId))].sort((a, b) => b.startedAt - a.startedAt);
-  const old = wentOn(records);
+  return { records, titles: new Map(listed.map((run) => [run.sessionId, run.title])) };
+}
+
+const sessionKey = (session: Pick<SessionView, 'updatedAt' | 'sessionId'>) => `${session.updatedAt}_${session.sessionId}`;
+
+/** Newest first; two of the same moment by id, so a page never skips or repeats one. */
+const newestFirst = (a: Pick<SessionView, 'updatedAt' | 'sessionId'>, b: Pick<SessionView, 'updatedAt' | 'sessionId'>) => b.updatedAt - a.updatedAt || (a.sessionId < b.sessionId ? -1 : a.sessionId > b.sessionId ? 1 : 0);
+
+/**
+ * One page of conversations, newest first. `cursor` is the last one of the previous page; `query` matches the name, the project,
+ * and what the person asked or was answered in any run of the conversation.
+ */
+export async function sessionPage(input: { cursor?: string; query?: string; archived?: boolean } = {}): Promise<{ sessions: SessionView[]; nextCursor: string | null }> {
+  const all = await listRunRecords(isLive, Number.POSITIVE_INFINITY);
+  const { records, titles } = await visibleRuns(all);
+  const put = await archivedIds();
+  const asked = (input.query ?? '').trim().toLowerCase();
+  const said = new Map<string, string>();
+  if (asked) for (const run of all) said.set(run.sessionId, `${said.get(run.sessionId) ?? ''}\n${run.request ?? ''}\n${run.answer ?? ''}`);
+  // Each conversation's newest run, from every run on this Mac: a conversation stays listed however many runs ago it started.
+  const latest = new Map<string, RunIndexRecord>();
+  for (const run of records) if (!run.comparisonId && !latest.has(run.sessionId)) latest.set(run.sessionId, run);
+  let rows = [...latest.values()].map((run): SessionView => ({
+    sessionId: run.sessionId, runId: run.runId, title: titles.get(run.sessionId) ?? run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt, ...(put.has(run.sessionId) ? { archived: true } : {}),
+  })).filter((row) => put.has(row.sessionId) === Boolean(input.archived));
+  if (asked) rows = rows.filter((row) => `${row.title}\n${row.project}\n${said.get(row.sessionId) ?? ''}`.toLowerCase().includes(asked));
+  rows.sort(newestFirst);
+  const cut = input.cursor?.indexOf('_') ?? -1;
+  if (input.cursor && cut > 0) {
+    const last = { updatedAt: Number(input.cursor.slice(0, cut)), sessionId: input.cursor.slice(cut + 1) };
+    rows = rows.filter((row) => newestFirst(last, row) < 0);
+  }
+  const page = rows.slice(0, SESSIONS_SHOWN);
+  return redactSecretsDeep({ sessions: page, nextCursor: rows.length > SESSIONS_SHOWN ? sessionKey(page[page.length - 1]!) : null }) as { sessions: SessionView[]; nextCursor: string | null };
+}
+
+export async function home(): Promise<HomeView> {
+  const all = await listRunRecords(isLive, Number.POSITIVE_INFINITY);
+  const { records } = await visibleRuns(all);
+  const recent = records.slice(0, RUNS_READ);
+  const old = wentOn(recent);
   const now = Date.now();
   const needs = (await Promise.all([
-    ...records.filter((run) => !old.has(run.runId) && !run.comparisonId).map(waitingIn),
+    ...recent.filter((run) => !old.has(run.runId) && !run.comparisonId).map(waitingIn),
     Promise.all(listParkedToolCalls('').map((call) => approval(withoutRun(call), call))),
   ])).flat().sort((a, b) => urgency(a) - urgency(b) || a.since - b.since);
   const waits = new Map((await listWakes()).map((wake) => [wake.sessionId, wakeView(wake)]));
-  const latest = new Map<string, RunIndexRecord>();
   const first = new Map<string, number>();
-  for (const run of records) {
-    if (run.comparisonId) continue;
-    if (!latest.has(run.sessionId)) latest.set(run.sessionId, run);
-    first.set(run.sessionId, run.startedAt);
-  }
-  const sessions = [...latest.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, SESSIONS_SHOWN).map((run): SessionView => ({
-    sessionId: run.sessionId, runId: run.runId, title: run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt,
-  }));
-  const open = new Set(sessions.map((session) => session.runId));
-  const runs = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt));
-  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions, runs, today: todayOf(all, now) }) as HomeView;
+  for (const run of records) if (!run.comparisonId) first.set(run.sessionId, run.startedAt);
+  const page = await sessionPage();
+  const open = new Set(page.sessions.map((session) => session.runId));
+  const put = await archivedIds();
+  const runs = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => ({ ...runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt), ...(put.has(run.sessionId) ? { archived: true } : {}) }));
+  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: page.sessions, sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView;
 }

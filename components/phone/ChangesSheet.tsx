@@ -80,7 +80,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
       {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}<button type="button" onClick={() => { setProblem(null); void load(); }} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
       <p role="status" className={said ? 'mb-3 text-sm text-accent-cool' : 'sr-only'}>{said}</p>
       {!view && !problem && <Waiting what="The changes" onRetry={() => void load()} />}
-      {view && !view.files.length && <p className="text-base text-ink-300">This run has not changed any files.</p>}
+      {view && !view.files.length && <p className="text-base text-ink-300">It has not changed any files.</p>}
       {view && view.files.length > 0 && canSay && <p className="mb-3 text-sm leading-5 text-ink-400">Tap a line to comment on it.</p>}
       <ul className="-mx-5 divide-y divide-ink-700 border-y border-ink-700">
         {view?.files.map((file) => {

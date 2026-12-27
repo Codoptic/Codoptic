@@ -58,6 +58,8 @@ const RecordSchema = z.object({
   needsLook: z.boolean().optional(),
   /** The conversation that started it with start_run. */
   startedBy: z.string().optional(),
+  /** The run worked in its conversation's own copy of the project (a branch of its own). */
+  ownCopy: z.boolean().optional(),
   /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
   comparisonId: z.string().optional(),
   /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
@@ -68,7 +70,6 @@ export type RunIndexRecord = z.infer<typeof RecordSchema>;
 
 export const INTERRUPTED_RUN_MESSAGE = 'Interrupted: the server stopped before this run finished. Its conversation is saved; send a message to continue from it.';
 
-const RECORDS_KEPT = 300;
 const FLUSH_MS = 10_000;
 const TITLE_CHARS = 160;
 const REQUEST_CHARS = 4_000;
@@ -147,13 +148,13 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string; startedBy?: string }) {
-    const { request: asked, ...known } = start;
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean }) {
+    const { request: asked, ownCopy, ...known } = start;
     const request = redactSecretText(asked);
     const { text: asText, lines } = splitAttached(request);
     const now = Date.now();
     this.record = {
-      version: 1, ...known,
+      version: 1, ...known, ...(ownCopy ? { ownCopy } : {}),
       title: titleOf(request),
       // The list of attached files stays whole: a page shows them from it.
       request: withAttached(asText.slice(0, REQUEST_CHARS), lines),
@@ -215,23 +216,42 @@ export class RunRecorder {
   }
 }
 
-/** Runs, newest first. A run whose process is gone is shown as interrupted. `isLive` answers for this process's own runs. */
-export async function listRunRecords(isLive: (runId: string) => boolean, limit = 100): Promise<RunIndexRecord[]> {
-  const names = await fs.readdir(indexDir()).catch(() => [] as string[]);
+/** Parsed records by file, so a refresh re-reads only the files that changed since the last look. */
+const parsedByFile = new Map<string, { key: string; record: RunIndexRecord | null }>();
+
+/**
+ * Every run record on this Mac, newest first. Records are never deleted by age: they are the conversations' history. A file is
+ * parsed again only when its inode, size or time changed, so a list of thousands costs one directory read and a stat each.
+ */
+export async function allRunRecords(): Promise<RunIndexRecord[]> {
+  const dir = indexDir();
+  const names = await fs.readdir(dir).catch(() => [] as string[]);
+  const seen = new Set<string>();
   const read = await Promise.all(
     names.filter((name) => name.endsWith('.json')).map(async (name) => {
-      const file = path.join(indexDir(), name);
+      const file = path.join(dir, name);
+      seen.add(file);
       try {
+        const info = await fs.stat(file);
+        const key = `${info.ino}:${info.size}:${info.mtimeMs}`;
+        const known = parsedByFile.get(file);
+        if (known?.key === key) return known.record;
         const parsed = RecordSchema.safeParse(JSON.parse(await fs.readFile(file, 'utf8')));
-        return parsed.success ? { file, record: parsed.data } : null;
+        const record = parsed.success ? parsed.data : null;
+        parsedByFile.set(file, { key, record });
+        return record;
       } catch {
         return null;
       }
     }),
   );
-  const all = read.filter((item): item is { file: string; record: RunIndexRecord } => item !== null).sort((a, b) => b.record.startedAt - a.record.startedAt);
-  await Promise.all(all.slice(RECORDS_KEPT).map(({ file }) => fs.rm(file, { force: true }).catch(() => undefined)));
-  return all.slice(0, Math.min(limit, RECORDS_KEPT)).map(({ record }) => settleRecord(record, isLive));
+  for (const file of parsedByFile.keys()) if (!seen.has(file)) parsedByFile.delete(file);
+  return read.filter((record): record is RunIndexRecord => record !== null).sort((a, b) => b.startedAt - a.startedAt);
+}
+
+/** Runs, newest first. A run whose process is gone is shown as interrupted. `isLive` answers for this process's own runs. */
+export async function listRunRecords(isLive: (runId: string) => boolean, limit = 100): Promise<RunIndexRecord[]> {
+  return (await allRunRecords()).slice(0, limit).map((record) => settleRecord(record, isLive));
 }
 
 /** One run's record, or null when there is none. Settled the same way as the list, so both agree on a run's state. */

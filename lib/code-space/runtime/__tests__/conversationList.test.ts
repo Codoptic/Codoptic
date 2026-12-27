@@ -65,3 +65,15 @@ describe('conversationNames', () => {
     expect(conversationNames(runs, {}).get('b')).toBe('Other');
   });
 });
+
+it('archives a conversation apart from removing it, and unarchives it', async () => {
+  const { archiveConversations, archivedIds, unarchiveConversations } = await import('../conversationList');
+  await archiveConversations(['one'], 40);
+  expect([...(await archivedIds())]).toEqual(['one']);
+  // Archived is still listed: the list filters it, the store only keeps the mark.
+  expect((await asListed([run('one'), run('two')])).map((item) => item.sessionId)).toEqual(['one', 'two']);
+  await removeConversations(['two'], 50);
+  expect([...(await archivedIds())]).toEqual(['one']);
+  await unarchiveConversations(['one']);
+  expect((await archivedIds()).size).toBe(0);
+});

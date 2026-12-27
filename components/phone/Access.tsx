@@ -20,7 +20,7 @@ export function Access({ full, live, onSaid }: { full: boolean; live: boolean; o
   };
   return (
     <section aria-label="Permissions" className="space-y-1">
-      <Switch label="Full access" hint={full ? 'Nothing asks for permission, in any run on your Mac. Agents still ask when the work needs a decision from you.' : 'Agents ask before risky steps. Turn this on and nothing asks: commands, deletions, your browser and apps, sending and buying included.'} checked={full} disabled={!live || busy} onChange={() => void press()} />
+      <Switch label="Full access" hint={full ? 'Nothing asks for permission, in any session on your Mac. Agents still ask when the work needs a decision from you.' : 'Agents ask before risky steps. Turn this on and nothing asks: commands, deletions, your browser and apps, sending and buying included.'} checked={full} disabled={!live || busy} onChange={() => void press()} />
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </section>
   );
