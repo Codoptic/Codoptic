@@ -86,6 +86,7 @@ export class NvidiaProvider extends OpenAICompatibleProvider {
 
   /** NIM's Nemotron chat template takes enable_thinking; low or high reasoning effort did not reduce the thinking (23 Dec 2026). */
   protected override thinkingSwitch(model: string): Record<string, unknown> | undefined {
-    return /nemotron/i.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : undefined;
+    // Qwen4 takes the same switch: 31 s with it off against 89 to 148 s for the same module, all right each time (28 Dec 2026).
+    return /nemotron|qwen4/i.test(model) ? { chat_template_kwargs: { enable_thinking: false } } : undefined;
   }
 }

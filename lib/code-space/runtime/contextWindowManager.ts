@@ -64,6 +64,8 @@ const CONTEXT_WINDOW_ENTRIES: ReadonlyArray<readonly [string, number]> = [
   ['nemotron-3.5-super', 1_000_000],
   ['nemotron-3.5-lightning', 1_000_000],
   ['nemotron-3-nano-omni', 256_000],
+  // Asked for a word at the start of 583,432 tokens, it gave it back in 6 s (NVIDIA, 28 Dec 2026).
+  ['qwen4-35b-a3b', 580_000],
   ['nemotron-3.5-bolt', 128_000],
   ['laguna', 262_144],
   ['gemini-3', 1_048_576],

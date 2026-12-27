@@ -202,7 +202,7 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
    * A gateway older than that refuses "minimal" for the model, and the request goes again without it.
    */
   protected override thinkingSwitch(model: string): Record<string, unknown> | undefined {
-    return /^nvidia\/.*nemotron/i.test(model) ? { reasoning_effort: 'minimal' } : undefined;
+    return /^nvidia\/.*(?:nemotron|qwen4)/i.test(model) ? { reasoning_effort: 'minimal' } : undefined;
   }
 
   protected override adaptBody(body: Record<string, unknown>): Record<string, unknown> {
