@@ -48,7 +48,7 @@ import { allocateContextBudget, ContextOverflowError, isContextLimitError, learn
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
-import { ASK_MODE_TOOL_SPECS, toolNameCandidate } from './toolExecutor';
+import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
 import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
@@ -177,8 +177,10 @@ const TODO_REMINDER_EVERY_TURNS = 10;
  */
 function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cutOff = false): ToolCall {
   const listed = (name: string) => tools.some((tool) => tool.name === name) || CODE_MODE_TOOL_SPECS.some((tool) => tool.name === name);
-  const bare = toolNameCandidate(rawCall.name);
-  const mapped = mapForeignToolCall(!listed(rawCall.name) && listed(bare) ? bare : rawCall.name, rawCall.input ?? {});
+  // The name is settled here, before the approval and mission checks below read it: a wrong name maps to the one real tool.
+  const known = [...new Set([...tools.map((tool) => tool.name), ...CODE_MODE_TOOL_SPECS.map((tool) => tool.name)])];
+  const name = listed(rawCall.name) ? rawCall.name : (resolveToolAlias(rawCall.name, known) ?? rawCall.name);
+  const mapped = mapForeignToolCall(name, rawCall.input ?? {});
   const schema = (tools.find((tool) => tool.name === mapped.name) ?? CODE_MODE_TOOL_SPECS.find((tool) => tool.name === mapped.name))?.inputSchema;
   return { ...rawCall, name: mapped.name, input: rebaseToolPaths(coerceToolInput(mapped.input, schema as never, { cutOff }), root) };
 }
