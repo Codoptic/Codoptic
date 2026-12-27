@@ -4,7 +4,7 @@ import { cacheKey, getCached, putCached, resetSearchCache, ttlFor } from './cach
 import { duckDuckGoSearch, DuckDuckGoError } from './duckduckgo';
 import { mergeRuns, type MergedResult } from './merge';
 import { notesFor, OWN_CAPABILITIES, scrub, searchOwn, type OwnSearchRequest } from './providers';
-import { checkSearxngAddress, managedAddress, managedStatus, searxngSearch, SearxngError } from './searxng';
+import { checkSearxngAddress, managedAddress, managedStatus, searxngSearch } from './searxng';
 import { ownSearchPool, OWN_SEARCH_PROVIDERS, readDuckDuckGoEnabled, readSearxngSettings, type OwnSearchProvider } from './store';
 
 /**
