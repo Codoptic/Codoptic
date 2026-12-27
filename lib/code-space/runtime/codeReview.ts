@@ -148,7 +148,7 @@ export function shareOut(diffs: ReviewTarget['diffs']): { shares: ReviewTarget['
 export type AskReviewer = (input: { root: string; projectName: string; system: string; task: string; tool: ToolSpec; session: ProviderSession; signal: AbortSignal }) => Promise<ReviewReport>;
 
 /** One reviewer or checker: a fresh context, read-only tools, and one tool to answer with. */
-const askReviewer: AskReviewer = async ({ root, projectName, system, task, tool, session, signal }) => {
+export const askReviewer: AskReviewer = async ({ root, projectName, system, task, tool, session, signal }) => {
   const runId = `review-${newRecordId()}`;
   const ctx: CodeAgentContext = {
     root, runId, projectId: projectName, sessionId: runId, autonomy: 'suggest_only', permissionMode: 'ask', isSubagent: true,
@@ -225,6 +225,81 @@ export async function startReview(
   return { review, finished };
 }
 
+export interface CheckedFinding extends ReviewFinding {
+  ruling: 'real' | 'dismissed' | 'unchecked';
+  reason?: string;
+}
+
+export interface ReviewPass {
+  root: string;
+  projectName: string;
+  title: string;
+  shares: ReviewTarget['diffs'][];
+  session: ProviderSession;
+  signal: AbortSignal;
+  ask: AskReviewer;
+  /** A rule the team wants the reviewers to apply to this change. The review eval sets it; the app does not. */
+  rule?: string;
+  /** Told as reviewers answer and as the checker rules, with what is known so far. */
+  onProgress?: (progress: { answered: number; checking: boolean; findings: CheckedFinding[] }) => Promise<void> | void;
+}
+
+/**
+ * Reviewers look for each kind of problem in their share, then a checker rules on every finding. Shared by the app's
+ * review and the review eval, so both measure the same thing. Throws when no reviewer gives an answer.
+ */
+export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> {
+  const { root, projectName, title, shares, session, signal, ask, rule } = pass;
+  const ruleLine = rule ? ` A rule for this change, from the team: ${rule}` : '';
+  const jobs = shares.flatMap((share) => LENSES.map((lens) => ({ share, lens })));
+  const found: ReviewFinding[] = [];
+  let lastFailure: unknown;
+  let answered = 0;
+  await eachAtMost(jobs, jobs.length, async ({ share, lens }) => {
+    signal.throwIfAborted();
+    try {
+      const report = await ask({
+        root, projectName, session, signal, tool: REPORT_FINDINGS_SPEC,
+        system: `You review a change to the "${projectName}" repository. You look for one kind of problem only: ${lens.brief}\n\nReport what the change introduces or makes worse, not what was there before it, and not style or taste. Before you report something, read the code around it and follow it to where it goes wrong: a report that turns out to be wrong costs the reader more than one you leave out.${ruleLine} ${DATA_NOTE}`,
+        task: [`The change: ${title}`, `Files in your share: ${share.map((item) => item.file).join(', ')}`, ...share.map((item) => `<diff file="${item.file}">\n${item.diff}\n</diff>`), 'The files on disk are as the change leaves them. Read what you need, then call report_findings.'].join('\n\n'),
+      });
+      if (!report.findings) return;
+      answered += 1;
+      found.push(...report.findings);
+      await pass.onProgress?.({ answered, checking: false, findings: [] });
+    } catch (error) {
+      if (signal.aborted) throw error;
+      lastFailure = error;
+    }
+  });
+  // No answer from anyone is not a clean review.
+  if (!answered) throw lastFailure ?? new Error('No reviewer gave an answer.');
+  const findings: CheckedFinding[] = withoutRepeats(found).map((item) => ({ ...item, ruling: 'unchecked' as const }));
+  await pass.onProgress?.({ answered, checking: true, findings });
+  const groups: number[][] = [];
+  for (let at = 0; at < findings.length; at += FINDINGS_PER_CHECKER) groups.push(findings.slice(at, at + FINDINGS_PER_CHECKER).map((_, offset) => at + offset));
+  await eachAtMost(groups, groups.length, async (group) => {
+    signal.throwIfAborted();
+    try {
+      const report = await ask({
+        root, projectName, session, signal, tool: RULE_ON_FINDINGS_SPEC,
+        system: `You check what other reviewers reported about a change to the "${projectName}" repository. Assume each report may be wrong. For each one, read the code it names and everything that decides whether it can happen: the callers, the checks before it, the types, the tests. It is real only if you can name the input or state that makes it go wrong in this code. ${DATA_NOTE}`,
+        task: [`The change: ${title}`, ...group.map((index) => { const item = findings[index]!; return `Finding ${index + 1} (${item.file}:${item.line}): ${item.title}\n${item.problem}`; }), 'Then call rule_on_findings with one ruling for each finding.'].join('\n\n'),
+      });
+      for (const ruling of report.rulings ?? []) {
+        const index = ruling.finding - 1;
+        const item = findings[index];
+        if (item && group.includes(index)) Object.assign(item, { ruling: ruling.real ? 'real' : 'dismissed', reason: ruling.reason });
+      }
+      await pass.onProgress?.({ answered, checking: true, findings });
+    } catch (error) {
+      // The findings stay, marked as not checked.
+      if (signal.aborted) throw error;
+    }
+  });
+  return findings;
+}
+
 async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarget['diffs'][], session: ProviderSession, signal: AbortSignal, ask: AskReviewer): Promise<void> {
   const { id, projectRoot, projectName } = review;
   const worktreeId = `review-${id}`;
@@ -236,55 +311,16 @@ async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarg
     root = made.path;
   }
   try {
-    const jobs = shares.flatMap((share) => LENSES.map((lens) => ({ share, lens })));
-    const found: ReviewFinding[] = [];
-    let lastFailure: unknown;
-    let answered = 0;
-    await eachAtMost(jobs, jobs.length, async ({ share, lens }) => {
-      signal.throwIfAborted();
-      try {
-        const report = await ask({
-          root, projectName, session, signal, tool: REPORT_FINDINGS_SPEC,
-          system: `You review a change to the "${projectName}" repository. You look for one kind of problem only: ${lens.brief}\n\nReport what the change introduces or makes worse, not what was there before it, and not style or taste. Before you report something, read the code around it and follow it to where it goes wrong: a report that turns out to be wrong costs the reader more than one you leave out. ${DATA_NOTE}`,
-          task: [`The change: ${target.title}`, `Files in your share: ${share.map((item) => item.file).join(', ')}`, ...share.map((item) => `<diff file="${item.file}">\n${item.diff}\n</diff>`), 'The files on disk are as the change leaves them. Read what you need, then call report_findings.'].join('\n\n'),
-        });
-        if (!report.findings) return;
-        answered += 1;
-        found.push(...report.findings);
+    const findings = await reviewShares({
+      root, projectName, title: target.title, shares, session, signal, ask,
+      onProgress: async ({ answered, checking, findings: known }) => {
         await store.update(id, (record) => {
           record.reviewers.answered = answered;
+          if (checking) Object.assign(record, { stage: `Checking ${known.length} finding${known.length === 1 ? '' : 's'}`, findings: known.map((item) => ({ ...item })) });
         });
-      } catch (error) {
-        if (signal.aborted) throw error;
-        lastFailure = error;
-      }
+      },
     });
-    // No answer from anyone is not a clean review.
-    if (!answered) throw lastFailure ?? new Error('No reviewer gave an answer.');
-    const findings = withoutRepeats(found);
-    await store.update(id, (record) => Object.assign(record, { stage: `Checking ${findings.length} finding${findings.length === 1 ? '' : 's'}`, findings: findings.map((item) => ({ ...item, ruling: 'unchecked' as const })) }));
-    const groups: number[][] = [];
-    for (let at = 0; at < findings.length; at += FINDINGS_PER_CHECKER) groups.push(findings.slice(at, at + FINDINGS_PER_CHECKER).map((_, offset) => at + offset));
-    await eachAtMost(groups, groups.length, async (group) => {
-      signal.throwIfAborted();
-      try {
-        const report = await ask({
-          root, projectName, session, signal, tool: RULE_ON_FINDINGS_SPEC,
-          system: `You check what other reviewers reported about a change to the "${projectName}" repository. Assume each report may be wrong. For each one, read the code it names and everything that decides whether it can happen: the callers, the checks before it, the types, the tests. It is real only if you can name the input or state that makes it go wrong in this code. ${DATA_NOTE}`,
-          task: [`The change: ${target.title}`, ...group.map((index) => { const item = findings[index]!; return `Finding ${index + 1} (${item.file}:${item.line}): ${item.title}\n${item.problem}`; }), 'Then call rule_on_findings with one ruling for each finding.'].join('\n\n'),
-        });
-        await store.update(id, (record) => {
-          for (const ruling of report.rulings ?? []) {
-            const index = ruling.finding - 1;
-            if (group.includes(index)) Object.assign(record.findings[index]!, { ruling: ruling.real ? 'real' : 'dismissed', reason: ruling.reason });
-          }
-        });
-      } catch (error) {
-        // The findings stay, marked as not checked.
-        if (signal.aborted) throw error;
-      }
-    });
-    await store.update(id, (record) => Object.assign(record, { state: 'done', stage: 'Finished', endedAt: Date.now() }));
+    await store.update(id, (record) => Object.assign(record, { state: 'done', stage: 'Finished', findings, endedAt: Date.now() }));
   } finally {
     if (target.head) removeWorktree(projectRoot, worktreeId);
   }

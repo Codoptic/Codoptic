@@ -11,6 +11,13 @@ export function tightestWindow(allowance: Allowance): AllowanceWindow | undefine
   return allowance.windows.reduce<AllowanceWindow | undefined>((best, item) => (!best || item.usedPercent > best.usedPercent ? item : best), undefined);
 }
 
+/** The plan and the limit closest to being reached, in one short line. A window that has started again since it was read says nothing. */
+export function planWords(allowance: Allowance | undefined, now: number): string {
+  if (!allowance) return '';
+  const window = tightestWindow({ ...allowance, windows: allowance.windows.filter((item) => item.resetsAt === undefined || item.resetsAt > now) });
+  return [allowance.plan ? `${allowance.plan} plan` : '', window ? `${window.name}: ${Math.round(window.usedPercent)}% used` : ''].filter(Boolean).join(' · ');
+}
+
 /** When it starts again, in words for the person. Nothing when the program did not say. */
 export function resetWords(resetsAt: number | undefined, now: number): string | null {
   if (resetsAt === undefined) return null;

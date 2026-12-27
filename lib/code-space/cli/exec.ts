@@ -3,7 +3,8 @@
  *
  * `codoptic exec "<prompt>"` sends one prompt to a running Codoptic server and prints the result, so a script or a CI
  * job can use the agent. It is a thin client over the same /api/code-space/agent stream the browser uses, so the
- * runtime, the permission rules, the sandbox and the snapshots all apply unchanged.
+ * runtime, the permission rules, the sandbox and the snapshots all apply unchanged. With --no-server the same calls
+ * are answered in this process (inProcessFetch.ts), so no server has to be started.
  *
  * No one can answer an approval in a headless run. By default each approval is declined at once, with a reason the agent
  * reads as the refusal, so the run goes on without that step; the command then exits with code 3 and names what was
@@ -15,6 +16,7 @@
  */
 import path from 'node:path';
 import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
+import { IN_PROCESS_ORIGIN } from './inProcessFetch';
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, question: 5, cancelled: 130, timeout: 124 } as const;
 
@@ -43,6 +45,8 @@ export interface ExecOptions {
   verbose: boolean;
   /** Record trust for the folder's instruction files when the server asks, so the next run loads them. Never for hooks or MCP servers. */
   trustWorkspace: boolean;
+  /** Run in this process with no server (--no-server). Used by CI, where nothing else is running. */
+  noServer: boolean;
 }
 
 export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; error: string } | { ok: false; help: true };
@@ -72,6 +76,8 @@ Options:
   --base-url <url>         Server address (default: CODOPTIC_URL or http://127.0.0.1:3000). Must be this machine
                            unless --allow-remote is given, because the model key and API token are sent to it.
   --allow-remote           Allow a --base-url or CODOPTIC_URL that is not this machine.
+  --no-server              Run in this process with no server started (for CI). Cannot be combined with --base-url
+                           or --on-approval wait.
   --trust-workspace        Trust this folder's instruction files (AGENTS.md, CLAUDE.md, .cursor/rules) from the next run on.
                            Without it they are not loaded, and the output lists what was skipped. Repository hooks and
                            MCP servers are never trusted by this flag; answer those in the browser.
@@ -111,10 +117,12 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     onApproval: 'fail',
     verbose: false,
     trustWorkspace: false,
+    noServer: false,
   };
   const words: string[] = [];
   let readStdin = false;
   let allowRemote = false;
+  let namedServer = false;
   const args = [...argv];
   // A value that looks like another option means the value was left out.
   const take = (): string | null => {
@@ -139,6 +147,9 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         break;
       case '--allow-remote':
         allowRemote = true;
+        break;
+      case '--no-server':
+        options.noServer = true;
         break;
       case '-':
         readStdin = true;
@@ -213,6 +224,7 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         const v = value();
         if (!v || !/^https?:\/\//i.test(v)) return { ok: false, error: '--base-url must start with http:// or https://' };
         options.baseUrl = v.replace(/\/+$/, '');
+        namedServer = true;
         break;
       }
       default:
@@ -222,9 +234,15 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
   }
   options.baseUrl = options.baseUrl.replace(/\/+$/, '');
   if (options.continueLast && options.sessionNamed) return { ok: false, error: '--continue and --session (or --resume) name a conversation twice. Use one of them.' };
+  if (options.noServer) {
+    // Nobody is at a browser in a run with no server, so an approval cannot wait for one; and there is no address to name.
+    if (namedServer) return { ok: false, error: '--no-server runs without a server, so --base-url cannot be used with it.' };
+    if (options.onApproval === 'wait') return { ok: false, error: '--on-approval wait leaves an approval for a browser, and a --no-server run has none.' };
+    options.baseUrl = IN_PROCESS_ORIGIN;
+  }
   // The request carries the provider key and the API token. A mistyped or inherited address must not send them to another host
-  // (QA pass 3 X2), so anything but this machine needs a flag that says so.
-  if (!allowRemote && !isLocalServerUrl(options.baseUrl)) {
+  // (QA pass 3 X2), so anything but this machine needs a flag that says so. An in-process run sends nothing anywhere.
+  if (!options.noServer && !allowRemote && !isLocalServerUrl(options.baseUrl)) {
     return {
       ok: false,
       error: `The server address ${options.baseUrl.replace(/\/\/[^/@]*@/, '//***@')} is not this machine, and the model key and API token would be sent to it. Pass --allow-remote if that is what you want.`,
@@ -646,7 +664,7 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
   });
 
   try {
-    emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.baseUrl });
+    emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.noServer ? 'in-process' : options.baseUrl });
     const first = await stream('/api/code-space/agent', agentRequest(options.prompt));
     if (first === 'failed-request') return finish('connection');
     if (first === 'done' && state.questions.length && state.completed) {

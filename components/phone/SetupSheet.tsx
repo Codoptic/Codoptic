@@ -2,6 +2,7 @@
 
 import { Check, ListChecks, MessageCircleQuestion, SquareCode, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { planWords } from '@/components/agents/AllowanceMeter';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { Dialog, Segmented, Switch } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
@@ -56,10 +57,11 @@ export function AgentList({ agents, chosen, onChoose }: { agents: AgentView[] | 
         const { id } = view;
         const ready = agentReady(view);
         const on = chosen === id;
+        const hint = ready ? planWords(view.allowance, Date.now()) : 'Sign in on the Mac';
         return (
           <li key={id}><button type="button" aria-pressed={on} disabled={!ready} onClick={() => onChoose(id)} className={ROW}>
             <AgentMark agent={id} size={20} className={ready ? '' : 'opacity-50'} />
-            <span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{agentName(id)}</span><span className="block text-[13px] leading-5 text-ink-400">{ready ? 'Its own models and effort' : 'Sign in on the Mac'}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{agentName(id)}</span>{hint && <span className="block text-[13px] leading-5 text-ink-400">{hint}</span>}</span>
             {on && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
           </button></li>
         );

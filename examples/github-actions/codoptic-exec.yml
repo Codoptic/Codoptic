@@ -1,0 +1,55 @@
+# Example only. It sits outside .github/workflows, so GitHub never runs it in this repository.
+# Copy it to .github/workflows/ in a repository that should run Codoptic, then read docs/headless-ci.md.
+#
+# Runs one Codoptic task with no server: `codoptic exec --no-server` answers in the job itself. Nobody is
+# there to approve a step, so each approval is declined (the run goes on without it) and the job exits 3 if
+# that happened. A question is answered once with "decide yourself".
+name: Codoptic task (example)
+
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: 'What the agent should do'
+        required: true
+        type: string
+
+# Read-only: the agent edits files in the job's working copy and this workflow never pushes them.
+permissions:
+  contents: read
+
+jobs:
+  codoptic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Version pins, because this repository pins actions by version. Replace each with the full commit hash
+      # once you have verified it.
+      - uses: actions/checkout@v6.1.0 # version pin, see note above
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0 # version pin, see note above
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - name: Run the task
+        env:
+          # Only the key for the provider the run uses. Set it as a repository secret, never in the file.
+          FREE_ROUTER_API_KEY: ${{ secrets.FREE_ROUTER_API_KEY }}
+          # Passed as an environment variable, not pasted into the script, so the task text cannot inject shell.
+          TASK: ${{ inputs.task }}
+          # Keep the run's state in the job, not in a folder kept between runs.
+          CODOPTIC_STATE_DIR: ${{ runner.temp }}/codoptic-state
+        run: |
+          # Without pipefail the step would report tee's exit code, not the run's (0 done, 1 failed, 3 declined, ...).
+          set -o pipefail
+          node bin/codoptic.mjs exec --no-server \
+            --cwd "$GITHUB_WORKSPACE" \
+            --mode code \
+            --autonomy approval_required \
+            --output-format json \
+            --max-tool-calls 40 \
+            --timeout 1500 \
+            "$TASK" | tee codoptic-result.json

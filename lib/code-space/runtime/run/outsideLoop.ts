@@ -59,6 +59,9 @@ export function asOwnCall(tool: string, input: Record<string, unknown>, root: st
   const file = local(first(input, 'file_path', 'path', 'Path', 'filePath', 'AbsolutePath', 'notebook_path'));
   if (command && /^(bash|shell|runcommand|exec|terminal|commandexecution)$/.test(name)) return { name: 'run_command', input: { command, ...(text(input.description) ? { description: input.description } : {}) } };
   if (Array.isArray(input.paths)) return { name: 'edit_file', input: { edits: input.paths.map((item) => ({ path: local(text(item)) })) } };
+  // Antigravity names the file and says nothing of what it wrote. An empty before and after would show a change that was not made.
+  const wrote = ['content', 'CodeContent', 'old_string', 'oldString', 'new_string', 'newString'].some((key) => typeof input[key] === 'string');
+  if (file && !wrote && /^(write|writefile|createfile|writetofile|edit|multiedit|patch|editfile|replacefilecontent|multireplacefilecontent|notebookedit|strreplace|applypatch)$/.test(name)) return { name: 'edit_file', input: { edits: [{ path: file }] } };
   if (file && /^(write|writefile|createfile|writetofile)$/.test(name)) return { name: 'create_files', input: { files: [{ path: file, content: first(input, 'content', 'CodeContent') }] } };
   if (file && /^(edit|multiedit|patch|editfile|replacefilecontent|multireplacefilecontent|notebookedit|strreplace|applypatch)$/.test(name)) return { name: 'edit_file', input: { edits: [{ path: file, search: first(input, 'old_string', 'oldString'), replace: first(input, 'new_string', 'newString') }] } };
   if (file && /^(read|readfile|viewfile|view)$/.test(name)) return { name: 'read_file', input: { path: file } };

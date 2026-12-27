@@ -80,7 +80,7 @@ export function LearningPanel({ projects, onAttention }: { projects: ProjectChoi
 
   const startEdit = (item: LearningItem) => {
     setEditing(item.id);
-    setDrafts((current) => ({ ...current, [item.id]: item.kind === 'skill' ? item.body : item.text }));
+    setDrafts((current) => ({ ...current, [item.id]: item.kind === 'skill' ? item.body : item.kind === 'memory' ? item.content : item.text }));
   };
 
   if (!projects.length) return null;
@@ -92,7 +92,7 @@ export function LearningPanel({ projects, onAttention }: { projects: ProjectChoi
     <section aria-label="Learned from runs" className="space-y-5">
       <div className="space-y-2">
         <p className="max-w-2xl text-[13px] leading-5 text-ink-400">
-          After a run changes files and a check fails and then passes, or the agent had to correct itself, it may propose lessons and one skill. Later runs in the project use only what you approve here. {LESSON_NOTE}
+          After a run changes files and a check fails and then passes, or the agent had to correct itself, it may propose lessons, one skill, or a memory to save. Nothing is saved until you approve it. Later runs in the project use only what you approve here. {LESSON_NOTE}
         </p>
         {projects.length > 1 && (
           <Field label="Project" className="max-w-xs">
@@ -132,10 +132,20 @@ export function LearningPanel({ projects, onAttention }: { projects: ProjectChoi
                     </p>
                     <ul className="mt-2 space-y-3">
                       {proposal.items.map((item) => {
-                        const kind = item.kind === 'lesson' ? 'lesson' : `skill ${item.name}`;
+                        const kind = item.kind === 'lesson' ? 'lesson' : item.kind === 'memory' ? 'memory' : `skill ${item.name}`;
                         return (
                           <li key={item.id} className="space-y-2">
-                            {item.kind === 'lesson' ? (
+                            {item.kind === 'memory' ? (
+                              <>
+                                <p className="text-[13px] font-medium text-ink-200">Memory to save: {item.path}</p>
+                                <p className="text-[13px] text-ink-400">Nothing is saved until you approve. The text below is exactly what is saved.</p>
+                                {editing === item.id ? (
+                                  <textarea aria-label="Edit the memory text" className={`${field} min-h-32 py-2 font-mono`} value={drafts[item.id] ?? item.content} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: event.target.value }))} />
+                                ) : (
+                                  <pre className="max-h-64 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 p-2 font-mono text-[13px] text-ink-200">{item.content}</pre>
+                                )}
+                              </>
+                            ) : item.kind === 'lesson' ? (
                               <>
                                 <p className="text-[13px] font-medium text-ink-200">Lesson to keep</p>
                                 {editing === item.id ? (

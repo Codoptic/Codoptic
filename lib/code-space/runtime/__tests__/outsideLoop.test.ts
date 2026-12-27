@@ -147,7 +147,9 @@ describe('an outside call in Codoptic’s words', () => {
     expect(asOwnCall('run_command', { CommandLine: 'ls' }, '/p')).toEqual({ name: 'run_command', input: { command: 'ls' } });
     expect(asOwnCall('shell', { command: 'ls', workdir: '/p' }, '/p')).toEqual({ name: 'run_command', input: { command: 'ls' } });
     expect(asOwnCall('edit_file', { paths: ['/p/a.ts'] }, '/p')).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts' }] } });
-    expect(asOwnCall('write_file', { Path: '/p/a.ts' }, '/p')).toEqual({ name: 'create_files', input: { files: [{ path: 'a.ts', content: '' }] } });
+    // Only the file is named: no empty before and after is made up.
+    expect(asOwnCall('write_file', { Path: '/p/a.ts' }, '/p')).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts' }] } });
+    expect(asOwnCall('replace_file_content', { Path: '/p/a.ts' }, '/p')).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts' }] } });
     expect(asOwnCall('Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' }, '/p')).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'a', replace: 'b' }] } });
     expect(asOwnCall('Read', { file_path: '/else/a.ts' }, '/p')).toEqual({ name: 'read_file', input: { path: '/else/a.ts' } });
     expect(asOwnCall('mcp__x__y', { q: 1 }, '/p')).toEqual({ name: 'mcp__x__y', input: { q: 1 } });

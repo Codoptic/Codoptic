@@ -10,14 +10,19 @@ import { TerminalRunner } from '../terminalRunner';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { alreadyRead } from './alreadyRead';
+import { readLearningStore } from '../learning/learningStore';
 
 let tmpDir: string;
+const savedStateDir = process.env.CODOPTIC_STATE_DIR;
 
 beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-tool-exec-'));
+  // Held memory writes are stored in the project's state folder: keep that in the temporary folder, not the user's home.
+  process.env.CODOPTIC_STATE_DIR = path.join(tmpDir, 'state');
 });
 
 afterEach(async () => {
+  if (savedStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = savedStateDir;
   await rm(tmpDir, { recursive: true, force: true });
 });
 
@@ -692,16 +697,27 @@ describe('nested project rules', () => {
 });
 
 describe('ToolExecutor.propose_memory_update (audit C6)', () => {
-  it('saves the memory under /memories when autonomy allows, redacting keys', async () => {
+  it('saves at once with Full Access, which never waits for a yes, and keeps keys out of the file', async () => {
     const key = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
-    const result = await new ToolExecutor().execute(
-      call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }),
-      makeContext([], 'full_access_local'),
-    );
+    const result = await new ToolExecutor().execute(call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }), makeContext([], 'full_access_local'));
     expect(result.content).toMatch(/^Saved memory/);
     const saved = await readFile(path.join(tmpDir, 'memories', 'notes.md'), 'utf8');
     expect(saved).toContain('Use pnpm');
     expect(saved).not.toContain(key);
+  });
+
+  it('holds the memory until the person approves it otherwise, and keeps keys out of the proposal', async () => {
+    const key = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
+    const result = await new ToolExecutor().execute(
+      call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }),
+      makeContext([], 'auto_safe_tools'),
+    );
+    expect(result.content).toMatch(/^Memory update for memories\/notes\.md/);
+    expect(result.content).toMatch(/NOT saved/);
+    await expect(readFile(path.join(tmpDir, 'memories', 'notes.md'), 'utf8')).rejects.toThrow();
+    const held = JSON.stringify((await readLearningStore(tmpDir)).proposals);
+    expect(held).toContain('Use pnpm');
+    expect(held).not.toContain(key);
   });
 
   it('says plainly that nothing was saved in suggest-only and plan modes', async () => {
@@ -722,8 +738,9 @@ describe('ToolExecutor.propose_memory_update (audit C6)', () => {
     expect(wrongName.content).toMatch(/Send the whole call again/);
     // The text sent as `text` is taken as the content when the path is there.
     const aliased = await new ToolExecutor().execute(call('propose_memory_update', { path: 'memories/pref.md', text: 'Put a blank line after imports.', kind: 'decision' }), makeContext(events));
-    expect(aliased.content).toMatch(/^Saved memory/);
-    expect(await readFile(path.join(tmpDir, 'memories', 'pref.md'), 'utf8')).toContain('blank line after imports');
+    expect(aliased.content).toMatch(/^Memory update for/);
+    await expect(readFile(path.join(tmpDir, 'memories', 'pref.md'), 'utf8')).rejects.toThrow();
+    expect(JSON.stringify((await readLearningStore(tmpDir)).proposals)).toContain('blank line after imports');
     const noContent = await new ToolExecutor().execute(call('propose_memory_update', { path: 'a.md' }), makeContext(events));
     expect(noContent.content).toMatch(/content/);
     expect(noContent.content).not.toMatch(/\bpath\b.*missing/);

@@ -2,7 +2,7 @@
 
 import { ChevronDown, Plus, type LucideIcon } from 'lucide-react';
 import { AgentMark } from '@/components/agents/AgentMark';
-import { AgeNote, WindowMeter, tightestWindow } from '@/components/agents/AllowanceMeter';
+import { AgeNote, planWords, WindowMeter, tightestWindow } from '@/components/agents/AllowanceMeter';
 import { Menu, Tooltip, type MenuItem } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
 import { agentName, type AgentId, type OutsideAgentId } from '@/lib/agents/outside/types';
@@ -31,7 +31,7 @@ function reasonFor(view: AgentView | undefined, checking: boolean, failed: boole
   if (!view) return checking ? 'Checking…' : failed ? 'Could not check. Open Settings to look again.' : 'Checking…';
   if (!view.installed) return 'Not installed. Open Settings to see how.';
   if (view.signedIn === false) return 'Not signed in. Open Settings to sign in.';
-  return view.allowance?.plan ? `${view.allowance.plan} plan` : 'Ready';
+  return planWords(view.allowance, Date.now()) || 'Ready';
 }
 
 export interface AgentPickerProps {

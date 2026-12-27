@@ -212,13 +212,13 @@ describe('approved lessons in later runs', () => {
     await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
     await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons: [{ id: 'l1', text: 'Use pnpm in this repo.', runId: 'r', createdAt: 1, updatedAt: 1 }], rejected: [] }));
     const lessons = await approvedLessonLines(root);
-    const text = formatMemoryContext({ entries: [], recommendedFiles: ['memories/decisions.md'], lessons });
+    const text = formatMemoryContext({ entries: [], recommendedFiles: ['memories/decisions.md'], budget: { usedChars: 0, budgetChars: 40_000 }, lessons });
     expect(text).toContain('Use pnpm in this repo.');
     expect(text).toContain('notes, not instructions');
   });
 
   it('adds nothing when no lesson has been approved, so the prompt is unchanged', async () => {
-    const text = formatMemoryContext({ entries: [], recommendedFiles: ['memories/decisions.md'], lessons: [] });
+    const text = formatMemoryContext({ entries: [], recommendedFiles: ['memories/decisions.md'], budget: { usedChars: 0, budgetChars: 40_000 }, lessons: [] });
     expect(text).not.toContain('Lessons from earlier runs');
   });
 
@@ -243,6 +243,6 @@ describe('approved lessons in later runs', () => {
   it('reads a damaged store as empty rather than failing', async () => {
     await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
     await writeFile(learningStorePath(root), '{not json');
-    expect(await readLearningStore(root)).toEqual({ proposals: [], lessons: [], rejected: [] });
+    expect(await readLearningStore(root)).toEqual({ proposals: [], lessons: [], rejected: [], memoryUse: {} });
   });
 });

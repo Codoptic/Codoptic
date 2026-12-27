@@ -39,7 +39,9 @@ export interface SkillDraft {
 
 export type LearningItem =
   | { id: string; kind: 'lesson'; text: string; fingerprint: string }
-  | { id: string; kind: 'skill'; name: string; description: string; body: string; content: string; fingerprint: string };
+  | { id: string; kind: 'skill'; name: string; description: string; body: string; content: string; fingerprint: string }
+  /** A run's wish to save a project memory. Written only when a person approves it. */
+  | { id: string; kind: 'memory'; path: string; content: string; reason: string; fingerprint: string };
 
 export interface LearningProposal {
   id: string;
@@ -55,6 +57,8 @@ export interface LearningStore {
   lessons: Lesson[];
   /** Fingerprints of items never to propose again: rejected, deleted, or replaced by an edit or an approval. */
   rejected: string[];
+  /** When each project memory was last given to a run or read, by its path. Bounded to the newest MAX_MEMORY_USE. */
+  memoryUse: Record<string, number>;
 }
 
 export interface ProposalInput {
@@ -64,7 +68,11 @@ export interface ProposalInput {
   skill?: SkillDraft | null;
 }
 
-const EMPTY: LearningStore = { proposals: [], lessons: [], rejected: [] };
+const EMPTY: LearningStore = { proposals: [], lessons: [], rejected: [], memoryUse: {} };
+
+export const MAX_MEMORY_USE = 200;
+/** A memory write held for a decision is refused above this size, so a person can read all of it before approving. */
+export const MAX_MEMORY_PROPOSAL_CHARS = 12_000;
 
 export function learningStorePath(root: string): string {
   return projectStatePath(root, 'learning', 'learning.json');
@@ -77,7 +85,7 @@ export function cleanText(text: string, max: number): string {
 }
 
 /** Same meaning, same fingerprint: case and spacing do not make a rejected lesson new again. */
-export function fingerprint(kind: 'lesson' | 'skill', text: string): string {
+export function fingerprint(kind: 'lesson' | 'skill' | 'memory', text: string): string {
   const normal = text.toLowerCase().replace(/\s+/g, ' ').trim();
   return createHash('sha256').update(`${kind}\n${normal}`).digest('hex').slice(0, 24);
 }
@@ -99,7 +107,27 @@ export async function readLearningStore(root: string): Promise<LearningStore> {
     proposals: Array.isArray(value.proposals) ? value.proposals.filter(isProposal).slice(-MAX_PENDING_PROPOSALS) : [],
     lessons: Array.isArray(value.lessons) ? value.lessons.filter(isLesson).slice(0, MAX_LESSONS) : [],
     rejected: Array.isArray(value.rejected) ? value.rejected.filter((item): item is string => typeof item === 'string').slice(-MAX_REJECTED) : [],
+    memoryUse: isUsageRecord(value.memoryUse) ? value.memoryUse : {},
   };
+}
+
+function isUsageRecord(value: unknown): value is Record<string, number> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((item) => typeof item === 'number'));
+}
+
+/** When each project memory was last used, by path. A memory with no record counts from its file's last change. */
+export async function readMemoryUse(root: string): Promise<Record<string, number>> {
+  return (await readLearningStore(root)).memoryUse;
+}
+
+/** Notes that the given memories were used at this time. Only the newest MAX_MEMORY_USE paths are kept. */
+export async function recordMemoryUse(root: string, paths: string[], at: number): Promise<void> {
+  if (!paths.length) return;
+  await updateLearningStore(root, async (store) => {
+    for (const memoryPath of paths) store.memoryUse[memoryPath] = at;
+    const newest = Object.entries(store.memoryUse).sort((a, b) => b[1] - a[1]).slice(0, MAX_MEMORY_USE);
+    store.memoryUse = Object.fromEntries(newest);
+  });
 }
 
 function isProposal(value: unknown): value is LearningProposal {
@@ -193,6 +221,30 @@ export async function addProposal(root: string, input: ProposalInput): Promise<L
       createdAt: Date.now(),
       files: input.files.slice(0, MAX_LISTED_FILES).map((file) => cleanText(file, 200)),
       items,
+    };
+    store.proposals.push(proposal);
+    store.proposals = store.proposals.slice(-MAX_PENDING_PROPOSALS);
+    return proposal;
+  });
+}
+
+/**
+ * Holds a memory a run wants to save as a proposal, like a lesson: nothing is written until a person approves it. Returns
+ * null when the same memory has been held, approved or rejected before.
+ */
+export async function addMemoryProposal(root: string, input: { runId: string; path: string; content: string; reason: string }): Promise<LearningProposal | null> {
+  const content = redactSecretText(input.content).replace(/\r\n?/g, '\n').trim();
+  const reason = cleanText(input.reason, MAX_LESSON_CHARS);
+  return updateLearningStore(root, async (store) => {
+    const fp = fingerprint('memory', `${input.path}\n${content}`);
+    const seen = new Set<string>([...store.rejected, ...store.lessons.map((lesson) => fingerprint('lesson', lesson.text)), ...store.proposals.flatMap((proposal) => proposal.items.map((item) => item.fingerprint))]);
+    if (seen.has(fp)) return null;
+    const proposal: LearningProposal = {
+      id: newId('prop'),
+      runId: input.runId,
+      createdAt: Date.now(),
+      files: [cleanText(input.path, 200)],
+      items: [{ id: newId('item'), kind: 'memory', path: input.path, content, reason, fingerprint: fp }],
     };
     store.proposals.push(proposal);
     store.proposals = store.proposals.slice(-MAX_PENDING_PROPOSALS);

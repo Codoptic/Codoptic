@@ -294,7 +294,7 @@ describe('the independent check, with node:test', () => {
         const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
         if (tool === 'documents_to_follow') return call(tool, { documents: ['SPEC.md'], words: 'Rebuild it from SPEC.md' });
         // Asked with the document and the call alone, so nothing the reviewer said sways it.
-        if (tool === 'rule_applies') { expect(content).not.toContain('Not twice.'); return call(tool, { conditions: [{ words: 'number', in_input: 'double(', met: applies || content.includes('double(4)') }], applies: true }); }
+        if (tool === 'rule_applies') { expect(content).not.toContain('Not twice.'); return call(tool, { conditions: [{ words: 'number', in_input: 'double(', met: applies || content.includes('double(4)') ? 'yes' : 'no' }], applies: true }); }
         if (tool === 'points_to_check') return call(tool, { points: content.includes('The part:') ? [{ asked: 'Double gives twice the number', requirement: 'It doubles.', example: '4', expected: '8', calls: 'double' }] : [] });
         // Read as wrong: the first probe, and of the second ones only the call with 9.
         if (tool === 'read_result') return call(tool, { correct: 'twice', correct_kind: 'number', found: '', verdict: /"result": (?:12|27)/.test(content) ? 'wrong' : 'right', wrong_part: content.includes('"result": 27') ? '"result": 27' : '"result": 12', missing_part: '', why: 'Not twice.' });
@@ -303,6 +303,32 @@ describe('the independent check, with node:test', () => {
       });
       const result = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
       expect(result).toMatchObject({ status, open: status === 'failed' ? [] : ['P1'], faults: status === 'failed' ? [{ point: { id: 'P1' } }] : [] });
+    }
+  }, 30_000);
+
+  it('looks up in the project what a rule depends on, and drops the fault when it does not hold or cannot be shown', async () => {
+    await project('x * 3');
+    await writeFile(path.join(root, 'SPEC.md'), '# double\nDouble gives twice the number.\n');
+    for (const [found, status] of [['yes', 'failed'], ['no', 'unavailable'], ['not_shown', 'unavailable']] as const) {
+      answer(true);
+      const plain = mocked.getMockImplementation()!;
+      let looked = 0;
+      mocked.mockImplementation(async (...args: unknown[]) => {
+        const tool = (args[2] as ToolSpec[])[0]?.name;
+        const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+        if (tool === 'documents_to_follow') return call(tool, { documents: ['SPEC.md'], words: 'Rebuild it from SPEC.md' });
+        if (tool === 'rule_applies') return call(tool, { conditions: [{ words: 'a plain number', in_input: 'the kind of 4', met: content.includes('It gave:') ? found : 'not_shown' }], applies: true });
+        if (tool === 'points_to_check') return call(tool, { points: content.includes('The part:') ? [{ asked: 'Double gives twice the number', requirement: 'It doubles.', example: '4', expected: '8', calls: 'double' }] : [] });
+        if (tool === 'read_result') return call(tool, { correct: 'twice', correct_kind: 'number', found: '', verdict: 'wrong', wrong_part: '"result": 12', missing_part: '', why: 'Not twice.' });
+        if (!tool && content.includes('which nobody has looked up')) {
+          looked += 1;
+          expect(content).toContain('the kind of 4');
+        }
+        return plain(...(args as Parameters<typeof chatTurnWithTools>));
+      });
+      const result = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
+      expect(result.status).toBe(status);
+      expect(looked).toBe(found === 'yes' ? 2 : 1);
     }
   }, 30_000);
 
