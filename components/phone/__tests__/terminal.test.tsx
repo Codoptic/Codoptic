@@ -104,7 +104,11 @@ async function render(live = true) {
   document.body.appendChild(host);
   const root = createRoot(host);
   await act(async () => root.render(<TerminalPane project={{ id: 'demo', name: 'Demo' }} live={live} onSaid={vi.fn()} />));
-  await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+  // Loaded on demand, which takes longer on a busy machine.
+  await vi.waitFor(async () => {
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(host.querySelector('[role="tab"], [role="alert"]')).not.toBeNull();
+  }, { timeout: 10_000 });
   return { host, root };
 }
 const button = (host: HTMLElement, label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;

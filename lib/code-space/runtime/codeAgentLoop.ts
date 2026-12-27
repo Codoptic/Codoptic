@@ -107,6 +107,8 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
   return findOpenProof({ root: ctx.root, task, ledger: ctx.ledger, files }).catch(() => []);
 }
 /** Tools that end or pause the run, start helpers, or change what is offered: the model calls these itself, never a script. */
+/** Starts the answer to a question that was turned back before the person saw it. */
+const NOT_ASKED = 'Not asked yet.';
 const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
@@ -677,6 +679,7 @@ export class CodeAgentLoop {
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
+  private askChecked = false;
   private heldTurnedBack = false;
 
   /**
@@ -702,7 +705,9 @@ export class CodeAgentLoop {
     // An exported thread was seeded by an earlier run; do not stack the rules a second time.
     this.constitutionSeeded = true;
     // Questions the person already answered in this conversation: a first re-ask is turned back (live probe P07).
-    this.earlierAsks = messages.filter((message) => message.role === 'assistant' && message.toolCalls?.some((item) => item.name === 'ask_clarifying_questions')).length;
+    // One that was held back never reached the person, so it was not answered.
+    const held = new Set(messages.flatMap((message) => message.toolResults ?? []).filter((item) => item.content.startsWith(NOT_ASKED)).map((item) => item.toolCallId));
+    this.earlierAsks = messages.filter((message) => message.role === 'assistant' && message.toolCalls?.some((item) => item.name === 'ask_clarifying_questions' && !held.has(item.id))).length;
     // A saved thread may end on a call whose result was never recorded; providers reject that.
     this.messages.push(...repairToolPairing(messages.map((message) => ({ ...message }))));
   }
@@ -2049,7 +2054,16 @@ export class CodeAgentLoop {
       // A question ends the turn and puts the answer in the chat, where a password or code must never go.
       this.heldTurnedBack = true;
       result = {
-        content: 'Not asked yet. The page you have open waits for something only the person may enter. If your question is about that, use user_browser with action "hand_over" and text saying what to do: they do it on the live page and you go on by yourself. If it is about something else, ask again.',
+        content: `${NOT_ASKED} The page you have open waits for something only the person may enter. If your question is about that, use user_browser with action "hand_over" and text saying what to do: they do it on the live page and you go on by yourself. If it is about something else, ask again.`,
+        isError: true,
+        recoverable: true,
+      };
+    } else if (call.name === 'ask_clarifying_questions' && this.earlierAsks === 0 && !this.askChecked && opts.task) {
+      // Once, before the person is interrupted. Live, 27 December 2026: told "a node:test file ... Do not ask me anything", the
+      // planner asked which test runner to use, because a skill it had read said that choice is the person's.
+      this.askChecked = true;
+      result = {
+        content: `${NOT_ASKED} Check your questions against the person's own message first:\n<message>\n${opts.task.slice(0, 2_000).replaceAll('</message>', '')}\n</message>\nIts words come before any skill or habit. If it already settles these questions, or asks you not to ask, decide the rest yourself, go on, and say what you assumed. If a question is still open and a wrong guess would waste real work, or the message asks you to check with them, call ask_clarifying_questions again with only those questions.`,
         isError: true,
         recoverable: true,
       };

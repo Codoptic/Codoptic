@@ -76,6 +76,16 @@ async function run(withEarlierAsk: boolean): Promise<{ results: string[]; ctx: C
 }
 
 describe('asking again after the person answered', () => {
+  it('does not count a question that was held back as one the person answered', async () => {
+    const loop = new CodeAgentLoop();
+    loop.importThread([
+      { role: 'system', content: 'System contract.' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'old', name: 'ask_clarifying_questions', input: { questions: QUESTIONS } }] },
+      { role: 'tool', content: '', toolResults: [{ toolCallId: 'old', content: 'Not asked yet. Check your questions' }] },
+    ]);
+    expect((loop as unknown as { earlierAsks: number }).earlierAsks).toBe(0);
+  });
+
   it('turns back the first re-ask with the reason, and lets the next one through', async () => {
     const { results, ctx } = await run(true);
     expect(results.join('\n')).toMatch(/already answered/);
@@ -83,8 +93,11 @@ describe('asking again after the person answered', () => {
     expect(ctx.planClarification?.questions).toHaveLength(1);
   });
 
-  it('lets the first ask through when no question was asked before', async () => {
+  it('holds the first question once against the person’s own message, then lets it through', async () => {
     const { results, ctx } = await run(false);
+    const held = results.filter((text) => text.includes('Not asked yet'));
+    expect(held).toHaveLength(1);
+    expect(held[0]).toContain('Cache it in Redis, not in memory.');
     expect(results.join('\n')).not.toMatch(/already answered/);
     expect(ctx.planClarification?.questions).toHaveLength(1);
   });
