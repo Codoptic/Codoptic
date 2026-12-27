@@ -82,7 +82,7 @@ const currentBranch = (root: string) => runGit(root, ['symbolic-ref', '-q', '--s
 async function defaultBranchOf(root: string, branches: BranchChoice[]): Promise<string | null> {
   const remote = await runGit(root, ['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).catch(() => '');
   if (remote) return remote.replace(/^origin\//, '');
-  return ['main', 'master'].find((name) => branches.some((branch) => branch.name === name && !branch.remote)) ?? null;
+  return ['main', 'master'].find((name) => branches.some((branch) => branch.name === name)) ?? null;
 }
 
 async function remoteFor(root: string, branch: string): Promise<string | null> {
@@ -377,9 +377,10 @@ async function commit(root: string, action: Extract<GitAction, { do: 'commit' }>
   return { ok: true, said: `Committed ${plural(chosen.length, 'file')} as ${hash}.`, hash };
 }
 
-async function pushTo(root: string, branch: string, remote: string): Promise<GitResult> {
+async function pushTo(root: string, branch: string, remote: string, defaultBranch: string | null): Promise<GitResult> {
   const merge = await configOf(root, `branch.${branch}.merge`);
-  const target = merge?.startsWith('refs/heads/') ? merge : `refs/heads/${branch}`;
+  // A branch made from origin/main follows main. Pushing it means putting this branch up, never adding to main unasked.
+  const target = merge?.startsWith('refs/heads/') && merge !== `refs/heads/${defaultBranch}` ? merge : `refs/heads/${branch}`;
   // One branch, by name, without force: git refuses a push that would lose commits on the remote.
   try {
     await runGit(root, ['push', '-u', remote, `refs/heads/${branch}:${target}`], { timeout: PUSH_TIMEOUT });
@@ -402,7 +403,7 @@ async function push(root: string, confirmDefault: boolean): Promise<GitResult> {
   if (branch === defaultBranch && !confirmDefault) throw new GitRefusal('confirm_default', `${branch} is the default branch. Push it?`, 409);
   const remote = await remoteFor(root, branch);
   if (!remote) throw new GitRefusal('no_remote', 'There is no remote to push to yet. Add one on your Mac.', 409);
-  return pushTo(root, branch, remote);
+  return pushTo(root, branch, remote, defaultBranch);
 }
 
 async function pull(root: string): Promise<GitResult> {
@@ -478,6 +479,10 @@ async function undoDiscard(root: string, stamp: string): Promise<GitResult> {
   } catch {
     throw new GitRefusal('failed', 'Not put back. The copy could not be read.', 409);
   }
+  // Checked before anything is touched: what was written since the discard is newer than the copy.
+  const since = new Set((await readGitChanges(root)).files.flatMap((file) => [file.path, ...(file.oldPath ? [file.oldPath] : [])]));
+  const newer = paths.find((file) => since.has(file));
+  if (newer) throw new GitRefusal('changed', `Not put back. ${newer} has changed since, and putting the old one back would lose that.`, 409);
   for (const file of paths.filter(safeRelative)) {
     const inCopy = await runGit(root, ['cat-file', '-e', `${copy}:${file}`]).then(() => true, () => false);
     // Only the files come back. The index is left as it is, so an untracked file is untracked again.
@@ -506,7 +511,7 @@ async function openPull(root: string, action: Extract<GitAction, { do: 'open_pul
   const remote = await remoteFor(root, branch);
   if (!remote) throw new GitRefusal('no_remote', 'There is no remote to push to yet. Add one on your Mac.', 409);
   // The branch goes up first, so the pull request has something to show. Pushing an up-to-date branch is a no-op.
-  await pushTo(root, branch, remote);
+  await pushTo(root, branch, remote, defaultBranch);
   const args = ['pr', 'create', '--title', action.title, '--body', action.body || action.title, ...(action.base ? ['--base', action.base] : []), ...(action.draft ? ['--draft'] : [])];
   const made: GhResult = await gh(args, root, 90_000);
   if (!made.ok) {

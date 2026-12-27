@@ -210,7 +210,30 @@ describe('pushing and pulling', () => {
   });
 });
 
+describe('a branch that follows main', () => {
+  it.each([true, false])('goes up under its own name and adds nothing to main (main kept here: %s)', async (kept) => {
+    git(root, 'switch', '-q', '-c', 'work', '--track', 'origin/main');
+    if (!kept) git(root, 'branch', '-q', '-D', 'main');
+    place('a.txt', 'work\n');
+    await act({ do: 'commit', requestId: 'commit-0060', files: ['a.txt'], message: 'Work' });
+    const main = git(remote, 'rev-parse', 'main');
+    expect((await act({ do: 'push', requestId: 'push-00060' })).body).toMatchObject({ ok: true });
+    expect(git(remote, 'rev-parse', 'main')).toBe(main);
+    expect(git(remote, 'rev-parse', 'work')).toBe(git(root, 'rev-parse', 'HEAD'));
+  });
+});
+
 describe('discarding and putting back', () => {
+  it('does not put an old copy over what was written since', async () => {
+    place('a.txt', 'changed\n');
+    place('n.txt', 'first\n');
+    const { undoId } = (await act({ do: 'discard', requestId: 'discard-060', files: ['a.txt', 'n.txt'] })).body as { undoId: string };
+    place('n.txt', 'newer\n');
+    expect((await act({ do: 'undo_discard', requestId: 'undo-00060', undoId })).body).toMatchObject({ ok: false, code: 'changed' });
+    expect(read('n.txt')).toBe('newer\n');
+    expect(read('a.txt')).toBe('one\n');
+  });
+
   it('keeps a copy, discards, and puts everything back on undo', async () => {
     place('a.txt', 'changed\n');
     place('new file.txt', 'hello\n');
