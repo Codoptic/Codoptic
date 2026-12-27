@@ -91,7 +91,7 @@ import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool }
 import { computer } from './tools/computerTool';
 import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
-import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, pullRequestStatus, replyToReview } from './tools/vcsTools';
+import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
@@ -566,6 +566,8 @@ export class ToolExecutor implements ToolHost {
           return await replyToReview(this, call, ctx);
         case 'merge_branch':
           return await mergeBranchTool(this, call, ctx);
+        case 'merge_state':
+          return await mergeStateTool(this, call, ctx);
         case 'exit_plan_mode':
           ctx.permissionMode = 'code';
           return {

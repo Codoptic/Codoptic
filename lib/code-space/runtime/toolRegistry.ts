@@ -790,6 +790,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'check_logs', description: 'Read the failing steps of a GitHub Actions run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'reply_to_review', description: 'Reply in a pull request review thread on GitHub.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'merge_branch', description: 'Merge a branch into the checked-out branch.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'merge_state', description: 'Show, finish or cancel the merge that is open in the project.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'exit_plan_mode', description: 'Leave plan mode so implementation tools are available.', riskLevel: 'medium', permission: 'approval_required' },
     { name: 'ask_clarifying_questions', description: 'Ask the user a question before continuing.', riskLevel: 'safe', permission: 'auto' },
     { name: 'load_tools', description: 'Load on-demand tools into this run.', riskLevel: 'safe', permission: 'auto' },

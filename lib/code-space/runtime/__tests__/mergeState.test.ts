@@ -106,6 +106,18 @@ describe('continueMerge', () => {
   });
 });
 
+describe('continueMerge with what the run changed itself', () => {
+  it('commits a fix outside the merge that the run made, also when a file of the merge is gone', async () => {
+    await writeFile(path.join(repo, 'shared.txt'), 'one\nRESOLVED\nthree\n');
+    await writeFile(path.join(repo, 'other.txt'), 'fixed to fit\n');
+    await writeFile(path.join(repo, 'n\u00e9w file.txt'), 'new\n');
+    const outcome = await continueMerge(repo, pass, ['other.txt', 'n\u00e9w file.txt', 'gone-long-ago.txt']);
+    expect(outcome).toMatchObject({ ok: true });
+    expect(git(repo, 'show', 'HEAD:other.txt')).toBe('fixed to fit');
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+  });
+});
+
 describe('abortMerge', () => {
   it('ends the merge and puts the branch back exactly where it was before', async () => {
     const before = git(repo, 'rev-parse', 'HEAD');

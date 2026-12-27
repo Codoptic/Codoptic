@@ -35,7 +35,7 @@ function markerExcess(root: string, file: string): number {
 }
 
 function git(root: string, args: string[]) {
-  return spawnSync('git', hardenGitArgs(['-C', root, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV), maxBuffer: 16 * 1024 * 1024 });
+  return spawnSync('git', hardenGitArgs(['-c', 'core.quotePath=false', '-C', root, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV), maxBuffer: 16 * 1024 * 1024 });
 }
 
 /**
@@ -129,10 +129,11 @@ export function mergeSettlement(root: string, touched: string[]): { unresolved: 
  * any exist rather than commit or discard them.
  */
 export function uncommittedOutsideMerge(root: string, touched: string[]): string[] {
-  const lines = (git(root, ['status', '--porcelain', '--untracked-files=no']).stdout ?? '').split('\n').filter(Boolean);
-  return lines
-    .map((line) => line.slice(3).split(' -> ').pop() ?? '')
-    .filter((file) => file && !touched.includes(file));
+  return changedFiles(root, ['--untracked-files=no']).filter((file) => !touched.includes(file));
+}
+
+function changedFiles(root: string, options: string[] = []): string[] {
+  return (git(root, ['status', '--porcelain', '-z', '--no-renames', ...options]).stdout ?? '').split('\0').filter(Boolean).map((line) => line.slice(3));
 }
 
 const SETTLE_INSTRUCTIONS = 'Edit each file to settle its conflict markers, then call merge_state with action continue.';
@@ -142,14 +143,14 @@ export type ContinueOutcome =
   | { ok: false; reason: string };
 
 /**
- * Commits an open merge once it is settled and the checks pass. Only the merge's own paths are staged, so the person's
- * other work is never committed; a commit hook that refuses leaves the merge open to fix.
+ * Commits an open merge once it is settled and the checks pass. Only the merge's own paths are staged, and those in `own`, which the
+ * run changed to make the two sides work together, so the person's other work is never committed; a commit hook that refuses leaves the merge open to fix.
  */
-export async function continueMerge(root: string, checks: () => Promise<{ ok: boolean; output: string }> | { ok: boolean; output: string }): Promise<ContinueOutcome> {
+export async function continueMerge(root: string, checks: () => Promise<{ ok: boolean; output: string }> | { ok: boolean; output: string }, own: string[] = []): Promise<ContinueOutcome> {
   if (!mergeInProgress(root)) return { ok: false, reason: 'No merge is open in this project.' };
-  const touched = mergeTouchedPaths(root);
+  const touched = [...new Set([...mergeTouchedPaths(root), ...own])];
   const personal = uncommittedOutsideMerge(root, touched);
-  if (personal.length) return { ok: false, reason: `Your uncommitted changes in ${personal.join(', ')} are not part of this merge, so nothing was committed. Commit or put them aside first.` };
+  if (personal.length) return { ok: false, reason: `The person's uncommitted changes in ${personal.join(', ')} are not part of this merge, so nothing was committed. Leave them as they are and tell the person.` };
   // A conflicted file the agent has finished (no marker of its own left) is marked resolved, as `git add` does.
   const finished = unmergedFiles(root).filter((file) => markerExcess(root, file) <= 0);
   if (finished.length) git(root, ['add', '--', ...finished]);
@@ -158,7 +159,10 @@ export async function continueMerge(root: string, checks: () => Promise<{ ok: bo
   if (settled.markers.length) return { ok: false, reason: `These files still have conflict markers: ${settled.markers.join(', ')}. Remove them. ${SETTLE_INSTRUCTIONS}` };
   const verified = await checks();
   if (!verified.ok) return { ok: false, reason: `The checks fail on the merged files, so the merge is still open. Fix them and call merge_state with action continue again.\n${verified.output}` };
-  if (touched.length) git(root, ['add', '-A', '--', ...touched]);
+  // Only what differs is named: git stages nothing at all when one name matches no file.
+  const staged = changedFiles(root, ['--untracked-files=all']).filter((file) => touched.includes(file));
+  const added = staged.length ? git(root, ['add', '-A', '--', ...staged]) : null;
+  if (added && added.status !== 0) return { ok: false, reason: `The merged files could not be staged, so the merge is still open: ${(added.stderr || '').split('\n')[0]}` };
   const identity = ['user.name', 'user.email'].every((key) => (git(root, ['config', '--get', key]).stdout ?? '').trim().length > 0)
     ? []
     : ['-c', 'user.name=Codoptic', '-c', 'user.email=run@codoptic.invalid'];
@@ -174,7 +178,7 @@ export async function continueMerge(root: string, checks: () => Promise<{ ok: bo
 export function abortMerge(root: string): { ok: true } | { ok: false; reason: string } {
   if (!mergeInProgress(root)) return { ok: false, reason: 'No merge is open in this project.' };
   const personal = uncommittedOutsideMerge(root, mergeTouchedPaths(root));
-  if (personal.length) return { ok: false, reason: `Your uncommitted changes in ${personal.join(', ')} are not part of this merge, so nothing was aborted. Commit or put them aside first.` };
+  if (personal.length) return { ok: false, reason: `Uncommitted changes in ${personal.join(', ')} are not part of this merge and could be lost, so nothing was aborted. Undo your own there; leave the person's as they are and tell them.` };
   const aborted = git(root, ['merge', '--abort']);
   return aborted.status === 0 ? { ok: true } : { ok: false, reason: `The merge could not be aborted: ${(aborted.stderr || '').split('\n')[0]}` };
 }

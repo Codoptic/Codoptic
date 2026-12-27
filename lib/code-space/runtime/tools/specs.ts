@@ -982,11 +982,21 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'merge_branch',
     description:
-      'Bring a branch (a helper\'s or a run copy\'s) into the checked-out branch with a merge commit. Refused on a dirty tree. A conflict is stopped and reported with both sides; resolve true keeps the merge open to settle it. Approval gated.',
+      'Bring a branch (a helper\'s or a run copy\'s) into the checked-out branch with a merge commit. Refused on a dirty tree. A conflict is stopped and reported with both sides; resolve true keeps the merge open to settle it with merge_state. Approval gated.',
     inputSchema: {
       type: 'object',
       properties: { branch: { type: 'string' }, resolve: { type: 'boolean' } },
       required: ['branch'],
+    },
+  },
+  {
+    name: 'merge_state',
+    description:
+      'Work on a merge that stopped on conflicts. status: each conflict with both sides and what they came from. continue: after you have edited the files, runs the project\'s checks and commits only the merge. abort: puts the branch back as it was before. Continue and abort are approval gated.',
+    inputSchema: {
+      type: 'object',
+      properties: { action: { type: 'string', enum: ['status', 'continue', 'abort'] } },
+      required: ['action'],
     },
   },
   {
@@ -1257,7 +1267,7 @@ export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new
 }
 
 /** Git and pull request tools that are not core: loaded with load_tools when a task needs them. */
-const PULL_REQUEST_TOOL_NAMES = new Set(['create_pull_request', 'pull_request_status', 'check_logs', 'reply_to_review', 'merge_branch']);
+const PULL_REQUEST_TOOL_NAMES = new Set(['create_pull_request', 'pull_request_status', 'check_logs', 'reply_to_review', 'merge_branch', 'merge_state']);
 
 const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
   { label: 'Reverse engineering, for "study this app" or "how does this shipped app, package, archive, web bundle or recorded traffic work": start with reverse_open, which loads the rest. They read the thing in place, with evidence for each fact, so do not unpack it in the shell', match: (name) => name.startsWith('reverse_') },

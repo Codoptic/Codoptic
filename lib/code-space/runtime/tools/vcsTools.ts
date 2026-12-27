@@ -258,7 +258,7 @@ function formatMerge(outcome: MergeOutcome, branch: string): { content: string; 
     case 'conflict':
       if (outcome.kept)
         return {
-          content: `Merging ${branch} has conflicts in ${outcome.files.map((file) => file.path).join(', ')}. The merge is still open. Edit each file to settle its conflict markers, then call merge_state with action continue to finish the merge.\n${conflictText(outcome.files)}`,
+          content: `Merging ${branch} has conflicts in ${outcome.files.map((file) => file.path).join(', ')}. The merge is still open. Edit each file to settle its conflict markers, then call merge_state with action continue to finish the merge (load_tools adds it when it is not listed).\n${conflictText(outcome.files)}`,
           isError: false,
         };
       return {
@@ -290,7 +290,7 @@ export async function mergeStateTool(host: ToolHost, call: ToolCall, ctx: CodeAg
   const outcome = await continueMerge(ctx.root, async () => {
     const result = await runValidationMatrix(host, { ...call, input: { changedPaths: mergeTouchedPaths(ctx.root) } }, ctx);
     return { ok: !result.isError && !result.refused, output: result.content };
-  });
+  }, [...ctx.ledger.keys()]);
   return outcome.ok ? { content: `Committed the merge as ${outcome.commit}. The checks pass.` } : { content: outcome.reason, isError: true, recoverable: true };
 }
 
