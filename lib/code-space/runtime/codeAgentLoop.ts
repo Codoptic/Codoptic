@@ -2182,6 +2182,7 @@ export class CodeAgentLoop {
       durationMs: Date.now() - startedAt,
       error: result.isError && !result.recoverable ? result.content : undefined,
       recoverable: result.isError && result.recoverable ? true : undefined,
+      ...(result.media ? { media: result.media } : {}),
     });
     await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
     return { result, stuck };

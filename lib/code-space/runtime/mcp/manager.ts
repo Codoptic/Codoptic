@@ -37,6 +37,7 @@ export function restartPauseMs(failures: number): number {
 export interface McpCallResult {
   text: string;
   images?: Array<{ mediaType: string; data: string }>;
+  links?: Array<{ uri: string; name: string }>;
   isError: boolean;
   truncated?: boolean;
   code?: string;
@@ -416,7 +417,7 @@ export class McpManager {
     }
     try {
       const result = await session.callTool(entry.tool, args, options);
-      return { text: result.text, images: result.images, isError: result.isError, truncated: result.truncated };
+      return { text: result.text, images: result.images, links: result.links, isError: result.isError, truncated: result.truncated };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
       if (code === 'mcp_sign_in_required') return this.signInAnswer(entry.server);

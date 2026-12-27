@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_RESULT_IMAGES, MAX_OUTPUT_BYTES, renderCallContent } from '../mcp/output';
+import { MAX_RESULT_IMAGES, MAX_OUTPUT_BYTES, MAX_RESULT_LINKS, renderCallContent } from '../mcp/output';
 
 // M8: structured content, pictures and resource links reach the model, within limits. A link is named, never opened.
 
@@ -30,6 +30,14 @@ describe('renderCallContent', () => {
   it('names a resource link without opening it', () => {
     const out = renderCallContent([{ type: 'resource_link', uri: 'https://example.test/doc', name: 'Doc' }]);
     expect(out.text).toBe('[resource link https://example.test/doc (Doc): not opened]');
+  });
+
+  it('gives the person each resource link with its address and name, and caps how many', () => {
+    const out = renderCallContent([{ type: 'resource_link', uri: 'https://example.test/doc', name: 'Doc' }]);
+    expect(out.links).toEqual([{ uri: 'https://example.test/doc', name: 'Doc' }]);
+    const many = Array.from({ length: MAX_RESULT_LINKS + 3 }, (_, i) => ({ type: 'resource_link', uri: `https://example.test/${i}`, name: `n${i}` }));
+    expect(renderCallContent(many).links).toHaveLength(MAX_RESULT_LINKS);
+    expect(renderCallContent([{ type: 'text', text: 'plain' }]).links).toEqual([]);
   });
 
   it('caps the whole text like any other output', () => {

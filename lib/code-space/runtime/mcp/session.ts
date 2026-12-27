@@ -49,6 +49,7 @@ interface QuestionClock {
 export interface CallOutcome {
   text: string;
   images?: Array<{ mediaType: string; data: string }>;
+  links?: Array<{ uri: string; name: string }>;
   isError: boolean;
   truncated: boolean;
   originalBytes: number;
@@ -217,7 +218,7 @@ export class McpSession {
     });
     const parts = Array.isArray(response.content) ? response.content : [];
     const rendered = renderCallContent(parts, response.structuredContent);
-    return { text: rendered.text, images: rendered.images, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes };
+    return { text: rendered.text, images: rendered.images, links: rendered.links, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes };
   }
 
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */
