@@ -1,3 +1,4 @@
+import { attachmentId, storePictures } from '@/lib/remote/attachments';
 import { breakClosingTag } from '@/lib/security/untrustedFrame';
 import { type ToolCall } from '@/lib/agent/providers';
 import { parseMcpToolName } from '../mcpRuntime';
@@ -168,6 +169,7 @@ export async function invokeMcp(
   const content = result.code === undefined
     ? frameServerText('mcp_output', ` server="${parsed.server}" tool="${parsed.tool}"`, `Output from the MCP server "${parsed.server}".`, result.text)
     : result.text;
-  const media = result.images?.length || result.links?.length ? { ...(result.images?.length ? { pictures: result.images } : {}), ...(result.links?.length ? { links: result.links } : {}) } : undefined;
+  const pictures = await storePictures(result.images ?? []).then((files) => files.map(attachmentId)).catch(() => []);
+  const media = pictures.length || result.links?.length ? { ...(pictures.length ? { pictures } : {}), ...(result.links?.length ? { links: result.links } : {}) } : undefined;
   return { content, isError: result.isError, recoverable: false, ...(result.images?.length ? { images: result.images } : {}), ...(media ? { media } : {}) };
 }

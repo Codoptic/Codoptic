@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolCall } from '@/lib/agent/providers';
 import type { CodeAgentContext } from '../tools/context';
+import { attachmentResponse } from '@/lib/remote/attachments';
 import { invokeMcp, toolSearch } from '../tools/integrationTools';
 
 // QA pass 3 X-14: what an MCP server writes reaches the model as a tool result and in tool_search output. Skill bodies were framed as data
@@ -48,6 +49,18 @@ describe('MCP tool output is framed as data (X-14)', () => {
   it('leaves the runtime\'s own messages (which carry a code) as they are', async () => {
     const out = await invokeMcp(host, call('mcp__docs__echo'), ctxWith({ text: 'The MCP server docs is not running.', isError: true, code: 'mcp_server_crashed' }));
     expect(out.content).toBe('The MCP server docs is not running.');
+  });
+});
+
+describe('a picture a tool server returns', () => {
+  it('goes to the model as a picture and to the tool line as a stored file, never as bytes in the event', async () => {
+    const data = Buffer.from('a picture, for the test').toString('base64');
+    const out = await invokeMcp(host, call('mcp__docs__draw'), ctxWith({ text: '', isError: false, images: [{ mediaType: 'image/png', data }] } as FakeResult));
+    expect(out.images).toEqual([{ mediaType: 'image/png', data }]);
+    expect(out.media?.pictures).toHaveLength(1);
+    expect(JSON.stringify(out.media)).not.toContain(data);
+    const shown = await attachmentResponse(out.media!.pictures![0]!);
+    expect([shown.status, shown.headers.get('content-type'), await shown.text()]).toEqual([200, 'image/png', 'a picture, for the test']);
   });
 });
 

@@ -346,13 +346,12 @@ function mentionForPath(filePath: string): SelectedMention {
 }
 
 /** A picture a tool returned: small on the line, and opened larger in a dialog. */
-function ToolPicture({ picture, label }: { picture: { mediaType: string; data: string }; label: string }) {
+function ToolPicture({ picture, label }: { picture: string; label: string }) {
   const [larger, setLarger] = useState(false);
-  const src = `data:${picture.mediaType};base64,${picture.data}`;
+  const src = `/api/code-space/attachment?id=${encodeURIComponent(picture)}`;
   return (
     <>
       <button type="button" onClick={() => setLarger(true)} aria-label={`Open the picture from ${label} larger`} className="ui-target rounded border border-ink-700 bg-ink-950 p-0.5 hover:border-accent">
-        {/* The data address is built from a picture already checked in agentTimeline.ts; next/image cannot show it. */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src={src} alt={`Picture from ${label}`} className="max-h-20 max-w-[160px] rounded object-contain" />
       </button>
@@ -404,8 +403,8 @@ export function ToolGroup({
       {item.calls.map((call) =>
         call.pictures?.length || call.links?.length ? (
           <div key={`media:${call.id}`} className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-1 py-1 font-normal">
-            {call.pictures?.map((picture, index) => (
-              <ToolPicture key={index} picture={picture} label={call.label} />
+            {call.pictures?.map((picture) => (
+              <ToolPicture key={picture} picture={picture} label={call.label} />
             ))}
             {call.links?.map((link) => (
               <a key={link.uri} href={link.uri} target="_blank" rel="noopener noreferrer" className="ui-row inline-flex min-h-11 max-w-full items-center gap-1.5 rounded px-1 text-accent hover:underline">

@@ -57,13 +57,11 @@ export interface AgentToolLine {
   filePath?: string;
   /** A stored research report this step wrote. */
   reportHref?: string;
-  /** Pictures a tool server returned, shown small on the line; each opens larger. */
-  pictures?: Array<{ mediaType: string; data: string }>;
+  /** Pictures a tool server returned, by their id in the attachment store: shown small on the line; each opens larger. */
+  pictures?: string[];
   /** Links a tool server returned that the person may open: http and https only. */
   links?: Array<{ uri: string; name: string }>;
 }
-
-const SHOWN_PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 /** The address as a safe link, or null for any other scheme (javascript:, file:, data:) or a broken address. */
 export function safeHttpLink(uri: string): string | null {
@@ -73,11 +71,6 @@ export function safeHttpLink(uri: string): string | null {
   } catch {
     return null;
   }
-}
-
-/** Only pictures of a type a browser shows, with base64 data, so a picture cannot carry markup. */
-function shownPictures(media: CodeSpaceAgentSession['toolCalls'][number]['media']): Array<{ mediaType: string; data: string }> {
-  return (media?.pictures ?? []).filter((picture) => SHOWN_PICTURE_TYPES.has(picture.mediaType) && /^[A-Za-z0-9+/]+={0,2}$/.test(picture.data));
 }
 
 /** Runtime set-up steps reported as tools; they belong in the run details, not the conversation. */
@@ -357,7 +350,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
   const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
-  const pictures = shownPictures(call.media);
+  const pictures = call.media?.pictures ?? [];
   const links = (call.media?.links ?? []).flatMap((link) => {
     const href = safeHttpLink(link.uri);
     return href ? [{ uri: href, name: link.name || href }] : [];

@@ -45,8 +45,8 @@ export interface ToolExecutionResult {
   parked?: boolean;
   /** Pictures for a model that takes images (read_file on a screenshot). */
   images?: ToolImage[];
-  /** Pictures and links a tool server returned, for the person's tool line. */
-  media?: { pictures?: Array<{ mediaType: string; data: string }>; links?: Array<{ uri: string; name: string }> };
+  /** Pictures (ids in the attachment store, so no event carries their bytes) and links a tool server returned, for the person's tool line. */
+  media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
 }
 
 export interface RecoverableToolFailure {

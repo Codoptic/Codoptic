@@ -72,6 +72,9 @@ export const AttachmentUploadSchema = z
 
 export const AttachmentsSchema = z.array(AttachmentUploadSchema).max(FILE_COUNT_MAX, `Attach at most ${FILE_COUNT_MAX} files to one message.`);
 
+/** A stored file's id, as the attachment routes take it. */
+export const attachmentId = (file: Pick<StoredFile, 'path'>): string => path.relative(storeRoot(), file.path);
+
 export interface StoredFile { name: string; kind: AttachedKind; path: string; size: number }
 
 /** Outside every project, in Codoptic's own state folder. */
@@ -124,7 +127,7 @@ export function storePictures(images: readonly ToolImage[]): Promise<StoredFile[
 
 const ID = /^[0-9a-f-]{36}\/[^/\\\0]{1,140}$/;
 
-/** One attached file for a page to show, by its id. Only what a person attached is in the store, and nothing in it can run in a page. */
+/** One attached file for a page to show, by its id. Only what a person attached or a tool server drew is in the store, and nothing in it can run in a page. */
 export async function attachmentResponse(id: string): Promise<Response> {
   const file = ID.test(id) ? await attachedFile(path.join(storeRoot(), id)) : null;
   const bytes = file && (await fs.readFile(file).catch(() => null));

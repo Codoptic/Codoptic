@@ -34,14 +34,14 @@ describe('ToolGroup media', () => {
           name: 'mcp__charts__render',
           label: 'Render chart',
           status: 'success' as const,
-          pictures: [{ mediaType: 'image/png', data: 'AAAA' }],
+          pictures: ['6f0d/1-picture-1.png'],
           links: [{ uri: 'https://example.test/chart', name: 'Source' }],
         },
       ],
     };
     act(() => root?.render(<ToolGroup item={item} />));
     const img = container.querySelector<HTMLImageElement>('img');
-    expect(img?.getAttribute('src')).toBe('data:image/png;base64,AAAA');
+    expect(img?.getAttribute('src')).toBe('/api/code-space/attachment?id=6f0d%2F1-picture-1.png');
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="Open the picture from Render chart larger"]')).toBeTruthy();
     const link = container.querySelector<HTMLAnchorElement>('a[href="https://example.test/chart"]');
     expect(link?.textContent).toContain('Source');
