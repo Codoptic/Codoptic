@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { AgentId } from '@/lib/agents/outside/types';
+import { processShared } from '@/lib/processShared';
 import { dayOffset, flushUsage, isPaidByKey, localDay, modelsUsedSince, tokensBetween, today, usageEnabled, usageStateDir } from './ledger';
 import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits } from './types';
 
@@ -55,15 +56,17 @@ function cleanPrices(value: unknown): Record<string, Price> {
   return out;
 }
 
-let cache: BudgetFile | null = null;
+// One copy for the whole process: a page saves the limits, and a run in another bundle has to see them at its next reply.
+const shared = processShared('analytics.budgets', () => ({ file: null as BudgetFile | null, held: new Map<string, BudgetUse>(), passed: new Map<string, Set<string>>() }));
+const { held, passed } = shared;
 
 function load(): BudgetFile {
-  if (cache) return cache;
-  cache = EMPTY();
-  if (!usageEnabled() || !existsSync(file())) return cache;
+  if (shared.file) return shared.file;
+  shared.file = EMPTY();
+  if (!usageEnabled() || !existsSync(file())) return shared.file;
   try {
     const parsed = JSON.parse(readFileSync(file(), 'utf8')) as Partial<BudgetFile>;
-    cache = {
+    shared.file = {
       settings: cleanSettings(parsed.settings),
       prices: cleanPrices(parsed.prices),
       alerted: Array.isArray(parsed.alerted) ? parsed.alerted.filter((key): key is string => typeof key === 'string').slice(-500) : [],
@@ -71,13 +74,13 @@ function load(): BudgetFile {
   } catch {
     // A file that cannot be read is kept under a new name, and the limits start from the off state.
     renameSync(file(), `${file()}.corrupt-${Date.now()}`);
-    cache = EMPTY();
+    shared.file = EMPTY();
   }
-  return cache;
+  return shared.file;
 }
 
 function save(next: BudgetFile): void {
-  cache = next;
+  shared.file = next;
   if (!usageEnabled()) return;
   mkdirSync(path.dirname(file()), { recursive: true });
   const temp = `${file()}.${process.pid}.tmp`;
@@ -185,8 +188,6 @@ export function overBudget({ agent, model }: { agent?: AgentId; model?: string }
 }
 
 // A run that stopped on a limit waits. The next message from the person in that conversation goes on past this limit, until it resets.
-const held = new Map<string, BudgetUse>();
-const passed = new Map<string, Set<string>>();
 const keyOf = (use: BudgetUse) => `${use.about}:${use.of}:${use.span}:${use.resetsAt}`;
 
 export function holdForBudget(holder: string, use: BudgetUse): void {
@@ -210,7 +211,7 @@ export function isPastBudget(holder: string, use: BudgetUse): boolean {
 export function resetBudgetHoldsForTests(): void {
   held.clear();
   passed.clear();
-  cache = null;
+  shared.file = null;
 }
 
 const LEVELS = [80, 100] as const;

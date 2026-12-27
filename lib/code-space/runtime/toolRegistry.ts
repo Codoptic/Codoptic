@@ -772,6 +772,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'report_findings', description: 'Report what a code reviewer found. Only a reviewer is offered it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'rule_on_findings', description: 'Say which reported findings are real. Only the checker of a code review is offered it.', riskLevel: 'safe', permission: 'auto' },
     { name: 'record_decision', description: 'Record a decision or open question in the mission record (project state folder, not the repository).', riskLevel: 'safe', permission: 'auto' },
+    { name: 'mission', description: 'Read or add to the mission document of a long piece of work, or start one.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_write', description: 'Write the task list for this run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_claim', description: 'Claim one open task on the list (helpers only).', riskLevel: 'safe', permission: 'auto' },

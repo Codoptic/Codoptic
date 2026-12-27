@@ -4,7 +4,7 @@ import type { AgentEventType } from '../events';
 import { isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
-import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
+import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
 import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
@@ -215,6 +215,8 @@ export async function driveToGoal(input: {
   newBudget: () => ToolBudget;
   signal?: AbortSignal;
   judge?: typeof judgeGoal;
+  /** How the run stood when it became a goal, for one that began as an ordinary run. */
+  first?: CodeAgentLoopResult;
   independent?: typeof independentRound;
   /** Tells the person, once each time it gets stuck. */
   tellStuck?: (runId: string, note: string) => Promise<void>;
@@ -228,7 +230,7 @@ export async function driveToGoal(input: {
   const tellLong = input.tellStuck && ((note: string) => input.tellStuck!(ctx.runId, note));
   const work = (start: () => Promise<CodeAgentLoopResult>) =>
     throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh() });
-  let result = await work(() => loop.run(ctx, options));
+  let result = input.first ?? (await work(() => loop.run(ctx, options)));
   // Carried over from the run before: a goal that slept and woke, or was restarted, is as stuck as it was.
   let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
@@ -256,6 +258,12 @@ export async function driveToGoal(input: {
     if ((await waitForRunningWork(ctx, { signal, unitMs: input.waitUnitMs ?? 60_000, work: input.runningWork })) === 'aborted') return { ...result, stopReason: 'aborted' };
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
+    let settled: string | null = null;
+    // The mission's own checks come first: while one fails nothing is met, and the judge would only say so again.
+    const checks = await ctx.mission?.check(progressMark(ctx, loop), signal);
+    if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+    const news = ctx.mission?.takeNews();
+    checklist = (ctx.mission && (await loadGoal(goal.sessionId))?.checklist) ?? checklist;
     await ctx.goalEvidence?.saved();
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
@@ -263,7 +271,12 @@ export async function driveToGoal(input: {
       const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text() }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
-      verdict = result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
+      settled = result.success && !checks?.problem ? ((await ctx.mission?.settled()) ?? null) : null;
+      verdict = settled !== null
+        ? { met: true, reason: settled, unmet: [] }
+        : checks?.problem
+        ? { met: false, reason: `Codoptic ran the mission's checks, and not all of them pass.\n${checks.problem}` }
+        : result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
         ? { met: false, reason: unfinished(loop, result.summary) }
         : await throughOutages(check, check, () => null, ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong });
       for (const minutes of UNUSABLE_WAITS_MIN) {
@@ -290,7 +303,7 @@ export async function driveToGoal(input: {
     // An agent that says it is done is told both at once: what the judge misses, and what is wrong when its code is called. Kept for
     // after "met", the second came 75 minutes into a run that had gone wrong in its first ten.
     let needsLook: string | undefined;
-    if (checked.met || (result.success && ctx.agreedPoints?.length)) {
+    if (settled === null && (checked.met || (result.success && !checks?.problem && ctx.agreedPoints?.length))) {
       const runCheck = (fresh: boolean) => (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal, fresh });
       const agreed = ctx.agreedPoints?.length ?? 0;
       let second = await runCheck(false);
@@ -336,6 +349,11 @@ export async function driveToGoal(input: {
       }
     }
     if (checked.checklist && !checklist) checklist = checked.checklist;
+    const last = checked.met ? await ctx.mission?.before(checked.reason) : null;
+    if (last) {
+      checked = { ...checked, met: false, unmet: [], reason: 'Every agreed point is shown. One last look before it ends.' };
+      sendBack = last;
+    }
     const now = progressMark(ctx, loop);
     idle = now === mark ? idle + 1 : 0;
     if (!idle && !gaveUp) rests = 0;
@@ -353,7 +371,9 @@ export async function driveToGoal(input: {
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps } : { mark, idle, rests, giveUps };
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
     });
-    if (record && record.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(record));
+    await ctx.mission?.round({ met: checked.met, unmet: checked.unmet, reason: checked.reason });
+    const shown = ctx.mission ? await loadGoal(goal.sessionId) : record;
+    if (shown && shown.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(shown));
     if (checked.met) return result;
     if (needsLook) {
       await settle(goal.sessionId, 'waiting', `Needs a look: ${needsLook}. Send a message to go on.`, ctx.emitRuntime, ctx.runId);
@@ -377,7 +397,7 @@ export async function driveToGoal(input: {
       giveUps = 0;
     }
     result = await work(() => loop.continueWith(
-      `${afresh ? AFRESH : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
+      `${afresh ? AFRESH : ''}${news ? `${news}\n\n` : ''}${sendBack ?? `The goal is not met yet, so the run goes on. The condition: ${goal.condition}\n\nA separate check of what your tools returned found: ${checked.reason}\n\nDo what is missing, run what proves it, then call attempt_completion again. If something only the person can decide or provide is in the way, ask with ask_clarifying_questions.`}`,
       ctx,
       options,
     ));

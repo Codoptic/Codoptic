@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { AgentId } from '@/lib/agents/outside/types';
+import { processShared } from '@/lib/processShared';
 import type { UsageEntry, UsageFilter, UsageDay, UsageKind, UsageReport } from './types';
 
 /**
@@ -11,7 +12,7 @@ import type { UsageEntry, UsageFilter, UsageDay, UsageKind, UsageReport } from '
  */
 
 /** Providers paid by a plan or run on this Mac: money is never shown for them, whatever a price says. */
-const NO_MONEY = new Set(['freerouter', 'nvidia', 'local', 'unknown']);
+const NO_MONEY = new Set(['freerouter', 'nvidia', 'local', 'plan', 'unknown']);
 export const isPaidByKey = (provider: string): boolean => !NO_MONEY.has(provider);
 
 /** Under vitest nothing is written unless a test folder is named, so no test touches the person's own record. */
@@ -86,10 +87,8 @@ const MIGRATIONS: ReadonlyArray<(db: DatabaseSync) => void> = [
   },
 ];
 
-let db: DatabaseSync | null = null;
-let disabled = false;
-let pending: UsageEntry[] = [];
-let timer: ReturnType<typeof setTimeout> | null = null;
+// One connection and one queue for the whole process, whichever bundle asks: a page that reads also sees what a run has just queued.
+const shared = processShared('analytics.ledger', () => ({ db: null as DatabaseSync | null, disabled: false, pending: [] as UsageEntry[], timer: null as ReturnType<typeof setTimeout> | null }));
 const logged = new Set<string>();
 
 function logOnce(where: string, error: unknown): void {
@@ -125,8 +124,8 @@ function setAside(file: string): void {
 }
 
 function open(): DatabaseSync | null {
-  if (db) return db;
-  if (disabled || !usageEnabled()) return null;
+  if (shared.db) return shared.db;
+  if (shared.disabled || !usageEnabled()) return null;
   const file = usageFile();
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -141,15 +140,15 @@ function open(): DatabaseSync | null {
         conn.close();
         throw error;
       }
-      db = conn;
-      return db;
+      shared.db = conn;
+      return conn;
     } catch (error) {
       if (attempt === 0 && isDamage(error) && existsSync(file)) {
         setAside(file);
         continue;
       }
       logOnce('the usage record could not be opened; usage is not kept until Codoptic restarts', error);
-      disabled = true;
+      shared.disabled = true;
       return null;
     }
   }
@@ -160,9 +159,9 @@ function open(): DatabaseSync | null {
 export function recordUsage(entry: UsageEntry): void {
   try {
     if (!usageEnabled()) return;
-    pending.push(entry);
-    timer ??= setTimeout(() => {
-      timer = null;
+    shared.pending.push(entry);
+    shared.timer ??= setTimeout(() => {
+      shared.timer = null;
       flushUsage();
     }, 0);
   } catch (error) {
@@ -245,9 +244,9 @@ function writeRow(conn: DatabaseSync, row: RowValues, tools: number): boolean {
 
 /** Writes everything queued now. Reads call this first, so a page never shows less than was recorded. */
 export function flushUsage(): void {
-  if (!pending.length) return;
-  const batch = pending;
-  pending = [];
+  if (!shared.pending.length) return;
+  const batch = shared.pending;
+  shared.pending = [];
   try {
     const conn = open();
     if (!conn) return;
@@ -530,12 +529,12 @@ export function forgetUsageBefore(day: string): number {
 
 /** Test code only: closes the file and forgets what is queued, so a test starts with its own folder. */
 export function resetUsageForTests(): void {
-  pending = [];
-  if (timer) clearTimeout(timer);
-  timer = null;
-  db?.close();
-  db = null;
-  disabled = false;
+  shared.pending = [];
+  if (shared.timer) clearTimeout(shared.timer);
+  shared.timer = null;
+  shared.db?.close();
+  shared.db = null;
+  shared.disabled = false;
   logged.clear();
 }
 

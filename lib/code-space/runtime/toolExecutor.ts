@@ -45,7 +45,7 @@ import {
 } from './tools/readTools';
 import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryTools';
 import { searchSessionsTool } from './tools/sessionSearchTool';
-import { recordDecision } from './tools/missionTools';
+import { missionTool, recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
 import { reverseCompare, reverseFieldRefusal, reverseInspect, reverseNative, reverseOpen, reverseRead, reverseSpec, reverseTrace } from './tools/reverseTools';
 import { recordVerdict } from './tools/verdictTools';
@@ -520,6 +520,8 @@ export class ToolExecutor implements ToolHost {
           return await recordVerdict(call, ctx);
         case 'record_decision':
           return await recordDecision(call, ctx);
+        case 'mission':
+          return await missionTool(call, ctx);
         // A helper claims from the run's list and updates only its own item; the main agent writes the list.
         case 'todo_write':
           return ctx.isSubagent ? helperTodoWriteRefused() : todoWrite(this, call, ctx);

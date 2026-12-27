@@ -218,7 +218,7 @@ describe('the independent check, with node:test', () => {
 
   it('checks what a document demands only when the request says to follow it', async () => {
     await project('x * 2');
-    await writeFile(path.join(root, 'SPEC.md'), '# double\nThe result is never above ninety nine.\n');
+    await writeFile(path.join(root, 'SPEC.md'), '# Other\nPages are cached for five minutes.\n# double\nThe result is never above ninety nine.\n');
     answer(true);
     const plain = mocked.getMockImplementation()!;
     let followed = ['SPEC.md'];
@@ -231,7 +231,11 @@ describe('the independent check, with node:test', () => {
         seen.push({ tool, content });
         // The code's own declarations are not shown beside a document: they were quoted in its place.
         if (content.includes('The part:')) expect(content).not.toContain('function double');
-        return call(tool, { points: [{ asked: 'The result is never above ninety nine', requirement: 'It stops at 99.', example: '60', expected: '99' }] });
+        return call(tool, { points: [
+          { asked: 'The result is never above ninety nine', requirement: 'It stops at 99.', example: '60', expected: '99', calls: 'double(x)' },
+          // About something the work does not offer: left out, so nobody writes a call for it.
+          { asked: 'Pages are cached for five minutes', requirement: 'Pages are cached.', example: 'GET /', expected: '300', calls: '' },
+        ] });
       }
       return plain(...(args as Parameters<typeof chatTurnWithTools>));
     });

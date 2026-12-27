@@ -27,6 +27,8 @@ const PROTECTED: RegExp[] = [
 const DENIED: RegExp[] = [
   /(^|\/)\.codoptic\/trust[^/]*$/i,
   /(^|\/)\.codoptic-cache(\/|$)/i,
+  // What a goal is held to: the agent adds to it through the mission tool, and only the person loosens it.
+  /(^|\/)\.codoptic\/missions(\/|$)/i,
 ];
 
 export function isDeniedWritePath(relativePath: string): boolean {

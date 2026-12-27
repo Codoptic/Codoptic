@@ -24,7 +24,7 @@ const clip = (text: string, most = DETAIL_CHARS) => (text.length > most ? `${tex
 const words = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
 /** The agent's own bookkeeping. It says nothing about the work to someone following along. */
-const BOOKKEEPING = new Set(['declare_work', 'mark_requirement', 'tool_search', 'load_tools', 'record_decision', 'record_verdict', 'report_findings']);
+const BOOKKEEPING = new Set(['declare_work', 'mark_requirement', 'tool_search', 'load_tools', 'record_decision', 'mission', 'record_verdict', 'report_findings']);
 
 type Event = Pick<AgentEvent, 'type' | 'payload' | 'createdAt'> & { sequence?: number };
 

@@ -781,6 +781,21 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'mission',
+    description:
+      'The mission of a long piece of work: a document in the project that says what counts as done, which checks Codoptic runs after each round, and what each round found. A goal has one already. "show" reads it. "done_when" adds something that must be true at the end. "check" adds a command that must pass (lint, types, tests, a build, a script that opens the running page). "found" writes down something the work turned up that the goal needs; "done" closes it and "drop" sets it aside with "why". "out_of_scope" notes what is left alone. Nothing can be removed or loosened here; ask the person for that. "start" turns an ordinary run into a mission that goes on until all of it is shown: use it when the person asks for work that takes many rounds, such as hours or days of improving something, and give the goal in their words as "text" with "done_when".',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        do: { type: 'string', enum: ['show', 'start', 'done_when', 'check', 'out_of_scope', 'found', 'done', 'drop'] },
+        text: { type: 'string', description: 'The thing itself: one sentence, or for "check" one shell line.' },
+        why: { type: 'string', description: 'For "drop": why it is not needed.' },
+        done_when: { type: 'array', items: { type: 'string' }, description: 'For "start": what must be true at the end, one entry each, taken from the person\'s words.' },
+      },
+      required: ['do'],
+    },
+  },
+  {
     name: 'todo_write',
     description:
       'Create or replace the live TODO list for this run. Own the task breakdown; update as work progresses.',
@@ -1146,6 +1161,7 @@ export const CODE_CORE_TOOL_NAMES: readonly string[] = [
   'declare_work',
   'mark_requirement',
   'record_decision',
+  'mission',
   'ask_clarifying_questions',
   'spawn_subagent',
   'wait_subagents',

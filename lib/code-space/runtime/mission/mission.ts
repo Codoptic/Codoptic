@@ -1,0 +1,331 @@
+import { createHash } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import type { ProviderSession } from '@/lib/agent/providers';
+import { writeFileAtomic } from '../atomicWrite';
+import { testsFailedInOutput, ranNoTests } from '../checkCommands';
+import { goalChecklist } from '../goalJudge';
+import { loadGoal, updateGoal, type GoalRecord } from '../goalStore';
+import { loadMission } from '../missionStore';
+import { listRepositoryFiles } from '../repoMap';
+import type { TerminalCommand } from '../terminalPolicy';
+import type { CodeAgentContext } from '../tools/context';
+import { markPreExistingFailures } from '../validationBaseline';
+import { ValidationRunner, type ValidationRunResult } from '../validationRunner';
+import { MISSION_DIR, missionFileName, readMission, renderMission, type GoalMission, type MissionCheck, type MissionItem } from './document';
+
+const CHECK_LIMIT_MS = 10 * 60_000;
+const OUTPUT_CHARS = 2_500;
+const ROUNDS_KEPT = 200;
+const MAX_CHECKS = 20;
+
+export interface CheckOutcome {
+  /** What to send back to the agent; empty when nothing of its own fails. */
+  problem: string;
+  failed: string[];
+}
+
+type Goal = Pick<GoalRecord, 'sessionId' | 'runId'>;
+type Runner = Pick<ValidationRunner, 'detectValidationCommands' | 'runValidationCommands'>;
+
+const shell = (root: string, command: string): TerminalCommand => ({ kind: 'script', command: 'bash', args: ['-c', command], cwd: root, reason: 'A check of the mission.', timeoutMs: CHECK_LIMIT_MS, maxTimeoutMs: CHECK_LIMIT_MS });
+const digest = (text: string) => createHash('sha256').update(text).digest('hex');
+const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** What `npm run test` stands for in the package.json of the folder it runs in. */
+async function scriptBehind(root: string, command: string): Promise<string | undefined> {
+  const match = /^(?:cd (\S+) && )?(?:npm|pnpm|yarn|bun) (?:run )?([\w:.-]+)/.exec(command);
+  if (!match) return undefined;
+  const text = await fs.readFile(path.join(root, match[1] ?? '.', 'package.json'), 'utf8').catch(() => '');
+  try {
+    return (JSON.parse(text) as { scripts?: Record<string, string> }).scripts?.[match[2]!];
+  } catch {
+    return undefined;
+  }
+}
+
+/** The mission of one goal in one run: the document, its checks and its rounds. */
+export class Mission {
+  private roundBegan = Date.now();
+  private checkedAt = '';
+  private outcome: CheckOutcome = { problem: '', failed: [] };
+  /** What was judged as met when the last look began, and the files as they were then. */
+  private judged: { files: string; reason: string } | null = null;
+  /** What the person changed in the document, until the agent has been told. */
+  private news = '';
+  private readonly baselines = new Map<string, ValidationRunResult>();
+
+  private constructor(private readonly ctx: CodeAgentContext, private readonly goal: Goal, private readonly runner: Runner) {}
+
+  /**
+   * Opens the goal's mission, and writes it when it has none yet: what counts as done, the project's own checks, and the file. It
+   * runs before the first change. A goal whose list could not be drawn up (no model answered) still gets its document.
+   */
+  static async open(ctx: CodeAgentContext, goal: GoalRecord, input: { session: ProviderSession; prompt: string; signal?: AbortSignal; doneWhen?: string[]; runner?: Runner }): Promise<Mission> {
+    const mission = new Mission(ctx, goal, input.runner ?? new ValidationRunner());
+    if (goal.mission) {
+      await mission.readEdits();
+      return mission;
+    }
+    const files = await listRepositoryFiles(ctx.root).catch(() => [] as string[]);
+    const [listed, checks] = await Promise.all([
+      goal.checklist ?? goalChecklist(input.session, { condition: goal.condition, request: input.prompt, projectFiles: files }, input.signal).catch(() => null),
+      mission.projectChecks(),
+    ]);
+    if (input.signal?.aborted) return mission;
+    // What the agent named comes on top of what the person's words ask for, never in its place.
+    const doneWhen = [...(listed ?? []), ...(input.doneWhen ?? []).filter((item) => !listed?.some((other) => same(other, item)))];
+    const file = await mission.newFile(goal);
+    await mission.change((record, own) => {
+      if (doneWhen.length) record.checklist ??= doneWhen;
+      Object.assign(own, { file, checks });
+    });
+    return mission;
+  }
+
+  private async projectChecks(): Promise<MissionCheck[]> {
+    const found = await this.runner.detectValidationCommands(this.ctx.root).catch(() => [] as TerminalCommand[]);
+    const checks: MissionCheck[] = [];
+    for (const item of found) {
+      const folder = path.relative(this.ctx.root, item.cwd ?? this.ctx.root);
+      const command = `${folder ? `cd ${folder} && ` : ''}${[item.command, ...item.args].join(' ')}`;
+      if (checks.some((check) => check.command === command)) continue;
+      const script = await scriptBehind(this.ctx.root, command);
+      checks.push({ command, by: 'project', ...(script ? { script } : {}) });
+    }
+    return checks.slice(0, MAX_CHECKS);
+  }
+
+  private async newFile(goal: GoalRecord): Promise<string | undefined> {
+    const parent = await fs.lstat(path.join(this.ctx.root, '.codoptic')).catch(() => null);
+    // A link could lead the file out of the project.
+    if (parent && !parent.isDirectory()) return undefined;
+    const name = missionFileName(goal.condition, goal.createdAt);
+    for (let n = 1; n < 100; n += 1) {
+      const file = `${MISSION_DIR}/${name}${n > 1 ? `-${n}` : ''}.md`;
+      if (!(await fs.lstat(path.join(this.ctx.root, file)).catch(() => null))) return file;
+    }
+    return undefined;
+  }
+
+  /** Changes the goal's record and writes the document from it. */
+  private async change(apply: (record: GoalRecord, own: GoalMission) => void): Promise<GoalRecord | null> {
+    const session = await loadMission(this.ctx.root, this.goal.sessionId).catch(() => null);
+    let text = '';
+    const record = await updateGoal(this.goal.sessionId, (current) => {
+      if (current.runId !== this.goal.runId) return;
+      const own = (current.mission ??= { checks: [], outOfScope: [], items: [], rounds: [], roundCount: 0 });
+      apply(current, own);
+      text = renderMission({
+        condition: current.condition, createdAt: current.createdAt, status: current.status, doneWhen: current.checklist ?? [], mission: own,
+        examples: (current.points ?? []).map((point) => point.requirement), decisions: session?.decisions ?? [],
+      });
+      own.written = text;
+    });
+    if (record?.mission?.file && text) {
+      const target = path.join(this.ctx.root, record.mission.file);
+      await fs.mkdir(path.dirname(target), { recursive: true }).then(() => writeFileAtomic(target, text)).catch((error) => console.warn('[mission] the document was not written:', error instanceof Error ? error.message : error));
+    }
+    return record;
+  }
+
+  private async own(): Promise<{ record: GoalRecord; own: GoalMission } | null> {
+    const record = await loadGoal(this.goal.sessionId);
+    return record?.mission && record.runId === this.goal.runId ? { record, own: record.mission } : null;
+  }
+
+  private async onDisk(own: GoalMission): Promise<string | null> {
+    return own.file ? fs.readFile(path.join(this.ctx.root, own.file), 'utf8').catch(() => null) : null;
+  }
+
+  /** What the person changed in the file since it was last written. They may do anything to the three lists they own. */
+  async readEdits(): Promise<void> {
+    const now = await this.own();
+    const text = now && (await this.onDisk(now.own));
+    if (!now || text === null || text === now.own.written) return;
+    const edited = readMission(text);
+    const before = now.own.written ? readMission(now.own.written) : null;
+    if (!edited || !before || JSON.stringify(edited) === JSON.stringify(before)) return;
+    const scripts = new Map(await Promise.all(edited.checks.map(async (command) => [command, await scriptBehind(this.ctx.root, command)] as const)));
+    await this.change((record, own) => {
+      if (JSON.stringify(edited.doneWhen) !== JSON.stringify(before.doneWhen)) {
+        // A line cut short on the page is the longer one in the record, unless the person rewrote it.
+        const was = new Map(before.doneWhen.map((item, index) => [item, record.checklist?.[index] ?? item] as const));
+        record.checklist = edited.doneWhen.map((item) => was.get(item) ?? item);
+        own.unmet = undefined;
+      }
+      own.checks = edited.checks.slice(0, MAX_CHECKS).map((command) => own.checks.find((check) => check.command === command) ?? { command, by: 'person' as const, ...(scripts.get(command) ? { script: scripts.get(command)! } : {}) });
+      own.outOfScope = edited.outOfScope;
+      own.looked = false;
+    });
+    this.checkedAt = '';
+    const [added, gone] = [edited, before].map((mine, index, both) => (['doneWhen', 'checks', 'outOfScope'] as const).flatMap((key) => mine[key].filter((item) => !both[1 - index]![key].includes(item)).map((item) => `- ${{ doneWhen: 'Done when', checks: 'Check', outOfScope: 'Out of scope' }[key]}: ${item}`)));
+    this.news = `The person changed the mission document. This holds now.${added!.length ? `\nAdded:\n${added!.join('\n')}` : ''}${gone!.length ? `\nTaken out:\n${gone!.join('\n')}` : ''}`;
+  }
+
+  takeNews(): string {
+    const news = this.news;
+    this.news = '';
+    return news;
+  }
+
+  /** The document is not the agent's to rewrite. Called after each command it ran: a command can write what the edit tools refuse. */
+  async guard(): Promise<string | null> {
+    const now = await this.own();
+    if (!now?.own.file || !now.own.written) return null;
+    const text = await this.onDisk(now.own);
+    if (text === now.own.written) return null;
+    await writeFileAtomic(path.join(this.ctx.root, now.own.file), now.own.written).catch(() => undefined);
+    return `This command changed the mission document ${now.own.file}, and it was put back. Add to it with the mission tool; only the person removes or loosens what is there.`;
+  }
+
+  /**
+   * Runs the mission's checks, all of them, and says what fails because of this work. `mark` says what the project looks like now: the
+   * same project is not checked twice.
+   */
+  async check(mark: string, signal?: AbortSignal): Promise<CheckOutcome> {
+    await this.readEdits();
+    const now = await this.own();
+    if (!now || (mark && mark === this.checkedAt)) return this.outcome;
+    const problems: string[] = [];
+    const failed: string[] = [];
+    const results = new Map<string, MissionCheck['last']>();
+    const scripts = new Map<string, string>();
+    for (const check of now.own.checks) {
+      if (signal?.aborted) return this.outcome;
+      const script = check.script ? await scriptBehind(this.ctx.root, check.command) : undefined;
+      if (check.script && script !== check.script) {
+        const folder = /^cd (\S+) && /.exec(check.command)?.[1];
+        if (this.ctx.ledger.has(folder ? `${folder}/package.json` : 'package.json')) {
+          failed.push(check.command);
+          results.set(check.command, { at: Date.now(), result: 'not run' });
+          problems.push(`\`${check.command}\` was agreed when it ran \`${check.script}\`. It now ${script ? `runs \`${script}\`` : 'is gone from package.json'}. Put it back, or ask the person whether it may change.`);
+          continue;
+        }
+        // Changed by someone else: that is how the project is checked now.
+        if (script) scripts.set(check.command, script);
+      }
+      const command = shell(this.ctx.root, check.command);
+      const run = async () => (await this.runner.runValidationCommands(this.ctx.root, this.ctx.runId, [command], signal))[0];
+      await this.ctx.emit({ type: 'agent_status', status: { id: `status:${this.ctx.runId}:goal`, title: `Checking: ${check.command}`, phase: 'goal_check', status: 'running', createdAt: Date.now() } });
+      let result = await run();
+      if (!result || signal?.aborted) return this.outcome;
+      // `npm test | tail` ends well whatever the tests did.
+      if (result.status === 'passed' && (testsFailedInOutput(result.output) || ranNoTests(result.output))) result = { ...result, status: 'failed' };
+      if (result.status === 'failed') {
+        result = (await markPreExistingFailures({ root: this.ctx.root, results: [result], commands: [command], ledger: this.ctx.ledger, runCommand: run, cache: this.baselines, signal }))[0]!;
+      }
+      const output = result.output.length > OUTPUT_CHARS ? `…${result.output.slice(-OUTPUT_CHARS)}` : result.output;
+      this.ctx.goalEvidence?.note({ name: 'run_command', input: { command: check.command, by: 'Codoptic, a check of the mission' } }, { content: output, isError: result.status === 'failed' }, this.ctx.ledger);
+      results.set(check.command, { at: Date.now(), result: result.preExisting ? 'failed before too' : result.status === 'passed' ? 'passed' : result.status === 'failed' ? 'failed' : 'not run' });
+      if (result.status === 'failed') {
+        failed.push(check.command);
+        problems.push(`\`${check.command}\` fails:\n${output}`);
+      }
+    }
+    await this.change((_record, own) => {
+      for (const check of own.checks) {
+        check.last = results.get(check.command) ?? check.last;
+        if (scripts.has(check.command)) check.script = scripts.get(check.command)!;
+      }
+    });
+    this.checkedAt = mark;
+    this.outcome = { problem: problems.join('\n\n'), failed };
+    return this.outcome;
+  }
+
+  /** Writes down how a round ended. */
+  async round(input: { met: boolean; unmet?: number[]; reason: string }): Promise<void> {
+    const at = Date.now();
+    const ms = at - this.roundBegan;
+    this.roundBegan = at;
+    await this.change((record, own) => {
+      const of = record.checklist?.length ?? 0;
+      own.unmet = input.met ? [] : input.unmet ?? own.unmet;
+      own.roundCount += 1;
+      own.rounds = [...own.rounds, { n: own.roundCount, at, ms, of: own.unmet ? of : 0, shown: of - (own.unmet?.length ?? 0), failed: this.outcome.failed, files: this.ctx.ledger.size, note: input.reason }].slice(-ROUNDS_KEPT);
+    });
+  }
+
+  /**
+   * What still stands between a goal whose every point is shown and its end: things found on the way that nobody dealt with, and one last
+   * look at the result as a whole. A look that adds something is followed by another, so the work ends when looking finds nothing.
+   */
+  async before(reason: string): Promise<string | null> {
+    const now = await this.own();
+    if (!now) return null;
+    const open = now.own.items.filter((item) => item.state === 'open');
+    if (open.length) return `Every agreed point is shown, but these things you found are still open:\n${open.map((item) => `- ${item.text}`).join('\n')}\n\nDo each one and call mission with "done", or "drop" it with the reason it is not needed. Then call attempt_completion again.`;
+    if (now.own.looked) return null;
+    this.judged = { files: this.files(), reason };
+    await this.change((_record, own) => void (own.looked = true));
+    return `Every agreed point is shown and the checks pass. Before this ends, take one look at the whole result as the person who asked for it.
+- Use it the way they would: run it, open it, or call it, with ordinary and with awkward input.
+- Read your whole change once, from the diff.
+- Read their words again, one sentence at a time, and hold the result against each.
+For anything their words ask for that falls short, call mission with "found", quoting those words, and fix it. Do not add what they did not ask for. When you find nothing, call attempt_completion again and say what you looked at.`;
+  }
+
+  private files(): string {
+    return digest(JSON.stringify([...this.ctx.ledger].map(([file, entry]) => [file, entry.deleted ? null : entry.afterContent]).sort()));
+  }
+
+  /** The verdict from before the last look, when the look changed nothing: the same result is not judged twice. */
+  async settled(): Promise<string | null> {
+    const kept = this.judged;
+    if (!kept || kept.files !== this.files()) return null;
+    const own = (await this.own())?.own;
+    return own?.looked && own.items.every((item) => item.state !== 'open') ? kept.reason : null;
+  }
+
+  async update(input: { do: 'done_when' | 'check' | 'out_of_scope' | 'found' | 'done' | 'drop'; text: string; why?: string }): Promise<{ ok: boolean; text: string }> {
+    await this.readEdits();
+    const now = await this.own();
+    if (!now) return { ok: false, text: 'This run has no mission to change.' };
+    const { own, record } = now;
+    const text = input.text.trim();
+    const find = (items: MissionItem[]) => items.find((item) => item.state === 'open' && same(item.text, text)) ?? items.find((item) => item.state === 'open' && item.text.toLowerCase().includes(text.toLowerCase()));
+    switch (input.do) {
+      case 'done_when':
+        if (record.checklist?.some((item) => same(item, text))) return { ok: true, text: 'It is already on the list.' };
+        await this.change((goal, mission) => {
+          goal.checklist = [...(goal.checklist ?? []), text];
+          if (mission.unmet) mission.unmet = [...mission.unmet, goal.checklist.length];
+          mission.looked = false;
+        });
+        return { ok: true, text: `Added as R${(record.checklist?.length ?? 0) + 1}. The goal is met only when it is shown.` };
+      case 'check': {
+        if (/[`\n]/.test(text)) return { ok: false, text: 'A check is one line without backticks. Put anything longer in a script in the project and run that.' };
+        if (own.checks.some((check) => same(check.command, text))) return { ok: true, text: 'It is already one of the checks.' };
+        if (own.checks.length >= MAX_CHECKS) return { ok: false, text: `A mission has at most ${MAX_CHECKS} checks. Put several in one script.` };
+        const script = await scriptBehind(this.ctx.root, text);
+        await this.change((_goal, mission) => void mission.checks.push({ command: text, by: 'agent', ...(script ? { script } : {}) }));
+        this.checkedAt = '';
+        return { ok: true, text: 'Added. Codoptic runs it after each round, and the goal is not met while it fails.' };
+      }
+      case 'out_of_scope':
+        await this.change((_goal, mission) => void mission.outOfScope.push(text));
+        return { ok: true, text: 'Written down. It does not take anything off "Done when".' };
+      case 'found':
+        if (own.items.some((item) => item.state === 'open' && same(item.text, text))) return { ok: true, text: 'It is already on the list.' };
+        await this.change((_goal, mission) => {
+          mission.items.push({ text, state: 'open' });
+          mission.looked = false;
+        });
+        return { ok: true, text: 'Added. The goal is not met until it is done, or dropped with a reason.' };
+      default: {
+        const item = find(own.items);
+        if (!item) return { ok: false, text: `Nothing open matches that. Open: ${own.items.filter((entry) => entry.state === 'open').map((entry) => entry.text).join('; ') || 'nothing'}.` };
+        if (input.do === 'drop' && !input.why?.trim()) return { ok: false, text: 'Say why it is not needed.' };
+        await this.change((_goal, mission) => Object.assign(find(mission.items) ?? {}, input.do === 'drop' ? { state: 'dropped', why: input.why!.trim() } : { state: 'done' }));
+        return { ok: true, text: input.do === 'drop' ? 'Dropped, with the reason.' : 'Marked as done.' };
+      }
+    }
+  }
+
+  async text(): Promise<string> {
+    await this.readEdits();
+    const now = await this.own();
+    return now?.own.written ? `${now.own.file ?? 'Kept with the run: this project cannot take the file.'}\n\n${now.own.written}` : 'This run has no mission.';
+  }
+}

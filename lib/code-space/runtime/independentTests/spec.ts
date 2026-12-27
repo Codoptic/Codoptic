@@ -71,6 +71,12 @@ export function documentParts(documents: NamedDocument[], names: string[]): stri
 
 const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
+/** The section that describes one name: how it is called and what goes where. */
+export function definitionOf(documents: NamedDocument[], name: string): string | undefined {
+  const heading = new RegExp(`^#{1,6} .*(?<![\\w$])${escaped(name)}(?![\\w$])`);
+  return documents.flatMap((item) => item.text.split(/\n(?=#{1,6} )/)).find((section) => heading.test(section))?.trim().slice(0, PASSAGE_CHARS);
+}
+
 /** The part of the documents a demand was quoted from, for someone who has to judge that demand alone. */
 export function passageOf(spec: string, asked: string | undefined): string | undefined {
   const quote = letters(asked ?? '');

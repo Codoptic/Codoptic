@@ -139,7 +139,7 @@ export async function markPreExistingFailures(input: {
       // Changes made through the shell are not in the ledger and would not be put back: no faithful baseline exists.
       const changed = await gitChangedPaths(input.root);
       const ledgerPaths = new Set(Array.from(input.ledger.keys()).map((file) => file.replace(/\\/g, '/')));
-      if (changed && changed.some((file) => !ledgerPaths.has(file) && !file.startsWith('.agent/'))) return input.results;
+      if (changed && changed.some((file) => !ledgerPaths.has(file) && !file.startsWith('.agent/') && !file.startsWith('.codoptic/missions/'))) return input.results;
       const restore = await restoreOriginals(input.root, input.ledger);
       try {
         for (const result of missing) {

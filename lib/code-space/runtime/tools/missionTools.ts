@@ -3,6 +3,29 @@ import { clipEntry, updateMission } from '../missionStore';
 import type { CodeAgentContext } from './context';
 import type { ToolExecutionResult } from '../toolExecutor';
 
+const MISSION_ACTIONS = ['show', 'start', 'done_when', 'check', 'out_of_scope', 'found', 'done', 'drop'] as const;
+
+/** Lets the agent read what its goal is held to and add to it. Nothing here removes or loosens: that is the person's. */
+export async function missionTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
+  const action = String(call.input.do ?? '') as (typeof MISSION_ACTIONS)[number];
+  const text = String(call.input.text ?? '').trim();
+  if (ctx.isSubagent) return refuse('The mission belongs to the agent that started you. Report what you found to it.');
+  if (!MISSION_ACTIONS.includes(action)) return refuse(`mission needs do: one of ${MISSION_ACTIONS.join(', ')}.`);
+  if (action === 'start') {
+    if (ctx.mission) return refuse('This run already has a mission. Add to it with done_when, check or found.');
+    if (!ctx.startMission) return refuse('A mission cannot be started in this run. Do the work as it is.');
+    const doneWhen = Array.isArray(call.input.done_when) ? call.input.done_when.map((item) => String(item).trim()).filter(Boolean) : [];
+    if (!text || !doneWhen.length) return refuse('To start a mission give its goal in the person\'s words as "text", and "done_when": what must be true at the end, one entry each.');
+    return { content: await ctx.startMission(text, doneWhen) };
+  }
+  if (!ctx.mission) return refuse('This run has no mission. For work that will take many rounds, start one with do "start".');
+  if (action === 'show') return { content: await ctx.mission.text() };
+  if (!text) return refuse('mission needs "text".');
+  const outcome = await ctx.mission.update({ do: action, text, why: String(call.input.why ?? '') });
+  return outcome.ok ? { content: outcome.text } : refuse(outcome.text);
+}
+
 const KINDS = ['decision', 'open_question', 'resolved'] as const;
 
 /**
