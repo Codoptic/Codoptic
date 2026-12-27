@@ -18,7 +18,7 @@ export function HealthPage({ live }: PageProps) {
     setRunning(true);
     setSaid(null);
     try {
-      const answer = await fetch('/api/phone/health', { method: 'POST' });
+      const answer = await fetch('/api/phone/health', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
       if (answer.status === 401) return location.reload();
       const body = (await answer.json().catch(() => null)) as HealthReport | { error?: { message?: string } } | null;
       if (!answer.ok || !body || !('results' in body)) {

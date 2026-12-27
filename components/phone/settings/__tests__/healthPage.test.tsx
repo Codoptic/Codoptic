@@ -28,6 +28,8 @@ async function run(answer: unknown) {
   const sent: string[] = [];
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     sent.push(`${init?.method ?? 'GET'} ${url}`);
+    // The phone's gateway takes nothing but JSON; without it every check was refused.
+    if (new Headers(init?.headers).get('content-type') !== 'application/json') return new Response(JSON.stringify({ error: { message: 'Only JSON is accepted.' } }), { status: 415 });
     return new Response(JSON.stringify(answer), { status: 200 });
   }));
   host = document.body.appendChild(document.createElement('div'));
