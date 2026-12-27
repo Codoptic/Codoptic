@@ -209,7 +209,14 @@ export class Mission {
       const run = async () => (await this.runner.runValidationCommands(this.ctx.root, this.ctx.runId, [command], signal))[0];
       await this.ctx.emit({ type: 'agent_status', status: { id: `status:${this.ctx.runId}:goal`, title: `Checking: ${check.command}`, phase: 'goal_check', status: 'running', createdAt: Date.now() } });
       let result = await run();
-      if (!result || signal?.aborted) return this.outcome;
+      if (signal?.aborted) return this.outcome;
+      // Blocked, waiting for an approval, or nothing came back: it proved nothing, so it does not count as passed.
+      if (!result || result.status === 'skipped') {
+        failed.push(check.command);
+        results.set(check.command, { at: Date.now(), result: 'not run' });
+        problems.push(`\`${check.command}\` could not be run, so it shows nothing: ${result?.output.slice(-600) || 'no result came back.'}`);
+        continue;
+      }
       // `npm test | tail` ends well whatever the tests did.
       if (result.status === 'passed' && (testsFailedInOutput(result.output) || ranNoTests(result.output))) result = { ...result, status: 'failed' };
       if (result.status === 'failed') {

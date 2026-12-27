@@ -8,6 +8,7 @@ import type { CodeAgentContext } from '../../tools/context';
 import { missionTool } from '../../tools/missionTools';
 import { readMission } from '../document';
 import { Mission } from '../mission';
+import { ValidationRunner } from '../../validationRunner';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn(), chatTurnWithToolsStream: vi.fn() }));
 
@@ -78,6 +79,18 @@ describe('a mission', () => {
     expect((await mission.check('a')).failed).toEqual(['npm run test']);
     await pkg({ test: "printf 'ℹ tests 0\\n'" });
     expect((await mission.check('b')).failed).toEqual(['npm run test']);
+  });
+
+  it('does not count a check that was not run as passed', async () => {
+    await pkg({ test: 'exit 0' });
+    const mission = await open();
+    const spy = vi.spyOn(ValidationRunner.prototype, 'runValidationCommands').mockResolvedValue([{ command: 'bash -c npm run test', kind: 'script', status: 'skipped', output: 'Command requires explicit approval: npm run test', durationMs: 0 }]);
+    const outcome = await mission.check('a');
+    expect(outcome.failed).toEqual(['npm run test']);
+    expect(outcome.problem).toContain('could not be run');
+    spy.mockResolvedValue([]);
+    expect((await mission.check('b')).failed).toEqual(['npm run test']);
+    spy.mockRestore();
   });
 
   it('notices when the work makes a check easier, and takes a change by someone else as it is', async () => {
