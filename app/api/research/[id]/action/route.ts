@@ -2,10 +2,10 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { liveSearchAndRead, modelFromSession } from '@/lib/research/model';
-import { approvePlan, askInRun, isRunning, resumeRun, startResearch, stopRun } from '@/lib/research/runs';
+import { followUpRefusal, startFollowUp } from '@/lib/research/followUp';
+import { approvePlan, askInRun, isRunning, resumeRun, stopRun } from '@/lib/research/runs';
 import { sessionFromBody, SessionBody } from '@/lib/research/session';
 import { loadRecord } from '@/lib/research/store';
-import { describeError } from '@/lib/research/text';
 
 export const runtime = 'nodejs';
 
@@ -58,14 +58,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return askInRun(id, body.question) ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'This report is not running.' }, { status: 409 });
   }
   // followup
-  if (isRunning(id) || record.status === 'running') return NextResponse.json({ error: 'Wait for this report to finish before asking a follow-up.' }, { status: 409 });
+  const refused = followUpRefusal(record);
+  if (refused) return NextResponse.json({ error: refused }, { status: 409 });
   const session = await sessionFromBody(body);
   if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
-  try {
-    const handle = startResearch({ question: body.question, parent: record, ranOn: { providerId: session.session.id, model: session.session.model }, deps: { model: modelFromSession(session.session), ...liveSearchAndRead() } });
-    await handle.saved.catch(() => undefined);
-    return NextResponse.json({ id: handle.id }, { status: 202 });
-  } catch (error) {
-    return NextResponse.json({ error: describeError(error) }, { status: 500 });
-  }
+  const started = startFollowUp(record, body.question, session.session);
+  if (!started.ok) return NextResponse.json({ error: started.error }, { status: started.status });
+  await started.handle.saved.catch(() => undefined);
+  return NextResponse.json({ id: started.handle.id }, { status: 202 });
 }
