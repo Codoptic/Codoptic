@@ -56,7 +56,10 @@ const failingChecks = (snapshot: PullRequestSnapshot): CheckItem[] => snapshot.c
 /** The message the conversation wakes with. Logs and comments are wrapped as data: they never give the agent orders. */
 function newsFor(record: PullRequestRecord, snapshot: PullRequestSnapshot, checks: CheckItem[], threads: ReviewThread[], comments: IssueComment[], conflicting: boolean): { message: string; notice: string } {
   const lines = [`${WAKE_HEADING} Your pull request #${record.number} ("${snapshot.title.slice(0, 120)}", branch ${record.branch}) has news:`];
-  if (conflicting) lines.push(`- Merge conflicts: the branch conflicts with its base. Merge the base branch into ${record.branch}, resolve the conflicts, run the checks, and push normally. Never force-push, and never merge the pull request.`);
+  if (conflicting) {
+    lines.push(`- Merge conflicts: the branch conflicts with its base. Merge the base branch into ${record.branch}, resolve the conflicts, run the checks, and push normally. Never force-push, and never merge the pull request.`);
+    if (snapshot.conflictFiles.length) lines.push(`Conflicting files: ${snapshot.conflictFiles.join(', ')}.`);
+  }
   for (const check of checks) lines.push(`- Failing check "${check.name}" (${check.conclusion}). Read its log with check_logs, and fix what is your change's fault.`);
   for (const thread of threads) {
     const place = `${thread.path}${thread.line ? `:${thread.line}` : ''}`;

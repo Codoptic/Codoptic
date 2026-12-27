@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -59,7 +60,7 @@ mode=$(cat "$FAKE_GH_DIR/mode")
 if [ "$mode" = signed_out ]; then echo "To get started with GitHub CLI, please run:  gh auth login" >&2; exit 1; fi
 case "$1 $2" in
   "pr view") cat "$FAKE_GH_DIR/pr.json" ;;
-  "api graphql") cat "$FAKE_GH_DIR/threads.json" ;;
+  "api graphql") case "$*" in *CURSOR_PAGE_2*) cat "$FAKE_GH_DIR/threads2.json" ;; *) cat "$FAKE_GH_DIR/threads.json" ;; esac ;;
   "run view") printf 'build\\tRun tests\\tnpm test failed: expected 2 to equal 3\\n' ;;
   *) echo "unexpected $*" >&2; exit 2 ;;
 esac
@@ -278,5 +279,72 @@ describe('the watcher', () => {
     expect(next.told).toEqual([]);
     expect(next.tries).toEqual({});
     expect(next.nextCheckAt).toBeGreaterThan(now.t);
+  });
+});
+
+/** A repository where the branch and its base both changed app.txt: merging the base into the branch conflicts. */
+async function makeConflictRepo(): Promise<{ dir: string; head: string }> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'pr-conflict-repo-'));
+  const git = (...args: string[]) => {
+    const run = spawnSync('git', ['-C', dir, '-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.test', ...args], { encoding: 'utf8' });
+    if (run.status !== 0) throw new Error(run.stderr);
+    return run.stdout.trim();
+  };
+  await writeFile(path.join(dir, 'app.txt'), 'base\n');
+  git('init', '-q', '-b', 'main');
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  git('checkout', '-q', '-b', 'codoptic/feature');
+  await writeFile(path.join(dir, 'app.txt'), 'feature\n');
+  git('commit', '-q', '-am', 'feature');
+  const head = git('rev-parse', 'HEAD');
+  git('checkout', '-q', 'main');
+  await writeFile(path.join(dir, 'app.txt'), 'main side\n');
+  git('commit', '-q', '-am', 'main moved');
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+  return { dir, head };
+}
+
+describe('merge conflicts and review threads beyond the first page', () => {
+  it('names the conflicting files in the wake, read from the local branch and its base', async () => {
+    const repo = await makeConflictRepo();
+    try {
+      await writeFake(prJson({ mergeable: 'CONFLICTING', headRefOid: repo.head, baseRefName: 'main' }), noThreads);
+      const now = { t: 0 };
+      const record = { ...(await openRecord(now)), projectRoot: repo.dir };
+      const wakes: Array<{ message: string; notice: string }> = [];
+      await checkPullRequest(record, fakeDeps(now, wakes, []));
+      expect(wakes).toHaveLength(1);
+      expect(wakes[0]!.message).toContain('Conflicting files: app.txt');
+    } finally {
+      await rm(repo.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('reads review threads on every page, not only the first', async () => {
+    const page1 = { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: true, endCursor: 'CURSOR_PAGE_2' }, nodes: [
+      { id: 'PRRT_thread1', isResolved: false, path: 'a.ts', line: 1, comments: { nodes: [{ id: 'c1', author: { login: 'owner' }, authorAssociation: 'OWNER', body: 'one' }] } },
+    ] } } } } };
+    const page2 = { data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [
+      { id: 'PRRT_thread2', isResolved: false, path: 'b.ts', line: 2, comments: { nodes: [{ id: 'c2', author: { login: 'owner' }, authorAssociation: 'OWNER', body: 'two' }] } },
+    ] } } } } };
+    await writeFake(prJson(), page1);
+    await writeFile(path.join(fakeDir, 'threads2.json'), JSON.stringify(page2));
+    const look = await readSnapshot(fakeDir, URL);
+    expect(look.ok).toBe(true);
+    if (!look.ok) return;
+    expect(look.snapshot.threads.map((thread) => thread.id)).toEqual(['PRRT_thread1', 'PRRT_thread2']);
+  });
+
+  it('acts on a top-level comment once, however many looks see it', async () => {
+    await writeFake(prJson(), commentOn('Please add a test for the empty query.', 'OWNER'));
+    const now = { t: 0 };
+    let record = await openRecord(now);
+    const wakes: Array<{ message: string; notice: string }> = [];
+    const deps = fakeDeps(now, wakes, []);
+    record = await checkPullRequest(record, deps);
+    record = await checkPullRequest(record, deps);
+    expect(wakes).toHaveLength(1);
   });
 });

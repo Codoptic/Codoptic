@@ -353,6 +353,8 @@ export interface SessionCopyStatus {
   folderKept: boolean;
   /** Files the copy's branch changes compared with the branch it started from. */
   changes: Array<{ file: string; added: number; deleted: number }>;
+  /** Unsaved changes in the project folder: no commit holds them, so the copy does not have them. */
+  notInCopy: string[];
 }
 
 /** True while a run is working in the conversation's copy. Such a copy is neither merged nor deleted under that run. */
@@ -371,7 +373,16 @@ export function sessionCopyStatus(root: string, sessionId: string): SessionCopyS
   const record = readRecord(root, sessionId);
   if (!record) return null;
   const changes = changesBetween(root, record.from, record.branch);
-  return { branch: record.branch, from: record.from, folderKept: existsSync(worktreePath(root, copyIdFor(sessionId))), changes };
+  return { branch: record.branch, from: record.from, folderKept: existsSync(worktreePath(root, copyIdFor(sessionId))), changes, notInCopy: unsavedInProject(root) };
+}
+
+/** Changed or new files in the project folder that are not Codoptic's own state. */
+function unsavedInProject(root: string): string[] {
+  return gitIn(root, ['status', '--porcelain'])
+    .stdout.split('\n')
+    .filter(Boolean)
+    .map((line) => line.slice(3).replace(/^.* -> /, ''))
+    .filter((file) => !isAgentState(file));
 }
 
 function changesBetween(root: string, from: string | undefined, branch: string): SessionCopyStatus['changes'] {

@@ -158,4 +158,11 @@ describe('the copy after its runs', () => {
     expect(existsSync(worktreePath(project, copyIdFor('sess-del')))).toBe(false);
     expect(git(project, ['branch', '--list', copyBranchFor('sess-del')])).toContain('codoptic/');
   });
+
+  it('says which unsaved changes in the project folder are not in the copy', () => {
+    runInCopy('sess-unsaved', 'new.txt', 'x\n');
+    writeFileSync(path.join(project, 'app.txt'), 'edited but not saved\n');
+    writeFileSync(path.join(project, 'draft.md'), 'not committed\n');
+    expect(sessionCopyStatus(project, 'sess-unsaved')?.notInCopy).toEqual(['app.txt', 'draft.md']);
+  });
 });
