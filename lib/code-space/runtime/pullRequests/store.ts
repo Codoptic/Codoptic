@@ -34,8 +34,10 @@ export const PullRequestRecordSchema = z.object({
   tries: z.record(z.string(), z.number()),
   /** Signatures the person has already been alerted about. */
   alerted: z.array(z.string()),
-  /** Set when the watch ends: the PR merged or closed, gh is missing or signed out, or the conversation is gone. */
-  stopped: z.enum(['merged', 'closed', 'gh_unavailable', 'gone']).optional(),
+  /** Looks in a row that found the conversation without a model key (the news waits for it). */
+  waits: z.number().optional(),
+  /** Set when the watch ends: the PR merged or closed, gh is missing or signed out, the conversation is gone, or no key came. */
+  stopped: z.enum(['merged', 'closed', 'gh_unavailable', 'gone', 'needs_key']).optional(),
 });
 export type PullRequestRecord = z.infer<typeof PullRequestRecordSchema>;
 

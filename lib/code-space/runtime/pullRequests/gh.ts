@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { promisify } from 'node:util';
 import { redactSecretText, scrubbedChildEnv } from '@/lib/security/secrets';
 
@@ -13,6 +14,8 @@ export type GhResult =
  * CLI are told apart, because the watcher stops on both and says why once.
  */
 export async function gh(args: string[], cwd: string, timeoutMs = 60_000): Promise<GhResult> {
+  // A missing folder makes node report ENOENT too, which would read as a missing program: say what is missing.
+  if (!existsSync(cwd)) return { ok: false, kind: 'failed', message: `The folder gh runs in is gone: ${cwd}` };
   try {
     const { stdout } = await run('gh', args, {
       cwd,

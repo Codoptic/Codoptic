@@ -75,6 +75,17 @@ function currentBranch(root: string): string {
   return spawnSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout?.trim() ?? '';
 }
 
+/** The default branch: the remote's own default when it is known, otherwise main or master. */
+function isDefaultBranch(root: string, branch: string): boolean {
+  const remoteDefault = spawnSync('git', ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, encoding: 'utf8' }).stdout?.trim().replace(/^origin\//, '');
+  return branch === 'main' || branch === 'master' || (!!remoteDefault && branch === remoteDefault);
+}
+
+/** A branch name from the pull request's title, so the branch says what it holds. */
+function branchSlug(title: string): string {
+  return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'change';
+}
+
 export async function createPullRequest(
   host: ToolHost,
   call: ToolCall,
@@ -101,6 +112,16 @@ export async function createPullRequest(
       decision.permission === 'approval_required' ? decision.reason : 'Pushing the branch and opening a pull request publishes your work.',
     );
     if (parked) return parked;
+  }
+  // The default branch is never pushed as a pull request's branch: the request goes from a branch of its own.
+  const here = currentBranch(ctx.root);
+  if (here === 'HEAD' || isDefaultBranch(ctx.root, here)) {
+    const title = str(call.input.title);
+    const fresh = `codoptic/${branchSlug(title)}-${Date.now().toString(36)}`;
+    const made = spawnSync('git', ['checkout', '-q', '-b', fresh], { cwd: ctx.root, encoding: 'utf8' });
+    if (made.status !== 0) {
+      return { content: `Could not make a branch for the pull request, so nothing was pushed: ${(made.stderr || '').split('\n')[0]}`, isError: true, recoverable: true };
+    }
   }
   return git(host, ['push', '-u', 'origin', 'HEAD'], ctx, { allowRisky: true, requireRepo: true }).then(async (push) => {
     if (push.isError) return push;
@@ -131,7 +152,7 @@ export async function createPullRequest(
             number: where.number,
             title,
             branch: currentBranch(ctx.root),
-            projectRoot: ctx.root,
+            projectRoot: ctx.mainRoot ?? ctx.root,
             projectName: ctx.projectId || ctx.root.split('/').pop() || 'project',
             sessionId: ctx.sessionId,
             runId: ctx.runId,

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { hasEnded, listRunRecords } from './runIndex';
-import { dependencyLinks } from './worktreeManager';
+import { dependencyLinks, ignoredLeftBehind } from './worktreeManager';
 
 /** A copy folder Codoptic made, and why it stays. */
 export interface KeptCopy { path: string; branch: string; why: string }
@@ -33,14 +33,10 @@ export function copyFolders(root: string): Array<{ path: string; branch: string 
   return folders;
 }
 
-/** A folder with nothing unsaved: no changed file, not counting the dependency links Codoptic gives it. */
-function isClean(folder: string): boolean {
-  return !git(folder, ['status', '--porcelain', '--', '.', ...dependencyLinks(folder)]).stdout?.trim();
-}
-
 /** Why a copy stays, or null when it may go: its branch is already in the project (or it never got a commit of its own) and it has nothing unsaved. */
 function keepReason(root: string, folder: { path: string; branch: string | null }): string | null {
-  if (!isClean(folder.path)) return 'It has unsaved changes.';
+  if (git(folder.path, ['status', '--porcelain', '--', '.', ...dependencyLinks(folder.path)]).stdout?.trim()) return 'It has unsaved changes.';
+  if (ignoredLeftBehind(root, folder.path, dependencyLinks(folder.path)).length) return 'It holds ignored files the run made, which git does not keep.';
   if (!folder.branch) return 'It is not on a branch, so its work cannot be checked.';
   const inProject = git(root, ['merge-base', '--is-ancestor', folder.branch, 'HEAD']).status === 0;
   return inProject ? null : 'Its branch has commits that are not in the project yet. Bring them in with merge_branch.';

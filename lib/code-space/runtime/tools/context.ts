@@ -119,6 +119,8 @@ export interface CodeAgentContext {
   /** Asks a model, in a call of its own, for every file the build still needs (buildList.ts). */
   planBuildList?: (started: import('../buildList').BuildFile[]) => Promise<import('../buildList').BuildFile[]>;
   root: string;
+  /** The project folder itself, when the run works in its own copy (`root`). Pull requests are recorded against it. */
+  mainRoot?: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;
   runId: string;

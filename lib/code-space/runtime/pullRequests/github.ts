@@ -23,6 +23,15 @@ export interface ReviewThread {
   trusted: boolean;
 }
 
+/** A top-level comment on the pull request (not part of a review thread). */
+export interface IssueComment {
+  id: string;
+  author: string;
+  body: string;
+  /** Its author can change this repository, so it may be passed to the agent as information. */
+  trusted: boolean;
+}
+
 export interface PullRequestSnapshot {
   url: string;
   owner: string;
@@ -36,6 +45,7 @@ export interface PullRequestSnapshot {
   reviewDecision: string;
   checks: CheckItem[];
   threads: ReviewThread[];
+  comments: IssueComment[];
 }
 
 /** Conclusions that mean a check did not pass. */
@@ -73,7 +83,7 @@ function checksFrom(rollup: Rollup): CheckItem[] {
 /** Put, unseen, on Codoptic's own replies: they come from the person's account, so the author does not tell them apart. */
 const OWN_MARK = '<!-- codoptic -->';
 
-const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved path line comments(last:20){nodes{id author{login} authorAssociation body}}}}}}}`;
+const THREADS_QUERY = `query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{id isResolved path line comments(last:20){nodes{id author{login} authorAssociation body}}}} comments(last:50){nodes{id author{login} authorAssociation body}}}}}`;
 
 function parseErr(message: string): { ok: false; kind: 'failed'; message: string } {
   return { ok: false, kind: 'failed', message: `GitHub returned something unexpected: ${message}` };
@@ -102,6 +112,15 @@ export async function readSnapshot(cwd: string, target?: string): Promise<{ ok: 
   } catch {
     return parseErr('the review threads query did not return JSON');
   }
+  const pullNode = (parsedPull(threadsRun.stdout) ?? {}) as { comments?: { nodes?: Array<{ id?: string; author?: { login?: string } | null; authorAssociation?: string; body?: string }> } };
+  const comments: IssueComment[] = (pullNode.comments?.nodes ?? [])
+    .filter((comment) => !comment.body?.includes(OWN_MARK))
+    .map((comment) => ({
+      id: String(comment.id ?? ''),
+      author: comment.author?.login ?? 'unknown',
+      body: String(comment.body ?? ''),
+      trusted: ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(String(comment.authorAssociation ?? '')),
+    }));
   const threads = nodes.map((node): ReviewThread => {
     const comments = (node.comments as { nodes?: Array<{ id?: string; author?: { login?: string } | null; authorAssociation?: string; body?: string }> } | undefined)?.nodes ?? [];
     const last = comments.filter((comment) => !comment.body?.includes(OWN_MARK)).at(-1);
@@ -131,8 +150,17 @@ export async function readSnapshot(cwd: string, target?: string): Promise<{ ok: 
       reviewDecision: String(data.reviewDecision ?? ''),
       checks: checksFrom((data.statusCheckRollup as Rollup | undefined) ?? []),
       threads,
+      comments,
     },
   };
+}
+
+function parsedPull(stdout: string): Record<string, unknown> | undefined {
+  try {
+    return (JSON.parse(stdout) as { data?: { repository?: { pullRequest?: Record<string, unknown> } } }).data?.repository?.pullRequest;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The GitHub Actions run id in a check's details URL, or null. */

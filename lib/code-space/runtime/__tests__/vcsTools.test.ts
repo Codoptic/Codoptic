@@ -214,4 +214,17 @@ describe('vcsTools.createPullRequest (dispatched through ToolExecutor)', () => {
     // `gh pr create` may fail in a sandbox with no GitHub remote; the push is what this test is about.
     expect(await git(bare, 'for-each-ref', '--format=%(refname)')).toContain('refs/heads/');
   });
+
+  it('never pushes the default branch: it makes a branch of its own first', async () => {
+    const bare = await withOrigin();
+    await git(tmpDir, 'checkout', '-q', '-B', 'main');
+    const result = await new ToolExecutor().execute(call('create_pull_request', { title: 'Fix login' }), makeContext(tmpDir, 'full_access_local'));
+
+    const pushed = (await git(bare, 'for-each-ref', '--format=%(refname:short)')).split('\n').filter(Boolean);
+    expect(pushed).not.toContain('main');
+    expect(pushed.some((name) => name.startsWith('codoptic/fix-login'))).toBe(true);
+    expect(await git(tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD')).toMatch(/^codoptic\/fix-login/);
+    // The result is an error when gh cannot open the request here, which is fine; the default branch stays off the remote.
+    expect(result).toBeDefined();
+  });
 });

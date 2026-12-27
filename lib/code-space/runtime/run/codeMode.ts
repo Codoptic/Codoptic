@@ -92,13 +92,13 @@ import { projectStatePath } from '@/lib/code-space/projectStateDir';
  * Note where the user turn just appended starts in the thread, so a fork can cut the thread there. A restarted goal
  * is not a turn the person sent, so it gets no mark (its ordinal would not match the page's messages).
  */
-export function recordTurnMark(holder: CodeRunHolder, loop: CodeAgentLoop, resumed: boolean | undefined, ordinal: number): void {
+export function recordTurnMark(holder: CodeRunHolder, loop: CodeAgentLoop, resumed: boolean | undefined, ordinal: number, runId?: string): void {
   if (resumed) return;
   const thread = loop.exportThread();
   const index = thread.length - 1;
   const last = thread[index];
   if (last?.role !== 'user') return;
-  holder.turnMarks = [...(holder.turnMarks ?? []).filter((mark) => mark.ordinal < ordinal && mark.index < index), { ordinal, index, digest: threadDigest(last.content) }];
+  holder.turnMarks = [...(holder.turnMarks ?? []).filter((mark) => mark.ordinal < ordinal && mark.index < index), { ordinal, index, digest: threadDigest(last.content), runId }];
 }
 
 /**
@@ -318,6 +318,7 @@ async function runCode(
     diskSkills,
     mcp: runMcp.manager,
     root,
+    mainRoot: request.projectRoot,
     runId,
     projectId: request.projectName,
     sessionId: request.sessionId,
@@ -427,6 +428,15 @@ async function runCode(
           pkg.role === 'implementer'
             ? addWorktree(root, pkg.id)
             : { ok: false, path: root, output: '' };
+        // An implementer never writes the person's own folder: without its worktree it does not run, and the planner is told why.
+        if (pkg.role === 'implementer' && !tree.ok) {
+          return {
+            role: pkg.role,
+            success: false,
+            toolCalls: 0,
+            summary: `Could not make its own worktree, so it did not run and the project folder was not touched: ${tree.output.split('\n')[0]?.slice(0, 160) || 'git refused it'}`,
+          };
+        }
         const branch = `codoptic/${runId.replace(/[^\w-]+/g, '-')}-${pkg.id}`;
         try {
           return await subagentRunner.spawn({
@@ -540,7 +550,7 @@ async function runCode(
     loop.appendUserMessage(
       `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, diskSkills)}`,
     );
-    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
+    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
       phase: 'conversation_resumed',
       restoredMessages: priorThread.messages.length,
@@ -568,7 +578,7 @@ async function runCode(
       ) + skillHint(prompt, diskSkills),
       prompt,
     );
-    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length);
+    recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
   }
   // The pictures the person attached to this message (checked against the model by the runtime before this point).
   loop.attachUserImages(request.images ?? []);

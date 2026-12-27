@@ -24,6 +24,8 @@ export interface TurnMark {
   ordinal: number;
   index: number;
   digest: string;
+  /** The run that answered this message: its file snapshot is what a rewind to the message puts back. Older marks have none. */
+  runId?: string;
 }
 
 export function threadDigest(content: string): string {
@@ -203,6 +205,42 @@ export async function moveSessionThread(sessionId: string, root: string): Promis
   if (!thread || !Array.isArray(thread.messages) || path.resolve(thread.root) === path.resolve(root)) return;
   const note: ChatMessage = { role: 'user', harness: 'note', content: `This conversation was moved to another project. It worked in ${thread.root} until now; from here on it works in ${root}. File paths and contents above are of the old folder: look at the new one before you rely on them.` };
   await saveSessionThread({ ...thread, root, messages: [...thread.messages, note], pendingChanges: undefined });
+}
+
+/**
+ * The saved mark of the user's message `ordinal`, when the conversation memory on disk still lines up with it. The reason says
+ * why it does not.
+ */
+export async function turnMarkFor(sessionId: string, ordinal: number): Promise<{ ok: true; mark: TurnMark } | { ok: false; reason: string }> {
+  let source: SessionThread;
+  try {
+    source = await readThread(sessionId);
+  } catch {
+    return { ok: false, reason: 'The conversation has no saved memory, so it cannot be rewound.' };
+  }
+  const mark = (source.turnMarks ?? []).find((item) => item.ordinal === ordinal);
+  if (!mark || !isMarkIntact(source.messages, mark)) return { ok: false, reason: 'The conversation memory no longer lines up with that message, so it cannot be rewound.' };
+  return { ok: true, mark };
+}
+
+/**
+ * Cuts the saved conversation back to just before the user's message `ordinal`. The message itself goes too, as it does when
+ * a person edits and sends it again. Nothing before it is changed.
+ */
+export async function cutSessionThreadBefore(sessionId: string, ordinal: number, now = Date.now()): Promise<void> {
+  const source = await readThread(sessionId);
+  const start = (source.turnMarks ?? []).find((item) => item.ordinal === ordinal);
+  if (!start) throw new Error(`No saved message ${ordinal} to cut back to.`);
+  const marks = (source.turnMarks ?? []).filter((item) => item.ordinal < ordinal && item.index < start.index);
+  await saveSessionThread({
+    sessionId,
+    root: source.root,
+    messages: source.messages.slice(0, start.index),
+    savedAt: now,
+    turns: marks.length,
+    userMessageCount: ordinal - 1,
+    turnMarks: marks,
+  });
 }
 
 function isMarkIntact(messages: ChatMessage[], mark: TurnMark): boolean {

@@ -28,6 +28,7 @@ export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok
   const dest = worktreePath(root, packageId);
   // A project folder inside a larger repository would get a worktree of the whole repository, with the wrong root.
   if (!isRepositoryTop(root)) return { ok: false, path: dest, output: 'The project folder is not the top of a git repository.' };
+  spawnSync('git', ['worktree', 'prune'], { cwd: root });
   const result = spawnSync('git', ['worktree', 'add', '--detach', dest, ref], { cwd: root, encoding: 'utf8' });
   if (result.status === 0) linkDependencies(root, dest);
   return { ok: result.status === 0, path: dest, output: `${result.stdout}${result.stderr}` };
@@ -73,6 +74,18 @@ export function commitWorktree(dest: string, message: string): { committed: bool
   const committed = run(['add', '-A', '--', ...plan.files]).status === 0
     && run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files]).status === 0;
   return { committed, excluded: plan.excluded };
+}
+
+/**
+ * Ignored files in a copy that the project does not have: a run made them, and git keeps none of them, so removing the copy would
+ * lose them. `leaveOut` takes pathspecs for the folders the copy links to, which are never the copy's own work.
+ */
+export function ignoredLeftBehind(root: string, folder: string, leaveOut: string[]): string[] {
+  const listed = spawnSync('git', ['status', '--porcelain', '--ignored', '--', '.', ...leaveOut], { cwd: folder, encoding: 'utf8' });
+  return (listed.stdout ?? '').split('\n')
+    .filter((line) => line.startsWith('!! '))
+    .map((line) => line.slice(3).replace(/\/$/, ''))
+    .filter((name) => !existsSync(path.join(root, name)));
 }
 
 export function removeWorktree(root: string, packageId: string): boolean {

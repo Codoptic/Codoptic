@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
-import { deleteSessionCopy, mergeSessionCopy, sessionCopyStatus } from '@/lib/code-space/runtime/sessionCopy';
+import { copyInUse, deleteSessionCopy, mergeSessionCopy, sessionCopyStatus } from '@/lib/code-space/runtime/sessionCopy';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
 import { requestProblem } from '@/lib/security/requestProblem';
@@ -34,6 +34,10 @@ export async function POST(req: Request) {
   if (action === 'status') {
     const status = sessionCopyStatus(guarded.resolved, sessionId);
     return status ? Response.json({ ok: true, status }) : Response.json({ ok: false, error: 'This conversation has no copy of the project.' }, { status: 404 });
+  }
+  // A run still working in the copy keeps it: merging or deleting it now would pull files out from under that run.
+  if (await copyInUse(guarded.resolved, sessionId)) {
+    return Response.json({ ok: false, reason: 'A run is still working in this copy. Wait for it to finish or stop it, then try again.' }, { status: 409 });
   }
   if (action === 'merge') {
     const merged = mergeSessionCopy(guarded.resolved, sessionId);

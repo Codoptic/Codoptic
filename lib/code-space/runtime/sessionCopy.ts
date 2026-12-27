@@ -1,9 +1,11 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { isRepositoryTop, removeWorktree, worktreePath } from './worktreeManager';
+import { ignoredLeftBehind, isRepositoryTop, removeWorktree, worktreePath } from './worktreeManager';
+import { activeProjectRoots } from './worktreeCleanup';
+import { describeExcluded, planCommit, type ExcludedFile } from './commitSafety';
 
 /**
  * A conversation's own copy of the project: a git worktree on one branch per conversation, so conversations in one project
@@ -29,11 +31,15 @@ export type SessionCopyStart =
 export interface SessionCopyEnd {
   branch: string;
   files: string[];
+  /** Changed files left out of the save because they look like secrets; they stay in the folder and are named here. */
+  excluded?: ExcludedFile[];
   /** The copy folder is gone; false when it holds work git does not keep, so it stays. */
   removed: boolean;
   problem?: string;
 }
 
+// No commit hooks on a save: the run can have written them, and this commit is made by Codoptic itself, outside the sandbox the
+// run works in. A hook that refuses would also leave the work unsaved.
 const SAVE_OPTIONS = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
 
 /** The person's own git identity, since these commits end up in their history. A stand-in only where none is set. */
@@ -144,6 +150,16 @@ function listedEntries(root: string): { link: string[]; copy: string[] } {
   return { link: [...new Set(link)], copy: [...new Set(copy)] };
 }
 
+/** The folders the project's submodules live in (from .gitmodules), as safe relative paths. */
+function submodulePaths(root: string): string[] {
+  try {
+    const found = [...readFileSync(path.join(root, '.gitmodules'), 'utf8').matchAll(/^\s*path\s*=\s*(.+?)\s*$/gm)];
+    return found.map((match) => safeRelative(match[1])).filter((name): name is string => Boolean(name));
+  } catch {
+    return [];
+  }
+}
+
 /** True when git ignores the entry. Only ignored folders are linked, so a tracked one is never shadowed. */
 function ignoredByGit(root: string, entry: string): boolean {
   return spawnSync('git', ['check-ignore', '-q', entry], { cwd: root }).status === 0;
@@ -187,6 +203,10 @@ export function bringEssentials(root: string, dest: string): { links: string[]; 
       notBrought.push(name);
     }
   }
+  // A submodule is an empty folder in a new copy: a run is told, rather than finding its tests fail for no visible reason.
+  for (const name of submodulePaths(root)) {
+    if (isDirectory(path.join(dest, name)) && readdirSync(path.join(dest, name)).length === 0) notBrought.push(`${name} (a git submodule, empty in a copy)`);
+  }
   // Environment files are often secrets: they come only when listed, and a run is told when one is left behind.
   for (const name of readdirSync(root).filter((file) => /^\.env(\.|$)/.test(file))) {
     if (!copied.includes(name) && !existsSync(path.join(dest, name))) notBrought.push(`${name} (not listed in .worktreeinclude or .codoptic/worktree.json)`);
@@ -212,6 +232,8 @@ export function currentBranch(root: string): string | undefined {
 export function startSessionCopy(root: string, sessionId: string, title = ''): SessionCopyStart {
   if (!isRepositoryTop(root)) return { ok: false, reason: 'This project is not a git repository, so this run cannot have its own copy. Run it in the project folder instead.' };
   if (gitIn(root, ['rev-parse', '--verify', '-q', 'HEAD']).status !== 0) return { ok: false, reason: 'This repository has no commit yet, so there is nothing to copy. Make a first commit, then start the run again.' };
+  // A copy removed by hand leaves git a stale entry that would block a new one on the same branch.
+  gitIn(root, ['worktree', 'prune']);
   const id = copyIdFor(sessionId);
   // A conversation keeps the branch it was given, whatever it is called later.
   const known = readRecord(root, sessionId);
@@ -224,19 +246,56 @@ export function startSessionCopy(root: string, sessionId: string, title = ''): S
     const made = onBranch
       ? gitIn(root, ['worktree', 'add', dest, branch])
       : gitIn(root, ['worktree', 'add', '-b', branch, dest, 'HEAD']);
-    if (made.status !== 0) return { ok: false, reason: `Could not make the copy: ${(made.stderr || made.stdout || '').split('\n')[0]}` };
+    if (made.status !== 0) {
+      const lines = `${made.stderr || ''}\n${made.stdout || ''}`.split('\n').map((line) => line.trim()).filter(Boolean);
+      return { ok: false, reason: `Could not make the copy: ${lines.find((line) => /fatal|error/i.test(line)) ?? lines[0] ?? 'git refused it'}` };
+    }
   }
   const record = known ?? { sessionId, branch, from: currentBranch(root) };
   writeRecord(root, record);
   const base = gitIn(dest, ['rev-parse', 'HEAD']).stdout.trim();
   const brought = bringEssentials(root, dest);
+  // The copy starts from the last commit: changes saved only in the project folder are not in it, and the run is told so.
+  const unsaved = gitIn(root, ['status', '--porcelain', '--untracked-files=no']).stdout.split('\n').filter(Boolean).map((line) => line.slice(3));
+  const notBrought = unsaved.length
+    ? [`${unsaved.length} changed file${unsaved.length === 1 ? '' : 's'} in the project folder ${unsaved.length === 1 ? 'is' : 'are'} not in this copy: ${unsaved.slice(0, 8).join(', ')}. The copy starts from the last commit.`, ...brought.notBrought]
+    : brought.notBrought;
   return {
     ok: true,
     mainRoot: root,
     from: record.from,
-    notBrought: brought.notBrought,
+    notBrought,
     copy: { path: dest, branch, base, links: brought.links, copied: brought.copied },
   };
+}
+
+/**
+ * Saves the run's changes on the conversation's branch, then removes the copy folder. Files that look like secrets are left out
+ * and named back. The folder goes only when nothing in it is left that git does not keep: an unsaved file, a file left out, or an
+ * ignored file the run made keeps it, and says which.
+ */
+export function finishSessionCopy(mainRoot: string, copy: SessionCopy, title = ''): SessionCopyEnd {
+  const dest = copy.path;
+  const run = (args: string[]) => gitIn(dest, args);
+  const links = copy.links.map((name) => `:(exclude,top)${name}`);
+  if (!isDirectory(dest)) return { branch: copy.branch, files: [], removed: false, problem: `The copy folder ${dest} is gone, so its changes could not be saved. Its branch ${copy.branch} keeps what was saved before.` };
+  const status = run(['status', '--porcelain', '--', '.', ...links]);
+  if (status.status !== 0) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${(status.stderr || '').split('\n')[0]}. The copy is kept at ${dest}.` };
+  const plan = planCommit(dest, { leaveOut: links });
+  if (plan.error) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${plan.error}. The copy is kept at ${dest}.` };
+  if (plan.files.length) {
+    const saved = run(['add', '-A', '--', ...plan.files]);
+    const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`, '--only', '--', ...plan.files]).status === 0;
+    if (!committed) return { branch: copy.branch, files: [], removed: false, excluded: plan.excluded, problem: `Could not save the changes on ${copy.branch}. The copy is kept at ${dest}.` };
+  }
+  const files = run(['diff', '--name-only', copy.base, 'HEAD']).stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  const ignored = ignoredLeftBehind(mainRoot, dest, links).filter((name) => !projectGiven(mainRoot, copy, name));
+  unlinkLinks(copy);
+  const keptBack = plan.excluded.length ? ` ${describeExcluded(plan.excluded)}` : '';
+  if (ignored.length) return { branch: copy.branch, files, excluded: plan.excluded, removed: false, problem: `The copy holds files git does not keep (${ignored.slice(0, 6).join(', ')}), so it is kept at ${dest}.${keptBack}` };
+  if (run(['status', '--porcelain', '--', '.']).stdout.trim()) return { branch: copy.branch, files, excluded: plan.excluded, removed: false, problem: `The copy has changes that are not saved, so it is kept at ${dest}.${keptBack}` };
+  const removed = removeWorktree(mainRoot, path.basename(dest));
+  return { branch: copy.branch, files, excluded: plan.excluded, removed, ...(removed ? {} : { problem: `Could not remove the copy; it is still at ${dest}.` }) };
 }
 
 /** Files of the copy that are the project's own (listed for the copy), not ones the run made. */
@@ -244,37 +303,9 @@ function projectGiven(mainRoot: string, copy: SessionCopy, name: string): boolea
   return copy.copied.some((copied) => name === copied || name.startsWith(`${copied}/`)) || existsSync(path.join(mainRoot, name));
 }
 
-/**
- * Saves the run's changes on the conversation's branch, then removes the copy folder. The folder goes only when nothing in
- * it is left that git does not keep: an uncommitted file, or an ignored file the run made, keeps it, and says which.
- */
-export function finishSessionCopy(mainRoot: string, copy: SessionCopy, title = ''): SessionCopyEnd {
-  const dest = copy.path;
-  const run = (args: string[]) => gitIn(dest, args);
-  const links = copy.links.map((name) => `:(exclude,top)${name}`);
-  const status = run(['status', '--porcelain', '--', '.', ...links]);
-  if (status.status !== 0) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${(status.stderr || '').split('\n')[0]}. The copy is kept at ${dest}.` };
-  if (status.stdout.trim()) {
-    const saved = run(['add', '-A', '--', '.', ...links]);
-    const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`]).status === 0;
-    if (!committed) return { branch: copy.branch, files: [], removed: false, problem: `Could not save the changes on ${copy.branch}. The copy is kept at ${dest}.` };
-  }
-  const files = run(['diff', '--name-only', copy.base, 'HEAD']).stdout.split('\n').map((line) => line.trim()).filter(Boolean);
-  const ignored = unsavedIgnored(mainRoot, copy);
-  unlinkLinks(copy);
-  if (ignored.length) return { branch: copy.branch, files, removed: false, problem: `The copy holds files git does not keep (${ignored.slice(0, 6).join(', ')}), so it is kept at ${dest}.` };
-  if (run(['status', '--porcelain', '--', '.']).stdout.trim()) return { branch: copy.branch, files, removed: false, problem: `The copy has changes that are not saved, so it is kept at ${dest}.` };
-  const removed = removeWorktree(mainRoot, path.basename(dest));
-  return { branch: copy.branch, files, removed, ...(removed ? {} : { problem: `Could not remove the copy; it is still at ${dest}.` }) };
-}
-
 /** Ignored files in the copy that the run made: nothing keeps them, so they are what a removal would lose. */
 function unsavedIgnored(mainRoot: string, copy: SessionCopy): string[] {
-  const links = copy.links.map((name) => `:(exclude,top)${name}`);
-  return gitIn(copy.path, ['status', '--porcelain', '--ignored', '--', '.', ...links]).stdout.split('\n')
-    .filter((line) => line.startsWith('!! '))
-    .map((line) => line.slice(3).replace(/\/$/, ''))
-    .filter((name) => !projectGiven(mainRoot, copy, name));
+  return ignoredLeftBehind(mainRoot, copy.path, copy.links.map((name) => `:(exclude,top)${name}`)).filter((name) => !projectGiven(mainRoot, copy, name));
 }
 
 /** The copy's links are the project's own folders: unlink them, never remove what they point at. */
@@ -295,6 +326,18 @@ export interface SessionCopyStatus {
   folderKept: boolean;
   /** Files the copy's branch changes compared with the branch it started from. */
   changes: Array<{ file: string; added: number; deleted: number }>;
+}
+
+/** True while a run is working in the conversation's copy. Such a copy is neither merged nor deleted under that run. */
+export async function copyInUse(root: string, sessionId: string): Promise<boolean> {
+  const dest = worktreePath(root, copyIdFor(sessionId));
+  let real = dest;
+  try {
+    real = realpathSync(dest);
+  } catch {
+    // Not there: nothing can be running in it.
+  }
+  return (await activeProjectRoots()).has(real);
 }
 
 export function sessionCopyStatus(root: string, sessionId: string): SessionCopyStatus | null {
