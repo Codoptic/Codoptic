@@ -7,6 +7,8 @@ export interface ConversationState {
   sessionId: string;
   runId: string;
   projectRoot: string;
+  /** Nothing is at projectRoot any more: moved, renamed or deleted. */
+  folderGone?: boolean;
   projectName: string;
   title: string;
   request: string;

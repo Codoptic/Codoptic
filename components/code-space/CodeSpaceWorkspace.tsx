@@ -840,6 +840,11 @@ export function CodeSpaceWorkspace() {
   };
   /** A conversation started from a phone, a schedule or another run: it is brought in here and its run is followed from the start. */
   const openFromElsewhere = async (state: ConversationState) => {
+    if (state.folderGone) {
+      setDrawerOpen(false);
+      setError(`The folder of “${state.projectName}” is not there any more: ${state.projectRoot}. Put it back to open this conversation. What the run did is still under Runs.`);
+      return;
+    }
     let project = projects.find((item) => item.rootPath === state.projectRoot);
     if (!project) {
       project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });

@@ -166,6 +166,8 @@ export function touchPtySession(sessionId: string): void {
 export function resizePtySession(sessionId: string, cols: number, rows: number): boolean {
   const session = getPtySession(sessionId);
   if (!session) return false;
+  // A shell that has ended keeps its text on the page, and has no size to change: node-pty throws for it.
+  if (session.exitedAt !== undefined) return true;
   session.pty.resize(Math.max(2, cols), Math.max(1, rows));
   return true;
 }
