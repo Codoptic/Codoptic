@@ -87,12 +87,11 @@ export async function runResearch(input: EngineInput): Promise<void> {
       input.emit(`Gap check skipped: ${describeError(err)}`);
       return [] as PlannedLane[];
     });
-    if (gaps.length) {
-      const added = gaps.map((g, i) => newLane(record, g.question, g.settles, g.firstQueries, 'gap', i));
-      record.lanes.push(...added);
-      input.emit(`Gap check: ${added.length} more lane${added.length === 1 ? '' : 's'}`);
-      await timed('research', () => runLanes(ctx, added, input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
-    }
+    // Runs even with no gap lanes, so a question the person added during the check still gets its lane.
+    const added = gaps.map((g, i) => newLane(record, g.question, g.settles, g.firstQueries, 'gap', i));
+    record.lanes.push(...added);
+    if (added.length) input.emit(`Gap check: ${added.length} more lane${added.length === 1 ? '' : 's'}`);
+    await timed('research', () => runLanes(ctx, added, input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
     throwIfAborted(signal);
 
     input.book.renumber(record.findings);

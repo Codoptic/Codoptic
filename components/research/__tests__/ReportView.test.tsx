@@ -2,7 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ResearchRecord } from '@/lib/research/types';
-import { ReportView } from '../ReportView';
+import { checkLine, ReportView } from '../ReportView';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 
@@ -112,5 +112,27 @@ describe('ReportView', () => {
     const el = render(removed);
     expect(el.textContent).toContain('Could not confirm');
     expect(el.textContent).toContain('The figure 45 is not in the cited passage.');
+  });
+});
+
+describe('check line', () => {
+  it('names sentences that no finding backs', () => {
+    const line = checkLine({ checked: 2, supported: 2, partly: 0, repaired: 0, notSupported: 0, contradicted: 0, removed: 0, uncited: 1 });
+    expect(line).toBe('2 of 2 statements confirmed by their source. 1 not sourced.');
+  });
+});
+
+describe('ReportView delete', () => {
+  it('offers Delete report on a finished report, and asks once before it deletes anything', () => {
+    const ask = vi.fn(() => false);
+    window.confirm = ask;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    const el = render(record());
+    const button = buttonNamed(el, 'Delete report');
+    expect(button).toBeTruthy();
+    act(() => button!.click());
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls.some(([, init]) => (init as RequestInit | undefined)?.method === 'DELETE')).toBe(false);
+    fetchSpy.mockRestore();
   });
 });

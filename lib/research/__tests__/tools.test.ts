@@ -51,3 +51,21 @@ describe('research tools refuse what they cannot do', () => {
     expect((await runResearchReport({ id: '2', name: 'research_report', input: { id: 'bbbbbbbbbbbb' } })).isError).toBe(true);
   });
 });
+
+describe('research_report gives a long report in parts', () => {
+  it('returns the end of a long report on a later part, with a pointer to the next one', async () => {
+    const { saveRecord } = await import('../store');
+    const markdown = `# Long\n\n${'Alpha sentence. '.repeat(1000)}THE END OF THE REPORT.`;
+    const id = 'cccccccccccc';
+    const record = {
+      id, question: 'long', title: 'Long', status: 'complete', stage: 'done', createdAt: 1, updatedAt: 1, pid: 0, sources: [], lanes: [],
+      findings: [], claims: [], check: null, markdown, markedMarkdown: markdown, timings: {}, outOfScope: [], stopped: false,
+    } as unknown as Parameters<typeof saveRecord>[0];
+    await saveRecord(record);
+    const first = await runResearchReport({ id: '1', name: 'research_report', input: { id } });
+    expect(first.content).not.toContain('THE END OF THE REPORT');
+    expect(first.content).toMatch(/part=2/);
+    const last = await runResearchReport({ id: '2', name: 'research_report', input: { id, part: 2 } });
+    expect(last.content).toContain('THE END OF THE REPORT');
+  });
+});

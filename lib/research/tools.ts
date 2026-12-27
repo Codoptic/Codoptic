@@ -29,10 +29,13 @@ export const RESEARCH_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'research_report',
-    description: 'List stored research reports (no id), or read one by id: its report, what was not confirmed, and where sources disagree.',
+    description: 'List stored research reports (no id), or read one by id: its report, what was not confirmed, and where sources disagree. A long report comes in parts: pass part for the next one.',
     inputSchema: {
       type: 'object',
-      properties: { id: { type: 'string', description: 'Optional. Leave out to list reports.' } },
+      properties: {
+        id: { type: 'string', description: 'Optional. Leave out to list reports.' },
+        part: { type: 'number', description: 'Optional. The part of a long report to read, from 1.' },
+      },
     },
   },
 ];
@@ -103,11 +106,13 @@ export async function runResearchReport(call: ToolCall): Promise<ToolExecutionRe
   }
   const record = await loadRecord(id).catch(() => null);
   if (!record) return { content: `There is no research report with id ${id}.`, isError: true, recoverable: true };
-  return { content: summarise(record, []) };
+  const part = Number.isInteger(call.input.part) && Number(call.input.part) > 0 ? Number(call.input.part) : 1;
+  return { content: summarise(record, [], part) };
 }
 
-/** Status, check counts, lanes and the link. The report text itself is added by the caller where it is asked for. */
-export function summarise(record: ResearchRecord, notes: string[]): string {
+/** Status, check counts, lanes and the link, then one part of the report. Each part says how to read the next. */
+export function summarise(record: ResearchRecord, notes: string[], part = 1): string {
+  const parts = Math.max(1, Math.ceil(record.markdown.length / REPORT_CHARS));
   const head = [
     `Research ${record.id} · ${record.status}${record.stopped ? ' (stopped; what was found is kept)' : ''}`,
     `Report: /research/${record.id}`,
@@ -119,7 +124,8 @@ export function summarise(record: ResearchRecord, notes: string[]): string {
   }
   if (record.lanes.length) head.push(`Lanes: ${record.lanes.map((l) => `${l.question} (${l.state})`).join('; ')}`);
   for (const note of notes) head.push(`Local: ${note}`);
-  const body = record.markdown ? `\n\n${untrusted(record.markdown.slice(0, REPORT_CHARS))}` : '';
-  const more = record.markdown.length > REPORT_CHARS ? `\n…[the rest is on the report page, or read it with research_report id=${record.id}]` : '';
+  const from = (part - 1) * REPORT_CHARS;
+  const body = record.markdown ? `\n\n${untrusted(record.markdown.slice(from, from + REPORT_CHARS))}` : '';
+  const more = part < parts ? `\n…[part ${part} of ${parts}. Read the next part with research_report id=${record.id} part=${part + 1}]` : '';
   return `${head.join('\n')}${body}${more}`;
 }

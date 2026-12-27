@@ -6,7 +6,7 @@ import { webAddress } from '@/lib/security/webAddress';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Plus, Printer, Square, Wrench, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
 import { useModelSettings } from '@/components/runs/StartForms';
 import { PlanEditor } from './PlanEditor';
@@ -68,7 +68,7 @@ function withoutSources(markdown: string): string {
 
 /** "22 of 24 statements confirmed. 1 rewritten, 1 left out." Only what happened is named. */
 export function checkLine(check: NonNullable<ResearchRecord['check']>): string {
-  const rest = [[check.partly, 'partly confirmed'], [check.repaired, 'rewritten'], [check.contradicted, 'contradicted by a source'], [check.removed, 'left out']].filter(([n]) => Number(n) > 0).map(([n, words]) => `${n} ${words}`);
+  const rest = [[check.partly, 'partly confirmed'], [check.repaired, 'rewritten'], [check.contradicted, 'contradicted by a source'], [check.removed, 'left out'], [check.uncited, 'not sourced']].filter(([n]) => Number(n) > 0).map(([n, words]) => `${n} ${words}`);
   return `${check.supported} of ${check.checked} statements confirmed by their source.${rest.length ? ` ${rest.join(', ')}.` : ''}`;
 }
 
@@ -132,6 +132,24 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
     } else {
       const ok = await act({ action: 'followup', question: text, ...settings.target(settings.chosen) });
       if (ok?.id) router.push(`/research/${ok.id}`);
+    }
+  }
+
+  /** Deletes the report after one confirmation. Its sources and text go with it. */
+  async function remove() {
+    if (!window.confirm('Delete this report? Its sources and text are removed and this cannot be undone.')) return;
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/research/${record.id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        setMessage('That did not work. The report is still there.');
+        return;
+      }
+      router.push('/research');
+    } catch {
+      setMessage('Could not reach Codoptic. Check that it is running.');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -244,6 +262,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
             <IconButton icon={Copy} label="Copy Markdown" tip="Copy Markdown" onClick={() => void copy()} disabled={!record.markdown} />
             <IconButton icon={Download} label="Download Markdown" tip="Download .md" onClick={download} disabled={!record.markdown} />
             <IconButton icon={Printer} label="Print" tip="Print" onClick={() => window.print()} disabled={!record.markdown} />
+            {running ? null : <IconButton icon={Trash2} label="Delete report" tip="Delete report" tone="stop" onClick={() => void remove()} busy={busy} />}
             {running ? (
               <>
                 {record.stage === 'plan_ready' ? null : <IconButton icon={Plus} label="Add a question" tip="Add a question" tone="go" pressed={mode === 'question'} onClick={() => setMode(mode === 'question' ? null : 'question')} />}

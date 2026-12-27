@@ -101,3 +101,16 @@ describe('sources', () => {
     expect(canonicalUrl('https://x.test/a%2Fb')).toContain('%2F');
   });
 });
+
+describe('dates are one figure, in any written form', () => {
+  it('finds an ISO date in a passage that writes it as day, month and year', () => {
+    expect(figuresIn('The fix shipped on 2025-03-14 [F1].')).toEqual(['2025-03-14']);
+    expect(figureInText('2025-03-14', 'The team posted on 14 March 2025.')).toBe(true);
+    expect(figureInText('2025-03-14', 'The team posted on March 14, 2025.')).toBe(true);
+  });
+
+  it('does not match a different date in the passage', () => {
+    expect(figureInText('2025-03-14', 'The team posted on 14 March 2024.')).toBe(false);
+    expect(figureInText('2025-03-14', 'The team posted on 4 March 2025.')).toBe(false);
+  });
+});

@@ -190,6 +190,18 @@ describe('FreeRouter tool specs', () => {
 });
 
 describe('executeFreeRouterTool configuration gate', () => {
+  it('lets deep research and its follow-up run on the person\'s own search key, without FreeRouter', async () => {
+    delete process.env.FREE_ROUTER_API_KEY;
+    process.env.EXA_API_KEY = 'test-exa-key';
+    resetKeyPools();
+    for (const name of ['deep_research', 'research_followup']) {
+      const result = await run(name, { query: 'latency', question: 'more', id: 'aaaaaaaaaaaa' });
+      expect(result.content).not.toContain('needs FreeRouter');
+    }
+    const quick = await run('deep_research', { query: 'latency', engine: 'quick' });
+    expect(quick.content).toBe('deep_research needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.');
+  });
+
   it.each(['web_search', 'fetch_url', 'deep_research', 'analyze_image', 'ocr_document', 'generate_image', 'decide'])(
     '%s refuses without a FreeRouter key and makes no request',
     async (name) => {

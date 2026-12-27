@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { partialReport } from './report';
 import type { ResearchRecord, ResearchSummary } from './types';
 
 /**
@@ -14,8 +15,8 @@ import type { ResearchRecord, ResearchSummary } from './types';
 export const MAX_RECORD_BYTES = 8 * 1024 * 1024;
 /** Stored page text per source. A longer page keeps its first part. */
 export const MAX_SOURCE_CHARS = 60_000;
-/** Stored page text across one report. A source past this is kept with its address and status, but no text. */
-export const MAX_PASSAGE_CHARS = 5_000_000;
+/** Stored page text across one report, in UTF-8 bytes (the file limit is in bytes too). A source past this is kept with its address and status, but no text. */
+export const MAX_PASSAGE_BYTES = 6_000_000;
 
 const ID = /^[a-f0-9]{12}$/;
 
@@ -62,7 +63,13 @@ export async function loadRecord(id: string): Promise<ResearchRecord | null> {
   }
   if (!parsed || parsed.id !== id || !Array.isArray(parsed.sources)) return null;
   if (parsed.status === 'running' && !ownerIsAlive(parsed.pid)) {
-    return { ...parsed, status: 'partial', stopped: true, error: parsed.error ?? 'The research stopped when Codoptic closed. What was found is kept.' };
+    // The process that would have written the report is gone, so the report is rebuilt from what was stored. Lanes that were
+    // still going are shown as stopped, not running.
+    const lanes = parsed.lanes.map((lane) => (lane.state === 'running' || lane.state === 'queued' ? { ...lane, state: 'stopped' as const } : lane));
+    const stopped: ResearchRecord = { ...parsed, lanes, status: 'partial', stopped: true, error: parsed.error ?? 'The research stopped when Codoptic closed. What was found is kept.' };
+    if (stopped.markdown.trim()) return stopped;
+    const partial = partialReport(stopped, 'The research stopped when Codoptic closed, before the report was written.');
+    return { ...stopped, markdown: partial.plain, markedMarkdown: partial.marked };
   }
   return parsed;
 }

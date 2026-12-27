@@ -144,9 +144,12 @@ export interface FreeRouterToolHost {
 
 export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost): Promise<ToolExecutionResult> {
   // web_search also works with the person's own search keys, or with DuckDuckGo switched on.
-  const searchWithoutFreeRouter = call.name === 'web_search' && ((await anyOwnSearchKey()) || (await readDuckDuckGoEnabled()));
+  const ownSearch = (await anyOwnSearchKey()) || (await readDuckDuckGoEnabled());
+  const searchWithoutFreeRouter = call.name === 'web_search' && ownSearch;
+  // Deep research and its follow-up search and read with the person's own keys too; only the quick engine needs FreeRouter.
+  const researchWithoutFreeRouter = ownSearch && (call.name === 'research_followup' || (call.name === 'deep_research' && call.input.engine !== 'quick'));
   // A stored report is read on this machine, so it needs no FreeRouter.
-  if (call.name !== 'semantic_search' && call.name !== 'research_report' && !freeRouterConfigured() && !searchWithoutFreeRouter) {
+  if (call.name !== 'semantic_search' && call.name !== 'research_report' && !freeRouterConfigured() && !searchWithoutFreeRouter && !researchWithoutFreeRouter) {
     return { content: `${call.name} needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.`, isError: true, recoverable: false };
   }
   const opts = { signal: ctx.signal };

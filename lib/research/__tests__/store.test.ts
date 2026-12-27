@@ -81,6 +81,21 @@ describe('report store', () => {
     expect(loaded?.sources).toHaveLength(1);
   });
 
+  it('rebuilds a partial report from what was stored when the process is gone, and shows no lane as running', async () => {
+    const finding = { id: 'F1', statement: 'Latency fell 40%.', quote: 'Latency fell 40%', source: 1, lane: 'L1' };
+    const r = record({
+      status: 'running', stage: 'researching', pid: 999_999_999, markdown: '', markedMarkdown: '',
+      sources: [{ n: 1, kind: 'web', title: 'T', address: 'https://e.com', date: null, status: 'read', passages: 'p', lanes: ['L1'] }],
+      lanes: [{ id: 'L1', question: 'How much?', settles: 'x', firstQueries: [], state: 'running', rounds: 1, pagesRead: 0, note: undefined, origin: 'plan' }],
+      findings: [finding] as unknown as ResearchRecord['findings'],
+    });
+    await saveRecord(r);
+    const loaded = await loadRecord(r.id);
+    expect(loaded?.status).toBe('partial');
+    expect(loaded?.markdown).toContain('Latency fell 40%.');
+    expect(loaded?.lanes.some((l) => l.state === 'running')).toBe(false);
+  });
+
   it('lists newest first with counts, and skips files that are not reports', async () => {
     const older = record({ createdAt: 1_000, question: 'old' });
     const newer = record({ createdAt: 2_000, question: 'new' });

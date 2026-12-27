@@ -100,6 +100,8 @@ export interface PinnedFetchOptions {
    * must be a loopback address. Set by the caller only, never from the configuration file.
    */
   loopback?: boolean;
+  /** For reading public web pages: plain http is allowed too. The address rules are the same. */
+  publicHttp?: boolean;
   timeoutMs?: number;
 }
 
@@ -120,7 +122,7 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): (input: str
     if (isOwnServerUrl(url.toString())) throw new McpError('mcp_own_server_denied', 'that address is Codoptic itself');
     const secure = url.protocol === 'https:';
     const loopbackHost = Boolean(options.loopback) && LOOPBACK_HOSTS.has(url.hostname);
-    if (!secure && !(testing?.allowHttp && url.protocol === 'http:') && !(loopbackHost && url.protocol === 'http:')) {
+    if (!secure && !((testing?.allowHttp || options.publicHttp) && url.protocol === 'http:') && !(loopbackHost && url.protocol === 'http:')) {
       throw new McpError('mcp_scheme_denied', 'remote MCP servers must use https');
     }
     const address = await resolvePublic(url.hostname, lookup, testing?.allowAddress, loopbackHost);
@@ -154,6 +156,7 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): (input: str
       );
       request.on('timeout', () => request.destroy(new McpError('mcp_call_timeout', 'the remote server did not answer in time')));
       request.on('error', (error) => reject(error));
+      if (init.signal?.aborted) request.destroy(new Error('aborted'));
       init.signal?.addEventListener('abort', () => request.destroy(new Error('aborted')), { once: true });
       const body = init.body;
       if (body === undefined || body === null) request.end();

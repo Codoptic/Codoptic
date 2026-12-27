@@ -1,8 +1,9 @@
 import { chatTurnWithToolsStream, type ProviderSession } from '@/lib/agent/providers';
-import { extractUrl } from '@/lib/agent/freerouter/client';
+import { extractUrl, freeRouterConfigured } from '@/lib/agent/freerouter/client';
 import { searchWeb } from '@/lib/search/webSearch';
+import { readPlainPage, PageBlocked } from './pageReader';
 import { assertPublicUrl } from './publicUrl';
-import { isoDay } from './text';
+import { isAbort, isoDay } from './text';
 import type { PageRead, SearchHit } from './book';
 
 /** Each model step has a label. Tests use the label to answer with canned replies. */
@@ -54,6 +55,12 @@ export function liveSearchAndRead(): Pick<ResearchDeps, 'search' | 'read'> {
     },
     read: async (url, signal) => {
       assertPublicUrl(url);
+      // The plain reader goes first. A site that refuses it is not read another way; FreeRouter's extract is only a fallback for other failures.
+      try {
+        return await readPlainPage(url, signal);
+      } catch (err) {
+        if (isAbort(err) || err instanceof PageBlocked || !freeRouterConfigured()) throw err;
+      }
       const page = await extractUrl(url, { signal });
       return { title: page.title, text: page.content, date: isoDay(page.published_time) };
     },

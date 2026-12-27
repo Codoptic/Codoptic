@@ -43,9 +43,10 @@ export function findingIdsIn(sentence: string): string[] {
  * is left out, as it is usually a list number or a step.
  */
 export function figuresIn(sentence: string): string[] {
-  const bare = sentence.replace(FINDING_MARK, ' ').replace(/\[\d+\]/g, ' ');
+  const dates = datesIn(sentence);
+  const bare = dateless(sentence).replace(FINDING_MARK, ' ').replace(/\[\d+\]/g, ' ');
   const found = bare.match(/\d+(?:[.,]\d+)*/g) ?? [];
-  const out = new Set<string>();
+  const out = new Set<string>(dates);
   for (const raw of found) {
     const figure = raw.replace(/,(?=\d{3}(?!\d))/g, '').replace(/\.$/, '');
     if (figure.replace(/\D/g, '').length >= 2 || figure.includes('.')) out.add(figure);
@@ -53,8 +54,31 @@ export function figuresIn(sentence: string): string[] {
   return [...out];
 }
 
-/** True when the figure appears in the text as a whole number, with thousands commas ignored. */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const WRITTEN_DATE = /\b(\d{1,2})(?:st|nd|rd|th)?\s+([a-z]{3})[a-z]*\.?,?\s+(\d{4})\b|\b([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/gi;
+const ISO_DATE = /\b(\d{4})-(\d{2})-(\d{2})\b/g;
+
+/** Every date in the text as YYYY-MM-DD, whether it is written as 2025-03-14, 14 March 2025 or March 14, 2025. */
+function datesIn(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of text.matchAll(ISO_DATE)) out.add(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of text.matchAll(WRITTEN_DATE)) {
+    const day = (m[1] ?? m[5] ?? '').padStart(2, '0');
+    const month = MONTHS.indexOf((m[2] ?? m[4] ?? '').toLowerCase());
+    const year = m[3] ?? m[6] ?? '';
+    if (month >= 0) out.add(`${year}-${String(month + 1).padStart(2, '0')}-${day}`);
+  }
+  return out;
+}
+
+/** The text with every date taken out, so its day and month digits are not read as figures. */
+function dateless(text: string): string {
+  return text.replace(ISO_DATE, ' ').replace(WRITTEN_DATE, ' ');
+}
+
+/** True when the figure appears in the text as a whole number, with thousands commas ignored. A date is found in any written form. */
 export function figureInText(figure: string, text: string): boolean {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(figure)) return datesIn(text).has(figure);
   const body = normaliseForMatch(text).replace(/(\d),(?=\d{3}(?!\d))/g, '$1');
   const escaped = figure.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(?<!\\d)${escaped}(?!\\d)`).test(body);

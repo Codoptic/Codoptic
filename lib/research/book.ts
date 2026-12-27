@@ -1,4 +1,4 @@
-import { MAX_PASSAGE_CHARS, MAX_SOURCE_CHARS } from './store';
+import { MAX_PASSAGE_BYTES, MAX_SOURCE_CHARS } from './store';
 import { describeError, isAbort } from './text';
 import type { ResearchSource } from './types';
 import { webAddress } from '@/lib/security/webAddress';
@@ -28,9 +28,9 @@ export class SourceBook {
     for (const source of sources) this.byKey.set(keyOf(source), source);
   }
 
-  /** Characters of page text already stored across the report. */
-  storedChars(): number {
-    return this.sources.reduce((sum, s) => sum + s.passages.length, 0);
+  /** Bytes of page text already stored across the report. */
+  storedBytes(): number {
+    return this.sources.reduce((sum, s) => sum + Buffer.byteLength(s.passages, 'utf8'), 0);
   }
 
   /** The source for a search hit, adding it if it is new. A hit that is not a web link is not a source. */
@@ -114,15 +114,23 @@ export class SourceBook {
   }
 
   private store(source: ResearchSource, text: string): void {
-    const room = MAX_PASSAGE_CHARS - this.storedChars();
+    const room = MAX_PASSAGE_BYTES - this.storedBytes();
     if (room <= 0) {
       source.status = 'unreadable';
       source.error = 'Not stored: the report reached its text limit.';
       return;
     }
-    source.passages = text.slice(0, Math.min(MAX_SOURCE_CHARS, room));
+    const kept = fitBytes(text.slice(0, MAX_SOURCE_CHARS), room);
+    source.passages = kept;
+    source.truncated = kept.length < text.length;
     source.status = 'read';
   }
+}
+
+/** The start of the text that fits in the given number of UTF-8 bytes, without a broken character at the end. */
+function fitBytes(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, 'utf8') <= maxBytes) return text;
+  return Buffer.from(text, 'utf8').subarray(0, maxBytes).toString('utf8').replace(/\uFFFD$/, '');
 }
 
 /** Address without its fragment and tracking parameters, so one page has one key. */

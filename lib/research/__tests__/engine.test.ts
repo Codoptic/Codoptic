@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { planLanes } from '../engine';
-import { approvePlan, discardRun, startResearch, stopRun } from '../runs';
+import { approvePlan, askInRun, discardRun, startResearch, stopRun } from '../runs';
 import { loadRecord } from '../store';
 import { abortError, fakeModel, fakeWeb, hit, lane, pickAll } from './fakes';
 import type { ResearchRecord } from '../types';
@@ -271,5 +271,48 @@ describe('deep research engine: the plan waits for the person', () => {
     await rm(path.join(dir, 'research', `${gone.id}.json`));
     await gone.done;
     expect(await loadRecord(gone.id)).toBeNull();
+  });
+});
+
+describe('deep research engine: questions added during the gap check', () => {
+  it('runs a question added while the gap check is going, even when the check adds no lanes', async () => {
+    let id = '';
+    const { model } = fakeModel({
+      notes: quoteAll,
+      judge: judgeBoth,
+      write: writeTwo,
+      gaps: () => {
+        askInRun(id, 'Added question');
+        return '{"gaps":[]}';
+      },
+    });
+    const web = fakeWeb({ hits: { ...hitsAll, 'Added question': [hit(PAGE)] }, pages: pagesA });
+    const handle = startResearch({ question: 'How did latency change?', deps: { model, ...web.deps } });
+    id = handle.id;
+    const record = await handle.done;
+    expect(record.lanes.map((l) => l.question)).toContain('Added question');
+    expect(web.searched).toContain('Added question');
+  });
+});
+
+describe('deep research engine: sentences no finding backs', () => {
+  it('keeps an unsourced sentence marked as not sourced, counts it, and does not send it to the judge', async () => {
+    const write = '# Latency\n\n## Result\nLatency fell 40% after the change [F1]. Acme is the fastest database on earth.';
+    const { record, calls } = await run({ replies: { notes: quoteAll, judge: judgeBoth, write } });
+    const unsourced = record.claims.find((c) => c.text.includes('fastest database'));
+    expect(unsourced?.status).toBe('unchecked');
+    expect(unsourced?.note).toMatch(/Not sourced/);
+    expect(record.check?.uncited).toBe(1);
+    expect(record.markdown).toMatch(/## Could not confirm[\s\S]*fastest database[\s\S]*not sourced/);
+    const judged = calls.filter((c) => c.label === 'judge').map((c) => c.user).join('\n');
+    expect(judged).not.toContain('fastest database');
+  });
+});
+
+describe('deep research engine: long pages', () => {
+  it('says in the source list when a page was cut short', async () => {
+    const long = { [PAGE]: { title: 'Latency report', text: `${PAGE_TEXT} ${'filler '.repeat(12_000)}`, date: '2026-03-02' } };
+    const { record } = await run({ replies: { notes: quoteAll, judge: judgeBoth, write: writeTwo }, web: { hits: hitsAll, pages: long } });
+    expect(record.markdown).toMatch(/cut short: only the start of the page was read/);
   });
 });

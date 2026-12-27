@@ -9,6 +9,7 @@ import type { CheckCounts, Claim, ClaimStatus, Finding, ResearchRecord, Research
  */
 
 const JUDGE_BATCH = 6;
+const NOT_SOURCED = 'Not sourced: no finding backs this sentence.';
 
 interface Seg {
   /** The text of the segment, with [F] markers. A list prefix stays on the first segment of its line. */
@@ -76,8 +77,11 @@ export function parseBody(raw: string, record: ResearchRecord): ReportState {
         claim.note = 'A figure with no source. Removed.';
         return { text, claim: claim.id };
       }
+      // No finding backs it and it states no figure: kept, but marked as not sourced, and listed under what could not be confirmed.
       uncited++;
-      return { text };
+      const claim = newClaim(claims, sentence, [], record);
+      claim.note = NOT_SOURCED;
+      return { text, claim: claim.id };
     });
     return { segs: segs.length ? segs : [{ text: prefix }] };
   });
@@ -165,6 +169,7 @@ export async function checkClaims(state: ReportState, record: ResearchRecord, de
   const open: Claim[] = [];
   for (const claim of state.claims) {
     if (!claim.inBody && claim.status === 'not_supported') continue; // a figure with no source, already decided
+    if (!claim.findings.length) continue; // not sourced, already marked when the report was parsed
     const problem = codeCheck(claim.text, claim.findings, record);
     if (problem) {
       claim.status = 'not_supported';
@@ -290,7 +295,7 @@ export function sections(record: ResearchRecord, state: ReportState | null, stop
   for (const claim of state?.claims ?? []) {
     if (claim.status === 'contradicted') disagree.push(`- ${renderSentence(claim.text, record)} The sources differ: ${claim.note ?? 'see the sources'}. ${datedCitations(claim.citations, record)}`);
     else if (!claim.inBody) unconfirmed.push(`- ${renderSentence(claim.text, record)} ${claim.note ? `(${claim.note})` : '(not supported by the sources)'}`);
-    else if (claim.status === 'unchecked') unconfirmed.push(`- ${renderSentence(claim.text, record)} (not checked: the check stopped before it)`);
+    else if (claim.status === 'unchecked') unconfirmed.push(`- ${renderSentence(claim.text, record)} (${claim.findings.length ? 'not checked: the check stopped before it' : 'not sourced: no finding backs this sentence'})`);
   }
   for (const lane of record.lanes) {
     if (lane.state === 'failed') unconfirmed.push(`- The lane "${lane.question}" failed: ${lane.note ?? 'unknown error'}.`);
@@ -298,7 +303,7 @@ export function sections(record: ResearchRecord, state: ReportState | null, stop
   }
   for (const s of record.sources) if (s.status === 'unreadable') unconfirmed.push(`- [${s.n}] ${s.title} could not be read${s.error ? `: ${s.error}` : ''}.`);
   // Pages that were only found, never read, back nothing in the report.
-  const list = record.sources.filter((s) => s.status === 'read').map((s) => `${s.n}. ${s.title} — ${s.address} — ${s.date ?? 'no date'}`);
+  const list = record.sources.filter((s) => s.status === 'read').map((s) => `${s.n}. ${s.title} — ${s.address} — ${s.date ?? 'no date'}${s.truncated ? ' — cut short: only the start of the page was read' : ''}`);
   const parts: string[] = [];
   if (unconfirmed.length) parts.push(`## Could not confirm\n${unconfirmed.join('\n')}`);
   if (disagree.length) parts.push(`## Where sources disagree\n${disagree.join('\n')}`);

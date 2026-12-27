@@ -19,6 +19,8 @@ export interface ResearchSource {
   /** The search snippet, kept until the page is read. */
   snippet?: string;
   error?: string;
+  /** The page was longer than the stored limit: only its start is kept, and the report says so. */
+  truncated?: boolean;
   /** Lanes that found or read this source. */
   lanes: string[];
 }
