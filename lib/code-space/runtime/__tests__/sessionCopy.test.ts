@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { copyBranchFor, copyIdFor, finishSessionCopy, startSessionCopy } from '../sessionCopy';
+import { copyBranchFor, copyIdFor, finishSessionCopy, sessionCopyStatus, startSessionCopy } from '../sessionCopy';
 import { worktreePath } from '../worktreeManager';
 
 const NAMES = ['CODOPTIC_STATE_DIR'] as const;
@@ -32,7 +32,7 @@ afterEach(() => {
 /** A repository with one commit, an ignored dependency folder and a .env file the project does not list. */
 function repo(): void {
   git(project, ['init', '-q', '-b', 'main']);
-  writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n.env*\ndist/\n');
+  writeFileSync(path.join(project, '.gitignore'), 'node_modules/\n.env*\ndist/\ncache-data/\n');
   writeFileSync(path.join(project, 'app.txt'), 'base\n');
   writeFileSync(path.join(project, '.env'), 'SECRET=not-for-a-copy\n');
   writeFileSync(path.join(project, '.env.local'), 'LOCAL=listed\n');
@@ -143,12 +143,23 @@ describe('a run with its own copy of the project', () => {
     repo();
     const started = startSessionCopy(project, 'run-F');
     if (!started.ok) throw new Error('copy should start');
-    mkdirSync(path.join(started.copy.path, 'dist'));
-    writeFileSync(path.join(started.copy.path, 'dist', 'out.js'), 'built\n');
+    mkdirSync(path.join(started.copy.path, 'cache-data'));
+    writeFileSync(path.join(started.copy.path, 'cache-data', 'out.bin'), 'kept\n');
     const end = finishSessionCopy(project, started.copy);
     expect(end.removed).toBe(false);
-    expect(end.problem).toMatch(/dist/);
+    expect(end.problem).toMatch(/cache-data/);
     expect(existsSync(started.copy.path)).toBe(true);
+  });
+
+  it('records the commit a copy started from, and the status says so, with the uncommitted changes left out', () => {
+    repo();
+    const head = git(project, ['rev-parse', 'HEAD']).trim();
+    writeFileSync(path.join(project, 'app.txt'), 'edited, not committed\n');
+    const started = startSessionCopy(project, 'run-base', 'Work');
+    if (!started.ok) throw new Error('copy should start');
+    expect(started.copy.base).toBe(head);
+    expect(started.from).toBe('main');
+    expect(sessionCopyStatus(project, 'run-base')).toMatchObject({ startedFrom: head.slice(0, 7), notInCopy: ['app.txt'] });
   });
 
   it('a run that changed nothing leaves its branch at the start and removes its copy', () => {

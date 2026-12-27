@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProjectBar } from '../ProjectBar';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -65,4 +65,49 @@ it('is not offered when no ownCopy is given (a folder that is not a git reposito
   await show({ git: false, withSwitch: false });
   expect(document.querySelector('button[aria-label^="Branch:"]')).toBeNull();
   expect(ownCopySwitch()).toBeNull();
+});
+
+describe('the branch menu with an own copy', () => {
+  const branches = [{ name: 'main', current: true }, { name: 'feature', current: false }, { name: 'old', current: false, remote: 'origin' }];
+  const renderWith = async (ownCopy: Record<string, unknown>) => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, branches }))));
+    const onBranchSwitched = vi.fn();
+    await act(async () => {
+      root.render(<ProjectBar projects={[project(true)]} activeProject={project(true)} onSelectProject={vi.fn()} onOpenFolder={vi.fn()} onBranchSwitched={onBranchSwitched} locked={false} ownCopy={ownCopy as never} />);
+    });
+    return { onBranchSwitched };
+  };
+  const itemNamed = (name: string) => [...document.querySelectorAll<HTMLElement>('button, [role="menuitem"], [role="menuitemradio"]')].find((item) => item.textContent?.trim().startsWith(name)) as HTMLButtonElement | undefined;
+
+  it('picking another branch stacks the copy on it, and the folder stays on its own branch', async () => {
+    const onFromChange = vi.fn();
+    const { onBranchSwitched } = await renderWith({ on: true, onChange: vi.fn(), from: null, onFromChange });
+    await openBranchMenu();
+    await act(async () => { itemNamed('feature')?.click(); await new Promise((done) => setTimeout(done, 0)); });
+    expect(onFromChange).toHaveBeenCalledWith('feature');
+    expect(onBranchSwitched).not.toHaveBeenCalled();
+  });
+
+  it('picking the branch the folder is on clears the stacking', async () => {
+    const onFromChange = vi.fn();
+    await renderWith({ on: true, onChange: vi.fn(), from: 'feature', onFromChange });
+    await openBranchMenu();
+    await act(async () => { itemNamed('main')?.click(); await new Promise((done) => setTimeout(done, 0)); });
+    expect(onFromChange).toHaveBeenCalledWith(null);
+  });
+
+  it('says it is stacked on the branch, in the trigger and its name', async () => {
+    await renderWith({ on: true, onChange: vi.fn(), from: 'feature', onFromChange: vi.fn() });
+    const trigger = document.querySelector('button[aria-label^="Branch:"]') as HTMLButtonElement;
+    expect(trigger.textContent).toContain('Stacked on feature');
+    expect(trigger.getAttribute('aria-label')).toContain('its own copy, stacked on feature');
+  });
+
+  it('a branch only on the remote cannot be the start of a copy yet', async () => {
+    await renderWith({ on: true, onChange: vi.fn(), from: null, onFromChange: vi.fn() });
+    await openBranchMenu();
+    expect(itemNamed('old')?.disabled).toBe(true);
+  });
 });

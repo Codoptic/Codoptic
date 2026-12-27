@@ -167,6 +167,10 @@ export function CodeSpaceWorkspace() {
     if (activeSession) patchSession(activeSession.id, (current) => ({ ...current, ownCopy: on, updatedAt: Date.now() }));
     else setOwnCopyDraft(on);
   };
+  // The branch a new own copy starts from. It is held only until the conversation's copy exists, and dropped when the conversation changes.
+  const [copyFromDraft, setCopyFromDraft] = useState<string | null>(null);
+  useEffect(() => setCopyFromDraft(null), [activeSessionId]);
+  const copyFrom = activeSession?.copyBranch ? null : copyFromDraft;
   // The agent does the work in this conversation. Before its first message, the choice waits here and goes into the new conversation.
   const [agentDraft, setAgentDraft] = useState<AgentChoice | undefined>(undefined);
   const agentOn = activeSession ? activeSession.agent : agentDraft;
@@ -981,7 +985,7 @@ export function CodeSpaceWorkspace() {
           projectKnowledgeGraph={activeProjectKnowledgeGraph}
           activeProjectName={activeProject?.name}
           projectRootPath={activeProject?.rootPath ?? undefined}
-          projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch(), ownCopy: activeProject?.git ? { on: ownCopyOn, onChange: setOwnCopy } : undefined }}
+          projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch(), ownCopy: activeProject?.git ? { on: ownCopyOn, onChange: setOwnCopy, from: copyFrom, onFromChange: setCopyFromDraft } : undefined }}
           isRunning={agentRunning}
           reattached={sessionReattached}
           reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}

@@ -16,7 +16,8 @@ export interface ProjectBarProps {
   /** A run is working in the open project, so its branch stays as it is. */
   locked: boolean;
   /** Whether the conversation's runs work in their own copy of the project. Not offered for a folder that is not a git repository. */
-  ownCopy?: { on: boolean; onChange: (on: boolean) => void };
+  /** `from` is the branch the own copy starts from when it is not the one the folder is on: the copy is stacked on it, and the folder does not move. */
+  ownCopy?: { on: boolean; onChange: (on: boolean) => void; from?: string | null; onFromChange?: (name: string | null) => void };
 }
 
 const CHIP = 'ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 hover:text-ink-100 aria-expanded:bg-ink-800 aria-expanded:text-ink-100';
@@ -49,14 +50,19 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
   };
 
   const list = branches && branches.root === root ? branches.list : branch ? [{ name: branch, current: true }] : [];
+  // With an own copy, a branch is what the copy starts from; the folder stays on its own branch. A branch that is only on the remote has no local copy to start from yet.
+  const stackOn = ownCopy?.on && ownCopy.from ? ownCopy.from : null;
   const branchItems = list.map((item: BranchChoice): MenuItem => ({
     id: item.name,
     label: item.name,
     icon: item.remote ? CloudDownload : GitBranch,
-    checked: item.name === branch,
-    disabled: (locked && item.name !== branch) || Boolean(item.elsewhere),
-    hint: item.elsewhere ? 'Open in another folder' : item.remote ? `Only on ${item.remote} so far` : undefined,
-    onSelect: () => void go(item.name),
+    checked: item.name === (stackOn ?? branch),
+    disabled: (locked && item.name !== branch) || Boolean(item.elsewhere) || Boolean(ownCopy?.on && item.remote),
+    hint: item.elsewhere ? 'Open in another folder' : ownCopy?.on && item.remote ? 'Only on the remote. Switch to it first.' : item.remote ? `Only on ${item.remote} so far` : undefined,
+    onSelect: () => {
+      if (ownCopy?.on) ownCopy.onFromChange?.(item.name === branch ? null : item.name);
+      else void go(item.name);
+    },
   }));
   const changed = activeProject?.git?.changedFiles ?? 0;
 
@@ -92,13 +98,16 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
             items={branchItems}
             note={locked ? 'A run is working in this project. You can switch when it ends.' : undefined}
             footer={ownCopy ? (
-              <Switch label="Work in its own copy" hint="Runs on a separate branch, so runs here do not share files." checked={ownCopy.on} disabled={locked} onChange={ownCopy.onChange} />
+              <>
+                <Switch label="Work in its own copy" hint="Runs on a separate branch, so runs here do not share files." checked={ownCopy.on} disabled={locked} onChange={ownCopy.onChange} />
+                {ownCopy.on && <p className="px-3 pb-2 text-[13px] leading-5 text-ink-400">{stackOn ? `The copy starts from ${stackOn}. Your folder stays on ${branch}.` : `Pick another branch to start the copy from it. Your folder stays on ${branch}.`}</p>}
+              </>
             ) : undefined}
             offer={(typed) => (locked || list.some((item) => item.name === typed) ? null : { id: 'create', label: `New branch “${typed}”`, hint: `Starts from ${branch}`, icon: GitBranchPlus, tone: 'go', onSelect: () => void go(typed, true) })}
             trigger={(props) => (
-              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${ownCopy?.on ? `its own copy, from ${branch}` : branch}${changed ? `, ${changed} ${changed === 1 ? 'file' : 'files'} changed` : ''}. Switch`} className={`${CHIP} min-w-[4.9rem]`}>
+              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${ownCopy?.on ? (stackOn ? `its own copy, stacked on ${stackOn}` : `its own copy, from ${branch}`) : branch}${changed ? `, ${changed} ${changed === 1 ? 'file' : 'files'} changed` : ''}. Switch`} className={`${CHIP} min-w-[4.9rem]`}>
                 {busy ? <LoaderCircle size={16} aria-hidden className="shrink-0 animate-spin" /> : <GitBranch size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent-cool" />}
-                <span className="min-w-0 truncate">{ownCopy?.on ? 'Own copy' : branch}</span>
+                <span className="min-w-0 truncate">{ownCopy?.on ? (stackOn ? `Stacked on ${stackOn}` : 'Own copy') : branch}</span>
                 {changed > 0 && <span className="shrink-0 tabular-nums text-ink-500 ui-fit-roomy">{changed} changed</span>}
                 <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500 ui-fit-roomy" />
               </button>

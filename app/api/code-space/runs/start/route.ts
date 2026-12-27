@@ -29,6 +29,8 @@ const StartBody = z
       .optional(),
     /** Work in the run's own copy of the project, on its own branch. */
     ownCopy: z.boolean().optional(),
+    /** The branch the own copy starts from (stacked on it). */
+    copyFrom: z.string().trim().min(1).max(200).optional(),
     /** Another coding agent on this Mac that does the work. */
     agent: RunAgentSchema.optional(),
   })
@@ -55,6 +57,7 @@ export async function POST(req: Request) {
     mode: parsed.data.mode,
     goal: parsed.data.goal,
     ownCopy: parsed.data.ownCopy,
+    copyFrom: parsed.data.copyFrom,
     agent: parsed.data.agent,
   });
   // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it. A busy git project can also start

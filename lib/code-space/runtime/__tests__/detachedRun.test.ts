@@ -54,3 +54,12 @@ describe('startDetachedRun', () => {
     expect(started.ok).toBe(false);
   });
 });
+
+describe('startDetachedRun with a copy stacked on a branch', () => {
+  it('passes the branch the copy starts from on to the run', async () => {
+    script = 'created';
+    await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Build on it', mode: 'code', ownCopy: true, copyFrom: 'feature' });
+    expect(calls.at(-1)!.request).toMatchObject({ ownCopy: true, copyFrom: 'feature' });
+    finish!();
+  });
+});

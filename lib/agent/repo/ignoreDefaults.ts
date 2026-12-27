@@ -12,7 +12,7 @@
 // of dot-files users asked us to filter (.claude, .rtk, .gitignore, .dockerignore, .hintrc,
 // .eslintrc*, .prettierrc*, .editorconfig, .env*, .npmrc, …) without us having to enumerate them.
 
-const HIDDEN_FOLDER_NAMES = [
+export const HIDDEN_FOLDER_NAMES: readonly string[] = [
   // JS/TS build & cache outputs
   'node_modules',
   'dist',
