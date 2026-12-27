@@ -13,7 +13,7 @@ interface FakeResponse {
   text?: () => string;
   functionCalls?: () => Array<{ name: string; args?: Record<string, unknown> }> | undefined;
   candidates?: Array<{ finishReason?: string }>;
-  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number };
+  usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; totalTokenCount?: number; cachedContentTokenCount?: number };
 }
 
 /** Fakes the SDK client: records what getGenerativeModel and generateContent receive, returns `response`. */
@@ -234,6 +234,15 @@ describe('GeminiProvider.chatWithTools usage', () => {
     );
     const turn = await turnFor(provider);
     expect(turn.usage).toEqual({ promptTokens: 900, completionTokens: 45, totalTokens: 945 });
+  });
+
+  it('maps cachedContentTokenCount to cachedTokens, so the cache is visible per turn', async () => {
+    const provider = providerWith(
+      { ...textOnly('ok'), usageMetadata: { promptTokenCount: 900, candidatesTokenCount: 45, totalTokenCount: 945, cachedContentTokenCount: 600 } },
+      {},
+    );
+    const turn = await turnFor(provider);
+    expect(turn.usage).toEqual({ promptTokens: 900, completionTokens: 45, totalTokens: 945, cachedTokens: 600 });
   });
 
   it('leaves usage undefined when the response carries no usageMetadata', async () => {

@@ -68,6 +68,7 @@ import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
+import { cacheBreakOf, promptSnapshot, type PromptSnapshot } from './cacheBreak';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -581,6 +582,9 @@ export class CodeAgentLoop {
   /** Timing of the last streamed turn, for the model.turn event. */
   /** How long the attempt that produced the last reply took, without attempts that failed before it. */
   private lastAttemptMs = 0;
+  /** What the request in flight carried, and what the last reply carried, for the cache-break record on model.turn. */
+  private sentPrompt?: PromptSnapshot;
+  private lastPrompt?: PromptSnapshot;
   private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number; provider?: string; model?: string } = { ms: 0, reasoningChars: 0, textChars: 0 };
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
@@ -1096,10 +1100,16 @@ export class CodeAgentLoop {
       if (writtenTokens >= 1000 && this.lastAttemptMs > 0) this.outputRates = [...this.outputRates, writtenTokens / (this.lastAttemptMs / 1000)].slice(-4);
       // One line per model turn: how long it took, how long before its first output, and its size. Without it a long gap between two
       // tool calls (a slow model, a long hidden reasoning, a large file being written) could not be told apart afterwards.
+      // The provider's cache figure says how much of the prompt was served from cache; a drop against an unchanged prefix is recorded with its cause.
+      const sent = this.sentPrompt ? { ...this.sentPrompt, cachedTokens: turn.usage?.cachedTokens } : undefined;
+      const cacheBreak = sent ? cacheBreakOf(this.lastPrompt, sent) : undefined;
+      if (sent) this.lastPrompt = sent;
       await ctx.emitRuntime('model.turn', {
         ...this.lastTurnStats,
         promptTokens: turn.usage?.promptTokens,
         completionTokens: turn.usage?.completionTokens,
+        cachedTokens: turn.usage?.cachedTokens,
+        ...(cacheBreak ? { cacheBreak } : {}),
         toolCalls: turn.toolCalls.map((call) => call.name),
         stopReason: turn.stopReason,
       });
@@ -1552,6 +1562,7 @@ export class CodeAgentLoop {
     let checkedAt = 0;
     let saidAt = 0;
     try {
+      this.sentPrompt = promptSnapshot(this.messages, tools);
       for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
             signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
             toolChoice: mustAct ? 'required' : 'auto',
