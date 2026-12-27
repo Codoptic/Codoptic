@@ -43,7 +43,7 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - A model key saved from the phone is kept in `~/.codoptic/providers/keys.json` and used after the ones in the environment. Changing keys, or where alerts go, needs the passkey each time.
 - The agent is told today's date (`runtime/today.ts`). It was not before, and wrote 2025 dates.
 - Going back on the Mac also cuts the copy that a phone or email reply goes on from. It did not before.
-- Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. A push to a throwaway remote works from the phone and asks before the main branch. Not tried live: a pull request from the phone (a real one needs the user's yes), saving a key, a real iPhone keyboard in the terminal.
+- Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. A push to a throwaway remote works from the phone and asks before the main branch. Not tried live: saving a key, a real iPhone keyboard in the terminal.
 
 ### 27 December, night: plans, copies, research, tool servers
 - Plans on the phone and Mac: comment on one step or all, send the comments, get a revised plan, build it, also in its own copy of the project. A copy is merged or dropped from the session; once merged it is no longer offered (`toMerge`). Pins are shared by Mac and phone. The whole path was run live at 390 dark and 360 light (`tools/plan-photos.mjs`).
@@ -51,6 +51,16 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - Tool servers use `@modelcontextprotocol/client` 2.6.0 (2026-07-28 and 2025-11-25). Their prompts are in the `/` list on Mac and phone once a run has connected them; `@server:uri` can be typed. A server is approved on its row in Tool servers, after its configuration is shown, for exactly that configuration (`approveShownMcpServer`). Before, a card missed during a run never came back. The phone says where to approve it.
 - The first question of a run is checked once against the person's own message before it is put to them (`askChecked`).
 - A requirement can cite `npm test` when it ran as `NODE_OPTIONS=... npm test` or inside an earlier pipe of the line (`commandProof.ts`). Before, a rebuild with every check passing was refused 18 times and ended "needs review". A failure in an earlier pipe of a line is now seen as a failure.
+
+### 27 December, late: several agents at once, reviews, desktop
+- A pull request was opened from a simulated phone on a real private GitHub repository (`codoptic-pr-test`, PR 1, the user's to delete). The list shows only what the branch adds.
+- Desktop: the first page lists sessions to pick up; Tool servers has two tabs; the work panel stays closed until it has something; Skills can be searched; a run's name on Runs opens its conversation.
+- Helpers asked for in one turn ran one after another, because a check for the person's hooks was true for everyone (`prefetchReads`). Ten helpers on ten modules: 587 s before, 326 s after, 8 and 10 of 10 right (one run each).
+- Two conversations editing one file no longer undo each other: a write that would take out another session's lines is held once and says whose they are (`runtime/othersWork.ts`). Before, two functions were lost while both runs said "verified".
+- A server killed while ten helpers worked: the run carried on by itself and finished; helpers that had not reported were started again.
+- A clean JavaScript or TypeScript edit was followed by an 8 s wait for the language server; now it is asked directly (`lsp/client.ts`).
+- Reviewers get each check's result and end once their verdict is recorded. An edit that drops an export says so once (`exportedByFile.ts`).
+- The independent check reads a comment as it was before the run when the request says to follow the comments, leaves out demands no call can show, and drops a claim that a function owes another kind of value than it always gave. On ten small modules, right copies passed all of the last 9 checks with at most one point open; a copy with three faults was caught 3 times in 4, so a miss is still possible (`scripts/live/independent-tester.mts`).
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
