@@ -9,6 +9,8 @@ import { randomBytes } from 'node:crypto';
 import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
 import { isRecognisedCheckCommand } from '../checkCommands';
+import { relatedTestsLine } from '../testSelection';
+import { changedStateHash, checkCacheKey, lookupCheck, storeCheck } from '../checkCache';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
@@ -306,7 +308,11 @@ export async function runCommand(
   if (!background && leavesProcessBehind(raw)) return { content: 'Not run: the & leaves a process behind that nothing lists or stops. Run the command itself with background: true, without & or a redirect; read its output with job_output and stop it with job_kill.', isError: true, recoverable: true };
   const args = Array.isArray(call.input.args) ? call.input.args.filter((a): a is string => typeof a === 'string') : [];
   // Older callers pass a program plus argv; quote the argv so it means exactly what it meant before.
-  const line = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
+  const requested = args.length ? [raw, ...args.map(shellQuote)].join(' ') : raw;
+  // During a run a direct test runner is narrowed to the tests that import the changed files; the whole suite runs at the end. force runs the command as written.
+  const changedNow = Array.from(ctx.ledger.keys()).filter((file) => existsSync(path.join(ctx.root, file)));
+  const related = !background && call.input.force !== true ? relatedTestsLine(requested, changedNow) : null;
+  const line = related ?? requested;
   const cwdInput = str(call.input.cwd);
   const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && isInsideRoot(ctx.root, ctx.shellCwd) ? ctx.shellCwd : ctx.root;
   // A working folder outside the project is refused here, as terminal_start does: the rest of the shell policy measures what a
@@ -467,6 +473,19 @@ export async function runCommand(
     ? `__codoptic_pipe=("\${PIPESTATUS[@]}"); __codoptic_status=\${__codoptic_pipe[\${#__codoptic_pipe[@]}-1]}; printf '\\n${marker}%s\\t%s\\n' "\${__codoptic_pipe[*]}" "$(pwd -P)"`
     : `__codoptic_status=$?; printf '\\n${marker}%s\\n' "$(pwd -P)"`;
   const tracked: TerminalCommand = { ...command, args: ['-c', `${everyPipe ? `__codoptic_pipes=; trap '__codoptic_pipes="$__codoptic_pipes;\${PIPESTATUS[*]}"' DEBUG; ` : ''}${line}\n${statusLine}; exit $__codoptic_status`] };
+  // A check run again with no file changed since its last clean run gives that result: the same process is not started again.
+  // The person's model can force a real run, and the final gate never goes through here.
+  const stateBefore = isRecognisedCheckCommand(line) ? changedStateHash(ctx.ledger) : undefined;
+  const checkKey = stateBefore ? checkCacheKey(line, cwd, stateBefore) : undefined;
+  const earlier = checkKey && call.input.force !== true ? lookupCheck(ctx.ledger, checkKey) : undefined;
+  if (earlier) {
+    return {
+      content: `${line}\nNot run again: no file has changed since this command last passed here (${formatSeconds(earlier.durationMs)} then). Earlier output below; to run it for real, call run_command again with force: true.\n${clipHeadTail(earlier.output, MAX_TOOL_OUTPUT, earlier.artifactId)}`,
+      command: earlier.command,
+      exitCode: earlier.exitCode,
+      artifactId: earlier.artifactId,
+    };
+  }
   // The output reaches the screen while the command runs; the saved result below is still the whole output.
   const live = new LiveOutput({
     marker,
@@ -561,6 +580,10 @@ export async function runCommand(
   });
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact, `${result.command}: ${result.status}`);
+  // Stored only when the command wrote nothing and the files it was run against are still the same as before it ran.
+  if (checkKey && stateBefore && !shellChanged.length && !keptForOthers.length && !ran.detached && changedStateHash(ctx.ledger) === stateBefore) {
+    storeCheck(ctx.ledger, checkKey, result, artifact.artifactId);
+  }
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
   const hidden = result.status === 'passed' && stages ? hiddenFailure(line, pipes ?? [stages]) : null;
   const exit =
@@ -578,7 +601,7 @@ export async function runCommand(
   const toolNote = calledAsCommand(result.output, (name) => ctx.registry.get(name) !== undefined);
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${related ? '\n[ran only the tests related to the changed files; the whole suite runs at the end]' : ''}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed' || hidden !== null,
     recoverable:
