@@ -260,7 +260,7 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
     for (const id of parentChildren) {
       const grp = groupsById.get(id);
       if (grp) {
-        const title = (grp.label ?? grp.name).toUpperCase();
+        const title = grp.label ?? grp.name;
         const titleSize = groupTitleSize(title);
         const grid = grids.get(grp.id);
         if (grid) {

@@ -55,7 +55,7 @@ function buildDot(diagram: Diagram, opts: LayoutOptions): string {
   function emitGroup(groupId: string, indent: string): void {
     const g = groupById.get(groupId);
     if (!g) return;
-    const title = (g.label ?? g.name).toUpperCase();
+    const title = g.label ?? g.name;
     lines.push(`${indent}subgraph cluster_${dotStr(groupId)} {`);
     lines.push(`${indent}  label=${dotStr(title)};`);
     // Recursively emit children

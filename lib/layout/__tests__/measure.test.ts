@@ -46,12 +46,12 @@ describe('nodeSize', () => {
 });
 
 describe('groupTitleSize', () => {
-  it('includes icon gutter, tracking, and right padding for rendered titles', () => {
-    const title = 'DEVX UTILITIES';
-    const text = measureText(title, 10);
+  it('has room for the icon, the name as it is written, and a margin', () => {
+    const title = 'DevX Utilities';
+    const text = measureText(title, 13);
     const size = groupTitleSize(title);
 
-    expect(size.width).toBeGreaterThanOrEqual(Math.ceil(text.width * 1.35 + 12 * 0.5 + 78));
+    expect(size.width).toBeGreaterThanOrEqual(Math.ceil(text.width + 26 + 12));
     expect(size.height).toBe(22);
   });
 });

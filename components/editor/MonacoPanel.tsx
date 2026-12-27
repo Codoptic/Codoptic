@@ -118,13 +118,13 @@ export function MonacoPanel() {
 
   return (
     <div className="flex h-full min-w-0 flex-col">
-      <div className="shrink-0 border-b border-ink-700 bg-ink-850 p-2">
+      <div className="ui-fit shrink-0 border-b border-ink-700 bg-ink-850 p-2">
         <Segmented
           as="tabs"
           label="Code views"
           value={tab}
           onChange={selectTab}
-          className="overflow-x-auto"
+          className="[scrollbar-width:none]"
           options={[
             { id: 'dsl', label: 'Code', icon: Code2 },
             { id: 'ir', label: 'JSON IR', icon: Braces },

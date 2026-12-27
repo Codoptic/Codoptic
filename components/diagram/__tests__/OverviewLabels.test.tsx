@@ -25,6 +25,12 @@ describe('overviewLabels', () => {
     expect(app).toBeDefined();
     expect(app!.top + 24).toBeLessThanOrEqual(200 + BOXES[app!.id]!.y * 0.1);
   });
+  it('keeps a name whole inside the canvas when its group reaches past the edge, and leaves an unseen group alone', () => {
+    const [app] = overviewLabels([groups[2]!], (id) => BOXES[id] ?? null, { x: -150, y: 40, scale: 0.1 }, [], 300);
+    expect(app!.left).toBeGreaterThanOrEqual(0);
+    const [far] = overviewLabels([groups[2]!], (id) => BOXES[id] ?? null, { x: -900, y: 40, scale: 0.1 }, [], 300);
+    expect(far!.left).toBeLessThan(0);
+  });
   it('leaves out a name when a box covers every free spot', () => {
     const wall = { x: -50_000, y: -50_000, width: 100_000, height: 100_000 };
     expect(overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [wall])).toEqual([]);

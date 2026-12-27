@@ -12,7 +12,7 @@ import type { LayoutResult, LayoutRect } from '../layout/elk';
 import { paletteFor, THEME } from './theme';
 import { getIcon } from '../icons/registry';
 import { MARKER_DEFS, edgeEndStyle } from './markers';
-import { edgeLabelSize, groupTitleSize } from '../layout/measure';
+import { edgeLabelSize, GROUP_TITLE_FONT_SIZE, groupTitleSize } from '../layout/measure';
 import { fitRoutedEdge, nodeMarkup } from './shapes';
 import { sequenceMarkup } from './sequenceMarkup';
 import { collectLabelObstacles, placeEdgeLabel, rectAtCenter, type RectLike } from './labelPlacement';
@@ -87,7 +87,7 @@ function renderGroup(g: IRGroup, layout: LayoutResult, opts: RenderOptions, grou
   if (!rect) return '';
   const color = effectiveColor(g, groupsById);
   const pal = paletteFor(color);
-  const title = (g.label ?? g.name).toUpperCase();
+  const title = g.label ?? g.name;
   const titleSize = groupTitleSize(title);
   const icon = getIcon(g.icon);
   const radius = 14;
@@ -109,9 +109,9 @@ function renderGroup(g: IRGroup, layout: LayoutResult, opts: RenderOptions, grou
                stroke-linecap="round" stroke-linejoin="round">${iconPaths}</svg>
         </g>
         <text x="${6 + ICON_SIZE + 6}" y="${titleSize.height / 2}"
-              dominant-baseline="middle" fill="${pal.groupTitleText}"
-              font-size="10" font-family="Inter, sans-serif"
-              font-weight="600" letter-spacing="0.5">${escapeXml(title)}</text>
+              dominant-baseline="middle" fill="${pal.nodeLabel}"
+              font-size="${GROUP_TITLE_FONT_SIZE}" font-family="Inter, sans-serif"
+              font-weight="600">${escapeXml(title)}</text>
       </g>
     </g>`;
 }

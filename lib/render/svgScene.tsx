@@ -18,7 +18,7 @@ import type { LayoutResult, LayoutRect } from '../layout/elk';
 import { paletteFor, themeFor, type RenderThemeMode } from './theme';
 import { getIcon } from '../icons/registry';
 import { MARKER_DEFS, edgeEndStyle } from './markers';
-import { edgeLabelSize, groupTitleSize } from '../layout/measure';
+import { edgeLabelSize, GROUP_TITLE_FONT_SIZE, groupTitleSize } from '../layout/measure';
 import { fitRoutedEdge, nodeMarkup } from './shapes';
 import { sequenceMarkup } from './sequenceMarkup';
 import {
@@ -137,7 +137,7 @@ export function buildScene(
     if (!rect) return null;
     const color = effectiveColor(g);
     const pal = paletteFor(color, opts.theme);
-    const title = (g.label ?? g.name).toUpperCase();
+    const title = g.label ?? g.name;
     const titleSize = groupTitleSize(title);
     const icon = getIcon(g.icon);
     const radius = 14;
@@ -186,11 +186,10 @@ export function buildScene(
             x={6 + ICON_SIZE + 6}
             y={titleSize.height / 2}
             dominantBaseline="middle"
-            fill={pal.groupTitleText}
-            fontSize={10}
+            fill={pal.nodeLabel}
+            fontSize={GROUP_TITLE_FONT_SIZE}
             fontFamily="Inter, sans-serif"
             fontWeight={600}
-            letterSpacing={0.5}
           >
             {title}
           </text>

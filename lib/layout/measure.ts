@@ -15,10 +15,10 @@ const NODE_RIGHT_PADDING = 36;
 const NODE_HEIGHT_PADDING = 22;
 const NODE_MIN_WIDTH = 220;
 const NODE_LINE_HEIGHT = NODE_LABEL_FONT_SIZE * 1.25;
-const GROUP_TITLE_FONT_SIZE = 10;
-const GROUP_TITLE_LETTER_SPACING = 0.5;
-const GROUP_TITLE_TEXT_SAFETY = 1.35;
-const GROUP_TITLE_HORIZONTAL_PADDING = 78;
+export const GROUP_TITLE_FONT_SIZE = 13;
+const GROUP_TITLE_TEXT_SAFETY = 1.12;
+/** 6 + the 14-wide icon + 6 before the text, and 12 after it. */
+const GROUP_TITLE_HORIZONTAL_PADDING = 38;
 
 export function measureText(text: string, fontSize: number): { width: number; height: number } {
   const lines = text.split('\n');
@@ -165,11 +165,9 @@ export function nodeSize(label: string): { width: number; height: number } {
 }
 
 export function groupTitleSize(title: string): { width: number; height: number } {
-  const normalized = title.toUpperCase();
-  const text = measureText(normalized, GROUP_TITLE_FONT_SIZE);
-  const tracking = Math.max(0, normalized.length - 1) * GROUP_TITLE_LETTER_SPACING;
+  const text = measureText(title, GROUP_TITLE_FONT_SIZE);
   return {
-    width: Math.ceil(text.width * GROUP_TITLE_TEXT_SAFETY + tracking + GROUP_TITLE_HORIZONTAL_PADDING),
+    width: Math.ceil(text.width * GROUP_TITLE_TEXT_SAFETY + GROUP_TITLE_HORIZONTAL_PADDING),
     height: 22,
   };
 }
