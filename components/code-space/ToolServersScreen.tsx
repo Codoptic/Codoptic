@@ -11,6 +11,15 @@ import {
   fetchToolServers,
   removeToolServer,
   setPluginApproval,
+  setPluginOptions,
+  addGitPlugin,
+  addMarketplacePlugin,
+  applyPluginUpdate,
+  checkPluginUpdate,
+  listGitMarketplace,
+  previewGitPlugin,
+  type GitPluginDiff,
+  type GitPluginPreview,
   setToolServerOff,
   signOutToolServer,
   startToolServerSignIn,
@@ -104,13 +113,145 @@ function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
   );
 }
 
-function PluginRow({ plugin, busy, onApprove }: { plugin: PluginReport; busy: boolean; onApprove: (approve: boolean) => void }) {
+function PluginSettings({ plugin, busy, onSave }: { plugin: PluginReport; busy: boolean; onSave: (values: Record<string, string>) => void }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <details className="mt-2 text-sm">
+      <summary className="cursor-pointer text-ink-300">Settings</summary>
+      <div className="mt-2 space-y-2">
+        {(plugin.userConfig ?? []).map((field) => (
+          <label key={field.key} className="block">
+            <span className="mb-1 block text-ink-400">{field.title} · {field.set ? 'set' : 'not set'}</span>
+            <input
+              className="w-full rounded-md border border-ink-700 bg-ink-900 p-2 text-ink-100"
+              type={field.sensitive ? 'password' : field.type === 'number' ? 'number' : 'text'}
+              autoComplete="off"
+              placeholder={field.set ? 'Leave empty to keep it' : ''}
+              value={values[field.key] ?? ''}
+              onChange={(event) => setValues({ ...values, [field.key]: event.target.value })}
+            />
+          </label>
+        ))}
+        <Button tone="go" busy={busy} disabled={!Object.values(values).some((value) => value !== '')} onClick={() => { onSave(values); setValues({}); }}>
+          Save
+        </Button>
+      </div>
+    </details>
+  );
+}
+
+
+type RunAction = (name: string | null, action: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) => Promise<boolean>;
+
+function warningList(warnings: string[]) {
+  return warnings.length ? <ul className="mt-2 list-disc pl-5 text-[13px] text-warn-300">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null;
+}
+
+/** Add a plugin from a git address: look the address and optional branch or tag up, show the commit and contents, then install that commit. */
+function GitPluginAdd({ busy, run }: { busy: boolean; run: RunAction }) {
+  const [url, setUrl] = useState('');
+  const [ref, setRef] = useState('');
+  const [found, setFound] = useState<GitPluginPreview | null>(null);
+  const [listing, setListing] = useState<{ commit: string; plugins: Array<{ name: string; description: string; source: string }> } | null>(null);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const cleanRef = ref.trim() || undefined;
+
+  const look = async () => {
+    setLookupError(null);
+    setFound(null);
+    setListing(null);
+    const outcome = await previewGitPlugin(url.trim(), cleanRef);
+    if (outcome.ok && outcome.value) setFound(outcome.value);
+    else setLookupError(outcome.ok ? 'The address could not be read' : outcome.error);
+  };
+  const list = async () => {
+    setLookupError(null);
+    setFound(null);
+    const outcome = await listGitMarketplace(url.trim(), cleanRef);
+    if (outcome.ok && outcome.value) setListing(outcome.value);
+    else setLookupError(outcome.ok ? 'The marketplace could not be read' : outcome.error);
+  };
+
+  return (
+    <div className="mb-3 space-y-2">
+      <label className="block text-sm">
+        <span className="mb-1 block text-ink-400">Plugin or marketplace from git (https address)</span>
+        <input className={field} value={url} onChange={(event) => { setUrl(event.target.value); setFound(null); setListing(null); }} placeholder="https://example.com/plugin.git" />
+      </label>
+      <label className="block text-sm">
+        <span className="mb-1 block text-ink-400">Branch or tag (optional)</span>
+        <input className={field} value={ref} onChange={(event) => setRef(event.target.value)} placeholder="main" />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button tone="go" busy={busy} disabled={!url.trim()} onClick={() => void look()}>Look up</Button>
+        <Button tone="plain" busy={busy} disabled={!url.trim()} onClick={() => void list()}>List a marketplace</Button>
+      </div>
+      {lookupError && <p className="text-[13px] text-warn-300">{lookupError}</p>}
+      {found && (
+        <div className="rounded-md border border-ink-700 p-3 text-sm">
+          <p className="font-medium text-ink-100">{found.preview.name} <span className="font-mono text-[12px] text-ink-400">{found.commit.slice(0, 12)}</span></p>
+          <p className="mt-1 text-ink-300">{[...found.preview.skills.map((item) => `skill ${item}`), ...found.preview.commands.map((item) => `command ${item}`), ...found.preview.agents.map((item) => `agent ${item}`)].join('; ') || 'Adds no skills, commands or agents.'}</p>
+          {warningList(found.preview.warnings)}
+          <div className="mt-2">
+            <Button tone="go" busy={busy} onClick={() => void run('plugin:git', () => addGitPlugin(url.trim(), found.commit, cleanRef), `Added ${found.preview.name}. Approve it to use it.`).then((ok) => { if (ok) setFound(null); })}>Install this commit</Button>
+          </div>
+        </div>
+      )}
+      {listing && (
+        <ul className="space-y-2 text-sm">
+          {listing.plugins.length === 0 && <li className="text-ink-400">This marketplace lists no folder plugins.</li>}
+          {listing.plugins.map((item) => (
+            <li key={item.source} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-ink-700 p-2">
+              <span><span className="text-ink-100">{item.name}</span> <span className="text-ink-400">{item.description}</span></span>
+              <Button tone="plain" busy={busy} onClick={() => void run('plugin:git', () => addMarketplacePlugin(url.trim(), listing.commit, cleanRef, item.source), `Added ${item.name}. Approve it to use it.`)}>Add</Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** For a plugin added from git: check for an update (showing the difference), then apply the checked commit. */
+function GitPluginUpdate({ plugin, run }: { plugin: PluginReport; run: RunAction }) {
+  const [checked, setChecked] = useState<GitPluginDiff | null>(null);
+  const [checkError, setCheckError] = useState<string | null>(null);
+  const check = async () => {
+    setCheckError(null);
+    const outcome = await checkPluginUpdate(plugin.name);
+    if (outcome.ok && outcome.value) setChecked(outcome.value);
+    else setCheckError(outcome.ok ? 'The update could not be checked' : outcome.error);
+  };
+  const lines = checked ? (['skills', 'commands', 'agents', 'servers', 'hookEvents'] as const).flatMap((key) => {
+    const change = checked.diff[key];
+    return [...change.added.map((item) => `${key} added: ${item}`), ...change.removed.map((item) => `${key} removed: ${item}`)];
+  }) : [];
+  return (
+    <div className="mt-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-[12px] text-ink-400">{plugin.gitSource?.commit.slice(0, 12)}</span>
+        <Button tone="plain" onClick={() => void check()}>Check for update</Button>
+        {checked && checked.diff.digestChanged && <Button tone="go" onClick={() => void run(`plugin:${plugin.name}`, () => applyPluginUpdate(plugin.name, checked.commit), `Updated ${plugin.name}. It needs approving again.`).then((ok) => { if (ok) setChecked(null); })}>Update</Button>}
+      </div>
+      {checkError && <p className="mt-1 text-[13px] text-warn-300">{checkError}</p>}
+      {checked && (
+        <div className="mt-2">
+          <p className="text-ink-300">{checked.diff.digestChanged ? 'The new commit changes the plugin.' : 'The new commit changes nothing this build reads.'}</p>
+          {lines.length > 0 && <ul className="mt-1 list-disc pl-5 text-[13px] text-ink-300">{lines.map((line) => <li key={line}>{line}</li>)}</ul>}
+          {warningList(checked.warnings)}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PluginRow({ plugin, busy, run, onApprove, onSaveOptions }: { plugin: PluginReport; busy: boolean; run: RunAction; onApprove: (approve: boolean) => void; onSaveOptions: (values: Record<string, string>) => void }) {
   const adds = [
     plugin.skills.length ? `${plugin.skills.length} skill${plugin.skills.length === 1 ? '' : 's'}` : '',
     plugin.commands.length ? `${plugin.commands.length} command${plugin.commands.length === 1 ? '' : 's'}` : '',
     plugin.agents.length ? `${plugin.agents.length} agent${plugin.agents.length === 1 ? '' : 's'}` : '',
     plugin.servers.length ? `servers: ${plugin.servers.join(', ')}` : '',
-    plugin.hookEvents.length ? `hooks for ${plugin.hookEvents.join(', ')} (not run)` : '',
+    plugin.hookEvents.length ? `hooks for ${plugin.hookEvents.join(', ')} (run once approved; events this build does not fire never run)` : '',
   ].filter(Boolean);
   return (
     <li className="rounded-md border border-ink-700 p-3">
@@ -125,6 +266,8 @@ function PluginRow({ plugin, busy, onApprove }: { plugin: PluginReport; busy: bo
       </div>
       <p className="mt-2 text-sm text-ink-300">{adds.length ? `Adds ${adds.join('; ')}.` : 'Adds nothing this build runs.'}</p>
       {plugin.problems.length > 0 && <ul className="mt-2 list-disc pl-5 text-[13px] text-warn-300">{plugin.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+      {(plugin.userConfig ?? []).length > 0 && <PluginSettings plugin={plugin} busy={busy} onSave={onSaveOptions} />}
+      {plugin.gitSource && <GitPluginUpdate plugin={plugin} run={run} />}
     </li>
   );
 }
@@ -140,6 +283,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
   const [args, setArgs] = useState('');
+  const [token, setToken] = useState('');
   const [plugins, setPlugins] = useState<PluginReport[]>([]);
 
   const load = useCallback(async () => {
@@ -226,13 +370,14 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     const trimmedValue = value.trim();
     if (!trimmedName || !trimmedValue) return;
     const server = kind === 'address'
-      ? { name: trimmedName, url: trimmedValue }
+      ? { name: trimmedName, url: trimmedValue, ...(token.trim() ? { token: token.trim() } : {}) }
       : { name: trimmedName, command: trimmedValue, args: args.trim() ? args.trim().split(/\s+/) : [] };
     const ok = await run(trimmedName, () => addToolServer(server), `Added ${trimmedName}. It runs after you approve it in a run.`);
     if (ok) {
       setName('');
       setValue('');
       setArgs('');
+      setToken('');
       setAdding(false);
     }
   };
@@ -254,6 +399,9 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
       {list?.findings.map((finding) => (
         <p key={finding} className="text-[13px] text-warn">{finding}</p>
       ))}
+      {list?.tokenStorage === 'file' && (
+        <p className="text-[13px] text-ink-400">Sign-ins are kept in a file only your user can read, because this computer has no Keychain.</p>
+      )}
 
       <section aria-labelledby="your-tool-servers">
         <h3 id="your-tool-servers" className="mb-2 font-semibold text-ink-100">Your servers</h3>
@@ -287,6 +435,12 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
               <span className="mb-1 block text-ink-400">{kind === 'address' ? 'Address' : 'Program, as an absolute path or a plain name'}</span>
               <input className={field} value={value} onChange={(event) => setValue(event.target.value)} placeholder={kind === 'address' ? 'https://example.com/mcp' : '/usr/local/bin/my-server'} />
             </label>
+            {kind === 'address' && (
+              <label className="block text-sm">
+                <span className="mb-1 block text-ink-400">Access token (optional), kept as a secret</span>
+                <input className={field} type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+              </label>
+            )}
             {kind === 'command' && (
               <label className="block text-sm">
                 <span className="mb-1 block text-ink-400">Arguments, separated by spaces (optional)</span>
@@ -310,9 +464,10 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
         <h3 id="plugins" className="mb-2 font-semibold text-ink-100">Plugins</h3>
         <p className="mb-2 text-[13px] text-ink-400">Nothing in a plugin is used until you approve it. If its files change, you are asked again.</p>
         {plugins.length === 0 && <p className="text-ink-400">No plugins in your plugin folder or this project&apos;s.</p>}
+        <GitPluginAdd busy={busyName === 'plugin:git'} run={run} />
         <ul className="space-y-2">
           {plugins.map((plugin) => (
-            <PluginRow key={`${plugin.source}-${plugin.name}`} plugin={plugin} busy={busyName === `plugin:${plugin.name}`} onApprove={(approve) => void run(`plugin:${plugin.name}`, () => setPluginApproval(rootPath ?? '', plugin, approve), approve ? `Approved ${plugin.name}.` : `Turned off ${plugin.name}.`)} />
+            <PluginRow key={`${plugin.source}-${plugin.name}`} plugin={plugin} busy={busyName === `plugin:${plugin.name}`} run={run} onApprove={(approve) => void run(`plugin:${plugin.name}`, () => setPluginApproval(rootPath ?? '', plugin, approve), approve ? `Approved ${plugin.name}.` : `Turned off ${plugin.name}.`)} onSaveOptions={(values) => void run(`plugin:${plugin.name}`, () => setPluginOptions(rootPath ?? '', plugin.name, values), `Saved the settings for ${plugin.name}.`)} />
           ))}
         </ul>
       </section>

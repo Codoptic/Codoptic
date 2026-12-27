@@ -39,6 +39,20 @@ describe('the decision sheet', () => {
     expect(calls).toEqual([expect.objectContaining({ do: 'answer', questionId: 'q1', picks: ['Blue'] })]);
   });
 
+  it('a tool server\'s question is filled in and sent from the phone, with no plain Approve beside it', async () => {
+    show(need({ kind: 'approval', questionId: undefined, toolCallId: 'q-1', form: { server: 'docs', message: 'Which folder?', fields: [{ name: 'folder', title: 'Folder', kind: 'text', required: true, maxLength: 50 }, { name: 'fast', title: 'Fast', kind: 'yesno', required: false }] } }));
+    expect(button('Approve')).toBeNull();
+    tap(button('Send answer'));
+    await act(async () => undefined);
+    expect(calls).toHaveLength(0);
+    expect(document.body.textContent).toContain('Folder is needed.');
+    const field = document.querySelector('form input') as HTMLInputElement;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'notes'); field.dispatchEvent(new Event('input', { bubbles: true })); });
+    tap(button('Send answer'));
+    await act(async () => undefined);
+    expect(calls).toEqual([expect.objectContaining({ do: 'approve', toolCallId: 'q-1', values: { folder: 'notes' } })]);
+  });
+
   it('Send answer waits until something is picked', () => {
     show(need({ message: message([{ label: 'Blue', say: '', tone: 'go' }]) }));
     expect((button('Send answer') as HTMLButtonElement).disabled).toBe(true);

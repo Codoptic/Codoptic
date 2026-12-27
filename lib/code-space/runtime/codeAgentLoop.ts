@@ -2000,6 +2000,10 @@ export class CodeAgentLoop {
       }
     }
 
+    // PreToolUse context from a hook that let the call run: added to what the model reads, marked as the hook's own words.
+    if (!hookDecision.block && hookDecision.context && !repeatBlocked) {
+      result = { ...result, content: `${result.content}\n\n[PreToolUse hook context] ${hookDecision.context}` };
+    }
     // PostToolUse: only for a call that ran. The hook cannot undo it; it can add a message to what the model reads.
     if (!hookDecision.block && !repeatBlocked && ctx.userHooks?.hooks?.PostToolUse?.length) {
       const after = await runPostToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input, output: result.content, isError: Boolean(result.isError) });

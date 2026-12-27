@@ -26,19 +26,33 @@ import path from 'node:path';
 import { canonicalJson } from './pendingToolApproval';
 import { isHookTrusted } from './workspaceTrust';
 import { safeReadTextFile } from './repoMap';
+import { substituteUserConfig } from './mcp/plugins';
 
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SubagentStop'] as const;
+/**
+ * Claude's events that this version does not fire. They are accepted in the file, so a Claude hook file loads, and are reported
+ * at the start of a run as not run, never silently skipped.
+ */
+const CLAUDE_EVENTS_NOT_RUN = ['Notification', 'PostToolUseFailure', 'PermissionRequest', 'SessionEnd', 'SubagentStart'] as const;
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SubagentStop', ...CLAUDE_EVENTS_NOT_RUN] as const;
 export type UserHookEvent = (typeof HOOK_EVENTS)[number];
 
 export interface UserHookDecision {
   block: boolean;
   reason?: string;
+  /** Text a PreToolUse hook added for the model when it did not block the call. Shown as the hook's words, never obeyed. */
+  context?: string;
 }
 
 export interface HookEntry {
   command: string;
-  /** Tool names separated by "|", or "*" / absent for every tool. */
+  /** Set for a hook a plugin ships: it runs when the plugin is approved, not by the project's trust, and is not part of the project's digest. */
+  plugin?: string;
+  /** The environment a plugin hook gets: its settings as CLAUDE_PLUGIN_OPTION_<KEY>. */
+  env?: Record<string, string>;
+  /** Tool names separated by "|", "*" / absent for every tool, or a regular expression that must match the whole tool name. */
   matcher?: string;
+  /** Per-hook timeout in milliseconds, from the file's `timeout` in seconds. Absent means HOOK_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export interface PinnedHooks {
@@ -68,13 +82,41 @@ export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
 /** A Stop hook may send one run back to work this many times. After that the run is allowed to finish. */
 export const MAX_STOP_BLOCKS = 3;
 
-/** Timeout for one hook command. A command that runs longer is killed and blocks the call. */
-export const HOOK_TIMEOUT_MS = 10_000;
+/** Default timeout for one hook command, and the most a file may ask for. A command that runs longer is killed and blocks the call. */
+export const HOOK_TIMEOUT_MS = 60_000;
+export const HOOK_TIMEOUT_MAX_MS = 600_000;
 const STDIN_LIMIT_BYTES = 64 * 1024;
-const OUTPUT_LIMIT_BYTES = 4 * 1024;
+/** Room for a JSON answer that carries up to ADDITIONAL_CONTEXT_CHARS of context. */
+const OUTPUT_LIMIT_BYTES = 16 * 1024;
 const REASON_LIMIT_CHARS = 500;
+const ADDITIONAL_CONTEXT_CHARS = 10_000;
 const COMMAND_LIMIT_CHARS = 1_000;
-const MATCHER_PATTERN = /^[A-Za-z0-9_|*]{0,200}$/;
+const MATCHER_LIMIT_CHARS = 200;
+/** Plain tool names with "|" and "*": compared as a list, never as a pattern. */
+const PLAIN_MATCHER = /^[A-Za-z0-9_|*]*$/;
+
+/**
+ * A regular-expression matcher, compiled once when the file is read. Anchored to the whole tool name, length-limited, and refused
+ * when a quantified group holds another quantifier (`(a+)+`), the shape that can take exponential time. This is a heuristic guard,
+ * not a proof; the length limit and the per-call timeout bound what remains.
+ */
+export function compileToolMatcher(matcher: string): RegExp | null {
+  if (matcher.length > MATCHER_LIMIT_CHARS) return null;
+  if (/\((?:[^()\\]|\\.)*[+*}](?:[^()\\]|\\.)*\)[+*{]/.test(matcher)) return null;
+  try {
+    return new RegExp(`^(?:${matcher})$`);
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a hook's matcher covers a tool. No matcher, "" or "*" covers every tool; null tool (events without a tool) always matches. */
+export function matcherCovers(matcher: string | undefined, tool: string | null): boolean {
+  if (tool === null || !matcher || matcher === '*') return true;
+  if (PLAIN_MATCHER.test(matcher)) return matcher.split('|').includes(tool);
+  const compiled = compileToolMatcher(matcher);
+  return compiled ? compiled.test(tool.slice(0, MATCHER_LIMIT_CHARS)) : false;
+}
 
 /** Parse hooks.json without throwing. Any problem makes the whole file unusable, so a typo cannot half-apply. */
 export function parseHooksFile(raw: string): { hooks: UserHooksConfig['hooks']; problem?: string } {
@@ -96,12 +138,29 @@ export function parseHooksFile(raw: string): { hooks: UserHooksConfig['hooks']; 
     const parsed: HookEntry[] = [];
     for (const entry of entries) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return { hooks: {}, problem: `${event} has an entry that is not an object` };
-      const { command, matcher } = entry as { command?: unknown; matcher?: unknown };
-      if (typeof command !== 'string' || !command.trim() || command.length > COMMAND_LIMIT_CHARS)
-        return { hooks: {}, problem: `${event} has a command that is empty, not a string, or too long` };
-      if (matcher !== undefined && (typeof matcher !== 'string' || !MATCHER_PATTERN.test(matcher)))
-        return { hooks: {}, problem: `${event} has a matcher with characters that are not allowed` };
-      parsed.push(matcher === undefined ? { command } : { command, matcher });
+      const outer = entry as { command?: unknown; matcher?: unknown; timeout?: unknown; hooks?: unknown };
+      // Claude's nested shape: a matcher with a list of hooks. The flat shape is one command with its own matcher.
+      const inner: unknown[] = Array.isArray(outer.hooks) ? outer.hooks : [outer];
+      if (outer.hooks !== undefined && !Array.isArray(outer.hooks)) return { hooks: {}, problem: `${event} has a "hooks" entry that is not a list` };
+      for (const hook of inner) {
+        if (!hook || typeof hook !== 'object' || Array.isArray(hook)) return { hooks: {}, problem: `${event} has a hook that is not an object` };
+        const item = hook as { type?: unknown; command?: unknown; timeout?: unknown };
+        if (item.type !== undefined && item.type !== 'command') return { hooks: {}, problem: `${event} has a "${String(item.type).slice(0, 20)}" hook; only command hooks run here` };
+        const { command } = item;
+        if (typeof command !== 'string' || !command.trim() || command.length > COMMAND_LIMIT_CHARS)
+          return { hooks: {}, problem: `${event} has a command that is empty, not a string, or too long` };
+        const matcher = outer.matcher;
+        if (matcher !== undefined && (typeof matcher !== 'string' || matcher.length > MATCHER_LIMIT_CHARS || (!PLAIN_MATCHER.test(matcher) && !compileToolMatcher(matcher))))
+          return { hooks: {}, problem: `${event} has a matcher that is too long or is not a valid pattern` };
+        const timeout = item.timeout ?? outer.timeout;
+        if (timeout !== undefined && (typeof timeout !== 'number' || !Number.isFinite(timeout) || timeout <= 0 || timeout * 1000 > HOOK_TIMEOUT_MAX_MS))
+          return { hooks: {}, problem: `${event} has a timeout that is not between 1 and ${HOOK_TIMEOUT_MAX_MS / 1000} seconds` };
+        parsed.push({
+          command,
+          ...(typeof matcher === 'string' ? { matcher } : {}),
+          ...(typeof timeout === 'number' ? { timeoutMs: Math.round(timeout * 1000) } : {}),
+        });
+      }
     }
     hooks[event as UserHookEvent] = parsed;
   }
@@ -256,7 +315,7 @@ async function namedFiles(root: string, command: string): Promise<Array<{ path: 
 /** Digest the user trusts: the exact hooks.json bytes and the bytes of each file its commands name. */
 export async function hookDigest(root: string, hooksRaw: string, entries: HookEntry[]): Promise<string> {
   const commands = [];
-  for (const entry of entries) commands.push({ command: entry.command, matcher: entry.matcher ?? '*', files: await namedFiles(root, entry.command) });
+  for (const entry of entries.filter((item) => !item.plugin)) commands.push({ command: entry.command, matcher: entry.matcher ?? '*', files: await namedFiles(root, entry.command) });
   const body = canonicalJson({
     hooks: createHash('sha256').update(hooksRaw).digest('hex'),
     commands,
@@ -265,11 +324,60 @@ export async function hookDigest(root: string, hooksRaw: string, entries: HookEn
 }
 
 function allEntries(hooks: UserHooksConfig['hooks']): HookEntry[] {
-  return HOOK_EVENTS.flatMap((event) => hooks?.[event] ?? []);
+  return HOOK_EVENTS.flatMap((event) => hooks?.[event] ?? []).filter((entry) => !entry.plugin);
+}
+
+/**
+ * A plugin's hook file, parsed by the same rules as the project's, with its settings put in place: a plain one in the command, a secret
+ * one through the environment. Each entry says which plugin it is from.
+ */
+export function pluginHookEntries(
+  plugin: string,
+  hooks: Partial<Record<UserHookEvent, Array<Pick<HookEntry, 'command' | 'matcher' | 'timeoutMs'>>>>,
+  plain: Record<string, string>,
+  secrets: Set<string>,
+  env: Record<string, string>,
+): Partial<Record<UserHookEvent, HookEntry[]>> {
+  const out: Partial<Record<UserHookEvent, HookEntry[]>> = {};
+  for (const event of HOOK_EVENTS) {
+    const entries = hooks[event];
+    if (!entries?.length) continue;
+    out[event] = entries.map((entry) => ({
+      ...entry,
+      command: substituteUserConfig(entry.command, plain, secrets, 'hook'),
+      plugin,
+      env,
+    }));
+  }
+  return out;
+}
+
+/** The project's hooks, with every approved plugin's hooks added to the same events. */
+function withPluginHooks(hooks: UserHooksConfig['hooks'], plugins: Array<Partial<Record<UserHookEvent, HookEntry[]>>>): UserHooksConfig['hooks'] {
+  const out: Partial<Record<UserHookEvent, HookEntry[]>> = { ...hooks };
+  for (const set of plugins) {
+    for (const event of HOOK_EVENTS) {
+      const extra = set[event];
+      if (extra?.length) out[event] = [...(out[event] ?? []), ...extra];
+    }
+  }
+  return out;
 }
 
 /** Load and pin the repository's hooks. A missing file is no hooks. Never throws. */
 export async function loadUserHooks(root: string): Promise<UserHooksConfig> {
+  const project = await loadProjectHooks(root);
+  const { approvedPluginHookFiles } = await import('./mcp/plugins');
+  const plugins: Array<Partial<Record<UserHookEvent, HookEntry[]>>> = [];
+  for (const file of await approvedPluginHookFiles(root).catch(() => [])) {
+    const parsed = parseHooksFile(file.text);
+    if (parsed.problem || !parsed.hooks) continue;
+    plugins.push(pluginHookEntries(file.name, parsed.hooks, file.plain, file.secrets, file.env));
+  }
+  return plugins.length ? { ...project, hooks: withPluginHooks(project.hooks, plugins) } : project;
+}
+
+async function loadProjectHooks(root: string): Promise<UserHooksConfig> {
   let raw: string | null = null;
   try {
     raw = await safeReadTextFile(root, '.agent/hooks.json');
@@ -316,7 +424,7 @@ interface CommandResult {
   stderr: string;
 }
 
-function runShell(command: string, root: string, stdin: string, timeoutMs: number, event: UserHookEvent, outputLimit: number = OUTPUT_LIMIT_BYTES): Promise<CommandResult> {
+function runShell(command: string, root: string, stdin: string, timeoutMs: number, event: UserHookEvent, outputLimit: number = OUTPUT_LIMIT_BYTES, extraEnv: Record<string, string> = {}): Promise<CommandResult> {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -332,7 +440,7 @@ function runShell(command: string, root: string, stdin: string, timeoutMs: numbe
     try {
       // Own process group, so a timeout can kill the hook's children too. Killing only the shell leaves a child such as
       // `sleep` holding the output pipe open, and the hook never finishes.
-      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: scrubbedEnv(event), stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+      child = spawn('/bin/sh', ['-c', command], { cwd: root, env: { ...scrubbedEnv(event), ...extraEnv }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
     } catch (error) {
       finish({ code: null, timedOut: false, error: error instanceof Error ? error.message : String(error), stdout, stderr });
       return;
@@ -377,6 +485,40 @@ export function parseHookDecision(stdout: string): { decision: 'block' | 'approv
   }
 }
 
+/**
+ * What a hook printed as JSON: the flat `decision`, and Claude's `hookSpecificOutput` with `permissionDecision` and
+ * `additionalContext`. Text that is not JSON gives nothing. Unknown values are ignored, never obeyed.
+ */
+export interface HookOutput {
+  decision?: 'block' | 'approve';
+  reason?: string;
+  permissionDecision?: 'allow' | 'deny' | 'ask';
+  additionalContext?: string;
+}
+
+export function parseHookOutput(stdout: string): HookOutput {
+  const text = stdout.trim();
+  if (!text.startsWith('{')) return {};
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(text) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+  const out: HookOutput = {};
+  if (json.decision === 'block' || json.decision === 'approve') out.decision = json.decision;
+  if (typeof json.reason === 'string') out.reason = cleanText(json.reason) || undefined;
+  const specific = json.hookSpecificOutput;
+  if (specific && typeof specific === 'object' && !Array.isArray(specific)) {
+    const item = specific as Record<string, unknown>;
+    if (item.permissionDecision === 'allow' || item.permissionDecision === 'deny' || item.permissionDecision === 'ask') out.permissionDecision = item.permissionDecision;
+    const reason = typeof item.permissionDecisionReason === 'string' ? cleanText(item.permissionDecisionReason) : '';
+    if (reason && !out.reason) out.reason = reason;
+    if (typeof item.additionalContext === 'string') out.additionalContext = stripControl(item.additionalContext).slice(0, ADDITIONAL_CONTEXT_CHARS);
+  }
+  return out;
+}
+
 const CHANGED_MESSAGE = (event: UserHookEvent) => `${event} hooks changed after they were trusted`;
 
 /**
@@ -389,18 +531,19 @@ async function hooksToRun(
   root: string,
   tool: string | null,
 ): Promise<{ entries: HookEntry[] } | { changed: true } | null> {
-  const entries = config?.hooks?.[event] ?? [];
-  if (!entries.length || !config?.pinned?.trusted) return null;
-  const matching = entries.filter((entry) => {
-    if (tool === null || !entry.matcher || entry.matcher === '*') return true;
-    return entry.matcher.split('|').includes(tool);
-  });
+  // A project's hooks run only when the project's file is trusted; a plugin's run because the plugin was approved.
+  const all = config?.hooks?.[event] ?? [];
+  const entries = all.filter((entry) => entry.plugin || config?.pinned?.trusted);
+  if (!entries.length) return null;
+  const matching = entries.filter((entry) => matcherCovers(entry.matcher, tool));
   if (!matching.length) return null;
-  // Pinned bytes: the digest is taken again before any command runs. A change since trust runs nothing.
-  const hooksRaw = await safeReadTextFile(root, '.agent/hooks.json').catch(() => null);
-  if (hooksRaw === null) return { changed: true };
-  const current = await hookDigest(root, hooksRaw, allEntries(config.hooks));
-  if (current !== config.pinned.digest) return { changed: true };
+  if (matching.some((entry) => !entry.plugin)) {
+    // Pinned bytes: the digest is taken again before any project command runs. A change since trust runs nothing.
+    const hooksRaw = await safeReadTextFile(root, '.agent/hooks.json').catch(() => null);
+    if (hooksRaw === null) return { changed: true };
+    const current = await hookDigest(root, hooksRaw, allEntries(config?.hooks));
+    if (current !== config?.pinned?.digest) return { changed: true };
+  }
   return { entries: matching };
 }
 
@@ -422,14 +565,17 @@ export async function runPreToolUseHooks(
   if (!found) return { block: false };
   if ('changed' in found) return { block: true, reason: `${CHANGED_MESSAGE('PreToolUse')}; the call was not run.` };
   const input = capStdin('PreToolUse', { tool: call.tool, input: call.toolInput, cwd: call.root, runId: call.runId }, { tool: call.tool, input: { truncated: true }, cwd: call.root, runId: call.runId });
-  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
+  const contexts: string[] = [];
   for (const entry of found.entries) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PreToolUse');
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PreToolUse', OUTPUT_LIMIT_BYTES, entry.env);
     if (result.timedOut) return { block: true, reason: `PreToolUse hook timed out after ${Math.round(timeoutMs / 1000)} s; the call was not run.` };
     if (result.error) return { block: true, reason: `PreToolUse hook could not start (${cleanText(result.error)}); the call was not run.` };
     if (result.code === 0) {
-      const decision = parseHookDecision(result.stdout);
-      if (decision?.decision === 'block') return { block: true, reason: decision.reason ? `PreToolUse hook blocked this call: ${decision.reason}` : 'PreToolUse hook blocked this call.' };
+      // "deny" or "block" stops the call and wins over any allow. "allow" changes nothing: Codoptic's own approvals and refusals still apply.
+      const out = parseHookOutput(result.stdout);
+      if (out.decision === 'block' || out.permissionDecision === 'deny') return { block: true, reason: out.reason ? `PreToolUse hook blocked this call: ${out.reason}` : 'PreToolUse hook blocked this call.' };
+      if (out.additionalContext) contexts.push(out.additionalContext);
       continue;
     }
     if (result.code === 2) {
@@ -438,7 +584,8 @@ export async function runPreToolUseHooks(
     }
     return { block: true, reason: `PreToolUse hook exited with code ${result.code ?? 'unknown'}; the call was not run.` };
   }
-  return { block: false };
+  const context = contexts.join('\n').slice(0, ADDITIONAL_CONTEXT_CHARS);
+  return context ? { block: false, context } : { block: false };
 }
 
 const POST_OUTPUT_LIMIT_CHARS = 16_000;
@@ -463,17 +610,18 @@ export async function runPostToolUseHooks(
   const truncated = call.output.length > POST_OUTPUT_LIMIT_CHARS;
   const body = { tool: call.tool, input: call.toolInput, output: truncated ? call.output.slice(0, POST_OUTPUT_LIMIT_CHARS) : call.output, outputTruncated: truncated, isError: call.isError, cwd: call.root, runId: call.runId };
   const input = capStdin('PostToolUse', body, { ...body, input: { truncated: true }, output: body.output.slice(0, 2_000) });
-  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
   const messages: string[] = [];
   for (const entry of found.entries) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PostToolUse');
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PostToolUse', OUTPUT_LIMIT_BYTES, entry.env);
     if (result.timedOut) {
       messages.push(`PostToolUse hook timed out after ${Math.round(timeoutMs / 1000)} s; the tool call had already run.`);
     } else if (result.error) {
       messages.push(`PostToolUse hook could not start (${cleanText(result.error)}); the tool call had already run.`);
     } else if (result.code === 0) {
-      const decision = parseHookDecision(result.stdout);
-      if (decision?.decision === 'block' && decision.reason) messages.push(decision.reason);
+      const out = parseHookOutput(result.stdout);
+      if (out.decision === 'block' && out.reason) messages.push(out.reason);
+      if (out.additionalContext) messages.push(out.additionalContext);
     } else if (result.code === 2) {
       const message = cleanText(result.stderr || result.stdout);
       if (message) messages.push(message);
@@ -507,17 +655,17 @@ export async function runStopHooks(
   if (!found) return { block: false };
   if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE(event)}; they did not run.` };
   const input = capStdin(event, { summary: call.summary.slice(0, 4_000), success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId }, { summary: '', success: call.success, stopHookActive: call.stopHookActive, cwd: call.root, runId: call.runId });
-  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
   const notices: string[] = [];
   for (const entry of found.entries) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs, event);
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, event, OUTPUT_LIMIT_BYTES, entry.env);
     if (result.timedOut) {
       notices.push(`${event} hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this run.`);
     } else if (result.error) {
       notices.push(`${event} hook could not start (${cleanText(result.error)}), so it did not check this run.`);
     } else if (result.code === 0) {
-      const decision = parseHookDecision(result.stdout);
-      if (decision?.decision === 'block') return { block: true, reason: decision.reason ?? `A ${event} hook sent this run back to work.` };
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') return { block: true, reason: decision.reason ?? `A ${event} hook sent this run back to work.` };
     } else if (result.code === 2) {
       return { block: true, reason: cleanText(result.stderr || result.stdout) || `A ${event} hook sent this run back to work.` };
     } else {
@@ -556,24 +704,26 @@ export async function runPromptHooks(
   if (!found) return { block: false };
   if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE(event)}; they did not run.` };
   const input = capStdin(event, { prompt: (call.prompt ?? '').slice(0, 8_000), source: call.source, cwd: call.root, runId: call.runId }, { prompt: '', source: call.source, cwd: call.root, runId: call.runId });
-  const timeoutMs = opts.timeoutMs ?? HOOK_TIMEOUT_MS;
   const notices: string[] = [];
   const parts: string[] = [];
   let cut = false;
   for (const entry of found.entries) {
-    const result = await runShell(entry.command, call.root, input, timeoutMs, event, PROMPT_CONTEXT_CHARS + 1);
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, event, PROMPT_CONTEXT_CHARS + 1, entry.env);
     if (result.timedOut) {
       notices.push(`${event} hook timed out after ${Math.round(timeoutMs / 1000)} s, so it added nothing.`);
     } else if (result.error) {
       notices.push(`${event} hook could not start (${cleanText(result.error)}), so it added nothing.`);
     } else if (result.code === 0) {
-      const decision = parseHookDecision(result.stdout);
-      if (decision?.decision === 'block') {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') {
         if (event === 'UserPromptSubmit') return { block: true, reason: decision.reason ?? 'A UserPromptSubmit hook stopped this prompt.' };
         // A PreCompact block postpones the compaction once (codeAgentLoop.ts holds it); the caller decides.
         if (event === 'PreCompact') return { block: true, reason: decision.reason ?? 'A PreCompact hook asked to wait.' };
         notices.push(`${event} hook answered "block", which a ${event} hook cannot do.`);
-      } else if (decision || event === 'PreCompact') {
+      } else if (decision.additionalContext) {
+        parts.push(decision.additionalContext);
+      } else if (decision.decision || decision.permissionDecision || event === 'PreCompact') {
         // An "approve" decision carries no context, and a PreCompact hook runs for what it does (saving notes), not for what it prints.
       } else {
         const text = stripControl(result.stdout).trim();

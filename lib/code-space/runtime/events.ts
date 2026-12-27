@@ -89,6 +89,7 @@ export type AgentEventType =
   | 'hooks.invalid'
   | 'hooks.not_run'
   | 'hook.feedback'
+  | 'mcp.call.progress'
   | 'hook.stop_blocked'
   | 'hook.stop_limit'
   | 'hook.notice'

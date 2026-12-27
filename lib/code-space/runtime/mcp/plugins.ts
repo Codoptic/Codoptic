@@ -5,6 +5,8 @@ import path from 'node:path';
 import { mcpServerFingerprint, MCP_SERVER_NAME_PATTERN } from '../mcpApproval';
 import { EVERY_PROJECT, grantMcpServerApproval, grantPluginApproval, isPluginApproved, revokeMcpServerApproval, revokePluginApproval } from '../workspaceTrust';
 import { parseMcpConfig, type McpServerSpec } from './configFile';
+import { McpError } from './errors';
+import { defaultTokenStore, type TokenStore } from './oauth';
 
 /**
  * Claude-format plugins, read as data (plugins study section 5). A plugin is a folder with skills, commands, agents, hooks and MCP
@@ -17,15 +19,28 @@ import { parseMcpConfig, type McpServerSpec } from './configFile';
 const MAX_FILES = 2_000;
 const MAX_BYTES = 20 * 1024 * 1024;
 
+/** One value a plugin asks the person for (its manifest's userConfig). `set` says a value is stored; the value is never shown. */
+export interface UserConfigField {
+  key: string;
+  title: string;
+  type: 'string' | 'number' | 'boolean';
+  sensitive: boolean;
+  set: boolean;
+}
+
 export interface PluginReport {
   name: string;
+  /** Set when the plugin was added from a git address: the address, branch or tag, commit, and marketplace folder. Added by the status route. */
+  gitSource?: { url: string; commit: string; ref?: string; folder?: string };
+  /** The values the plugin asks for, in the manifest's order. */
+  userConfig: UserConfigField[];
   source: 'user' | 'project';
   digest: string;
   approved: boolean;
   skills: string[];
   commands: string[];
   agents: string[];
-  /** The hook events the plugin names. Its hooks are read, but not run by this build. */
+  /** The hook events the plugin names. Once approved, its hooks run on the events this build fires. */
   hookEvents: string[];
   /** Names of the servers the plugin ships, as they will appear (plugin name first). Values are never listed. */
   servers: string[];
@@ -118,9 +133,112 @@ function jsonOf(text: string | undefined): { ok: true; value: unknown } | { ok: 
   }
 }
 
+/** The report for one plugin folder, as the list shows it. Used to read a fetched folder before it is installed. */
+export async function readPluginAt(dir: string, source: 'user' | 'project', root: string): Promise<PluginReport> {
+  return (await readPlugin(dir, path.basename(dir), source, root)).report;
+}
+
 async function readPlugin(dir: string, folder: string, source: 'user' | 'project', root: string): Promise<PluginRead> {
   const parts = await readPluginFiles(dir, folder, source, root, PARTS);
   return parts.servers.some((server) => 'command' in server) || parts.report.problems.some((problem) => problem.startsWith('MCP servers:')) ? readPluginFiles(dir, folder, source, root) : parts;
+}
+
+/**
+ * The folders a plugin's files may name: its own folder, the project it runs in, and a data folder that stays with the plugin across
+ * updates. The data folder is named by the plugin's validated name, so a name cannot walk out of Codoptic's own folder.
+ */
+export function pluginVariables(pluginRoot: string, projectDir: string, pluginName: string): { pluginRoot: string; projectDir: string; pluginData: string } {
+  const safe = MCP_SERVER_NAME_PATTERN.test(pluginName) ? pluginName : 'invalid-plugin';
+  return { pluginRoot, projectDir, pluginData: path.join(os.homedir(), '.codoptic', 'plugin-data', safe) };
+}
+
+export function substitutePluginVariables(text: string, vars: { pluginRoot: string; projectDir: string; pluginData: string }): string {
+  return text
+    .split('${CLAUDE_PLUGIN_ROOT}').join(vars.pluginRoot)
+    .split('${CLAUDE_PROJECT_DIR}').join(vars.projectDir)
+    .split('${CLAUDE_PLUGIN_DATA}').join(vars.pluginData);
+}
+
+/**
+ * `${user_config.KEY}` in a plugin's text. `mode` says who reads the result:
+ *  - model: a skill, command or agent. A secret is never put there; a placeholder says a secret setting is used.
+ *  - hook: a hook command. Every setting is read from its environment (CLAUDE_PLUGIN_OPTION_<KEY>), so no value can become shell syntax.
+ *  - server: a server's JSON file, so a value is escaped for JSON. A secret is not put in a file either; its reference is removed, and the server reads the environment.
+ * A setting that is not set is left empty, never printed as its name.
+ */
+export function substituteUserConfig(text: string, values: Record<string, string>, secrets: Set<string>, mode: 'model' | 'hook' | 'server'): string {
+  return text.replace(/\$\{user_config\.([a-z][a-z0-9_]{0,31})\}/g, (_match, key: string) => {
+    const isSecret = secrets.has(key);
+    if (mode === 'hook') return `"$CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}"`;
+    if (mode === 'server') return isSecret ? '' : JSON.stringify(values[key] ?? '').slice(1, -1);
+    if (isSecret) return 'a secret setting';
+    return values[key] ?? '';
+  });
+}
+
+const OPTION_KEY = /^[a-z][a-z0-9_]{0,31}$/;
+
+/** The manifest's userConfig, checked: keys, types and whether a value is secret. Anything else is left out. */
+export function parseUserConfig(raw: unknown): Array<Omit<UserConfigField, 'set'>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
+  const out: Array<Omit<UserConfigField, 'set'>> = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (!OPTION_KEY.test(key) || !value || typeof value !== 'object') continue;
+    const item = value as Record<string, unknown>;
+    const type = item.type === 'number' || item.type === 'boolean' ? item.type : 'string';
+    out.push({ key, title: typeof item.title === 'string' ? item.title.slice(0, 80) : key, type, sensitive: item.sensitive === true });
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+const optionAccount = (plugin: string, key: string) => `plugin-option:${plugin}:${key}`;
+
+/**
+ * The hook file of each approved plugin, with ${CLAUDE_PLUGIN_ROOT} and the other folder variables put in place, and the values the
+ * person gave. Approval is the trust: the bytes read here are the ones the person approved, by digest.
+ */
+export async function approvedPluginHookFiles(root: string): Promise<Array<{ name: string; text: string; plain: Record<string, string>; secrets: Set<string>; env: Record<string, string> }>> {
+  const out: Array<{ name: string; text: string; plain: Record<string, string>; secrets: Set<string>; env: Record<string, string> }> = [];
+  for (const { report, dir, files } of await readPlugins(root)) {
+    if (!report.approved) continue;
+    const bytes = files.get('hooks/hooks.json');
+    if (!bytes || bytes.byteLength > 256 * 1024 || bytes.includes(0)) continue;
+    const secrets = secretKeysOf(report);
+    const stored = await readOptionValues(report.name, report.userConfig.map((field) => field.key));
+    const plain = Object.fromEntries(Object.entries(stored).filter((entry) => !secrets.has(entry[0])));
+    out.push({
+      name: report.name,
+      text: substitutePluginVariables(bytes.toString('utf8'), pluginVariables(dir, root, report.name)),
+      plain,
+      secrets,
+      env: optionEnv(stored),
+    });
+  }
+  return out;
+}
+
+async function readOptionValues(plugin: string, keys: string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  if (keys.length === 0) return out;
+  const store = defaultTokenStore();
+  for (const key of keys) {
+    const value = (await store.read(optionAccount(plugin, key))).secret;
+    if (value !== undefined) out[key] = value;
+  }
+  return out;
+}
+
+function optionEnv(values: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(values).map(([key, value]) => [`CLAUDE_PLUGIN_OPTION_${key.toUpperCase()}`, value]));
+}
+
+/** Stores one value the person typed for a plugin, and reads it back before reporting it stored. */
+export async function setPluginOption(store: TokenStore, plugin: string, key: string, value: string): Promise<void> {
+  if (!MCP_SERVER_NAME_PATTERN.test(plugin) || !OPTION_KEY.test(key)) throw new McpError('mcp_option_invalid', 'that plugin or option name is not valid');
+  if (value.length > 4096 || /[\r\n\0]/.test(value)) throw new McpError('mcp_option_invalid', 'a value is too long or has a line break');
+  await store.update(optionAccount(plugin, key), { secret: value });
+  if ((await store.read(optionAccount(plugin, key))).secret !== value) throw new McpError('mcp_secret_failed', 'the value was not stored as written');
 }
 
 async function readPluginFiles(dir: string, folder: string, source: 'user' | 'project', root: string, only?: ReadonlySet<string>): Promise<PluginRead> {
@@ -142,12 +260,18 @@ async function readPluginFiles(dir: string, folder: string, source: 'user' | 'pr
   const hookTable = hookRoot.hooks && typeof hookRoot.hooks === 'object' ? (hookRoot.hooks as Record<string, unknown>) : hookRoot;
   const hookEvents = Object.keys(hookTable).filter((event) => Array.isArray(hookTable[event])).sort();
 
+  // The values the person gave: read first, so a server file can use the plain ones. Secrets reach a server only as its environment.
+  const declared = parseUserConfig(manifestValue.userConfig);
+  const stored = await readOptionValues(name, declared.map((field) => field.key));
+  const secretKeys = new Set(declared.filter((field) => field.sensitive).map((field) => field.key));
+  const plainValues = Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !secretKeys.has(entry[0])));
+
   // Servers: the plugin's own .mcp.json, or the manifest's inline mcpServers. ${CLAUDE_PLUGIN_ROOT} is the folder itself.
   const inline = manifestValue.mcpServers && typeof manifestValue.mcpServers === 'object' ? JSON.stringify({ mcpServers: manifestValue.mcpServers }) : undefined;
   const mcpText = textOf('.mcp.json') ?? inline;
   const servers: McpServerSpec[] = [];
   if (mcpText !== undefined) {
-    const parsed = parseMcpConfig(mcpText.split('${CLAUDE_PLUGIN_ROOT}').join(dir), 'plugin');
+    const parsed = parseMcpConfig(substituteUserConfig(substitutePluginVariables(mcpText, pluginVariables(dir, root, name)), plainValues, secretKeys, 'server'), 'plugin');
     if (!parsed.ok) problems.push(`MCP servers: ${parsed.reason}`);
     else {
       for (const spec of parsed.servers) {
@@ -161,6 +285,12 @@ async function readPluginFiles(dir: string, folder: string, source: 'user' | 'pr
     }
   }
 
+  // Values the person gave are handed to this plugin's servers as CLAUDE_PLUGIN_OPTION_<KEY>.
+  const userConfig: UserConfigField[] = declared.map((field) => ({ ...field, set: stored[field.key] !== undefined }));
+  for (const spec of servers) {
+    if (spec.transport === 'stdio') spec.env = { ...spec.env, ...optionEnv(stored) };
+  }
+
   const approved = !incomplete && ((await isPluginApproved(root, dir, digest)) || (source === 'user' && (await isPluginApproved(EVERY_PROJECT, dir, digest))));
   return {
     dir,
@@ -168,6 +298,7 @@ async function readPluginFiles(dir: string, folder: string, source: 'user' | 'pr
     incomplete,
     report: {
       name,
+      userConfig,
       source,
       digest,
       approved,
@@ -257,6 +388,17 @@ export interface PluginText {
   source: 'user' | 'project';
 }
 
+function secretKeysOf(report: PluginReport): Set<string> {
+  return new Set(report.userConfig.filter((field) => field.sensitive).map((field) => field.key));
+}
+
+/** The plain values the person gave a plugin. A secret value is never among them. */
+async function plainValuesFor(report: PluginReport): Promise<Record<string, string>> {
+  const secrets = secretKeysOf(report);
+  const stored = await readOptionValues(report.name, report.userConfig.map((field) => field.key));
+  return Object.fromEntries(Object.entries(stored).filter((entry): entry is [string, string] => typeof entry[1] === 'string' && !secrets.has(entry[0])));
+}
+
 /**
  * The skills, commands or agents of approved plugins, from the bytes that were approved. `${CLAUDE_PLUGIN_ROOT}` becomes the
  * plugin's folder. `besideFolder` is one of Codoptic's own folders (~/.codoptic/skills and so on); the plugins sit next to it.
@@ -266,10 +408,12 @@ export async function approvedPluginTexts(root: string, besideFolder: string, ki
   const out: PluginText[] = [];
   for (const { report, dir, files } of await readPlugins(root, path.join(path.dirname(besideFolder), 'mcp.json'))) {
     if (!report.approved) continue;
+    const plain = await plainValuesFor(report);
     for (const [rel, bytes] of files) {
       const own = pattern.exec(rel)?.[1];
       if (!own || bytes.byteLength > 64 * 1024 || bytes.includes(0)) continue;
-      out.push({ name: `${report.name}:${own}`, text: bytes.toString('utf8').split('${CLAUDE_PLUGIN_ROOT}').join(dir), path: path.join(dir, rel), source: report.source });
+      const text = substituteUserConfig(substitutePluginVariables(bytes.toString('utf8'), pluginVariables(dir, root, report.name)), plain, secretKeysOf(report), 'model');
+      out.push({ name: `${report.name}:${own}`, text, path: path.join(dir, rel), source: report.source });
     }
   }
   return out.sort((a, b) => (a.name < b.name ? -1 : 1));

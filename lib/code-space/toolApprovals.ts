@@ -8,6 +8,8 @@
  * being passed through, because they change how a command reads on screen without changing what runs.
  */
 export interface PendingToolApproval {
+  /** A server's form question, asked of the person: the server's name, its message and the fields to answer. */
+  question?: { server: string; message: string; fields: unknown[] };
   toolCallId: string;
   runId?: string;
   tool: string;
@@ -150,9 +152,15 @@ export function reduceToolApprovals(state: PendingToolApproval[], event: Approva
       });
       const cwd = visible(stringField(payload.cwd));
       const hidden = target.count + cwd.count + details.reduce((sum, detail) => sum + detail.hidden, 0);
+      const tool = String(payload.tool ?? '');
+      const questionInput = payload.input && typeof payload.input === 'object' ? (payload.input as { message?: unknown; fields?: unknown }) : null;
+      const question = tool.startsWith('mcp_question:') && questionInput && Array.isArray(questionInput.fields)
+        ? { server: tool.slice('mcp_question:'.length), message: visible(String(questionInput.message ?? '')).text, fields: questionInput.fields }
+        : undefined;
       return [
         ...state,
         {
+          ...(question ? { question } : {}),
           toolCallId: payload.toolCallId,
           runId: event.runId,
           tool: visible(payload.tool ?? 'tool').text,

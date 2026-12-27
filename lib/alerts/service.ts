@@ -5,6 +5,7 @@ import { loadPendingValidation } from '@/lib/code-space/runtime/pendingValidatio
 import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { getParkedToolCall, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import { abortRun, getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { onRunSignal, type RunSignal } from '@/lib/code-space/runtime/runSignals';
 import { readRunRecord, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
@@ -201,6 +202,20 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
         choices: [{ label: 'Done', say: 'APPROVE', tone: 'go' }, { label: 'Skip', say: 'DECLINE', tone: 'stop' }, { label: 'Stop', say: 'STOP', tone: 'stop' }],
         ownWords: 'Done says you have finished it. Skip lets the agent go on without it. Stop ends the run.',
         otherwise: call.expiresAt ? `Skipped at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody does it, and the run carries on without it.` : 'The run waits for you.',
+        urgent: true,
+      },
+      target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,
+    };
+  }
+  if (call && isServerQuestion(call.name)) {
+    return {
+      message: {
+        ...base,
+        headline: 'A tool server asks you something',
+        body: `“${serverOf(call.name)}” asks: ${brief(String(call.input.message ?? ''), 400)}\nOpen Codoptic on your phone or Mac to answer.`,
+        choices: [{ label: 'Decline', say: 'DECLINE', tone: 'stop' }, { label: 'Stop', say: 'STOP', tone: 'stop' }],
+        ownWords: 'Decline gives the server no answer, and the run carries on. Stop ends the run. Other declines this and gives the agent your words as an instruction.',
+        otherwise: call.expiresAt ? `Declined at ${new Date(call.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })} if nobody answers, and the run carries on without it.` : 'The run waits until you answer.',
         urgent: true,
       },
       target: live ? { kind: 'run', runId: run.runId, toolCallId: call.toolCallId, waiting: true } : null,

@@ -1,7 +1,9 @@
 import { loadPluginServers } from './plugins';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { McpManager } from './manager';
-import { LoopbackOAuthProvider, TokenStore, mcpTokenStorePath, tokenKey } from './oauth';
+import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
+import { createPinnedFetch } from './ssrf';
+import { moveLiteralHeaders, USER_MCP_FILE } from './userServers';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 
 /**
@@ -42,6 +44,9 @@ export async function startRunMcp(
   userFile?: string,
   seams: RunMcpSeams = {},
 ): Promise<{ manager: McpManager; findings: string[]; servers: McpServerSpec[] }> {
+  const store = seams.tokenStore ?? defaultTokenStore();
+  // A plain token typed into the person's own list is moved behind a reference first, so no run reads it from the file as text.
+  if (!seams.servers) await moveLiteralHeaders(userFile ?? USER_MCP_FILE(), store).catch(() => undefined);
   // Plugin servers join only when the person approved that plugin's exact files (plugins.ts).
   const loaded = seams.servers
     ? { servers: seams.servers, findings: [] as string[] }
@@ -53,14 +58,19 @@ export async function startRunMcp(
         const clashes = plugins.servers.filter((server) => taken.has(server.name)).map((server) => `plugin server ${server.name} is not used: the name is taken`);
         return { servers: [...config.servers, ...fresh], findings: [...config.findings, ...plugins.findings, ...clashes] };
       });
-  const store = seams.tokenStore ?? new TokenStore(mcpTokenStorePath());
   const manager = new McpManager({
     root,
     workspaceTrusted,
+    secrets: store,
     servers: loaded.servers,
     remote: {
       ...(seams.fetch ? { fetch: seams.fetch } : {}),
-      authProvider: (spec) => new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT, undefined, { clientId: spec.oauth?.clientId, scope: spec.oauth?.scope }),
+      authProvider: (spec) =>
+        new LoopbackOAuthProvider(store, tokenKey(root, spec.name), RUN_REDIRECT, undefined, {
+          clientId: spec.oauth?.clientId,
+          scope: spec.oauth?.scope,
+          issuerOf: issuerIdentity(spec.url, seams.fetch ?? createPinnedFetch({ loopback: spec.scope === 'user' })),
+        }),
     },
   });
   await manager.prepare();

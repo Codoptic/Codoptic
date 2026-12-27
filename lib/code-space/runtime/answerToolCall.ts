@@ -2,12 +2,13 @@ import { getCodeSpaceStore, getEventStore } from '@/lib/code-space/runtime';
 import { allowSite } from '@/lib/browser-bridge/session';
 import { projectRootForRun } from './approvalRoots';
 import { answerMcpServerApproval, isMcpApprovalPrompt } from './mcp/approvalPrompt';
+import { isServerQuestion, recordQuestionAnswer } from './mcp/serverQuestion';
 import { applyMemoryProposal } from './memoryManager';
 import { approveForSession, claimApprovalDecision, getParkedToolCall, isAwaitingAnswer, recordRejectionReason, releaseApprovalDecision, resolveApproval, sessionApprovalKey } from './pendingToolApproval';
 import { addAllowRule } from './permissionRules';
 import { answerWorkspaceTrust, isTrustPrompt } from './trustPrompt';
 
-export type ToolCallAnswer = { decision: 'approved'; scope: 'once' | 'session' | 'always' } | { decision: 'rejected'; reason?: string };
+export type ToolCallAnswer = { decision: 'approved'; scope: 'once' | 'session' | 'always'; values?: Record<string, unknown> } | { decision: 'rejected'; reason?: string };
 export interface AnswerResult {
   status: 200 | 400 | 404 | 409;
   body: Record<string, unknown>;
@@ -50,6 +51,20 @@ export async function answerToolCall(toolCallId: string, answer: ToolCallAnswer)
     if (isMcpApprovalPrompt(parked?.name ?? '')) {
       const result = await answerMcpServerApproval(toolCallId, decision);
       return { status: 200, body: approved ? { toolCallId, resumed: false, approved: result.ok, reason: result.ok ? undefined : result.reason } : { toolCallId, resumed: false, approved: false } };
+    }
+    // A server's question is answered with values, which are checked against its fields. It never grants a rule or a session approval.
+    if (parked && isServerQuestion(parked.name) && approved) {
+      // An approval without values (an email reply, or turning Full Access on) is no answer: the question goes on waiting.
+      const checked = answer.values ? recordQuestionAnswer(parked, answer.values) : { ok: false as const, reason: 'This is a question from a tool server. Answer it in Codoptic, on your phone or Mac.' };
+      if (!checked.ok) {
+        releaseApprovalDecision(toolCallId);
+        return { status: 400, body: { error: checked.reason } };
+      }
+      if (toolCall) await store.upsert('toolCalls', { ...toolCall, approvalStatus: 'approved' as const, updatedAt: Date.now() });
+      if (!isAwaitingAnswer(toolCallId)) return lost();
+      const resumed = resolveApproval(toolCallId, 'approved');
+      await getEventStore().emit({ type: 'tool.approved', runId: parked.runId, payload: { toolCallId, resumed } });
+      return { status: 200, body: { toolCallId, resumed } };
     }
     const runId = toolCall?.runId ?? parked?.runId ?? '';
     if (answer.decision === 'rejected') {

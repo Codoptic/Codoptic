@@ -52,6 +52,18 @@ export function runFeedEntryFromEvent(event: AgentSSEEvent, now = Date.now()): A
   if (event.type === 'structured_event') {
     const structuredType = event.event.type;
     const payload = event.event.payload as Record<string, unknown> | undefined;
+    if (structuredType === 'mcp.call.progress') {
+      // The tool's own line, updated: the server's progress words are shown as data.
+      const toolCallId = typeof payload?.toolCallId === 'string' ? payload.toolCallId : '';
+      const tool = typeof payload?.tool === 'string' ? payload.tool : 'tool';
+      if (!toolCallId) return null;
+      const done = typeof payload?.progress === 'number' ? payload.progress : null;
+      const total = typeof payload?.total === 'number' ? payload.total : null;
+      const message = typeof payload?.message === 'string' ? payload.message.slice(0, 200) : '';
+      const count = done === null ? '' : total ? `${done} of ${total}` : `${done}`;
+      const detail = [count, message].filter(Boolean).join(': ') || 'working';
+      return { id: `feed:tool:${toolCallId}`, kind: 'tool', title: describeTool(tool, undefined), detail, status: 'running', createdAt: event.event.createdAt };
+    }
     if (structuredType === 'browser.preview.started') {
       const app = typeof payload?.app === 'string' ? payload.app : '';
       return { id: `${SCREEN_ENTRY}${event.event.runId ?? ''}`, kind: 'progress', title: app ? `Opened ${app}` : 'Opened a browser', status: 'success', createdAt: event.event.createdAt };

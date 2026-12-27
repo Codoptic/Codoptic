@@ -106,7 +106,7 @@ describe('ToolServersScreen', () => {
     const section = screen.querySelector('#plugins')?.closest('section');
     expect(section?.textContent).toContain('tools');
     expect(section?.textContent).toContain('Not approved');
-    expect(section?.textContent).toContain('Adds 1 skill; servers: tools-fx; hooks for PostToolUse (not run).');
+    expect(section?.textContent).toContain('Adds 1 skill; servers: tools-fx; hooks for PostToolUse (run once approved; events this build does not fire never run).');
     const approve = [...(section?.querySelectorAll('button') ?? [])].find((button) => button.textContent === 'Approve');
     expect(approve).toBeTruthy();
     await act(async () => {

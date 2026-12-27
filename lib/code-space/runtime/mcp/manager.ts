@@ -6,7 +6,10 @@ import { mcpServerFingerprint } from '../mcpApproval';
 import { McpError } from './errors';
 import { parseMcpToolName } from '../mcpRuntime';
 import { expandServerSpec, type HttpServerSpec, type McpServerSpec } from './configFile';
-import { McpSession, type DiscoveredTool } from './session';
+import { resolveSecretHeaders } from './secretRefs';
+import type { TokenStore } from './oauth';
+import { McpSession, type CallOptions, type DiscoveredTool } from './session';
+import { annotationPhrases, type McpToolAnnotations } from './annotations';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 
@@ -31,6 +34,7 @@ const CRASH_LOG = new Map<string, number[]>();
 
 export interface McpCallResult {
   text: string;
+  images?: Array<{ mediaType: string; data: string }>;
   isError: boolean;
   truncated?: boolean;
   code?: string;
@@ -41,6 +45,7 @@ interface CatalogueEntry {
   tool: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
   pin: string;
   /** Built-in entries for a server's resources and prompts. They are ours, not the server's tools, so they are never pinned. */
   builtin?: boolean;
@@ -56,6 +61,7 @@ export interface HeldMcpTool {
   tool: string;
   kind: 'changed' | 'new';
   description: string;
+  annotations?: McpToolAnnotations;
   pin: string;
 }
 
@@ -69,10 +75,42 @@ export interface McpManagerOptions {
   remote?: { fetch?: FetchLike; authProvider?: (spec: HttpServerSpec) => OAuthClientProvider | undefined };
   /** The environment that `${NAME}` templates are filled from. Tests pass their own; a run uses the process's. */
   env?: Record<string, string | undefined>;
+  /** Where {secret:NAME} header references are filled from. */
+  secrets?: TokenStore;
 }
 
-export function pinOf(tool: DiscoveredTool): string {
+/** The pin before annotations were part of it. Pins saved under it still match, so an upgrade does not ask again. */
+export function legacyPinOf(tool: DiscoveredTool): string {
   return createHash('sha256').update(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema })).digest('hex');
+}
+
+/**
+ * The pin: description, schema and the server's hints. A change from "only reads" to "may delete" is a change the person must see,
+ * so it holds the tool back. A tool without hints keeps the legacy pin exactly.
+ */
+export function pinOf(tool: DiscoveredTool): string {
+  const hints = tool.annotations && Object.keys(tool.annotations).length > 0 ? tool.annotations : undefined;
+  if (!hints) return legacyPinOf(tool);
+  return createHash('sha256').update(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema, annotations: hints })).digest('hex');
+}
+
+/** Whether a stored pin is the tool's current pin, or the legacy pin from before hints were pinned. */
+/**
+ * The pins to rewrite now: a stored legacy pin that matches a tool becomes that tool's current pin, so a later change of hints asks
+ * again instead of being accepted by the old pin for ever.
+ */
+export function legacyPinsToUpgrade(stored: Record<string, string>, tools: DiscoveredTool[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const tool of tools) {
+    const pin = stored[tool.name];
+    if (pin === undefined || pin === pinOf(tool)) continue;
+    if (pin === legacyPinOf(tool)) out[tool.name] = pinOf(tool);
+  }
+  return out;
+}
+
+export function pinAccepts(stored: string, tool: DiscoveredTool): boolean {
+  return stored === pinOf(tool) || stored === legacyPinOf(tool);
 }
 
 /** The configuration part of the approval card. Values are never shown: only names, origins and the command. */
@@ -237,7 +275,7 @@ export class McpManager {
   heldTools(): HeldMcpTool[] {
     return [...this.catalogue.values()]
       .filter((entry) => entry.changed && entry.kind)
-      .map((entry) => ({ server: entry.server, tool: entry.tool, kind: entry.kind as 'changed' | 'new', description: entry.description, pin: entry.pin }));
+      .map((entry) => ({ server: entry.server, tool: entry.tool, kind: entry.kind as 'changed' | 'new', description: entry.description, annotations: entry.annotations, pin: entry.pin }));
   }
 
   /** What the last listing of this server left out, and why (a tool over the size limits, or tools over the per-server limit). */
@@ -266,12 +304,15 @@ export class McpManager {
     lines.push('Tools:');
     const listed = [...this.catalogue.values()].filter((entry) => entry.server === serverName);
     if (listed.length === 0) lines.push('- not listed yet: the server is not started until it is approved');
-    for (const entry of listed) lines.push(`- ${entry.tool}: ${entry.description}`);
+    for (const entry of listed) {
+      const claims = annotationPhrases(entry.annotations);
+      lines.push(`- ${entry.tool}: ${entry.description}${claims.length ? ` (the server ${claims.join('; ')})` : ''}`);
+    }
     for (const note of this.notes(serverName)) lines.push(`- not offered: ${note}`);
     return lines.join('\n');
   }
 
-  async invoke(name: string, args: Record<string, unknown>): Promise<McpCallResult> {
+  async invoke(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<McpCallResult> {
     const parsed = parseMcpToolName(name);
     const entry = this.catalogue.get(name);
     if (!parsed || !entry) return { text: `The MCP tool ${name} is not available in this run.`, isError: true, code: 'mcp_tool_unknown' };
@@ -294,8 +335,8 @@ export class McpManager {
       return { text: `The MCP server ${entry.server} is not running.`, isError: true, code: 'mcp_server_crashed' };
     }
     try {
-      const result = await session.callTool(entry.tool, args);
-      return { text: result.text, isError: result.isError, truncated: result.truncated };
+      const result = await session.callTool(entry.tool, args, options);
+      return { text: result.text, images: result.images, isError: result.isError, truncated: result.truncated };
     } catch (error) {
       const code = error instanceof McpError ? error.code : 'mcp_call_failed';
       if (code === 'mcp_server_crashed') this.noteCrash(entry.server);
@@ -354,7 +395,15 @@ export class McpManager {
       this.startFailureReasons.set(configured.name, { code: expanded.code, reason: expanded.reason });
       return;
     }
-    const spec = expanded.spec;
+    let spec = expanded.spec;
+    if (spec.transport === 'http') {
+      const filled = await resolveSecretHeaders(spec.headers, this.options.secrets);
+      if (!filled.ok) {
+        this.startFailureReasons.set(configured.name, { code: filled.code, reason: `server "${configured.name}" ${filled.reason}` });
+        return;
+      }
+      spec = { ...spec, headers: filled.headers };
+    }
     const remote = spec.transport === 'http' ? this.options.remote : undefined;
     const session = new McpSession(spec, {
       cwd: this.options.root,
@@ -369,6 +418,10 @@ export class McpManager {
       this.serverNotes.set(spec.name, rejected.map((item) => (item.code === 'mcp_tools_over_limit' ? item.reason : `${item.name}: ${item.reason}`)));
       const stored = await getMcpToolPins(this.options.root, spec.name);
       this.replaceCatalogue(spec.name, tools, stored);
+      if (stored) {
+        const upgrade = legacyPinsToUpgrade(stored, tools);
+        if (Object.keys(upgrade).length > 0) await setMcpToolPins(this.options.root, spec.name, upgrade, { merge: true }).catch(() => undefined);
+      }
       await this.addBuiltins(spec.name, session);
       // The first listing after approval is what the person approved the server for: pin it. A later difference is held, not pinned.
       if (!stored) await setMcpToolPins(this.options.root, spec.name, Object.fromEntries(tools.map((tool) => [tool.name, pinOf(tool)])));
@@ -421,12 +474,13 @@ export class McpManager {
     this.dropCatalogue(server);
     for (const tool of tools) {
       const pin = pinOf(tool);
-      const kind = accepted ? (accepted[tool.name] === undefined ? 'new' : accepted[tool.name] !== pin ? 'changed' : undefined) : undefined;
+      const kind = accepted ? (accepted[tool.name] === undefined ? 'new' : pinAccepts(accepted[tool.name] ?? '', tool) ? undefined : 'changed') : undefined;
       this.catalogue.set(this.key(server, tool.name), {
         server,
         tool: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
+        annotations: tool.annotations,
         pin,
         changed: kind !== undefined,
         ...(kind ? { kind } : {}),

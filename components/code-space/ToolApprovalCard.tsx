@@ -3,6 +3,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, CheckCheck, ChevronDown, Hand, MonitorPlay, Settings2, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Button, IconButton, Menu } from '@/components/ui';
+import { ServerQuestionForm } from './ServerQuestionForm';
 import { MacSetupDialog } from '@/components/settings/MacSetupDialog';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { fetchWithTimeout, isAbortError } from '@/lib/code-space/client/fetchWithTimeout';
@@ -25,7 +26,7 @@ export function pickNextApprovalId(approvals: PendingToolApproval[], resolvedId:
 /** Longest reason a person can give for a rejection; the agent reads it word for word. */
 const REJECTION_REASON_MAX = 500;
 
-async function sendDecision(toolCallId: string, decision: Decision, signal?: AbortSignal, reason?: string): Promise<void> {
+async function sendDecision(toolCallId: string, decision: Decision, signal?: AbortSignal, reason?: string, values?: Record<string, unknown>): Promise<void> {
   const id = encodeURIComponent(toolCallId);
   const res =
     decision === 'reject'
@@ -40,7 +41,7 @@ async function sendDecision(toolCallId: string, decision: Decision, signal?: Abo
           signal,
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ scope: decision }),
+          body: JSON.stringify(values ? { scope: decision, values } : { scope: decision }),
         });
   if (!res.ok) {
     const data = (await res.json().catch(() => ({}))) as { error?: string | { message?: string } };
@@ -91,7 +92,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
 
   if (!approvals.length) return null;
 
-  const decide = async (toolCallId: string, decision: Decision, reason?: string) => {
+  const decide = async (toolCallId: string, decision: Decision, reason?: string, values?: Record<string, unknown>) => {
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     armedRef.current = false;
@@ -100,7 +101,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
     const controller = new AbortController();
     abortRef.current = controller;
     try {
-      await sendDecision(toolCallId, decision, controller.signal, reason);
+      await sendDecision(toolCallId, decision, controller.signal, reason, values);
       pendingFocusRef.current = { resolvedId: toolCallId, nextId: pickNextApprovalId(approvals, toolCallId) };
       onResolved(toolCallId);
     } catch (err) {
@@ -140,8 +141,8 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               aria-describedby={bodyId}
               aria-keyshortcuts="Enter Escape"
               onKeyDown={(event) => {
-                // Only the card itself: Enter on an inner button must keep activating that button.
-                if (event.target !== event.currentTarget || busy !== null) return;
+                // Only the card itself: Enter on an inner button must keep activating that button. A question is answered in its form, never by a key.
+                if (event.target !== event.currentTarget || busy !== null || item.question) return;
                 if (event.key !== 'Enter' && event.key !== 'Escape') return;
                 event.preventDefault();
                 // A repeat from a held key, or a press before the last decision's key was released, does nothing.
@@ -157,20 +158,26 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               <p className="flex items-start gap-2">
                 {item.yours ? <Hand size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-warm" /> : <ShieldAlert size={16} aria-hidden className="mt-0.5 shrink-0 text-warn" />}
                 <span className="min-w-0">
-                  <span id={titleId} className="block font-semibold text-ink-100">{item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
+                  <span id={titleId} className="block font-semibold text-ink-100">{item.question ? `“${item.question.server}” asks you something` : item.yours ? 'Your turn on the live screen' : item.setup ? (item.setup === 'screen' ? 'Let the agent see app windows?' : 'Let the agent use apps on this Mac?') : QUESTION[item.tool] ?? `Let the agent use ${item.tool.replace(/_/g, ' ')}?`}</span>
                   <span className="block text-ink-400">{item.reason}</span>
                 </span>
               </p>
-              <pre id={bodyId} role="region" aria-label="Full command or change" tabIndex={0} className={`max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 px-3 py-2 text-ink-100 ${PLAIN_WORDS.has(item.tool) ? 'break-words font-sans text-sm' : 'break-all font-mono'}`}>
-                {item.target}
-              </pre>
-              {item.cwd && !PLAIN_WORDS.has(item.tool) && <p className="break-all text-ink-400">In {item.cwd}</p>}
+              {item.question ? (
+                <div id={bodyId}>
+                  <ServerQuestionForm question={item.question} disabled={busy !== null} onSend={(values) => void decide(item.toolCallId, 'once', undefined, values)} onDecline={() => void decide(item.toolCallId, 'reject')} />
+                </div>
+              ) : (
+                <pre id={bodyId} role="region" aria-label="Full command or change" tabIndex={0} className={`max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-ink-950 px-3 py-2 text-ink-100 ${PLAIN_WORDS.has(item.tool) ? 'break-words font-sans text-sm' : 'break-all font-mono'}`}>
+                  {item.target}
+                </pre>
+              )}
+              {item.cwd && !item.question && !PLAIN_WORDS.has(item.tool) && <p className="break-all text-ink-400">In {item.cwd}</p>}
               {item.hiddenCharacters > 0 && (
                 <p role="note" className="text-warn">
                   {item.hiddenCharacters === 1 ? 'One hidden or control character is' : `${item.hiddenCharacters} hidden or control characters are`} shown as an escape such as \u202E.
                 </p>
               )}
-              {item.details.map((detail, detailIndex) => (
+              {!item.question && item.details.map((detail, detailIndex) => (
                 <details key={`${detail.label}-${detailIndex}`} open>
                   <summary className="cursor-pointer text-ink-400">{detail.label}</summary>
                   <pre role="region" aria-label={`Full text: ${detail.label}`} tabIndex={0} className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ink-950 px-3 py-2 font-mono text-ink-200">
@@ -181,7 +188,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
               {item.expiresAt ? (
                 <p className="text-warn">Declined automatically at {new Date(item.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} if you have not answered. The run then carries on without it.</p>
               ) : null}
-              {declining ? (
+              {item.question ? null : declining ? (
                 <form
                   className="flex items-center gap-1"
                   onSubmit={(event) => {

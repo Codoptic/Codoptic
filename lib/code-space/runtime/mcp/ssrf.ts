@@ -140,6 +140,8 @@ export function createPinnedFetch(options: PinnedFetchOptions = {}): (input: str
         },
         (response) => {
           const status = response.statusCode ?? 502;
+          // An open event stream may be quiet for as long as a person takes to answer a question. The caller's own limit bounds the call.
+          if (String(response.headers['content-type'] ?? '').startsWith('text/event-stream')) request.setTimeout(0);
           const responseHeaders = new Headers();
           for (const [key, value] of Object.entries(response.headers)) {
             if (value === undefined) continue;

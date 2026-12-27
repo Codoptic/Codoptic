@@ -5,7 +5,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
-const Body = z.object({ scope: z.enum(['once', 'session', 'always']).optional() });
+const Body = z.object({ scope: z.enum(['once', 'session', 'always']).optional(), values: z.record(z.string().max(200), z.unknown()).optional() });
 
 export async function POST(req: Request, { params }: { params: Promise<{ toolCallId: string }> }) {
   const { toolCallId } = await params;
@@ -13,6 +13,6 @@ export async function POST(req: Request, { params }: { params: Promise<{ toolCal
   if (!read.ok) return read.response;
   const body = Body.safeParse(read.value ?? {});
   if (!body.success) return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
-  const result = await answerToolCall(toolCallId, { decision: 'approved', scope: body.data.scope ?? 'once' });
+  const result = await answerToolCall(toolCallId, { decision: 'approved', scope: body.data.scope ?? 'once', ...(body.data.values ? { values: body.data.values } : {}) });
   return NextResponse.json(result.body, { status: result.status });
 }

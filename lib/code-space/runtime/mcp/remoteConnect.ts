@@ -2,7 +2,7 @@ import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers } from './configFile';
 import { createPinnedFetch } from './ssrf';
-import { mcpTokenStorePath, startLoopbackAuthorization, TokenStore, tokenKey, unionScopes, type LoopbackAuthorization } from './oauth';
+import { defaultTokenStore, startLoopbackAuthorization, TokenStore, tokenKey, unionScopes, type LoopbackAuthorization } from './oauth';
 import { signOutOfServer, type SignOutResult } from './oauthSignOut';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 
@@ -39,7 +39,7 @@ export async function startRemoteConnect(options: RemoteConnectOptions): Promise
   }
 
   const key = tokenKey(options.root, spec.name);
-  const store = options.store ?? new TokenStore(mcpTokenStorePath());
+  const store = options.store ?? defaultTokenStore();
   pending.get(key)?.cancel();
   pending.delete(key);
   try {
@@ -80,7 +80,7 @@ export type RemoteSignOutResult =
  * the stored sign-in is removed. A server that has left the configuration still loses its stored sign-in, with no revoke.
  */
 export async function signOutRemote(options: { root: string; serverName: string; userFile?: string; store?: TokenStore; fetchFn?: FetchLike }): Promise<RemoteSignOutResult> {
-  const store = options.store ?? new TokenStore(mcpTokenStorePath());
+  const store = options.store ?? defaultTokenStore();
   const key = tokenKey(options.root, options.serverName);
   pending.get(key)?.cancel();
   pending.delete(key);

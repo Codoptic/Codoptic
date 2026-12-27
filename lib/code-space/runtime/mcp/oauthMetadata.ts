@@ -12,12 +12,19 @@ export interface AuthServerFacts {
   revocationEndpoint?: string;
 }
 
-export async function discoverAuthServer(serverUrl: string, fetchFn: FetchLike): Promise<AuthServerFacts | null> {
+/**
+ * `strict` rethrows a network failure or a 5xx answer, so the caller can tell "unknown" from "no metadata". Without it, both give null.
+ */
+export async function discoverAuthServer(serverUrl: string, fetchFn: FetchLike, strict = false): Promise<AuthServerFacts | null> {
   try {
     const resource = await discoverOAuthProtectedResourceMetadata(serverUrl, {}, fetchFn).catch(() => undefined);
     const authServer = resource?.authorization_servers?.[0] ?? new URL(serverUrl).origin;
     for (const candidate of buildDiscoveryUrls(authServer)) {
-      const response = await fetchFn(candidate.url, { headers: { accept: 'application/json' } }).catch(() => null);
+      const response = await fetchFn(candidate.url, { headers: { accept: 'application/json' } }).catch((error: unknown) => {
+        if (strict) throw error;
+        return null;
+      });
+      if (strict && response && response.status >= 500) throw new Error('discovery answered with a server error');
       if (!response?.ok) continue;
       const raw = (await response.json().catch(() => null)) as Record<string, unknown> | null;
       if (!raw || typeof raw !== 'object') continue;
@@ -28,7 +35,8 @@ export async function discoverAuthServer(serverUrl: string, fetchFn: FetchLike):
       };
     }
     return null;
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }

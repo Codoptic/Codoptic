@@ -5,6 +5,7 @@ import { dropApprovalClaim, getParkedToolCall, parkToolCall, takeParkedToolCall,
 import { grantMcpServerApproval, isMcpServerApproved, setMcpToolPins } from '../workspaceTrust';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { serverConfigCard, type HeldMcpTool } from './manager';
+import { annotationPhrases } from './annotations';
 
 /**
  * The approval question for one remote or local MCP server (MCP audit F24). It is parked under a name no tool uses,
@@ -74,7 +75,11 @@ export function mcpToolChangeCard(spec: McpServerSpec, held: HeldMcpTool[]): str
     'These tools are held back and are not offered to the agent. Approving offers them from the next run.',
     'Tools:',
   ];
-  for (const tool of held.slice(0, CARD_TOOLS)) lines.push(`- ${tool.tool} (${tool.kind === 'new' ? 'new' : 'description or schema changed'}): ${cardText(tool.description) || 'no description'}`);
+  for (const tool of held.slice(0, CARD_TOOLS)) {
+    const claims = annotationPhrases(tool.annotations);
+    const note = claims.length ? ` [the server ${claims.join('; ')}]` : '';
+    lines.push(`- ${tool.tool} (${tool.kind === 'new' ? 'new' : 'description or schema changed'}): ${cardText(tool.description) || 'no description'}${note}`);
+  }
   if (held.length > CARD_TOOLS) lines.push(`- and ${held.length - CARD_TOOLS} more`);
   return lines.join('\n');
 }

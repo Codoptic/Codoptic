@@ -2,7 +2,7 @@ import { InstructionLoader } from '../instructionLoader';
 import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers, type McpServerSpec } from './configFile';
-import { mcpTokenStorePath, TokenStore, tokenKey } from './oauth';
+import { defaultTokenStore, TokenStore, tokenKey } from './oauth';
 import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 
@@ -45,7 +45,7 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
   const { servers, findings } = await loadMcpServers(root, options.userFile);
   // The same rule as a run: a folder with no instruction files has nothing to trust, so its servers may start.
   const trusted = mcpWorkspaceTrusted(await new InstructionLoader().loadProjectInstructions(root));
-  const store = options.store ?? new TokenStore(mcpTokenStorePath());
+  const store = options.store ?? defaultTokenStore();
   const run = await startRunMcp(root, trusted, options.userFile, {
     servers,
     tokenStore: store,

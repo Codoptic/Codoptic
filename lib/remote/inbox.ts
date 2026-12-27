@@ -7,6 +7,7 @@ import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { accessState } from '@/lib/code-space/runtime/fullAccess';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { hasEnded, listRunRecords, wentOn, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
@@ -37,7 +38,7 @@ async function approval(run: RunIndexRecord, call: ParkedToolCall): Promise<Need
   const { message } = await composeAlert({ event: 'needsYou', run, call });
   return {
     id: call.toolCallId, kind: 'approval', runId: run.runId, project: run.projectName, task: run.title, since: call.createdAt, message, toolCallId: call.toolCallId,
-    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), expiresAt: call.expiresAt,
+    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), ...(isServerQuestion(call.name) ? { form: { server: serverOf(call.name), message: String(call.input.message ?? ''), fields: Array.isArray(call.input.fields) ? call.input.fields : [] } } : {}), expiresAt: call.expiresAt,
   };
 }
 

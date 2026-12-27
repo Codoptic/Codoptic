@@ -1,5 +1,6 @@
 import { decideShellCommand } from '@/lib/code-space/runtime/shell/policy';
 import { createDefaultToolRegistry } from '@/lib/code-space/runtime/toolRegistry';
+import { isServerQuestion } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import type { ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 
 /** Changes that stay in the project and can be undone from its checkpoints. */
@@ -14,6 +15,8 @@ let registry: ReturnType<typeof createDefaultToolRegistry> | undefined;
 export function isCritical(call: Pick<ParkedToolCall, 'name' | 'input' | 'everyTime' | 'setup' | 'yours' | 'cwd'>, root: string | null): boolean {
   // Nothing is allowed by it: it says the person has done their part.
   if (call.yours) return false;
+  // A question is answered with the words the person types, and grants nothing.
+  if (isServerQuestion(call.name)) return false;
   if (call.everyTime || call.setup) return true;
   if (call.name === 'run_command') {
     const command = call.input.command;

@@ -9,6 +9,10 @@ import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { McpError } from './errors';
 import { discoverAuthServer, type AuthServerFacts } from './oauthMetadata';
+import { SecretKeychain } from './keychain';
+import { keychainKeyProvider, type Cipher } from './secretVault';
+import { withFileLock } from '../fileLock';
+import { createPinnedFetch } from './ssrf';
 
 /**
  * OAuth for remote MCP servers (MCP audit F12, F14). The SDK does discovery, PKCE and the token exchange; this file
@@ -21,14 +25,27 @@ export const OAUTH_TTL_MS = 5 * 60_000;
 const CALLBACK_PATH = '/callback';
 
 interface StoredEntry {
+  /** The authorisation server these credentials belong to. Another issuer never sees them, and a write for another issuer replaces them. */
+  issuer?: string;
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
+  /** A named secret a server header refers to, as {secret:NAME} in mcp.json. Kept in the same file as sign-ins. */
+  secret?: string;
   /** The scope a 403 insufficient_scope asked for. Set until the next sign-in succeeds. */
   askedScope?: string;
 }
 
 export function mcpTokenStorePath(): string {
   return process.env.CODOPTIC_MCP_TOKEN_STORE || path.join(os.homedir(), '.codoptic', 'mcp-tokens.json');
+}
+
+/**
+ * The store the app uses. The Keychain is used only for the real default location: a test that names its own file, or runs under
+ * vitest, never reaches the person's Keychain.
+ */
+export function defaultTokenStore(): TokenStore {
+  const real = !process.env.CODOPTIC_MCP_TOKEN_STORE && !process.env.VITEST;
+  return new TokenStore(mcpTokenStorePath(), real && SecretKeychain.available() ? keychainKeyProvider(new SecretKeychain()) : null);
 }
 
 /** The scopes of the configuration and any scope a 403 asked for, as one space-separated list. Undefined when there are none. */
@@ -42,8 +59,20 @@ export function tokenKey(root: string, serverName: string): string {
   return `${createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 16)}:${serverName}`;
 }
 
+/**
+ * Where sign-ins and named secrets live: one JSON file, mode 0600. With a Keychain key, each entry is sealed (see secretVault.ts).
+ * Without one the file holds the entries as they are, as before. Every change is read, changed and written under the file lock,
+ * and an encrypted write is read back before it replaces the file.
+ */
 export class TokenStore {
-  constructor(private readonly file: string) {}
+  constructor(
+    private readonly file: string,
+    private readonly keyProvider: ((hasSealed: boolean) => Promise<Cipher>) | null = null,
+  ) {}
+
+  backend(): 'keychain' | 'file' {
+    return this.keyProvider ? 'keychain' : 'file';
+  }
 
   async read(key: string): Promise<StoredEntry> {
     const all = await this.readAll();
@@ -51,27 +80,64 @@ export class TokenStore {
   }
 
   async update(key: string, patch: StoredEntry): Promise<void> {
-    const all = await this.readAll();
-    all[key] = { ...all[key], ...patch };
-    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    const temp = `${this.file}.${process.pid}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(all), { mode: 0o600 });
-    await fs.rename(temp, this.file);
+    await withFileLock(this.file, async () => {
+      const all = await this.readAll();
+      all[key] = { ...all[key], ...patch };
+      await this.writeAll(all);
+    });
   }
 
   async clear(key: string): Promise<void> {
-    const all = await this.readAll();
-    delete all[key];
-    await fs.writeFile(this.file, JSON.stringify(all), { mode: 0o600 }).catch(() => undefined);
+    await withFileLock(this.file, async () => {
+      const all = await this.readAll();
+      delete all[key];
+      await this.writeAll(all);
+    });
   }
 
-  private async readAll(): Promise<Record<string, StoredEntry>> {
+  private async readRaw(): Promise<Record<string, unknown>> {
     try {
       const parsed: unknown = JSON.parse(await fs.readFile(this.file, 'utf8'));
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, StoredEntry>) : {};
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
     } catch {
       return {};
     }
+  }
+
+  private async readAll(): Promise<Record<string, StoredEntry>> {
+    const raw = await this.readRaw();
+    if (!this.keyProvider) return raw as Record<string, StoredEntry>;
+    const sealed = Object.values(raw).some((value) => typeof value === 'string');
+    // Nothing sealed: nothing to open, so the Keychain is not touched (listing servers must not create or prompt for a key).
+    if (!sealed) return raw as Record<string, StoredEntry>;
+    const cipher = await this.keyProvider(true);
+    const out: Record<string, StoredEntry> = {};
+    for (const [account, value] of Object.entries(raw)) {
+      // An object is an entry from before the file was sealed: it is sealed on the next write.
+      out[account] = typeof value === 'string' ? (JSON.parse(cipher.open(account, value)) as StoredEntry) : (value as StoredEntry);
+    }
+    return out;
+  }
+
+  private async writeAll(all: Record<string, StoredEntry>): Promise<void> {
+    await fs.mkdir(path.dirname(this.file), { recursive: true, mode: 0o700 });
+    const hasSealed = Object.values(await this.readRaw()).some((value) => typeof value === 'string');
+    const cipher = this.keyProvider ? await this.keyProvider(hasSealed) : null;
+    const body: Record<string, unknown> = {};
+    for (const [account, entry] of Object.entries(all)) body[account] = cipher ? cipher.seal(account, JSON.stringify(entry)) : entry;
+    const temp = `${this.file}.${process.pid}.tmp`;
+    await fs.writeFile(temp, JSON.stringify(body), { mode: 0o600 });
+    if (cipher) {
+      // Read back before the old file is replaced: every entry must open to what was written.
+      const back = JSON.parse(await fs.readFile(temp, 'utf8')) as Record<string, string>;
+      for (const [account, entry] of Object.entries(all)) {
+        if (JSON.stringify(JSON.parse(cipher.open(account, back[account] ?? ''))) !== JSON.stringify(entry)) {
+          await fs.rm(temp, { force: true });
+          throw new McpError('mcp_secret_failed', 'the sign-ins were not written back correctly; the file was left as it was');
+        }
+      }
+    }
+    await fs.rename(temp, this.file);
   }
 }
 
@@ -79,6 +145,25 @@ interface PendingState {
   value: string;
   createdAt: number;
   used: boolean;
+}
+
+/**
+ * The authorisation server's identity for a remote server, found once per provider. Falls back to the server's own origin when the
+ * server publishes no metadata, so a token is still kept for one place only.
+ */
+/**
+ * The server's issuer. `null` means unknown: discovery failed, so nothing stored may be hidden or cleared. A server that answers with
+ * no metadata is taken to be its own origin.
+ */
+export function issuerIdentity(serverUrl: string, fetchFn?: FetchLike): () => Promise<string | null> {
+  let found: Promise<string | null> | undefined;
+  return () => {
+    found ??= discoverAuthServer(serverUrl, fetchFn ?? createPinnedFetch({}), true).then(
+      (facts) => facts?.issuer ?? new URL(serverUrl).origin,
+      () => null,
+    );
+    return found;
+  };
 }
 
 export class LoopbackOAuthProvider implements OAuthClientProvider {
@@ -92,17 +177,20 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
     private readonly key: string,
     readonly redirectUrl: URL,
     private readonly now: () => number = Date.now,
-    /** From the configuration: a pre-registered client, and the scope the person set. */
-    private readonly settings: { clientId?: string; scope?: string } = {},
+    /** From the configuration: a pre-registered client, and the scope the person set. `issuerOf` names the server's issuer. */
+    private readonly settings: { clientId?: string; scope?: string; issuerOf?: () => Promise<string | null> } = {},
   ) {
-    this.clientMetadata = {
+    const metadata: OAuthClientMetadata & { application_type: 'native' } = {
       client_name: 'Codoptic',
       redirect_uris: [redirectUrl.toString()],
       grant_types: ['authorization_code', 'refresh_token'],
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
+      // A desktop app that signs in through the browser on this machine (RFC 8252), not a web application.
+      application_type: 'native',
       ...(settings.scope ? { scope: settings.scope } : {}),
     };
+    this.clientMetadata = metadata;
   }
 
   /** A fresh state value for each authorization. It expires after the TTL and is consumed by one callback. */
@@ -137,29 +225,47 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
     return true;
   }
 
+  /** What is stored for this key, if it belongs to the server's current issuer. Anything from another issuer is not offered. */
+  private async current(): Promise<StoredEntry> {
+    const stored = await this.store.read(this.key);
+    const issuer = await this.settings.issuerOf?.();
+    // Unknown issuer (null): what is stored is offered, not hidden.
+    return issuer && stored.issuer && stored.issuer !== issuer ? {} : stored;
+  }
+
+  /** A write for the current issuer. Credentials left from another issuer are removed first, never merged with these. */
+  private async write(patch: StoredEntry): Promise<void> {
+    const issuer = await this.settings.issuerOf?.();
+    if (issuer) {
+      const stored = await this.store.read(this.key);
+      if (stored.issuer && stored.issuer !== issuer) await this.store.clear(this.key);
+    }
+    await this.store.update(this.key, { ...patch, ...(issuer ? { issuer } : {}) });
+  }
+
   async clientInformation(): Promise<OAuthClientInformationMixed | undefined> {
     if (this.settings.clientId) return { client_id: this.settings.clientId };
-    return (await this.store.read(this.key)).client;
+    return (await this.current()).client;
   }
 
   async saveClientInformation(info: OAuthClientInformationMixed): Promise<void> {
     // A pre-registered client is the configuration's to keep, so nothing is stored for it.
     if (this.settings.clientId) return;
-    await this.store.update(this.key, { client: info });
+    await this.write({ client: info });
   }
 
   async tokens(): Promise<OAuthTokens | undefined> {
-    return (await this.store.read(this.key)).tokens;
+    return (await this.current()).tokens;
   }
 
   /** A sign-in that succeeded has what the server asked for, so the asked scope is cleared. */
   async saveTokens(tokens: OAuthTokens): Promise<void> {
-    await this.store.update(this.key, { tokens, askedScope: undefined });
+    await this.write({ tokens, askedScope: undefined });
   }
 
   /** A 403 insufficient_scope: the stored token does not carry the scope, so the person must sign in again for that scope. */
   async markInsufficientScope(scope: string): Promise<void> {
-    await this.store.update(this.key, { tokens: undefined, askedScope: scope.slice(0, 512) });
+    await this.write({ tokens: undefined, askedScope: scope.slice(0, 512) });
   }
 
 
@@ -178,8 +284,8 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
   }
 
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
-    if (scope === 'all' || scope === 'tokens') await this.store.update(this.key, { tokens: undefined });
-    if (scope === 'all' || scope === 'client') await this.store.update(this.key, { client: undefined });
+    if (scope === 'all' || scope === 'tokens') await this.write({ tokens: undefined });
+    if (scope === 'all' || scope === 'client') await this.write({ client: undefined });
   }
 }
 
@@ -274,7 +380,11 @@ export async function startLoopbackAuthorization(options: LoopbackAuthorizationO
   }
   const port = (server.address() as { port: number }).port;
   const redirect = new URL(`http://127.0.0.1:${port}${CALLBACK_PATH}`);
-  const provider = new LoopbackOAuthProvider(options.store, options.key, redirect, options.now, { clientId: options.clientId, scope: options.scope });
+  const provider = new LoopbackOAuthProvider(options.store, options.key, redirect, options.now, {
+    clientId: options.clientId,
+    scope: options.scope,
+    issuerOf: issuerIdentity(options.serverUrl, fetchFn),
+  });
   active.provider = provider;
   let closed = false;
   const close = () => {
@@ -293,6 +403,10 @@ export async function startLoopbackAuthorization(options: LoopbackAuthorizationO
   } catch (error) {
     clearTimeout(timer);
     close();
+    // A server that will not register a new app, and has no client id in the configuration, cannot be signed in to by Codoptic alone.
+    if (!options.clientId && /registration|client_id|register/i.test(error instanceof Error ? error.message : '')) {
+      throw new McpError('mcp_oauth_client_needed', 'this server does not let Codoptic register itself: enter the client id the server gives its apps as oauth.clientId in the server settings');
+    }
     throw error;
   }
   if (first === 'AUTHORIZED') {

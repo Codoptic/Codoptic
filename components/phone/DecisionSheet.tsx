@@ -2,6 +2,7 @@
 
 import { Check, Fingerprint, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
+import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, NeedView } from '@/lib/remote/types';
 import { confirmWithPasskey, send } from './connection';
@@ -44,6 +45,8 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
         </>
       );
     }
+    // A server's question carries its own buttons, beside its fields.
+    if (need.form) return null;
     switch (need.kind) {
       case 'approval':
         return (
@@ -87,7 +90,8 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
           <p className="flex items-start gap-2 text-danger"><ShieldAlert size={20} aria-hidden className="mt-0.5 shrink-0" /><span><strong className="font-semibold">Critical.</strong> It can reach outside the project or act as you, so approving asks for your passkey.</span></p>
         )}
         {need.atMac && <p className="flex items-start gap-2 text-warn"><Laptop size={20} aria-hidden className="mt-0.5 shrink-0" />This has to be set up at your Mac. From here you can only decline it.</p>}
-        {message.body && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
+        {need.form && !other && <ServerQuestionForm question={need.form} disabled={off} onSend={(values) => void run('approve', { do: 'approve', toolCallId: need.toolCallId, values })} onDecline={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })} />}
+        {message.body && !need.form && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
         {message.detail && <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 font-mono text-[13px] leading-5 text-ink-100 [overflow-wrap:anywhere]">{message.detail}</pre>}
         {need.kind === 'review' && <Button className="w-full" onClick={onChanges}>Read the changes</Button>}
         {dropping && <p role="alert" className="rounded-xl border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-[15px] leading-[22px] text-ink-100">Dropping them undoes these changes. Are you sure?</p>}

@@ -47,7 +47,7 @@ const text = z.string().trim().min(1).max(8_000);
 export const ACCESS_REQUEST = 'full-access';
 
 export const ActSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional() }),
+  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
@@ -114,8 +114,8 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (call.setup) return no('at_mac', 'This has to be set up at your Mac.');
       if (confirmed !== action.toolCallId && isCritical(call, await projectRootForRun(call.runId))) return no('confirm', 'Confirm this one with your passkey.');
       if (action.site && !call.grant) return no('not_possible', 'This can only be approved once.');
-      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.site ? 'session' : 'once' });
-      return answer.status === 200 && answer.body.approved !== false ? yes(action.site ? 'Approved. The site is allowed for this run.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
+      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.site ? 'session' : 'once', ...(action.values ? { values: action.values } : {}) });
+      return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : action.site ? 'Approved. The site is allowed for this run.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
     }
     case 'decline': {
       const call = getParkedToolCall(action.toolCallId);

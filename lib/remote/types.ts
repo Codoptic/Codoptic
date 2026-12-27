@@ -14,6 +14,8 @@ export interface NeedView {
   since: number;
   message: AlertMessage;
   toolCallId?: string;
+  /** A tool server's question: what it asks and the fields to fill in. */
+  form?: { server: string; message: string; fields: unknown[] };
   /** Approving asks for the passkey again. */
   critical?: boolean;
   /** "Allow this site for this run" is possible. */

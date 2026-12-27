@@ -4,19 +4,21 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { MCP_SERVER_NAME_PATTERN } from '@/lib/code-space/runtime/mcpApproval';
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
 import { addUserServer, removeUserServer, setUserServerDisabled, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
+import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 
 export const runtime = 'nodejs';
 
 /**
  * Adds, turns off or turns on, and removes servers in the person's own list (~/.codoptic/mcp.json). A new server runs only after
- * its approval card is answered, as any server does. Header values, environment values and tokens are not accepted here: a remote
- * server signs in through its own OAuth flow instead.
+ * its approval card is answered, as any server does. A typed bearer token for a remote server is stored as a secret; the list keeps
+ * only a reference to it. Other header and environment values are not accepted here: a remote server signs in through OAuth.
  */
 const Name = z.string().regex(MCP_SERVER_NAME_PATTERN).max(32);
 const Add = z.object({
   action: z.literal('add'),
   name: Name,
   url: z.string().min(8).max(2048).optional(),
+  token: z.string().min(1).max(4096).regex(/^[^\r\n\0]+$/).optional(),
   command: z.string().min(1).max(512).optional(),
   args: z.array(z.string().max(4096)).max(64).optional(),
 });
@@ -36,7 +38,7 @@ export async function POST(req: Request): Promise<Response> {
     const data = body.data;
     if (data.action === 'add') {
       if (Boolean(data.url) === Boolean(data.command)) return NextResponse.json({ error: 'Give either an address or a command, not both.' }, { status: 400 });
-      await addUserServer(file, { name: data.name, url: data.url, command: data.command, args: data.args });
+      await addUserServer(file, { name: data.name, url: data.url, token: data.token, command: data.command, args: data.args }, defaultTokenStore());
     } else if (data.action === 'toggle') {
       await setUserServerDisabled(file, data.name, data.disabled);
     } else {

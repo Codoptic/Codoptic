@@ -1,5 +1,5 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { capOutput } from './output';
+import { capOutput, renderCallContent } from './output';
 import { McpError } from './errors';
 import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
 import { MAX_DESCRIPTION_BYTES, MAX_TOOLS_PER_SERVER, schemaProblem } from './schemaLimits';
@@ -9,7 +9,9 @@ import { createPinnedFetch } from './ssrf';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { ElicitRequestSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { answerElicitation } from './elicitation';
+import { readAnnotations, type McpToolAnnotations } from './annotations';
 
 /**
  * One running MCP server, speaking the protocol through the official SDK client (MCP audit section 5, F4, F6, F7, F16).
@@ -23,6 +25,7 @@ export interface DiscoveredTool {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  annotations?: McpToolAnnotations;
 }
 
 export interface RejectedTool {
@@ -31,8 +34,22 @@ export interface RejectedTool {
   reason: string;
 }
 
+export interface CallOptions {
+  signal?: AbortSignal;
+  onProgress?: (report: { progress: number; total?: number; message?: string }) => void;
+  /** Answers a form question the server asks while this call runs. Without it, a question is declined. */
+  onQuestion?: (request: { message: string; requestedSchema: unknown }) => Promise<{ action: 'accept'; content: Record<string, string | number | boolean> } | { action: 'decline' } | { action: 'cancel' }>;
+}
+
+/** How long a call has waited for the person's answers, and how many questions are open now. */
+interface QuestionClock {
+  open: number;
+  waited: number;
+}
+
 export interface CallOutcome {
   text: string;
+  images?: Array<{ mediaType: string; data: string }>;
   isError: boolean;
   truncated: boolean;
   originalBytes: number;
@@ -70,7 +87,21 @@ export class McpSession {
     if (this.state === 'ready') return;
     const transport = this.spec.transport === 'stdio' ? this.createStdio(this.spec) : this.createRemote(this.spec);
     this.transport = transport;
-    const client = new Client(CLIENT_INFO, { capabilities: {} });
+    // Form questions from the server are answered by elicitation.ts: refused or declined, never filled in.
+    const client = new Client(CLIENT_INFO, { capabilities: { elicitation: { form: {} } } });
+    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+      // Asked during a call that has a question handler: the person answers it. Otherwise it is declined, as before.
+      const ask = [...this.questionHandlers].at(-1);
+      // Form mode only: a URL question is declined (no page is opened for the server).
+      const params = request.params as { mode?: string; message?: unknown; requestedSchema?: unknown };
+      if (!ask || params.mode === 'url') return { action: answerElicitation(request.params as { message?: unknown; requestedSchema?: unknown }).action };
+      try {
+        const outcome = await ask({ message: String(params.message ?? ''), requestedSchema: params.requestedSchema });
+        return outcome.action === 'accept' ? { action: 'accept', content: outcome.content } : { action: outcome.action };
+      } catch {
+        return { action: 'decline' };
+      }
+    });
     this.client = client;
     client.onerror = (error) => {
       if (error instanceof McpError && error.code === 'mcp_message_too_large') this.abortInflight(error);
@@ -124,7 +155,7 @@ export class McpSession {
         rejected.push({ name, code: 'mcp_tool_schema_invalid', reason: problem });
         continue;
       }
-      tools.push({ name, description, inputSchema: schema });
+      tools.push({ name, description, inputSchema: schema, annotations: readAnnotations(raw.annotations) });
     }
     if (overflow > 0) {
       rejected.push({ name: '', code: 'mcp_tools_over_limit', reason: `${overflow} more tools were not offered: one server may offer at most ${MAX_TOOLS_PER_SERVER}` });
@@ -132,24 +163,55 @@ export class McpSession {
     return { tools, rejected };
   }
 
-  async callTool(name: string, args: Record<string, unknown>): Promise<CallOutcome> {
+  /** The question handlers of the calls running now, newest last. A question names no call, so it goes to the newest one. */
+  private readonly questionHandlers = new Set<NonNullable<CallOptions['onQuestion']>>();
+
+  async callTool(name: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<CallOutcome> {
     const client = this.requireReady();
+    const onQuestion = options.onQuestion;
+    const clock: QuestionClock = { open: 0, waited: 0 };
+    let since = 0;
+    const ask: CallOptions['onQuestion'] = onQuestion && (async (request) => {
+      if (clock.open === 0) since = Date.now();
+      clock.open += 1;
+      try {
+        return await onQuestion(request);
+      } finally {
+        clock.open -= 1;
+        if (clock.open === 0) clock.waited += Date.now() - since;
+      }
+    });
+    if (ask) this.questionHandlers.add(ask);
+    try {
+      return await this.callToolWith(client, name, args, options, clock);
+    } finally {
+      if (ask) this.questionHandlers.delete(ask);
+    }
+  }
+
+  /**
+   * One tool call. A stop (`signal`) is sent to the server as notifications/cancelled by the SDK; progress reports from the server
+   * go to `onProgress`. The server's own limit stays the wall-clock limit below, so progress does not extend it. The SDK's timer is
+   * set a little longer, so this limit is the one that fires.
+   */
+  private async callToolWith(client: Client, name: string, args: Record<string, unknown>, options: CallOptions, clock: QuestionClock): Promise<CallOutcome> {
     const response = await this.guard(
-      client.callTool({ name, arguments: args }),
+      client.callTool({ name, arguments: args }, undefined, {
+        signal: options.signal,
+        // With questions possible, the limit below is the only one: the SDK's own timer cannot be stopped while the person answers.
+        timeout: options.onQuestion ? 2_147_483_647 : this.spec.timeoutMs + 5_000,
+        ...(options.onProgress ? { onprogress: (report: { progress: number; total?: number; message?: string }) => options.onProgress?.(report) } : {}),
+      }),
       this.spec.timeoutMs,
       'mcp_call_timeout',
+      clock,
     ).catch((error) => {
+      if (options.signal?.aborted) throw new McpError('mcp_call_cancelled', 'the call was stopped');
       throw this.asCallError(error);
     });
     const parts = Array.isArray(response.content) ? response.content : [];
-    const text = parts
-      .map((part) => {
-        const block = part as { type?: unknown; text?: unknown };
-        return block.type === 'text' && typeof block.text === 'string' ? block.text : `[${String(block.type ?? 'unknown')} content omitted]`;
-      })
-      .join('\n');
-    const capped = capOutput(text);
-    return { text: capped.text, isError: response.isError === true, truncated: capped.truncated, originalBytes: capped.originalBytes };
+    const rendered = renderCallContent(parts, response.structuredContent);
+    return { text: rendered.text, images: rendered.images, isError: response.isError === true, truncated: rendered.truncated, originalBytes: rendered.originalBytes };
   }
 
   /** The resources a server offers, capped. Their text is a server's words: callers frame it as data. */
@@ -282,7 +344,7 @@ export class McpSession {
   }
 
   /** Races a request against its timeout and against transport-level aborts, so no request waits forever. */
-  private async guard<T>(work: Promise<T>, ms: number, timeoutCode: string): Promise<T> {
+  private async guard<T>(work: Promise<T>, ms: number, timeoutCode: string, clock?: QuestionClock): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let abort!: (error: McpError) => void;
     const aborted = new Promise<never>((_, reject) => {
@@ -290,10 +352,18 @@ export class McpSession {
     });
     this.inflight.add(abort);
     const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
+      const started = Date.now();
+      const due = () => {
+        // Time the person takes over a question is not the server's: it is given back, and nothing runs out while one is open.
+        const left = clock ? (clock.open > 0 ? ms : ms - (Date.now() - started - clock.waited)) : 0;
+        if (left > 0) {
+          timer = setTimeout(due, left);
+          return;
+        }
         reject(new McpError(timeoutCode, `the server did not answer within ${ms} ms`));
         void this.kill();
-      }, ms);
+      };
+      timer = setTimeout(due, ms);
     });
     try {
       return await Promise.race([work, timedOut, aborted]);
