@@ -5,7 +5,9 @@ import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime } from '../agentRuntime';
+import { GoalEvidence } from '../goalEvidence';
 import { goalEvidence, judgeGoal } from '../goalJudge';
+import { forgetSleep, lookAtClock } from '../macSleep';
 import { resumeGoals } from '../goalResume';
 import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, loadRun, updateGoal } from '../goalStore';
 import { loadSessionThread } from '../sessionThreadStore';
@@ -246,6 +248,12 @@ describe('waiting out a provider outage', () => {
     run.mockReset().mockRejectedValue(new TypeError('a bug'));
     await expect(driveToGoal(input)).rejects.toThrow('a bug');
     expect(run).toHaveBeenCalledTimes(4);
+    // Different faults are not one that keeps coming back.
+    run.mockReset();
+    for (const fault of ['a bug', 'another', 'a third', 'a fourth', 'a fifth']) run.mockRejectedValueOnce(new TypeError(fault));
+    run.mockResolvedValue(ok);
+    expect(await driveToGoal(input)).toBe(ok);
+    expect(run).toHaveBeenCalledTimes(6);
   });
 
   // An unattended goal ended on these: NVIDIA answers 404 on every key while a deployment is down, and a long thread was refused with a 400.
@@ -512,5 +520,28 @@ describe('goal requests and evidence', () => {
 
   it('counts the running time against the allowance', () => {
     expect(goalTimeLeft({ maxMs: 100, usedMs: 30, runStartedAt: 1000 } as never, 1050)).toBe(20);
+  });
+
+  it('does not count the time the computer slept', () => {
+    const hour = 60 * 60_000;
+    forgetSleep();
+    for (const at of [10 * hour, 10 * hour + 20_000, 13 * hour, 13 * hour + 20_000]) lookAtClock(at);
+    expect(goalTimeLeft({ maxMs: 10 * hour, usedMs: 0, runStartedAt: 9 * hour } as never, 14 * hour)).toBe(10 * hour - 2 * hour - 20_000);
+    forgetSleep();
+  });
+
+  it('names a tool that keeps refusing the same thing, and nothing else', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'trouble', createdAt: 1 });
+    const refuse = (tool: string, content: string) => evidence.note({ name: tool, input: { n: Math.random() } }, { content, isError: true }, new Map());
+    refuse('edit_file', 'No match for the text at line 12.');
+    refuse('edit_file', 'No match for the text at line 14.');
+    expect(evidence.toolTrouble()).toBeNull();
+    refuse('edit_file', 'No match for the text at line 9.');
+    expect(evidence.toolTrouble()).toMatchObject({ tool: 'edit_file', times: 3 });
+    evidence.note({ name: 'read_file', input: {} }, { content: 'text' }, new Map());
+    expect(evidence.toolTrouble()).toBeNull();
+    for (let i = 0; i < 4; i += 1) refuse('run_command', '2 tests failed');
+    expect(evidence.toolTrouble()).toBeNull();
+    await evidence.saved();
   });
 });

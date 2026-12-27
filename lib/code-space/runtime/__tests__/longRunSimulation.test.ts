@@ -131,7 +131,7 @@ async function advance(w: World, target: number): Promise<void> {
     let next = (await loadWake(SESSION))?.dueAt;
     // Between a wake being taken and the next one being saved there is none on disk. On a busy computer the clock then passed a
     // whole day in one step; the turn is given time to finish first.
-    for (let tries = 0; tries < 100 && next === undefined && w.waiting && !w.finished; tries += 1) {
+    for (let tries = 0; tries < 2_000 && next === undefined && w.waiting && !w.finished; tries += 1) {
       await realDelay(10);
       next = (await loadWake(SESSION))?.dueAt;
     }

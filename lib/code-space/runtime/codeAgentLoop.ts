@@ -279,6 +279,8 @@ export class CodeAgentLoop {
   private transientTurnRetries = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
+  /** Tool errors a question was already turned back for. */
+  private readonly troubleAskedAbout = new Set<string>();
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
   private constitutionSeeded = false;
   private turnsSynced = 0;
@@ -1905,6 +1907,17 @@ export class CodeAgentLoop {
           completion = { completed: true, success, summary: this.withRefusedNote(workNote ? `${baseSummary} ${workNote}` : baseSummary), stopReason: 'completed' };
           ctx.work?.markCompleted();
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
+          continue;
+        }
+
+        const trouble = call.name === 'ask_clarifying_questions' ? ctx.goalEvidence?.toolTrouble() : null;
+        if (trouble && !this.troubleAskedAbout.has(trouble.tool)) {
+          this.troubleAskedAbout.add(trouble.tool);
+          toolResults.push({
+            toolCallId: call.id,
+            isError: true,
+            content: `Not asked. ${trouble.tool} has just refused the same thing ${trouble.times} times, and that is not something the person can decide:\n${trouble.error}\n\nRead what it says and change the call: read the file again for its exact text, make a smaller edit, write the whole file with create_files, or do it with a command. If a decision really is theirs, ask that question again without this error in it.`,
+          });
           continue;
         }
 

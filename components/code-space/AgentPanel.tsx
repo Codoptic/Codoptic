@@ -163,6 +163,8 @@ interface AgentPanelProps {
   onRejectDiff: (diffId: string) => void;
   onOpenDiffFile?: (filePath: string) => void;
   onOpenPlanFile?: (filePath: string) => void;
+  /** Opens a project file in the editor, such as a goal's mission document. */
+  onOpenMissionFile?: (filePath: string) => void;
   onOpenKnowledgeGraph?: () => void;
   onBuildFromPlan?: (filePath: string) => void;
   draftPrompt?: string;
@@ -547,6 +549,7 @@ export function AgentPanel({
   onRejectDiff,
   onOpenDiffFile,
   onOpenPlanFile,
+  onOpenMissionFile,
   onOpenKnowledgeGraph,
   onBuildFromPlan,
   draftPrompt,
@@ -1150,7 +1153,7 @@ export function AgentPanel({
         )}
       </header>
 
-      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} agent={agent?.id} /> : null}
+      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} agent={agent?.id} onOpenFile={onOpenMissionFile} /> : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">

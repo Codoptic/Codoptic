@@ -410,7 +410,8 @@ class CodexSession implements OutsideSession {
         const itemId = String(params.itemId);
         const newMessage = !pending.streamedItems.has(itemId);
         pending.streamedItems.add(itemId);
-        pending.lastText += params.delta;
+        // The turn's words are its last message, not all of them in a row.
+        pending.lastText = newMessage ? params.delta : pending.lastText + params.delta;
         this.emit({ type: 'text', text: params.delta, newMessage });
         return;
       }
@@ -500,6 +501,8 @@ class CodexSession implements OutsideSession {
 
   private onTokenUsage(params: Record<string, unknown>): void {
     if (params.threadId !== this.threadId) return;
+    // Gone on with, a conversation first repeats the figures of its last reply, before the turn has begun anything.
+    const repeated = this.input.resume !== undefined && this.lastTotal === -1;
     const usage = params.tokenUsage as { total?: { totalTokens?: unknown }; last?: Record<string, unknown> } | undefined;
     const total = usage?.total?.totalTokens;
     const last = usage?.last;
@@ -507,6 +510,7 @@ class CodexSession implements OutsideSession {
     // The update names both the running total and the reply just finished. Only the reply is sent, once.
     if (total === this.lastTotal) return;
     this.lastTotal = total;
+    if (repeated && (!this.pending?.turnId || params.turnId !== this.pending.turnId)) return;
     const num = (value: unknown) => (typeof value === 'number' ? value : undefined);
     this.emit({
       type: 'usage',

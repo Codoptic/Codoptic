@@ -1,3 +1,4 @@
+import type { MissionView } from '@/lib/code-space/runtime/goalStore';
 import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/code-space/agentTimeline';
 import { countChanges } from '@/lib/code-space/lineDiff';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -111,7 +112,7 @@ export class RunFeed {
     const check = payload.lastCheck as { met?: boolean; reason?: string } | undefined;
     const checks = typeof payload.checkCount === 'number' ? payload.checkCount : 0;
     const looked = checks > (this.goal?.checks ?? 0);
-    this.goal = { condition: words(payload.condition), status: words(payload.status), note: words(payload.note) || undefined, maxMs: payload.maxMs, usedMs: typeof payload.usedMs === 'number' ? payload.usedMs : 0, checks, lastReason: words(check?.reason) || undefined, at };
+    this.goal = { condition: words(payload.condition), status: words(payload.status), note: words(payload.note) || undefined, maxMs: payload.maxMs, usedMs: typeof payload.usedMs === 'number' ? payload.usedMs : 0, checks, lastReason: words(check?.reason) || undefined, ...(payload.mission && typeof payload.mission === 'object' ? { mission: payload.mission as MissionView } : {}), at };
     this.goalChanged = true;
     if (payload.status === 'met') this.push({ kind: 'note', tone: 'good', text: 'The goal is met.', at });
     else if (looked && check?.reason) this.push({ kind: 'note', tone: 'wait', text: 'Checked: the goal is not met yet, so it goes on.', detail: clip(check.reason), at });

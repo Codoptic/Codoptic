@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { AgentMark } from '@/components/agents/AgentMark';
+import { MissionPanel } from './MissionPanel';
 import { AGENT_NAMES, type OutsideAgentId } from '@/lib/agents/outside/types';
 import {
   GOAL_STATUS_TEXT, formatDuration, formatTokens, shortModel,
@@ -107,7 +108,7 @@ function describeLine(info: RunInfo, end: number): string {
 }
 
 /** What the run is doing in numbers, and its goal. Opens into the run as a line over time and a log of what went wrong and when. */
-export function RunHeader({ info, running, agent }: { info: RunInfo; running: boolean; agent?: OutsideAgentId }) {
+export function RunHeader({ info, running, agent, onOpenFile }: { info: RunInfo; running: boolean; agent?: OutsideAgentId; onOpenFile?: (path: string) => void }) {
   const [open, setOpen] = useState(false);
   const logId = useId();
   const now = useNow(running);
@@ -158,9 +159,13 @@ export function RunHeader({ info, running, agent }: { info: RunInfo; running: bo
             {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ''}
             {info.goal.status === 'active' ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
           </p>
-          {info.goal.note || (info.goal.lastCheck && !info.goal.lastCheck.met) ? (
-            <p className="mt-0.5 line-clamp-3 text-ink-400">{info.goal.note ?? `Still missing: ${info.goal.lastCheck!.reason}`}</p>
+          {/* The mission's own line says what it does now. */}
+          {(info.goal.note && !info.goal.mission) || (info.goal.lastCheck && !info.goal.lastCheck.met) ? (
+            <p className="mt-0.5 line-clamp-3 text-ink-400">{(info.goal.mission ? undefined : info.goal.note) ?? `Still missing: ${info.goal.lastCheck!.reason}`}</p>
           ) : null}
+          <div className="mt-2">
+            <MissionPanel goal={info.goal} onOpenFile={onOpenFile} />
+          </div>
         </div>
       ) : null}
 

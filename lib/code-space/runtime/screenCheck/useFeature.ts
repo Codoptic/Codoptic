@@ -234,7 +234,7 @@ async function tryAll(input: UseInput, origin: string, routes: string[], signal:
     // Made up when the request does not say the words: a list in which none is said is made again.
     const said = items.filter((item) => saidIn(input.request, item.asked)).slice(0, MAX_THINGS);
     return list.length && !said.length ? null : said;
-  }, true);
+  });
   if (!things) return { status: 'unavailable', tried: [], note: 'the model did not list anything to try' };
   const tried: Tried[] = things.map(({ asked }) => ({ asked, steps: '', seen: 'It was not reached.', verdict: 'not_tried' }));
   const queue = things.map((_, index) => index);
@@ -338,7 +338,7 @@ async function weigh(input: UseInput, { wrongPart, missingPart, ...tried }: Clai
   if (tried.verdict === 'not_tried') return tried;
   const works = tried.verdict === 'works';
   const evidence = works ? 'They say it works.' : proven(shown, wrongPart, missingPart);
-  const holds = evidence && (await ask({ session: input.session, signal }, works ? CONFIRM_SYSTEM : REFUTE_SYSTEM, `The request:\n${input.request}\n\nWhat was done and seen:\n${log.length > LOG_CHARS ? `[the start is left out]\n${log.slice(-LOG_CHARS)}` : log}\n\nThe claim:\n${tried.asked}\nSteps: ${tried.steps}\nSeen: ${tried.seen}\n${evidence}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds } : null), true).catch(() => null))?.holds;
+  const holds = evidence && (await ask({ session: input.session, signal }, works ? CONFIRM_SYSTEM : REFUTE_SYSTEM, `The request:\n${input.request}\n\nWhat was done and seen:\n${log.length > LOG_CHARS ? `[the start is left out]\n${log.slice(-LOG_CHARS)}` : log}\n\nThe claim:\n${tried.asked}\nSteps: ${tried.steps}\nSeen: ${tried.seen}\n${evidence}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds } : null)).catch(() => null))?.holds;
   return holds ? tried : { ...tried, verdict: 'not_tried' as const, seen: works ? 'What was seen does not show it yet. Look at the page after the step, then report.' : 'What was seen does not show that it is broken. Try it another way, or copy the piece that shows it, then report.' };
 }
 

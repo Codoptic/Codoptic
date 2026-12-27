@@ -20,7 +20,7 @@ export interface GitRunOptions {
  */
 export async function runGit(rootPath: string, args: string[], options: GitRunOptions = {}): Promise<string> {
   const { stdout } = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
-    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1', ...options.env }),
+    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', GIT_LITERAL_PATHSPECS: '1', ...options.env }),
     maxBuffer: 16 * 1024 * 1024,
     timeout: options.timeout ?? 60_000,
   });
@@ -174,7 +174,7 @@ export interface GitStatusSnapshot {
 
 async function git(rootPath: string, args: string[]): Promise<string> {
   const result = await execFileAsync('git', hardenGitArgs(['-C', rootPath, ...args]), {
-    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0' }),
+    env: scrubbedChildEnv(process.env, { GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' }),
     maxBuffer: 1024 * 1024 * 8,
   });
   return result.stdout.trim();
