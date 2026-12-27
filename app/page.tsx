@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, ArrowRight, Code2, Settings2, Workflow } from 'lucide-react';
+import { Activity, ArrowRight, ChartNoAxesColumn, Code2, Settings2, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
@@ -15,6 +15,7 @@ import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { GeneratePage } from '@/components/agent/GeneratePage';
 import { SettingsPage } from '@/components/settings/SettingsPage';
+import { AnalyticsView } from '@/components/analytics/AnalyticsView';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
 import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
@@ -24,11 +25,12 @@ import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
 import openingExample from '../examples/codoptic-how-it-works.txt';
 
-/** The four places, in the order the shell's menu lists them. The landing page links to the same places. */
+/** The five places, in the order the shell's menu lists them. The landing page links to the same places. */
 const PLACES: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
   { href: '/code', title: 'Code', description: 'Give the agent a task on a project, then review its changes before you keep them.', icon: Code2 },
   { href: '/diagram', title: 'Diagrams', description: 'Write a diagram as code and see it drawn beside the source.', icon: Workflow },
   { href: '/runs', title: 'Runs', description: 'See what is running, what needs your answer and what has finished.', icon: Activity },
+  { href: '/analytics', title: 'Analytics', description: 'Tokens by day, model and kind, shown as a picture and a table.', icon: ChartNoAxesColumn },
   { href: '/settings', title: 'Settings', description: 'Choose the AI provider, model and keys that each place uses.', icon: Settings2 },
 ];
 
@@ -224,6 +226,10 @@ export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; c
       ) : mode === 'runs' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
           <RunBoard />
+        </main>
+      ) : mode === 'analytics' ? (
+        <main className="flex-1 min-h-0 overflow-hidden">
+          <AnalyticsView />
         </main>
       ) : mode === 'settings' ? (
         <main className="flex-1 min-h-0 overflow-hidden">

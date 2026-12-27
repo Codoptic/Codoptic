@@ -6,7 +6,7 @@ import type { ProviderId } from '@/lib/agent/providers/types';
 
 const UI_PREFERENCES_KEY = 'codoptic:ui-preferences:v1';
 
-export type PersistedMode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'settings';
+export type PersistedMode = 'editor' | 'code-space' | 'agent' | 'multi-layer' | 'custom-prompt' | 'runs' | 'analytics' | 'settings';
 export type PersistedTheme = 'dark' | 'light';
 export type PersistedDiagramType = 'architecture' | 'sequence' | 'class' | 'data-flow' | 'deployment';
 export type PersistedEditorTab = 'dsl' | 'ir' | 'diagnostics' | 'fix';
@@ -54,7 +54,7 @@ export interface UiPreferences {
   inspectorPanelWidth?: number;
 }
 
-const MODES = new Set<PersistedMode>(['editor', 'code-space', 'agent', 'multi-layer', 'custom-prompt', 'runs', 'settings']);
+const MODES = new Set<PersistedMode>(['editor', 'code-space', 'agent', 'multi-layer', 'custom-prompt', 'runs', 'analytics', 'settings']);
 const THEMES = new Set<PersistedTheme>(['dark', 'light']);
 const DIAGRAM_TYPES = new Set<PersistedDiagramType>(['architecture', 'sequence', 'class', 'data-flow', 'deployment']);
 const EDITOR_TABS = new Set<PersistedEditorTab>(['dsl', 'ir', 'diagnostics', 'fix']);
