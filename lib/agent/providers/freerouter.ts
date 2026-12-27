@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import type { AssistantTurn, ChatWithToolsParams, ChatWithToolsStreamEvent, ProviderConfig } from './types';
 import { OpenAICompatibleProvider } from './openaiCompatibleProvider';
 import { NvidiaProvider } from './nvidia';
@@ -47,6 +48,9 @@ export function freeRouterModelLadder(model: string, env: Record<string, string 
 
 /** After NVIDIA fails to answer for a model, how long its requests go straight to the gateway. */
 const DIRECT_REST_MS = 60_000;
+/** A full model has room again within seconds, and a turn by a much weaker model costs more than the wait. */
+const FULL_ROUNDS = 5;
+const FULL_WAIT_MS = 4_000;
 const directRest = processShared('freerouter.directRest', () => new Map<string, number>());
 
 export function resetDirectRoute(): void {
@@ -120,15 +124,34 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     return true;
   }
 
+  /**
+   * A model is passed over only when neither route can serve it. The gateway refused Nemotron once while NVIDIA was full for a few
+   * seconds, and that set the model aside for five minutes on both: 19 turns of a run, two of which took over false findings, went to
+   * Gemini Flash-Lite while NVIDIA was answering (28 Dec 2026).
+   */
+  protected override knownUnservable(model: string): boolean {
+    return !this.directIdOf(model) && super.knownUnservable(model);
+  }
+
+  /** How often NVIDIA is asked before the next route. More than once only when the gateway is known not to serve the model now. */
+  private directRounds(model: string): number {
+    return super.knownUnservable(model) ? FULL_ROUNDS : 1;
+  }
+
   protected override async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
     const id = this.directIdOf(params.model);
-    if (id) {
+    for (let left = id ? this.directRounds(params.model) : 0; id && left > 0; left -= 1) {
       try {
         yield* this.nvidia!.chatWithToolsStream({ ...params, model: id });
         return;
       } catch (err) {
         // Text already shown cannot be taken back, and a stopped run stays stopped.
         if (params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
+        if (left > 1 && (err as { status?: number }).status === 429) {
+          await delay(FULL_WAIT_MS, undefined, { signal: params.signal });
+          continue;
+        }
+        left = 0;
         yield { type: 'status', message: this.restDirect(id, err) ? `NVIDIA did not answer for ${id}; asking through FreeRouter.` : `NVIDIA's keys are busy; asking for ${id} through FreeRouter this once.` };
       }
     }
@@ -137,11 +160,16 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
 
   protected override async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {
     const id = this.directIdOf(body.model);
-    if (id) {
+    for (let left = id ? this.directRounds(String(body.model)) : 0; id && left > 0; left -= 1) {
       try {
         return await this.nvidia!.completeJson({ ...body, model: id }, signal);
       } catch (err) {
         if (signal?.aborted) throw err;
+        if (left > 1 && (err as { status?: number }).status === 429) {
+          await delay(FULL_WAIT_MS, undefined, { signal });
+          continue;
+        }
+        left = 0;
         this.restDirect(id, err);
       }
     }

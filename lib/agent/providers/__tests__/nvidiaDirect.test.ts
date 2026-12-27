@@ -90,6 +90,30 @@ describe('NVIDIA models are asked at NVIDIA first', () => {
     }
   });
 
+  it('stays with the model while NVIDIA answers, though the gateway set it aside, and waits when it is full for a moment', async () => {
+    const provider = new FreeRouterProvider({ apiKey: '' });
+    getKeyPool('freerouter').blockModel('tokenharbor/deepseek-v4.1-flash:free');
+    getKeyPool('freerouter').blockModel(FREE_ROUTER_STEADY_MODEL);
+    nvidia = () => says('from nvidia');
+    // Through the alias, whose ladder had gone on to the small models behind it.
+    expect((await ask('fr-code', provider)).text).toBe('from nvidia');
+    calls.length = 0;
+    let refused = 1;
+    nvidia = () => (refused-- > 0 ? fails(429) : says('from nvidia, a moment later'));
+    const later = await ask('fr-code', provider);
+    expect(later.text).toBe('from nvidia, a moment later');
+    expect(later.hosts).not.toContain('gateway');
+  }, 30_000);
+
+  it('goes on to the next model when neither route has this one', async () => {
+    const provider = new FreeRouterProvider({ apiKey: '' });
+    getKeyPool('freerouter').blockModel(FREE_ROUTER_STEADY_MODEL);
+    getKeyPool('freerouter').blockModel('tokenharbor/deepseek-v4.1-flash:free');
+    nvidia = () => fails(503);
+    expect((await ask('fr-code', provider)).text).toBe('from the gateway');
+    expect(calls.at(-1)!.body.model).toBe('fr-code');
+  });
+
   it('sends every other model to the gateway, and all of them when turned off', async () => {
     nvidia = () => says('from nvidia');
     expect((await ask('tokenharbor/deepseek-v4.1-flash:free')).hosts).toEqual(['gateway']);

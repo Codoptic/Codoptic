@@ -188,7 +188,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
   }
 
   /** Whether every key is known, for now, to be unable to call `model` (only tracked when the pool tracks models). */
-  private knownUnservable(model: string): boolean {
+  protected knownUnservable(model: string): boolean {
     const tracked = this.modelForPool(model);
     return tracked !== undefined && this.pool.size > 0 && this.pool.entitledSlots(tracked).length === 0;
   }
