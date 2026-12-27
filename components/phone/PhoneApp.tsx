@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, BellOff, CalendarClock, ChevronRight, KeyRound, Loader2, MessagesSquare, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2 } from 'lucide-react';
+import { Bell, BellOff, CalendarClock, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -10,7 +10,7 @@ import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, HomeView, NeedView, PhoneSchedule } from '@/lib/remote/types';
-import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
+import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine } from './connection';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
@@ -18,22 +18,18 @@ import { ago, money, tokens, until, useNow } from './parts';
 import { ChangesSheet } from './ChangesSheet';
 import { addWords, RunScreen } from './RunScreen';
 import { Away, useAway } from './Away';
+import { addressOf, placeFrom, type Place, type Tab } from './place';
+import { useDraft } from './useDraft';
+import { useVisibleView, visibleStyle } from './viewport';
+import { LineState, Waiting } from './parts';
 import { Sessions } from './Sessions';
 
-type Tab = 'sessions' | 'new' | 'more';
 const TABS = [
   { id: 'sessions', label: 'Sessions', icon: MessagesSquare },
   { id: 'new', label: 'New session', icon: Plus },
   { id: 'more', label: 'More', icon: Settings2 },
 ] as const;
 
-interface Place { tab: Tab; run: string | null }
-const readPlace = (): Place => {
-  const query = new URLSearchParams(location.search);
-  const tab = query.get('tab');
-  return { tab: TABS.some((item) => item.id === tab) ? (tab as Tab) : 'sessions', run: query.get('run') };
-};
-const addressOf = ({ tab, run }: Place) => (run ? `/phone?run=${encodeURIComponent(run)}` : tab === 'sessions' ? '/phone' : `/phone?tab=${tab}`);
 
 export function PhoneApp() {
   const [place, setPlace] = useState<Place | null>(null);
@@ -44,11 +40,22 @@ export function PhoneApp() {
   const away = useAway();
 
   useEffect(() => {
-    const read = () => setPlace(readPlace());
+    const read = () => setPlace(placeFrom(location.search));
     read();
     window.addEventListener('popstate', read);
+    // A tapped notification changes the place of the page already open, so nothing typed in it is lost.
+    const opened = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown; path?: unknown } | null;
+      if (data?.type !== 'open' || typeof data.path !== 'string' || !data.path.startsWith('/phone')) return;
+      history.pushState(null, '', data.path);
+      read();
+    };
+    navigator.serviceWorker?.addEventListener('message', opened);
     void navigator.serviceWorker?.register('/sw.js').catch(() => undefined);
-    return () => window.removeEventListener('popstate', read);
+    return () => {
+      window.removeEventListener('popstate', read);
+      navigator.serviceWorker?.removeEventListener('message', opened);
+    };
   }, []);
   useEffect(() => {
     if (!said) return;
@@ -62,6 +69,7 @@ export function PhoneApp() {
     setPlace(next);
   }, []);
   const { line, heardAt, home: latest, feed, reconnect } = usePhoneLine(place?.run ?? null);
+  const style = visibleStyle(useVisibleView());
   // An answered request goes at once, not when the Mac's next list arrives.
   const [answered, setAnswered] = useState<readonly string[]>([]);
   const home = useMemo(() => latest && { ...latest, needs: latest.needs.filter((item) => !answered.includes(item.id)) }, [latest, answered]);
@@ -95,9 +103,9 @@ export function PhoneApp() {
   return (
     <>
       {place.run && feed ? (
-        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
       ) : (
-        <div className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div style={style} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
           <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
             <h1 className="text-[26px] font-bold leading-8 tracking-[-0.01em] text-ink-100">{TABS.find((item) => item.id === place.tab)!.label}</h1>
             <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
@@ -111,7 +119,7 @@ export function PhoneApp() {
                 <Sessions home={home} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
                 <Schedules live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />
                 <Today home={home} />
-              </div> : <Skeleton />}
+              </div> : <Waiting onRetry={reconnect} />}
             </>}
             {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
@@ -137,13 +145,6 @@ export function PhoneApp() {
       </div>
     </>
   );
-}
-
-function LineState({ line, heardAt, onRetry }: { line: Line; heardAt: number | null; onRetry: () => void }) {
-  const now = useNow();
-  if (line === 'live') return <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><span aria-hidden className="h-2 w-2 rounded-full bg-accent-cool" />Live</span>;
-  if (line === 'connecting') return <span role="status" className="flex items-center gap-1.5 text-[13px] text-ink-400"><Loader2 size={14} aria-hidden className="animate-spin" />Connecting</span>;
-  return <button type="button" onClick={onRetry} className="flex min-h-11 items-center gap-1.5 text-right text-[13px] leading-4 text-warn"><RefreshCw size={14} aria-hidden />{heardAt ? `Offline, updated ${ago(heardAt, now)}` : 'Your Mac is not answering'}</button>;
 }
 
 function Today({ home: { today } }: { home: HomeView }) {
@@ -174,7 +175,8 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
   const now = useNow();
   const [list, setList] = useState<PhoneSchedule[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const load = useCallback(() => fetch('/api/phone/schedules').then((answer) => (answer.ok ? answer.json() : null)).then((value) => value && setList(value.schedules), () => undefined), []);
+  const [failed, setFailed] = useState(false);
+  const load = useCallback(() => fetch('/api/phone/schedules').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error('The schedules did not arrive.')))).then((value: { schedules: PhoneSchedule[] }) => { setFailed(false); setList(value.schedules); }, () => setFailed(true)), []);
   useEffect(() => void load(), [load]);
   const press = async (item: PhoneSchedule, body: Record<string, unknown>) => {
     setBusy(item.id);
@@ -182,6 +184,9 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
     await load();
     setBusy(null);
   };
+  if (failed && !list.length) return (
+    <p role="alert" className="flex flex-wrap items-center gap-x-3 text-sm leading-5 text-danger">Your schedules could not be loaded.<button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>
+  );
   if (!list.length) return null;
   const on = list.filter((item) => item.on);
   return (
@@ -207,13 +212,8 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
   );
 }
 
-function Skeleton() {
-  return <div role="status" aria-label="Loading" className="space-y-3 pt-1">{[0, 1, 2].map((row) => <div key={row} className="h-24 rounded-2xl bg-ink-850 motion-safe:animate-pulse" />)}</div>;
-}
-
 const MODES = [{ id: 'code', label: 'Code' }, { id: 'plan', label: 'Plan' }, { id: 'ask', label: 'Ask' }] as const;
 const MODE_HINT = { code: 'It changes files. Risky actions still ask you.', plan: 'It writes a plan for you to approve. No files change.', ask: 'It reads and answers. No files change.' } as const;
-const DRAFT = 'codoptic:phone-draft';
 
 function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onStarted: (runId: string) => void }) {
   const [projects, setProjects] = useState<Array<{ id: string; name: string; folder: string }> | null>(null);
@@ -228,18 +228,26 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
   const [thinking, setThinking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    // Kept while the app is in the background, which on a phone can mean reloaded.
-    setPrompt(sessionStorage.getItem(DRAFT) ?? '');
-    fetch('/api/phone/projects').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error()))).then((value) => {
-      setProjects(value.projects);
-      setProject((now) => now || value.projects[0]?.id || '');
-    }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
-  }, []);
   const pictures = usePictureDraft();
   const files = useFileDraft();
-  const write = useCallback((text: string) => { setPrompt(text); sessionStorage.setItem(DRAFT, text); }, []);
-  const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => { const next = addWords(now, words); sessionStorage.setItem(DRAFT, next); return next; }), []), phoneTranscribe);
+  const names = useMemo(() => [...pictures.items, ...files.items].map((item) => item.name), [pictures.items, files.items]);
+  const { kept, forget } = useDraft('new', prompt, setPrompt, names);
+  useEffect(() => {
+    fetch('/api/phone/projects').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error()))).then((value: { projects: Array<{ id: string; name: string; folder: string }> }) => {
+      setProjects(value.projects);
+      // ?new=1&project=&q= fills the form and starts nothing: the person checks it and presses Start.
+      const asked = new URLSearchParams(location.search);
+      const linked = asked.get('new') === '1';
+      const named = linked ? value.projects.find((item) => item.id === asked.get('project') || item.name === asked.get('project')) : undefined;
+      if (linked) {
+        const words = asked.get('q');
+        if (words) setPrompt(words.slice(0, 8_000));
+        history.replaceState(null, '', addressOf({ tab: 'new', run: null }));
+      }
+      setProject((now) => named?.id ?? (now || value.projects[0]?.id || ''));
+    }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
+  }, []);
+  const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => addWords(now, words)), []), phoneTranscribe);
   const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
   const begin = async () => {
     setBusy(true);
@@ -247,7 +255,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
     const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
-    sessionStorage.removeItem(DRAFT);
+    forget();
     if (result.runId) onStarted(result.runId);
   };
   if (projects && !projects.length) return <p className="text-base leading-6 text-ink-300">Open a project in Codoptic on your Mac once. After that you can start work in it from here.</p>;
@@ -263,7 +271,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
       <div>
         <label htmlFor="new-prompt" className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</label>
         <div className="rounded-xl border border-ink-600 bg-ink-950 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
-          <textarea id="new-prompt" value={prompt} onChange={(event) => write(event.target.value)} rows={5} maxLength={8_000} className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-6 text-ink-100 !outline-none" />
+          <textarea id="new-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} maxLength={8_000} className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-6 text-ink-100 !outline-none" />
           <div className="flex min-h-12 items-center gap-1 px-1.5 pb-1">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : <>
               {mode !== 'ask' && <PictureButton touch busy={pictures.busy} disabled={busy} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
@@ -273,6 +281,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
           </div>
         </div>
         {voice.problem && voice.state === 'idle' && <p role="alert" className="mt-1.5 text-sm text-danger">{voice.problem}</p>}
+        {kept.length > 0 && !names.length && <p className="mt-1.5 text-sm leading-5 text-warn">Attached before: {kept.join(', ')}. Attach them again to send them.</p>}
         <div className="mt-2"><FileTray items={files.items} error={files.error} busy={files.busy} onRemove={files.remove} /></div>
         <div className="mt-2">{mode === 'ask' ? pictures.items.length > 0 && <p className="text-sm leading-5 text-warn">Ask does not take pictures. Choose Code or Plan to send them.</p> : <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}</div>
       </div>

@@ -27,6 +27,12 @@ self.addEventListener('notificationclick', (event) => {
   if (url.origin !== self.location.origin) return;
   event.waitUntil((async () => {
     const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    // A phone page already open changes its place itself, so what is typed in it is kept.
+    for (const client of open) {
+      if (new URL(client.url).pathname !== '/phone') continue;
+      await client.focus();
+      return client.postMessage({ type: 'open', path: url.pathname + url.search });
+    }
     for (const client of open) {
       try { await client.navigate(url.href); return await client.focus(); } catch { /* the next one, or a new window */ }
     }

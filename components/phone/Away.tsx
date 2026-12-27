@@ -20,12 +20,16 @@ export function useAway(): { lines: RecapLine[]; dismiss: () => void } {
   const [lines, setLines] = useState<RecapLine[]>([]);
   useEffect(() => {
     const since = Number(localStorage.getItem(SEEN));
-    localStorage.setItem(SEEN, String(Date.now()));
+    const asked = Date.now();
     // The first time on this phone there is nothing to catch up on.
-    if (!since) return;
+    if (!since) return void localStorage.setItem(SEEN, String(asked));
+    // Marked seen only once the news has arrived, and from the moment it was asked for, so nothing between is missed.
     fetch(`/api/phone/recap?since=${since}`)
-      .then((answer) => (answer.ok ? answer.json() : null))
-      .then((value: { lines?: RecapLine[] } | null) => setLines(value?.lines ?? []), () => undefined);
+      .then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error('The news did not arrive.'))))
+      .then((value: { lines?: RecapLine[] }) => {
+        setLines(value.lines ?? []);
+        localStorage.setItem(SEEN, String(asked));
+      }, () => undefined);
   }, []);
   return { lines, dismiss: () => setLines([]) };
 }

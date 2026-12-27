@@ -1,16 +1,14 @@
 'use client';
 
-import { CircleCheck, Download, Loader2, MessageSquarePlus, Redo2, Send, Trash2, Undo2 } from 'lucide-react';
+import { CircleCheck, Download, MessageSquarePlus, Redo2, Send, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, ChangedFile, ChangesView } from '@/lib/remote/types';
 import { commentMessage, type Comment } from './brief';
 import { send } from './connection';
 import { FileViewer } from './FileViewer';
-import { Counts, Diff } from './parts';
-
-/** Comments not sent yet, by run: closing the sheet to look at something else does not lose them. */
-const unsent = new Map<string, Comment[]>();
+import { Counts, Diff, Waiting } from './parts';
+import { keep as keepFor, keptAt } from './kept';
 
 /** Reading a run's changes: tick a file off, undo it, or say what should be different on the very line. */
 export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: string; canSay: boolean; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void }) {
@@ -20,13 +18,14 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
   const [busy, setBusy] = useState<string | null>(null);
   const [read, setRead] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const [comments, setComments] = useState<Comment[]>(() => unsent.get(runId) ?? []);
-  useEffect(() => void unsent.set(runId, comments), [runId, comments]);
+  // Comments not sent yet are kept on this phone for a day: a reload or a lock does not lose them.
+  const [comments, setComments] = useState<Comment[]>(() => keptAt<Comment[]>(`comments:${runId}`) ?? []);
+  useEffect(() => keepFor(`comments:${runId}`, comments), [runId, comments]);
   const [writing, setWriting] = useState<Comment | null>(null);
   const [viewing, setViewing] = useState<string | null>(null);
   const load = useCallback(async () => {
     const answer = await fetch(`/api/phone/runs/${encodeURIComponent(runId)}/changes`).catch(() => null);
-    if (!answer?.ok) return setProblem('The changes could not be loaded. Close this and try again.');
+    if (!answer?.ok) return setProblem('The changes could not be loaded.');
     const next = (await answer.json()) as ChangesView;
     setView(next);
     setOpen((now) => (now.size || next.files.length !== 1 ? now : new Set([next.files[0]!.path])));
@@ -54,7 +53,6 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
     setBusy(null);
     if (!result.ok) return setProblem(result.said);
     setComments([]);
-    unsent.delete(runId);
     onSaid(result);
     onClose();
   };
@@ -79,9 +77,9 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
 
   return (
     <Dialog title="Changed files" description={view && total ? <span className="flex flex-wrap gap-x-3">{view.files.length} {view.files.length === 1 ? 'file' : 'files'} <Counts {...total} />{view.files.length > 1 && <span>{read.size} of {view.files.length} read</span>}</span> : undefined} onClose={onClose} width={900} actions={actions}>
-      {problem && <p role="alert" className="mb-3 text-danger">{problem}</p>}
+      {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}<button type="button" onClick={() => { setProblem(null); void load(); }} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
       <p role="status" className={said ? 'mb-3 text-sm text-accent-cool' : 'sr-only'}>{said}</p>
-      {!view && !problem && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading…</p>}
+      {!view && !problem && <Waiting what="The changes" onRetry={() => void load()} />}
       {view && !view.files.length && <p className="text-base text-ink-300">This run has not changed any files.</p>}
       {view && view.files.length > 0 && canSay && <p className="mb-3 text-sm leading-5 text-ink-400">Tap a line to comment on it.</p>}
       <ul className="-mx-5 divide-y divide-ink-700 border-y border-ink-700">

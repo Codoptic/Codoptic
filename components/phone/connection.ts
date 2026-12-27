@@ -10,6 +10,8 @@ import type { ActResult, FeedItem, FeedUpdate, HomeView, GoalProgress, PlanStep 
 
 export type Line = 'connecting' | 'live' | 'waiting';
 const SILENT_MS = 40_000;
+/** A visible page with a live line says it is in use this often, so the phone locks only after it is left alone. */
+const IN_USE_MS = 60_000;
 const RETRY_MS = [500, 1_500, 4_000, 10_000, 20_000];
 
 export interface RunFeedState { runId: string; items: FeedItem[]; plan: PlanStep[]; goal?: GoalProgress; loaded: boolean; missing?: boolean }
@@ -57,6 +59,7 @@ export function usePhoneLine(runId: string | null): { line: Line; heardAt: numbe
         });
       });
       source.onerror = () => void retry();
+      inUse();
     };
     const retry = async () => {
       source?.close();
@@ -81,6 +84,10 @@ export function usePhoneLine(runId: string | null): { line: Line; heardAt: numbe
     const watch = setInterval(() => {
       if (source && Date.now() - heard > SILENT_MS) void retry();
     }, 5_000);
+    const inUse = () => {
+      if (source && !document.hidden) void fetch('/api/phone/seen', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }).catch(() => undefined);
+    };
+    const beat = setInterval(inUse, IN_USE_MS);
     document.addEventListener('visibilitychange', seen);
     window.addEventListener('online', open);
     open();
@@ -89,6 +96,7 @@ export function usePhoneLine(runId: string | null): { line: Line; heardAt: numbe
       source?.close();
       clearTimeout(timer);
       clearInterval(watch);
+      clearInterval(beat);
       document.removeEventListener('visibilitychange', seen);
       window.removeEventListener('online', open);
     };
@@ -110,19 +118,35 @@ function merge(items: FeedItem[], changed: FeedItem[]): FeedItem[] {
 
 const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 
-async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<{ status: number; value: T | null }> {
-  const answer = await fetch(path, { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  return { status: answer.status, value: (await answer.json().catch(() => null)) as T | null };
+/** How long one request may take before the line is given up on for it. A slow line that answers later is still counted once. */
+export const ANSWER_MS = 20_000;
+
+async function post<T>(path: string, body: unknown, signal?: AbortSignal, limitMs?: number): Promise<{ status: number; value: T | null }> {
+  // A button's request is abandoned after its limit, so it can never spin for ever. Other requests keep their own pace.
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  signal?.addEventListener('abort', stop);
+  const timer = limitMs ? setTimeout(stop, limitMs) : undefined;
+  try {
+    const answer = await fetch(path, { method: 'POST', signal: controller.signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: answer.status, value: (await answer.json().catch(() => null)) as T | null };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
+  }
 }
 
 type Failure = { error?: { message?: string } };
 
-/** Sends one press of a button. Sent again by itself when the connection drops, under the same name, so it counts once. */
-export async function send(path: 'act' | 'start', body: Record<string, unknown>): Promise<ActResult> {
-  const full = { ...body, requestId: requestId() };
+/** Tries of one press before the phone says it does not know. The same name each time, so the Mac answers it once. */
+export const TRIES = 3;
+
+/** Sends one press of a button. Sent again under the same name when the line drops or does not answer in time. */
+export async function send(path: 'act' | 'start', body: Record<string, unknown>, name: string = requestId()): Promise<ActResult> {
+  const full = { ...body, requestId: name };
   for (let attempt = 0; ; attempt++) {
     try {
-      const { status, value } = await post<ActResult & Failure>(`/api/phone/${path}`, full);
+      const { status, value } = await post<ActResult & Failure>(`/api/phone/${path}`, full, undefined, ANSWER_MS);
       if (status === 401) {
         location.reload();
         return { ok: false, code: 'locked', said: 'Unlock Codoptic to go on.' };
@@ -130,11 +154,13 @@ export async function send(path: 'act' | 'start', body: Record<string, unknown>)
       if (value && typeof value.ok === 'boolean') return value;
       return { ok: false, code: 'failed', said: (value as Failure | null)?.error?.message ?? 'Your Mac did not answer. Nothing was sent.' };
     } catch {
-      if (attempt >= 2) return { ok: false, code: 'no_line', said: 'No connection, so it may not have arrived. Check before you send it again.' };
+      if (attempt >= TRIES - 1) return { ok: false, code: 'no_line', said: 'No answer from your Mac, so it may not have arrived. Check before you send it again.' };
       await new Promise((resolve) => setTimeout(resolve, 800 * (attempt + 1)));
     }
   }
 }
+
+export { requestId };
 
 /** A recording as text. Sent as JSON, the only kind of body the way to the Mac takes. */
 export const phoneTranscribe: Transcribe = async (recording, signal) => {

@@ -198,6 +198,13 @@ describe('with a session', () => {
     expect(seen.every((item) => /^\/(phone(\?|$)|_next\/static\/chunks|api\/phone\/)/.test(item.url))).toBe(true);
   });
 
+  it('counts a visible page as in use with its heartbeat, and only from a paired phone', async () => {
+    const { cookie } = await pair();
+    expect((await call('/api/phone/seen', { body: {}, cookie })).status).toBe(200);
+    expect((await call('/api/phone/seen', { body: {} })).status).toBe(401);
+    expect((await call('/api/phone/seen', { method: 'GET', cookie })).status).toBe(404);
+  });
+
   it('takes pictures and recordings where they belong, and only there', async () => {
     const { cookie } = await pair();
     const raw = JSON.stringify({ data: 'x'.repeat(3_000_000) });

@@ -5,8 +5,9 @@ import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
-import { Volume2, VolumeX } from 'lucide-react';
-import { IconButton } from '@/components/ui';
+import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
+import type { Line } from './connection';
 import { lineNumbers, type LineRef } from './brief';
 
 /** A number that changes, so "3 min ago" stays true. */
@@ -138,5 +139,29 @@ export function Counts({ added = 0, removed = 0 }: { added?: number; removed?: n
     <span className="shrink-0 font-mono text-[13px] tabular-nums">
       <span className="text-accent-cool">+{added}</span> <span className="text-danger">-{removed}</span>
     </span>
+  );
+}
+
+/** The line to the Mac, in words: live, connecting, or offline with the time it was last heard. Tapping an offline line tries again. */
+export function LineState({ line, heardAt, onRetry }: { line: Line; heardAt: number | null; onRetry: () => void }) {
+  const now = useNow();
+  if (line === 'live') return <span className="flex items-center gap-1.5 text-[13px] text-accent-cool"><span aria-hidden className="h-2 w-2 rounded-full bg-accent-cool" />Live</span>;
+  if (line === 'connecting') return <span role="status" className="flex items-center gap-1.5 text-[13px] text-ink-400"><Loader2 size={14} aria-hidden className="animate-spin" />Connecting</span>;
+  return <button type="button" onClick={onRetry} className="flex min-h-11 items-center gap-1.5 text-right text-[13px] leading-4 text-warn"><RefreshCw size={14} aria-hidden />{heardAt ? `Offline, updated ${ago(heardAt, now)}` : 'Your Mac is not answering'}</button>;
+}
+
+/** Shown in place of a list or a run that has not arrived. After a while it says so, and offers to try again. */
+export function Waiting({ onRetry, what = 'The list' }: { onRetry: () => void; what?: string }) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), 15_000);
+    return () => clearTimeout(timer);
+  }, []);
+  if (!late) return <div role="status" aria-label="Loading" className="space-y-3 pt-1">{[0, 1, 2].map((row) => <div key={row} className="h-24 rounded-2xl bg-ink-850 motion-safe:animate-pulse" />)}</div>;
+  return (
+    <div role="alert" className="space-y-3 pt-2">
+      <p className="text-base leading-6 text-ink-300">{what} has not arrived. Your Mac may be asleep or off the line.</p>
+      <Button icon={RefreshCw} className="min-h-12 w-full !text-base" onClick={onRetry}>Try again</Button>
+    </div>
   );
 }

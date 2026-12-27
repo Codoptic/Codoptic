@@ -12,7 +12,11 @@ import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } f
 import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
-import { phoneTranscribe, send, type RunFeedState } from './connection';
+import { phoneTranscribe, requestId, send, type Line, type RunFeedState } from './connection';
+import { heldFor, saveHeld, type Held } from './kept';
+import { useDraft } from './useDraft';
+import { useVisibleView, visibleStyle } from './viewport';
+import { LineState, Waiting } from './parts';
 import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
@@ -37,8 +41,9 @@ const WHEN_ENDED = [
   { label: 'Run the tests', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
 ] as const;
 
-export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
+export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; line: Line; heardAt: number | null; onRetry: () => void; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
   const now = useNow(1_000);
+  const view = useVisibleView();
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [behind, setBehind] = useState(false);
@@ -51,6 +56,8 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
   // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
   useEffect(() => { if (turn) setScreen(true); }, [turn]);
   const [text, setText] = useState('');
+  // Messages sent while the line was down. They go, once, when it is back.
+  const [held, setHeld] = useState<Held[]>(() => heldFor(feed.runId));
   const [all, setAll] = useState(false);
   useEffect(() => setAll(localStorage.getItem(ALL_STEPS) === '1'), []);
   const [recap, setRecap] = useState<Recap | null>(null);
@@ -83,7 +90,23 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
   const [error, setError] = useState<string | null>(null);
   const pictures = usePictureDraft();
   const attached = useFileDraft();
+  const names = useMemo(() => [...pictures.items, ...attached.items].map((item) => item.name), [pictures.items, attached.items]);
+  const { kept, forget } = useDraft(`run:${feed.runId}`, text, setText, names);
   const voice = useVoiceInput(useCallback((words: string) => setText((now) => addWords(now, words)), []), phoneTranscribe);
+  // One at a time, in the order they were written. A held message that the Mac refuses is dropped, and the reason shown.
+  const flying = useRef(false);
+  useEffect(() => {
+    const first = held[0];
+    if (!live || !first || flying.current) return;
+    flying.current = true;
+    void send('act', { do: 'say', runId: first.runId, text: first.text }, first.requestId).then((result) => {
+      flying.current = false;
+      if (!result.ok && result.code === 'no_line') return;
+      setHeld((now) => { const next = now.filter((item) => item.requestId !== first.requestId); saveHeld(feed.runId, next); return next; });
+      if (result.ok) onSaid(result);
+      else setError(result.said);
+    });
+  }, [live, held, feed.runId, onSaid]);
 
   // New lines are followed only while the reader is at the end. Someone reading further up is never moved.
   useLayoutEffect(() => {
@@ -118,9 +141,21 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
   };
   // A picture or file can go without words, as in any chat.
   const ready = Boolean(text.trim()) || pictures.items.length > 0 || attached.items.length > 0;
+  const sendable = ready && (live || (!pictures.items.length && !attached.items.length));
   const say = async () => {
+    // Words wait for the line. Pictures and files need it now, so they are not held.
+    if (!live) {
+      if (pictures.items.length || attached.items.length) return setError('Pictures and files go once your Mac is back. Words can be sent now.');
+      const next = [...held, { requestId: requestId(), runId: feed.runId, text: text.trim(), at: Date.now() }];
+      setHeld(next);
+      saveHeld(feed.runId, next);
+      setText('');
+      forget();
+      return toEnd();
+    }
     if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}) })) {
       setText('');
+      forget();
       pictures.clear();
       attached.clear();
       toEnd();
@@ -129,13 +164,14 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
 
   const files = feed.items.some((item) => item.kind === 'file') || Boolean(run?.filesChanged);
   return (
-    <div className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+    <div style={visibleStyle(view)} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
       <header className="shrink-0 border-b border-ink-700 pb-2 pl-1 pr-2 pt-[max(6px,env(safe-area-inset-top))]">
         <div className="flex items-center gap-1">
           <button type="button" aria-label="Back" onClick={onBack} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button>
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-base font-semibold leading-5 text-ink-100">{run?.title ?? 'Session'}</h1>
             <p className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">
+              <LineState line={line} heardAt={heardAt} onRetry={onRetry} />
               {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
             </p>
@@ -148,7 +184,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
       </header>
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); if (hasEarlier && earlier.state === 'idle' && el.scrollTop < EARLIER_AT) void earlier.read(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-        {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading…</p>}
+        {!feed.loaded && <Waiting what="This session" onRetry={onRetry} />}
         {feed.missing && <p className="text-ink-300">This session is no longer on your Mac.</p>}
         {hasEarlier && (
           <div className="flex min-h-11 items-center justify-center pb-2 text-sm text-ink-400" role="status">
@@ -194,6 +230,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
           </button>
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
+        {held.length > 0 && <p role="status" className="px-1 text-sm leading-5 text-warn">{held.length === 1 ? '1 message' : `${held.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</p>}
         {run?.canSay && live && !needs.length && !text && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
             {(run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
@@ -204,16 +241,16 @@ export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSa
         {run?.canSay && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
         {run?.canSay && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
-          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (ready && !busy && live) void say(); }}>
+          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
             <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />
             <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />
             <label className="min-w-0 flex-1">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Reconnect to write' : run.live ? 'Message' : 'What next?'} disabled={!live} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500 disabled:opacity-60" />
+              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500" />
             </label>
             {/* One place for the thumb: speak while the box is empty, send once it has words. */}
             {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
-            <button type="submit" aria-label="Send" disabled={!live || busy || !ready} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
+            <button type="submit" aria-label={live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
           </form>
         ) : <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}
       </footer>

@@ -14,11 +14,15 @@ export function Diagrams() {
   const [list, setList] = useState<PhoneDiagram[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<PhoneDiagram | null>(null);
-  useEffect(() => void get<{ diagrams: PhoneDiagram[] }>('/api/phone/diagrams').then((value) => (value ? setList(value.diagrams) : setFailed(true))), []);
+  const load = useCallback(() => {
+    setFailed(false);
+    return get<{ diagrams: PhoneDiagram[] }>('/api/phone/diagrams').then((value) => (value ? setList(value.diagrams) : setFailed(true)));
+  }, []);
+  useEffect(() => void load(), [load]);
   return (
     <section aria-labelledby="diagrams" className="space-y-2">
       <h2 id="diagrams" className="text-base font-semibold text-ink-100">Diagrams</h2>
-      {failed && <p role="alert" className="text-sm text-danger">Your diagrams could not be loaded. Open this tab again to retry.</p>}
+      {failed && <p role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-danger">Your diagrams could not be loaded.<button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
       {list?.length === 0 && <p className="text-sm leading-5 text-ink-300">None yet. Diagrams you save on your Mac show here once Codoptic has been open there for a moment.</p>}
       {list && list.length > 0 && (
         <ul className="divide-y divide-ink-700">
@@ -42,12 +46,14 @@ const MAX_ZOOM = 6;
 function Viewer({ diagram, onClose }: { diagram: PhoneDiagram; onClose: () => void }) {
   const [page, setPage] = useState(0);
   const [picture, setPicture] = useState<DiagramPicture | null>(null);
+  // Counted up by "Try again", so the same page is asked for once more.
+  const [tries, setTries] = useState(0);
   useEffect(() => {
     let current = true;
     setPicture(null);
-    void get<DiagramPicture>(`/api/phone/diagrams?id=${encodeURIComponent(diagram.id)}&page=${page}`).then((value) => current && setPicture(value ?? { problem: 'The diagram could not be loaded. Close this and try again.' }));
+    void get<DiagramPicture>(`/api/phone/diagrams?id=${encodeURIComponent(diagram.id)}&page=${page}`).then((value) => current && setPicture(value ?? { problem: 'The diagram could not be loaded.' }));
     return () => { current = false; };
-  }, [diagram.id, page]);
+  }, [diagram.id, page, tries]);
   return (
     <Dialog title={diagram.name} onClose={onClose} width={960}>
       {diagram.pages.length > 1 && (
@@ -55,7 +61,7 @@ function Viewer({ diagram, onClose }: { diagram: PhoneDiagram; onClose: () => vo
           {diagram.pages.map((name, index) => <option key={index} value={index}>{name}</option>)}
         </select>
       )}
-      {!picture ? <div role="status" aria-label="Drawing the diagram" className="h-[60dvh] rounded-xl bg-ink-850 motion-safe:animate-pulse" /> : 'svg' in picture ? <Zoomable key={page} picture={picture} name={diagram.name} /> : <p role="alert" className="py-6 text-base leading-6 text-ink-200">{picture.problem}</p>}
+      {!picture ? <div role="status" aria-label="Drawing the diagram" className="h-[60dvh] rounded-xl bg-ink-850 motion-safe:animate-pulse" /> : 'svg' in picture ? <Zoomable key={page} picture={picture} name={diagram.name} /> : <div role="alert" className="space-y-3 py-6"><p className="text-base leading-6 text-ink-200">{picture.problem}</p><button type="button" onClick={() => { setPicture(null); setTries(tries + 1); }} className="min-h-11 text-base font-medium text-accent underline underline-offset-4">Try again</button></div>}
     </Dialog>
   );
 }

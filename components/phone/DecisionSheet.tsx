@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Fingerprint, KeyRound, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
+import { Check, Fingerprint, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, NeedView } from '@/lib/remote/types';
@@ -16,6 +16,8 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
   const [picks, setPicks] = useState<string[]>([]);
   const [own, setOwn] = useState('');
   const [other, setOther] = useState(false);
+  // "Drop them" asks once more: it undoes the run's changes, which the person may not have read.
+  const [dropping, setDropping] = useState(false);
 
   const run = async (name: string, body: Record<string, unknown>, confirmFor?: string) => {
     setBusy(name);
@@ -46,24 +48,30 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
       case 'approval':
         return (
           <div className="flex w-full flex-col gap-2">
-            {!need.atMac && <Button icon={KeyRound} tone="stop" className="w-full" busy={busy === 'full'} disabled={off} onClick={() => void run('full', { do: 'access', full: true, toolCallId: 'full-access' }, 'full-access')}>Stop asking: turn on Full access</Button>}
             {need.site && !need.atMac && <Button tone="good" className="w-full" busy={busy === 'site'} disabled={off} onClick={() => void approve(true)}>Approve, and allow this site for this run</Button>}
             <div className="flex gap-3">
               <Button icon={X} className="flex-1" busy={busy === 'decline'} disabled={off} onClick={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })}>Decline</Button>
               {!need.atMac && <Button icon={need.critical ? Fingerprint : Check} tone="good" filled className="flex-[1.4]" busy={busy === 'approve'} disabled={off} onClick={() => void approve(false)}>Approve</Button>}
             </div>
+            {/* Quiet on purpose: turning Full access on is a choice for the whole Mac, not the first thing to reach for. */}
+            {!need.atMac && <button type="button" disabled={off} onClick={() => void run('full', { do: 'access', full: true, toolCallId: 'full-access' }, 'full-access')} className="min-h-11 self-center px-3 text-sm text-ink-300 underline underline-offset-4 disabled:opacity-50">Stop asking: turn on Full access</button>}
           </div>
         );
       case 'question':
-        return need.several || !message.choices.length ? (
+        return message.choices.length || !need.several ? (
           <Button tone="go" filled className="w-full" busy={busy === 'answer'} disabled={off || (!picks.length && !words)} onClick={() => void run('answer', { do: 'answer', runId: need.runId, questionId: need.questionId, picks, ...(words ? { text: words } : {}) })}>
             {picks.length > 1 ? `Send ${picks.length} answers` : 'Send answer'}
           </Button>
         ) : null;
       case 'review':
-        return (
+        return dropping ? (
           <>
-            <Button icon={Undo2} tone="stop" className="flex-1 border border-ink-600" busy={busy === 'drop'} disabled={off} onClick={() => void run('drop', { do: 'review', runId: need.runId, keep: false })}>Drop them</Button>
+            <Button className="flex-1" busy={busy === 'drop'} onClick={() => setDropping(false)}>Keep them</Button>
+            <Button icon={Undo2} tone="stop" filled className="flex-[1.4]" busy={busy === 'drop'} disabled={off} onClick={() => void run('drop', { do: 'review', runId: need.runId, keep: false })}>Yes, drop them</Button>
+          </>
+        ) : (
+          <>
+            <Button icon={Undo2} tone="stop" className="flex-1 border border-ink-600" disabled={off} onClick={() => setDropping(true)}>Drop them</Button>
             <Button icon={Check} tone="good" filled className="flex-[1.4]" busy={busy === 'keep'} disabled={off} onClick={() => void run('keep', { do: 'review', runId: need.runId, keep: true })}>Keep and check</Button>
           </>
         );
@@ -82,6 +90,7 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
         {message.body && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
         {message.detail && <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 font-mono text-[13px] leading-5 text-ink-100 [overflow-wrap:anywhere]">{message.detail}</pre>}
         {need.kind === 'review' && <Button className="w-full" onClick={onChanges}>Read the changes</Button>}
+        {dropping && <p role="alert" className="rounded-xl border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-[15px] leading-[22px] text-ink-100">Dropping them undoes these changes. Are you sure?</p>}
 
         {need.kind === 'question' && !other && message.choices.length > 0 && (
           <ul className="space-y-2" role={need.several ? 'group' : undefined} aria-label="Answers">
@@ -91,10 +100,10 @@ export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need
                 <li key={choice.label}>
                   <button
                     type="button"
-                    aria-pressed={need.several ? on : undefined}
+                    aria-pressed={on}
                     disabled={off}
-                    onClick={() => (need.several ? setPicks(on ? picks.filter((pick) => pick !== choice.label) : [...picks, choice.label]) : void run(choice.label, { do: 'answer', runId: need.runId, questionId: need.questionId, picks: [choice.label] }))}
-                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left disabled:opacity-50 ${on || busy === choice.label ? 'border-accent bg-accent/10' : 'border-ink-600 active:bg-ink-800'}`}
+                    onClick={() => setPicks(need.several ? (on ? picks.filter((pick) => pick !== choice.label) : [...picks, choice.label]) : [choice.label])}
+                    className={`flex min-h-14 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left disabled:opacity-50 ${on ? 'border-accent bg-accent/10' : 'border-ink-600 active:bg-ink-800'}`}
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold text-ink-100">{choice.label}</span>

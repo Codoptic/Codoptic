@@ -33,7 +33,8 @@ const APP_GET = [
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
 ];
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/];
+// seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
 
@@ -272,8 +273,9 @@ async function pass(req: http.IncomingMessage, res: http.ServerResponse, to: { b
   if (!answer.body) return void res.end();
   res.flushHeaders();
   if (type.startsWith('text/event-stream')) {
-    // A page on the screen is in use. Its stream ends with the session: a phone removed on the Mac stops hearing at once.
-    const watch = setInterval(() => void (readSession(to.token, true) || res.destroy()), 2_000);
+    // The stream ends with the session: a phone removed on the Mac stops hearing at once. It does not count as use: a hidden
+    // phone can keep a stream open, so the page counts itself as in use with POST /api/phone/seen while it is visible.
+    const watch = setInterval(() => void (readSession(to.token) || res.destroy()), 2_000);
     res.on('close', () => clearInterval(watch));
   }
   const body = Readable.fromWeb(answer.body as import('node:stream/web').ReadableStream);

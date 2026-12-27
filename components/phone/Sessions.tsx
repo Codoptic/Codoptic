@@ -27,6 +27,9 @@ function firstShown(): number {
 /** It ended, or stopped to ask, after this phone last had it open. */
 export const isNew = (session: SessionView, since: number): boolean => !session.live && session.updatedAt > Math.max(since, seenUntil(session.runId));
 
+/** m:ss, for a time left. */
+const clock = (ms: number): string => `${Math.floor(ms / 60_000)}:${String(Math.floor((ms % 60_000) / 1000)).padStart(2, '0')}`;
+
 const dayOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
 
 /** Working first, then by the day something last happened. */
@@ -97,6 +100,7 @@ function Need({ need, now, onPress }: { need: NeedView; now: number; onPress: ()
         <span className="block text-[15px] leading-[22px] text-ink-200">{need.critical && <span className="font-medium text-danger">Critical. </span>}{need.message.headline}</span>
         {(need.message.detail ?? need.message.body) && <span className={`mt-1 line-clamp-3 break-words text-ink-300 ${need.message.detail ? 'font-mono text-[13px] leading-5' : 'text-[15px] leading-[22px]'}`}>{need.message.detail ?? need.message.body}</span>}
         <span className="mt-1 block truncate text-[13px] text-ink-400">{need.project}</span>
+        {need.expiresAt && need.expiresAt > now && <span className="mt-1 block text-[13px] text-warn">Declined by itself in {clock(need.expiresAt - now)} if nobody answers</span>}
       </span>
     </button>
   );
