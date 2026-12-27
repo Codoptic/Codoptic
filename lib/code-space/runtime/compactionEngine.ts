@@ -9,8 +9,56 @@ export interface CompactResult {
   flushed: boolean;
 }
 
+/**
+ * A pinned document is read back whole after compaction, so pinned text shares one fixed budget. A quarter of the 128k-token
+ * window the harness assumes for a model it does not know, at about four characters a token, leaves room beside it for the
+ * summary and the recent turns.
+ */
+export const PINNED_CHARS_BUDGET = 32_000 * 4;
+
+/** A read the agent marked keep, or one of a document the person's request names. Matched by path, never by wording. */
+function isPinnableCall(name: string, input: Record<string, unknown>, brief: string): boolean {
+  if (name !== 'read_file') return false;
+  if (input.keep === true) return true;
+  return pathsOfCall(name, input).some((path) => brief.includes(path));
+}
+
+/** The person's own request: the first user message the harness did not write. */
+function briefOf(messages: readonly ChatMessage[]): string {
+  return messages.find((message) => message.role === 'user' && !message.harness)?.content ?? '';
+}
+
+/**
+ * The tool results kept whole: the latest read of each pinnable document, within the budget. A document read again takes the
+ * place of its earlier read, so the thread never holds two copies of it.
+ */
+export function pinnedCallIds(messages: readonly ChatMessage[]): Set<string> {
+  const brief = briefOf(messages);
+  const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
+  const latest = new Map<string, { id: string; chars: number }>();
+  for (const message of messages) {
+    for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: (call.input ?? {}) as Record<string, unknown> });
+    for (const result of message.toolResults ?? []) {
+      const call = calls.get(result.toolCallId);
+      if (!call || result.isError || !isPinnableCall(call.name, call.input, brief)) continue;
+      const key = pathsOfCall(call.name, call.input).join('\n');
+      latest.delete(key);
+      latest.set(key, { id: result.toolCallId, chars: result.content.length });
+    }
+  }
+  const kept = new Set<string>();
+  let used = 0;
+  for (const { id, chars } of latest.values()) {
+    if (chars > PINNED_CHARS_BUDGET || used + chars > PINNED_CHARS_BUDGET) continue;
+    used += chars;
+    kept.add(id);
+  }
+  return kept;
+}
+
 export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targetTokens?: number): ChatMessage[] {
   const next = messages.map((message) => ({ ...message, toolResults: message.toolResults?.map((result) => ({ ...result })) }));
+  const pinned = pinnedCallIds(messages);
   // Every tool turn but the newest keepRecent may be wiped, oldest first.
   const toolTurns = next.map((message, index) => (message.role === 'tool' && message.toolResults ? index : -1)).filter((index) => index >= 0);
   const wipeable = toolTurns.slice(0, Math.max(0, toolTurns.length - keepRecent));
@@ -25,7 +73,7 @@ export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targ
     result.content = wipedStub(result.content, calls.get(result.toolCallId));
     return saved - result.content.length;
   };
-  const candidates = wipeable.flatMap((index) => next[index]!.toolResults!.filter((result) => !result.isError && result.content.length > 160 && !result.content.includes(WIPED_MARK)));
+  const candidates = wipeable.flatMap((index) => next[index]!.toolResults!.filter((result) => !result.isError && result.content.length > 160 && !result.content.includes(WIPED_MARK) && !pinned.has(result.toolCallId)));
   // Without a target, every wipeable result goes (the thread store's use).
   if (targetTokens === undefined) {
     for (const result of candidates) wipe(result);
@@ -130,6 +178,8 @@ export interface WorkState {
   rejections: string[];
   /** The assistant's most recent narration: where it left off and what it meant to do next. */
   lastNote: string;
+  /** Documents pinned in messages a compaction dropped, so the next summary still carries them whole. */
+  pinned: Array<{ path: string; content: string }>;
 }
 
 /**
@@ -151,7 +201,9 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
 }
 
 function collectWork(messages: ChatMessage[]): CarriedWork {
-  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '' };
+  const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
+  const pins = new Map<string, string>();
+  const pinnedIds = pinnedCallIds(messages);
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
@@ -172,6 +224,10 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
       state.validationPassed = from.validationPassed;
       state.lastNote = from.lastNote || state.lastNote;
       for (const [key, value] of carried.unresolved) unresolved.set(key, value);
+      for (const doc of from.pinned ?? []) {
+        pins.delete(doc.path);
+        pins.set(doc.path, doc.content);
+      }
       continue;
     }
     if (message.role === 'user') {
@@ -190,6 +246,11 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
       for (const result of message.toolResults ?? []) {
         const call = calls.get(result.toolCallId);
         if (!call) continue;
+        if (pinnedIds.has(result.toolCallId) && !result.isError) {
+          const path = pathsOfCall(call.name, call.input).join(', ');
+          pins.delete(path);
+          pins.set(path, result.content);
+        }
         if (result.refused === 'rejected' || result.refused === 'unanswered') {
           const target = pathsOfCall(call.name, call.input)[0] ?? (typeof call.input.command === 'string' ? clip(call.input.command, 100) : '');
           const label = `${call.name}${target ? ` ${target}` : ''}`;
@@ -241,6 +302,11 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
   state.rejections = state.rejections.slice(-8);
   state.commands = state.commands.slice(-8);
   state.readFiles = state.readFiles.slice(-15);
+  // Oldest documents go first when the carried and the new ones together pass the budget.
+  const docs = [...pins].map(([path, content]) => ({ path, content }));
+  let total = docs.reduce((sum, doc) => sum + doc.content.length, 0);
+  while (total > PINNED_CHARS_BUDGET && docs.length) total -= docs.shift()!.content.length;
+  state.pinned = docs;
   // The latest request is the one the next turn must answer: keep it longer than the 400-char copy
   // of older messages, which may fall outside the verbatim tail (audit: latest request clipped).
   if (latestUser !== null && state.userMessages.length) state.userMessages[state.userMessages.length - 1] = clip(latestUser, 4_000);
@@ -459,6 +525,9 @@ export function applyLayeredCompact(
   let start = Math.max(1, wiped.length - (opts.keepTail ?? 6));
   while (start > 1 && wiped[start]?.role === 'tool') start -= 1;
   const kept = wiped.slice(start);
+  // The dropped messages' working state, with any document they pinned: the summary is the only place those reads survive.
+  const carried = collectWork(messages.slice(0, start));
+  const pinnedBlock = pinnedDocsText(carried.state.pinned);
   // The brief is the first user message that is not a harness reload. Taking the constitution reload for the brief
   // copied the rules again after the second compaction and dropped the real brief (audit M1, H2).
   const seedIndex = wiped.findIndex((message, index) => index > 0 && index < start && message.role === 'user' && !message.harness);
@@ -483,10 +552,15 @@ export function applyLayeredCompact(
       wiped[0],
       seedBrief,
       opaque ? { role: 'user' as const, harness: 'note' as const, content: `Opaque compact: ${opaque}` } : undefined,
-      summary ? { role: 'user' as const, harness: 'note' as const, content: summary, work: collectWork(messages.slice(0, start)) } : undefined,
+      summary ? { role: 'user' as const, harness: 'note' as const, content: pinnedBlock ? `${summary}\n${pinnedBlock}` : summary, work: carried } : undefined,
       ...kept.filter((message) => message.role !== 'system'),
     ].filter((message): message is ChatMessage => Boolean(message)),
   };
+}
+
+function pinnedDocsText(docs: WorkState['pinned']): string {
+  if (!docs.length) return '';
+  return `Pinned documents, kept whole (read from this thread; do not read them again):\n${docs.map((doc) => `### ${doc.path}\n${doc.content}`).join('\n\n')}`;
 }
 
 /** Tokens charged for one picture a tool returned, an upper estimate. */

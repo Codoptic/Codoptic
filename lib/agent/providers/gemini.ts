@@ -117,13 +117,13 @@ export class GeminiProvider implements Provider {
         toolCalls,
         stopReason: 'error',
         usage: res.response.usageMetadata
-          ? { promptTokens: res.response.usageMetadata.promptTokenCount, completionTokens: res.response.usageMetadata.candidatesTokenCount, totalTokens: res.response.usageMetadata.totalTokenCount }
+          ? { promptTokens: res.response.usageMetadata.promptTokenCount, completionTokens: res.response.usageMetadata.candidatesTokenCount, totalTokens: res.response.usageMetadata.totalTokenCount, cachedTokens: res.response.usageMetadata.cachedContentTokenCount }
           : undefined,
       };
     }
     const meta = res.response.usageMetadata;
     const usage = meta
-      ? { promptTokens: meta.promptTokenCount, completionTokens: meta.candidatesTokenCount, totalTokens: meta.totalTokenCount }
+      ? { promptTokens: meta.promptTokenCount, completionTokens: meta.candidatesTokenCount, totalTokens: meta.totalTokenCount, cachedTokens: meta.cachedContentTokenCount }
       : undefined;
     return { text: text.trim(), toolCalls, stopReason, usage };
   }

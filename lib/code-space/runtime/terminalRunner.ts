@@ -29,10 +29,10 @@ export const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
 export const MAX_COMMAND_TIMEOUT_MS = 600_000;
 const KILL_GRACE_MS = 3_000;
 /**
- * Defaults for a command that has no terminal: an editor or pager has nothing to drive it, so it waits forever (vi without a
- * terminal hangs). They are fallbacks only: anything the host environment or the command itself sets wins.
+ * Defaults for a command that has no terminal: an editor, pager or credential prompt has nothing to answer it, so it waits
+ * forever (vi without a terminal hangs). They are fallbacks only: anything the host environment or the command itself sets wins.
  */
-const NON_INTERACTIVE_DEFAULTS: Record<string, string> = { GIT_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1' };
+const NON_INTERACTIVE_DEFAULTS: Record<string, string> = { GIT_TERMINAL_PROMPT: '0', GIT_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1' };
 
 export function clampCommandTimeout(value?: number, max: number = MAX_COMMAND_TIMEOUT_MS): number {
   if (!Number.isFinite(value) || !value || value <= 0) return DEFAULT_COMMAND_TIMEOUT_MS;
