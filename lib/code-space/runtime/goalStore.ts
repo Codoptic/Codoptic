@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sleptBetween } from './macSleep';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -252,14 +253,17 @@ export function updateOwnRecord(record: Pick<GoalRecord, 'kind' | 'sessionId'>, 
   return record.kind === 'run' ? updateRun(record.sessionId, change) : updateGoal(record.sessionId, change);
 }
 
+/** How long the current run has worked, without the time this computer slept. */
+const workedSince = (startedAt: number, until: number) => Math.max(0, until - startedAt - sleptBetween(startedAt, until));
+
 /** Working time left, counting the current run up to `now`. */
 export function goalTimeLeft(goal: GoalRecord, now = Date.now()): number {
-  return goal.maxMs - goal.usedMs - (goal.runStartedAt ? Math.max(0, now - goal.runStartedAt) : 0);
+  return goal.maxMs - goal.usedMs - (goal.runStartedAt ? workedSince(goal.runStartedAt, now) : 0);
 }
 
 /** Moves the current run's time into the total. `until` is when it was last working (a restart does not count the time it was down). */
 export function closeRunTime(goal: GoalRecord, until = Date.now()): void {
-  if (goal.runStartedAt) goal.usedMs += Math.max(0, until - goal.runStartedAt);
+  if (goal.runStartedAt) goal.usedMs += workedSince(goal.runStartedAt, until);
   goal.runStartedAt = undefined;
 }
 

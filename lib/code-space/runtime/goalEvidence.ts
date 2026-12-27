@@ -105,6 +105,20 @@ export class GoalEvidence {
     }
   }
 
+  /**
+   * The tool that just refused the same thing several times in a row, if one did. Live: after six equal edit errors the agent asked
+   * the person whether to report the work as blocked, and a goal with hours left stood still. A command that fails is about the
+   * work or the computer, so it is left out.
+   */
+  toolTrouble(): { tool: string; times: number; error: string } | null {
+    const latest = this.records.at(-1);
+    if (!latest?.failed || latest.tool === 'run_command' || latest.tool === 'ask_clarifying_questions') return null;
+    const kind = (record: EvidenceRecord) => `${record.tool}:${record.result.slice(0, 200).replace(/\d+/g, '')}`;
+    let times = 0;
+    for (let at = this.records.length - 1; at >= 0 && this.records[at]!.failed && kind(this.records[at]!) === kind(latest); at -= 1) times += 1;
+    return times >= 3 ? { tool: latest.tool, times, error: latest.result.slice(0, 600) } : null;
+  }
+
   saved(): Promise<void> {
     return this.writing;
   }

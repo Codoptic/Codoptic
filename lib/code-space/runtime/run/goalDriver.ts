@@ -1,7 +1,7 @@
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
-import { isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { goalChecklist, isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
@@ -47,8 +47,12 @@ const UNUSABLE_WAITS_MIN = [1, 5];
 /** Runs of the independent check in a row that may not settle before the goal ends for a person to look at. */
 export const CHECK_ATTEMPTS = 2;
 
-/** Other failures in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
+/** The same other failure in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
 const MAX_OTHER_FAILURES = 3;
+/** Any other failures in a row, however different. */
+const MAX_FAILURES_OF_ALL_KINDS = 12;
+/** Minutes between those tries; the last one repeats. */
+const OTHER_WAITS_MIN = [1, 5, 15];
 
 /**
  * No model can be had now, but may be later: NVIDIA answers 404 on every key while a deployment is down, and a pool whose keys are all
@@ -82,6 +86,8 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
   const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, refused } = policy;
   let failures = 0;
   let others = 0;
+  let alike = 0;
+  let lastFailure = '';
   let told = false;
   let waited = 0;
   let next = work;
@@ -95,15 +101,22 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
       if (Date.now() - startedAt > 10 * waitUnitMs) {
         failures = 0;
         others = 0;
+        alike = 0;
         waited = 0;
         told = false;
       }
       if (!comesBack(error)) {
         const status = (error as { status?: number } | null)?.status;
-        if (onlyOutages || status === 401 || status === 402 || status === 403 || (others += 1) > MAX_OTHER_FAILURES) throw error;
+        if (onlyOutages || status === 401 || status === 402 || status === 403 || (others += 1) > MAX_FAILURES_OF_ALL_KINDS) throw error;
+        // A week of work does not end on three faults that have nothing to do with each other.
+        const failure = shortFailure(error).replace(/\d+/g, '');
+        alike = failure === lastFailure ? alike + 1 : 1;
+        lastFailure = failure;
+        if (alike > MAX_OTHER_FAILURES) throw error;
+        const waitMs = OTHER_WAITS_MIN[Math.min(alike, OTHER_WAITS_MIN.length) - 1]! * waitUnitMs;
         if (status === 400 || status === 413 || status === 422) refused?.();
-        await ctx.emitRuntime('turn.retried', { attempt: others, waitMs: waitUnitMs, reason: shortFailure(error) });
-        await abortableSleep(waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);
+        await ctx.emitRuntime('turn.retried', { attempt: others, waitMs, reason: shortFailure(error) });
+        await abortableSleep(waitMs, signal ?? new AbortController().signal).catch(() => undefined);
         if (signal?.aborted) return stopped();
         next = again;
         continue;
@@ -134,6 +147,8 @@ const WORK_CHECK_EVERY_MIN = 120;
 const JOB_QUIET_MIN = 3;
 /** Nor does one that goes on printing past this. */
 const JOB_WAIT_MAX_MIN = 30;
+/** A helper that has made no step for this long no longer holds the goal either: it hangs. */
+const HELPER_QUIET_MIN = 90;
 
 export interface RunningWork {
   jobs: string[];
@@ -146,13 +161,13 @@ export interface RunningWork {
 export function runningWork(runId: string): RunningWork {
   const running = backgroundJobsOfRun(runId).filter((job) => !job.done);
   const jobs = running.map((job) => `command ${job.jobId}: ${job.command.slice(0, 80)}`);
-  const helpers = (helpersForRun(runId)?.views() ?? []).filter((view) => view.state === 'running').map((view) => `helper ${view.id}`);
+  const helpers = (helpersForRun(runId)?.views() ?? []).filter((view) => view.state === 'running' && (view.quietMinutes ?? 0) < HELPER_QUIET_MIN).map((view) => `helper ${view.id}`);
   return { jobs, helpers, printed: running.reduce((sum, job) => sum + (job.totalChars ?? job.output.length), 0) };
 }
 
 /**
  * The goal is not judged while a background command or helper of its run is still at work: the judge would read a result that is
- * not in yet. A helper is waited for until it ends. A command is waited for while it prints, up to a limit: a development server
+ * not in yet. A helper is waited for until it ends, or has done nothing for an hour and a half. A command is waited for while it prints, up to a limit: a development server
  * never ends. A check-in says so at 30 minutes, at an hour, then every two hours.
  */
 export async function waitForRunningWork(ctx: CodeAgentContext, options: { signal?: AbortSignal; unitMs: number; work?: (runId: string) => RunningWork }): Promise<'clear' | 'aborted'> {
@@ -296,6 +311,16 @@ export async function driveToGoal(input: {
       verdict = { met: false, reason: 'The check gave no usable answer, so nothing is confirmed yet. Run what proves each part of the condition again, one command for each, and fix what fails.' };
     }
     let checked = verdict;
+    // Judged as one piece, because no model took the condition apart: that is weaker, so it is taken apart now and judged by its
+    // parts before "met" counts. When no model can, the goal says so instead of passing as one that was checked part by part.
+    if (settled === null && checked.met && !checklist && !checked.checklist && !input.judge) {
+      const parts = await goalChecklist(input.session, { condition: goal.condition, request: input.prompt }, signal).catch(() => null);
+      if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+      if (parts && parts.length > 1) {
+        checklist = parts;
+        checked = { met: false, reason: `The condition was judged only as a whole. It has these parts, and each has to be shown:\n${parts.map((part) => `- ${part}`).join('\n')}` };
+      } else if (!parts) checked = { ...checked, reason: `${checked.reason}\nNo list of its parts could be made, so it was checked as a whole.` };
+    }
     let sendBack: string | undefined;
     let gaveUp = false;
     // The judge reads what the agent showed it, tests the agent wrote included. Before "met" counts, someone who saw neither checks
