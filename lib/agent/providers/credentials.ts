@@ -1,6 +1,7 @@
 import { codopticEnv, firstPoolKey, POOL_PREFIXES, type PoolId } from './keyPool';
 import type { ProviderId } from './types';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
+import { savedProviderKey } from './savedKeys';
 
 export const PROVIDER_POOL: Record<ProviderId, PoolId> = {
   freerouter: 'freerouter',
@@ -22,7 +23,8 @@ export const PROVIDER_POOL: Record<ProviderId, PoolId> = {
  * rotate across every slot at call time; this value only proves one is configured.
  */
 export function resolveProviderApiKey(id: ProviderId, explicit?: string): string {
-  return firstPoolKey(PROVIDER_POOL[id], explicit);
+  // The environment's key wins; a key saved from Settings is only the fallback.
+  return firstPoolKey(PROVIDER_POOL[id], explicit) || savedProviderKey(id);
 }
 
 /** Every env var name a provider reads its keys from, for error messages. */
