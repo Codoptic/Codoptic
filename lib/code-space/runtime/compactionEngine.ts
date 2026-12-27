@@ -20,7 +20,20 @@ export const PINNED_CHARS_BUDGET = 32_000 * 4;
 function isPinnableCall(name: string, input: Record<string, unknown>, brief: string): boolean {
   if (name !== 'read_file') return false;
   if (input.keep === true) return true;
-  return pathsOfCall(name, input).some((path) => brief.includes(path));
+  return pathsOfCall(name, input).some((path) => namedIn(brief, path));
+}
+
+/** Whether a text names this path itself: "a.ts" is not named by "data.ts". A folder before it may be how the person wrote the same place. */
+function namedIn(text: string, path: string): boolean {
+  const part = (letter: string | undefined) => letter !== undefined && /[\w-]/.test(letter);
+  for (let at = text.indexOf(path); at !== -1; at = text.indexOf(path, at + 1)) if (!part(text[at - 1]) && !part(text[at + path.length])) return true;
+  return false;
+}
+
+const WRITES = new Set(['edit_file', 'create_files', 'apply_patch']);
+/** A document changed after it was read is no longer what was read: kept, it would be taken for the file as it is now. */
+function dropChanged(kept: Map<string, unknown>, changed: string[]): void {
+  for (const key of [...kept.keys()]) if (key.split('\n').some((path) => changed.includes(path))) kept.delete(key);
 }
 
 /** The person's own request: the first user message the harness did not write. */
@@ -32,7 +45,7 @@ function briefOf(messages: readonly ChatMessage[]): string {
  * The tool results kept whole: the latest read of each pinnable document, within the budget. A document read again takes the
  * place of its earlier read, so the thread never holds two copies of it.
  */
-export function pinnedCallIds(messages: readonly ChatMessage[]): Set<string> {
+export function pinnedCallIds(messages: readonly ChatMessage[], budget = PINNED_CHARS_BUDGET): Set<string> {
   const brief = briefOf(messages);
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const latest = new Map<string, { id: string; chars: number }>();
@@ -40,7 +53,9 @@ export function pinnedCallIds(messages: readonly ChatMessage[]): Set<string> {
     for (const call of message.toolCalls ?? []) calls.set(call.id, { name: call.name, input: (call.input ?? {}) as Record<string, unknown> });
     for (const result of message.toolResults ?? []) {
       const call = calls.get(result.toolCallId);
-      if (!call || result.isError || !isPinnableCall(call.name, call.input, brief)) continue;
+      if (!call || result.isError) continue;
+      if (WRITES.has(call.name)) dropChanged(latest, pathsOfCall(call.name, call.input));
+      if (!isPinnableCall(call.name, call.input, brief)) continue;
       const key = pathsOfCall(call.name, call.input).join('\n');
       latest.delete(key);
       latest.set(key, { id: result.toolCallId, chars: result.content.length });
@@ -49,16 +64,16 @@ export function pinnedCallIds(messages: readonly ChatMessage[]): Set<string> {
   const kept = new Set<string>();
   let used = 0;
   for (const { id, chars } of latest.values()) {
-    if (chars > PINNED_CHARS_BUDGET || used + chars > PINNED_CHARS_BUDGET) continue;
+    if (used + chars > budget) continue;
     used += chars;
     kept.add(id);
   }
   return kept;
 }
 
-export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targetTokens?: number): ChatMessage[] {
+export function wipeOldToolResults(messages: ChatMessage[], keepRecent = 4, targetTokens?: number, pinnedChars?: number): ChatMessage[] {
   const next = messages.map((message) => ({ ...message, toolResults: message.toolResults?.map((result) => ({ ...result })) }));
-  const pinned = pinnedCallIds(messages);
+  const pinned = pinnedCallIds(messages, pinnedChars);
   // Every tool turn but the newest keepRecent may be wiped, oldest first.
   const toolTurns = next.map((message, index) => (message.role === 'tool' && message.toolResults ? index : -1)).filter((index) => index >= 0);
   const wipeable = toolTurns.slice(0, Math.max(0, toolTurns.length - keepRecent));
@@ -200,10 +215,10 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   return collectWork(messages).state;
 }
 
-function collectWork(messages: ChatMessage[]): CarriedWork {
+function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET): CarriedWork {
   const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
   const pins = new Map<string, string>();
-  const pinnedIds = pinnedCallIds(messages);
+  const pinnedIds = pinnedCallIds(messages, pinnedChars);
   const calls = new Map<string, { name: string; input: Record<string, unknown> }>();
   const unresolved = new Map<string, string>();
   let seenFirstUser = false;
@@ -247,7 +262,7 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
         const call = calls.get(result.toolCallId);
         if (!call) continue;
         if (pinnedIds.has(result.toolCallId) && !result.isError) {
-          const path = pathsOfCall(call.name, call.input).join(', ');
+          const path = pathsOfCall(call.name, call.input).join('\n');
           pins.delete(path);
           pins.set(path, result.content);
         }
@@ -257,12 +272,13 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
           if (!state.rejections.includes(label)) state.rejections.push(label);
           continue;
         }
-        const mutating = call.name === 'edit_file' || call.name === 'create_files' || call.name === 'apply_patch';
+        const mutating = WRITES.has(call.name);
         if (mutating) {
           const targets = pathsOfCall(call.name, call.input);
           if (result.isError) {
             for (const target of targets) unresolved.set(target, `${call.name} failed on ${target}: ${clip(result.content, 160)}`);
           } else {
+            dropChanged(pins, targets);
             for (const target of targets) {
               unresolved.delete(target);
               if (!state.editedFiles.includes(target)) state.editedFiles.push(target);
@@ -305,7 +321,7 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
   // Oldest documents go first when the carried and the new ones together pass the budget.
   const docs = [...pins].map(([path, content]) => ({ path, content }));
   let total = docs.reduce((sum, doc) => sum + doc.content.length, 0);
-  while (total > PINNED_CHARS_BUDGET && docs.length) total -= docs.shift()!.content.length;
+  while (total > pinnedChars && docs.length) total -= docs.shift()!.content.length;
   state.pinned = docs;
   // The latest request is the one the next turn must answer: keep it longer than the 400-char copy
   // of older messages, which may fall outside the verbatim tail (audit: latest request clipped).
@@ -517,16 +533,16 @@ export function applyLayeredCompact(
   messages: ChatMessage[],
   summary?: string,
   opaque?: string,
-  opts: { keepTail?: number; seedPrefix?: string } = {},
+  opts: { keepTail?: number; seedPrefix?: string; /** Room for documents kept whole; a small window has less of it. */ pinnedChars?: number } = {},
 ): CompactResult {
   if (messages.length < SHORTEST_COMPACTED) return { messages, layer: 'none', flushed: false };
-  const wiped = wipeOldToolResults(messages);
+  const wiped = wipeOldToolResults(messages, undefined, undefined, opts.pinnedChars);
   if (!summary && !opaque) return { messages: wiped, layer: 'wipe', flushed: true };
   let start = Math.max(1, wiped.length - (opts.keepTail ?? 6));
   while (start > 1 && wiped[start]?.role === 'tool') start -= 1;
   const kept = wiped.slice(start);
   // The dropped messages' working state, with any document they pinned: the summary is the only place those reads survive.
-  const carried = collectWork(messages.slice(0, start));
+  const carried = collectWork(messages.slice(0, start), opts.pinnedChars);
   const pinnedBlock = pinnedDocsText(carried.state.pinned);
   // The brief is the first user message that is not a harness reload. Taking the constitution reload for the brief
   // copied the rules again after the second compaction and dropped the real brief (audit M1, H2).
@@ -560,7 +576,7 @@ export function applyLayeredCompact(
 
 function pinnedDocsText(docs: WorkState['pinned']): string {
   if (!docs.length) return '';
-  return `Pinned documents, kept whole (read from this thread; do not read them again):\n${docs.map((doc) => `### ${doc.path}\n${doc.content}`).join('\n\n')}`;
+  return `Pinned documents, kept whole as they were read. Read one again only if something other than your own edits changed it:\n${docs.map((doc) => `### ${doc.path.split('\n').join(', ')}\n${doc.content}`).join('\n\n')}`;
 }
 
 /** Tokens charged for one picture a tool returned, an upper estimate. */

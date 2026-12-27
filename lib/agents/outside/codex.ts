@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { AgentProcess, findProgram } from './process';
+import { todoList } from './types';
 import type {
   Allowance,
   AllowanceWindow,
@@ -10,6 +11,7 @@ import type {
   OutsideSession,
   OutsideSignal,
   OutsideStatus,
+  OutsideTodo,
   OutsideTurn,
 } from './types';
 
@@ -21,6 +23,7 @@ import type {
 
 const REQUEST_MS = 60_000;
 const CLIENT = { name: 'codoptic', title: 'Codoptic', version: '1' };
+const PLAN_STATES = new Map<unknown, OutsideTodo['state']>([['pending', 'pending'], ['inProgress', 'in_progress'], ['completed', 'done']]);
 /** JSON-RPC "method not found": the reply to a server request Codoptic does not handle. */
 const METHOD_NOT_FOUND = -32601;
 
@@ -419,6 +422,13 @@ class CodexSession implements OutsideSession {
       case 'item/reasoning/summaryTextDelta': {
         if (!this.forThisTurn(params) || typeof params.delta !== 'string') return;
         this.emit({ type: 'reasoning', text: params.delta });
+        return;
+      }
+      case 'turn/plan/updated': {
+        // The whole plan each time.
+        if (!this.forThisTurn(params) || !Array.isArray(params.plan)) return;
+        const items = todoList(params.plan.map((step: { step?: unknown; status?: unknown } | null) => ({ text: step?.step, state: PLAN_STATES.get(step?.status) })));
+        if (items) this.emit({ type: 'todos', items });
         return;
       }
       case 'item/started':

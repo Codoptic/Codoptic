@@ -47,6 +47,11 @@ async function scenario(turnId, text) {
     usage(turnId, 15);
     usage(turnId, 15);
     finish(turnId, 'completed');
+  } else if (word === 'plan') {
+    note('turn/plan/updated', { threadId: thread, turnId, explanation: null, plan: [{ step: 'Read it', status: 'completed' }, { step: 'Fix it', status: 'inProgress' }] });
+    note('turn/plan/updated', { threadId: thread, turnId, explanation: null, plan: [{ step: 'Read it', status: 'lost' }] });
+    note('turn/plan/updated', { threadId: thread, turnId, plan: [null] });
+    finish(turnId, 'completed');
   } else if (word === 'two') {
     note('item/agentMessage/delta', { threadId: thread, turnId, itemId: 'm1', delta: 'I will look.' });
     note('item/agentMessage/delta', { threadId: thread, turnId, itemId: 'm2', delta: 'All ' });
@@ -220,6 +225,12 @@ describe("Codex as another agent's program", () => {
   it("ends a turn with its last message's words only", async () => {
     const session = await open(await fake());
     expect(await session.send('two messages')).toEqual({ end: 'done', text: 'All done.' });
+  });
+
+  it('gives its plan as a whole list, and nothing for one that does not read', async () => {
+    const session = await open(await fake());
+    await session.send('plan');
+    expect(signals.filter((signal) => signal.type === 'todos')).toEqual([{ type: 'todos', items: [{ text: 'Read it', state: 'done' }, { text: 'Fix it', state: 'in_progress' }] }]);
   });
 
   it('steers a running turn, which then reads the new message', async () => {

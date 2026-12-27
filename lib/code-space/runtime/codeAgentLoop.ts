@@ -51,7 +51,7 @@ import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
-import { applyLayeredCompact, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -874,12 +874,14 @@ export class CodeAgentLoop {
       // request and the provider's prompt cache missed every time (audit H1). The wipe now runs once, when the
       // thread crosses the compaction threshold, and only then can the prefix change.
       const threshold = compactThresholdTokens(process.env, opts.session.model);
+      // A quarter of what fits, at four characters a token.
+      const pinnedChars = Math.min(PINNED_CHARS_BUDGET, threshold);
       if (measuredThreadTokens(this.messages, this.reportedPromptTokens) > threshold) {
         // Back to 60% of the threshold, keeping the newest results: room for the next stretch of work without discarding it.
         // The provider's count runs ahead of the estimate; the target is scaled to the estimate's units.
         const estimated = estimateThreadTokens(this.messages);
         const measured = measuredThreadTokens(this.messages, this.reportedPromptTokens);
-        const wiped = wipeOldToolResults(this.messages, 4, Math.floor(threshold * 0.6 * (estimated / Math.max(estimated, measured))));
+        const wiped = wipeOldToolResults(this.messages, 4, Math.floor(threshold * 0.6 * (estimated / Math.max(estimated, measured))), pinnedChars);
         this.messages.splice(0, this.messages.length, ...wiped);
         this.restoreWipedRules(ctx);
         // The reported count described the thread before the wipe; it is measured again on the next turn.
@@ -921,6 +923,7 @@ export class CodeAgentLoop {
         const kept = [journal, focus ? `The person asked to keep: ${focus}` : ''].filter(Boolean).join('\n\n');
         const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
+          pinnedChars,
           ...(afresh ? { keepTail: 1 } : {}),
         });
         // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
@@ -1070,7 +1073,7 @@ export class CodeAgentLoop {
           this.contextPruneCount++;
           if (this.contextPruneCount === 1) {
             // Old results become stubs that say how to read them again; a cut to a few hundred characters lost the rest for good.
-            const wiped = wipeOldToolResults(this.messages, 4);
+            const wiped = wipeOldToolResults(this.messages, 4, undefined, 0);
             this.messages.splice(0, this.messages.length, ...wiped);
             this.skeletonizeSeedEvidence();
           }

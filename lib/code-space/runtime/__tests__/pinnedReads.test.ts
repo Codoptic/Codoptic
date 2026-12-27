@@ -40,6 +40,22 @@ describe('pinned reads in the wipe layer', () => {
     expect(specResult(wiped)).toContain('wiped');
   });
 
+  it('keeps no more than the model has room for, before and after a summary', () => {
+    const thread = threadWithRead('docs/spec.md', 5_000);
+    expect(specResult(wipeOldToolResults(thread, 4, undefined, 4_000))).toContain('wiped');
+    const summary = applyLayeredCompact(thread, 'Compacted working state.', undefined, { pinnedChars: 4_000 }).messages.find((m) => m.content.includes('Compacted working state.'));
+    expect(summary?.content).not.toContain('Pinned documents');
+  });
+
+  it('does not keep a document changed after it was read, or one whose name is only part of the one the request names', () => {
+    const thread = threadWithRead('docs/spec.md', 5_000);
+    thread.splice(4, 0, { role: 'assistant', content: '', toolCalls: [{ id: 'edit-1', name: 'edit_file', input: { edits: [{ path: 'docs/spec.md', search: 'x', replace: 'z' }] } }] }, { role: 'tool', content: '', toolResults: [{ toolCallId: 'edit-1', content: 'Edited.' }] });
+    expect(specResult(wipeOldToolResults(thread))).toContain('wiped');
+    const summary = applyLayeredCompact(thread, 'Compacted working state.').messages.find((m) => m.content.includes('Compacted working state.'));
+    expect(summary?.content).not.toContain('Pinned documents');
+    expect(specResult(wipeOldToolResults(threadWithRead('ec.md', 5_000)))).toContain('wiped');
+  });
+
   it('does not pin a document larger than the budget, so it is wiped as before', () => {
     const wiped = wipeOldToolResults(threadWithRead('docs/spec.md', PINNED_CHARS_BUDGET + 1_000));
     expect(specResult(wiped)).toContain('wiped');
