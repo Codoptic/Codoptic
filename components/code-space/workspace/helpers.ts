@@ -1,3 +1,4 @@
+import type { ConversationState } from '@/lib/code-space/client/conversationStates';
 import { DEFAULT_CODE_SPACE_AGENT_MODE, normalizeCodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { CodeSpaceAgentSession, CodeSpaceSessionPendingDiff } from '@/lib/code-space/core';
 import { splitUnifiedDiffIntoHunks, type CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
@@ -201,5 +202,15 @@ export function createSession(projectId: string | null, title = 'New coding sess
     runFeed: [],
     patchHistory: [],
     agentChangesets: [],
+  };
+}
+
+/** A conversation started from a phone, a schedule or another run, as this page keeps one. Its agent comes along: without it, the next message went to Codoptic's own. */
+export function sessionFromElsewhere(state: ConversationState, projectId: string): CodeSpaceAgentSession {
+  return {
+    ...createSession(projectId, state.title, state.mode === 'ask' || state.mode === 'plan' ? state.mode : 'code'),
+    id: state.sessionId, createdAt: state.startedAt, status: 'running', followRunId: state.runId, runCursor: { runId: state.runId, sequence: 0 },
+    ...(state.agent ? { agent: { id: state.agent } } : {}),
+    messages: [{ id: `elsewhere-${state.runId}`, role: 'user', content: state.request, createdAt: state.startedAt, metadata: { runId: state.runId } }],
   };
 }

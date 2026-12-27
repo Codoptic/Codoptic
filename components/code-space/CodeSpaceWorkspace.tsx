@@ -35,7 +35,7 @@ import { createCodeSpaceProject, type CodeSpaceAgentSession, type CodeSpaceTreeN
 import { readCodeSpaceSourceTarget } from '@/lib/code-space/sourceLink';
 import { clearPendingReveal, getPendingReveal, requestReveal } from '@/lib/code-space/sourceReveal';
 import { performEditPromptRewind, rewindOnServer } from './workspace/editPromptRewind';
-import { createSession, extractChangedLineNumbers, mergeById, nowId, projectNameFromPath } from './workspace/helpers';
+import { createSession, sessionFromElsewhere, extractChangedLineNumbers, mergeById, nowId, projectNameFromPath } from './workspace/helpers';
 import { buildBranchSession, planBranch } from './workspace/branchConversation';
 import { codeSpacePaletteCommands } from './workspace/paletteCommands';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
@@ -880,11 +880,7 @@ export function CodeSpaceWorkspace() {
       project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
       await projectActions.addProject(project);
     }
-    const session = createSession(project.id, state.title, state.mode === 'ask' || state.mode === 'plan' ? state.mode : 'code');
-    updateSession({
-      ...session, id: state.sessionId, createdAt: state.startedAt, status: 'running', followRunId: state.runId, runCursor: { runId: state.runId, sequence: 0 },
-      messages: [{ id: `elsewhere-${state.runId}`, role: 'user', content: state.request, createdAt: state.startedAt, metadata: { runId: state.runId } }],
-    });
+    updateSession(sessionFromElsewhere(state, project.id));
     setActiveProjectId(project.id);
     setActiveSessionId(state.sessionId);
     setDrawerOpen(false);
@@ -893,7 +889,11 @@ export function CodeSpaceWorkspace() {
   const openById = (sessionId: string) => {
     const known = sessions.find((session) => session.id === sessionId);
     const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
-    if (known) openConversation(known);
+    if (known) {
+      // Another agent took it over on the phone since: the next message goes to that one, as the header says.
+      if (elsewhere && elsewhere.updatedAt > known.updatedAt && elsewhere.agent !== known.agent?.id) patchSession(known.id, (current) => ({ ...current, agent: elsewhere.agent ? { id: elsewhere.agent } : undefined }));
+      openConversation(known);
+    }
     else if (elsewhere) void openFromElsewhere(elsewhere);
   };
   /** Every conversation there is, for /resume: those of this page and those started from a phone, a schedule or another run. */
