@@ -61,6 +61,8 @@ import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { ToolServersScreen } from './ToolServersScreen';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
+import { fetchServerResources } from '@/lib/code-space/client/serverResourceRequests';
+import type { ServerResourceRef } from '@/lib/code-space/mentions/serverResourceMentions';
 import { filterCommands } from '@/lib/code-space/client/slashPicker';
 import { ProjectBar, type ProjectBarProps } from './ProjectBar';
 import { useVoiceInput } from './voice/useVoiceInput';
@@ -343,8 +345,29 @@ function mentionForPath(filePath: string): SelectedMention {
   };
 }
 
+/** A picture a tool returned: small on the line, and opened larger in a dialog. */
+function ToolPicture({ picture, label }: { picture: { mediaType: string; data: string }; label: string }) {
+  const [larger, setLarger] = useState(false);
+  const src = `data:${picture.mediaType};base64,${picture.data}`;
+  return (
+    <>
+      <button type="button" onClick={() => setLarger(true)} aria-label={`Open the picture from ${label} larger`} className="ui-target rounded border border-ink-700 bg-ink-950 p-0.5 hover:border-accent">
+        {/* The data address is built from a picture already checked in agentTimeline.ts; next/image cannot show it. */}
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`Picture from ${label}`} className="max-h-20 max-w-[160px] rounded object-contain" />
+      </button>
+      {larger ? (
+        <Dialog title={`Picture from ${label}`} onClose={() => setLarger(false)} width={900}>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={src} alt={`Picture from ${label}`} className="mx-auto max-h-[70vh] max-w-full object-contain" />
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
 /** Consecutive tool calls as one line ("Read 3 files, ran 1 command"); expands to each call and its output. */
-function ToolGroup({
+export function ToolGroup({
   item,
   onOpenFile,
 }: {
@@ -376,6 +399,21 @@ function ToolGroup({
             <FileSearch size={16} aria-hidden className="shrink-0" />
             <span className="truncate">Open the research report</span>
           </a>
+        ) : null,
+      )}
+      {item.calls.map((call) =>
+        call.pictures?.length || call.links?.length ? (
+          <div key={`media:${call.id}`} className="flex min-w-0 max-w-full flex-wrap items-center gap-2 px-1 py-1 font-normal">
+            {call.pictures?.map((picture, index) => (
+              <ToolPicture key={index} picture={picture} label={call.label} />
+            ))}
+            {call.links?.map((link) => (
+              <a key={link.uri} href={link.uri} target="_blank" rel="noopener noreferrer" className="ui-row inline-flex min-h-11 max-w-full items-center gap-1.5 rounded px-1 text-accent hover:underline">
+                <ExternalLink size={12} aria-hidden className="shrink-0" />
+                <span className="truncate">{link.name}</span>
+              </a>
+            ))}
+          </div>
         ) : null,
       )}
       {open ? (
@@ -546,6 +584,20 @@ export function AgentPanel({
   const messageBox = useRef<MessageBox>(null);
   const voice = useVoiceInput(useCallback((text: string) => messageBox.current?.insertText(text), []));
   const slashRootRequested = useRef<string | null>(null);
+  // The `@` picker offers approved tool servers' resources once the person types @ in this folder. Listing starts no server.
+  const [serverResources, setServerResources] = useState<ServerResourceRef[]>([]);
+  const mentionTyped = prompt.includes('@');
+  useEffect(() => {
+    setServerResources([]);
+    if (!projectRootPath || !mentionTyped) return;
+    let cancelled = false;
+    void fetchServerResources(projectRootPath).then((outcome) => {
+      if (!cancelled && outcome.ok) setServerResources(outcome.resources);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRootPath, mentionTyped]);
   const slashCommands = slashCatalog && slashCatalog.rootPath === projectRootPath ? slashCatalog.commands : BUILT_IN;
   // Shown once the list has loaded: with matches, or (for a bare "/") to say there are none and why.
   // Without a project there is nothing more to wait for: the app's own commands are all there are.
@@ -1299,7 +1351,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>

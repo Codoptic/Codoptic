@@ -1,9 +1,11 @@
 import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import type { McpServerSpec } from './configFile';
-import { configuredServers, startRunMcp, type RunMcpSeams } from './runtime';
+import { configuredServers, mcpWorkspaceTrusted, startRunMcp, type RunMcpSeams } from './runtime';
 import { offersOf, type ServerOffers } from './serverOffers';
 import { untrustedFrame } from '@/lib/security/untrustedFrame';
+import { InstructionLoader } from '../instructionLoader';
+import type { ServerResourceRef } from '@/lib/code-space/mentions/serverResourceMentions';
 
 /**
  * Prompts and resources that connected MCP servers offer (audit F12): `/server:prompt args` and `@server:uri`. Listing reads only what
@@ -40,6 +42,16 @@ async function approvedOffers(root: string, trusted: boolean, seams: RunMcpSeams
   const known = await offersOf(servers.filter((spec) => !spec.disabled && PLAIN_NAME.test(spec.name)));
   const approved = await Promise.all(known.map(({ spec }) => isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)).catch(() => false)));
   return known.filter((_, i) => approved[i]);
+}
+
+/**
+ * The resources the `@` picker offers for this folder: approved servers' resources, from what was remembered. Like the slash list,
+ * it reads the folder's instructions and never starts a server.
+ */
+export async function serverResourcesForProject(root: string, seams: RunMcpSeams = {}): Promise<ServerResourceRef[]> {
+  const loaded = await new InstructionLoader().loadProjectInstructions(root).catch(() => []);
+  const listed = await listServerResources(root, mcpWorkspaceTrusted(loaded), seams).catch(() => []);
+  return listed.map(({ server, uri, name }) => ({ server, uri, name }));
 }
 
 /** The resources of approved servers in this folder, from what was remembered. Same approval rule as the prompts. */

@@ -168,5 +168,6 @@ export async function invokeMcp(
   const content = result.code === undefined
     ? frameServerText('mcp_output', ` server="${parsed.server}" tool="${parsed.tool}"`, `Output from the MCP server "${parsed.server}".`, result.text)
     : result.text;
-  return { content, isError: result.isError, recoverable: false, ...(result.images?.length ? { images: result.images } : {}) };
+  const media = result.images?.length || result.links?.length ? { ...(result.images?.length ? { pictures: result.images } : {}), ...(result.links?.length ? { links: result.links } : {}) } : undefined;
+  return { content, isError: result.isError, recoverable: false, ...(result.images?.length ? { images: result.images } : {}), ...(media ? { media } : {}) };
 }

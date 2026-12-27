@@ -76,6 +76,8 @@ export interface CodeSpaceToolCall {
   output?: unknown;
   error?: string;
   durationMs?: number;
+  /** Pictures and links a tool server returned, shown on the tool line. */
+  media?: { pictures?: Array<{ mediaType: string; data: string }>; links?: Array<{ uri: string; name: string }> };
   createdAt: number;
   updatedAt: number;
 }

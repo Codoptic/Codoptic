@@ -55,7 +55,8 @@ export interface MentionMatchRange {
 
 export interface MentionSuggestion {
   id: string;
-  type: MentionEntryType;
+  /** `resource` is a tool server's resource: it is named by its server:uri token, not a chip. */
+  type: MentionEntryType | 'resource';
   basename: string;
   /** Label shown as the primary line in the suggestion row. Basename, with trailing '/' for folders. */
   displayName: string;

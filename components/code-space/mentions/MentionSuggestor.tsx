@@ -97,9 +97,10 @@ export function MentionSuggestor({
         </li>
       )}
       {suggestions.map((suggestion, index) => {
+        // A tool server's resource has no file type, so it is drawn with the plain file icon.
         const iconKind = mentionChipIconKind({
           id: suggestion.id,
-          type: suggestion.type,
+          type: suggestion.type === 'resource' ? 'file' : suggestion.type,
           basename: suggestion.basename,
           displayName: suggestion.displayName,
           relativePath: suggestion.relativePath,

@@ -32,9 +32,14 @@ export const MAX_RESULT_IMAGES = 4;
 export const MAX_IMAGE_BASE64_CHARS = 1_400_000;
 const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
+/** Links a tool may hand the person on its tool line, so one answer cannot fill the line. */
+export const MAX_RESULT_LINKS = 10;
+
 export interface RenderedContent {
   text: string;
   images: Array<{ mediaType: string; data: string }>;
+  /** Resource links as the server gave them; the person's view keeps only http and https ones. */
+  links: Array<{ uri: string; name: string }>;
   truncated: boolean;
   originalBytes: number;
 }
@@ -46,6 +51,7 @@ export interface RenderedContent {
 export function renderCallContent(parts: unknown[], structured?: unknown): RenderedContent {
   const lines: string[] = [];
   const images: Array<{ mediaType: string; data: string }> = [];
+  const links: Array<{ uri: string; name: string }> = [];
   for (const part of parts) {
     const block = (part ?? {}) as Record<string, unknown>;
     const type = typeof block.type === 'string' ? block.type : 'unknown';
@@ -62,6 +68,7 @@ export function renderCallContent(parts: unknown[], structured?: unknown): Rende
     } else if (type === 'resource_link' && typeof block.uri === 'string') {
       const name = typeof block.name === 'string' ? block.name.slice(0, 200) : '';
       lines.push(`[resource link ${block.uri.slice(0, 512)}${name ? ` (${name})` : ''}: not opened]`);
+      if (links.length < MAX_RESULT_LINKS) links.push({ uri: block.uri.slice(0, 512), name });
     } else if (type === 'resource' && block.resource && typeof block.resource === 'object') {
       const inner = block.resource as Record<string, unknown>;
       lines.push(typeof inner.text === 'string' ? inner.text : `[embedded resource ${String(inner.uri ?? '').slice(0, 512)}: binary, not shown]`);
@@ -74,5 +81,5 @@ export function renderCallContent(parts: unknown[], structured?: unknown): Rende
     if (json !== undefined) lines.push(`Structured result: ${json}`);
   }
   const capped = capOutput(lines.join('\n'));
-  return { text: capped.text, images, truncated: capped.truncated, originalBytes: capped.originalBytes };
+  return { text: capped.text, images, links, truncated: capped.truncated, originalBytes: capped.originalBytes };
 }

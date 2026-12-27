@@ -571,6 +571,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         output: event.error ? { error: event.error } : event.output,
         error: event.error,
         durationMs: event.durationMs,
+        ...(event.media ? { media: event.media } : {}),
       });
       return;
     }
