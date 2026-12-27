@@ -280,6 +280,8 @@ export interface CodeSpaceAgentSession {
   seenAt?: number;
   localCacheVersion: number;
   toolBudget: number;
+  /** The agent that does the work in this conversation, when it is not Codoptic's own. The next message goes to it too. */
+  agent?: { id: 'claude-code' | 'codex' | 'antigravity' | 'opencode'; model?: string; effort?: 'low' | 'medium' | 'high' };
   /** The conversation's runs work in their own copy of the project (its own branch). Remembered for the conversation. */
   ownCopy?: boolean;
   /** The branch the conversation's own copy works on, once a run has made it. */

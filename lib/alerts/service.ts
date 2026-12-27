@@ -331,6 +331,27 @@ export async function alertNoProgress(runId: string, note: string): Promise<void
   await Promise.all([sendToMac(alert, await readAlertSettings()), import('@/lib/remote/push').then(({ pushAlert }) => pushAlert(alert)), sendAway(alert)]);
 }
 
+async function tellOfUse(settings: AlertSettings, secrets: Awaited<ReturnType<typeof readAlertSecrets>>, title: string, task: string, text: string): Promise<void> {
+  const sends: Array<Promise<void>> = [];
+  if (settings.mac.enabled && settings.mac.events.budgetUsed) {
+    for (const tab of state.tabs) tab.send({ event: 'budgetUsed', title, text });
+    if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
+  }
+  const message: AlertMessage = { headline: title, project: 'Budgets', task, body: text, choices: [], urgent: false };
+  if (settings.ntfy.enabled && settings.ntfy.events.budgetUsed) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
+  if (settings.email.enabled && settings.email.events.budgetUsed) sends.push(sendEmail(settings, secrets, mailMessage(message)));
+  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
+}
+
+/** Tells the person another agent's plan is at 80% of a window, or used up, as that agent reports it. Same channels and switch as a token budget. */
+export async function alertAllowance(detail: { agent: string; window: string; level: 80 | 100; usedPercent: number; resetsAt?: number }): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const title = detail.level === 100 ? `${detail.agent} has used up its allowance` : `${detail.agent} is near its allowance`;
+  const when = detail.resetsAt ? ` It starts again ${new Date(detail.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
+  await tellOfUse(settings, secrets, title, detail.agent, `${detail.window}: ${Math.round(detail.usedPercent)}% used.${when}`);
+}
+
 /**
  * Tells the person a token budget is at 80%, or used up. Same channels and settings as the other alerts. Nothing here names a key.
  */
@@ -339,16 +360,7 @@ export async function alertBudget(detail: { level: 80 | 100; label: string; span
   const title = detail.level === 100 ? 'A token budget is used up' : HEADLINES.budgetUsed;
   const when = detail.level === 100 ? ` It starts again ${new Date(detail.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
   const text = redactSecretText(`${detail.label} has used ${formatTokens(detail.used)} of its ${detail.span} limit of ${formatTokens(detail.limit)}.${when}`).slice(0, 180);
-  const sends: Array<Promise<void>> = [];
-  if (settings.mac.enabled && settings.mac.events.budgetUsed) {
-    for (const tab of state.tabs) tab.send({ event: 'budgetUsed', title, text });
-    if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
-  }
-  const message: AlertMessage = { headline: title, project: 'Budgets', task: detail.label, body: text, choices: [], urgent: false };
-  if (settings.ntfy.enabled && settings.ntfy.events.budgetUsed) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
-  if (settings.email.enabled && settings.email.events.budgetUsed) sends.push(sendEmail(settings, secrets, mailMessage(message)));
-  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
-  if (failed) throw failed.reason;
+  await tellOfUse(settings, secrets, title, detail.label, text);
 }
 
 /**

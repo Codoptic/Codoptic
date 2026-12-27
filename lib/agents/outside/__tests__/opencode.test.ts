@@ -277,7 +277,7 @@ describe('the OpenCode adapter', () => {
     const { session, signals } = await open();
     const running = session.send('question');
     await vi.waitFor(() => expect(signals.some((signal) => signal.type === 'ask')).toBe(true));
-    expect(signals).toContainEqual({ type: 'ask', ask: { id: 'frm_1', kind: 'question', title: 'Pick a name', detail: 'Name' } });
+    expect(signals).toContainEqual({ type: 'ask', ask: { id: 'frm_1', kind: 'question', title: 'Pick a name', detail: 'Name', questions: [{ question: 'Name', options: [] }] } });
     await session.answer('frm_1', { allow: true, text: 'Ana' });
     await expect(running).resolves.toEqual({ end: 'done', text: 'got' });
     const reply = (await logged()).find((entry) => String(entry.path).includes('/form/frm_1/reply'));

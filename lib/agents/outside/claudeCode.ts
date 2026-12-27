@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { AgentProcess, childEnv, findProgram } from './process';
 import type {
@@ -9,8 +10,7 @@ import type {
   OutsideSignal,
   OutsideStatus,
   OutsideTurn,
-  OutsideUsage,
-} from './types';
+  OutsideUsage, OutsideAsk } from './types';
 
 /**
  * Claude Code, run as one long-lived `claude -p` child in stream-json mode. The wire shapes come from the installed binary
@@ -34,10 +34,12 @@ const PARENT_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_'];
 
 /** The flags for one run. Access and readOnly decide the permission mode; nothing else changes what Claude may do. */
 export function claudeArgs(open: Pick<OutsideOpen, 'access' | 'model' | 'effort' | 'readOnly' | 'resume'>): string[] {
-  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages'];
+  const args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages'];
   if (open.readOnly) args.push('--permission-mode', 'plan');
   else if (open.access === 'full') args.push('--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions');
-  else args.push('--permission-mode', 'auto', '--permission-prompts', 'host');
+  else args.push('--permission-mode', 'auto');
+  // Without it Claude Code has no way to ask the person anything, so it leaves out its question tool.
+  args.push('--permission-prompt-tool', 'stdio');
   if (open.model) args.push('--model', open.model);
   if (open.effort) args.push('--effort', open.effort);
   if (open.resume) args.push('--resume', open.resume);
@@ -120,6 +122,8 @@ function runClaude(command: string, args: string[], waitMs: number): Promise<str
 }
 
 type Pending = {
+  /** The id of the message that began the turn. */
+  message: string;
   resolve: (turn: OutsideTurn) => void;
   interrupted: boolean;
   lastText: string;
@@ -270,6 +274,8 @@ class ClaudeSession implements OutsideSession {
   private pending: Pending | null = null;
   /** Results still owed by turns that were stopped early; the next result of each belongs to them, not to a newer turn. */
   private owed = 0;
+  /** Messages it has not read yet. It repeats each one, by its id, at the moment it reads it. */
+  private unread = new Set<string>();
   private asks = new Map<string, { input: Record<string, unknown>; toolUseId: string }>();
   private seenTools = new Set<string>();
   private streamedMessages = new Set<string>();
@@ -305,20 +311,31 @@ class ClaudeSession implements OutsideSession {
 
   private startTurn(text: string): Promise<OutsideTurn> {
     return new Promise((resolve) => {
-      this.pending = { resolve, interrupted: false, lastText: '' };
-      this.child.write({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.sessionId });
+      this.pending = { resolve, interrupted: false, lastText: '', message: this.say(text) };
     });
   }
 
-  async steer(_text: string): Promise<'now' | 'next'> {
-    return 'next';
+  private say(text: string): string {
+    const uuid = randomUUID();
+    this.unread.add(uuid);
+    this.child.write({ type: 'user', uuid, message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: this.sessionId });
+    return uuid;
+  }
+
+  /** Read between two steps of the turn. One that comes too late for that starts a turn of its own, which `onResult` waits for. */
+  async steer(text: string): Promise<'now' | 'next'> {
+    if (!this.pending || this.closed || this.child.exited) return 'next';
+    this.say(text);
+    return 'now';
   }
 
   async interrupt(): Promise<void> {
     const pending = this.pending;
     if (!pending) return;
     pending.interrupted = true;
-    this.owed++;
+    // What it had not read may still run as a turn of its own.
+    this.owed += this.unread.size ? 2 : 1;
+    this.unread.clear();
     this.pending = null;
     this.child.write({ type: 'control_request', request_id: `int_${Date.now()}`, request: { subtype: 'interrupt' } });
     pending.resolve({ end: 'stopped', text: pending.lastText });
@@ -372,6 +389,7 @@ class ClaudeSession implements OutsideSession {
         this.onAssistant(line.message as Record<string, unknown> | undefined);
         return;
       case 'user':
+        if (line.isReplay === true && typeof line.uuid === 'string') this.onRead(line.uuid);
         this.onUser(line.message as Record<string, unknown> | undefined);
         return;
       case 'result':
@@ -447,6 +465,12 @@ class ClaudeSession implements OutsideSession {
     }
   }
 
+  private onRead(uuid: string): void {
+    this.unread.delete(uuid);
+    // Turns run in order: once it reads this turn's message, the ones before it are over.
+    if (this.pending?.message === uuid) this.owed = 0;
+  }
+
   private onResult(line: Record<string, unknown>): void {
     this.flushUsage();
     if (this.owed > 0) {
@@ -455,8 +479,12 @@ class ClaudeSession implements OutsideSession {
     }
     const pending = this.pending;
     if (!pending) return;
-    this.pending = null;
     const failed = line.is_error === true || (typeof line.subtype === 'string' && line.subtype.startsWith('error'));
+    this.unread.delete(pending.message);
+    // A message sent as the turn ended is still to be answered, so for the caller the turn goes on.
+    if (!failed && this.unread.size) return;
+    this.unread.clear();
+    this.pending = null;
     const reported = typeof line.result === 'string' ? line.result : '';
     const errors = Array.isArray(line.errors) ? line.errors.filter((item): item is string => typeof item === 'string').join('; ') : '';
     if (pending.interrupted) pending.resolve({ end: 'stopped', text: pending.lastText });
@@ -481,6 +509,12 @@ class ClaudeSession implements OutsideSession {
     if (request?.subtype === 'can_use_tool' && typeof request.tool_name === 'string') {
       const input = (request.input as Record<string, unknown>) ?? {};
       const toolUseId = typeof request.tool_use_id === 'string' ? request.tool_use_id : '';
+      const questions = request.tool_name === 'AskUserQuestion' ? readQuestions(input.questions) : [];
+      if (questions.length) {
+        this.asks.set(requestId, { input, toolUseId });
+        this.emit({ type: 'ask', ask: { id: requestId, kind: 'question', title: questions[0]!.question, questions } });
+        return;
+      }
       this.asks.set(requestId, { input, toolUseId });
       this.emit({
         type: 'ask',
@@ -523,6 +557,16 @@ function mergeUsage(current: OutsideUsage, raw: unknown): OutsideUsage {
     outputTokens: Math.max(current.outputTokens ?? 0, output),
     cachedTokens: Math.max(current.cachedTokens ?? 0, cacheRead),
   };
+}
+
+/** The questions of its question tool, leaving out what is not one. */
+function readQuestions(raw: unknown): NonNullable<OutsideAsk['questions']> {
+  return (Array.isArray(raw) ? (raw as Array<Record<string, unknown> | null>) : []).flatMap((item) => {
+    if (typeof item?.question !== 'string') return [];
+    const options = (Array.isArray(item.options) ? (item.options as Array<Record<string, unknown> | null>) : []).flatMap((option) =>
+      typeof option?.label === 'string' ? [{ label: option.label, ...(typeof option.description === 'string' ? { description: option.description } : {}) }] : []);
+    return [{ question: item.question, options, ...(typeof item.header === 'string' ? { header: item.header } : {}), ...(item.multiSelect === true ? { allowMultiple: true } : {}) }];
+  });
 }
 
 function toolText(content: unknown): string {

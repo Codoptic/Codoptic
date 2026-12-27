@@ -1,3 +1,4 @@
+import { OUTSIDE_AGENTS } from '@/lib/agents/outside/types';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -103,7 +104,8 @@ export async function startRunTool(host: ToolHost, call: ToolCall, ctx: CodeAgen
   if (copy) keepRunCopy(copy, title);
   const note = copy ? `\n\nYou work in your own copy of ${project.name}, on the branch ${copy.branch}, because another run works in the project itself. Everything you leave is committed to that branch when you end; do not switch branches or merge.` : '';
   const goal = str(call.input.goal).trim();
-  const started = await startDetachedRun({ projectRoot: copy?.path ?? project.root, projectName: project.name, prompt: `${prompt}${note}`, mode, startedBy: ctx.sessionId, ...(goal && mode === 'code' ? { goal: { condition: goal } } : {}) });
+  const agent = mode === 'code' ? OUTSIDE_AGENTS.find((id) => id === call.input.agent) : undefined;
+  const started = await startDetachedRun({ projectRoot: copy?.path ?? project.root, projectName: project.name, prompt: `${prompt}${note}`, mode, startedBy: ctx.sessionId, ...(goal && mode === 'code' ? { goal: { condition: goal } } : {}), ...(agent ? { agent: { id: agent } } : {}) });
   if (!started.ok) return refuse(`The run could not be started: ${started.error}`);
   return { content: `Started run ${started.runId} in ${project.name}${copy ? `, in its own copy on branch ${copy.branch}. When it ends, bring its work in with merge_branch ${copy.branch}` : ''}. It goes on whatever this conversation does. Carry on with your own work, or wait_for with runId "${started.runId}" (several ids separated by commas: the first to end wakes you).` };
 }

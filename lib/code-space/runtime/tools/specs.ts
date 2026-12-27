@@ -1,3 +1,4 @@
+import { OUTSIDE_AGENTS } from '@/lib/agents/outside/types';
 import { RUN_COMMAND_DESCRIPTION } from './runCommandText';
 import { type ToolSpec } from '@/lib/agent/providers';
 import { FREE_ROUTER_TOOL_SPECS } from '../freeRouterTools';
@@ -260,6 +261,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         mode: { type: 'string', enum: ['code', 'plan', 'ask'] },
         goal: { type: 'string', description: 'Keep it going until this condition holds, checked by a separate model.' },
         ownCopy: { type: 'boolean', description: 'Work in a copy on a branch even when the project is free.' },
+        agent: { type: 'string', enum: [...OUTSIDE_AGENTS], description: 'Let another coding agent on this Mac do the work, on the person\'s own plan. Only when the person asked for that agent.' },
       },
       required: ['task'],
     },

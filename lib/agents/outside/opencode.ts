@@ -453,7 +453,7 @@ class OpenCodeSession implements OutsideSession {
         const labels = fields.filter(isObj).map((field) => firstStr(field.title, field.key) ?? '').filter(Boolean);
         this.input.onSignal({
           type: 'ask',
-          ask: { id, kind: 'question', title: firstStr(form.title) ?? 'Question', ...(labels.length ? { detail: labels.join(', ') } : {}), ...(options?.length ? { options } : {}) },
+          ask: { id, kind: 'question', title: firstStr(form.title) ?? 'Question', questions: fields.filter(isObj).map((field) => ({ question: firstStr(field.title, field.key) ?? firstStr(form.title) ?? 'Question', options: (Array.isArray(field.options) ? field.options.filter(isObj) : []).flatMap((option) => { const label = firstStr(option.label); return label ? [{ label }] : []; }) })), ...(labels.length ? { detail: labels.join(', ') } : {}), ...(options?.length ? { options } : {}) },
         });
         return;
       }

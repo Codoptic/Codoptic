@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolImage } from '@/lib/agent/providers/types';
+import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { recordUsage } from '@/lib/analytics/ledger';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget, scheduleBudgetCheck } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
@@ -158,8 +159,8 @@ export class OutsideLoop extends CodeAgentLoop {
       const said = this.outbox;
       const turn = await this.turn(ctx, opts, holder);
       if (turn.used) return this.budgetStop(holder, turn.used);
-      if (turn.question) {
-        ctx.planClarification = { questions: [turn.question] };
+      if (turn.questions) {
+        ctx.planClarification = { questions: turn.questions };
         return this.stopped('awaiting_user', 'It asked a question.');
       }
       if (opts.signal?.aborted) return this.stopped('aborted', 'Run stopped.');
@@ -218,10 +219,10 @@ export class OutsideLoop extends CodeAgentLoop {
     }));
   }
 
-  private async turn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, holder: string): Promise<OutsideTurn & { used?: BudgetUse; question?: NonNullable<CodeAgentContext['planClarification']>['questions'][number] }> {
+  private async turn(ctx: CodeAgentContext, opts: CodeAgentLoopOptions, holder: string): Promise<OutsideTurn & { used?: BudgetUse; questions?: CodeSpaceClarifyingQuestion[] }> {
     const { agent, model } = this.start;
     let used: BudgetUse | undefined;
-    let question: NonNullable<CodeAgentContext['planClarification']>['questions'][number] | undefined;
+    let questions: CodeSpaceClarifyingQuestion[] | undefined;
     let words = '';
     let calls: string[] = [];
     let repliedAt = Date.now();
@@ -276,7 +277,7 @@ export class OutsideLoop extends CodeAgentLoop {
         later(async () => (await import('@/lib/agents/outside/allowances')).noteAllowance(agent.id, event.allowance));
       } else if (event.type === 'ask') {
         if (event.ask.kind === 'question') {
-          question ??= { id: `clarify:${ctx.runId}:${event.ask.id}`, question: event.ask.detail || event.ask.title, choices: event.ask.options ?? [], ...(event.ask.options?.length ? { options: event.ask.options.map((label) => ({ label })) } : {}) };
+          questions ??= asQuestions(ctx.runId, event.ask);
           // The answer comes with the person's next message, which may be days away: the program does not wait for it.
           void this.session?.interrupt();
         } else void this.permit(ctx, event.ask);
@@ -319,7 +320,7 @@ export class OutsideLoop extends CodeAgentLoop {
     if (this.conversation) await this.start.keep(this.conversation).catch(() => undefined);
     // A program that ended its turn has nothing left to say to; the next message starts it again where it was.
     if (turn.end === 'failed') await this.close();
-    return { ...turn, ...(used ? { used } : {}), ...(question ? { question } : {}) };
+    return { ...turn, ...(used ? { used } : {}), ...(questions?.length ? { questions } : {}) };
   }
 
   /** Everything it has not been told, as one message. */
@@ -380,6 +381,12 @@ export class OutsideLoop extends CodeAgentLoop {
     }
     await this.session?.answer(ask.id, { allow, ...(why ? { text: why } : {}) }).catch(() => undefined);
   }
+}
+
+/** What it asks, in the shape of Codoptic's own questions, so the Mac, the phone and the alerts show them the same way. */
+function asQuestions(runId: string, ask: OutsideAsk): CodeSpaceClarifyingQuestion[] {
+  const asked = ask.questions?.length ? ask.questions : [{ question: ask.detail || ask.title, options: (ask.options ?? []).map((label) => ({ label })) }];
+  return asked.map((item, index) => ({ ...item, id: `clarify:${runId}:${ask.id}:${index}`, choices: item.options.map((option) => option.label) }));
 }
 
 /** The words of a session an agent has not seen, newest kept when they are long. */

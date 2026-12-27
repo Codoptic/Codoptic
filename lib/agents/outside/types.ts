@@ -50,6 +50,8 @@ export interface OutsideAsk {
   /** The command, file or question itself. */
   detail?: string;
   options?: string[];
+  /** Each question it asks at once, when there can be several. */
+  questions?: Array<{ header?: string; question: string; options: Array<{ label: string; description?: string }>; allowMultiple?: boolean }>;
 }
 
 /** What a program reports while it works, the same for all of them. */

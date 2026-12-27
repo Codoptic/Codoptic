@@ -54,6 +54,11 @@ async function scenario(text) {
     const text = reply.behavior === 'allow' ? 'wrote' : 'refused: ' + reply.message;
     out({ type: 'assistant', message: { id: 'msg4', model: 'claude-fake', content: [{ type: 'text', text }], usage: usage(5, 1) } });
     out({ type: 'result', subtype: 'success', is_error: false, result: text });
+  } else if (word === 'question') {
+    const input = { questions: [{ question: 'Red or blue?', header: 'Colour', multiSelect: false, options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }] }] };
+    out({ type: 'control_request', request_id: 'q-1', request: { subtype: 'can_use_tool', tool_name: 'AskUserQuestion', input, tool_use_id: 'tu10' } });
+    await new Promise((resolve) => (interrupt = resolve));
+    out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['Interrupted'] });
   } else if (word === 'slow') {
     out({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'part' } } });
     const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
@@ -108,7 +113,7 @@ rl.on('line', (line) => {
   }
   if (msg.type === 'user') {
     const text = typeof msg.message.content === 'string' ? msg.message.content : '';
-    chain = chain.then(() => scenario(text));
+    chain = chain.then(() => { out({ type: 'user', uuid: msg.uuid, isReplay: true, message: msg.message }); return scenario(text); });
   }
 });
 `;
@@ -189,12 +194,23 @@ describe("Claude Code as another agent's program", () => {
     expect((await readLog())[0]?.flags).toContain('abc-123');
   });
 
-  it('leaves a message sent during a turn to the caller, for when the turn is over', async () => {
+  it('answers a message sent during a turn before the turn is over', async () => {
     const session = await open(await fake());
     const turn = session.send('long one');
-    expect(await session.steer('more')).toBe('next');
-    expect(await turn).toEqual({ end: 'done', text: 'one' });
-    expect(await session.send('more')).toMatchObject({ end: 'done', text: 'echo:more' });
+    expect(await session.steer('more')).toBe('now');
+    expect(await turn).toEqual({ end: 'done', text: 'echo:more' });
+    expect(await session.steer('late')).toBe('next');
+    expect(await session.send('again')).toMatchObject({ end: 'done', text: 'echo:again' });
+  });
+
+  it('does not take the end of an interrupted turn, or of a message it had not read, for the next one', async () => {
+    const session = await open(await fake());
+    const turn = session.send('slow');
+    await vi.waitFor(() => expect(texts()).toContain('part'));
+    await session.steer('unread');
+    await session.interrupt();
+    expect(await turn).toEqual({ end: 'stopped', text: 'part' });
+    expect(await session.send('fresh')).toMatchObject({ end: 'done', text: 'echo:fresh' });
   });
 
   it('ends a turn on interrupt, and ends the whole process group on close', async () => {
@@ -227,6 +243,15 @@ describe("Claude Code as another agent's program", () => {
     expect(await turn).toEqual({ end: 'done', text: 'wrote' });
   });
 
+  it('hands on its questions whole, and can be stopped while it waits', async () => {
+    const session = await open(await fake());
+    const turn = session.send('question');
+    await vi.waitFor(() => expect(signals).toContainEqual({ type: 'ask', ask: { id: 'q-1', kind: 'question', title: 'Red or blue?', questions: [{ header: 'Colour', question: 'Red or blue?', options: [{ label: 'Red', description: 'Warm' }, { label: 'Blue' }] }] } }));
+    await session.interrupt();
+    expect((await turn).end).toBe('stopped');
+    expect(await session.send('Blue')).toMatchObject({ end: 'done', text: 'echo:Blue' });
+  });
+
   it('refuses a permission ask with the reason the person gives', async () => {
     const session = await open(await fake());
     const turn = session.send('ask-refuse');
@@ -254,20 +279,20 @@ describe("Claude Code as another agent's program", () => {
 
   it('gives the exact flags for full, guarded and readOnly', () => {
     expect(claudeArgs({ access: 'full' })).toEqual([
-      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
-      '--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions',
+      '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
+      '--permission-mode', 'bypassPermissions', '--allow-dangerously-skip-permissions', '--permission-prompt-tool', 'stdio',
     ]);
-    expect(claudeArgs({ access: 'guarded' }).slice(7)).toEqual(['--permission-mode', 'auto', '--permission-prompts', 'host']);
-    expect(claudeArgs({ access: 'full', readOnly: true }).slice(7)).toEqual(['--permission-mode', 'plan']);
-    expect(claudeArgs({ access: 'guarded', model: 'sonnet', effort: 'high', resume: 'x' }).slice(7)).toEqual([
-      '--permission-mode', 'auto', '--permission-prompts', 'host', '--model', 'sonnet', '--effort', 'high', '--resume', 'x',
+    expect(claudeArgs({ access: 'guarded' }).slice(8)).toEqual(['--permission-mode', 'auto', '--permission-prompt-tool', 'stdio']);
+    expect(claudeArgs({ access: 'full', readOnly: true }).slice(8)).toEqual(['--permission-mode', 'plan', '--permission-prompt-tool', 'stdio']);
+    expect(claudeArgs({ access: 'guarded', model: 'sonnet', effort: 'high', resume: 'x' }).slice(8)).toEqual([
+      '--permission-mode', 'auto', '--permission-prompt-tool', 'stdio', '--model', 'sonnet', '--effort', 'high', '--resume', 'x',
     ]);
   });
 
   it('starts the program with the flags for the chosen access', async () => {
     await open(await fake(), { access: 'guarded' });
     const flags: string[] = (await readLog())[0]?.flags ?? [];
-    expect(flags).toEqual(expect.arrayContaining(['--permission-mode', 'auto', '--permission-prompts', 'host']));
+    expect(flags).toEqual(expect.arrayContaining(['--permission-mode', 'auto', '--permission-prompt-tool', 'stdio']));
     expect(flags).not.toContain('bypassPermissions');
   });
 
