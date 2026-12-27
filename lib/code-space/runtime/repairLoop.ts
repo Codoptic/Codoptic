@@ -26,8 +26,6 @@ export interface RepairRunParams {
   runId: string;
   maxAttempts?: number;
   repeatedFailureLimit?: number;
-  /** A reviewer's concern, given to the first repair attempt with the failures. */
-  reviewerNote?: string;
 }
 
 /** Why the repair loop stopped while something still failed, for the run record. */
@@ -105,7 +103,7 @@ export class RepairLoop {
       const before = codeState(params.ctx);
       const feedback = [
         ...(idle ? ['Your last attempt changed no file, so the failure stands. Read the file named in it and change it.'] : []),
-        this.buildFeedback(failures, attempts, attempts === 1 ? params.reviewerNote : undefined),
+        this.buildFeedback(failures, attempts),
       ].join('\n\n');
       const turn = await params.loop.continueWith(feedback, params.ctx, params.loopOptions);
       const after = codeState(params.ctx);
@@ -145,7 +143,7 @@ export class RepairLoop {
     return { results, attempts, repaired, ...(repaired || !this.shouldRepair(results) ? {} : { stopReason }) };
   }
 
-  private buildFeedback(failures: ValidationRunResult[], attempt: number, reviewerNote?: string): string {
+  private buildFeedback(failures: ValidationRunResult[], attempt: number): string {
     const blocks = failures.map((failure) => {
       const output = failure.output.length > MAX_FEEDBACK_OUTPUT ? `${failure.output.slice(0, MAX_FEEDBACK_OUTPUT)}\n…[truncated; read full output via read_artifact id=${failure.artifact?.artifactId ?? 'n/a'}]` : failure.output;
       const before = failure.outputBefore?.trim()
@@ -158,7 +156,6 @@ export class RepairLoop {
       '',
       blocks.join('\n\n'),
       '',
-      ...(reviewerNote ? [`An independent reviewer of this change also reported: ${reviewerNote}`, 'Check whether it holds and fix it if it does.', ''] : []),
       'After fixing, the validation commands will be run again. When done, call attempt_completion.',
     ].join('\n');
   }

@@ -130,18 +130,6 @@ describe('RepairLoop', () => {
     expect(result.stopReason).toBe('attempt-ceiling');
   });
 
-  it('gives a reviewer note to the first attempt only', async () => {
-    const edits = editingCtx(['v1', 'v2']);
-    let n = 0;
-    const params = makeParams({ ...edits, maxAttempts: 2, reviewerNote: 'countSentences splits U.S.', runValidation: vi.fn(async () => [failingWith(`not ok 1 - x\n  actual: ${++n}`)]) });
-
-    await new RepairLoop().run(params);
-
-    const calls = edits.continueWith.mock.calls as unknown as [string][];
-    expect(calls[0]![0]).toContain('countSentences splits U.S.');
-    expect(calls[1]![0]).not.toContain('countSentences splits U.S.');
-  });
-
   it('stops when the model completes with success: false and changes nothing: the failure is not its to fix', async () => {
     const edits = editingCtx(['v1']);
     const continueWith = vi.fn(async () => ({ completed: true, success: false }));

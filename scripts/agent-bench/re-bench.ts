@@ -254,7 +254,7 @@ export function gradeB(task: ReTask, dir: string): RebuildScore {
     // void the run: sys3b's rebuild hit the 180 s kill mid-run and printed no summary to grade.
     const at = baseArgs.indexOf('--test');
     const args = at < 0 ? baseArgs : [...baseArgs.slice(0, at + 1), '--test-timeout=20000', '--test-force-exit', ...baseArgs.slice(at + 1)];
-    const res = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 180_000, env: { ...process.env, NODE_ENV: 'test' } });
+    const res = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8', timeout: 180_000, maxBuffer: 256 * 1024 * 1024, env: { ...process.env, NODE_ENV: 'test' } });
     const out = `${res.stdout ?? ''}${res.stderr ?? ''}`;
     // node:test prints "ℹ pass N"; vitest prints one "Tests  F failed | P passed (T)" line.
     const vitest = /^\s*Tests\s+(.+?)\(\d+\)/m.exec(out.replace(/\u001b\[[0-9;]*m/g, ''))?.[1];

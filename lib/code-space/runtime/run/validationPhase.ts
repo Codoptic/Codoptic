@@ -225,6 +225,34 @@ export async function runValidationPhase(
         ...(await runScreenChecks()),
       ];
 
+  // Structure for the learning step after the run (learning/proposeLessons.ts): corrections made, and a failed check that later passed.
+  const failedBeforeRepair = validationRuns.some((run) => run.status === 'failed');
+  let corrections = 0;
+  let leftFailing = new Set<string>();
+  const repair = async () => {
+    await emitRuntime('plan.updated', { phase: 'repairing' });
+    const outcome = await host.repairLoop.run({
+      loop,
+      ctx,
+      loopOptions,
+      initialResults: validationRuns,
+      runValidation: () =>
+        verifier
+          .progressiveValidate(root, runId, validationCommands, signal)
+          .then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal))
+          .then(async (results) => [...results, ...(await runScreenChecks())]),
+      emit,
+      emitRuntime,
+      runId,
+    });
+    corrections += outcome.attempts;
+    validationRuns = outcome.results;
+    leftFailing = new Set(validationRuns.flatMap((run) => (run.status === 'failed' ? [run.command] : [])));
+  };
+  // Failures first, reviewers after: they read the code as it will stay. Sent out while the run's own tests failed, three
+  // reviewers spent five minutes finding out why, and the author got the failure only after that (27 Dec 2026, cut off by the clock).
+  if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) await repair();
+
   // Step 3: generate + run focused test scripts via a test-writer subagent (in .agent/tests/<runId>/),
   // then a clean-context critic, for a large change that is not comments only.
   const helperPolicy = documentationOnly
@@ -364,48 +392,23 @@ export async function runValidationPhase(
 
   // A reviewer's concern goes back to the agent, as a reviewer's comment does in a pull request. It used to reach only
   // the final message: in re-bench round 4 the critic named the failing function exactly, and nothing acted on it.
-  // When validation failed, the repair loop carries the concern with the failures; otherwise the agent gets one turn
-  // to check it, fix it if it holds or say why not, and validation runs again.
+  // The agent gets one turn to check it, fix it if it holds or say why not, and validation runs again.
   let summary = params.loopSummary ?? '';
   // A goal's own rounds are over by now: what they left open is reported, not sent back again.
   const goalChecked = Boolean(ctx.independent);
   let concernSentBack = false;
-  // Structure for the learning step after the run (learning/proposeLessons.ts): corrections made, and a failed check that later passed.
-  const failedBeforeRepair = validationRuns.some((run) => run.status === 'failed');
-  let corrections = 0;
-  if (!host.repairLoop.shouldRepair(validationRuns)) {
-    const followUp = await followUpOnReviewerConcern({ concern: criticConcern, ctx, loop, loopOptions, signal, emitRuntime });
-    if (followUp) {
-      concernSentBack = true;
-      corrections += 1;
-      if (followUp.summary.trim()) summary = followUp.summary;
-      // Still prose only after the fix: nothing to build or test (the follow-up may have touched code, then it does).
-      if (!(await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()))))
-        validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
-    }
+  const followUp = await followUpOnReviewerConcern({ concern: criticConcern, ctx, loop, loopOptions, signal, emitRuntime });
+  if (followUp) {
+    concernSentBack = true;
+    corrections += 1;
+    if (followUp.summary.trim()) summary = followUp.summary;
+    // Still prose only after the fix: nothing to build or test (the follow-up may have touched code, then it does).
+    if (!(await changedOnlyDocumentation(root, Array.from(ctx.ledger.keys()))))
+      validationRuns = [...(await runAndEmitValidation(host, root, runId, progressiveOrder(validationCommands), signal, emit, emitRuntime, ctx)), ...(await runScreenChecks())];
   }
 
-  if (host.repairLoop.shouldRepair(validationRuns) && ctx.ledger.size) {
-    await emitRuntime('plan.updated', { phase: 'repairing' });
-    const repair = await host.repairLoop.run({
-      loop,
-      ctx,
-      loopOptions,
-      initialResults: validationRuns,
-      runValidation: () =>
-        verifier
-          .progressiveValidate(root, runId, validationCommands, signal)
-          .then((results) => withBaseline(host, root, runId, ctx, validationCommands, results, signal))
-          .then(async (results) => [...results, ...(await runScreenChecks())]),
-      emit,
-      emitRuntime,
-      runId,
-      reviewerNote: criticConcern && !concernSentBack ? criticConcern : undefined,
-    });
-    corrections += repair.attempts;
-    if (repair.attempts && criticConcern) concernSentBack = true;
-    validationRuns = repair.results;
-  }
+  // The turns since may have broken something. What failed before them, and could not be fixed then, is not tried again.
+  if (ctx.ledger.size && validationRuns.some((run) => run.status === 'failed' && !leftFailing.has(run.command))) await repair();
 
   // Not beside the reviewers: it writes its probes into the project and puts the original files back for a moment to compare.
   // Last, on the code as it will be left: does it do what was asked? Its author's tests cannot say, and neither can a review of the diff.
