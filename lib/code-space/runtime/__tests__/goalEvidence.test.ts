@@ -1,0 +1,79 @@
+import { appendFile, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { GoalEvidence } from '../goalEvidence';
+
+let dir: string;
+const saved = process.env.CODOPTIC_STATE_DIR;
+const goal = { sessionId: 's', createdAt: 1 };
+const files = new Map<string, { afterContent: string }>();
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), '.tmp-goal-evidence-'));
+  process.env.CODOPTIC_STATE_DIR = dir;
+  files.clear();
+});
+afterEach(async () => {
+  if (saved === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = saved;
+  await rm(dir, { recursive: true, force: true });
+});
+const run = (command: string) => ({ name: 'run_command', input: { command } });
+const read = (file: string) => ({ name: 'read_file', input: { path: file } });
+
+describe("a goal's own record of what its tools returned", () => {
+  it('still shows a proof from the first hour after hundreds of later calls and a restart', async () => {
+    const first = await GoalEvidence.open(goal, files);
+    first.note(run('node check-r3.mjs'), { content: 'R3 holds: 12 of 12' }, files);
+    for (let index = 0; index < 300; index += 1) first.note(read(`src/${index}.ts`), { content: 'x'.repeat(4_000) }, files);
+    await first.saved();
+    const again = await GoalEvidence.open(goal, files);
+    const text = again.text();
+    expect(text).toContain('R3 holds: 12 of 12');
+    expect(text).toContain('src/299.ts');
+    expect(text.length).toBeLessThan(125_000);
+    expect(text).toMatch(/^\(\d+ earlier calls are left out\.\)/);
+    expect(text.indexOf('R3 holds')).toBeLessThan(text.indexOf('src/299.ts'));
+    // Another goal in the same conversation starts with nothing.
+    expect((await GoalEvidence.open({ ...goal, createdAt: 2 }, files)).text()).toBe('(The agent called no tools.)');
+  });
+
+  it('says which files changed after a call, and gives only the last answer of the same call', async () => {
+    const evidence = await GoalEvidence.open(goal, files);
+    evidence.note(run('npm test'), { content: '3 failed', isError: true }, files);
+    files.set('a.ts', { afterContent: 'one' });
+    evidence.note({ name: 'edit_file', input: { path: 'a.ts' } }, { content: 'Edited a.ts' }, files);
+    evidence.note(run('npm test'), { content: 'all passed' }, files);
+    expect(evidence.text()).not.toContain('3 failed');
+    expect(evidence.text()).not.toContain('Files changed after');
+    files.set('b.ts', { afterContent: 'two' });
+    evidence.note({ name: 'edit_file', input: { path: 'b.ts' } }, { content: 'Edited b.ts' }, files);
+    expect(evidence.text()).toContain('{"command":"npm test"}\n[Files changed after this call: b.ts]\nall passed');
+    await evidence.saved();
+  });
+
+  it('counts new outcomes and changed files as progress, and not failures, repeats or other timings', async () => {
+    const evidence = await GoalEvidence.open(goal, files);
+    evidence.note(run('npm test'), { content: '10 passed in 1.2 s' }, files);
+    const before = evidence.progress();
+    for (const file of ['a.ts', 'b.ts', 'c.ts']) evidence.note({ name: 'edit_file', input: { path: file } }, { content: 'edit #2 has no replace string', isError: true }, files);
+    evidence.note(run('npm test'), { content: '10 passed in 3.4 s' }, files);
+    expect(evidence.progress()).toBe(before);
+    files.set('a.ts', { afterContent: 'one' });
+    evidence.note({ name: 'edit_file', input: { path: 'a.ts' } }, { content: 'Edited' }, files);
+    expect(evidence.progress()).not.toBe(before);
+    await evidence.saved();
+    expect((await GoalEvidence.open(goal, files)).progress()).toBe(evidence.progress());
+  });
+
+  it('survives a line a crash cut short, and keeps the file to its owner', async () => {
+    const evidence = await GoalEvidence.open(goal, files);
+    evidence.note(run('a'), { content: 'kept' }, files);
+    await evidence.saved();
+    const folder = path.join(dir, '_goals', 'evidence');
+    const file = path.join(folder, (await readdir(folder))[0]!);
+    await appendFile(file, '{"n":2,"at":');
+    expect((await GoalEvidence.open(goal, files)).text()).toContain('kept');
+    expect((await stat(file)).mode & 0o077).toBe(0);
+    expect(await readFile(file, 'utf8')).toContain('kept');
+  });
+});

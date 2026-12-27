@@ -265,6 +265,8 @@ export interface CodeAgentContext {
   independent?: import('../independentTests/round').IndependentState;
   /** What this run's result will be checked for, agreed before the work began (independentTests/brief.ts). */
   agreedPoints?: import('../independentTests/tester').Point[];
+  /** A goal's own record of what its tools returned, which summing up the conversation does not touch. */
+  goalEvidence?: import('../goalEvidence').GoalEvidence;
   /** Throwaway files this run wrote under .agent/scratch/ (shared with its helpers); deleted when the run ends. */
   scratchFiles?: Set<string>;
   /** New files that were refused once as looking like throwaway checks; writing one again keeps it in the project. */

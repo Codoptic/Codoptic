@@ -88,6 +88,7 @@ import type { RuntimeHost } from './host';
 import { driveToGoal, throughOutages } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
+import { GoalEvidence } from '../goalEvidence';
 import { closeRunTime, updateGoal, updateRun, type GoalRecord } from '../goalStore';
 import { prepareBrief } from '../independentTests/brief';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
@@ -626,6 +627,7 @@ async function runCode(
 
   // A goal starts from its facts: the documentation it depends on and the list its result is checked against. A goal that goes on
   // already has both in its conversation.
+  if (goal) ctx.goalEvidence = await GoalEvidence.open(goal, ledger);
   if (goal?.points) ctx.agreedPoints = goal.points;
   else if (goal && !goal.usedMs && request.autonomy !== 'suggest_only' && !options.resumed) {
     const brief = await prepareBrief(ctx, { session, prompt, condition: goal.condition, signal });
@@ -649,6 +651,7 @@ async function runCode(
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
   takeFinishRequest(runId);
+  await ctx.goalEvidence?.saved();
   // A run that made all the changes its caller allowed is not finished: it waits for a message to go on.
   if (loopResult.stopReason === 'turns_exhausted' && !goal && request.sessionId && !signal?.aborted) {
     await updateRun(request.sessionId, (record) => {

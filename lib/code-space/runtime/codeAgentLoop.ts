@@ -1911,6 +1911,7 @@ export class CodeAgentLoop {
         }
         const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : call.name === 'run_command' ? await modelCopy({ line: String(call.input.command ?? '').trim(), content: result.content, isError: result.isError, artifactId: result.artifactId }) : result.content;
         toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
+        ctx.goalEvidence?.note(call, { content: result.content, isError: result.isError }, ctx.ledger);
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];

@@ -57,6 +57,8 @@ export interface GoalRecord {
   checklist?: string[];
   /** What the result is checked for, agreed before the work began. Kept, so a restarted run is held to the same list. */
   points?: Array<{ id: string; requirement: string; example: string; expected: string; asked?: string; passage?: string }>;
+  /** How long it has got no further, kept so that a wait or a restart does not start the count again. */
+  stall?: { mark: string; idle: number; rests: number; giveUps: number };
   /** Restarts after a server stop since the run last completed a turn. */
   restartsWithoutProgress: number;
   /** The request that started it, without its key: what a restart runs again. */
@@ -72,7 +74,7 @@ const HOUR = 60 * 60_000;
 export const DEFAULT_GOAL_HOURS = 90 * 24;
 export const MAX_GOAL_HOURS = DEFAULT_GOAL_HOURS;
 const CHECKS_KEPT = 50;
-const CONDITION_CHARS = 8_000;
+const CONDITION_CHARS = 40_000;
 
 const RecordSchema = z.object({
   version: z.literal(1),
@@ -93,6 +95,7 @@ const RecordSchema = z.object({
   checkCount: z.number(),
   checklist: z.array(z.string()).optional(),
   points: z.array(z.object({ id: z.string(), requirement: z.string(), example: z.string(), expected: z.string(), asked: z.string().optional(), passage: z.string().optional() })).optional(),
+  stall: z.object({ mark: z.string(), idle: z.number(), rests: z.number(), giveUps: z.number() }).optional(),
   restartsWithoutProgress: z.number(),
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
   keyTyped: z.boolean().optional(),

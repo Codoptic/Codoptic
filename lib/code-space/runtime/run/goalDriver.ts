@@ -193,6 +193,7 @@ const AFRESH = 'You are starting this again with a clear view: the earlier conve
 
 /** What the run has done so far, as counts: equal before and after a stretch of work means it did nothing. */
 export function progressMark(ctx: CodeAgentContext, loop: CodeAgentLoop): string {
+  if (ctx.goalEvidence) return ctx.goalEvidence.progress();
   const calls = loop.exportThread().reduce((sum, message) => sum + (message.toolCalls?.filter((call) => call.name !== 'attempt_completion').length ?? 0), 0);
   const written = Array.from(ctx.ledger.values()).reduce((sum, entry) => sum + entry.afterContent.length, 0);
   return `${calls}:${ctx.ledger.size}:${written}`;
@@ -228,10 +229,8 @@ export async function driveToGoal(input: {
   const work = (start: () => Promise<CodeAgentLoopResult>) =>
     throughOutages(start, () => loop.run(ctx, options), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, { signal, waitUnitMs: input.waitUnitMs, tellLong, refused: () => loop.startAfresh() });
   let result = await work(() => loop.run(ctx, options));
-  let idle = 0;
-  let rests = 0;
-  let mark = '';
-  let giveUps = 0;
+  // Carried over from the run before: a goal that slept and woke, or was restarted, is as stuck as it was.
+  let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
   for (;;) {
@@ -249,17 +248,19 @@ export async function driveToGoal(input: {
       return result;
     }
     if (result.stopReason === 'spend_exhausted') {
-      await settle(goal.sessionId, 'failed', result.summary, ctx.emitRuntime, ctx.runId);
+      // Waiting, not failed: the next message goes on with this goal, its list and its judge. As failed it became an ordinary run.
+      await settle(goal.sessionId, 'waiting', result.summary, ctx.emitRuntime, ctx.runId);
       return result;
     }
     // The judge waits for background commands and helpers of this run: it must read their results, not what came before them.
     if ((await waitForRunningWork(ctx, { signal, unitMs: input.waitUnitMs ?? 60_000, work: input.runningWork })) === 'aborted') return { ...result, stopReason: 'aborted' };
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
+    await ctx.goalEvidence?.saved();
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text() }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       verdict = result.stopReason === 'completed' && !result.success && result.summary.trim() && checklist
@@ -302,6 +303,13 @@ export async function driveToGoal(input: {
         if (signal?.aborted) return { ...result, stopReason: 'aborted' };
         outcome = checkVerdict(second, agreed, ctx.autonomy);
       }
+      // No list was agreed at the start (the model could not be reached then), so the first one made is kept: a list made anew at
+      // each check, or after a restart, holds the same work to something else every time.
+      const made = second?.result.points;
+      if (!agreed && made?.length) {
+        ctx.agreedPoints = made;
+        await updateGoal(goal.sessionId, (current) => { if (current.runId === ctx.runId) current.points ??= made; });
+      }
       if (outcome.kind === 'faults' && second) {
         sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent(second.result)}`;
         gaveUp = second.rounds > GOAL_ROUNDS;
@@ -342,6 +350,7 @@ export async function driveToGoal(input: {
       current.checkCount += 1;
       if (checklist) current.checklist = checklist;
       if (checked.met) current.status = 'met';
+      current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps } : { mark, idle, rests, giveUps };
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
     });
     if (record && record.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(record));

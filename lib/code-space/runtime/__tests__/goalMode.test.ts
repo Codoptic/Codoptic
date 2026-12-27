@@ -368,6 +368,29 @@ describe('waiting out a provider outage', () => {
     expect(tellStuck).toHaveBeenCalledTimes(1);
   });
 
+  it('is as stuck after a wake or a restart as it was before, and shows the judge its own record of the work', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { GoalEvidence } = await import('../goalEvidence');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const evidence = await GoalEvidence.open(goal);
+    evidence.note({ name: 'run_command', input: { command: 'npm test' } }, { content: 'proof from the first hour' }, new Map());
+    const ctx = { runId: 'r', ledger: new Map(), goalEvidence: evidence, emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const shown: Array<string | undefined> = [];
+    // One check, then it sleeps: the count of checks without progress must not begin again each time.
+    const oneCheck = async () => {
+      const again = (await loadGoal('s-goal'))!;
+      const failing = { name: 'edit_file', input: { path: `${shown.length}.ts` } };
+      evidence.note(failing, { content: 'edit #2 has no replace string', isError: true }, new Map());
+      await driveToGoal({ goal: again, loop: { run: async () => ok, continueWith: async () => ({ ...ok, stopReason: 'asleep' }), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: async (_session, given) => (shown.push(given.evidence), { met: false, reason: 'not yet' }), independent: (async () => null) as never, waitUnitMs: 0.01 });
+      return (await loadGoal('s-goal'))!.stall;
+    };
+    expect(await oneCheck()).toMatchObject({ idle: 0, rests: 0 });
+    expect(await oneCheck()).toMatchObject({ idle: 1, rests: 0 });
+    expect(await oneCheck()).toMatchObject({ idle: 0, rests: 1 });
+    expect(shown[0]).toContain('proof from the first hour');
+  });
+
   // Mission 5, 26 December: "Task could not be completed." eighteen times, each answered with the same words.
   it('tells an agent that gave up which tests fail, and starts it again without its old attempts after the second time', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
