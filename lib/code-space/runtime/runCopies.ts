@@ -21,6 +21,8 @@ export function makeRunCopy(root: string, now = Date.now()): { ok: true; copy: R
 /** Saves what each of the copy's runs leaves behind. */
 export function keepRunCopy(copy: RunCopy, title: string): void {
   onRunSignal(({ run }) => {
-    if (run.projectRoot === copy.path && hasEnded(run.state)) commitWorktree(copy.path, title);
+    if (run.projectRoot !== copy.path || !hasEnded(run.state)) return;
+    const { problem } = commitWorktree(copy.path, title);
+    if (problem) console.error('[run copy] not saved', problem);
   });
 }
