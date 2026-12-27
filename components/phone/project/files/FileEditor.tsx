@@ -205,7 +205,7 @@ export function FileEditor({ projectId, view, onBack, onDirty, onSaved, onSaid }
             <Button tone="plain" onClick={() => setEditing(false)} className="min-h-11">Stop editing</Button>
           </>
         ) : (
-          <Button icon={Pencil} tone="change" onClick={() => setEditing(true)} className="min-h-11">Edit</Button>
+          <Button icon={Pencil} tone="go" onClick={() => setEditing(true)} className="min-h-11">Edit</Button>
         )}
         <span className="flex-1" />
         <IconButton icon={WrapText} label="Wrap long lines" tip="Wrap long lines" className="!h-11 !w-11" pressed={wrap} onClick={() => setWrap((now) => !now)} />
@@ -276,7 +276,7 @@ function Frame({ name, path, onBack, onShare, dirty, children }: { name: string;
         <IconButton icon={ChevronLeft} label="Back to files" tip="Back to the files" className="!h-11 !w-11" onClick={onBack} />
         <div className="min-w-0 flex-1">
           <p className="truncate text-base font-semibold text-ink-100" title={name}>{name}{dirty ? ' · not saved' : ''}</p>
-          <p className="truncate font-mono text-[13px] text-ink-400" title={path}>{path}</p>
+          {path.includes('/') && <p className="truncate font-mono text-[13px] text-ink-400" title={path}>{path}</p>}
         </div>
         <IconButton icon={Download} label="Share or download" tip="Share or download" className="!h-11 !w-11" onClick={onShare} />
       </div>

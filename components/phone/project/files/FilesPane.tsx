@@ -112,7 +112,7 @@ export function FilesPane({ project, onSaid }: PaneProps) {
     setBusy(true);
     const outcome = await changeFiles(project.id, body);
     setBusy(false);
-    onSaid(outcome as ActResult);
+    if (!(outcome.ok && outcome.undoId)) onSaid(outcome as ActResult);
     if (outcome.ok && outcome.undoId) setUndo({ id: outcome.undoId, said: outcome.said });
     return outcome;
   };
@@ -165,7 +165,7 @@ export function FilesPane({ project, onSaid }: PaneProps) {
             onDirty={setDirty}
             onSaid={onSaid}
             onSaved={(outcome) => {
-              onSaid(outcome as ActResult);
+              if (!(outcome.ok && outcome.undoId)) onSaid(outcome as ActResult);
               if (outcome.ok && outcome.undoId) setUndo({ id: outcome.undoId, said: outcome.said });
               void loadFolder(folder);
             }}
@@ -196,7 +196,7 @@ export function FilesPane({ project, onSaid }: PaneProps) {
       {undo && (
         <div role="status" className="mx-3 mb-2 flex items-center gap-3 rounded-lg border border-ink-600 bg-ink-900 px-3 py-2">
           <p className="min-w-0 flex-1 truncate text-[13px] text-ink-100">{undo.said}</p>
-          <Button tone="change" onClick={() => void undoLast()} busy={busy} className="min-h-11">Undo</Button>
+          <Button tone="go" onClick={() => void undoLast()} busy={busy} className="min-h-11">Undo</Button>
         </div>
       )}
 

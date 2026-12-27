@@ -70,7 +70,6 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
     const result = await doGit(project.id, action);
     setBusy(null);
     if (result.ok) {
-      setSaid(result.said);
       onSaid(result);
     } else setFailure(result.said);
     await load();
