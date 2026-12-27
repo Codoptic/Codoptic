@@ -2063,7 +2063,7 @@ export class CodeAgentLoop {
       // planner asked which test runner to use, because a skill it had read said that choice is the person's.
       this.askChecked = true;
       result = {
-        content: `${NOT_ASKED} Check your questions against the person's own message first:\n<message>\n${opts.task.slice(0, 2_000).replaceAll('</message>', '')}\n</message>\nIts words come before any skill or habit. If it already settles these questions, or asks you not to ask, decide the rest yourself, go on, and say what you assumed. If a question is still open and a wrong guess would waste real work, or the message asks you to check with them, call ask_clarifying_questions again with only those questions.`,
+        content: `${NOT_ASKED} Check your questions against the person's own message first:\n<message>\n${opts.task.slice(0, 2_000).replaceAll('</message>', '')}\n</message>\nDrop a question only when words in that message settle it, or when it says not to ask; those words come before any skill or habit. Every other question stands, because a guess there is not what the person asked for: call ask_clarifying_questions again now with the questions that stand. If none stands, go on with the work and say what you assumed.`,
         isError: true,
         recoverable: true,
       };
