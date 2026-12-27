@@ -11,94 +11,102 @@ import { useStage, type Frame } from './useStage';
 /**
  * Isometric Skyline. A city on a street grid, one block for each day. A busy day is a tower: its height is its strength and its
  * faces are stacked by kind. Lit windows are the day's replies and switch on one by one as the tower rises. Quiet days are low plots
- * with grass or a tree. Cars run along the streets, and the moon (or the sun by day) hangs above the haze. Drawn back to front.
+ * with grass or a tree. A year folds into four districts of about fourteen weeks, set as a 2 by 2 city with an avenue between them,
+ * where cars run and the light pools. Drawn back to front. The picker's preview shows the last fourteen days, filling its height.
  */
 
-/** Smallest stage height on the desktop, and the smallest a phone gets. */
 const MIN_H = 320;
 const MIN_H_PHONE = 240;
-/** Tallest tower and aerial, in tile widths. */
 const TOWER_TILES = 2.2;
 const AERIAL_TILES = 0.8;
+/** Height of the picker's preview, in px. */
+export const PREVIEW_H = 64;
+const PREVIEW_DAYS = 14;
+/** Tile height as a share of its width: a flatter angle, so the city's depth stays in the stage. */
+const TH_RATIO = 0.42;
+/** Avenue width between districts, in tiles. */
+const AVENUE = 2;
+/** Above this many weeks the range folds into four districts. */
+const FOLD_WEEKS = 30;
 
-/** Where each day sits on the screen and how big the city is for this stage. */
 export interface IsoLayout {
   cells: GridCell[];
-  /** Bands: a year on a phone folds into two stacked boards. */
-  bands: number;
-  perBand: number;
-  /** Width and height of one tile on the screen. */
+  /** Districts across and down: 1 by 1, or 2 by 2 for a folded year. */
+  dCols: number;
+  dRows: number;
+  /** Weeks in one district (columns of the district). */
+  perD: number;
+  /** Whole city in tiles, across (u) and down (v) once the districts are laid out. */
+  U: number;
+  V: number;
   tw: number;
   th: number;
-  /** Screen point of the tile at column 0, row 0 of band 0. */
   x0: number;
   y0: number;
-  /** Vertical distance from one band to the next. */
-  bandStep: number;
-  /** Space above the top band, for the tallest tower. */
   towerMax: number;
-  /** The height the picture needs without the minimum. */
   natural: number;
-  /** The stage height this layout is drawn at. */
   height: number;
-  /** Extra space above and below when the stage is taller than the picture needs. */
   oy: number;
   weeks: number;
+}
+
+/** Tile position of a day: its district and its place on the city, in tiles. */
+export function isoTile(L: IsoLayout, col: number, row: number): { u: number; v: number; d: number } {
+  const d = Math.floor(col / L.perD);
+  const c = col - d * L.perD;
+  const dc = d % L.dCols;
+  const dr = Math.floor(d / L.dCols);
+  return { u: dc * (L.perD + (L.dCols > 1 ? AVENUE : 0)) + c, v: dr * (7 + (L.dRows > 1 ? AVENUE : 0)) + row, d };
 }
 
 export function layoutIso(days: UsageDay[], w: number, phone: boolean): IsoLayout {
   const grid = gridLayout(days);
   const weeks = Math.max(1, grid.cols);
-  const bands = phone && weeks > 30 ? 2 : 1;
-  const perBand = Math.ceil(weeks / bands);
+  const fold = weeks > FOLD_WEEKS;
+  const dCols = fold ? 2 : 1;
+  const dRows = fold ? 2 : 1;
+  const perD = fold ? Math.ceil(weeks / 4) : weeks;
+  const U = dCols * perD + (dCols - 1) * (fold ? AVENUE : 0);
+  const V = dRows * 7 + (dRows - 1) * (fold ? AVENUE : 0);
   const pad = phone ? 8 : 14;
   const footer = 28;
   const availW = Math.max(1, w - pad * 2);
-  // The diamond's width is (perBand + 6) columns of half a tile each, plus one tile: the whole board fills the width.
-  const maxTw = phone ? 44 : 110;
-  // The largest tile that fills the width and keeps the picture within the height the Mac and phone allow.
   const maxH = phone ? availW * 1.6 : 520;
   const measure = (tw: number) => {
-    const th = tw * 0.5;
+    const th = tw * TH_RATIO;
     const towerMax = tw * (TOWER_TILES + AERIAL_TILES) + tw * 0.2;
-    const ext = (perBand + 5) * (th / 2) + th;
-    const gap = towerMax * 0.8;
-    return { th, towerMax, ext, gap, natural: pad + towerMax + bands * ext + (bands - 1) * gap + footer + pad };
+    const natural = pad + towerMax + ((U + V - 2) * th) / 2 + th + footer + pad;
+    return { th, towerMax, natural };
   };
-  let tw = Math.min(maxTw, (2 * availW) / (perBand + 8));
+  // The city fills the width: its diagonal is (U + V) half tiles across.
+  let tw = Math.min(phone ? 44 : 96, (2 * availW) / (U + V));
   while (tw > 6 && measure(tw).natural > maxH) tw -= 1;
-  const { th, towerMax, ext, gap, natural } = measure(tw);
-  const bandStep = ext + gap;
+  const { th, towerMax, natural } = measure(tw);
   const minH = phone ? MIN_H_PHONE : MIN_H;
   const height = Math.max(minH, natural);
   const oy = (height - natural) / 2;
-  const x0 = w / 2 - ((perBand - 7) * tw) / 4;
+  const x0 = w / 2 - ((U - V) * tw) / 4;
   const y0 = pad + towerMax + th / 2;
-  return { cells: grid.cells, bands, perBand, tw, th, x0, y0, bandStep, towerMax, natural, height, oy, weeks };
+  return { cells: grid.cells, dCols, dRows, perD, U, V, tw, th, x0, y0, towerMax, natural, height, oy, weeks };
 }
 
-/** Screen point of a ground position (column, row, band), at the centre of its tile. */
-function project(L: IsoLayout, col: number, row: number, band: number): { x: number; y: number } {
-  return { x: L.x0 + (col - row) * (L.tw / 2), y: L.y0 + (col + row) * (L.th / 2) + band * L.bandStep + L.oy };
-}
-
-function bandOf(L: IsoLayout, col: number): { band: number; c: number } {
-  const band = Math.floor(col / L.perBand);
-  return { band, c: col - band * L.perBand };
+/** Screen point of a tile centre. */
+function project(L: IsoLayout, u: number, v: number): { x: number; y: number } {
+  return { x: L.x0 + (u - v) * (L.tw / 2), y: L.y0 + ((u + v) * L.th) / 2 + L.oy };
 }
 
 /** Screen point of a day's tile centre. */
 export function isoCellPoint(L: IsoLayout, cell: Pick<GridCell, 'col' | 'row'>) {
-  const { band, c } = bandOf(L, cell.col);
-  return project(L, c, cell.row, band);
+  const t = isoTile(L, cell.col, cell.row);
+  return project(L, t.u, t.v);
 }
 
-/** How tall a day's tower is at full growth: its strength, from a low plot to the tallest tower. */
 function towerHeight(L: IsoLayout, level: number): number {
   return (0.12 + 0.88 * level) * L.tw * TOWER_TILES;
 }
 
-/** The kind with the most tokens that day, for the roof. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 function dominantKind(day: UsageDay): string {
   let best = 'chat';
   let bestV = -1;
@@ -112,61 +120,63 @@ function dominantKind(day: UsageDay): string {
 }
 
 interface Car {
-  lane: number;
-  band: number;
+  axis: 'u' | 'v';
+  fixed: number;
+  span: number;
   offset: number;
   speed: number;
   dir: 1 | -1;
   colour: string;
 }
 
-/** Cars on the streets: the street rows sit between the block rows (row k minus half), so they never sit inside a tower. */
+/** Cars on the avenues of a folded year, and on the street lanes of a single block. */
 function carsFor(L: IsoLayout, dark: boolean): Car[] {
   const out: Car[] = [];
   const palette = dark ? ['#ffd166', '#ff7fb0', '#6ec6ff', '#eceef6', '#8fd16a'] : ['#1f3fe0', '#b0246b', '#7a5600', '#12141c', '#3c7a1c'];
-  const per = Math.max(2, Math.round(L.perBand / 8));
-  for (let band = 0; band < L.bands; band++) {
-    for (const lane of [1, 3, 5]) {
-      for (let i = 0; i < per; i++) {
-        const k = band * 100 + lane * 10 + i;
-        out.push({
-          lane: lane - 0.5,
-          band,
-          offset: noise(k * 3.7) * (L.perBand + 1),
-          speed: 0.6 + noise(k * 1.9) * 0.9,
-          dir: lane % 2 ? 1 : -1,
-          colour: palette[k % palette.length]!,
-        });
-      }
+  let k = 0;
+  const add = (axis: 'u' | 'v', fixed: number, span: number, count: number) => {
+    for (let i = 0; i < count; i++, k++) {
+      out.push({ axis, fixed, span, offset: noise(k * 3.7) * span, speed: 0.6 + noise(k * 1.9) * 0.9, dir: k % 2 ? 1 : -1, colour: palette[k % palette.length]! });
     }
+  };
+  if (L.dCols > 1 || L.dRows > 1) {
+    // Avenues: one across the middle of the vertical avenue, one along the horizontal avenue.
+    add('v', L.perD + AVENUE / 2 - 0.5, L.V, 5);
+    add('u', 7 + AVENUE / 2 - 0.5, L.U, 6);
+  } else {
+    for (const lane of [1, 3, 5]) add('u', lane - 0.5, L.U, Math.max(2, Math.round(L.U / 8)));
   }
   return out;
 }
 
 interface Prepared {
   L: IsoLayout;
-  dayAt: Int32Array;
   kinds: string[];
   cars: Car[];
   strength: Uint8Array;
-  /** A stable token for this data and width, so the picked tower can be found. */
-  maxTokens: number;
+  /** Index into the days by (col, row), so a frame can find the day on a tile without a search. */
+  dayAt: Int32Array;
+  /** The first day (index) of each district, for its month label. */
+  districtFirst: (number | undefined)[];
 }
 
 function prepare(days: UsageDay[], w: number, phone: boolean, dark: boolean, kinds: string[]): Prepared {
   const L = layoutIso(days, w, phone);
   const dayAt = new Int32Array(L.weeks * 7).fill(-1);
   for (const c of L.cells) dayAt[c.col * 7 + c.row] = c.index;
-  // By quarters of the active days, as on GitHub, so one very busy day does not flatten the rest.
   const active = days.map((d) => d.tokens).filter((t) => t > 0).sort((a, b) => a - b);
   const quarter = (k: number) => active[Math.floor((active.length - 1) * k)] ?? 0;
   const bounds = [quarter(0.25), quarter(0.5), quarter(0.75)];
   const strength = new Uint8Array(days.length);
   for (let i = 0; i < days.length; i++) strength[i] = 1 + bounds.filter((b) => days[i]!.tokens > b).length;
-  return { L, dayAt, kinds, cars: carsFor(L, dark), strength, maxTokens: active[active.length - 1] ?? 0 };
+  const districtFirst: (number | undefined)[] = [undefined, undefined, undefined, undefined];
+  for (const c of L.cells) {
+    const d = Math.floor(c.col / L.perD);
+    if (d < 4 && (districtFirst[d] === undefined || c.index < districtFirst[d]!)) districtFirst[d] = c.index;
+  }
+  return { L, kinds, cars: carsFor(L, dark), strength, dayAt, districtFirst };
 }
 
-/** Full diamond of a tile at a ground centre. */
 function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, hw: number, hh: number) {
   ctx.beginPath();
   ctx.moveTo(x, y - hh);
@@ -176,7 +186,6 @@ function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, hw: number
   ctx.closePath();
 }
 
-/** Front faces of a block between two heights above its base, lit on the left. */
 function face(ctx: CanvasRenderingContext2D, x: number, y: number, fw: number, fh: number, from: number, to: number, side: 'l' | 'r', fill: string) {
   ctx.fillStyle = fill;
   ctx.beginPath();
@@ -195,13 +204,13 @@ function face(ctx: CanvasRenderingContext2D, x: number, y: number, fw: number, f
   ctx.fill();
 }
 
-function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, day: UsageDay, x: number, y: number, grow: number, dark: boolean, t: number, p01: number) {
+function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, day: UsageDay, x: number, y: number, grow: number, dark: boolean, t: number, prog: number) {
   const { L } = p;
   const level = p.strength[index]! / 4;
   const H = towerHeight(L, level) * grow;
   const fw = L.tw * 0.3;
   const fh = L.tw * 0.15;
-  const top = dominantKind(day);
+  const roofKind = dominantKind(day);
   let from = 0;
   for (const k of p.kinds) {
     const share = ((day.byKind as Record<string, number | undefined>)[k] ?? 0) / Math.max(1, day.tokens);
@@ -212,8 +221,7 @@ function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, da
     face(ctx, x, y, fw, fh, from, from + seg, 'r', shade(col, -0.24));
     from += seg;
   }
-  // Roof: the top diamond, one lit shade lighter than the day's kind.
-  const roof = kindHue(top, dark);
+  const roof = kindHue(roofKind, dark);
   ctx.fillStyle = shade(roof, 0.3);
   ctx.beginPath();
   ctx.moveTo(x, y - fh - H);
@@ -225,10 +233,9 @@ function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, da
   ctx.strokeStyle = shade(roof, 0.55, 0.8);
   ctx.lineWidth = 1;
   ctx.stroke();
-  // Windows: a grid on each face. Each one switches on when a fixed threshold passes, so they come on one by one.
   if (H > L.tw * 0.5) {
     const risen = easeOut(Math.min(1, Math.max(0, (grow - 0.6) / 0.4)));
-    const litFrac = Math.min(0.95, level * 0.9) * (p01 > 0 && p01 < 1 ? Math.min(1, Math.max(0, (p01 - 0.45) / 0.4)) : 1) * risen;
+    const litFrac = Math.min(0.95, level * 0.9) * (prog > 0 && prog < 1 ? Math.min(1, Math.max(0, (prog - 0.45) / 0.4)) : 1) * risen;
     const ws = Math.max(1.8, L.tw * 0.11);
     const nW = Math.max(2, Math.min(4, Math.round((fw * 2) / (L.tw * 0.22))));
     const nR = Math.max(1, Math.min(8, Math.floor((H - L.tw * 0.25) / (L.tw * 0.26))));
@@ -254,22 +261,19 @@ function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, da
     }
     ctx.globalAlpha = 1;
   }
-  // Aerial and its blinking light on the busiest days.
   if (level >= 0.66 && grow > 0.9) {
-    const ax = x;
-    const ay = y - H - fh;
     const hgt = L.tw * AERIAL_TILES;
     ctx.strokeStyle = dark ? '#c8cde0' : '#4a5168';
     ctx.lineWidth = Math.max(1, L.tw * 0.03);
     ctx.beginPath();
-    ctx.moveTo(ax, ay);
-    ctx.lineTo(ax, ay - hgt);
+    ctx.moveTo(x, y - H - fh);
+    ctx.lineTo(x, y - H - fh - hgt);
     ctx.stroke();
     const blink = 0.5 + 0.5 * Math.sin(t * 4 + index);
-    glow(ctx, ax, ay - hgt, L.tw * 0.8, '#ff4d6d', 0.5 * blink);
+    glow(ctx, x, y - H - fh - hgt, L.tw * 0.8, '#ff4d6d', 0.5 * blink);
     ctx.fillStyle = blink > 0.4 ? '#ff5f7c' : '#7a2b3a';
     ctx.beginPath();
-    ctx.arc(ax, ay - hgt, Math.max(1.4, L.tw * 0.05), 0, Math.PI * 2);
+    ctx.arc(x, y - H - fh - hgt, Math.max(1.4, L.tw * 0.05), 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -282,12 +286,12 @@ function drawTree(ctx: CanvasRenderingContext2D, L: IsoLayout, x: number, y: num
 }
 
 function drawCar(ctx: CanvasRenderingContext2D, L: IsoLayout, car: Car, x: number, y: number, dark: boolean) {
-  const angle = Math.atan2(L.th / 2, L.tw / 2) * car.dir;
+  const angle = car.axis === 'u' ? Math.atan2(L.th / 2, L.tw / 2) : Math.atan2(-L.th / 2, L.tw / 2);
   const cw = L.tw * 0.5;
   const chh = L.tw * 0.22;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(angle);
+  ctx.rotate(angle * car.dir);
   ctx.fillStyle = dark ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.18)';
   ctx.beginPath();
   ctx.roundRect(-cw / 2 + 1, -chh / 2 + 2, cw, chh, chh * 0.4);
@@ -306,16 +310,9 @@ function drawCar(ctx: CanvasRenderingContext2D, L: IsoLayout, car: Car, x: numbe
   ctx.restore();
 }
 
-/** Position of a car on its lane at time t (seconds). */
-function carPos(L: IsoLayout, car: Car, t: number): { col: number; row: number } {
-  const span = L.perBand + 1;
-  const along = ((car.offset + car.dir * t * car.speed * 1.2) % span + span) % span;
-  return { col: along - 0.5, row: car.lane };
-}
-
-interface Item {
-  depth: number;
-  draw: (ctx: CanvasRenderingContext2D) => void;
+function carTile(car: Car, t: number): { u: number; v: number } {
+  const along = ((car.offset + car.dir * t * car.speed * 1.2) % car.span + car.span) % car.span - 0.5;
+  return car.axis === 'u' ? { u: along, v: car.fixed } : { u: car.fixed, v: along };
 }
 
 function drawSky(ctx: CanvasRenderingContext2D, w: number, h: number, dark: boolean, t: number) {
@@ -361,93 +358,110 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
   const ink = inkFor(dark);
   drawSky(ctx, w, h, dark, t);
 
-  // Ground: the slab under the city, with its dark edge, then streets and blocks.
   const street = dark ? '#343b56' : '#aab4cb';
   const edge = dark ? '#090b13' : '#a9b2c8';
-  const corners = (band: number) => [
-    project(L, -0.5, -0.5, band),
-    project(L, L.perBand - 0.5, -0.5, band),
-    project(L, L.perBand - 0.5, 6.5, band),
-    project(L, -0.5, 6.5, band),
-  ];
   const depth = L.tw * 0.3;
-  for (let band = 0; band < L.bands; band++) {
-    const cs = corners(band);
-    ctx.fillStyle = edge;
-    ctx.beginPath();
-    ctx.moveTo(cs[0]!.x, cs[0]!.y);
-    for (const c of cs.slice(1)) ctx.lineTo(c.x, c.y + depth);
-    for (const c of [...cs].reverse()) ctx.lineTo(c.x, c.y + depth);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = street;
-    ctx.beginPath();
-    ctx.moveTo(cs[0]!.x, cs[0]!.y);
-    for (const c of cs.slice(1)) ctx.lineTo(c.x, c.y);
-    ctx.closePath();
-    ctx.fill();
-  }
+  // The slab under the city, with its dark edge.
+  const slab = [project(L, -0.5, -0.5), project(L, L.U - 0.5, -0.5), project(L, L.U - 0.5, L.V - 0.5), project(L, -0.5, L.V - 0.5)];
+  ctx.fillStyle = edge;
+  ctx.beginPath();
+  ctx.moveTo(slab[0]!.x, slab[0]!.y);
+  for (const c of slab.slice(1)) ctx.lineTo(c.x, c.y + depth);
+  for (const c of [...slab].reverse()) ctx.lineTo(c.x, c.y + depth);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = street;
+  ctx.beginPath();
+  ctx.moveTo(slab[0]!.x, slab[0]!.y);
+  for (const c of slab.slice(1)) ctx.lineTo(c.x, c.y);
+  ctx.closePath();
+  ctx.fill();
+
   const hw = L.tw * 0.33;
   const hh = L.th * 0.33;
-  const blockOf = (col: number, row: number) => {
-    const { band, c } = bandOf(L, col);
-    return project(L, c, row, band);
-  };
-  for (let col = 0; col < L.weeks; col++) {
-    for (let row = 0; row < 7; row++) {
-      const index = prep.dayAt[col * 7 + row] ?? -1;
-      const q = blockOf(col, row);
-      const isOn = index >= 0 && days[index]!.tokens > 0;
-      const quiet = index >= 0 && !isOn;
-      ctx.fillStyle = isOn ? (dark ? '#262c44' : '#eef2f9') : quiet ? (dark ? '#2f6446' : '#a9dc92') : dark ? '#171b2c' : '#d6dded';
-      diamond(ctx, q.x, q.y, hw, hh);
-      ctx.fill();
-      // Light pools on the streets, at the corners of every few blocks, on dark nights.
-      if (dark && col % 5 === 0 && row === 0) {
-        const corner = project(L, col - 0.5, -0.5, bandOf(L, col).band);
-        glow(ctx, corner.x, corner.y, L.tw * 2.2, '#ffd58a', 0.34);
-      }
-    }
-  }
-  // Soft shadows, cast towards the right and down, under every tower and tree; drawn before any solid thing so none lands on top.
-  const shadowOf = (col: number, row: number, height: number) => {
-    const q = blockOf(col, row);
-    shadow(ctx, q.x + height * 0.35, q.y + height * 0.12 + L.th * 0.1, L.tw * (0.5 + height / (L.tw * 2.5)), dark ? 0.45 : 0.18, L.th * 0.7);
-  };
-  for (let col = 0; col < L.weeks; col++) {
+  const weeks = L.weeks;
+  // The city's blocks: a tile for each day, quiet or busy, and bare ground where no day falls.
+  for (let col = 0; col < weeks; col++) {
     for (let row = 0; row < 7; row++) {
       const index = prep.dayAt[col * 7 + row] ?? -1;
       if (index < 0) continue;
-      const day = days[index]!;
-      const grow = growOf(p, col, L.weeks);
-      if (day.tokens > 0) shadowOf(col, row, towerHeight(L, prep.strength[index]! / 4) * grow);
-      else if (noise(index) > 0.5) shadowOf(col, row, L.tw * 0.25);
+      const tile = isoTile(L, col, row);
+      const q = project(L, tile.u, tile.v);
+      const isOn = days[index]!.tokens > 0;
+      ctx.fillStyle = isOn ? (dark ? '#262c44' : '#eef2f9') : dark ? '#2f6446' : '#a9dc92';
+      diamond(ctx, q.x, q.y, hw, hh);
+      ctx.fill();
+    }
+  }
+  // Districts: a kerb around each, and light pools on the avenue crossings.
+  if (L.dCols > 1 || L.dRows > 1) {
+    for (let d = 0; d < 4; d++) {
+      const du = (d % 2) * (L.perD + AVENUE);
+      const dv = Math.floor(d / 2) * (7 + AVENUE);
+      const corners = [project(L, du - 0.5, dv - 0.5), project(L, du + L.perD - 0.5, dv - 0.5), project(L, du + L.perD - 0.5, dv + 6.5), project(L, du - 0.5, dv + 6.5)];
+      ctx.strokeStyle = dark ? 'rgba(160,175,230,0.28)' : 'rgba(40,60,110,0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(corners[0]!.x, corners[0]!.y);
+      for (const c of corners.slice(1)) ctx.lineTo(c.x, c.y);
+      ctx.closePath();
+      ctx.stroke();
+    }
+    const cross = project(L, L.perD + AVENUE / 2 - 0.5, 7 + AVENUE / 2 - 0.5);
+    glow(ctx, cross.x, cross.y, L.tw * 2.4, dark ? '#ffd58a' : '#ffffff', dark ? 0.32 : 0.5);
+    for (let v = 0; v < L.V; v += 4) {
+      const q = project(L, L.perD + AVENUE / 2 - 0.5, v);
+      glow(ctx, q.x, q.y, L.tw * 1.6, dark ? '#ffd58a' : '#ffffff', dark ? 0.22 : 0.4);
+    }
+    for (let u = 0; u < L.U; u += 4) {
+      const q = project(L, u, 7 + AVENUE / 2 - 0.5);
+      glow(ctx, q.x, q.y, L.tw * 1.6, dark ? '#ffd58a' : '#ffffff', dark ? 0.22 : 0.4);
+    }
+  } else {
+    for (let col = 0; col < weeks; col += 5) {
+      const q = project(L, col - 0.5, -0.5);
+      if (dark) glow(ctx, q.x, q.y, L.tw * 2.2, '#ffd58a', 0.34);
+    }
+  }
+  // Soft shadows, cast right and down, under every tower and tree.
+  const shadowAt = (col: number, row: number, height: number) => {
+    const tile = isoTile(L, col, row);
+    const q = project(L, tile.u, tile.v);
+    shadow(ctx, q.x + height * 0.35, q.y + height * 0.12 + L.th * 0.1, L.tw * (0.5 + height / (L.tw * 2.5)), dark ? 0.45 : 0.18, L.th * 0.7);
+  };
+  for (let col = 0; col < weeks; col++) {
+    for (let row = 0; row < 7; row++) {
+      const index = prep.dayAt[col * 7 + row] ?? -1;
+      if (index < 0) continue;
+      const grow = growOf(p, col, weeks);
+      if (days[index]!.tokens > 0) shadowAt(col, row, towerHeight(L, prep.strength[index]! / 4) * grow);
+      else if (noise(index) > 0.5) shadowAt(col, row, L.tw * 0.25);
     }
   }
 
-  // Everything that stands: towers, trees and cars, back to front.
-  const items: Item[] = [];
-  for (let col = 0; col < L.weeks; col++) {
+  // Towers, trees and cars, back to front by their tile (u + v).
+  const items: { depth: number; draw: (c: CanvasRenderingContext2D) => void }[] = [];
+  for (let col = 0; col < weeks; col++) {
     for (let row = 0; row < 7; row++) {
       const index = prep.dayAt[col * 7 + row] ?? -1;
       if (index < 0) continue;
       const day = days[index]!;
-      const { band, c } = bandOf(L, col);
-      const q = project(L, c, row, band);
-      const depth = band * 1000 + c + row;
+      const tile = isoTile(L, col, row);
+      const q = project(L, tile.u, tile.v);
+      const depth = tile.u + tile.v;
       if (day.tokens > 0) {
-        const grow = growOf(p, col, L.weeks);
-        items.push({ depth, draw: (cx) => drawTower(cx, prep, index, day, q.x, q.y, grow, dark, t, p) });
+        const grow = growOf(p, col, weeks);
+        items.push({ depth, draw: (c) => drawTower(c, prep, index, day, q.x, q.y, grow, dark, t, p) });
       } else if (noise(index) > 0.5) {
-        items.push({ depth, draw: (cx) => drawTree(cx, L, q.x, q.y, dark) });
+        items.push({ depth, draw: (c) => drawTree(c, L, q.x, q.y, dark) });
       }
     }
   }
   if (!preview) {
     for (const car of prep.cars) {
-      const pos = carPos(L, car, t);
-      const q = project(L, pos.col, pos.row, car.band);
-      items.push({ depth: car.band * 1000 + pos.col + pos.row + 0.4, draw: (cx) => drawCar(cx, L, car, q.x, q.y, dark) });
+      const at = carTile(car, t);
+      const q = project(L, at.u, at.v);
+      items.push({ depth: at.u + at.v + 0.5, draw: (c) => drawCar(c, L, car, q.x, q.y, dark) });
     }
   }
   items.sort((a, b) => a.depth - b.depth);
@@ -456,15 +470,42 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
   if (picked !== null && days[picked]) {
     const cell = L.cells.find((c) => c.index === picked);
     if (cell) {
-      const q = isoCellPoint(L, cell);
+      const tile = isoTile(L, cell.col, cell.row);
+      const q = project(L, tile.u, tile.v);
       ctx.strokeStyle = ink.accent;
       ctx.lineWidth = 2;
       diamond(ctx, q.x, q.y, hw + 1, hh + 1);
       ctx.stroke();
-      if (!preview) {
-        const topY = q.y - towerHeight(L, prep.strength[picked]! / 4) - L.tw * 0.3;
-        dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, q.x, topY, w, ink);
-      }
+      const topY = q.y - towerHeight(L, prep.strength[picked]! / 4) - L.tw * 0.3;
+      dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, q.x, topY, w, ink);
+    }
+  }
+
+  // Each district is named by its first month.
+  if (L.dCols > 1 || L.dRows > 1) {
+    ctx.font = '600 13px Inter, system-ui, sans-serif';
+    ctx.fillStyle = ink.text;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    for (let d = 0; d < 4; d++) {
+      const first = prep.districtFirst[d];
+      if (first === undefined) continue;
+      const q = project(L, (d % 2) * (L.perD + AVENUE) - 0.5, Math.floor(d / 2) * (7 + AVENUE) - 0.5);
+      const text = MONTHS[Number(days[first]!.day.slice(5, 7)) - 1] ?? '';
+      const lx = q.x + 4;
+      const ly = q.y - L.tw * 0.9;
+      const tw = ctx.measureText(text).width + 14;
+      ctx.fillStyle = ink.panel;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.roundRect(lx - 6, ly - 12, tw, 24, 6);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = ink.rule;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = ink.text;
+      ctx.fillText(text, lx, ly);
     }
   }
 
@@ -483,6 +524,57 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
   }
 }
 
+/** The picker's preview: the last fourteen days as towers that fill its height. */
+function drawPreview(ctx: CanvasRenderingContext2D, days: UsageDay[], w: number, h: number, dark: boolean, t: number) {
+  drawSky(ctx, w, h, dark, t);
+  const pick = days.slice(-PREVIEW_DAYS);
+  if (pick.length === 0) return;
+  const active = pick.map((d) => d.tokens).filter((x) => x > 0).sort((a, b) => a - b);
+  const top = active[active.length - 1] ?? 0;
+  const pitch = (w - 12) / pick.length;
+  const fw = pitch * 0.34;
+  const base = h - 6;
+  for (let i = 0; i < pick.length; i++) {
+    const day = pick[i]!;
+    const x = 6 + pitch * (i + 0.5);
+    const level = top > 0 ? day.tokens / top : 0;
+    const H = day.tokens > 0 ? (0.22 + 0.78 * level) * (h - 14) : 0;
+    shadow(ctx, x + fw * 0.6, base + 1, fw * 1.6, dark ? 0.45 : 0.2, 3);
+    if (H <= 0) {
+      drawTree(ctx, { tw: pitch * 1.6 } as IsoLayout, x, base, dark);
+      continue;
+    }
+    const kind = dominantKind(day);
+    const col = kindHue(kind, dark);
+    const left = shade(col, 0.14);
+    const right = shade(col, -0.24);
+    ctx.fillStyle = left;
+    ctx.beginPath();
+    ctx.moveTo(x - fw, base - fw * 0.5);
+    ctx.lineTo(x, base - fw * 0.5 + fw * 0.5);
+    ctx.lineTo(x, base + fw * 0.5 - H);
+    ctx.lineTo(x - fw, base - fw * 0.5 - H + fw * 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = right;
+    ctx.beginPath();
+    ctx.moveTo(x, base + fw * 0.5);
+    ctx.lineTo(x + fw, base);
+    ctx.lineTo(x + fw, base - H);
+    ctx.lineTo(x, base + fw * 0.5 - H);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = shade(col, 0.3);
+    ctx.beginPath();
+    ctx.moveTo(x, base + fw * 0.5 - H - fw * 0.5);
+    ctx.lineTo(x + fw, base - H);
+    ctx.lineTo(x, base - fw * 0.5 - H + fw * 0.5);
+    ctx.lineTo(x - fw, base - H - fw * 0.5);
+    ctx.closePath();
+    ctx.fill();
+  }
+}
+
 /** Growth of a column during the enter animation: towers rise in a wave from the left. */
 function growOf(p: number, col: number, weeks: number): number {
   if (p >= 1) return 1;
@@ -491,10 +583,11 @@ function growOf(p: number, col: number, weeks: number): number {
 
 function IsoStage({ report, dark, reduced, phone, picked, onPick, replayToken, preview }: StageProps) {
   const days = report.days;
-  const kinds = useMemo(() => Object.keys(report.days.reduce<Record<string, number>>((acc, d) => {
-    for (const [k, v] of Object.entries(d.byKind)) if (typeof v === 'number' && v > 0) acc[k] = 1;
-    return acc;
-  }, {})), [report.days]);
+  const kinds = useMemo(() => {
+    const seen = new Set<string>();
+    for (const d of days) for (const [k, v] of Object.entries(d.byKind)) if (typeof v === 'number' && v > 0) seen.add(k);
+    return [...seen];
+  }, [days]);
   const cache = useRef<{ w: number; phone: boolean; dark: boolean; days: UsageDay[]; prep: Prepared } | null>(null);
   const prepFor = (w: number): Prepared => {
     const c = cache.current;
@@ -503,10 +596,16 @@ function IsoStage({ report, dark, reduced, phone, picked, onPick, replayToken, p
     cache.current = { w, phone, dark, days, prep };
     return prep;
   };
-  const heightFor = useCallback((w: number) => layoutIso(days, w, phone).height, [days, phone]);
+  const heightFor = useCallback((w: number) => (preview ? PREVIEW_H : layoutIso(days, w, phone).height), [days, phone, preview]);
 
   const drawStage = useCallback(
-    (f: Frame) => drawFrame(prepFor(f.w), days, picked, f),
+    (f: Frame) => {
+      if (f.preview) {
+        drawPreview(f.ctx, days, f.w, f.h, f.dark, f.t);
+        return;
+      }
+      drawFrame(prepFor(f.w), days, picked, f);
+    },
     // prepFor reads the cache; the data, the phone layout, the colours and the picked day are what change the picture.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [days, picked, phone, dark, kinds],
@@ -515,16 +614,17 @@ function IsoStage({ report, dark, reduced, phone, picked, onPick, replayToken, p
   const { ref, size } = useStage({ aspect: 2, heightFor, enterMs: phone ? 3200 : 4200, idle: true, reduced, replayToken, dark, phone, preview, draw: drawStage });
 
   const pointAt = (e: React.PointerEvent<HTMLCanvasElement>, tap: boolean) => {
+    if (preview) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const prep = prepFor(size.current.w);
-    const L = prep.L;
+    const L = prepFor(size.current.w).L;
     let best: GridCell | null = null;
     let bestD = Infinity;
     for (const c of L.cells) {
       if (c.tokens <= 0) continue;
-      const q = isoCellPoint(L, c);
+      const tile = isoTile(L, c.col, c.row);
+      const q = project(L, tile.u, tile.v);
       const d = (q.x - x) ** 2 + (q.y - (y + L.tw * 0.2)) ** 2;
       if (d < bestD) {
         bestD = d;
