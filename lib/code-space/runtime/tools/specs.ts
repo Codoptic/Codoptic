@@ -39,6 +39,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         startCell: { type: 'number', description: 'Notebooks only: first cell to read, 0-based.' },
         endCell: { type: 'number', description: 'Notebooks only: last cell to read, 0-based and inclusive.' },
         pages: { type: 'string', description: 'PDFs only: pages to read, such as "3", "2-5" or "4-" (1-based). At most 20 per call.' },
+        keep: { type: 'boolean', description: 'Set true for a file you will need whole later: it stays readable in full after the thread is compacted.' },
       },
     },
   },

@@ -134,7 +134,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       name: 'read_file',
       description: 'Read a text file from the active workspace. Agents must read a file before proposing changes to it.',
       inputSchema: objectSchema(
-        { path: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, startLine: { type: 'number' }, endLine: { type: 'number' }, limit: { type: 'number' }, startCell: { type: 'number' }, endCell: { type: 'number' }, pages: { type: 'string' } },
+        { path: { type: 'string' }, paths: { type: 'array', items: { type: 'string' } }, startLine: { type: 'number' }, endLine: { type: 'number' }, limit: { type: 'number' }, startCell: { type: 'number' }, endCell: { type: 'number' }, pages: { type: 'string' }, keep: { type: 'boolean' } },
       ),
       riskLevel: 'safe',
       permission: 'auto',
