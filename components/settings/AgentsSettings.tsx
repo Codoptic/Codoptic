@@ -12,7 +12,7 @@ import { agentName, OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/out
 
 function statusWords(view: AgentView): string {
   if (!view.installed) return 'Not installed';
-  if (view.signedIn === true) return 'Signed in';
+  if (view.signedIn === true) return view.allowance?.plan ? `Signed in · ${view.allowance.plan} plan` : 'Signed in';
   if (view.signedIn === false) return 'Not signed in';
   return 'The program does not say whether it is signed in';
 }
@@ -61,16 +61,9 @@ function AgentSection({ id, view, now, checking, recheck, remove }: { id: Outsid
 
       {view.allowance ? (
         <div className="space-y-2">
-          <p className="text-[13px] leading-5 text-ink-300">{view.allowance.plan ? `Plan: ${view.allowance.plan}` : 'The program does not name its plan.'}</p>
-          {view.allowance.windows.length ? (
-            view.allowance.windows.map((window) => <WindowMeter key={window.name} window={window} now={now} />)
-          ) : (
-            <p className="text-[13px] leading-5 text-ink-400">The program reports no limit windows.</p>
-          )}
+          {view.allowance.windows.map((window) => <WindowMeter key={window.name} window={window} now={now} />)}
           <AgeNote readAt={view.allowance.readAt} now={now} />
         </div>
-      ) : view.installed ? (
-        <p className="text-[13px] leading-5 text-ink-400">The program reports no plan allowance.</p>
       ) : null}
     </section>
   );

@@ -63,7 +63,7 @@ describe('AgentsSettings', () => {
 
   it('shows every allowance window as a meter, with the plan name and when it resets', async () => {
     const { container } = await render([[CODEX_SIGNED_IN]]);
-    expect(container.textContent).toContain('Plan: Plus');
+    expect(container.textContent).toContain('Signed in · Plus plan');
     expect(container.textContent).toContain('5 hours: 40% used');
     expect(container.textContent).toContain('Week: 82% used');
     expect(container.textContent).toContain('Resets in 3 h 0 min');
