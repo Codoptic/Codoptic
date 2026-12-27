@@ -78,6 +78,17 @@ describe('protocol revisions over stdio', () => {
     expect(outcome.text).toBe('modern:hi');
   });
 
+  it('puts a 2026-07-28 server’s question to the person and finishes the call with the answer, or declines it', async () => {
+    const session = open(spec('modernServer.mjs'));
+    await session.start();
+    const asked: string[] = [];
+    const answered = await session.callTool('echo', { text: 'ask me' }, { onQuestion: async ({ message }) => { asked.push(message); return { action: 'accept', content: { colour: 'green' } }; } });
+    expect(asked).toEqual(['Which colour?']);
+    expect(answered.text).toBe('accept:green:state-1');
+    // Nobody to ask: it is declined, never filled in.
+    expect((await session.callTool('echo', { text: 'ask me' })).text).toBe('decline:none:state-1');
+  });
+
   it('still reaches a server that only speaks the 2025-11-25 handshake', async () => {
     const session = open(spec('stdioServer.mjs'));
     await session.start();
