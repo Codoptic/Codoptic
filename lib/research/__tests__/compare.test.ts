@@ -52,7 +52,7 @@ function twoSources(): ResearchRecord {
 
 const claimOn = (finding: string): ResearchRecord['claims'][number] => ({ id: `c-${finding}`, text: 'x', citations: [1], findings: [finding], status: 'supported', inBody: true });
 
-const pair = (extra: Record<string, unknown> = {}) => ({ conflicts: [{ a: 'F1', b: 'F2', question: 'How did latency change?', follow: 'F1', why: 'Source 1 is the official report.', ...extra }] });
+const pair = (extra: Record<string, unknown> = {}) => ({ conflicts: [{ a: 'F1', aValue: 'fell 40%', b: 'F2', bValue: 'rose 12%', question: 'How did latency change?', follow: 'F1', why: 'Source 1 is the official report.', ...extra }] });
 
 describe('checking the model’s comparison', () => {
   it('keeps a disagreement that the stored ids and quotes back, with the side the report follows', () => {
@@ -94,8 +94,15 @@ describe('checking the model’s comparison', () => {
   });
 
   it('keeps one entry per pair, however often the model names it', () => {
-    const reply = { conflicts: [{ a: 'F1', b: 'F2', question: 'q', follow: 'none', why: '' }, { a: 'F2', b: 'F1', question: 'q', follow: 'none', why: '' }] };
+    const reply = { conflicts: [{ a: 'F1', aValue: '40%', b: 'F2', bValue: '12%', question: 'q', follow: 'none', why: '' }, { a: 'F2', aValue: '12%', b: 'F1', bValue: '40%', question: 'q', follow: 'none', why: '' }] };
     expect(checkedConflicts(reply, twoSources())).toHaveLength(1);
+  });
+
+  it('refuses a side whose value its finding does not give, a missing value, and two equal values', () => {
+    expect(checkedConflicts(pair({ bValue: 'rose 15%' }), twoSources())).toEqual([]);
+    expect(checkedConflicts(pair({ aValue: '' }), twoSources())).toEqual([]);
+    expect(checkedConflicts(pair({ same: false }), twoSources())).toEqual([]);
+    expect(checkedConflicts(pair({ aValue: 'changed', bValue: 'changed' }), twoSources())).toEqual([]);
   });
 
   it('ignores a reply that is not JSON', () => {
@@ -150,7 +157,7 @@ describe('a run reports disagreement between its sources', () => {
     },
     write: (user: string) => `# Latency\n\n## Result\nLatency fell 40% after the change [${idFor(user, 'Latency fell')}].`,
     judge: (user: string) => JSON.stringify({ verdicts: [...user.matchAll(/Claim (c\d+):/g)].map((m) => ({ id: m[1], verdict: 'supported', note: '' })) }),
-    compare: (user: string) => JSON.stringify({ conflicts: [{ a: idFor(user, 'Latency fell'), b: idFor(user, 'Latency rose'), question: 'How did latency change?', follow: idFor(user, 'Latency fell'), why: 'The team reported it.' }] }),
+    compare: (user: string) => JSON.stringify({ conflicts: [{ a: idFor(user, 'Latency fell'), aValue: '40%', b: idFor(user, 'Latency rose'), bValue: '12%', same: true, question: 'How did latency change?', follow: idFor(user, 'Latency fell'), why: 'The team reported it.' }] }),
   };
 
   function run(extra: Partial<Record<'compare', string | ((u: string) => string)>> = {}) {

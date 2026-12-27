@@ -16,6 +16,9 @@ export interface PageRead {
   date: string | null;
 }
 
+/** A page title can hold line breaks and tabs, which broke the source list. */
+const oneLine = (title: string): string => title.replace(/\s+/g, ' ').trim();
+
 /**
  * The sources of one report, shared by every lane. A page is fetched once: a second lane that finds the same address
  * gets the stored source, and a follow-up starts with the sources of the report it continues.
@@ -46,7 +49,7 @@ export class SourceBook {
     const source: ResearchSource = {
       n: this.sources.length + 1,
       kind: 'web',
-      title: hit.title || hit.url,
+      title: oneLine(hit.title) || hit.url,
       address: key,
       date: hit.date,
       status: 'not_read',
@@ -63,7 +66,7 @@ export class SourceBook {
   addLocal(doc: { address: string; title: string; date: string | null; text: string }): ResearchSource {
     const existing = this.byKey.get(`local:${doc.address}`);
     if (existing) return existing;
-    const source: ResearchSource = { n: this.sources.length + 1, kind: 'local', title: doc.title, address: doc.address, date: doc.date, status: 'not_read', passages: '', lanes: [] };
+    const source: ResearchSource = { n: this.sources.length + 1, kind: 'local', title: oneLine(doc.title), address: doc.address, date: doc.date, status: 'not_read', passages: '', lanes: [] };
     this.sources.push(source);
     this.byKey.set(`local:${doc.address}`, source);
     this.store(source, doc.text);
@@ -85,7 +88,7 @@ export class SourceBook {
           source.error = 'The page had no text.';
         } else {
           source.date = source.date ?? page.date;
-          if (page.title && source.title === source.address) source.title = page.title;
+          if (page.title && source.title === source.address) source.title = oneLine(page.title);
           this.store(source, page.text);
         }
       } catch (err) {

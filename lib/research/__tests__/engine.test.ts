@@ -121,7 +121,7 @@ describe('deep research engine: lanes and failure', () => {
     expect(record.lanes.map((l) => l.id)).toEqual(['L1', 'L2', 'L3']);
     expect(record.lanes.map((l) => l.state)).toEqual(['done', 'done', 'failed']);
     expect(record.lanes[2]?.note).toMatch(/No search answered/);
-    expect(record.markdown).toContain('The lane "Dead lane" failed');
+    expect(record.markdown).toContain('The question "Dead lane" could not be answered');
     expect(record.markdown).toContain('Latency fell 40% after the change [1].');
   });
 

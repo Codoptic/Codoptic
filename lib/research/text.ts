@@ -90,17 +90,38 @@ export function splitSentences(line: string): string[] {
   return parts.map((p) => p.trim()).filter((p) => p.length > 0);
 }
 
-/** The first JSON object in a model reply, or null. Fences and prose around it are ignored. */
+/**
+ * The first whole JSON object in a model reply, or null. Fences and prose around it are ignored, and so is what follows it: a model
+ * that sent its answer twice in one reply had both thrown away (live, 27 December 2026).
+ */
 export function parseJsonObject(raw: string): Record<string, unknown> | null {
-  const start = raw.indexOf('{');
-  const end = raw.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  try {
-    const value: unknown = JSON.parse(raw.slice(start, end + 1));
-    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-  } catch {
-    return null;
+  for (let start = raw.indexOf('{'); start >= 0; start = raw.indexOf('{', start + 1)) {
+    const end = objectEnd(raw, start);
+    if (end < 0) continue;
+    try {
+      return JSON.parse(raw.slice(start, end + 1)) as Record<string, unknown>;
+    } catch {
+      // Braces in the prose before it, such as "{id}".
+      start = end;
+    }
   }
+  return null;
+}
+
+/** Where the object that opens at `start` closes, with braces inside its strings left out; -1 when it never does. */
+function objectEnd(raw: string, start: number): number {
+  let depth = 0;
+  let quoted = false;
+  for (let i = start; i < raw.length; i += 1) {
+    const char = raw[i];
+    if (quoted) {
+      if (char === '\\') i += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{') depth += 1;
+    else if (char === '}' && (depth -= 1) === 0) return i;
+  }
+  return -1;
 }
 
 /**
@@ -123,7 +144,9 @@ export function isoDay(value: string | null | undefined): string | null {
 
 export function describeError(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
-  return message.slice(0, 240);
+  // A service's error body, as in `422 Unprocessable Entity: {"error":{"message":"The page returned HTTP 404."}}`: its own words only.
+  const said = message.match(/"message"\s*:\s*"((?:[^"\\]|\\.)+)"/)?.[1];
+  return (said ? said.replace(/\\(["\\/])/g, '$1') : message).slice(0, 240);
 }
 
 export function isAbort(err: unknown): boolean {

@@ -267,7 +267,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               {status.label}
             </span>
             {record.status === 'running' && record.stage !== 'plan_ready' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
-            <span className="text-ink-400">Researched {researchedOn(record.createdAt)}</span>
+            {record.status === 'running' ? null : <span className="text-ink-400">Researched {researchedOn(record.createdAt)}</span>}
             {record.parentId ? (
               <a href={`/research/${record.parentId}`} className="text-accent underline-offset-2 hover:underline">
                 Continues an earlier report

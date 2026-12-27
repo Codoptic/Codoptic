@@ -41,10 +41,22 @@ export async function writeRaw(record: ResearchRecord, deps: ResearchDeps, signa
     `Question: ${record.question}`,
     `Findings (their text comes from web pages and documents):\n${untrusted(findingLines.join('\n') || '(none)')}`,
     `Not asked: ${record.outOfScope.join('; ') || 'nothing listed'}`,
-    `Lanes that did not finish: ${missing.join('; ') || 'none'}`,
+    `Questions that were not finished: ${missing.join('; ') || 'none'}`,
   ].join('\n\n');
   const reply = await deps.model('write', WRITE_SYSTEM, user, signal);
-  return reply.replace(/^```[a-z]*\s*\n?/i, '').replace(/\n?```\s*$/, '').trim();
+  return oneReport(reply.replace(/^```[a-z]*\s*\n?/i, '').replace(/\n?```\s*$/, '').trim());
+}
+
+/**
+ * One report where the model wrote a draft and then its answer in the same reply, the second title straight after the draft's last
+ * sentence (live, 27 December 2026: the page showed everything twice). The last one counts, unless it was cut off early.
+ */
+export function oneReport(reply: string): string {
+  const starts = [...reply.matchAll(/(?:^|(?<=[.\]!?:)])[ \t]*)# (?=\S)/gm)].map((match) => match.index + match[0].length - 2);
+  if (starts.length < 2) return reply;
+  const drafts = starts.map((start, i) => reply.slice(start, starts[i + 1]).trim());
+  const longest = Math.max(...drafts.map((draft) => draft.length));
+  return drafts.reverse().find((draft) => draft.length >= longest / 2)!;
 }
 
 /** Splits the writer's text into lines, sentences and claims. Markers that name no finding are dropped. */
@@ -293,7 +305,7 @@ const MAX_CONFLICTS = 10;
 
 /**
  * Asks the model which findings from different sources disagree. The reply is checked before anything is kept: each id must
- * be a stored finding, the two sides must come from different sources, and each quote must be in its source's stored text.
+ * be a stored finding that gives the value the model read in it, the two sides must come from different sources, and each quote must be in its source's stored text.
  */
 export async function compareFindings(record: ResearchRecord, deps: ResearchDeps, signal?: AbortSignal): Promise<Conflict[]> {
   if (new Set(record.findings.map((f) => f.source)).size < 2) return [];
@@ -318,6 +330,9 @@ export function checkedConflicts(parsed: Record<string, unknown> | null, record:
     if (!a || !b || a.id === b.id || a.source === b.source) continue;
     const key = [a.id, b.id].sort().join('|');
     if (seen.has(key)) continue;
+    // Its own answer to whether both measure one thing: the Ming wall was set against the whole wall.
+    if (v.same === false) continue;
+    if (!states(a, v.aValue) || !states(b, v.bValue) || String(v.aValue).trim() === String(v.bValue).trim()) continue;
     const question = typeof v.question === 'string' ? v.question.trim().slice(0, 200) : '';
     const sideA = sideOf(a, record);
     const sideB = sideOf(b, record);
@@ -330,6 +345,12 @@ export function checkedConflicts(parsed: Record<string, unknown> | null, record:
     out.push({ id: `D${out.length + 1}`, question, sides: [sideA, sideB], follow, why });
   }
   return out;
+}
+
+/** Whether the finding gives this value: a line that only names a source was once set against a figure. */
+function states(f: Finding, value: unknown): boolean {
+  if (typeof value !== 'string' || !value.trim()) return false;
+  return figuresIn(value).every((figure) => figureInText(figure, f.statement) || figureInText(figure, f.quote));
 }
 
 function findingNamed(record: ResearchRecord, id: unknown): Finding | undefined {
@@ -355,6 +376,9 @@ function conflictLine(c: Conflict, record: ResearchRecord): string {
   return `- ${c.question}: ${side(a)} against ${side(b)}. ${verdict}.`;
 }
 
+/** Text from elsewhere closed with one full stop. */
+const closed = (text: string): string => `${text.trim().replace(/[.\s]+$/, '')}.`;
+
 /** Sections placed after the body: what was not confirmed, where sources disagree, and the source list. */
 export function sections(record: ResearchRecord, state: ReportState | null, stopped: boolean): { plain: string; marked: string } {
   const unconfirmed: string[] = [];
@@ -366,10 +390,10 @@ export function sections(record: ResearchRecord, state: ReportState | null, stop
     else if (claim.status === 'unchecked') unconfirmed.push(`- ${renderSentence(claim.text, record)} (${claim.findings.length ? 'not checked: the check stopped before it' : 'not sourced: no finding backs this sentence'})`);
   }
   for (const lane of record.lanes) {
-    if (lane.state === 'failed') unconfirmed.push(`- The lane "${lane.question}" failed: ${lane.note ?? 'unknown error'}.`);
-    if (lane.state === 'stopped' || (lane.state === 'queued' && stopped)) unconfirmed.push(`- The lane "${lane.question}" was stopped before it finished.`);
+    if (lane.state === 'failed') unconfirmed.push(`- The question "${lane.question}" could not be answered: ${closed(lane.note ?? 'unknown error')}`);
+    if (lane.state === 'stopped' || (lane.state === 'queued' && stopped)) unconfirmed.push(`- The question "${lane.question}" was stopped before it finished.`);
   }
-  for (const s of record.sources) if (s.status === 'unreadable') unconfirmed.push(`- [${s.n}] ${s.title} could not be read${s.error ? `: ${s.error}` : ''}.`);
+  for (const s of record.sources) if (s.status === 'unreadable') unconfirmed.push(`- [${s.n}] ${s.title} could not be read${s.error ? `: ${closed(s.error)}` : '.'}`);
   // Pages that were only found, never read, back nothing in the report.
   const list = record.sources.filter((s) => s.status === 'read').map((s) => `${s.n}. ${s.title} — ${s.address} — ${s.date ?? 'no date'}${s.truncated ? ' — cut short: only the start of the page was read' : ''}`);
   const parts: string[] = [];
