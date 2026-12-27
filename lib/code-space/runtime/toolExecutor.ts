@@ -151,12 +151,21 @@ function editDistance(a: string, b: string): number {
   return row[b.length]!;
 }
 
+/**
+ * Models often send a real name with a wrapper they picked up elsewhere: "functions.read_file", "functions:read_file" or
+ * "read_file:0". The wrapper is stripped; the caller still checks that what is left is a real tool.
+ */
+export function toolNameCandidate(name: string): string {
+  return name.trim().replace(/:\d+$/, '').replace(/^(functions|tools?)[.:]/i, '');
+}
+
 /** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
 export function unknownToolMessage(name: string, known: readonly string[] = []): string {
-  if (SHELL_ALIASES.has(name.toLowerCase())) {
+  const candidate = toolNameCandidate(name);
+  if (SHELL_ALIASES.has(candidate.toLowerCase())) {
     return `Unknown tool "${name}". The shell tool is run_command {command: "<a bash command line>"}, e.g. "npm test 2>&1". Read, search and edit files with read_file, search_text, glob and edit_file.`;
   }
-  const near = nearestToolName(name, known);
+  const near = nearestToolName(candidate, known);
   if (near) return `Unknown tool "${name}". Did you mean ${near}? Nothing ran; call it by that name if so.`;
   return `Unknown tool "${name}". Use one of the provided tools (read_file, glob, search_text, edit_file, create_files, run_command), or load_tools for one listed under "More tools".`;
 }
@@ -246,7 +255,8 @@ export class ToolExecutor implements ToolHost {
   };
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
-  async execute(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  async execute(rawCall: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    const call = this.repairToolName(rawCall);
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
     try {
@@ -275,6 +285,13 @@ export class ToolExecutor implements ToolHost {
       // Anything that is not a pure read may have created or removed files (edits, commands, terminals, git).
       if (!READ_ONLY_TOOLS.has(call.name)) invalidateRepositoryFileCache(ctx.root);
     }
+  }
+
+  /** Runs the real tool a wrapped name points at. A name that is not a registered tool even once wrapped is left alone and refused. */
+  private repairToolName(call: ToolCall): ToolCall {
+    if (this.registry.get(call.name)) return call;
+    const candidate = toolNameCandidate(call.name);
+    return candidate !== call.name && this.registry.get(candidate) ? { ...call, name: candidate } : call;
   }
 
   /** read_file with `paths`: each file is a call of its own, so permission rules and secret checks see every path. */
