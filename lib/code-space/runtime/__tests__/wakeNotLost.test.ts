@@ -2,8 +2,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { takeAsleep, waitFor } from '../tools/waitTool';
-import { armWake, cancelWake, type WakeDeps } from '../wakes/dispatcher';
-import { listWakes, loadWake, type Wake } from '../wakes/store';
+import { armWake, cancelWake, startWakes, type WakeDeps } from '../wakes/dispatcher';
+import { listWakes, loadWake, takeUnstarted, takeWake, saveWake, type Wake } from '../wakes/store';
+import { AgentRuntimeRequestSchema } from '../agentRuntime';
+import { createRun, loadRun } from '../goalStore';
+import { processShared } from '@/lib/processShared';
 
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
@@ -78,5 +81,35 @@ describe('a wait that cannot be stored', () => {
     expect(result.content).not.toMatch(/Asleep until/);
     expect(takeAsleep('run-disk')).toBeUndefined();
     process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  });
+});
+
+describe('a server that stops while a wake is starting its run', () => {
+  const quiet = (wake: WakeDeps['wake']): WakeDeps => ({ now: () => Date.now(), wake, tellQuiet: async () => undefined });
+  const started = () => { processShared('wakes.state', () => ({ started: false })).started = false; };
+
+  it('wakes it after the restart', async () => {
+    await saveWake(wakeAt(Date.now() - 1_000));
+    // Taken, and then nothing: the server stopped here.
+    expect(await takeWake('s-w', undefined, true)).not.toBeNull();
+    expect(await listWakes()).toEqual([]);
+    const wake = vi.fn(async () => 'started' as const);
+    started();
+    await startWakes(quiet(wake));
+    await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(1));
+    await vi.waitFor(async () => expect([await listWakes(), await takeUnstarted()]).toEqual([[], []]));
+  });
+
+  it('does not wake it twice when its run had begun: that one is carried on by itself', async () => {
+    await saveWake(wakeAt(Date.now() - 1_000));
+    await takeWake('s-w', undefined, true);
+    await createRun({ runId: 'run-2', root, request: AgentRuntimeRequestSchema.parse({ sessionId: 's-w', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'go' }], providerId: 'local', model: 'm', apiKey: '', mode: 'code' }) });
+    expect(await loadRun('s-w')).toMatchObject({ status: 'active' });
+    const wake = vi.fn(async () => 'started' as const);
+    started();
+    await startWakes(quiet(wake));
+    await settle();
+    expect(wake).not.toHaveBeenCalled();
+    expect(await listWakes()).toEqual([]);
   });
 });

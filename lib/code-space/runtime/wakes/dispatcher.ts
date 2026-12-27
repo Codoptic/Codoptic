@@ -4,6 +4,7 @@ import { WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText } from '@/lib/security/secrets';
 import { adoptJobs, getBackgroundJob, onJobEvent, stopJobsOf } from '../backgroundJobs';
+import { loadGoal, loadRun } from '../goalStore';
 import { afterLong } from '../longTimer';
 import { isPaused, onPauseChange } from '../pauseSwitch';
 import { safeTest } from '../safeRegex';
@@ -16,7 +17,7 @@ import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
 import { recipeBlock } from '../loopJournal/recipe';
 import { restoreMonitors, tellPersonLost } from './monitors';
-import { listWakes, loadWake, saveWake, takeWake, type Wake } from './store';
+import { listWakes, loadWake, saveWake, takeUnstarted, takeWake, wakeStarted, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
 /** `pull_request`: a pull request Codoptic opened has failing checks or new review comments (pullRequests/watcher.ts). */
@@ -214,17 +215,20 @@ async function fireWake(sessionId: string, armedAt: number, cause: WakeCause, de
     return void again(off);
   }
   // Taken before the run starts, so two servers, or a restart half-way, never wake it twice. Put back when it could not start.
-  if (!(await takeWake(sessionId, armedAt))) return;
+  if (!(await takeWake(sessionId, armedAt, true))) return;
   const { message, notice } = await messageFor(wake, cause, deps.now());
   const result = await deps.wake(wake, message, notice).catch(() => 'busy' as const);
   if (result === 'started') {
+    await wakeStarted(sessionId);
     if (cause === 'helper') await goOnWaiting(wake, deps);
     return changed();
   }
   // Not started (busy, gone or without a key): the wait is put back with its background commands, and tried again on the busy
   // schedule. The person may have started, or called off, something in the meantime.
-  if (await loadWake(sessionId)) return;
-  await saveWake(wake);
+  const replaced = await loadWake(sessionId);
+  if (!replaced) await saveWake(wake);
+  await wakeStarted(sessionId);
+  if (replaced) return;
   // The whole schedule has been tried: the person is told once, and the wait stays.
   if (tries === BUSY_WAITS_MIN.length) await deps.tellLost?.(wake, result).catch(() => undefined);
   const minutes = BUSY_WAITS_MIN[Math.min(tries, BUSY_WAITS_MIN.length - 1)]!;
@@ -277,6 +281,13 @@ export async function cancelWake(sessionId: string, newRunId?: string): Promise<
 export async function startWakes(deps: WakeDeps = defaultDeps): Promise<void> {
   if (state.started) return;
   state.started = true;
+  // A server that stopped between taking a wake and starting its run: the wait goes on, unless its run did begin (goalResume.ts
+  // carries that one on) or the conversation has a later wait.
+  for (const wake of await takeUnstarted()) {
+    if (await loadWake(wake.sessionId)) continue;
+    const [goal, run] = await Promise.all([loadGoal(wake.sessionId), loadRun(wake.sessionId)]);
+    if (goal?.status !== 'active' && run?.status !== 'active') await saveWake(wake);
+  }
   for (const wake of await listWakes()) listen(wake, deps);
   // Monitors go on from the same start; one whose command ended with the restart says so.
   await restoreMonitors({ now: deps.now, wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice, deps), tellLost: tellPersonLost }).catch((error: unknown) => console.error('[monitor] not restored', error));

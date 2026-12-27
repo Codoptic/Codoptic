@@ -66,14 +66,33 @@ export async function listWakes(): Promise<Wake[]> {
   return (await Promise.all(names.filter((name) => name.endsWith('.json')).map((name) => read(path.join(folder(), name))))).filter((wake): wake is Wake => wake !== null);
 }
 
-/** Takes a wake once. Null when it is gone, or was replaced by a later wait of the same conversation. */
-export async function takeWake(sessionId: string, armedAt?: number): Promise<Wake | null> {
+/**
+ * Takes a wake once. Null when it is gone, or was replaced by a later wait of the same conversation. With `starting` it stays on
+ * disk under another name until `wakeStarted`, so a server that stops before the run has begun still finds it (`takeUnstarted`).
+ */
+export async function takeWake(sessionId: string, armedAt?: number, starting = false): Promise<Wake | null> {
   const file = fileFor(sessionId);
   await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
   return withFileLock(file, async () => {
     const wake = await read(file);
     if (!wake || (armedAt !== undefined && wake.armedAt !== armedAt)) return null;
-    await fs.rm(file, { force: true });
+    await (starting ? fs.rename(file, `${file}${STARTING}`) : fs.rm(file, { force: true }));
     return wake;
   });
+}
+
+const STARTING = '.starting';
+
+/** The taken wake is dealt with: its run began, or its wait was put back. */
+export const wakeStarted = (sessionId: string): Promise<void> => fs.rm(`${fileFor(sessionId)}${STARTING}`, { force: true });
+
+/** Wakes that were taken and whose run the server never saw begin. Each is handed over once. */
+export async function takeUnstarted(): Promise<Wake[]> {
+  const names = (await fs.readdir(folder()).catch(() => [] as string[])).filter((name) => name.endsWith(STARTING));
+  const wakes = await Promise.all(names.map(async (name) => {
+    const wake = await read(path.join(folder(), name));
+    await fs.rm(path.join(folder(), name), { force: true });
+    return wake;
+  }));
+  return wakes.filter((wake): wake is Wake => wake !== null);
 }
