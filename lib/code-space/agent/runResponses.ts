@@ -11,6 +11,8 @@ export interface RunValidationResult {
   command: string;
   status: 'passed' | 'failed' | 'skipped';
   output: string;
+  /** Test files that failed once in this run and then passed. */
+  unsteady?: string[];
 }
 
 export interface PlanResponseInput {
@@ -85,6 +87,8 @@ export function buildCodeCompletionResponse(input: CodeResponseInput): string {
     } else if (ranCommands.length) {
       lines.push(`Checked and passed: ${formatList(ranCommands.map((command) => `\`${command}\``))}.`);
     }
+    const unsteady = [...new Set(passed.flatMap((run) => run.unsteady ?? []))];
+    if (unsteady.length) lines.push(`Unsteady: ${formatList(unsteady.map((file) => `\`${file}\``))} failed once, then passed alone and in a second whole run.`);
     if (emptyRuns.length) lines.push(`Not checked: ${formatList(emptyRuns.map((run) => `\`${run.command}\``))} ran no tests.`);
     if (skipped.some((run) => run.command === MANUAL_REVIEW_COMMAND)) {
       lines.push('Not checked: no test, build or typecheck command was detected for this change.');

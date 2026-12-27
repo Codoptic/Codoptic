@@ -21,6 +21,14 @@ export function ownAgents(): OwnAgent[] {
   }
 }
 
+// One change at a time: two at once each wrote the list they had read, and one agent was lost.
+let line: Promise<unknown> = Promise.resolve();
+function inTurn<T>(work: () => Promise<T>): Promise<T> {
+  const mine = line.then(work);
+  line = mine.catch(() => undefined);
+  return mine;
+}
+
 async function save(agents: OwnAgent[]): Promise<void> {
   mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 });
   await writeFileAtomic(file(), JSON.stringify(agents, null, 2), 0o600);
@@ -41,19 +49,23 @@ export async function addOwnAgent(name: string, command: string): Promise<{ ok: 
   if (!slug) return { ok: false, message: 'Give it a name with letters or numbers.' };
   if (!commandWords(command).length) return { ok: false, message: 'Enter the command that starts it.' };
   const id: OwnAgentId = `own:${slug}`;
-  const all = ownAgents();
-  if (all.some((item) => item.id === id)) return { ok: false, message: `There is already an agent called ${agentName(id)}.` };
-  const agent = { id, command: command.trim() };
-  await save([...all, agent]);
-  return { ok: true, agent };
+  return inTurn(async () => {
+    const all = ownAgents();
+    if (all.some((item) => item.id === id)) return { ok: false, message: `There is already an agent called ${agentName(id)}.` };
+    const agent = { id, command: command.trim() };
+    await save([...all, agent]);
+    return { ok: true, agent };
+  });
 }
 
 export async function removeOwnAgent(id: string): Promise<boolean> {
-  const all = ownAgents();
-  const rest = all.filter((item) => item.id !== id);
-  if (rest.length === all.length) return false;
-  await save(rest);
-  return true;
+  return inTurn(async () => {
+    const all = ownAgents();
+    const rest = all.filter((item) => item.id !== id);
+    if (rest.length === all.length) return false;
+    await save(rest);
+    return true;
+  });
 }
 
 export function ownProgram(id: OwnAgentId): AcpProgram {

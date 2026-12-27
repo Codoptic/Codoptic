@@ -72,7 +72,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   else if (msg.method === 'session/new') env.FAKE_SIGNED_OUT ? fail(-32000, 'Authentication required') : reply({ sessionId: session, ...choices() });
   else if (msg.method === 'session/load' || msg.method === 'session/resume') {
     if (msg.params.sessionId === 'gone') return fail(-32002, 'not found');
-    session = msg.params.sessionId; says('an old answer'); reply(choices());
+    session = msg.params.sessionId; says('an old answer'); if (env.FAKE_SPENT) update({ sessionUpdate: 'usage_update', used: 1, size: 9, cumulativeUsage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 } }); reply(choices());
   } else if (msg.method === 'session/set_config_option') { if (msg.params.configId === 'm') model = msg.params.value; reply({ configOptions: config() }); }
   else if (msg.method === 'session/prompt') { prompt = msg.id; does[msg.params.prompt[0].text](); }
   else if (msg.method === 'session/cancel') { if (!env.DEAF && prompt !== null) end('cancelled'); }
@@ -140,6 +140,13 @@ describe('an agent that speaks the Agent Client Protocol', () => {
     await session.send('total');
     await session.send('more');
     expect(of('usage').map(({ usage }) => [usage.inputTokens, usage.outputTokens])).toEqual([[20, 10], [10, 5]]);
+  });
+
+  it('does not count again what an earlier conversation had used', async () => {
+    vi.stubEnv('FAKE_SPENT', '1');
+    const { session, of } = await open({ resume: 's-9' });
+    await session.send('more');
+    expect(of('usage').map(({ usage }) => [usage.inputTokens, usage.outputTokens])).toEqual([[10, 5]]);
   });
 
   it('chooses the model, then the thinking that model offers', async () => {

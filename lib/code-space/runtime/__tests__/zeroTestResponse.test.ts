@@ -32,3 +32,11 @@ describe('the end-of-run line for a validation run that ran no tests', () => {
     expect(text).toContain('Checked and passed: `npm run lint`.');
   });
 });
+
+describe('a test that failed once and then passed', () => {
+  it('is named to the person beside the check that passed', () => {
+    const text = buildCodeCompletionResponse({ ...base, validationRuns: [{ command: 'npm run test', status: 'passed', output: SOME_TESTS, unsteady: ['test/a.test.js'] }] });
+    expect(text).toContain('Checked and passed: `npm run test`.');
+    expect(text).toContain('Unsteady: `test/a.test.js` failed once');
+  });
+});

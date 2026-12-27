@@ -31,3 +31,9 @@ describe('a test run that ran no tests', () => {
     expect(ranNoTests('')).toBe(false);
   });
 });
+
+describe('a run narrowed to related tests', () => {
+  it('checked nothing when no test imports the changed files', () => {
+    expect(ranNoTests('No affected test files found, exiting with code 0')).toBe(true);
+  });
+});

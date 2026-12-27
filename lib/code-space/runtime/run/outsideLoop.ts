@@ -35,7 +35,8 @@ export interface OutsideStart {
   /** What was said in this session that this agent has not seen. */
   missed?: string;
   /** Keeps the name of its conversation. Called when it is known and after each turn. */
-  keep: (conversation: string) => Promise<void>;
+  /** Where the conversation goes on, and whether this run's message has reached it. */
+  keep: (conversation: string, heard: boolean) => Promise<void>;
 }
 
 const BRIEF = `You work in this folder for Codoptic, an app that runs coding agents for a person. The person reads what you write as you work.
@@ -83,6 +84,10 @@ export class OutsideLoop extends CodeAgentLoop {
   private renew = false;
   private failing = '';
   private spokenTo = false;
+  /** It has taken in what this run told it, so a later failure does not lose the message. */
+  private heard = false;
+  /** The model it says it answers with: a limit is counted against that name, and the person may have chosen none. */
+  private answersWith: string | undefined;
   private pictures: string[] = [];
   /** Events reach the page, and calls the record, in the order they came. */
   private line: Promise<void> = Promise.resolve();
@@ -183,7 +188,7 @@ export class OutsideLoop extends CodeAgentLoop {
   }
 
   private reached(holder: string): BudgetUse | null {
-    const use = overBudget({ agent: this.start.agent.id, model: this.start.model });
+    const use = overBudget({ agent: this.start.agent.id, model: this.answersWith ?? this.start.model });
     return use && !isPastBudget(holder, use) ? use : null;
   }
 
@@ -245,11 +250,13 @@ export class OutsideLoop extends CodeAgentLoop {
       if (delta) later(async () => void (await ctx.emit({ type: 'text_delta', delta, newMessage: newMessage || undefined })));
     };
     let begins = false;
+    let began = false;
     this.onSignal = (event) => {
+      began ||= event.type === 'text' || event.type === 'tool_start';
       if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'usage' && event.type !== 'allowance') show(paths.rest());
       if (event.type === 'session') {
         this.conversation = event.id;
-        later(() => this.start.keep(event.id));
+        later(() => this.start.keep(event.id, this.heard));
       } else if (event.type === 'text') {
         if (event.newMessage) {
           show(paths.rest());
@@ -285,6 +292,7 @@ export class OutsideLoop extends CodeAgentLoop {
         });
       } else if (event.type === 'usage') {
         const { usage } = event;
+        this.answersWith = usage.model ?? this.answersWith;
         // A plan is not paid by the token, so no cost is kept for it.
         recordUsage({ at: Date.now(), kind: 'chat', agent: agent.id, provider: 'plan', model: usage.model ?? model ?? 'unknown', project: path.basename(ctx.mainRoot ?? ctx.root), runId: ctx.runId, sessionId: ctx.sessionId, inputTokens: usage.inputTokens ?? 0, outputTokens: usage.outputTokens ?? 0, cachedTokens: usage.cachedTokens, ms: Date.now() - repliedAt, tools: calls });
         scheduleBudgetCheck();
@@ -332,6 +340,7 @@ export class OutsideLoop extends CodeAgentLoop {
       await look();
     }
     turn = { ...turn, text: paths.whole(turn.text) };
+    if (turn.end !== 'failed' || (began && turn.cause === 'other')) this.heard = true;
     // Stopped to ask, or by a message: it goes on from there, so nothing about it failed.
     if (turn.text.trim() && turn.end !== 'failed') {
       this.messages.push({ role: 'assistant', content: turn.text });
@@ -339,7 +348,7 @@ export class OutsideLoop extends CodeAgentLoop {
       if (!words.trim()) await ctx.emit({ type: 'text_delta', delta: turn.text, newMessage: true });
       noteShownText(ctx.emit, turn.text);
     }
-    if (this.conversation) await this.start.keep(this.conversation).catch(() => undefined);
+    if (this.conversation) await this.start.keep(this.conversation, this.heard).catch(() => undefined);
     // A program that ended its turn has nothing left to say to; the next message starts it again where it was.
     if (turn.end === 'failed') await this.close();
     return { ...turn, ...(used ? { used } : {}), ...(questions?.length ? { questions } : {}) };

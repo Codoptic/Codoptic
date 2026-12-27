@@ -136,3 +136,14 @@ describe('abortMerge', () => {
     expect(await readFile(path.join(repo, 'other.txt'), 'utf8')).toBe('mine, not committed\n');
   });
 });
+
+describe('hooks while a merge is finished', () => {
+  it('runs none: the agent could have written one, and this commit is made outside its sandbox', async () => {
+    const ran = path.join(stateDir, 'hook-ran');
+    for (const name of ['pre-commit', 'commit-msg', 'post-commit', 'post-merge']) await writeFile(path.join(repo, '.git', 'hooks', name), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+    await writeFile(path.join(repo, 'shared.txt'), 'one\nBOTH\nthree\n');
+    expect(await continueMerge(repo, pass)).toMatchObject({ ok: true });
+    expect(mergeOpen()).toBe(false);
+    expect(existsSync(ran)).toBe(false);
+  });
+});

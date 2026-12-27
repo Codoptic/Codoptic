@@ -2,7 +2,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addOwnAgent, commandWords, ownAgents, ownProgram, removeOwnAgent } from '../ownAgents';
 
 let dir = '';
@@ -32,4 +32,12 @@ it('refuses a name or a command with nothing in it', async () => {
 it('splits a command as a shell would, and runs no shell features', () => {
   expect(commandWords(`a 'b c' "d \\"e\\"" f\\ g h"i j"k`)).toEqual(['a', 'b c', 'd "e"', 'f g', 'hi jk']);
   expect(commandWords('a; rm -rf $HOME | b')).toEqual(['a;', 'rm', '-rf', '$HOME', '|', 'b']);
+});
+
+describe('two agents added at the same moment', () => {
+  it('keeps both', async () => {
+    const before = ownAgents().length;
+    await Promise.all([addOwnAgent('first one', 'node a.mjs'), addOwnAgent('second one', 'node b.mjs')]);
+    expect(ownAgents()).toHaveLength(before + 2);
+  });
 });

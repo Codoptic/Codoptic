@@ -15,6 +15,8 @@ export interface ValidationRunResult extends TerminalRunResult {
   preExisting?: boolean;
   /** What the command printed without this run's changes, when it failed then too, though not the same way. */
   outputBefore?: string;
+  /** Test files that failed once and then passed, alone and in a second whole run. The person is told. */
+  unsteady?: string[];
 }
 
 export interface ValidationRunCallbacks {
@@ -100,7 +102,7 @@ export class ValidationRunner {
    * A test that failed is run once more alone, and when it passes the whole run is repeated: only a run that then passes was unsteady.
    * One that passes alone and fails with the others again is a real fault, since something the tests share is broken. A run that hit its time limit names the tests that hung, and is not run again (it would hang again).
    */
-  private async settleTests(rootPath: string, command: TerminalCommand, result: TerminalRunResult, signal?: AbortSignal): Promise<TerminalRunResult> {
+  private async settleTests(rootPath: string, command: TerminalCommand, result: TerminalRunResult, signal?: AbortSignal): Promise<TerminalRunResult & Pick<ValidationRunResult, 'unsteady'>> {
     if (result.status !== 'failed' && !result.timedOut) return result;
     const hung = timedOutTestNames(result.output);
     if (result.timedOut) {
@@ -114,7 +116,7 @@ export class ValidationRunner {
     if (again.status !== 'passed' || testsFailedInOutput(again.output)) return { ...result, output: `${result.output}\n[Run alone again: still failing in ${files.join(', ')}.]` };
     const whole = await this.terminal.runStreaming(command, rootPath, () => undefined, signal);
     if (whole.status !== 'passed' || testsFailedInOutput(whole.output)) return { ...result, output: `${result.output}\n[${files.join(', ')} passes alone and fails with the others, twice: the tests affect each other through something they share.]` };
-    return { ...whole, output: `${whole.output}\n[Unsteady: ${files.join(', ')} failed once, then passed alone and in a second whole run.]` };
+    return { ...whole, unsteady: files, output: `${whole.output}\n[Unsteady: ${files.join(', ')} failed once, then passed alone and in a second whole run.]` };
   }
 
   async runValidationCommands(

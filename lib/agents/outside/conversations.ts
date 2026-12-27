@@ -15,6 +15,8 @@ export interface OutsideConversation {
   cwd: string;
   /** Messages of the Codoptic session it has seen. */
   said: number;
+  /** The message after those did not reach it for sure: it was signed out, or its turn failed at once. It is told again. */
+  unheard?: true;
   at: number;
 }
 interface SessionAgents { last?: AgentId; agents: Partial<Record<OutsideAgentId, OutsideConversation>>; at: number }

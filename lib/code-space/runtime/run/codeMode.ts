@@ -280,8 +280,8 @@ async function openOutside(executor: ToolExecutor, request: AgentRuntimeRequest 
   return new OutsideLoop(executor, {
     agent: await outsideAgent(id), model, effort,
     resume: usable?.id,
-    missed: usable && last === id ? undefined : missedWords(usable ? earlier.slice(usable.said) : earlier) || undefined,
-    keep: (conversation) => noteSessionAgent(request.sessionId, id, { id: conversation, cwd: root, said: request.messages.length }),
+    missed: usable && last === id && !usable.unheard ? undefined : missedWords(usable ? earlier.slice(usable.said) : earlier) || undefined,
+    keep: (conversation, heard) => noteSessionAgent(request.sessionId, id, { id: conversation, cwd: root, ...(heard ? { said: request.messages.length } : { said: usable?.said ?? 0, unheard: true }) }),
   });
 }
 

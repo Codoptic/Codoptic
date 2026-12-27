@@ -37,6 +37,10 @@ class AcpError extends Error {
 
 const CAUSES: Record<number, OutsideTurn['cause']> = { [NOT_SIGNED_IN]: 'signed_out', [QUOTA_USED]: 'allowance_used', [OVERLOADED]: 'outage' };
 
+function figures(from: Json): { input: number; output: number; cached: number } {
+  return { input: num(from.inputTokens) ?? num(from.input_tokens) ?? 0, output: (num(from.outputTokens) ?? num(from.output_tokens) ?? 0) + (num(from.thoughtTokens) ?? 0), cached: num(from.cachedReadTokens) ?? num(from.cached_tokens) ?? 0 };
+}
+
 /** The program and the requests that go both ways. */
 class Wire {
   readonly process: AgentProcess;
@@ -230,6 +234,8 @@ class AcpSession implements OutsideSession {
       if (reply.stopReason === 'max_tokens' || reply.stopReason === 'max_turn_requests') return { end: 'failed', text: said || `${this.program.name} reached its own limit for one turn.`, cause: 'other' };
       return { end: 'done', text: said };
     } catch (error) {
+      // It did not say what this turn used; its running total may.
+      this.usage({});
       if (turn.stopped || this.closed) return { end: 'stopped', text: turn.text.trim() };
       return { end: 'failed', text: error instanceof Error ? error.message : `${this.program.name} could not finish.`, cause: CAUSES[(error as AcpError).code ?? 0] ?? 'other' };
     } finally {
@@ -294,8 +300,14 @@ class AcpSession implements OutsideSession {
 
   private update(update: Json): void {
     const { onSignal } = this.input;
-    if (this.quiet) return;
     const kind = update.sessionUpdate;
+    if (kind === 'usage_update' && isObj(update.cumulativeUsage)) {
+      this.spent = update.cumulativeUsage;
+      // Read back with an earlier conversation, it is what was used and counted before.
+      if (this.quiet) this.counted = figures(this.spent);
+      return;
+    }
+    if (this.quiet) return;
     if (kind === 'agent_message_chunk' || kind === 'agent_thought_chunk') {
       const text = isObj(update.content) ? str(update.content.text) : '';
       if (!text) return;
@@ -308,7 +320,6 @@ class AcpSession implements OutsideSession {
       onSignal({ type: 'text', text, ...(newMessage ? { newMessage } : {}) });
     } else if (kind === 'tool_call' || kind === 'tool_call_update') this.tool(update);
     else if (kind === 'plan') this.plan(update);
-    else if (kind === 'usage_update' && isObj(update.cumulativeUsage)) this.spent = update.cumulativeUsage;
   }
 
   /** The protocol sends the whole plan each time. An entry that is not read, or a status not named, sends nothing: the last whole plan stays. */
@@ -353,14 +364,10 @@ class AcpSession implements OutsideSession {
   private usage(reply: Json): void {
     const meta = isObj(reply._meta) && isObj(reply._meta.quota) && isObj(reply._meta.quota.token_count) ? reply._meta.quota.token_count : undefined;
     const own = isObj(reply.usage) ? reply.usage : meta;
-    const read = (from: Json) => {
-      const cached = num(from.cachedReadTokens) ?? num(from.cached_tokens) ?? 0;
-      return { input: (num(from.inputTokens) ?? num(from.input_tokens) ?? 0), output: (num(from.outputTokens) ?? num(from.output_tokens) ?? 0) + (num(from.thoughtTokens) ?? 0), cached };
-    };
     let used: { input: number; output: number; cached: number };
-    if (own) used = read(own);
+    if (own) used = figures(own);
     else if (this.spent) {
-      const total = read(this.spent);
+      const total = figures(this.spent);
       used = { input: Math.max(0, total.input - this.counted.input), output: Math.max(0, total.output - this.counted.output), cached: Math.max(0, total.cached - this.counted.cached) };
       this.counted = total;
     } else return;

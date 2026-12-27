@@ -34,8 +34,11 @@ function markerExcess(root: string, file: string): number {
   return working - Math.max(side('HEAD'), side('MERGE_HEAD'));
 }
 
+/** No hook of the project runs here: the agent could have written it, and these commands are outside its sandbox. */
+const NO_HOOKS = ['-c', 'core.hooksPath=/dev/null'];
+
 function git(root: string, args: string[]) {
-  return spawnSync('git', hardenGitArgs(['-c', 'core.quotePath=false', '-C', root, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV), maxBuffer: 16 * 1024 * 1024 });
+  return spawnSync('git', hardenGitArgs([...NO_HOOKS, '-c', 'core.quotePath=false', '-C', root, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV), maxBuffer: 16 * 1024 * 1024 });
 }
 
 /**
@@ -144,7 +147,7 @@ export type ContinueOutcome =
 
 /**
  * Commits an open merge once it is settled and the checks pass. Only the merge's own paths are staged, and those in `own`, which the
- * run changed to make the two sides work together, so the person's other work is never committed; a commit hook that refuses leaves the merge open to fix.
+ * run changed to make the two sides work together, so the person's other work is never committed. The project's commit hooks do not run (see NO_HOOKS); its checks have.
  */
 export async function continueMerge(root: string, checks: () => Promise<{ ok: boolean; output: string }> | { ok: boolean; output: string }, own: string[] = []): Promise<ContinueOutcome> {
   if (!mergeInProgress(root)) return { ok: false, reason: 'No merge is open in this project.' };
@@ -166,7 +169,7 @@ export async function continueMerge(root: string, checks: () => Promise<{ ok: bo
   const identity = ['user.name', 'user.email'].every((key) => (git(root, ['config', '--get', key]).stdout ?? '').trim().length > 0)
     ? []
     : ['-c', 'user.name=Codoptic', '-c', 'user.email=run@codoptic.invalid'];
-  const committed = spawnSync('git', hardenGitArgs(['-C', root, ...identity, 'commit', '--no-edit']), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV) });
+  const committed = spawnSync('git', hardenGitArgs([...NO_HOOKS, '-C', root, ...identity, 'commit', '--no-verify', '--no-edit']), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV) });
   if (committed.status !== 0) return { ok: false, reason: `The commit was refused, so the merge is still open: ${(committed.stderr || committed.stdout || '').split('\n').find(Boolean) ?? 'no reason given'}` };
   return { ok: true, commit: (git(root, ['rev-parse', '--short', 'HEAD']).stdout ?? '').trim() };
 }

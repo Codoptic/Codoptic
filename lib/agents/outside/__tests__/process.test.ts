@@ -63,3 +63,17 @@ describe("another agent's program", () => {
     expect(await askProgram(process.execPath, ['-p', '1+1'])).toMatchObject({ code: 0, out: '2\n' });
   });
 });
+
+describe('a program that ends and leaves something running', () => {
+  it('has ended all the same, and what it left goes too', async () => {
+    let left = 0;
+    const child = new AgentProcess({
+      ...(await program(`import { spawn } from 'node:child_process';
+        const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });
+        process.stdout.write(JSON.stringify([other.pid]) + '\\n', () => process.exit(4));`)),
+      onLine: (value) => void ([left = 0] = value as number[]),
+    });
+    expect(await child.ended).toBe(4);
+    await vi.waitFor(() => expect(alive(left)).toBe(false));
+  });
+});

@@ -6,6 +6,7 @@ import { scrubbedChildEnv } from '@/lib/security/secrets';
 
 /** Starting, reading and stopping another agent's program. What its lines mean is each adapter's business. */
 
+const LAST_WORDS_MS = 1_000;
 const STOP_WAIT_MS = 5_000;
 const ERROR_CHARS = 8_000;
 /** A line longer than this is not a report: it is dropped, so a program gone wrong cannot fill the memory. */
@@ -64,10 +65,18 @@ export class AgentProcess {
         this.said = `${this.said}\n${error.message}`.trim();
         done(null);
       });
-      this.child.once('close', (code) => {
+      const over = (code: number | null) => {
+        if (!running.has(this)) return;
         this.read('\n', input.onLine);
         done(code);
-      });
+      };
+      this.child.once('close', over);
+      // Something it left running can hold its output open for good, and the turn with it. That goes too.
+      this.child.once('exit', (code) => setTimeout(() => {
+        if (!running.has(this)) return;
+        this.kill('SIGKILL');
+        over(code);
+      }, LAST_WORDS_MS));
     });
   }
 

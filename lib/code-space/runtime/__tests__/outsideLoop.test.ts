@@ -4,6 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OutsideAgent, OutsideOpen, OutsideSession, OutsideTurn } from '@/lib/agents/outside/types';
+import { resetBudgetHoldsForTests, saveBudgetSettings } from '@/lib/analytics/budgets';
+import { flushUsage, resetUsageForTests } from '@/lib/analytics/ledger';
 import { asOwnCall, missedWords, OutsideLoop } from '../run/outsideLoop';
 import { enqueueSteer } from '../steerQueue';
 import { TodoBoard } from '../todoBoard';
@@ -182,5 +184,49 @@ describe('an outside call in Codoptic’s words', () => {
     expect(asOwnCall('Edit', { file_path: '/p/a.ts', old_string: 'a', new_string: 'b' }, '/p')).toEqual({ name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'a', replace: 'b' }] } });
     expect(asOwnCall('Read', { file_path: '/else/a.ts' }, '/p')).toEqual({ name: 'read_file', input: { path: '/else/a.ts' } });
     expect(asOwnCall('mcp__x__y', { q: 1 }, '/p')).toEqual({ name: 'mcp__x__y', input: { q: 1 } });
+  });
+});
+
+describe('a message the other agent may not have received', () => {
+  const run = async (turn: (open: OutsideOpen) => OutsideTurn) => {
+    const heard: boolean[] = [];
+    turns.push(async (open) => turn(open));
+    const work = loop({ keep: async (_id, reached) => void heard.push(reached) });
+    work.seed('r', 'e', 'Fix it');
+    await work.run(context(), {} as never);
+    return heard.at(-1);
+  };
+
+  it('is told again after a sign-out, a used-up plan or a turn that failed at once', async () => {
+    expect(await run(() => ({ end: 'failed', text: 'no', cause: 'signed_out' }))).toBe(false);
+    expect(await run(() => ({ end: 'failed', text: 'no', cause: 'allowance_used' }))).toBe(false);
+    expect(await run(() => ({ end: 'failed', text: 'no', cause: 'other' }))).toBe(false);
+  });
+
+  it('is not told again once it was at work on it', async () => {
+    expect(await run(() => done('Fixed.'))).toBe(true);
+    expect(await run((open) => { open.onSignal({ type: 'text', text: 'On it.', newMessage: true }); return { end: 'failed', text: 'broke', cause: 'other' }; })).toBe(true);
+  });
+});
+
+describe('a token limit when the person chose no model', () => {
+  it('stops at the limit of the model the agent says it answers with', async () => {
+    resetUsageForTests();
+    saveBudgetSettings({ on: true, standard: { day: 100 }, models: {}, agents: {} });
+    try {
+      turns.push(async (open) => {
+        open.onSignal({ type: 'usage', usage: { model: 'their-model-of-this-test', inputTokens: 150, outputTokens: 0 } });
+        flushUsage();
+        return done('One step.');
+      });
+      const work = loop();
+      work.seed('r', 'e', 'Do it');
+      expect(await work.run(context(), {} as never)).toMatchObject({ stopReason: 'budget_used', summary: expect.stringContaining('their-model-of-this-test') });
+      expect(state.interrupted).toBe(true);
+    } finally {
+      saveBudgetSettings({ on: false, standard: {}, models: {}, agents: {} });
+      resetBudgetHoldsForTests();
+      resetUsageForTests();
+    }
   });
 });

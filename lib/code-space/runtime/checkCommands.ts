@@ -52,7 +52,7 @@ export function ranNoTests(output: string): boolean {
   if (!output) return false;
   return [
     /^\s*ℹ tests 0\s*$/m, // node --test
-    /No test files found/i, // vitest
+    /No (?:affected )?test files found/i, // vitest, and vitest related
     /^\s*Tests\s+no tests\b/im, // vitest
     /No tests found/i, // jest
     /\bno tests ran\b/i, // pytest

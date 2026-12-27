@@ -8,7 +8,7 @@ import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
 import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
-import { isRecognisedCheckCommand } from '../checkCommands';
+import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
 import { changedStateHash, checkCacheKey, lookupCheck, storeCheck } from '../checkCache';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
@@ -603,7 +603,7 @@ export async function runCommand(
   const toolNote = calledAsCommand(result.output, (name) => ctx.registry.get(name) !== undefined);
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${related ? '\n[ran only the tests related to the changed files; the whole suite runs at the end]' : ''}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${related ? (ranNoTests(result.output) ? '\n[no test imports the changed files, so none ran and nothing was checked; use force: true to run the whole command]' : '\n[ran only the tests related to the changed files; the whole suite runs at the end]') : ''}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed' || hidden !== null,
     recoverable:

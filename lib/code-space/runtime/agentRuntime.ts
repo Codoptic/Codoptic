@@ -425,7 +425,6 @@ export class AgentRuntime implements RuntimeHost {
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
     let heartbeat: (() => void) | undefined;
-    const mayRest = keepAwake(runId);
     const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
@@ -462,7 +461,8 @@ export class AgentRuntime implements RuntimeHost {
       await emitRuntime('plan.updated', { phase, state, ...payload });
     };
 
-
+    // Last before the try, whose end lets the Mac sleep again.
+    const mayRest = keepAwake(runId);
     try {
       await emitRuntime('run.created', { mode, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
       if (sessionCopy) {
