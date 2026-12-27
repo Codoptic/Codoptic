@@ -26,6 +26,7 @@ export async function markRequirement(host: ToolHost, call: ToolCall, ctx: CodeA
   // Several ids in one call are judged one by one, so some may be met although the call as a whole is refused.
   void ctx.emit({ type: 'coverage_updated', contract: ctx.work.contract });
   if (!result.ok) return { content: ran + result.error, isError: true, recoverable: true };
+  // A rebuild was green after 1,160 s and proved it again for 280 s: one mark a reply, and the same three checks eight times (28 Dec 2026).
   const open = ctx.work.contract.requirements.filter((item) => item.status === 'open').map((item) => item.id);
-  return { content: `${ran}${result.message}${open.length ? ` Still open: ${open.join(', ')}.` : ' All requirements are met or not applicable.'}` };
+  return { content: `${ran}${result.message}${open.length ? ` Still open: ${open.join(', ')}.${open.length > 1 ? ' Mark those that one check proves in one call.' : ''}` : ' All requirements are met or not applicable. If nothing else is left to do, call attempt_completion now: the project\'s checks are run once more after it, so do not repeat them first.'}` };
 }
