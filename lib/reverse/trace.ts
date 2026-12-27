@@ -116,3 +116,59 @@ export function traceTerm(record: TargetRecord, term: string, limits: ReadLimits
 export function checkTerm(term: string): void {
   if (!term.trim() || term.length > 200) throw new ReverseRefusal('the term must be 1 to 200 characters');
 }
+
+/** Characters one read shows. */
+export const READ_WINDOW = 6_000;
+
+export interface ReadPart {
+  fact: Fact;
+  text: string;
+  /** Which part of the file, or which place where `near` occurs, and how many there are. */
+  page: number;
+  pages: number;
+  chars: number;
+}
+
+/**
+ * A section of one text file inside the target: the page asked for, or the text around the page-th place where `near`
+ * occurs. Files the reader protects are never opened, and credential-like text is masked.
+ */
+export function readPart(record: TargetRecord, input: { file: string; near?: string; page?: number }, limits: ReadLimits = DEFAULT_LIMITS): ReadPart {
+  const wanted = input.file.trim().replace(/^\.\//, '').replace(/:\d+$/, '');
+  const parts = sourcesOf(record, limits);
+  try {
+    for (const { prefix, source } of parts) {
+      const entry = source.entries.find((item) => item.type === 'file' && `${prefix}${item.path}` === wanted);
+      if (!entry) continue;
+      if (entry.skip) throw new ReverseRefusal(`${wanted} is not read: ${entry.skip}`);
+      if (!TEXT_EXT.test(entry.path)) throw new ReverseRefusal(`${wanted} is not a text file this reads.`);
+      if (entry.size > limits.maxFileBytes) throw new ReverseRefusal(`${wanted} is larger than the limit for one file.`);
+      // Masked before it is cut: half a credential at the edge of a section would not look like one.
+      const text = redactSecretText(source.read(entry.path, limits.maxFileBytes).toString('utf8'));
+      const near = input.near?.toLowerCase();
+      const starts: number[] = [];
+      if (near) {
+        const folded = text.toLowerCase();
+        // One place for each window: hits a window already shows are not offered again.
+        for (let at = folded.indexOf(near); at >= 0; at = folded.indexOf(near, at + READ_WINDOW / 2)) starts.push(Math.max(0, at - READ_WINDOW / 2));
+        if (!starts.length) throw new ReverseRefusal(`"${input.near}" does not appear in ${wanted}.`);
+      } else {
+        for (let at = 0; at < Math.max(1, text.length); at += READ_WINDOW) starts.push(at);
+      }
+      const page = Math.min(starts.length, Math.max(1, Math.floor(input.page ?? 1)));
+      const start = starts[page - 1]!;
+      const shown = text.slice(start, start + READ_WINDOW);
+      const line = text.slice(0, start).split('\n').length;
+      return {
+        fact: { kind: 'text', where: `${wanted}:${line}`, quote: shown, key: `${wanted}@${start}`, value: '', how: 'read of the file' },
+        text: shown,
+        page,
+        pages: starts.length,
+        chars: text.length,
+      };
+    }
+    throw new ReverseRefusal(`no file "${wanted}" in this target. Use a path as reverse_inspect or reverse_trace shows it.`);
+  } finally {
+    for (const { source } of parts) source.close();
+  }
+}

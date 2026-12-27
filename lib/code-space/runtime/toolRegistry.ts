@@ -107,7 +107,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       permission: 'approval_required',
     }),
   );
-  for (const name of ['reverse_inspect', 'reverse_trace', 'reverse_compare', 'reverse_spec']) {
+  for (const name of ['reverse_inspect', 'reverse_trace', 'reverse_read', 'reverse_compare', 'reverse_spec']) {
     registry.register(
       baseTool({
         name,

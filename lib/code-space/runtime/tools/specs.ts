@@ -986,6 +986,20 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'reverse_read',
+    description: 'Read a section of one text file inside a target, without unpacking it: about 6,000 characters, around a term ("near") or from the start, page by page. Use it after reverse_trace to read the code around a hit. The section has an evidence id.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target: { type: 'string' },
+        file: { type: 'string', description: 'The path as reverse_inspect or reverse_trace shows it.' },
+        near: { type: 'string', description: 'Text to centre on. page then picks the next place it occurs.' },
+        page: { type: 'number' },
+      },
+      required: ['target', 'file'],
+    },
+  },
+  {
     name: 'reverse_compare',
     description: 'Compare two reverse-engineering targets (two versions or two products): files, routes, endpoints, dependencies, strings and storage keys added, removed or changed.',
     inputSchema: {

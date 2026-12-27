@@ -5,7 +5,7 @@ import { appendEvidence, evidenceId, loadLedger, type Evidence } from '@/lib/rev
 import { DEFAULT_LIMITS } from '@/lib/reverse/limits';
 import { appOverview, formatBytes, skipCounts } from '@/lib/reverse/overview';
 import { runRea, findRea, REA_NATIVE_COMMANDS } from '@/lib/reverse/rea';
-import { scanTarget, traceInChild } from '@/lib/reverse/runner';
+import { scanTarget, traceInChild, readInChild } from '@/lib/reverse/runner';
 import { checkSpec, renderSpec, writeSpec, type SpecInput } from '@/lib/reverse/spec';
 import { ReverseRefusal, type Fact, type Scan } from '@/lib/reverse/scan';
 import { checkTerm, TRACE_PER_FILE, TRACE_TOTAL } from '@/lib/reverse/trace';
@@ -151,6 +151,26 @@ export async function reverseTrace(call: ToolCall, ctx?: { signal?: AbortSignal 
     );
   } catch (error) {
     return refuse(error instanceof ReverseRefusal ? error.message : `reverse_trace: ${(error as Error).message}`);
+  }
+}
+
+/** A section of one file inside the target, so nothing has to be unpacked to be read. */
+export async function reverseRead(call: ToolCall, ctx?: { signal?: AbortSignal }): Promise<ToolExecutionResult> {
+  let record: TargetRecord;
+  try {
+    record = assertTargetRecord(str(call.input.target));
+  } catch (error) {
+    return refuse((error as Error).message);
+  }
+  const file = str(call.input.file);
+  if (!file) return refuse('reverse_read needs "file": a path as reverse_inspect or reverse_trace shows it.');
+  try {
+    const part = await readInChild(record, { file, near: str(call.input.near) || undefined, page: Number(call.input.page) || 1 }, ctx?.signal);
+    appendEvidence(record.id, [part.fact]);
+    const which = str(call.input.near) ? `place ${part.page} of ${part.pages} with "${str(call.input.near)}"` : `part ${part.page} of ${part.pages}`;
+    return ok(`${evidenceId(record.id, part.fact)} ${part.fact.where}, ${which} (${part.chars} characters in the file).\n${part.text}`);
+  } catch (error) {
+    return refuse(`reverse_read: ${(error as Error).message}`);
   }
 }
 

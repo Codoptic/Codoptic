@@ -43,7 +43,7 @@ import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryToo
 import { searchSessionsTool } from './tools/sessionSearchTool';
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
-import { reverseCompare, reverseInspect, reverseNative, reverseOpen, reverseSpec, reverseTrace } from './tools/reverseTools';
+import { reverseCompare, reverseInspect, reverseNative, reverseOpen, reverseRead, reverseSpec, reverseTrace } from './tools/reverseTools';
 import { recordVerdict } from './tools/verdictTools';
 import { reportFindings, ruleOnFindings } from './tools/reviewTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
@@ -353,11 +353,13 @@ export class ToolExecutor implements ToolHost {
         case 'reverse_open':
           return await reverseOpen(call, ctx);
         case 'reverse_inspect':
-          return await reverseInspect(call);
+          return await reverseInspect(call, ctx);
         case 'reverse_trace':
-          return await reverseTrace(call);
+          return await reverseTrace(call, ctx);
+        case 'reverse_read':
+          return await reverseRead(call, ctx);
         case 'reverse_compare':
-          return await reverseCompare(call);
+          return await reverseCompare(call, ctx);
         case 'reverse_native':
           return await reverseNative(call);
         case 'reverse_spec':

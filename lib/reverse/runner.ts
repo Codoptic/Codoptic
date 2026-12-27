@@ -7,7 +7,7 @@ import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { DEFAULT_LIMITS, reverseDir, type ReadLimits } from './limits';
 import type { Scan } from './scan';
 import type { TargetRecord } from './target';
-import type { TraceResult } from './trace';
+import type { ReadPart, TraceResult } from './trace';
 
 /** Bump when a reader changes what it records, so cached scans from older code are not reused. */
 export const READER_VERSION = '4';
@@ -79,7 +79,7 @@ function writeCache(id: string, fp: string, scan: Scan): void {
   renameSync(tmp, cacheFile(id));
 }
 
-type Job = { task: 'scan'; record: TargetRecord; limits: ReadLimits } | { task: 'trace'; record: TargetRecord; term: string };
+type Job = { task: 'scan'; record: TargetRecord; limits: ReadLimits } | { task: 'trace'; record: TargetRecord; term: string } | { task: 'read'; record: TargetRecord; file: string; near?: string; page?: number };
 
 /** Runs one job in the child process. Stopping the signal, or the time limit, kills the child. */
 function runChild<T>(job: Job, signal?: AbortSignal): Promise<T> {
@@ -162,4 +162,9 @@ export async function scanTarget(record: TargetRecord, options: { signal?: Abort
 /** A term's occurrences in the target's text, read in the child process. */
 export function traceInChild(record: TargetRecord, term: string, signal?: AbortSignal): Promise<TraceResult> {
   return runChild<TraceResult>({ task: 'trace', record, term }, signal);
+}
+
+/** A section of one file inside the target, read in the child process. */
+export function readInChild(record: TargetRecord, input: { file: string; near?: string; page?: number }, signal?: AbortSignal): Promise<ReadPart> {
+  return runChild<ReadPart>({ task: 'read', record, ...input }, signal);
 }

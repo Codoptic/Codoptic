@@ -6,7 +6,8 @@ import type { ToolCall } from '@/lib/agent/providers';
 import type { CodeAgentContext } from '@/lib/code-space/runtime/tools/context';
 import { reverseInspect, reverseNative, reverseOpen, reverseTrace } from '@/lib/code-space/runtime/tools/reverseTools';
 import { appOverview, skipCounts } from '../overview';
-import { cutAround, traceTerm } from '../trace';
+import { ReverseRefusal } from '../scan';
+import { cutAround, readPart, READ_WINDOW, traceTerm } from '../trace';
 import { extractTarget } from '../extract';
 import { fingerprint, scanTarget } from '../runner';
 import { classifyTarget, openTarget, type TargetRecord } from '../target';
@@ -246,5 +247,26 @@ describe('the tools', () => {
     expect(missing.content).toMatch(/REA is not installed/);
     const badCommand = await reverseNative(call('reverse_native', { target: idOf(opened.content), command: 'decompile' }));
     expect(badCommand.content).toMatch(/must be one of inspect-native-exports/);
+  });
+});
+
+describe('reading a section of a file', () => {
+  it('centres on a term, pages through its places, masks credentials and refuses what is protected', () => {
+    const folder = path.join(work, 'read');
+    const key = `AKIA${'ABCDEFGH23456789'}`;
+    writeTree(folder, {
+      'app/main.js': `${'a'.repeat(20_000)}first needle${'b'.repeat(20_000)}second needle\nconst awsKey = "${key}";\n`,
+      '.env': 'TOKEN=abcdefghijklmnop\n',
+    });
+    const record = recordFor(folder, 'folder');
+    const one = readPart(record, { file: 'app/main.js', near: 'needle' });
+    expect(one).toMatchObject({ page: 1, pages: 2 });
+    expect(one.text).toContain('first needle');
+    expect(one.text.length).toBeLessThanOrEqual(READ_WINDOW);
+    const two = readPart(record, { file: 'app/main.js:1', near: 'needle', page: 2 });
+    expect(two.text).toContain('second needle');
+    expect(two.text).not.toContain(key);
+    expect(() => readPart(record, { file: '.env' })).toThrow(ReverseRefusal);
+    expect(() => readPart(record, { file: '../outside.js' })).toThrow(/no file/);
   });
 });
