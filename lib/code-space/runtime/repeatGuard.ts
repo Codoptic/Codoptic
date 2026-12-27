@@ -4,8 +4,9 @@
  *
  * A call is "identical" when the tool name, its input and, after it ran, its output all match the
  * previous call. Checking the output means polling a build or re-running a test that now behaves
- * differently never counts, and any successful change to the workspace resets the streak, so the
- * normal edit -> test -> edit -> test cycle cannot trip it.
+ * differently never counts, and a successful edit resets the streak, so the normal edit -> test ->
+ * edit -> test cycle cannot trip it. A command does not reset it, though it may change files: one
+ * script ran 90 times over, each run counted as a change (28 Dec 2026).
  */
 import { createHash } from 'node:crypto';
 
@@ -27,8 +28,11 @@ function stableStringify(value: unknown): string {
   return `{${entries.map(([key, v]) => `${JSON.stringify(key)}:${stableStringify(v)}`).join(',')}}`;
 }
 
+/** A command's first line carries how long it took, which differs between two runs that did the same. */
+const RUN_TIME = /^([^\n]*?) · \d+(?:\.\d+)?(?:ms|s)(?= · |\n|$)/;
+
 function digest(text: string): string {
-  return createHash('sha1').update(text).digest('hex');
+  return createHash('sha1').update(text.replace(RUN_TIME, '$1')).digest('hex');
 }
 
 export class RepeatGuard {
@@ -58,7 +62,8 @@ export class RepeatGuard {
 
   /** After a call ran. `mutated` is true when it changed the workspace successfully. */
   record(tool: string, input: unknown, output: string, mutated: boolean): RepeatVerdict {
-    if (mutated) {
+    // A command counts as a change whether or not it changed anything, so only what it gives says whether it did.
+    if (mutated && tool !== 'run_command') {
       this.lastKey = null;
       this.lastOutput = null;
       this.streak = 0;
