@@ -1000,10 +1000,10 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'reverse_native',
     description:
-      'Run REA static checks on a compiled program (Mach-O, ELF or PE): command inspect-native-exports, inspect-pe-resources or audit-release-exposure. Refused for anything else, and says so when REA is not installed. Approval gated.',
+      'Run REA static checks on a compiled program (Mach-O, ELF or PE): command inspect-macho for a Mac program (libraries, exports, sections), inspect-native-exports for ELF or PE, inspect-pe-resources for PE, and for any of them inspect-binary-hardening, inspect-native-initializers or audit-release-exposure. Refused for anything else, and says so when REA is not installed. Approval gated.',
     inputSchema: {
       type: 'object',
-      properties: { target: { type: 'string', description: 'The target id from reverse_open.' }, command: { type: 'string', enum: ['inspect-native-exports', 'inspect-pe-resources', 'audit-release-exposure'] } },
+      properties: { target: { type: 'string', description: 'The target id from reverse_open.' }, command: { type: 'string', enum: ['inspect-macho', 'inspect-native-exports', 'inspect-pe-resources', 'inspect-binary-hardening', 'inspect-native-initializers', 'audit-release-exposure'] } },
       required: ['target', 'command'],
     },
   },

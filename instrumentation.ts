@@ -32,6 +32,9 @@ export async function register(): Promise<void> {
   // Phone access, when it is on.
   const { startRemote } = await import('@/lib/remote/service');
   await startRemote().catch((error: unknown) => console.error('[phone] phone access did not start', error));
+  // The person's own FreeRouter, when its address is on this Mac.
+  const { startLocalFreeRouter } = await import('@/lib/agent/freerouter/localServer');
+  await startLocalFreeRouter().catch((error: unknown) => console.error('[freerouter] not started', error));
   // Goals the previous process was working on go on by themselves.
   const { resumeGoals } = await import('@/lib/code-space/runtime/goalResume');
   await resumeGoals(startedBefore).catch((error: unknown) => console.error('[goal] resume failed', error));

@@ -16,7 +16,10 @@ export const REA_COMMANDS = [
   'analyze-javascript-application',
   'audit-release-exposure',
   'inspect-evidence-bundle',
+  'inspect-macho',
   'inspect-native-exports',
+  'inspect-binary-hardening',
+  'inspect-native-initializers',
   'inspect-pe-resources',
   'trace-application-feature',
   'compare-wasm-interfaces',
@@ -55,12 +58,18 @@ export interface ReaRunResult {
   message: string;
 }
 
+/** REA's own words for a refusal, which say what to change (another command, another file). */
+function reason(json: unknown): string {
+  const said = json && typeof json === 'object' ? (json as { message?: unknown }).message : null;
+  return typeof said === 'string' ? ` ${said.slice(0, 500)}` : '';
+}
+
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const MIN_TIMEOUT_MS = 1_000;
 const MAX_TIMEOUT_MS = 600_000;
 
-/** The commands offered for a compiled program (Mach-O, ELF or PE). Each one is listed in the skill. */
-export const REA_NATIVE_COMMANDS = ['inspect-native-exports', 'inspect-pe-resources', 'audit-release-exposure'] as const;
+/** The commands offered for a compiled program. A Mac program (Mach-O) is read with inspect-macho; the exports and resources ones read ELF and PE. */
+export const REA_NATIVE_COMMANDS = ['inspect-macho', 'inspect-native-exports', 'inspect-pe-resources', 'inspect-binary-hardening', 'inspect-native-initializers', 'audit-release-exposure'] as const;
 
 /**
  * Runs one allowed REA command with positional arguments, no shell and a time limit, and returns its JSON with
@@ -93,7 +102,7 @@ export function runRea(input: { command: string; args?: string[]; timeoutMs?: nu
         if (error && (error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return resolve({ ok: false, timedOut: false, message: 'REA output was larger than 16 MB; narrow the target.' });
         try {
           const json = redactSecretsDeep(JSON.parse(stdout));
-          return resolve({ ok: !error, timedOut: false, json, message: error ? `REA ${input.command} exited with an error.` : `REA ${input.command} finished.` });
+          return resolve({ ok: !error, timedOut: false, json, message: error ? `REA ${input.command} exited with an error.${reason(json)}` : `REA ${input.command} finished.` });
         } catch {
           return resolve({ ok: false, timedOut: false, message: `REA ${input.command} printed no JSON.` });
         }

@@ -246,7 +246,7 @@ describe('the tools', () => {
     expect(missing.isError).toBe(true);
     expect(missing.content).toMatch(/REA is not installed/);
     const badCommand = await reverseNative(call('reverse_native', { target: idOf(opened.content), command: 'decompile' }));
-    expect(badCommand.content).toMatch(/must be one of inspect-native-exports/);
+    expect(badCommand.content).toMatch(/must be one of inspect-macho, inspect-native-exports/);
   });
 });
 
