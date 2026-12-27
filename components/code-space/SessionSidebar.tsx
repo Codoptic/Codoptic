@@ -3,7 +3,9 @@
 import { Archive, ArchiveRestore, ChevronRight, CircleDot, Ellipsis, Folder, FolderInput, FolderOutput, FolderPlus, GitBranch, GitFork, LoaderCircle, Moon, PackagePlus, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { AgentMark } from '@/components/agents/AgentMark';
 import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
+import { AGENT_NAMES } from '@/lib/agents/outside/types';
 import type { ConversationState, ListMarks } from '@/lib/code-space/client/conversationStates';
 import type { CodeSpaceAgentSession, CodeSpaceProject } from '@/lib/code-space/core';
 import { groupConversations, markOf, type RowMark, type SidebarGroup, type SidebarRow } from './sidebarGroups';
@@ -148,6 +150,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
           {session?.copyBranch && <span role="img" aria-label={`Works in its own copy, on branch ${session.copyBranch}`} title={`Own copy on branch ${session.copyBranch}`} className="shrink-0 text-accent-cool"><GitBranch size={16} aria-hidden /></span>}
+          {session?.agent && <span role="img" aria-label={`Work done by ${AGENT_NAMES[session.agent.id]}`} title={AGENT_NAMES[session.agent.id]} className="flex shrink-0 items-center"><AgentMark agent={session.agent.id} size={16} /></span>}
           <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden`}>{whenText(item.updatedAt, now)}</time>
         </button>
         )}

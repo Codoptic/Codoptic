@@ -3,6 +3,8 @@
 import { useEffect, useId, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { IconButton } from '@/components/ui';
+import { AgentMark } from '@/components/agents/AgentMark';
+import { AGENT_NAMES, type OutsideAgentId } from '@/lib/agents/outside/types';
 import {
   GOAL_STATUS_TEXT, formatDuration, formatTokens, shortModel,
   type RunInfo, type RunLane, type RunMark,
@@ -105,7 +107,7 @@ function describeLine(info: RunInfo, end: number): string {
 }
 
 /** What the run is doing in numbers, and its goal. Opens into the run as a line over time and a log of what went wrong and when. */
-export function RunHeader({ info, running }: { info: RunInfo; running: boolean }) {
+export function RunHeader({ info, running, agent }: { info: RunInfo; running: boolean; agent?: OutsideAgentId }) {
   const [open, setOpen] = useState(false);
   const logId = useId();
   const now = useNow(running);
@@ -124,6 +126,12 @@ export function RunHeader({ info, running }: { info: RunInfo; running: boolean }
     <section aria-label="Run" className="shrink-0 border-b border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-100">
       <div className="flex items-center gap-3">
         <p className="min-w-0 flex-1 tabular-nums">
+          {agent ? (
+            <>
+              <span className="inline-flex items-center gap-1.5 align-middle"><AgentMark agent={agent} size={14} />{AGENT_NAMES[agent]}</span>
+              <span className="text-ink-400"> · </span>
+            </>
+          ) : null}
           {formatDuration(end - info.startedAt)}
           <span className="text-ink-400"> · </span>
           <span title={`${info.inputTokens.toLocaleString()} read, ${info.outputTokens.toLocaleString()} written`}>{formatTokens(info.inputTokens + info.outputTokens)} tokens</span>

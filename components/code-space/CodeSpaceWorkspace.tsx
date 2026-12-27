@@ -64,6 +64,7 @@ import { ResizeHandle } from './workspace/ResizeHandle';
 import { useSharedMarks } from './workspace/useSharedMarks';
 import { changeConversationList, useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
 import { SessionSidebar } from './SessionSidebar';
+import type { AgentChoice } from './agentChoice';
 import { groupConversations } from './sidebarGroups';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
@@ -166,6 +167,13 @@ export function CodeSpaceWorkspace() {
     if (activeSession) patchSession(activeSession.id, (current) => ({ ...current, ownCopy: on, updatedAt: Date.now() }));
     else setOwnCopyDraft(on);
   };
+  // The agent does the work in this conversation. Before its first message, the choice waits here and goes into the new conversation.
+  const [agentDraft, setAgentDraft] = useState<AgentChoice | undefined>(undefined);
+  const agentOn = activeSession ? activeSession.agent : agentDraft;
+  const setAgent = (agent: AgentChoice | undefined) => {
+    if (activeSession) patchSession(activeSession.id, (current) => ({ ...current, agent, updatedAt: Date.now() }));
+    else setAgentDraft(agent);
+  };
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -259,11 +267,11 @@ export function CodeSpaceWorkspace() {
 
   const ensureSession = useCallback(() => {
     if (activeSession && activeSession.projectId === activeProjectId) return activeSession;
-    const session = createSession(activeProjectId);
+    const session = { ...createSession(activeProjectId), ...(agentDraft ? { agent: agentDraft } : {}) };
     setActiveSessionId(session.id);
     updateSession(session);
     return session;
-  }, [activeProjectId, activeSession, updateSession]);
+  }, [activeProjectId, activeSession, agentDraft, updateSession]);
 
   const showWork = useCallback((tab: WorkTab) => {
     setWorkTab(tab);
@@ -988,6 +996,8 @@ export function CodeSpaceWorkspace() {
           thinking={thinking}
           onExecutionPolicyChange={setExecutionPolicy}
           onThinkingChange={changeThinking}
+          agent={agentOn}
+          onAgentChange={setAgent}
           onOpenModelConfig={() => setProviderConfigOpen(true)}
           onGenerateDiagram={routeToSystemDiagram}
           onAgentModeChange={handleAgentModeChange}
