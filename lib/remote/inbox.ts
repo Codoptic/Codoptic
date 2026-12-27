@@ -115,7 +115,7 @@ export async function sessionPage(input: { cursor?: string; query?: string; arch
   const latest = new Map<string, RunIndexRecord>();
   for (const run of records) if (!run.comparisonId && !latest.has(run.sessionId)) latest.set(run.sessionId, run);
   let rows = [...latest.values()].map((run): SessionView => ({
-    sessionId: run.sessionId, runId: run.runId, title: titles.get(run.sessionId) ?? run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt, ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}),
+    sessionId: run.sessionId, runId: run.runId, title: titles.get(run.sessionId) ?? run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt, ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}), ...(run.agent ? { agent: run.agent } : {}),
   })).filter((row) => put.has(row.sessionId) === Boolean(input.archived));
   if (input.pinned) rows = rows.filter((row) => row.pinned);
   if (asked) rows = rows.filter((row) => `${row.title}\n${row.project}\n${said.get(row.sessionId) ?? ''}`.toLowerCase().includes(asked));

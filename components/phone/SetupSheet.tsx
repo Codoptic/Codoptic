@@ -1,12 +1,19 @@
 'use client';
 
 import { Check, ListChecks, MessageCircleQuestion, SquareCode, type LucideIcon } from 'lucide-react';
-import { Dialog, Switch } from '@/components/ui';
+import { useEffect, useState } from 'react';
+import { AgentMark } from '@/components/agents/AgentMark';
+import { Dialog, Segmented, Switch } from '@/components/ui';
+import type { AgentView } from '@/lib/agents/outside/overview';
+import { AGENT_NAMES, OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { PHONE_MODELS } from '@/lib/remote/options';
 
 export type Mode = 'code' | 'plan' | 'ask';
 /** What the person chose last, so the next session starts the same way. */
 export interface Setup { mode: Mode; model: string; thinking: boolean }
+export type Effort = 'low' | 'medium' | 'high';
+/** Another agent on this Mac that does the work, with its own model and effort. Null stands for Codoptic's own agent. */
+export interface AgentPick { id: OutsideAgentId; model?: string; effort?: Effort }
 
 export const MODES: ReadonlyArray<{ id: Mode; label: string; icon: LucideIcon; hint: string }> = [
   { id: 'code', label: 'Code', icon: SquareCode, hint: 'Changes files and runs commands.' },
@@ -16,8 +23,67 @@ export const MODES: ReadonlyArray<{ id: Mode; label: string; icon: LucideIcon; h
 export const ROW = 'flex min-h-[52px] w-full items-center gap-3 rounded-xl px-3 text-left active:bg-ink-800 disabled:opacity-50';
 export const shortModel = (name: string) => name.split('/').pop() ?? name;
 
+/** A program can be chosen only when it is installed and signed in. Null means the program is not known yet. */
+export const agentReady = (view: AgentView | undefined): boolean => Boolean(view?.installed && view.signedIn !== false);
+
+/** The Mac's agent list, asked once when `on` turns true. It is a few seconds on the first answer, so nothing waits for it. */
+export function useAgents(on: boolean): AgentView[] | null {
+  const [agents, setAgents] = useState<AgentView[] | null>(null);
+  const known = agents !== null;
+  useEffect(() => {
+    if (!on || known) return;
+    let live = true;
+    void fetch('/api/phone/agents').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error('agents'))) as Promise<{ agents: AgentView[] }>).then(
+      (value) => { if (live) setAgents(value.agents); },
+      () => { if (live) setAgents([]); },
+    );
+    return () => { live = false; };
+  }, [on, known]);
+  return agents;
+}
+
 export function ModeList({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) => void }) {
   return <ul className="-mx-2">{MODES.map((item) => <li key={item.id}><button type="button" aria-pressed={mode === item.id} onClick={() => onMode(item.id)} className={ROW}><item.icon size={20} aria-hidden className={`shrink-0 ${mode === item.id ? 'text-accent' : 'text-ink-400'}`} /><span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{item.label}</span><span className="block text-[13px] leading-5 text-ink-400">{item.hint}</span></span>{mode === item.id && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>;
+}
+
+/** Codoptic's own agent first, then each other program. One that is not installed or not signed in cannot be chosen. */
+export function AgentList({ agents, chosen, onChoose }: { agents: AgentView[] | null; chosen: OutsideAgentId | null; onChoose: (id: OutsideAgentId | null) => void }) {
+  return (
+    <ul className="-mx-2">
+      <li><button type="button" aria-pressed={chosen === null} onClick={() => onChoose(null)} className={ROW}><AgentMark agent="codoptic" size={20} /><span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{AGENT_NAMES.codoptic}</span><span className="block text-[13px] leading-5 text-ink-400">Its own models and thinking</span></span>{chosen === null && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>
+      {OUTSIDE_AGENTS.map((id) => {
+        const view = agents?.find((item) => item.id === id);
+        const ready = agentReady(view);
+        const on = chosen === id;
+        return (
+          <li key={id}><button type="button" aria-pressed={on} disabled={!ready} onClick={() => onChoose(id)} className={ROW}>
+            <AgentMark agent={id} size={20} className={ready ? '' : 'opacity-50'} />
+            <span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{AGENT_NAMES[id]}</span><span className="block text-[13px] leading-5 text-ink-400">{agents === null ? 'Checking…' : ready ? 'Its own models and effort' : 'Sign in on the Mac'}</span></span>
+            {on && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
+          </button></li>
+        );
+      })}
+    </ul>
+  );
+}
+
+const EFFORTS = [{ id: 'default', label: 'Default' }, { id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }] as const;
+
+/** The chosen agent's own models, its default first, and its effort. Codoptic's model and thinking do not show here. */
+export function AgentModelList({ view, model, effort, onChange }: { view: AgentView; model?: string; effort?: Effort; onChange: (next: { model?: string; effort?: Effort }) => void }) {
+  return (
+    <div className="space-y-4">
+      <Segmented label="Effort" value={effort ?? 'default'} options={EFFORTS} onChange={(value) => onChange({ model, effort: value === 'default' ? undefined : value })} className="w-full" />
+      <ul className="-mx-2 border-t border-ink-700 pt-2">
+        {[{ id: '', name: 'Default' }, ...view.models].map((item) => (
+          <li key={item.id || 'default'}><button type="button" aria-pressed={(model ?? '') === item.id} onClick={() => onChange({ model: item.id || undefined, effort })} className={ROW}>
+            <span className="min-w-0 flex-1 truncate text-base text-ink-100">{item.id ? shortModel(item.name || item.id) : 'Default'}{!item.id && <span className="ml-2 text-sm text-ink-400">{view.name} default</span>}</span>
+            {(model ?? '') === item.id && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
+          </button></li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** `first` is what a blank model means here: the Mac's default, or what the session already uses. */
@@ -30,13 +96,26 @@ export function ModelList({ setup, first, hint, onChange, onChosen }: { setup: P
   );
 }
 
-/** Mode, model and thinking for what is sent next in an open session. */
-export function SessionSetup({ setup, model, onChange, onClose }: { setup: Setup; model?: string; onChange: (next: Partial<Setup>) => void; onClose: () => void }) {
+/** Mode, model and thinking for what is sent next in an open session. With `onAgent`, also the agent for code. */
+export function SessionSetup({ setup, model, agents, agent, onAgent, onChange, onClose }: { setup: Setup; model?: string; agents?: AgentView[] | null; agent?: AgentPick | null; onAgent?: (next: AgentPick | null) => void; onChange: (next: Partial<Setup>) => void; onClose: () => void }) {
+  const view = agent ? agents?.find((item) => item.id === agent.id) : undefined;
+  const codeMode = setup.mode === 'code';
   return (
     <Dialog title="How it works from here" onClose={onClose}>
       <div className="space-y-4">
         <ModeList mode={setup.mode} onMode={(mode) => onChange({ mode })} />
-        <div className="border-t border-ink-700 pt-4"><ModelList setup={setup} first={model ? shortModel(model) : 'Same model'} hint="as now" onChange={onChange} onChosen={() => undefined} /></div>
+        {onAgent && codeMode && (
+          <div className="border-t border-ink-700 pt-4">
+            <AgentList agents={agents ?? null} chosen={agent?.id ?? null} onChoose={(id) => onAgent(id ? { id } : null)} />
+          </div>
+        )}
+        <div className="border-t border-ink-700 pt-4">
+          {agent && codeMode ? (
+            view && <AgentModelList view={view} model={agent.model} effort={agent.effort} onChange={(next) => onAgent?.({ id: agent.id, ...next })} />
+          ) : (
+            <ModelList setup={setup} first={model ? shortModel(model) : 'Same model'} hint="as now" onChange={onChange} onChosen={() => undefined} />
+          )}
+        </div>
       </div>
     </Dialog>
   );

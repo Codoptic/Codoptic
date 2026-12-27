@@ -65,6 +65,8 @@ export const ActSchema = z.discriminatedUnion('do', [
     now: z.boolean().optional(),
     /** For this message and those after it. A working run keeps what it has. */
     mode: z.enum(['ask', 'plan', 'code']).optional(), model: z.enum(PHONE_MODELS).optional(), thinking: z.boolean().optional(),
+    /** The agent that does the next message (mode code): another agent on the Mac, or null for Codoptic's own. Missing keeps the saved one. */
+    agent: z.union([RunAgentSchema, z.null()]).optional(),
   }),
   z.strictObject({ do: z.literal('queued'), requestId, runId: id, id, to: z.enum(['edit', 'remove', 'now']), text: text.optional() }),
   z.strictObject({ do: z.literal('edit'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
@@ -182,7 +184,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}) } } : {});
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : {});
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'revise': return revisePlan(action.runId, action.version, action.comments);

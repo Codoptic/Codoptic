@@ -2,11 +2,13 @@
 
 import { AtSign, ChevronDown, ChevronLeft, Check, Copy, Folder, GitBranch, ListChecks, Loader2, MessageCircleQuestion, Mic, Plus, Send, Sparkles, SquareCode, Target, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { AgentMark } from '@/components/agents/AgentMark';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Dialog, Segmented, Switch } from '@/components/ui';
+import { AGENT_NAMES, type AgentId } from '@/lib/agents/outside/types';
 import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, PhoneProject } from '@/lib/remote/types';
 import { Access } from './Access';
@@ -18,7 +20,7 @@ import { LineState } from './parts';
 import { addWords } from './RunScreen';
 import { addressOf } from './place';
 import { useDraft } from './useDraft';
-import { ModeList, ModelList, MODES, ROW, shortModel, type Setup } from './SetupSheet';
+import { AgentList, AgentModelList, ModeList, ModelList, MODES, ROW, shortModel, useAgents, type AgentPick, type Setup } from './SetupSheet';
 import { useSuggest } from './Suggest';
 import { useVisibleView, visibleStyle } from './viewport';
 
@@ -41,7 +43,10 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
   // Null keeps the branch the Mac is on.
   const [branch, setBranch] = useState<{ name: string; create: boolean } | null>(null);
   const [ownCopy, setOwnCopy] = useState(false);
-  const [sheet, setSheet] = useState<'folder' | 'branch' | 'mode' | 'model' | null>(null);
+  // Null is Codoptic's own agent. Another one works only in mode code.
+  const [agent, setAgent] = useState<AgentPick | null>(null);
+  const agents = useAgents(true);
+  const [sheet, setSheet] = useState<'folder' | 'branch' | 'mode' | 'agent' | 'model' | null>(null);
   const [sending, setSending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
@@ -104,6 +109,8 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
   const mode = MODES.find((item) => item.id === setup.mode)!;
   const current = branches.find((item) => item.current);
   const blocked = setup.mode === 'ask' && pictures.items.length > 0;
+  const outside = agent && setup.mode === 'code' ? agent : null;
+  const picked = outside ? agents?.find((item) => item.id === outside.id) : undefined;
   const ready = Boolean(text.trim()) || names.length > 0;
   const begin = async () => {
     if (!project) return setSheet('folder');
@@ -116,8 +123,10 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
       ...(goal && setup.mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}),
       ...(pictures.items.length ? { images: pictures.toRequest() } : {}),
       ...(files.items.length ? { files: files.toRequest() } : {}),
-      ...(setup.model ? { model: setup.model } : {}),
-      ...(setup.thinking ? { thinking: true } : {}),
+      // Another agent takes its own model and effort; Codoptic's model and thinking do not go with it.
+      ...(outside ? { agent: { id: outside.id, ...(outside.model ? { model: outside.model } : {}), ...(outside.effort ? { effort: outside.effort } : {}) } } : {}),
+      ...(setup.model && !outside ? { model: setup.model } : {}),
+      ...(setup.thinking && !outside ? { thinking: true } : {}),
     });
     if (!result.ok) {
       setSending(null);
@@ -160,7 +169,10 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
           <Chip icon={Folder} label="Folder" value={project?.name ?? (projects ? 'Choose' : '…')} disabled={!projects || sending !== null} onClick={() => setSheet('folder')} />
           {branches.length > 0 && <Chip icon={ownCopy ? Copy : GitBranch} label="Branch" value={ownCopy ? 'Own copy' : branch?.name ?? current?.name ?? 'Branch'} disabled={sending !== null} onClick={() => setSheet('branch')} />}
           <Chip icon={goal && setup.mode === 'code' ? Target : mode.icon} label="Mode" value={goal && setup.mode === 'code' ? 'Until done' : mode.label} disabled={sending !== null} onClick={() => setSheet('mode')} />
-          <Chip icon={Sparkles} label="Model" value={`${setup.model ? shortModel(setup.model) : 'Default'}${setup.thinking ? ', thinks' : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />
+          {setup.mode === 'code' && <Chip mark={agent?.id ?? 'codoptic'} label="Agent" value={AGENT_NAMES[agent?.id ?? 'codoptic']} disabled={sending !== null} onClick={() => setSheet('agent')} />}
+          {outside
+            ? <Chip icon={Sparkles} label="Model" value={`${outside.model ? shortModel(outside.model) : 'Default'}${outside.effort ? `, ${outside.effort}` : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />
+            : <Chip icon={Sparkles} label="Model" value={`${setup.model ? shortModel(setup.model) : 'Default'}${setup.thinking ? ', thinks' : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />}
         </div>
         <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
         <FileTray items={files.items} error={files.error} busy={files.busy} onRemove={files.remove} />
@@ -199,19 +211,28 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
           </div>
         </Dialog>
       )}
+      {sheet === 'agent' && (
+        <Dialog title="Agent" onClose={() => setSheet(null)}>
+          <AgentList agents={agents} chosen={agent?.id ?? null} onChoose={(id) => { setAgent(id ? { id } : null); setSheet(null); }} />
+        </Dialog>
+      )}
       {sheet === 'model' && (
-        <Dialog title="Model" onClose={() => setSheet(null)}>
-          <ModelList setup={setup} first="Default" hint="as on your Mac" onChange={change} onChosen={() => setSheet(null)} />
+        <Dialog title={outside ? AGENT_NAMES[outside.id] : 'Model'} onClose={() => setSheet(null)}>
+          {outside ? (
+            picked ? <AgentModelList view={picked} model={outside.model} effort={outside.effort} onChange={(next) => setAgent({ id: outside.id, ...next })} /> : <p className="text-base text-ink-400">Checking…</p>
+          ) : (
+            <ModelList setup={setup} first="Default" hint="as on your Mac" onChange={change} onChosen={() => setSheet(null)} />
+          )}
         </Dialog>
       )}
     </div>
   );
 }
 
-function Chip({ icon: Icon, label, value, disabled, onClick }: { icon: LucideIcon; label: string; value: string; disabled: boolean; onClick: () => void }) {
+function Chip({ icon: Icon, mark, label, value, disabled, onClick }: { icon?: LucideIcon; mark?: AgentId; label: string; value: string; disabled: boolean; onClick: () => void }) {
   return (
     <button type="button" aria-haspopup="dialog" aria-label={`${label}: ${value}`} disabled={disabled} onClick={onClick} className="inline-flex min-h-11 max-w-[52vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-3 pr-2.5 text-sm text-ink-200 active:bg-ink-800 disabled:opacity-50">
-      <Icon size={16} aria-hidden className="shrink-0 text-accent" /><span className="truncate">{value}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" />
+      {mark ? <AgentMark agent={mark} size={16} /> : Icon && <Icon size={16} aria-hidden className="shrink-0 text-accent" />}<span className="truncate">{value}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" />
     </button>
   );
 }

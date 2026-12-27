@@ -111,6 +111,8 @@ export interface SessionView {
   /** Put away under Archived. */
   archived?: boolean;
   pinned?: boolean;
+  /** Another agent on the Mac did its latest run. */
+  agent?: OutsideAgentId;
 }
 
 /** An earlier run of a conversation, read when the person scrolls up to it. */

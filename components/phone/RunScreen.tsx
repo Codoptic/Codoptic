@@ -13,7 +13,9 @@ import type { Place, ProjectView } from './place';
 import { FromMessageSheet, MessageActions, type FromMessage } from './MessageActions';
 import { COPY_ROW, CopySheet, DecideRow, PLAN_ROW, PlanSheet } from './PlanSheet';
 import { Queued } from './Queued';
-import { SessionSetup, MODES, shortModel, type Mode, type Setup } from './SetupSheet';
+import { SessionSetup, MODES, shortModel, useAgents, type AgentPick, type Mode, type Setup } from './SetupSheet';
+import { AgentMark } from '@/components/agents/AgentMark';
+import { AGENT_NAMES } from '@/lib/agents/outside/types';
 import { useSuggest } from './Suggest';
 import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
 import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
@@ -71,6 +73,9 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   const [settingUp, setSettingUp] = useState(false);
   // Chosen for the next message of a session that has stopped. Blank keeps what it used.
   const [chosen, setChosen] = useState<Partial<Setup>>({});
+  // The agent for the next message: undefined keeps the saved one, null is Codoptic's own.
+  const [chosenAgent, setChosenAgent] = useState<AgentPick | null | undefined>(undefined);
+  const agents = useAgents(settingUp);
   const [working, setWorking] = useState(false);
   const tasks = useTasks(feed.runId, live);
   const [screen, setScreen] = useState(false);
@@ -98,6 +103,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     if (newest) markSeen(feed.runId, newest);
   }, [feed.loaded, feed.missing, feed.runId, feed.items]);
   const setup: Setup = { mode: (run?.mode as Mode) ?? 'code', model: '', thinking: false, ...chosen };
+  const shownAgent: AgentPick | null = chosenAgent !== undefined ? chosenAgent : run?.agent ? { id: run.agent } : null;
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const earlier = useEarlier(feed.runId, box);
   const readMore = useRef(earlier.read);
@@ -220,9 +226,10 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       forget();
       return toEnd();
     }
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}), ...(run?.live ? {} : { ...(chosen.mode ? { mode: chosen.mode } : {}), ...(chosen.model ? { model: chosen.model } : {}), ...(chosen.thinking !== undefined ? { thinking: chosen.thinking } : {}) }) })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}), ...(run?.live ? {} : { ...(chosen.mode ? { mode: chosen.mode } : {}), ...(chosen.model ? { model: chosen.model } : {}), ...(chosen.thinking !== undefined ? { thinking: chosen.thinking } : {}), ...(chosenAgent !== undefined && setup.mode === 'code' ? { agent: chosenAgent } : {}) }) })) {
       setText('');
       setChosen({});
+      setChosenAgent(undefined);
       forget();
       pictures.clear();
       attached.clear();
@@ -242,6 +249,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
               <LineState line={line} heardAt={heardAt} onRetry={onRetry} />
               {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
+              {run?.agent && <span className="inline-flex shrink-0 items-center gap-1 text-ink-300"><AgentMark agent={run.agent} size={14} />{AGENT_NAMES[run.agent]}</span>}
               {mine.length > 0 && <span className="shrink-0 text-warn">{mine.length} held</span>}
               {run?.ownCopy && <span className="shrink-0">In its own copy</span>}
             </p>
@@ -309,7 +317,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {suggest.list}
         {run?.canSay && live && !needs.length && !suggest.list && (!text || !run.live) && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
-            {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
+            {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${shownAgent ? AGENT_NAMES[shownAgent.id] : setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{shownAgent ? `, ${AGENT_NAMES[shownAgent.id]}` : setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
             {!text && (run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
             {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
           </div>
@@ -355,7 +363,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       {menu && run && <SessionMenu run={run} live={live} onProject={(view) => projectAt(view)} onShare={() => void share()} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
       {from && <FromMessageSheet from={from} live={live} onClose={() => setFrom(null)} onSaid={onSaid} />}
-      {settingUp && run && <SessionSetup setup={setup} model={run.model} onChange={(next) => setChosen((was) => ({ ...was, ...next }))} onClose={() => setSettingUp(false)} />}
+      {settingUp && run && <SessionSetup setup={setup} model={run.model} agents={agents} agent={shownAgent} onAgent={setChosenAgent} onChange={(next) => setChosen((was) => ({ ...was, ...next }))} onClose={() => setSettingUp(false)} />}
       {usage && run && <Dialog title="Usage" onClose={() => setUsage(false)}><p className="text-base leading-6 text-ink-200">{usageText(run, now)}</p></Dialog>}
       {working && <TasksSheet runId={feed.runId} tasks={tasks.running} live={live} onClose={() => setWorking(false)} onSaid={onSaid} reload={tasks.reload} />}
     </div>

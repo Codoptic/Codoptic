@@ -1,12 +1,14 @@
 'use client';
 
-import { BellRing, Blocks, CalendarClock, ChevronLeft, ChevronRight, Cpu, HeartPulse, KeyRound } from 'lucide-react';
+import { BellRing, Blocks, CalendarClock, ChevronLeft, ChevronRight, Cpu, Gauge, HeartPulse, KeyRound, Sparkles } from 'lucide-react';
 import type { ActResult } from '@/lib/remote/types';
 import type { Line } from '../connection';
 import { LineState } from '../parts';
 import type { SettingsPage } from '../place';
 import { useVisibleView, visibleStyle } from '../viewport';
+import { AgentsPage } from './AgentsPage';
 import { AlertsPage } from './AlertsPage';
+import { BudgetsPage } from './BudgetsPage';
 import { HealthPage } from './HealthPage';
 import { KeysPage } from './KeysPage';
 import { ModelsPage } from './ModelsPage';
@@ -17,7 +19,9 @@ export interface PageProps { live: boolean; onSaid: (result: ActResult) => void 
 
 const PAGES = [
   { id: 'models', label: 'Models', hint: 'Default model and thinking', icon: Cpu, page: ModelsPage },
+  { id: 'agents', label: 'Agents', hint: 'Other coding agents and their plans', icon: Sparkles, page: AgentsPage },
   { id: 'keys', label: 'API keys', hint: 'Providers and search', icon: KeyRound, page: KeysPage },
+  { id: 'budgets', label: 'Budgets', hint: 'Token limits per day, week and month', icon: Gauge, page: BudgetsPage },
   { id: 'alerts', label: 'Alerts', hint: 'Email and ntfy', icon: BellRing, page: AlertsPage },
   { id: 'schedules', label: 'Schedules', hint: 'Work that starts by itself', icon: CalendarClock, page: SchedulesPage },
   { id: 'tools', label: 'Skills and tools', hint: 'Skills, plugins and tool servers', icon: Blocks, page: ToolsPage },

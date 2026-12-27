@@ -13,7 +13,7 @@ import { writeFileAtomic } from './atomicWrite';
 import { withFileLock } from './fileLock';
 import { trackRun, untrackRun } from './runClients';
 import { clampAutonomy } from './autonomyCeiling';
-import { AgentRuntimeRequestSchema, type AgentRuntimeRequest } from './run/schemas';
+import { AgentRuntimeRequestSchema, type AgentRuntimeRequest, type RunAgent } from './run/schemas';
 
 /**
  * How a conversation goes on when the page is not there to continue it: the last request of each session, without its key
@@ -214,8 +214,8 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
 }
 
 export interface ContinueMore {
-  /** What the person chose for this message and those after it. */
-  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId'>>;
+  /** What the person chose for this message and those after it. `agent` null: back to Codoptic's own; absent: the saved agent goes on. */
+  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId'>> & { agent?: RunAgent | null };
   /** The conversation was just taken back to before the run `to`; `from` was its newest run until then. */
   wentBack?: { to: string; from: string };
 }
@@ -254,6 +254,10 @@ export async function continueSession(sessionId: string, runId: string, say?: st
   const content = build ? buildPlanImplementationPrompt(build) : shown;
   // Earlier wake-ups are in the saved thread already; kept here too, a month of them would be sent again each time.
   const earlier = woken ? record.request.messages.filter((message) => !message.content.startsWith(WAKE_HEADING)) : record.request.messages;
+  // The agent for this message: the one sent, or Codoptic's own when null is sent; otherwise the saved one stays.
+  const { agent: askedAgent, ...setup } = more.setup ?? {};
+  const { agent: savedAgent, ...kept } = record.request;
+  const agent = askedAgent === undefined ? savedAgent : (askedAgent ?? undefined);
   let started: string | null = null;
   let refused: string | null = null;
   return new Promise<ContinueResult>((resolve) => {
@@ -266,7 +270,7 @@ export async function continueSession(sessionId: string, runId: string, say?: st
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
     // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
-    void start({ ...record.request, ...more.setup, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...kept, ...setup, ...(agent ? { agent } : {}), autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })
