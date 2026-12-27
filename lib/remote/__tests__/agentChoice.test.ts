@@ -36,7 +36,7 @@ beforeEach(async () => {
 describe('an agent on the phone', () => {
   it('is accepted on start in code mode and refused when its id is not one of the Mac\'s agents', () => {
     expect(StartSchema.safeParse({ ...base, agent: { id: 'codex', model: 'gpt-5', effort: 'high' } }).success).toBe(true);
-    expect(StartSchema.safeParse({ ...base, agent: { id: 'cursor' } }).success).toBe(false);
+    expect(StartSchema.safeParse({ ...base, agent: { id: 'nobody' } }).success).toBe(false);
     expect(StartSchema.safeParse({ ...base, agent: { id: 'codex', effort: 'max' } }).success).toBe(false);
   });
 
@@ -45,7 +45,7 @@ describe('an agent on the phone', () => {
     expect(ActSchema.safeParse({ ...reply, agent: { id: 'claude-code' } }).success).toBe(true);
     expect(ActSchema.safeParse({ ...reply, agent: null }).success).toBe(true);
     expect(ActSchema.safeParse({ ...reply }).success).toBe(true);
-    expect(ActSchema.safeParse({ ...reply, agent: { id: 'gemini' } }).success).toBe(false);
+    expect(ActSchema.safeParse({ ...reply, agent: { id: 'own:' } }).success).toBe(false);
   });
 
   it('starts the run with that agent in code mode, and without one in any other mode', async () => {

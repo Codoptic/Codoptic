@@ -136,7 +136,8 @@ async function advance(w: World, target: number): Promise<void> {
       next = (await loadWake(SESSION))?.dueAt;
     }
     // A wake due now (not yet taken) is given a millisecond; the next one is waited for, never passed.
-    const stop = next !== undefined && next > Date.now() && next < target ? next : target;
+    // Taken for "nothing before the target", one that was due already let a busy computer skip 18 hours.
+    const stop = next === undefined ? target : Math.min(next, target);
     await vi.advanceTimersByTimeAsync(Math.max(1, stop - Date.now()));
     await settle(w);
   }
