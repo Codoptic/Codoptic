@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { documentParts, namedDocuments, offeredNames, passageOf, type NamedDocument } from './spec';
+import { definitionOf, documentParts, namedDocuments, offeredNames, passageOf, type NamedDocument } from './spec';
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
@@ -23,7 +23,7 @@ import { findBench, probeFile, runProbe, showImport, withBench, type TestBench }
  * read out of a function's name. The agent obliged, and pushed a change that showed every rating ten times too high.
  */
 
-export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it, or those of a comment or document they say to follow. */ asked?: string; /** What that document says around those words. */ passage?: string; }
+export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it, or those of a comment or document they say to follow. */ asked?: string; /** What that document says around those words. */ passage?: string; /** The exported name it is about, for a point taken from a document. */ calls?: string; }
 export interface Fault { point: Point; probe: string; shown: string; evidence: string; why: string }
 export interface IndependentResult {
   /**
@@ -83,6 +83,14 @@ const POINTS_TOOL: ToolSpec = {
     required: ['points'],
   },
 };
+
+/** For a document: each point says which of the code's names it is about, so one about something else is left out. */
+const PART_TOOL: ToolSpec = (() => {
+  const schema = structuredClone(POINTS_TOOL.inputSchema) as { properties: { points: { items: { properties: Record<string, unknown>; required: string[] } } } };
+  schema.properties.points.items.properties.calls = { type: 'string', description: 'The one name from the list that is called or read to see this. Empty when it takes anything else.' };
+  schema.properties.points.items.required.push('calls');
+  return { ...POINTS_TOOL, inputSchema: schema as ToolSpec['inputSchema'] };
+})();
 
 const READ_TOOL: ToolSpec = {
   name: 'read_result',
@@ -176,6 +184,7 @@ const PART_SYSTEM = `Someone asked for code that does what a document describes.
 - Take the rules, limits, order of steps, exact values, exact wording and return values the part states, and the odd cases before the ordinary ones. That a name exists, or has a type, is not a point.
 - "asked" is copied from the part, word for word: the sentence or table row that says it.
 - "expected" follows from the part alone. Leave out what it does not settle.
+- "example" gives every argument, in the order and form the document describes.
 - Leave out what it says about the past, about tests, about callers, and about code that is not among the names.
 - Return an empty list when the part says nothing of the kind.
 Call points_to_check once, at most ${POINTS_OF_A_PART} points.`;
@@ -200,7 +209,7 @@ Return only those, each with one worked example, the way points_to_check asks. R
 const PROBE_SYSTEM = `You write a short probe for software you have not seen: one test file that builds one input, calls the code and shows the result. Reply with the file and nothing else: no explanation, no code fence.
 - Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
-- Import only what the interface lists, by the same kind of path the sample test uses.
+- Import only what the interface lists, by the same kind of path the sample test uses. A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
 - No network, no other packages.`;
 
@@ -314,7 +323,7 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
     // "Use ten helpers" and "run the tests" were listed all the same, probed for nothing, and left the whole check unsettled on
     // finished work. The run's list of requirements covers those.
     .filter((row) => row?.about === undefined || row.about === 'what the code does')
-    .map((row) => ({ asked: text(row?.asked), requirement: text(row?.requirement), example: text(row?.example, 1_000), expected: text(row?.expected, 1_000) }))
+    .map((row) => ({ asked: text(row?.asked), requirement: text(row?.requirement), example: text(row?.example, 1_000), expected: text(row?.expected, 1_000), ...(row?.calls === undefined ? {} : { calls: text(row.calls).replace(/[^\w$].*$/, '') }) }))
     .filter((row) => row.requirement && row.example)
     .slice(0, MAX_POINTS)
     .map((row, index) => ({ id: `P${index + 1}`, ...row }));
@@ -344,7 +353,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
     `Write ${probeFile(bench, point.id)} with ${framework}, in this shape:\n${shape}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
-    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. If what you call is really missing from the module, send it as it is.` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
+    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
   const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000 });
   return unfenced(turn.text);
@@ -396,6 +405,8 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     const why = text(row.why);
     if (verdict !== 'wrong') return { verdict, evidence: '', why };
     const evidence = proven(input.shown, text(row.wrong_part, 400), text(row.missing_part, 400));
+    // Live: "wrong: 3.5; it should be 3.5". What it calls wrong is what it worked out as correct.
+    if (letters(text(row.wrong_part, 400)) && letters(text(row.wrong_part, 400)) === letters(text(row.correct, 400))) return { verdict: 'cannot_tell', evidence: '', why };
     return evidence ? { verdict, evidence, why, kind: text(row.correct_kind) } : { verdict: 'cannot_tell', evidence: '', why };
   }, true);
 }
@@ -454,13 +465,17 @@ async function shownFor(input: Ask & { root: string; request: string; projectFil
  * What the documents demand, part by part, each point with the passage it comes from. Shown the code's declarations beside a whole
  * document, a model quoted the declarations, 35 of 35 times: so it is given the names alone.
  */
-async function pointsOfDocuments(input: Ask, documents: NamedDocument[], interfaces: string): Promise<Point[]> {
-  const names = offeredNames(interfaces);
+async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: string[]): Promise<Point[]> {
   const parts = documentParts(documents, names);
   const lists: Point[][] = parts.map(() => []);
   await eachAtOnce(parts.map((part, index) => ({ part, index })), AT_ONCE_MANY, async ({ part, index }) => {
-    const listed = await ask(input, PART_SYSTEM, `The part:\n${part}\n\nNames the check can call or read: ${names.join(', ') || '(not known yet)'}`, POINTS_TOOL, pointsFor('', part));
-    lists[index] = (listed ?? []).slice(0, POINTS_OF_A_PART).map((point) => ({ ...point, passage: passageOf(part, point.asked) }));
+    const listed = await ask(input, PART_SYSTEM, `The part:\n${part}\n\nNames the check can call or read: ${names.join(', ') || '(not known yet)'}`, PART_TOOL, (row) => pointsFor('', part)(row));
+    lists[index] = (listed ?? []).filter((point) => !names.length || names.includes(point.calls ?? '')).slice(0, POINTS_OF_A_PART).map(({ calls, ...point }) => {
+      // Someone who writes a call from one quoted sentence puts the arguments in the wrong places: 4 false faults in a rebuild that was right.
+      const passage = passageOf(part, point.asked);
+      const definition = calls ? definitionOf(documents, calls) : undefined;
+      return { ...point, passage: [definition, passage && !definition?.includes(passage) ? passage : ''].filter(Boolean).join('\n\n') || undefined };
+    });
   });
   // One from each part in turn, so a long document is covered to its end when there are too many.
   const turns = Array.from({ length: POINTS_OF_A_PART }, (_, turn) => lists.flatMap((list) => (list[turn] ? [list[turn]!] : []))).flat();
@@ -482,7 +497,7 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
   const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments), true)) ?? [];
   const own = points.length ? await withLeftOut(input, points, comments) : [];
   // Nothing of what is to be built is there yet, so the documents are read whole.
-  return numbered([...own, ...(documents.length ? await pointsOfDocuments(input, documents, '') : [])]);
+  return numbered([...own, ...(documents.length ? await pointsOfDocuments(input, documents, []) : [])]);
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
@@ -502,7 +517,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       // With a document to go by, the request often asks for nothing itself.
       return asked ?? (followed.length ? [] : null);
     }),
-    followed.length ? pointsOfDocuments(input, followed, interfaces) : [],
+    // Only what the work itself offers: a document about a whole project says much about code nobody touched.
+    followed.length ? interfacesFor({ root, changed: input.changed, projectFiles: [], request: '', comments: false }).then((made) => pointsOfDocuments(input, followed, offeredNames(made))) : [],
   ]);
   const points = agreed ?? numbered([...(own ?? []), ...ofDocuments]);
   if (!points.length && madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
@@ -530,7 +546,9 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     if (shown !== null && failedInProbe(shown, bench, point.id) && probe !== previous?.probes[point.id]) {
       const again = await writeProbe(within, { request, interfaces, bench, point, broken: { code: probe, output: shown, reached: false } });
       const ran = await runProbe(root, bench, point.id, again, within.signal, input.terminal);
-      if (ran.shown !== null) [probe, shown] = [again, ran.shown];
+      [probe, shown, output] = [again, ran.shown, ran.output];
+      // Twice it did not get as far as the code, so it says nothing about it.
+      if (shown !== null && failedInProbe(shown, bench, point.id)) [shown, output] = [null, shown];
     }
     if (shown === null) return void (problem = output.slice(-600));
     probes[point.id] = probe;
