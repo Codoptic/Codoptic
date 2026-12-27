@@ -42,6 +42,16 @@ describe('readSseData', () => {
 });
 
 describe('FreeRouterProvider streaming', () => {
+  it('gives its key back when the reader stops halfway', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse([frame({ choices: [{ delta: { content: 'the same words ' } }] }), frame({ choices: [{ delta: { content: 'the same words ' } }] })])));
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const { pool } = provider as unknown as { pool: { snapshot(): Array<{ inFlight: number }> } };
+    for await (const event of provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] })) {
+      if (event.type === 'text_delta') break;
+    }
+    expect(pool.snapshot().every((slot) => slot.inFlight === 0)).toBe(true);
+  });
+
   it('assembles text, reasoning and indexed tool-call deltas into one final turn', async () => {
     vi.stubGlobal(
       'fetch',

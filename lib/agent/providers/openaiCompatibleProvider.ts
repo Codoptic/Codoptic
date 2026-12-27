@@ -363,6 +363,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
                 ? `${label} cannot call ${params.model}; trying the next key.`
                 : `${label} failed (${shortError(err)}); rotating.`,
         };
+      } finally {
+        // A reader that stops halfway (a reply that only repeats itself) ends this without an error or an end, and a key
+        // counted as busy for ever holds up every later request. Releasing twice counts once.
+        silence.heard();
+        lease.release();
       }
     }
     throw lastError;
