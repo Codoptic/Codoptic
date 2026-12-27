@@ -21,7 +21,7 @@ import { findBench, probeFile, runProbe, showImport, withBench, type TestBench }
  * read out of a function's name. The agent obliged, and pushed a change that showed every rating ten times too high.
  */
 
-export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it. */ asked?: string }
+export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it, or a comment's. */ asked?: string; }
 export interface Fault { point: Point; probe: string; shown: string; evidence: string; why: string }
 export interface IndependentResult {
   /**
@@ -55,6 +55,7 @@ const POINTS_TOOL: ToolSpec = {
   inputSchema: {
     type: 'object',
     properties: {
+      follow_comments: { type: 'string', description: 'The words of the request that say the code must do what its comments say, copied exactly, 3 to 25 of them. Empty when the request does not refer to comments.' },
       points: {
         type: 'array',
         items: {
@@ -64,12 +65,13 @@ const POINTS_TOOL: ToolSpec = {
             requirement: { type: 'string', description: 'One thing the request demands, in one sentence.' },
             example: { type: 'string', description: 'One concrete input that would show it broken if it were.' },
             expected: { type: 'string', description: 'What a correct result has for that input, worked out from the request or from the standard it names.' },
+            about: { type: 'string', enum: ['what the code does', 'how the work is done', 'files, tests or documents'], description: 'What the demand is about. "Use ten helpers" and "run the tests" are how the work is done.' },
           },
-          required: ['asked', 'requirement', 'example', 'expected'],
+          required: ['asked', 'requirement', 'example', 'expected', 'about'],
         },
       },
     },
-    required: ['points'],
+    required: ['follow_comments', 'points'],
   },
 };
 
@@ -80,13 +82,14 @@ const READ_TOOL: ToolSpec = {
     type: 'object',
     properties: {
       correct: { type: 'string', description: 'What a correct result has to contain for this exact input, worked out from the request and the standard before you compare.' },
+      correct_kind: { type: 'string', enum: ['string', 'number', 'boolean', 'list', 'object', 'other'], description: 'What kind of value the call has to return to be correct.' },
       found: { type: 'string', description: 'What the output really contains there.' },
       verdict: { type: 'string', enum: ['right', 'wrong', 'cannot_tell'] },
       wrong_part: { type: 'string', description: 'When something in the output is wrong: that piece, copied exactly, at most 200 characters. Otherwise empty.' },
       missing_part: { type: 'string', description: 'When something is absent: the shortest exact text that any correct output would contain and this one does not, such as a tag or a field name. Otherwise empty.' },
       why: { type: 'string', description: 'What is wrong and what it should be, in one or two plain sentences.' },
     },
-    required: ['correct', 'found', 'verdict', 'wrong_part', 'missing_part', 'why'],
+    required: ['correct', 'correct_kind', 'found', 'verdict', 'wrong_part', 'missing_part', 'why'],
   },
 };
 
@@ -130,6 +133,7 @@ From the request, list every separate thing that must be true of the result and 
 - One point for each demand, with the words that ask for it. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
 - When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values. Copy the form of anything expected from the reference when one is given.
 - Choose examples where a careless version goes wrong: two things at once, a boundary, an uneven length, the less common case, something beside the main case that must not be lost. Keep each example small enough to read.
+- A comment in the interface says what that part was meant to do before the work began. Where the request refers to such comments, what each one says is a demand: one point for each function it describes. Its "asked" is then copied from the comment, and "follow_comments" holds the request's words that send you there. Without such words in the request, a comment is no demand.
 - Leave out what only a person or a browser can see, what documents say, and how the code is written or tested.
 - Return an empty list when the request changes nothing that can be seen this way.
 Call points_to_check once, most important first, at most ${MAX_POINTS}.`;
@@ -145,7 +149,7 @@ const PROBE_SYSTEM = `You write a short probe for software you have not seen: on
 - No network, no other packages.`;
 
 const READ_SYSTEM = `You check whether software did what was asked, by reading what it really gave back for one input.
-First work out what a correct result has for this input, from the request and any standard it names. Then read the output. Then decide.
+First work out what a correct result has for this input, from the request, a comment it refers to and any standard it names. Then read the output. Then decide.
 - "wrong" needs proof: copy the wrong piece exactly, or name the exact text that is absent. If you cannot, it is not proven.
 - Where the request or the standard allows several forms, each of them is right. Taste, style and extras are never wrong.
 - Judge only the point given. If the probe built the wrong input, or the output does not show the point, say cannot_tell.
@@ -153,6 +157,7 @@ First work out what a correct result has for this input, from the request and an
 Call read_result once.`;
 
 const REFUTE_SYSTEM = `A reviewer claims that software is at fault, from one probe and what came out. Such claims are often wrong, and acting on a wrong one breaks good code. Try to refute it.
+- show() prints the whole value the call returned and changes nothing: ["a"] is a list with one item, and what is not printed was not returned. It is never the reason for a wrong result.
 - Look at the input first. A probe that leaves out a part the interface requires, or refers to something it did not define, shows nothing about the software.
 - Work out every number again yourself. Convert units explicitly: which note, unit or size does one step stand for here?
 - Ask what else the output could mean. If the request or the standard allows this form, or the thing said to be missing is written another way, the claim fails.
@@ -199,9 +204,17 @@ export function saidIn(request: string, words: string): boolean {
   return quote.length >= 6 && letters(request.replace(/<earlier>[\s\S]*?<\/earlier>/g, '')).includes(quote);
 }
 
-const pointsFor = (request: string) => (input: Record<string, unknown>): Point[] | null => {
+/** The comments an interface shows. They are from before the run, so the author's own words are not among them. */
+const commentsOf = (interfaces: string) => interfaces.split('\n').filter((line) => /^\s*(?:\/\/|\/\*|\*)/.test(line)).join('\n');
+
+/** A point is a demand when the request says it, or when the request says to follow a comment and the comment says it. */
+export function isAsked(request: string, interfaces: string, asked: string, follow = ''): boolean {
+  return saidIn(request, asked) || (saidIn(request, follow) && saidIn(commentsOf(interfaces), asked));
+}
+
+const pointsFor = (request: string, interfaces: string) => (input: Record<string, unknown>): Point[] | null => {
   const listed = pointsIn(input);
-  const asked = listed?.filter((point) => saidIn(request, point.asked ?? '')) ?? null;
+  const asked = listed?.filter((point) => isAsked(request, interfaces, point.asked ?? '', text(input.follow_comments))) ?? null;
   // A list in which nothing is asked for was made up: it is made again.
   return listed?.length && !asked?.length ? null : asked && asked.map((point, index) => ({ ...point, id: `P${index + 1}` }));
 };
@@ -218,6 +231,9 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
   }
   if (!Array.isArray(rows)) return null;
   return (rows as Array<Record<string, unknown>>)
+    // "Use ten helpers" and "run the tests" were listed all the same, probed for nothing, and left the whole check unsettled on
+    // finished work. The run's list of requirements covers those.
+    .filter((row) => row?.about === undefined || row.about === 'what the code does')
     .map((row) => ({ asked: text(row?.asked), requirement: text(row?.requirement), example: text(row?.example, 1_000), expected: text(row?.expected, 1_000) }))
     .filter((row) => row.requirement && row.example)
     .slice(0, MAX_POINTS)
@@ -246,7 +262,27 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
   return unfenced(turn.text);
 }
 
-type Reading = { verdict: 'right' | 'wrong' | 'cannot_tell'; evidence: string; why: string };
+type Reading = { verdict: 'right' | 'wrong' | 'cannot_tell'; evidence: string; why: string; /** The kind of value a correct result is. */ kind?: string };
+
+/** The kind of value a probe showed. One value in a wrapper object is that value; several shown together have no one kind. */
+export function kindShown(shown: string): string | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(shown);
+  } catch {
+    // Text is shown as it is, everything else as JSON.
+    return 'string';
+  }
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    const inside = Object.values(value);
+    if (inside.length !== 1) return null;
+    value = inside[0];
+  }
+  return value === null ? null : Array.isArray(value) ? 'list' : typeof value;
+}
+
+/** Opens the evidence that something is missing. Such a claim holds only when no correct output could do without that text. */
+const NOT_THERE = 'The output has no:';
 
 const squeeze = (value: string) => value.replace(/\s+/g, '');
 
@@ -254,7 +290,7 @@ const squeeze = (value: string) => value.replace(/\s+/g, '');
 export function proven(shown: string, wrongPart: string, missingPart: string): string | null {
   const all = squeeze(shown);
   if (squeeze(wrongPart).length >= 2 && all.includes(squeeze(wrongPart))) return `The output has: ${wrongPart}`;
-  if (squeeze(missingPart).length >= 2 && !all.includes(squeeze(missingPart))) return `The output has no: ${missingPart}`;
+  if (squeeze(missingPart).length >= 2 && !all.includes(squeeze(missingPart))) return `${NOT_THERE} ${missingPart}`;
   return null;
 }
 
@@ -272,13 +308,13 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     const why = text(row.why);
     if (verdict !== 'wrong') return { verdict, evidence: '', why };
     const evidence = proven(input.shown, text(row.wrong_part, 400), text(row.missing_part, 400));
-    return evidence ? { verdict, evidence, why } : { verdict: 'cannot_tell', evidence: '', why };
+    return evidence ? { verdict, evidence, why, kind: text(row.correct_kind) } : { verdict: 'cannot_tell', evidence: '', why };
   }, true);
 }
 
 /** Someone else tries to show the claim is mistaken. Asked to agree, a second reader repeats the first one's slip. */
 async function survives(asked: Ask, input: Shown, claim: Reading, answer?: string): Promise<{ holds: boolean; inputValid: boolean } | null> {
-  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}${answer ? `\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}` : ''}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && row.evidence_exact !== false, inputValid: row.input_valid !== false } : null), true);
+  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}${answer ? `\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}` : ''}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null), true);
 }
 
 export interface TesterInput extends Ask {
@@ -293,6 +329,8 @@ export interface TesterInput extends Ask {
   terminal?: Pick<TerminalRunner, 'run'>;
   /** Runs something with the changed files as they were before the run. */
   asBefore?: <T>(work: () => Promise<T>) => Promise<T>;
+  /** A changed file's text when the run began; null for a file the run made. */
+  before?: (file: string) => string | null | undefined;
   /** From an earlier round: the same points and probes, run on the corrected code. */
   previous?: IndependentResult;
   /** The points agreed before the work began. */
@@ -310,20 +348,20 @@ const nothing = (status: IndependentResult['status'], note: string, points: Poin
 export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
   const interfaces = await interfacesFor({ root: input.root, changed: [], projectFiles: input.projectFiles, request: input.request });
   const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsFor(input.request), true)) ?? [];
+  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsFor(input.request, interfaces), true)) ?? [];
   if (!points.length) return [];
   // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
-  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request));
+  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, interfaces));
   return [...points, ...(left ?? [])].slice(0, MAX_POINTS).map((point, index) => ({ ...point, id: `P${index + 1}` }));
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
   const { root, request, signal, previous } = input;
-  const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request });
+  const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request, before: input.before });
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
   let madeUp = false;
-  const read = pointsFor(request);
+  const read = pointsFor(request, interfaces);
   const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
     const asked = read(row);
     madeUp = !asked && Boolean(pointsIn(row)?.length);
@@ -335,6 +373,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
 
   const held: string[] = [];
   const faults: Fault[] = [];
+  const kinds = new Map<string, string>();
   const probes: Record<string, string> = {};
   const outputs: Record<string, string> = {};
   let problem = '';
@@ -362,6 +401,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const reading = await readResult(input, what);
     if (reading?.verdict === 'right') held.push(point.id);
     if (reading?.verdict !== 'wrong') return;
+    if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     const second = await survives(input, what, reading);
     if (second?.holds) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     // A probe with a bad input is written anew next time.
@@ -375,8 +415,16 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const before = new Map<string, string | null>();
     await asBefore(() => withBench(root, bench, () => eachAtOnce(fresh, AT_ONCE, async (fault) => void before.set(fault.point.id, (await runProbe(root, bench, fault.point.id, fault.probe, signal, input.terminal)).shown))));
     await eachAtOnce(fresh, AT_ONCE, async (fault) => {
-      if (before.get(fault.point.id) !== fault.shown) return;
-      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null), true);
+      const was = before.get(fault.point.id);
+      if (was !== fault.shown) {
+        // Different now, but the reader may want another kind of value than the function has ever given: `wrap` always gave a
+        // list, and was said to owe one string, twice, on finished work. Compared here, because asked, a model was wrong six times in six.
+        const kind = was ? kindShown(was) : null;
+        const wanted = kinds.get(fault.point.id);
+        if (kind && wanted && kind === kindShown(fault.shown) && wanted !== kind) faults.splice(faults.indexOf(fault), 1);
+        return;
+      }
+      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}${fault.point.asked && !saidIn(request, fault.point.asked) ? `\nIt is what the comment above this code said before the work: ${fault.point.asked}` : ''}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && (saidIn(request, text(row.words)) || saidIn(fault.point.asked ?? '', text(row.words))) } : null), true);
       if (!asked?.asked) faults.splice(faults.indexOf(fault), 1);
     });
   }

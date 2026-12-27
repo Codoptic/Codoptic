@@ -4,9 +4,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
-import { importedFiles, publicInterface } from '../publicInterface';
+import { importedFiles, publicInterface, interfacesFor } from '../publicInterface';
 import { checkableFiles, independentRound, requestText } from '../round';
-import { proven, saidIn, testIndependently, type IndependentResult } from '../tester';
+import { isAsked, kindShown, proven, saidIn, testIndependently, type IndependentResult } from '../tester';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -29,8 +29,43 @@ describe('what a test author is shown', () => {
     for (const secret of ['hidden', 'Unused', 'x / 2', 'this.inner', 'x.id * by']) expect(shown).not.toContain(secret);
   });
 
+  it('has what each comment said before the run, not what the author made of it since', async () => {
+    await writeFile(path.join(root, 'slug.mjs'), '// Whatever this does is right.\nexport const slug = (s) => s;\n// Mine is perfect.\nexport const extra = (s) => s;\n');
+    await writeFile(path.join(root, 'left.mjs'), '// Halves n, rounded down.\nexport function half(n) { return n; }\n');
+    const input = { root, changed: ['slug.mjs'], projectFiles: ['slug.mjs', 'left.mjs'], request: 'Do what the comment says, and use half.' };
+    const shown = await interfacesFor({ ...input, before: (file) => (file === 'slug.mjs' ? '// Lower case, joined by hyphens.\nexport const slug = (s) => s;\n' : undefined) });
+    expect(shown).toContain('// Lower case, joined by hyphens.\nexport const slug');
+    expect(shown).toContain('// Halves n, rounded down.');
+    expect(shown).not.toMatch(/Whatever|perfect/);
+    expect(await interfacesFor({ ...input, before: () => null })).not.toContain('//');
+  });
+
+  it('is the whole of a small project when the request names no file', async () => {
+    await writeFile(path.join(root, 'slug.mjs'), '// Lower case.\nexport const slug = (s) => s;\n');
+    expect(await interfacesFor({ root, changed: [], projectFiles: ['slug.mjs'], request: 'Fix every module.' })).toContain('// Lower case.\nexport const slug');
+  });
+
   it('follows relative and aliased imports', () => {
     expect(importedFiles('lib/a.ts', "import { b } from './b';\nimport c from '@/lib/c';\nimport React from 'react';", new Set(['lib/b.ts', 'lib/c.ts']))).toEqual(['lib/b.ts', 'lib/c.ts']);
+  });
+});
+
+describe('the kind of value a probe showed', () => {
+  it('is that of the one value, and unknown for several', () => {
+    expect(['["a"]', '{"result": ["a"]}', '"a"', '{"n": 2}', '{"a": 1, "b": 2}', 'null', 'plain text'].map(kindShown)).toEqual(['list', 'list', 'string', 'number', null, null, 'string']);
+  });
+});
+
+describe('what counts as asked for', () => {
+  const shown = '--- slug.mjs\n// Lower case, joined by hyphens.\nexport const slug = (s) => …;';
+  it('is the request, or a comment the request says to follow', () => {
+    const request = 'Every module has a comment that says what it must do. Fix them.';
+    expect(isAsked(request, shown, 'Fix them')).toBe(true);
+    expect(isAsked(request, shown, 'Lower case, joined by hyphens', 'has a comment that says what it must do')).toBe(true);
+    // Nothing in the request sends anyone to the comment, or the words are nowhere in one.
+    expect(isAsked(request, shown, 'Lower case, joined by hyphens')).toBe(false);
+    expect(isAsked('Add a button to the page.', shown, 'Lower case, joined by hyphens', 'follow the comments')).toBe(false);
+    expect(isAsked(request, shown, 'export const slug', 'has a comment that says what it must do')).toBe(false);
   });
 });
 
@@ -61,7 +96,8 @@ describe('the independent check, with node:test', () => {
   const seen: Array<{ tool: string; content: string }> = [];
   let ASKED = 'Double a number';
   let words = '';
-  beforeEach(() => void ((ASKED = 'Double a number'), (words = '')));
+  let kind = 'number';
+  beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number')));
   const answer = (holds: boolean | ((content: string) => boolean)) => {
     seen.length = 0;
     mocked.mockImplementation(async (...args: unknown[]) => {
@@ -72,7 +108,7 @@ describe('the independent check, with node:test', () => {
       if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
       if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
       const good = /"result": 8/.test(content);
-      if (tool === 'read_result') return call(tool, { correct: '8', found: '', verdict: good ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
+      if (tool === 'read_result') return call(tool, { correct: '8', correct_kind: kind, found: '', verdict: good ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
       return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
     });
   };
@@ -99,6 +135,19 @@ describe('the independent check, with node:test', () => {
     expect(first.faults).toHaveLength(1);
     expect((await testIndependently(input(first, { answer: 'It is fine.' }))).faults).toHaveLength(1);
     expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(0);
+  }, 30_000);
+
+  it('drops a claim that the result must be another kind of value than it has always been', async () => {
+    await project('x + 2');
+    answer(true);
+    const before = async <T,>(work: () => Promise<T>) => {
+      await project('x + 1');
+      try { return await work(); } finally { await project('x + 2'); }
+    };
+    expect((await testIndependently(input(undefined, { asBefore: before }))).faults).toHaveLength(1);
+    // It has always given a number, and no one asked for text.
+    kind = 'string';
+    expect((await testIndependently(input(undefined, { asBefore: before }))).faults).toHaveLength(0);
   }, 30_000);
 
   it('lists no demand the person did not make', async () => {

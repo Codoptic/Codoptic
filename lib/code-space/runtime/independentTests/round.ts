@@ -71,6 +71,10 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
       asBefore: (work) => asBefore(ctx.root, ctx.ledger, work),
+      before: (file) => {
+        const entry = ctx.ledger.get(file);
+        return entry && (entry.existedBefore ? entry.beforeContent : null);
+      },
     });
   } catch (error) {
     if (signal?.aborted) return null;
