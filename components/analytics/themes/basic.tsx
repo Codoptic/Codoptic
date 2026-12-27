@@ -100,7 +100,7 @@ export function basicSentence(report: UsageReport): string {
   const n = report.days.length;
   const at = busiestIndex(report.days);
   if (report.totals.tokens <= 0 || at === null) return `No use in the last ${n} days.`;
-  return `You used ${formatShort(report.totals.tokens)} tokens in ${n} days, most on ${dateLong(report.days[at]!.day)}.`;
+  return `You used ${formatShort(report.totals.tokens)} tokens in ${n > BASIC_BAR_MAX_DAYS ? 'the last year' : `${n} days`}, most on ${dateLong(report.days[at]!.day)}.`;
 }
 
 export interface DateLabel {
@@ -229,21 +229,21 @@ export interface BasicYearLayout {
   x0: number;
   top: number;
   pitch: number;
+  /** Weeks across, and the height from one half of the year to the next when it is drawn in two. */
+  cols: number;
+  bandH: number;
   cells: Array<{ index: number; x: number; y: number; size: number; step: number }>;
-  months: Array<{ x: number; text: string }>;
+  months: Array<{ x: number; y: number; text: string }>;
   weekdays: Array<{ y: number; text: string }>;
   dayAt: Map<string, number>;
   busiest: number | null;
   today: number;
 }
 
-/** A level for a day: 0 for none, then four steps by quarters of the busiest day. */
-export function yearStep(tokens: number, level: number): number {
-  if (tokens <= 0) return 0;
-  if (level <= 0.25) return 1;
-  if (level <= 0.5) return 2;
-  if (level <= 0.75) return 3;
-  return 4;
+/** A level for each day: 0 for none, then four steps with as many days in each, so one very busy day does not make the rest look alike. */
+export function yearSteps(days: UsageDay[]): number[] {
+  const used = days.map((d) => d.tokens).filter((tokens) => tokens > 0).sort((a, b) => a - b);
+  return days.map(({ tokens }) => (tokens > 0 ? Math.min(4, 1 + Math.floor((used.indexOf(tokens) / used.length) * 4)) : 0));
 }
 
 export function basicYear(days: UsageDay[], w: number, phone: boolean): BasicYearLayout {
@@ -251,41 +251,54 @@ export function basicYear(days: UsageDay[], w: number, phone: boolean): BasicYea
   const labelW = phone ? 34 : 40;
   const top = 22;
   const avail = Math.max(1, w - labelW - 8);
-  const pitch = Math.min(20, avail / grid.cols);
+  // On a phone a whole year in one strip is too small to read or to tap: its two halves stand under each other.
+  const bands = phone && grid.cols > 27 ? 2 : 1;
+  const cols = Math.ceil(grid.cols / bands);
+  const pitch = Math.min(20, avail / cols);
+  const bandH = 7 * pitch + 30;
+  const topOf = (band: number) => top + band * bandH;
+  const steps = yearSteps(days);
   const size = pitch * 0.8;
-  const x0 = labelW + Math.max(0, (avail - grid.cols * pitch) / 2);
+  const x0 = labelW + Math.max(0, (avail - cols * pitch) / 2);
   const dayAt = new Map<string, number>();
   const cells = grid.cells.map((c) => {
     dayAt.set(`${c.col},${c.row}`, c.index);
     return {
       index: c.index,
-      x: x0 + c.col * pitch + (pitch - size) / 2,
-      y: top + c.row * pitch + (pitch - size) / 2,
+      x: x0 + (c.col % cols) * pitch + (pitch - size) / 2,
+      y: topOf(Math.floor(c.col / cols)) + c.row * pitch + (pitch - size) / 2,
       size,
-      step: yearStep(c.tokens, c.level),
+      step: steps[c.index] ?? 0,
     };
   });
-  const months: Array<{ x: number; text: string }> = [];
+  const months: BasicYearLayout['months'] = [];
   let lastX = -Infinity;
+  let lastBand = 0;
   for (const c of grid.cells) {
     if (dateOf(days[c.index]!.day).getUTCDate() > 7) continue;
-    const x = x0 + c.col * pitch;
-    if (x - lastX < 30) continue;
+    const band = Math.floor(c.col / cols);
+    const x = x0 + (c.col % cols) * pitch;
+    if (band === lastBand && x - lastX < 30) continue;
+    // A name must end inside the picture.
+    if (x > w - 26) continue;
     lastX = x;
-    months.push({ x, text: MONTHS[dateOf(days[c.index]!.day).getUTCMonth()]! });
+    lastBand = band;
+    months.push({ x, y: topOf(band) - 8, text: MONTHS[dateOf(days[c.index]!.day).getUTCMonth()]! });
   }
-  const weekdays = [
+  const weekdays = Array.from({ length: bands }, (_, band) => [
     { row: 1, text: 'Mon' },
     { row: 3, text: 'Wed' },
     { row: 5, text: 'Fri' },
-  ].map((r) => ({ y: top + r.row * pitch + pitch / 2 + 4, text: r.text }));
+  ].map((r) => ({ y: topOf(band) + r.row * pitch + pitch / 2 + 4, text: r.text }))).flat();
   return {
     kind: 'year',
     width: w,
-    height: top + 7 * pitch + 6,
+    height: topOf(bands - 1) + 7 * pitch + 6,
     x0,
     top,
     pitch,
+    cols,
+    bandH,
     cells,
     months,
     weekdays,
@@ -304,9 +317,10 @@ export function basicHit(L: BasicLayout, x: number, y: number): number | null {
     return Math.min(L.count - 1, Math.floor((x - L.left) / L.pitch));
   }
   const col = Math.floor((x - L.x0) / L.pitch);
-  const row = Math.floor((y - L.top) / L.pitch);
-  if (col < 0 || row < 0 || row > 6) return null;
-  return L.dayAt.get(`${col},${row}`) ?? null;
+  const band = Math.floor((y - L.top) / L.bandH);
+  const row = Math.floor((y - L.top - band * L.bandH) / L.pitch);
+  if (band < 0 || col < 0 || col >= L.cols || row > 6) return null;
+  return L.dayAt.get(`${band * L.cols + col},${row}`) ?? null;
 }
 
 function withAlpha(hex: string, a: number): string {
@@ -494,12 +508,12 @@ function YearDrawing({ L, ink, dark, picked }: { L: BasicYearLayout; ink: Ink; d
   return (
     <g>
       {L.weekdays.map((w) => (
-        <text key={w.text} x={0} y={w.y} fontSize={13} fill={ink.muted} style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+        <text key={`${w.text}-${w.y}`} x={0} y={w.y} fontSize={13} fill={ink.muted} style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
           {w.text}
         </text>
       ))}
       {L.months.map((m) => (
-        <text key={`${m.text}-${m.x}`} x={m.x} y={14} fontSize={13} fill={ink.muted} style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
+        <text key={`${m.text}-${m.x}-${m.y}`} x={m.x} y={m.y} fontSize={13} fill={ink.muted} style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
           {m.text}
         </text>
       ))}

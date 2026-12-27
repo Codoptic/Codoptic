@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSampleReport } from '../sample';
-import { basicBars, basicHit, basicYear, basicSentence, axisLabel, dateLabels, kindOrder, niceAxis, busiestIndex } from '../themes/basic';
+import { basicBars, basicHit, basicYear, basicSentence, axisLabel, dateLabels, kindOrder, niceAxis, busiestIndex, yearSteps } from '../themes/basic';
 
 /** Basic's picture: every day inside the stage at a phone and a desktop width, round axis numbers, and quiet edge cases. */
 const RANGES = [7, 30, 90, 365];
@@ -92,5 +92,22 @@ describe('Basic edge cases', () => {
     const mid = L.left + (5.5) * L.pitch;
     expect(basicHit(L, mid, L.top + 10)).toBe(5);
     expect(basicHit(L, 2, L.top + 10)).toBeNull();
+  });
+});
+
+describe('Basic: the year', () => {
+  it('stands in two halves on a phone, and a touch on any day finds that day', () => {
+    const { days } = buildSampleReport({ days: 365 });
+    const phone = basicYear(days, 360, true);
+    expect(phone.pitch).toBeGreaterThan(11);
+    for (const L of [phone, basicYear(days, 1280, false)]) for (const c of L.cells) expect(basicHit(L, c.x + c.size / 2, c.y + c.size / 2)).toBe(c.index);
+    // Between the halves there is no day.
+    expect(basicHit(phone, phone.x0 + 5, phone.top + 7 * phone.pitch + 10)).toBeNull();
+  });
+
+  it('keeps ordinary days apart when one day is far busier', () => {
+    const { days } = buildSampleReport({ days: 30 });
+    const tokens = [0, 10, 20, 30, 40, 1_000_000];
+    expect(yearSteps(tokens.map((value, index) => ({ ...days[index]!, tokens: value })))).toEqual([0, 1, 1, 2, 3, 4]);
   });
 });
