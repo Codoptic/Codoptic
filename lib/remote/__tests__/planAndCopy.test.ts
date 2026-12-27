@@ -11,7 +11,8 @@ const start = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/code-space/runtime/agentRuntime', () => ({ AgentRuntime: class { run = start; } }));
 
 const { saveContinuation } = await import('@/lib/code-space/runtime/sessionContinuation');
-const { recordPlanVersion } = await import('@/lib/code-space/runtime/planVersions');
+const { ensureAgentStateExcluded } = await import('@/lib/code-space/runtime/localGitExclude');
+const { readPlanVersions, recordPlanVersion } = await import('@/lib/code-space/runtime/planVersions');
 const { startSessionCopy, finishSessionCopy } = await import('@/lib/code-space/runtime/sessionCopy');
 const { act: doAct } = await import('../actions');
 const { copyOf, planOf } = await import('../planAndCopy');
@@ -84,6 +85,42 @@ describe('a plan on the phone', () => {
     await save();
     expect(await doAct({ do: 'build', requestId, runId: 'r1' }, null)).toMatchObject({ ok: false, said: 'There is no plan to build in this conversation.' });
     expect(await doAct({ do: 'say', requestId, runId: 'r1', text: 'Go on' }, null)).toMatchObject({ ok: true });
+  });
+});
+
+describe('a plan made in the session’s own copy', () => {
+  it('is still there after the copy is tidied away, and its private records stay off the branch', async () => {
+    git(root, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(root, 'a.txt'), 'one\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'first');
+    const made = startSessionCopy(root, session, 'Plan it');
+    if (!made.ok) throw new Error(made.reason);
+    const copy = made.copy.path;
+    await ensureAgentStateExcluded(copy);
+    mkdirSync(path.join(copy, '.agent/plans'), { recursive: true });
+    writeFileSync(path.join(copy, '.agent/plans/one.md'), '### Add a form');
+    await recordPlanVersion(copy, session, { filePath: '.agent/plans/one.md', createdAt: 5 });
+    expect(finishSessionCopy(root, made.copy, 'Plan it')).toMatchObject({ removed: true, files: ['.agent/plans/one.md'] });
+    expect(git(root, 'log', '--all', '--name-only', '--format=')).not.toContain('plan-threads');
+    expect(git(root, 'status', '--porcelain')).toBe('');
+    m.run = { ...m.run, projectRoot: copy, homeRoot: root, ownCopy: true };
+    expect(await planOf('r1')).toMatchObject({ text: '### Add a form', steps: [{ title: 'Add a form' }] });
+    const again = startSessionCopy(root, session);
+    expect(again.ok && existsSync(path.join(again.copy.path, '.agent/plans/one.md'))).toBe(true);
+    expect(again.ok && (await readPlanVersions(again.copy.path, session))).toHaveLength(1);
+  });
+
+  it('keeps private records off the branch even when git was never told to ignore them', async () => {
+    git(root, 'init', '-q', '-b', 'main');
+    writeFileSync(path.join(root, 'a.txt'), 'one\n');
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'first');
+    const made = startSessionCopy(root, session, 'Plan it');
+    if (!made.ok) throw new Error(made.reason);
+    await recordPlanVersion(made.copy.path, session, { filePath: '.agent/plans/one.md', createdAt: 5 });
+    writeFileSync(path.join(made.copy.path, 'a.txt'), 'two\n');
+    expect(finishSessionCopy(root, made.copy, 'Plan it')).toMatchObject({ removed: true, files: ['a.txt'] });
   });
 });
 

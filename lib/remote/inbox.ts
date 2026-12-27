@@ -10,7 +10,7 @@ import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runti
 import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
 import { archivedIds, asListed, pinnedIds } from '@/lib/code-space/runtime/conversationList';
-import { hasEnded, listRunRecords, wentOn, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
+import { hasEnded, listRunRecords, wentOn, type RunIndexRecord, folderOfRun } from '@/lib/code-space/runtime/runIndex';
 import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { listQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
 import { listWakes, wakeView, type WakeView } from '@/lib/code-space/runtime/wakes/store';
@@ -67,14 +67,14 @@ async function waitingIn(run: RunIndexRecord): Promise<NeedView[]> {
 }
 
 /** A finished plan run whose plan can still be built or sent back. */
-const hasPlan = async (run: RunIndexRecord): Promise<boolean> => run.state === 'done' && (await readPlanVersions(run.projectRoot, run.sessionId)).length > 0;
+const hasPlan = async (run: RunIndexRecord): Promise<boolean> => run.state === 'done' && (await readPlanVersions(folderOfRun(run), run.sessionId)).length > 0;
 
 const urgency = (need: NeedView) => (need.kind === 'approval' ? (need.critical ? 0 : 1) : need.kind === 'question' ? 2 : need.kind === 'review' ? 3 : 4);
 
 export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean, wake?: WakeView, earlier = false): RunView {
   const live = isLive(run.runId);
   return {
-    runId: run.runId, sessionId: run.sessionId, project: run.projectName, projectId: projectIdOf(run.projectRoot), title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
+    runId: run.runId, sessionId: run.sessionId, project: run.projectName, projectId: projectIdOf(folderOfRun(run)), title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
     ...(run.ownCopy ? { ownCopy: true } : {}), model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
     ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}), ...(live && listQueuedSteer(run.runId).length ? { queued: listQueuedSteer(run.runId).map(({ id, text }) => ({ id, text })) } : {}),
   };

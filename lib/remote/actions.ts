@@ -318,11 +318,14 @@ const throwaway = (root: string) => THROWAWAY.some((folder) => root.startsWith(`
 
 const asProject = (root: string): PhoneProject & { root: string } => ({ id: projectIdOf(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root });
 
-/** The folders a phone may start work in, last used first: those used on this Mac, and those chosen or made from the phone. */
-export async function phoneProjects(): Promise<Array<PhoneProject & { root: string }>> {
+/**
+ * The folders a phone may start work in, last used first: those used on this Mac, and those chosen or made from the phone. A
+ * session's own copy is not one of them, but its files can be looked at from the session (`copies`).
+ */
+export async function phoneProjects({ copies = false }: { copies?: boolean } = {}): Promise<Array<PhoneProject & { root: string }>> {
   const [runs, projects] = await Promise.all([listRunRecords(isLive, 300), new ProjectManager().listProjects().catch(() => [])]);
   const used = new Map<string, number>();
-  for (const [root, at] of [...runs.map((run) => [run.projectRoot, run.startedAt] as const), ...projects.map((project) => [project.rootPath, project.updatedAt] as const)]) used.set(root, Math.max(used.get(root) ?? 0, at));
+  for (const [root, at] of [...runs.flatMap((run) => [...(run.homeRoot ? [run.homeRoot] : []), ...(copies || !run.homeRoot ? [run.projectRoot] : [])].map((root) => [root, run.startedAt] as const)), ...projects.map((project) => [project.rootPath, project.updatedAt] as const)]) used.set(root, Math.max(used.get(root) ?? 0, at));
   const roots = [...used].sort((a, b) => b[1] - a[1]).map(([root]) => root).filter((root) => path.isAbsolute(root) && !throwaway(root) && guardPath(root).ok);
   const { stat } = await import('node:fs/promises');
   const there = await Promise.all(roots.map((root) => stat(root).then((info) => info.isDirectory(), () => false)));
@@ -330,7 +333,7 @@ export async function phoneProjects(): Promise<Array<PhoneProject & { root: stri
 }
 
 /** The project a phone names. It never sends a path to a folder, only an id this list gave it. */
-export const projectOf = async (id: string): Promise<(PhoneProject & { root: string }) | null> => (await phoneProjects()).find((item) => item.id === id) ?? null;
+export const projectOf = async (id: string): Promise<(PhoneProject & { root: string }) | null> => (await phoneProjects({ copies: true })).find((item) => item.id === id) ?? null;
 
 /** A folder chosen on the phone, or a new one, becomes a project of this Mac. */
 export async function openProject(action: z.infer<typeof FolderAction>): Promise<ActResult> {

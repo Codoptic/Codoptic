@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { splitAttached, withAttached } from '@/lib/remote/attachmentLimits';
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
@@ -27,6 +28,9 @@ export type RunState = 'working' | 'waiting' | 'queued' | 'blocked' | 'done' | '
 
 const ENDED: ReadonlySet<RunState> = new Set(['asleep', 'done', 'failed', 'stopped', 'interrupted']);
 /** The run wrote its own ending (or a person stopped it), as opposed to a server that went away under it. */
+/** The folder to look in for a run's project: its copy while that is there, else the project. */
+export const folderOfRun = (run: Pick<RunIndexRecord, 'projectRoot' | 'homeRoot'>): string => (run.homeRoot && !existsSync(run.projectRoot) ? run.homeRoot : run.projectRoot);
+
 export const endedByItself = (run: { state: RunState; note?: string }): boolean => hasEnded(run.state) && run.state !== 'interrupted';
 export const hasEnded = (state: RunState): boolean => ENDED.has(state);
 
@@ -62,6 +66,8 @@ const RecordSchema = z.object({
   startedBy: z.string().optional(),
   /** The run worked in its conversation's own copy of the project (a branch of its own). */
   ownCopy: z.boolean().optional(),
+  /** The project that copy was made from. `projectRoot` is the copy, which goes once its work is saved on the branch. */
+  homeRoot: z.string().optional(),
   /** Set on a run that is one of several tries at the same task (compareRuns.ts). */
   comparisonId: z.string().optional(),
   /** The process that owns it: a record left "working" by a process that is gone was interrupted. */
@@ -156,7 +162,7 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean }) {
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean; homeRoot?: string }) {
     const { request: asked, said, ownCopy, ...known } = start;
     const request = redactSecretText(asked);
     const { text: asText, lines } = splitAttached(request);

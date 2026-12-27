@@ -1,3 +1,4 @@
+import { AGENT_STATE_DIRS } from './localGitExclude';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -47,6 +48,8 @@ export function planCommit(dir: string, options: { explicit?: string[]; leaveOut
   const files: string[] = [];
   const excluded: ExcludedFile[] = [];
   for (const file of changed) {
+    // Transcripts and caches of Codoptic itself, whatever the repository's own ignore rules say.
+    if (AGENT_STATE_DIRS.some((own) => file.startsWith(own))) continue;
     if (isSecretFilePath(file)) excluded.push({ path: file, why: 'its name looks like a secret file' });
     else if (holdsCredential(path.join(dir, file))) excluded.push({ path: file, why: 'it holds what looks like a credential' });
     else files.push(file);

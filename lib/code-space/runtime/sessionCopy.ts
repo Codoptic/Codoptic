@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { AGENT_STATE_DIRS } from './localGitExclude';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { ignoredLeftBehind, isRepositoryTop, removeWorktree, worktreePath } from './worktreeManager';
 import { activeProjectRoots } from './worktreeCleanup';
@@ -214,6 +215,27 @@ export function bringEssentials(root: string, dest: string): { links: string[]; 
   return { links, copied, notBrought };
 }
 
+/** Codoptic's own files in a copy: carried to the project or made again, so never a reason to keep the folder. */
+const isAgentState = (name: string): boolean => AGENT_STATE_DIRS.some((own) => `${name}/`.startsWith(own));
+
+/** Copies plan threads (one session's, or all of a copy's) to the same place in another folder. A failure loses only the history. */
+function carryPlanThreads(from: string, to: string, sessionId?: string): void {
+  const folder = (root: string) => path.join(root, '.agent', 'plan-threads');
+  const prefix = sessionId === undefined ? '' : `${sessionId.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120)}.`;
+  try {
+    const names = readdirSync(folder(from)).filter((name) => name.startsWith(prefix) && name.endsWith('.json') && lstatSync(path.join(folder(from), name)).isFile());
+    if (!names.length) return;
+    mkdirSync(path.join(to, '.agent'), { recursive: true });
+    mkdirSync(folder(to), { recursive: true, mode: 0o700 });
+    for (const name of names) {
+      copyFileSync(path.join(folder(from), name), path.join(folder(to), name));
+      chmodSync(path.join(folder(to), name), 0o600);
+    }
+  } catch {
+    // There were none.
+  }
+}
+
 function gitIn(dir: string, args: string[]) {
   return spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
 }
@@ -255,6 +277,7 @@ export function startSessionCopy(root: string, sessionId: string, title = ''): S
   writeRecord(root, record);
   const base = gitIn(dest, ['rev-parse', 'HEAD']).stdout.trim();
   const brought = bringEssentials(root, dest);
+  carryPlanThreads(root, dest, sessionId);
   // The copy starts from the last commit: changes saved only in the project folder are not in it, and the run is told so.
   const unsaved = gitIn(root, ['status', '--porcelain', '--untracked-files=no']).stdout.split('\n').filter(Boolean).map((line) => line.slice(3));
   const notBrought = unsaved.length
@@ -288,12 +311,14 @@ export function finishSessionCopy(mainRoot: string, copy: SessionCopy, title = '
     const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`, '--only', '--', ...plan.files]).status === 0;
     if (!committed) return { branch: copy.branch, files: [], removed: false, excluded: plan.excluded, problem: `Could not save the changes on ${copy.branch}. The copy is kept at ${dest}.` };
   }
+  // The plan's versions and its saved work are private to this Mac and not on the branch, so they move to the project.
+  carryPlanThreads(dest, mainRoot);
   const files = run(['diff', '--name-only', copy.base, 'HEAD']).stdout.split('\n').map((line) => line.trim()).filter(Boolean);
-  const ignored = ignoredLeftBehind(mainRoot, dest, links).filter((name) => !projectGiven(mainRoot, copy, name));
+  const ignored = ignoredLeftBehind(mainRoot, dest, links).filter((name) => !projectGiven(mainRoot, copy, name) && !isAgentState(name));
   unlinkLinks(copy);
   const keptBack = plan.excluded.length ? ` ${describeExcluded(plan.excluded)}` : '';
   if (ignored.length) return { branch: copy.branch, files, excluded: plan.excluded, removed: false, problem: `The copy holds files git does not keep (${ignored.slice(0, 6).join(', ')}), so it is kept at ${dest}.${keptBack}` };
-  if (run(['status', '--porcelain', '--', '.']).stdout.trim()) return { branch: copy.branch, files, excluded: plan.excluded, removed: false, problem: `The copy has changes that are not saved, so it is kept at ${dest}.${keptBack}` };
+  if (run(['status', '--porcelain', '--', '.', ...AGENT_STATE_DIRS.map((own) => `:(exclude,top)${own.replace(/\/$/, '')}`)]).stdout.trim()) return { branch: copy.branch, files, excluded: plan.excluded, removed: false, problem: `The copy has changes that are not saved, so it is kept at ${dest}.${keptBack}` };
   const removed = removeWorktree(mainRoot, path.basename(dest));
   return { branch: copy.branch, files, excluded: plan.excluded, removed, ...(removed ? {} : { problem: `Could not remove the copy; it is still at ${dest}.` }) };
 }
@@ -305,7 +330,7 @@ function projectGiven(mainRoot: string, copy: SessionCopy, name: string): boolea
 
 /** Ignored files in the copy that the run made: nothing keeps them, so they are what a removal would lose. */
 function unsavedIgnored(mainRoot: string, copy: SessionCopy): string[] {
-  return ignoredLeftBehind(mainRoot, copy.path, copy.links.map((name) => `:(exclude,top)${name}`)).filter((name) => !projectGiven(mainRoot, copy, name));
+  return ignoredLeftBehind(mainRoot, copy.path, copy.links.map((name) => `:(exclude,top)${name}`)).filter((name) => !projectGiven(mainRoot, copy, name) && !isAgentState(name));
 }
 
 /** The copy's links are the project's own folders: unlink them, never remove what they point at. */

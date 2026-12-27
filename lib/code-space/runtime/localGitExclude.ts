@@ -8,20 +8,31 @@ const HEADER = '# Codoptic agent state (added automatically)';
  * transcripts, so they stay out of commits. `.agent/plans/` is deliberately NOT here: plans are meant to
  * travel with the repository (audit PL-4). `.codoptic-cache/` holds run artifacts and the knowledge graph.
  */
-const AGENT_STATE_DIRS = ['.agent/plan-threads/', '.codoptic-cache/'];
+export const AGENT_STATE_DIRS = ['.agent/plan-threads/', '.codoptic-cache/'];
 
 /** Earlier versions excluded all of `.agent/`, which also hid plans. That line is removed when found. */
 const LEGACY_AGENT_DIR = '.agent/';
 
+async function repositoryDir(root: string): Promise<string | null> {
+  const own = path.join(root, '.git');
+  if ((await fs.stat(own)).isDirectory()) return own;
+  const linked = /^gitdir: (.+)$/m.exec(await fs.readFile(own, 'utf8'))?.[1]?.trim();
+  if (!linked) return null;
+  const dir = path.resolve(root, linked);
+  // Only a worktree names a common folder. A submodule's `.git` file does not, and has a list of its own.
+  const common = await fs.readFile(path.join(dir, 'commondir'), 'utf8').catch(() => '');
+  return common ? path.resolve(dir, common.trim()) : dir;
+}
+
 /**
  * Keep the agent's own state out of the user's `git status` and out of their commits without touching
- * a committed `.gitignore`: maintain a block in the repository-local `.git/info/exclude`. Only a plain
- * `.git` directory is handled (a worktree's `.git` file is left alone). Never throws; this is housekeeping.
+ * a committed `.gitignore`: maintain a block in the repository-local `.git/info/exclude`. A worktree has a `.git` file and
+ * no exclude list of its own: git reads the repository's, so that one is written. Never throws; this is housekeeping.
  */
 export async function ensureAgentStateExcluded(root: string): Promise<boolean> {
   try {
-    const gitDir = path.join(root, '.git');
-    if (!(await fs.stat(gitDir)).isDirectory()) return false;
+    const gitDir = await repositoryDir(root);
+    if (!gitDir) return false;
     const excludePath = path.join(gitDir, 'info', 'exclude');
     const current = await fs.readFile(excludePath, 'utf8').catch(() => '');
     const lines = current.split(/\r?\n/);

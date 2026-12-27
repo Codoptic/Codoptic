@@ -1,8 +1,9 @@
+import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
 import { isSafePlanPath, planSteps, readPlanVersions, describePlanChanges } from '@/lib/code-space/runtime/planVersions';
-import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
+import { folderOfRun, readRunRecord, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { copyInUse, deleteSessionCopy, mergeSessionCopy, sessionCopyStatus } from '@/lib/code-space/runtime/sessionCopy';
 import { continueSession, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -18,14 +19,21 @@ const PLAN_CHARS = 200_000;
 /** What a revision takes (run/schemas.ts). */
 const COMMENT_CHARS = 4_000;
 
-/** The plan file, only from the plan folder itself: a link in there is not followed out of it. */
-async function planText(root: string, filePath: string): Promise<string | null> {
+/**
+ * The plan file, only from the plan folder itself: a link in there is not followed out of it. A plan made in the session's own
+ * copy is on that copy's branch once the folder has gone.
+ */
+async function planText(run: RunIndexRecord, filePath: string): Promise<string | null> {
   if (!isSafePlanPath(filePath)) return null;
+  const root = folderOfRun(run);
   try {
     const [folder, file] = await Promise.all([realpath(root).then((real) => path.join(real, '.agent', 'plans') + path.sep), realpath(path.join(root, filePath))]);
     return file.startsWith(folder) ? (await readFile(file, 'utf8')).slice(0, PLAN_CHARS) : null;
   } catch {
-    return null;
+    const branch = run.homeRoot && sessionCopyStatus(run.homeRoot, run.sessionId)?.branch;
+    if (!branch) return null;
+    const kept = spawnSync('git', ['cat-file', 'blob', `refs/heads/${branch}:${filePath.replace(/\\/g, '/')}`], { cwd: run.homeRoot, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+    return kept.status === 0 ? kept.stdout.slice(0, PLAN_CHARS) : null;
   }
 }
 
@@ -33,10 +41,10 @@ async function planText(root: string, filePath: string): Promise<string | null> 
 export async function planOf(runId: string, version?: number): Promise<PlanView | null> {
   const run = await readRunRecord(runId, isLive);
   if (!run) return null;
-  const versions = await readPlanVersions(run.projectRoot, run.sessionId);
+  const versions = await readPlanVersions(folderOfRun(run), run.sessionId);
   const at = version ?? versions.length;
   const shown = versions[at - 1];
-  const text = shown ? await planText(run.projectRoot, shown.filePath) : null;
+  const text = shown ? await planText(run, shown.filePath) : null;
   if (!shown || text === null) return null;
   return {
     text: redactSecretText(text), version: at, steps: planSteps(text),
@@ -48,10 +56,10 @@ export async function planOf(runId: string, version?: number): Promise<PlanView 
 export async function revisePlan(runId: string, version: number, comments: ReadonlyArray<{ step?: number; text: string }>): Promise<ActResult> {
   const run = await readRunRecord(runId, isLive);
   if (!run) return { ok: false, code: 'gone', said: GONE };
-  const versions = await readPlanVersions(run.projectRoot, run.sessionId);
+  const versions = await readPlanVersions(folderOfRun(run), run.sessionId);
   const base = versions.at(-1);
   if (!base || versions.length !== version) return { ok: false, code: 'moved_on', said: 'There is a newer version of this plan. Read that one first.' };
-  const steps = planSteps((await planText(run.projectRoot, base.filePath)) ?? '');
+  const steps = planSteps((await planText(run, base.filePath)) ?? '');
   const only = comments.length === 1 && comments[0]!.step !== undefined ? steps[comments[0]!.step] : undefined;
   const text = only ? comments[0]!.text : comments.map((comment) => {
     const step = comment.step === undefined ? undefined : steps[comment.step];
