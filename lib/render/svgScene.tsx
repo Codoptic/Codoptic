@@ -18,7 +18,7 @@ import type { LayoutResult, LayoutRect } from '../layout/elk';
 import { paletteFor, themeFor, type RenderThemeMode } from './theme';
 import { getIcon } from '../icons/registry';
 import { MARKER_DEFS, edgeEndStyle } from './markers';
-import { edgeLabelSize, GROUP_TITLE_FONT_SIZE, groupTitleSize } from '../layout/measure';
+import { edgeLabelSize, GROUP_TITLE_FONT_SIZE, groupTitleWithin } from '../layout/measure';
 import { fitRoutedEdge, nodeMarkup } from './shapes';
 import { sequenceMarkup } from './sequenceMarkup';
 import {
@@ -137,8 +137,8 @@ export function buildScene(
     if (!rect) return null;
     const color = effectiveColor(g);
     const pal = paletteFor(color, opts.theme);
-    const title = g.label ?? g.name;
-    const titleSize = groupTitleSize(title);
+    const titleSize = groupTitleWithin(g.label ?? g.name, rect.width - 20);
+    const { title } = titleSize;
     const icon = getIcon(g.icon);
     const radius = 14;
     const isSelected = opts.selectedId === g.id || (opts.multiSelectedIds?.has(g.id) ?? false);

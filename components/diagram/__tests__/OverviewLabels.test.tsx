@@ -31,6 +31,16 @@ describe('overviewLabels', () => {
     const [far] = overviewLabels([groups[2]!], (id) => BOXES[id] ?? null, { x: -900, y: 40, scale: 0.1 }, [], 300);
     expect(far!.left).toBeLessThan(0);
   });
+  it('keeps a name in view when its group starts above the canvas, and gives a long or wide-lettered name its room', () => {
+    const long = { id: 'app', name: 'Customer Onboarding and Identity', depth: 0 };
+    const [app] = overviewLabels([long], (id) => BOXES[id] ?? null, { x: 0, y: -150, scale: 0.1 }, [], 500, 400);
+    expect(app!.top).toBeGreaterThanOrEqual(0);
+    expect(app!.width).toBeGreaterThan(200);
+    const [wide] = overviewLabels([{ ...long, name: '注文管理システム画面' }], (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [], 500, 400);
+    expect(wide!.width).toBeGreaterThan(130);
+    const [narrow] = overviewLabels([long], (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [], 120, 400);
+    expect(narrow!.left + narrow!.width).toBeLessThanOrEqual(120);
+  });
   it('leaves out a name when a box covers every free spot', () => {
     const wall = { x: -50_000, y: -50_000, width: 100_000, height: 100_000 };
     expect(overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [wall])).toEqual([]);

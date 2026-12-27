@@ -707,22 +707,40 @@ function orthogonalizePolyline(points: Point[], preserveCollinear = false): Poin
   return preserveCollinear ? compactPoints(out) : removeCollinear(out);
 }
 
-/** Moves the point where a line meets a box along that side, so lines that share the side do not share the point. */
+/** Moves the point where a line meets a box along that side, so lines that share the side do not share the point. A short side is shared out more finely. */
 function alongSide(point: Point, rect: LayoutRect, side: Side, offset: number): Point {
+  const upright = side === 'left' || side === 'right';
+  const [from, length] = upright ? [rect.y, rect.height] : [rect.x, rect.width];
   const inset = Math.min(10, rect.width / 3, rect.height / 3);
-  return side === 'left' || side === 'right'
-    ? { x: point.x, y: clamp(point.y + offset, rect.y + inset, rect.y + rect.height - inset) }
-    : { x: clamp(point.x + offset, rect.x + inset, rect.x + rect.width - inset), y: point.y };
+  const room = length / 2 - inset;
+  // One of many lines on a short side is placed from the middle. Placed from the end nearest its target, half of a fan was cut back onto that end.
+  const crowded = room < MAX_EDGE_LANE_OFFSET && Math.abs(offset) > EDGE_FAN_LANE_SPACING / 2;
+  const base = crowded ? from + length / 2 : upright ? point.y : point.x;
+  const at = clamp(base + offset * Math.min(1, room / MAX_EDGE_LANE_OFFSET), from + inset, from + length - inset);
+  return upright ? { x: point.x, y: at } : { x: at, y: point.y };
 }
 
-/** Moves the long middle run of a line into its own lane, unless that takes it through a box. */
+/** A few pixels to either side, the same each time for the same line: lines with nothing in common also take the same gap between boxes. */
+function ownShift(id: string): number {
+  let hash = 0;
+  for (let i = 0; i < id.length; i += 1) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return ((Math.abs(hash) % 7) - 3) * 3;
+}
+
+/** Moves each inner stretch of a line sideways into its own lane, less far or not at all where that would take it through a box. */
 function inLane(points: Point[], offset: number, obstacles: Obstacle[]): Point[] {
-  if (Math.abs(offset) < EPSILON || points.length !== 4) return points;
-  const [a, b, c, d] = points as [Point, Point, Point, Point];
-  const upright = Math.abs(b.x - c.x) < EPSILON;
-  const move = (point: Point): Point => (upright ? { x: point.x + offset, y: point.y } : { x: point.x, y: point.y + offset });
-  const moved = [a, move(b), move(c), d];
-  return pathIntersections(moved, obstacles) > pathIntersections(points, obstacles) ? points : moved;
+  let current = points;
+  for (let i = 1; i < points.length - 2 && Math.abs(offset) >= EPSILON; i += 1) {
+    const upright = Math.abs(current[i]!.x - current[i + 1]!.x) < EPSILON;
+    const crossed = pathIntersections(current, obstacles);
+    for (const step of [offset, offset / 2, -offset / 2, offset / 4]) {
+      const moved = current.map((point, at) => (at !== i && at !== i + 1 ? point : upright ? { x: point.x + step, y: point.y } : { x: point.x, y: point.y + step }));
+      if (pathIntersections(moved, obstacles) > crossed) continue;
+      current = moved;
+      break;
+    }
+  }
+  return current;
 }
 
 function scorePath(
@@ -764,6 +782,7 @@ function automaticRoute(
   sourceId: string,
   targetId: string,
   laneOffset: number,
+  edgeId: string,
 ): Point[] {
   const sourceCenter = center(sourceRect);
   const targetCenter = center(targetRect);
@@ -794,7 +813,7 @@ function automaticRoute(
         : null;
     const middle =
       grid && pathIntersections(grid, obstacles) <= simple.intersections ? grid : simple.points;
-    const points = removeCollinear([start, ...inLane(middle, laneOffset, obstacles), end]);
+    const points = removeCollinear([start, ...inLane(middle, laneOffset + ownShift(edgeId), obstacles), end]);
     const score = scorePath(points, others, preferredAxis, sideRank) + pathIntersections(middle, own) * 1_000_000;
     if (!best || score < best.score) best = { points, score };
   }
@@ -866,11 +885,20 @@ export function edgeLaneOffsets(edges: IREdge[]): Map<string, number> {
     if (endpointEdges.length < 2) continue;
     const centerIndex = (endpointEdges.length - 1) / 2;
     endpointEdges.forEach((edge, index) => {
-      addOffset(edge.id, (index - centerIndex) * EDGE_FAN_LANE_SPACING);
+      // Closer together when there are many, so none is cut back onto its neighbour at the limit.
+      addOffset(edge.id, (index - centerIndex) * Math.min(EDGE_FAN_LANE_SPACING, (2 * MAX_EDGE_LANE_OFFSET) / (endpointEdges.length - 1)));
     });
   }
 
   return offsets;
+}
+
+/** A line from a box to itself: out of its right side, over the corner and in at the top. */
+function loopRoute(rect: LayoutRect): Point[] {
+  const right = rect.x + rect.width;
+  const reach = Math.min(20, rect.width / 3);
+  const y = rect.y + Math.min(14, rect.height / 3);
+  return [{ x: right, y }, { x: right + EDGE_CLEARANCE, y }, { x: right + EDGE_CLEARANCE, y: rect.y - EDGE_CLEARANCE }, { x: right - reach, y: rect.y - EDGE_CLEARANCE }, { x: right - reach, y: rect.y }];
 }
 
 export function routeEdgePath(
@@ -896,7 +924,9 @@ export function routeEdgePath(
   // almost (but not exactly) aligned on one axis.
   // Manual routes are intentionally left unfiltered so user-placed bends are
   // never silently dropped (compactManualBends handles cleanup on drag end).
-  const points = hasManualOverride
+  const points = edge.source === edge.target && !hasManualOverride
+    ? loopRoute(sourceRect)
+    : hasManualOverride
     ? manualRoute(sourceRect, targetRect, bends, laid)
     : removeNearCollinear(
         automaticRoute(
@@ -907,6 +937,7 @@ export function routeEdgePath(
           edge.source,
           edge.target,
           laneOffset,
+          edge.id,
         ),
       );
 

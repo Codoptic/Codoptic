@@ -172,6 +172,19 @@ export function groupTitleSize(title: string): { width: number; height: number }
   };
 }
 
+/** A group's title as it is drawn: whole where the group is wide enough for it, else shortened to fit. */
+export function groupTitleWithin(title: string, room: number): { title: string; width: number; height: number } {
+  let shown = title;
+  let size = groupTitleSize(shown);
+  const letters = Array.from(title);
+  while (size.width > room && letters.length > 1) {
+    letters.pop();
+    shown = `${letters.join('').trimEnd()}…`;
+    size = groupTitleSize(shown);
+  }
+  return { title: shown, ...size };
+}
+
 export function edgeLabelSize(label: string): { width: number; height: number } {
   const text = measureText(label, 9.5);
   return {

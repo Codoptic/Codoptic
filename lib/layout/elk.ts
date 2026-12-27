@@ -279,6 +279,10 @@ export async function layout(diagram: Diagram, opts: LayoutOptions = {}): Promis
             'elk.spacing.nodeNode': `${o.nodeNodeSpacing}`,
             'elk.layered.spacing.nodeNodeBetweenLayers': `${o.layerSpacing}`,
             'elk.edgeRouting': 'ORTHOGONAL',
+            // Wide enough for its own title, which otherwise ran past the group's edge.
+            'elk.nodeSize.constraints': 'MINIMUM_SIZE',
+            // elkjs lays a top-to-bottom picture out on its side and does not turn this pair with it.
+            'elk.nodeSize.minimum': /DOWN|UP/.test(String(o.direction)) ? `(0, ${titleSize.width + 20})` : `(${titleSize.width + 20}, 0)`,
           },
         });
         continue;
