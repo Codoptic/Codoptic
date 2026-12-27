@@ -1,18 +1,25 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { gridLayout } from '../grid';
+import { formatInt } from '../grid';
 import { inkFor, kindHue } from '../palette';
-import type { AnalyticsTheme, StageProps } from './types';
+import { seeded } from '../sample';
+import { dayLabel } from './paint';
+import { projectDay, projectPoint, smooth, terrainLayout, TERRAIN_COLS, type TerrainLayout } from './terrainLayout';
 import type { TerrainHandle } from './terrain3d';
-import { useStage } from './useStage';
+import type { AnalyticsTheme, StageProps } from './types';
+import { useStage, type Frame } from './useStage';
 
 /**
- * Synthwave Terrain: a flight over a landscape whose ridges are the days. three.js is loaded only when this theme is shown. Without
- * WebGL, or if the GPU drops the context, a 2D ridge line is drawn instead, with the same numbers.
+ * Synthwave Terrain: a flight low over a landscape whose ridges are the days (columns are weekdays, rows are weeks). A dark surface
+ * with a bright wireframe, a striped sun on the horizon and a starry sky. The entrance raises the land from flat, then the camera flies
+ * forward through the year, turns and flies back over it.
+ *
+ * three.js loads only when this theme is shown and WebGL is there (`terrain3d.ts`). Without WebGL, in a picker preview, or if the GPU
+ * drops the context, the same scene is drawn in 2D with the same heights, colours and sun.
  */
 
-const ASPECT = 2.4;
+const FLIGHT_PERIOD = 70;
 
 function hasWebGL(): boolean {
   try {
@@ -23,45 +30,47 @@ function hasWebGL(): boolean {
   }
 }
 
+/** How far the flight has gone, in rows, for a time in seconds: out and back, so the year comes round again. */
+export function flightRows(rows: number, t: number): number {
+  const span = Math.max(0, rows - 4);
+  return (span * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
+}
+
 function TerrainStage({ report, dark, reduced, phone, preview, picked, onPick, replayToken }: StageProps) {
-  const layout = useMemo(() => gridLayout(report.days), [report.days]);
+  const layout: TerrainLayout = useMemo(() => terrainLayout(report.days), [report.days]);
   const [mode, setMode] = useState<'loading' | '3d' | 'fallback'>('loading');
   const host = useRef<HTMLDivElement>(null);
   const handle = useRef<TerrainHandle | null>(null);
+  const scrollNow = useRef(0);
 
-  // Ridge heights per column for the 2D fallback: the busiest cell in each week.
-  const draw = useCallback(
-    ({ ctx, w, h, p, dark: isDark, phone: isPhone }: { ctx: CanvasRenderingContext2D; w: number; h: number; p: number; t: number; dark: boolean; phone: boolean }) => {
-      const ink = inkFor(isDark);
-      const pad = isPhone ? 8 : 16;
-      const cols = Math.max(1, layout.cols);
-      const colW = (w - pad * 2) / cols;
-      const base = h - pad - 18;
-      const top = pad + 10;
-      const ridge = new Array<number>(cols).fill(0);
-      for (const c of layout.cells) ridge[c.col]! = Math.max(ridge[c.col]!, c.level);
-      ctx.beginPath();
-      ctx.moveTo(pad, base);
-      ridge.forEach((v, i) => ctx.lineTo(pad + i * colW + colW / 2, base - (base - top) * v * p));
-      ctx.lineTo(w - pad, base);
-      ctx.closePath();
-      ctx.fillStyle = kindHue('chat', isDark);
-      ctx.globalAlpha = 0.25;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-      ctx.strokeStyle = kindHue('chat', isDark);
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.strokeStyle = ink.rule;
-      ctx.beginPath();
-      ctx.moveTo(pad, base);
-      ctx.lineTo(w - pad, base);
-      ctx.stroke();
-    },
-    [layout],
+  const heightFor = useCallback(
+    (w: number) => (preview ? 64 : phone ? Math.max(300, Math.min(460, w * 1.1)) : Math.max(330, Math.min(500, w * 0.42))),
+    [phone, preview],
   );
 
-  const { ref: canvasRef, size } = useStage({ aspect: ASPECT, enterMs: 2000, idle: false, reduced, replayToken, dark, phone, draw });
+  // The 2D drawing. It is the stage itself when there is no WebGL, and it sizes the stage in both modes.
+  const draw = useCallback(
+    (f: Frame) => {
+      const { ctx, w, h, p, t, dark: isDark, phone: isPhone, preview: isPreview } = f;
+      const scroll = reduced ? 0 : flightRows(layout.rows, t);
+      scrollNow.current = scroll;
+      drawScene2d(ctx, w, h, p, t, isDark, isPhone, isPreview, layout, scroll, picked, report.days);
+    },
+    [layout, picked, reduced, report.days],
+  );
+
+  const { ref: canvasRef, size } = useStage({
+    heightFor,
+    aspect: 2.4,
+    enterMs: 4200,
+    idle: true,
+    reduced: reduced || mode === '3d',
+    replayToken,
+    dark,
+    phone,
+    preview,
+    draw,
+  });
 
   // Mount the 3D scene for this theme only, and tear it down when the theme is left or the data changes.
   useEffect(() => {
@@ -102,6 +111,13 @@ function TerrainStage({ report, dark, reduced, phone, preview, picked, onPick, r
     };
   }, [layout, dark, reduced, phone, replayToken, preview]);
 
+  // The marker post and its label follow the picked day in 3D.
+  useEffect(() => {
+    if (mode !== '3d' || !handle.current) return;
+    const day = picked === null ? null : report.days[picked];
+    handle.current.setPicked(picked, day ? `${day.day}: ${formatInt(day.tokens)} tokens` : '');
+  }, [picked, mode, report.days]);
+
   const pointAt = (e: React.PointerEvent<HTMLElement>, tap: boolean) => {
     if (mode === '3d' && handle.current) {
       const index = handle.current.pick(e.clientX, e.clientY);
@@ -110,32 +126,192 @@ function TerrainStage({ report, dark, reduced, phone, preview, picked, onPick, r
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
-    const cols = Math.max(1, layout.cols);
-    const pad = phone ? 8 : 16;
-    const col = Math.floor(((e.clientX - rect.left) - pad) / ((size.current.w - pad * 2) / cols));
-    const cell = layout.cells.find((c) => c.col === col && c.level === Math.max(...layout.cells.filter((x) => x.col === col).map((x) => x.level)));
-    if (cell) onPick(cell.index);
+    const { w, h } = size.current;
+    if (w <= 0) return;
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best: number | null = null;
+    let bestD = 18;
+    report.days.forEach((_, i) => {
+      const at = projectDay(layout, i, w, h, scrollNow.current);
+      if (!at) return;
+      const d = Math.hypot(at.x - x, at.y - y);
+      if (d < bestD) {
+        best = i;
+        bestD = d;
+      }
+    });
+    if (best !== null) onPick(best);
     else if (tap) onPick(null);
   };
 
+  const label = 'Synthwave Terrain: a landscape whose ridges are the days, higher for more use. The figures are in the text and table.';
   return (
     <div
-      ref={host}
       className="relative w-full overflow-hidden rounded-md"
-      style={{ aspectRatio: String(ASPECT) }}
       role="img"
-      aria-label="Synthwave terrain: a landscape whose ridges are the days, higher for more use. The figures are in the text and table."
+      aria-label={label}
       tabIndex={0}
       onPointerMove={(e) => pointAt(e, false)}
       onPointerLeave={() => onPick(null)}
       onPointerDown={(e) => pointAt(e, true)}
     >
       <canvas ref={canvasRef} aria-hidden="true" className={`block w-full ${mode === '3d' ? 'invisible' : ''}`} />
+      <div ref={host} className="absolute inset-0" />
       {mode === 'loading' ? <span className="sr-only">Loading the 3D scene</span> : null}
-      {mode === 'fallback' ? <span className="sr-only">Drawn in 2D: 3D is not available in this browser.</span> : null}
+      {mode === 'fallback' && !preview ? <span className="sr-only">Drawn in 2D: 3D is not available in this browser.</span> : null}
       <span className="sr-only">{picked === null ? '' : `Day ${report.days[picked]?.day ?? ''} picked`}</span>
     </div>
   );
+}
+
+/** The 2D version of the scene: a gradient sky with stars, a striped sun, and the ground drawn row by row from far to near. */
+function drawScene2d(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  p: number,
+  t: number,
+  dark: boolean,
+  phone: boolean,
+  preview: boolean,
+  layout: TerrainLayout,
+  scroll: number,
+  picked: number | null,
+  days: StageProps['report']['days'],
+) {
+  const ink = inkFor(dark);
+  const horizon = h * 0.4;
+  const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+  sky.addColorStop(0, dark ? '#05020e' : '#f6d9e8');
+  sky.addColorStop(0.7, dark ? '#1a0a33' : '#ffe7d6');
+  sky.addColorStop(1, dark ? '#3a1452' : '#ffd6c4');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, w, h);
+
+  if (dark && !preview) {
+    const rand = seeded(17);
+    for (let i = 0; i < (phone ? 90 : 150); i++) {
+      const x = rand() * w;
+      const y = rand() * horizon * 0.9;
+      ctx.globalAlpha = (0.35 + 0.5 * rand()) * (0.8 + 0.2 * Math.sin(t * 1.3 + i));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, y, 1.2, 1.2);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // The sun, half set behind the ridges, with bands cut from its lower half.
+  const sunR = Math.min(w, h) * (preview ? 0.3 : 0.26);
+  const sunX = w / 2;
+  const sunY = horizon - sunR * 0.25;
+  const glow = ctx.createRadialGradient(sunX, sunY, sunR * 0.8, sunX, sunY, sunR * 2.4);
+  glow.addColorStop(0, dark ? 'rgba(255,140,110,0.45)' : 'rgba(255,190,150,0.45)');
+  glow.addColorStop(1, 'rgba(255,140,110,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(0, 0, w, horizon + sunR);
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2);
+  ctx.clip();
+  const disc = ctx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
+  disc.addColorStop(0, dark ? '#fff3c2' : '#ffe7a3');
+  disc.addColorStop(0.5, dark ? '#ffb36b' : '#ffb07a');
+  disc.addColorStop(1, dark ? '#ff4f9a' : '#ff6f91');
+  ctx.fillStyle = disc;
+  ctx.fillRect(sunX - sunR, sunY - sunR, sunR * 2, sunR * 2);
+  ctx.fillStyle = dark ? '#3a1452' : '#ffd6c4';
+  let y = sunY + sunR * 0.1;
+  let gap = sunR * 0.06;
+  while (y < sunY + sunR) {
+    ctx.fillRect(sunX - sunR, y, sunR * 2, gap);
+    y += gap + sunR * 0.09;
+    gap = Math.max(1.5, gap - sunR * 0.004);
+  }
+  ctx.restore();
+
+  // Ground: every row of weeks, far to near, each a strip of seven ridges with a bright outline, then the column lines across them.
+  const rise = smooth(p);
+  const heightAt = (k: number) => (layout.level[k] ?? 0) * rise;
+  const groundFill = dark ? '#07030f' : '#f6e6ee';
+  const fadeFar = (depth: number) => Math.max(0, 1 - depth / (layout.rows + 4));
+  const rowsDrawn: { row: number; pts: { x: number; y: number }[] }[] = [];
+  for (let row = layout.rows - 1; row >= 0; row--) {
+    const depth = 1.4 + row - scroll;
+    if (depth < 0.8) continue;
+    const pts: { x: number; y: number }[] = [];
+    for (let j = 0; j <= TERRAIN_COLS; j++) {
+      const k = row * TERRAIN_COLS + Math.min(TERRAIN_COLS - 1, j);
+      const kLeft = row * TERRAIN_COLS + Math.max(0, j - 1);
+      const hgt = j === 0 ? heightAt(k) : j === TERRAIN_COLS ? heightAt(kLeft) : (heightAt(kLeft) + heightAt(k)) / 2;
+      pts.push(projectPoint(w, h, j - TERRAIN_COLS / 2, depth, hgt));
+    }
+    const base = pts.map((_, j) => projectPoint(w, h, j - TERRAIN_COLS / 2, depth, 0));
+    const fade = fadeFar(depth);
+    ctx.globalAlpha = 0.55 + 0.45 * fade;
+    ctx.fillStyle = groundFill;
+    ctx.beginPath();
+    ctx.moveTo(pts[0]!.x, pts[0]!.y);
+    for (const q of pts) ctx.lineTo(q.x, q.y);
+    for (let j = base.length - 1; j >= 0; j--) ctx.lineTo(base[j]!.x, base[j]!.y);
+    ctx.closePath();
+    ctx.fill();
+    // The ridge outline, each column in its own kind's colour.
+    ctx.lineWidth = Math.max(0.8, (phone ? 1.2 : 1.6) * (0.6 + 0.4 * fade));
+    for (let c = 0; c < TERRAIN_COLS; c++) {
+      const k = row * TERRAIN_COLS + c;
+      ctx.strokeStyle = kindHue(layout.kind[k] ?? 'other', dark);
+      ctx.beginPath();
+      ctx.moveTo(pts[c]!.x, pts[c]!.y);
+      ctx.lineTo(pts[c + 1]!.x, pts[c + 1]!.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    rowsDrawn.push({ row, pts });
+  }
+  // Column lines across the rows, the wireframe.
+  ctx.lineWidth = 0.6;
+  ctx.strokeStyle = dark ? 'rgba(255,127,176,0.35)' : 'rgba(176,36,107,0.3)';
+  for (let j = 0; j <= TERRAIN_COLS; j++) {
+    ctx.beginPath();
+    rowsDrawn.forEach(({ pts }, i) => {
+      const q = pts[j]!;
+      if (i === 0) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+    });
+    ctx.stroke();
+  }
+  // Haze at the horizon, so the far weeks fade into the sky.
+  const haze = ctx.createLinearGradient(0, horizon - h * 0.04, 0, horizon + h * 0.12);
+  haze.addColorStop(0, dark ? 'rgba(58,20,82,0.85)' : 'rgba(255,214,196,0.85)');
+  haze.addColorStop(1, dark ? 'rgba(58,20,82,0)' : 'rgba(255,214,196,0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, horizon - h * 0.04, w, h * 0.16);
+
+  if (picked !== null) {
+    const k = layout.dayAt.indexOf(picked);
+    if (k >= 0) {
+      const col = k % TERRAIN_COLS;
+      const row = Math.floor(k / TERRAIN_COLS);
+      const depth = 1.4 + row - scroll;
+      if (depth >= 0.8) {
+        const top = projectPoint(w, h, col + 0.5 - TERRAIN_COLS / 2, depth, heightAt(k));
+        const foot = projectPoint(w, h, col + 0.5 - TERRAIN_COLS / 2, depth, 0);
+        ctx.strokeStyle = ink.accent;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(foot.x, foot.y);
+        ctx.lineTo(top.x, top.y - 14);
+        ctx.stroke();
+        ctx.fillStyle = dark ? '#ffffff' : '#7a4a10';
+        ctx.beginPath();
+        ctx.arc(top.x, top.y - 14, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        const day = days[picked];
+        if (day && !preview) dayLabel(ctx, `${day.day}: ${formatInt(day.tokens)} tokens`, top.x, top.y - 14, w, ink);
+      }
+    }
+  }
 }
 
 export const synthwaveTerrain: AnalyticsTheme = {
