@@ -1,5 +1,6 @@
 'use client';
 
+import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /** One conversation on this Mac as the server sees it. */
@@ -17,6 +18,8 @@ export interface ConversationState {
   startedAt: number;
   updatedAt: number;
   needsLook?: boolean;
+  /** Another agent on this Mac did its latest run. */
+  agent?: OutsideAgentId;
   /** The conversation that started it with start_run. */
   startedBy?: string;
   /** Kept on top, or put away. The same on every page and phone. */

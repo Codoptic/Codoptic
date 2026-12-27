@@ -138,6 +138,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
       ...(!item.archived && !working ? [{ id: 'archive', label: 'Archive', icon: Archive, shortcut: 'A', separated: true, onSelect: () => mark({ archived: true, pinned: false }) }] : []),
       { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', shortcut: 'Backspace', separated: item.archived || working, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
     ];
+    const agent = session?.agent?.id ?? state?.agent;
     return (
       <li key={item.id} onContextMenu={openRowMenu} onKeyDown={(event) => { if (event.key === 'F2' && session && item.id !== props.renamingId) { event.preventDefault(); props.onRenameSession(session); } }} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
         {session && props.renamingId === session.id ? (
@@ -150,7 +151,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
           {session?.copyBranch && <span role="img" aria-label={`Works in its own copy, on branch ${session.copyBranch}`} title={`Own copy on branch ${session.copyBranch}`} className="shrink-0 text-accent-cool"><GitBranch size={16} aria-hidden /></span>}
-          {session?.agent && <span role="img" aria-label={`Work done by ${AGENT_NAMES[session.agent.id]}`} title={AGENT_NAMES[session.agent.id]} className="flex shrink-0 items-center"><AgentMark agent={session.agent.id} size={16} /></span>}
+          {agent && <span role="img" aria-label={`Work done by ${AGENT_NAMES[agent]}`} title={AGENT_NAMES[agent]} className="flex shrink-0 items-center"><AgentMark agent={agent} size={16} /></span>}
           <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden`}>{whenText(item.updatedAt, now)}</time>
         </button>
         )}

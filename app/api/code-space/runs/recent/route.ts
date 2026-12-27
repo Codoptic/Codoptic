@@ -27,7 +27,7 @@ export async function GET() {
     const projectRoot = run.homeRoot ?? run.projectRoot;
     conversations.push({
       sessionId: run.sessionId, runId: run.runId, projectRoot, ...(isThere(projectRoot) ? {} : { folderGone: true }), projectName: run.projectName, title: redactSecretText(run.title), request: redactSecretText(run.request ?? run.title), mode: run.mode,
-      state: live.has(run.runId) && listParkedToolCalls(run.runId).length ? 'waiting' : run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, needsLook: run.needsLook, startedBy: run.startedBy,
+      state: live.has(run.runId) && listParkedToolCalls(run.runId).length ? 'waiting' : run.state, startedAt: run.startedAt, updatedAt: run.updatedAt, needsLook: run.needsLook, agent: run.agent, startedBy: run.startedBy,
       pinned: pinned.has(run.sessionId), archived: archived.has(run.sessionId),
     });
   }
