@@ -55,6 +55,8 @@ export interface RunView {
   projectId?: string;
   /** It works in its conversation's own copy of the project. */
   ownCopy?: boolean;
+  /** It ended with a plan that can be read, sent back or built. */
+  planReady?: boolean;
   /** Its conversation is put away under Archived. */
   archived?: boolean;
   /** Its conversation is kept on top of the list. */
@@ -133,6 +135,15 @@ export interface FeedItem {
   files?: AttachedFile[];
 }
 
+/** A plan the person can comment on, step by step, or have built. */
+export interface PlanView {
+  text: string;
+  version: number;
+  steps: Array<{ index: number; title: string }>;
+  versions: Array<{ version: number; at: number; asked?: string; changed?: string }>;
+}
+/** A session's own copy of the project. `into`: the branch it started from. `folder`: its folder is still there. */
+export interface CopyView { branch: string; into?: string; folder: boolean; files: Array<{ path: string; added: number; removed: number }> }
 export interface PlanStep { id: string; text: string; done: boolean }
 /** What the run works towards, when the person gave it a finish line. Times are in milliseconds of working time. */
 export interface GoalProgress { condition: string; status: string; note?: string; maxMs: number; usedMs: number; checks: number; lastReason?: string; at: number }

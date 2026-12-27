@@ -61,6 +61,7 @@ import { useRequestScope } from './workspace/useRequestScope';
 import { useSessionStore } from './workspace/useSessionStore';
 import { fitPanelWidths, SESSIONS_WIDTH, WORK_WIDTH } from './workspace/panelWidths';
 import { ResizeHandle } from './workspace/ResizeHandle';
+import { useSharedMarks } from './workspace/useSharedMarks';
 import { changeConversationList, useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
 import { SessionSidebar } from './SessionSidebar';
 import { groupConversations } from './sidebarGroups';
@@ -201,6 +202,7 @@ export function CodeSpaceWorkspace() {
     setError,
   });
   const { states: conversationStates, lookAgain } = useConversationStates();
+  const markConversation = useSharedMarks({ sessions, sessionsRef: sessionStore.sessionsRef, states: conversationStates, patchSession, lookAgain, onProblem: setError });
   const removeConversationsOf = async (project: CodeSpaceProject) => {
     const all = groupConversations({ projects, sessions: [], states: conversationStates, filter: '' }).groups.find((group) => group.key === project.id)?.rows ?? [];
     const held = sessions.filter((session) => session.projectId === project.id).map((session) => session.id);
@@ -900,6 +902,7 @@ export function CodeSpaceWorkspace() {
       onOpenState={(state) => void openFromElsewhere(state)}
       onChangeSession={(session, change) => {
         patchSession(session.id, (current) => ({ ...current, ...change }));
+        if (change.pinned !== undefined || change.archived !== undefined) void markConversation(session.id, change);
         if (change.archived && session.id === activeSessionId) setActiveSessionId(null);
       }}
       onForkSession={forkSession}
@@ -908,6 +911,7 @@ export function CodeSpaceWorkspace() {
       renamingId={renamingId}
       onFinishRename={finishRename}
       onDeleteSession={removeSessionRecord}
+      onMarkState={(state, change) => void markConversation(state.sessionId, change)}
       onRenameState={(state) => void renameState(state)}
       onRemoveStates={(ids) => void removeFromList(ids)}
       onRenameFolder={(root, name) => void projectActions.promptProjectRename(createCodeSpaceProject({ name, sourceType: 'local', rootPath: root }), false)}

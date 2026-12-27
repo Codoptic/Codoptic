@@ -7,6 +7,7 @@ import { z } from 'zod';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { formatClarificationAnswers, WAKE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { buildPlanImplementationPrompt } from '@/lib/code-space/planBuild';
+import { readPlanVersions } from './planVersions';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { writeFileAtomic } from './atomicWrite';
 import { withFileLock } from './fileLock';
@@ -219,7 +220,7 @@ export interface ContinueMore {
   wentBack?: { to: string; from: string };
 }
 
-export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }, more: ContinueMore = {}): Promise<ContinueResult> {
+export async function continueSession(sessionId: string, runId: string, say?: string | { build: true } | { revise: NonNullable<AgentRuntimeRequest['planRevision']> }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }, more: ContinueMore = {}): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
     const found = await readFile(file);
@@ -242,8 +243,14 @@ export async function continueSession(sessionId: string, runId: string, say?: st
     }
   }
 
-  const build = typeof say === 'object' && record.planPath ? record.planPath : null;
-  const shown = build ? `Build from the approved plan at ${build}.` : typeof say === 'string' ? say : formatClarificationAnswers(record.questions, record.answers);
+  const revise = typeof say === 'object' && 'revise' in say ? say.revise : null;
+  // A revision that changed nothing writes no new file, so the newest version stands in for the run's own.
+  const build = typeof say === 'object' && 'build' in say ? (record.planPath ?? (await readPlanVersions(record.request.projectRoot, sessionId)).at(-1)?.filePath ?? null) : null;
+  if (typeof say === 'object' && !build && !revise) {
+    await putBack();
+    return { ok: false, reason: 'gone', message: 'There is no plan to build in this conversation.' };
+  }
+  const shown = revise ? `Revise the plan${revise.stepTitle ? ` (step: ${revise.stepTitle})` : ''}: ${revise.comments}` : build ? `Build from the approved plan at ${build}.` : typeof say === 'string' ? say : formatClarificationAnswers(record.questions, record.answers);
   const content = build ? buildPlanImplementationPrompt(build) : shown;
   // Earlier wake-ups are in the saved thread already; kept here too, a month of them would be sent again each time.
   const earlier = woken ? record.request.messages.filter((message) => !message.content.startsWith(WAKE_HEADING)) : record.request.messages;
@@ -259,7 +266,7 @@ export async function continueSession(sessionId: string, runId: string, say?: st
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
     // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
-    void start({ ...record.request, ...more.setup, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...record.request, ...more.setup, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

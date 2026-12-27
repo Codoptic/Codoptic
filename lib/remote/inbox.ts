@@ -16,6 +16,7 @@ import { listQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
 import { listWakes, wakeView, type WakeView } from '@/lib/code-space/runtime/wakes/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { isCritical } from './critical';
+import { readPlanVersions } from '@/lib/code-space/runtime/planVersions';
 import type { HomeView, NeedView, QuestionView, RunView, SessionView, TodayUsage } from './types';
 
 /** What waits for the person, most urgent first, and the runs around it. */
@@ -64,6 +65,9 @@ async function waitingIn(run: RunIndexRecord): Promise<NeedView[]> {
   }
   return target?.kind === 'review' ? [{ ...base, id: `review:${run.runId}`, kind: 'review', message }] : [];
 }
+
+/** A finished plan run whose plan can still be built or sent back. */
+const hasPlan = async (run: RunIndexRecord): Promise<boolean> => run.state === 'done' && (await readPlanVersions(run.projectRoot, run.sessionId)).length > 0;
 
 const urgency = (need: NeedView) => (need.kind === 'approval' ? (need.critical ? 0 : 1) : need.kind === 'question' ? 2 : need.kind === 'review' ? 3 : 4);
 
@@ -145,6 +149,9 @@ export async function home(): Promise<HomeView> {
   // Kept on top, wherever in the list it would be.
   const kept = pinned.size ? await pinnedSessions() : [];
   for (const session of kept) open.add(session.runId);
-  const runs = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => ({ ...runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt), ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}) }));
+  const runs: RunView[] = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => ({ ...runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt), ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}) }));
+  // Looked up only for the few that ended in Plan mode and can still go on.
+  const byRun = new Map(records.map((run) => [run.runId, run]));
+  await Promise.all(runs.map(async (run) => { if (run.mode === 'plan' && run.canSay && !run.live && (await hasPlan(byRun.get(run.runId)!))) run.planReady = true; }));
   return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView;
 }

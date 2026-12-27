@@ -4,7 +4,7 @@ import { Archive, ArchiveRestore, ChevronRight, CircleDot, Ellipsis, Folder, Fol
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
-import type { ConversationState } from '@/lib/code-space/client/conversationStates';
+import type { ConversationState, ListMarks } from '@/lib/code-space/client/conversationStates';
 import type { CodeSpaceAgentSession, CodeSpaceProject } from '@/lib/code-space/core';
 import { groupConversations, markOf, type RowMark, type SidebarGroup, type SidebarRow } from './sidebarGroups';
 import { RenameField } from './RenameField';
@@ -55,6 +55,7 @@ export interface SessionSidebarProps {
   onMoveConversation: (sessionId: string, project: CodeSpaceProject) => void;
   onDeleteSession: (session: CodeSpaceAgentSession) => void | Promise<void>;
   /** The same for a conversation that was started elsewhere and never opened here. */
+  onMarkState: (state: ConversationState, change: ListMarks) => void;
   onRenameState: (state: ConversationState) => void;
   onRemoveStates: (sessionIds: string[]) => void | Promise<void>;
   /** Renames the folder of a group that is not one of the projects. */
@@ -123,15 +124,17 @@ export function SessionSidebar(props: SessionSidebarProps) {
     const elsewhere = projects.filter((project) => project.rootPath && project.id !== session?.projectId && (session || project.rootPath !== state?.projectRoot));
     const unread = look.mark === 'unread';
     const kept = session && !session.archived ? session : undefined;
+    // A conversation this page never opened is marked on the server alone.
+    const mark = (change: ListMarks) => (session ? props.onChangeSession(session, change) : state && props.onMarkState(state, change));
     const actions: MenuItem[] = [
-      ...(session?.archived ? [{ id: 'restore', label: 'Bring back', icon: ArchiveRestore, shortcut: 'A', onSelect: () => props.onChangeSession(session, { archived: false }) }] : []),
-      ...(kept ? [{ id: 'pin', label: kept.pinned ? 'Unpin' : 'Pin', icon: kept.pinned ? PinOff : Pin, shortcut: 'P', onSelect: () => props.onChangeSession(kept, { pinned: !kept.pinned }) }] : []),
+      ...(item.archived ? [{ id: 'restore', label: 'Bring back', icon: ArchiveRestore, shortcut: 'A', onSelect: () => mark({ archived: false }) }] : []),
+      ...(item.archived ? [] : [{ id: 'pin', label: item.pinned ? 'Unpin' : 'Pin', icon: item.pinned ? PinOff : Pin, shortcut: 'P', onSelect: () => mark({ pinned: !item.pinned }) }]),
       ...(kept && !active && kept.messages.length && (unread || look.mark === 'none') ? [{ id: 'unread', label: unread ? 'Mark as read' : 'Mark as unread', icon: CircleDot, shortcut: 'U', onSelect: () => props.onChangeSession(kept, { seenAt: unread ? Date.now() : 0 }) }] : []),
       { id: 'rename', label: 'Rename', icon: Pencil, tone: 'change', shortcut: 'R', onSelect: () => (session ? props.onRenameSession(session) : state && props.onRenameState(state)) },
       { id: 'move', label: 'Move', icon: FolderOutput, separated: true, disabled: Boolean(held) || !elsewhere.length, hint: held ?? (elsewhere.length ? undefined : 'Add another project first'), items: elsewhere.map((project) => ({ id: project.id, label: project.name, hint: elsewhere.filter((other) => other.name === project.name).length > 1 ? project.rootPath : undefined, icon: Folder, onSelect: () => props.onMoveConversation(item.id, project) })) },
       { id: 'fork', label: 'Fork', icon: GitFork, tone: 'go', shortcut: 'F', disabled: !session, hint: session ? undefined : 'Open it first', onSelect: () => session && props.onForkSession(session) },
-      ...(kept && !working ? [{ id: 'archive', label: 'Archive', icon: Archive, shortcut: 'A', separated: true, onSelect: () => props.onChangeSession(kept, { archived: true, pinned: false }) }] : []),
-      { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', shortcut: 'Backspace', separated: !kept || working, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
+      ...(!item.archived && !working ? [{ id: 'archive', label: 'Archive', icon: Archive, shortcut: 'A', separated: true, onSelect: () => mark({ archived: true, pinned: false }) }] : []),
+      { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', shortcut: 'Backspace', separated: item.archived || working, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
     ];
     return (
       <li key={item.id} onContextMenu={openRowMenu} onKeyDown={(event) => { if (event.key === 'F2' && session && item.id !== props.renamingId) { event.preventDefault(); props.onRenameSession(session); } }} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>

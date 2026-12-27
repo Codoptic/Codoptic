@@ -11,6 +11,7 @@ import { Button, Dialog, IconButton } from '@/components/ui';
 import { APP_COMMANDS, INIT_REQUEST, loopRequest, parseAppCommand, simplifyRequest, subtaskRequest } from '@/lib/code-space/client/appCommands';
 import type { Place, ProjectView } from './place';
 import { FromMessageSheet, MessageActions, type FromMessage } from './MessageActions';
+import { COPY_ROW, CopySheet, DecideRow, PLAN_ROW, PlanSheet } from './PlanSheet';
 import { Queued } from './Queued';
 import { SessionSetup, MODES, shortModel, type Mode, type Setup } from './SetupSheet';
 import { useSuggest } from './Suggest';
@@ -63,6 +64,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   // The loop journal of the conversation: its latest stage shows under the title, and the table opens with a tap.
   const rounds = useJournal(feed.runId, live);
   const stage = latestStage(rounds);
+  const [settling, setSettling] = useState<'plan' | 'copy' | null>(null);
   const [journal, setJournal] = useState(false);
   const [from, setFrom] = useState<FromMessage | null>(null);
   const [usage, setUsage] = useState(false);
@@ -299,6 +301,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
           </button>
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
+        {run?.planReady && !needs.length && <DecideRow {...PLAN_ROW} onOpen={() => setSettling('plan')} />}
+        {run?.ownCopy && !run.live && run.canSay && !run.planReady && !needs.length && <DecideRow {...COPY_ROW} onOpen={() => setSettling('copy')} />}
         {run?.live && run.queued && <Queued items={run.queued} disabled={!live || busy} onAct={(body) => act({ do: 'queued', runId: feed.runId, ...body })} />}
         {tasks.running.length > 0 && <TasksRow count={tasks.running.length} onOpen={() => setWorking(true)} />}
         {mine.length > 0 && <p role="status" className="flex items-center justify-between gap-2 px-1 text-sm leading-5 text-warn"><span>{mine.length === 1 ? '1 message' : `${mine.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</span><button type="button" onClick={() => onDiscard(sessionId)} className="min-h-11 shrink-0 px-2 text-ink-200 underline">Discard</button></p>}
@@ -345,6 +349,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         </Dialog>
       )}
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
+      {settling === 'plan' && <PlanSheet runId={feed.runId} live={live} onClose={() => setSettling(null)} onSaid={onSaid} />}
+      {settling === 'copy' && <CopySheet runId={feed.runId} live={live} onClose={() => setSettling(null)} onSaid={onSaid} />}
       {journal && <JournalSheet rounds={rounds} onClose={() => setJournal(false)} />}
       {menu && run && <SessionMenu run={run} live={live} onProject={(view) => projectAt(view)} onShare={() => void share()} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}

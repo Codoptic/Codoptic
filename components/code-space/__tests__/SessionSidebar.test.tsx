@@ -26,7 +26,7 @@ const mine = { ...createSession('p', 'src/index.ts'), id: 'mine' };
 const far: ConversationState = { sessionId: 'far', runId: 'r', projectRoot: '/gone/e2e', projectName: 'e2e', title: 'From the phone', request: 'x', mode: 'code', state: 'done', startedAt: 1, updatedAt: 2 };
 
 function show(change: Partial<SessionSidebarProps> = {}) {
-  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onFinishRename', 'onChangeSession', 'onDeleteSession', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onForkSession', 'onMoveConversation', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onFinishRename', 'onChangeSession', 'onDeleteSession', 'onMarkState', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onForkSession', 'onMoveConversation', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   act(() => root!.render(createElement(SessionSidebar, { ...(on as unknown as SessionSidebarProps), width: 300, projects: [project], activeProject: project, sessions: [mine], states: [far], activeSessionId: 'mine', runningSessionIds: new Set<string>(), ...change })));
   return on;

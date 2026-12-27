@@ -27,6 +27,7 @@ import { PublicError } from '@/lib/code-space/runtime/publicErrors';
 import { messageTask, stopTasks } from '@/lib/code-space/runtime/taskBoard';
 import { isWatchingFinish, watchFinish } from './watchFinish';
 import { branchFrom, editMessage } from './goBack';
+import { revisePlan, settleCopy } from './planAndCopy';
 import { getEventStore } from '@/lib/code-space/runtime';
 import { setFileChange } from './changes';
 import { askAside } from './aside';
@@ -70,6 +71,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('pin'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('revise'), requestId, runId: id, version: z.number().int().min(1).max(1_000), comments: z.array(z.strictObject({ step: z.number().int().min(0).max(500).optional(), text: z.string().trim().min(1).max(1_000) })).min(1).max(30) }),
+  z.strictObject({ do: z.literal('copy'), requestId, runId: id, to: z.enum(['merge', 'delete']), force: z.boolean().optional() }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
   z.strictObject({ do: z.literal('pause'), requestId, paused: z.boolean() }),
@@ -179,6 +182,8 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}) } } : {});
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
+    case 'revise': return revisePlan(action.runId, action.version, action.comments);
+    case 'copy': return settleCopy(action.runId, action.to, action.force);
     case 'queued': return changeQueued(action);
     case 'edit': return editMessage(action.runId, withFiles(action.text, await storeAttachments(action.files ?? [])), action.images);
     case 'branch': return branchFrom(action.runId, action.text);

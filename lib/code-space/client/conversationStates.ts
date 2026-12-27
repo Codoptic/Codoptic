@@ -17,11 +17,15 @@ export interface ConversationState {
   needsLook?: boolean;
   /** The conversation that started it with start_run. */
   startedBy?: string;
+  /** Kept on top, or put away. The same on every page and phone. */
+  pinned?: boolean;
+  archived?: boolean;
 }
 
 const LOOK_MS = 8_000;
 
-export type ListChange = { action: 'remove'; sessionIds: string[] } | { action: 'rename'; sessionId: string; title: string } | { action: 'place'; sessionId: string; root: string } | { action: 'move'; from: string; to: string };
+export type ListMarks = { pinned?: boolean; archived?: boolean };
+export type ListChange = { action: 'remove'; sessionIds: string[] } | ({ action: 'mark'; sessionId: string } & ListMarks) | { action: 'rename'; sessionId: string; title: string } | { action: 'place'; sessionId: string; root: string } | { action: 'move'; from: string; to: string };
 
 /** Changes the list on the server, where a conversation this page never opened is known too. Throws in words for the person. */
 export async function changeConversationList(change: ListChange): Promise<void> {

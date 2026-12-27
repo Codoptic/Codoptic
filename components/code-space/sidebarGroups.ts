@@ -53,7 +53,7 @@ export function groupConversations(input: { projects: CodeSpaceProject[]; sessio
     if (held.has(state.sessionId) || input.hidden?.has(state.sessionId) || (wanted && !`${state.title} ${state.request}`.toLowerCase().includes(wanted))) continue;
     // A run in its own copy of a project belongs with the project.
     const project = byRoot.get(bare(state.projectRoot)) ?? input.projects.find((item) => item.name === state.projectName);
-    put(project?.id ?? state.projectRoot, project?.name ?? state.projectName, project?.rootPath ?? state.projectRoot, { id: state.sessionId, title: state.title, updatedAt: state.updatedAt, pinned: false, archived: false, state });
+    put(project?.id ?? state.projectRoot, project?.name ?? state.projectName, project?.rootPath ?? state.projectRoot, { id: state.sessionId, title: state.title, updatedAt: state.updatedAt, pinned: Boolean(state.pinned), archived: Boolean(state.archived), state });
   }
   const newest = (a: SidebarRow, b: SidebarRow) => b.updatedAt - a.updatedAt;
   for (const group of groups.values()) group.rows.sort(newest);
