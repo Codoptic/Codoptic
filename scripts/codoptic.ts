@@ -5,12 +5,14 @@
  *   codoptic mcp --root <folder>      (diagram and run tools over MCP; runs need the Codoptic server)
  *   codoptic exec --mode ask --output-format json "where is auth handled?"
  *
- * It talks to a running Codoptic server (npm run dev or npm start). See `codoptic exec --help`.
+ * It talks to a running Codoptic server (npm run dev or npm start). `codoptic exec --no-server` runs the task in this
+ * process instead, with no server (for CI: docs/headless-ci.md). See `codoptic exec --help`.
  */
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { EXIT, USAGE, parseExecArgs, parseSessionsArgs, runExec } from '../lib/code-space/cli/exec';
+import { createInProcessFetch } from '../lib/code-space/cli/inProcessFetch';
 import { formatSessions, lastRunFor, lastSessionFor, listSessions, rememberSession, sessionsFilePath } from '../lib/code-space/cli/lastSession';
 import { parseRewindArgs, runRewind } from '../lib/code-space/cli/rewind';
 import { grantWorkspaceTrust } from '../lib/code-space/runtime/workspaceTrust';
@@ -129,12 +131,13 @@ async function main(argv: string[]): Promise<number> {
   }
   let finishedRun = '';
   const code = await runExec(options, {
-    fetch,
+    // --no-server answers the same routes in this process; the token is for a server, so none is sent.
+    fetch: options.noServer ? createInProcessFetch() : fetch,
     onRun: (info) => void (finishedRun = info.runId),
     now: Date.now,
     stdout: (text) => void process.stdout.write(text),
     stderr: (text) => void process.stderr.write(text),
-    headers: () => authHeaders(),
+    headers: () => (options.noServer ? {} : authHeaders()),
     creds,
     // The person typed --trust-workspace, so this one question is theirs to answer. Only for the folder this run is in.
     grantTrust: async (tool, input) => {
