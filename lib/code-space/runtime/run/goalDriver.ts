@@ -310,7 +310,18 @@ export async function driveToGoal(input: {
         needsLook = `The independent check could not settle, twice: ${outcome.reason}`.slice(0, 1_000);
         checked = { ...checked, met: false, reason: `${checked.reason}\n${needsLook}` };
       } else if (outcome.kind === 'held' && outcome.open && checked.met) {
-        checked = { ...checked, reason: `${checked.reason}\nThe independent check held, with points ${outcome.open}.`.slice(0, 3_000) };
+        // A point nobody settled is not met. It joins the judge's checklist, so the agent has to show it, and the judge settles it
+        // from that. One already on the list was just judged as shown.
+        const list = checklist ?? checked.checklist ?? [goal.condition];
+        const unshown = outcome.open.filter((point) => !list.includes(point));
+        if (unshown.length) {
+          checklist = [...list, ...unshown];
+          const named = unshown.map((point) => `- ${point}`).join('\n');
+          checked = { ...checked, met: false, reason: `The rest is shown, but these points could not be settled by the independent check:\n${named}`.slice(0, 3_000) };
+          sendBack = `The goal is not met yet. The independent check of your result could not settle these points:\n${named}\n\nFor each one, run a command whose output shows that it holds, and fix it if it does not. Then call attempt_completion again.`;
+        } else {
+          checked = { ...checked, reason: `${checked.reason}\nThe independent check could not settle these points; what the agent ran shows them: ${outcome.open.join('; ')}.`.slice(0, 3_000) };
+        }
       } else if (outcome.kind === 'not_checkable' && checked.met) {
         // Said plainly, so a goal met without a check does not read as one that was checked.
         checked = { ...checked, reason: `${checked.reason}\nNothing here can run the independent check: ${outcome.reason}.`.slice(0, 3_000) };
@@ -329,7 +340,7 @@ export async function driveToGoal(input: {
       if (current.runId !== ctx.runId) return;
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
       current.checkCount += 1;
-      if (checklist && !current.checklist) current.checklist = checklist;
+      if (checklist) current.checklist = checklist;
       if (checked.met) current.status = 'met';
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;
     });

@@ -20,7 +20,7 @@ describe('what a check result lets a goal or a run say', () => {
     expect(checkVerdict(state({}), 2)).toEqual({ kind: 'held' });
     // Too little settled is not a pass.
     expect(checkVerdict(state({ status: 'unavailable', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'unsettled', reason: 'not settled: Two sharps for D' });
-    expect(checkVerdict(state({ status: 'passed', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'held', open: 'not settled: Two sharps for D' });
+    expect(checkVerdict(state({ status: 'passed', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'held', open: ['Two sharps for D'] });
   });
 
   it('does not let a check that could not run pass', () => {

@@ -332,6 +332,26 @@ describe('waiting out a provider outage', () => {
     expect(fixed.goal).toMatchObject({ status: 'met', checks: [{ met: false }, { met: true }] });
   });
 
+  it('is not met while a point the independent check could not settle has not been shown to the judge', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const points = ['One sharp.', 'Two sharps.', 'A tab clef.'].map((requirement, index) => ({ id: `P${index + 1}`, requirement, example: 'e', expected: 'x' }));
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const continueWith = vi.fn(async () => ok);
+    const judged: Array<string[] | undefined> = [];
+    const judge = async (_session: unknown, input: { checklist?: string[] }) => {
+      judged.push(input.checklist);
+      return input.checklist?.includes('A tab clef.') && judged.length < 3 ? { met: false, reason: 'A tab clef is not shown.' } : { met: true, reason: 'shown', checklist: ['The tests pass.'] };
+    };
+    const ctx = { runId: 'r', ledger: new Map(), agreedPoints: points, emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const independent = async () => ({ mark: '', rounds: 1, result: { status: 'passed', points, held: ['P1', 'P2'], faults: [], open: ['P3'], probes: {}, outputs: {} } });
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: judge as never, independent: independent as never, waitUnitMs: 0.01 });
+    expect(judged).toEqual([undefined, ['The tests pass.', 'A tab clef.'], ['The tests pass.', 'A tab clef.']]);
+    expect(JSON.stringify(continueWith.mock.calls[0])).toContain('A tab clef.');
+    // Kept on the goal, so a restart or a later run judges the same list.
+    expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checklist: ['The tests pass.', 'A tab clef.'], checks: [{ met: false }, { met: false }, { met: true }] });
+  });
+
   // 26 Dec 2026, the person: a goal ends when it is met, and nothing else gives it up.
   it('rests and asks for another way when it gets no further, tells the person once, and goes on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');

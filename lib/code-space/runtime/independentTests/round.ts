@@ -93,7 +93,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
  * here can run the check. Faults send the work back. Anything else is unsettled, and never passes as met.
  */
 export type CheckVerdict =
-  | { kind: 'held'; /** Points it could not settle, when most were. */ open?: string }
+  | { kind: 'held'; /** Points it could not settle, when most were. */ open?: string[] }
   | { kind: 'faults' }
   | { kind: 'not_checkable'; reason: string }
   | { kind: 'unsettled'; reason: string };
@@ -111,8 +111,8 @@ export function checkVerdict(state: IndependentState | null, agreed: number, aut
   }
   switch (result.status) {
     case 'failed': return { kind: 'faults' };
-    // The tester already refuses to pass when too little could be checked, so what is left open is named and does not stop the work.
-    case 'passed': return result.open.length ? { kind: 'held', open: `not settled: ${result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement).join('; ')}` } : { kind: 'held' };
+    // The tester already refuses to pass when too little could be checked. What is left open is named: a run says it, a goal has it shown.
+    case 'passed': return result.open.length ? { kind: 'held', open: result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement) } : { kind: 'held' };
     case 'no_runner': return { kind: 'not_checkable', reason: note || 'this project has no test runner the check can use' };
     case 'nothing_to_check':
       return agreed ? { kind: 'unsettled', reason: 'the check found nothing to call, though the request has agreed points' } : { kind: 'not_checkable', reason: note || 'the request asks for nothing that calling the code shows' };
