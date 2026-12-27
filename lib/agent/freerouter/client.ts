@@ -20,10 +20,23 @@ import { codopticEnv, getKeyPool, withKeyRotation } from '@/lib/agent/providers/
 import { makeRetryError } from '@/lib/agent/providers/retry';
 import { FREE_ROUTER_DEFAULT_BASE_URL } from '@/lib/agent/providers/freerouter';
 import { NVIDIA_NIM_DEFAULT_BASE_URL } from '@/lib/agent/providers/nvidia';
+import { recordServiceUse } from '@/lib/analytics/record';
+import type { UsageKind } from '@/lib/analytics/types';
 
 export interface FreeRouterCallOptions {
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** What the call is for, in the usage record. Set by the caller when the path alone does not say (a picture sent to chat). */
+  usageKind?: UsageKind;
+}
+
+/** Search, research and speech are named by their path; anything else is counted as "other" unless the caller says what it was. */
+function usageKindOf(path: string, given?: UsageKind): UsageKind {
+  if (given) return given;
+  if (path.startsWith('/search')) return 'search';
+  if (path.startsWith('/research')) return 'research';
+  if (path.startsWith('/audio/')) return 'voice';
+  return 'other';
 }
 
 export function freeRouterBaseUrl(): string {
@@ -43,7 +56,8 @@ async function call<T>(
   if (!pool.size) {
     throw Object.assign(new Error('FreeRouter is not configured. Set FREE_ROUTER_API_KEY (or FREE_ROUTER_API_KEY_1..N).'), { status: 401 });
   }
-  return withKeyRotation(
+  const started = Date.now();
+  const result = await withKeyRotation(
     pool,
     async (key) => {
       const timeout = AbortSignal.timeout(opts.timeoutMs ?? opts.defaultTimeoutMs);
@@ -68,6 +82,16 @@ async function call<T>(
     },
     { signal: opts.signal },
   );
+  // Counted once, when the service answered. A failed try (which the key rotation may repeat) is not a use.
+  const model = typeof (init.json as { model?: unknown } | undefined)?.model === 'string' ? String((init.json as { model: string }).model) : (result.resolvedModel ?? path);
+  recordServiceUse({
+    kind: usageKindOf(path, opts.usageKind),
+    provider: 'freerouter',
+    model,
+    usage: (result.data as { usage?: Record<string, unknown> } | null)?.usage,
+    ms: Date.now() - started,
+  });
+  return result;
 }
 
 /* ------------------------------------------------------------------ search / extract / research */
@@ -257,6 +281,7 @@ export async function deepResearchStream(
   );
   if (outcome.failure) throw Object.assign(new Error(`${outcome.failure.code ?? 'research_failed'}: ${outcome.failure.message ?? 'Research failed.'}`), { code: outcome.failure.code });
   if (!outcome.result) throw new Error('FreeRouter research ended without a report.');
+  recordServiceUse({ kind: 'research', provider: 'freerouter', model: 'research', usage: outcome.result.usage });
   return outcome.result;
 }
 
@@ -367,7 +392,7 @@ export async function analyzeImages(
   };
   type ChatJson = { choices?: Array<{ message?: { content?: string | null } }> };
   try {
-    const { data, resolvedModel } = await call<ChatJson>('/chat/completions', { json: body }, { ...opts, defaultTimeoutMs: 120_000 });
+    const { data, resolvedModel } = await call<ChatJson>('/chat/completions', { json: body }, { ...opts, usageKind: 'picture', defaultTimeoutMs: 120_000 });
     const text = data.choices?.[0]?.message?.content ?? '';
     if (text.trim()) return { text, model: resolvedModel ?? body.model };
   } catch (err) {

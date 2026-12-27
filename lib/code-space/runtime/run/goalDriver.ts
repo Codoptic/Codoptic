@@ -247,7 +247,7 @@ export async function driveToGoal(input: {
       await settle(goal.sessionId, 'waiting', 'You asked it to stop after its step. Send a message to go on.', ctx.emitRuntime, ctx.runId);
       return result;
     }
-    if (result.stopReason === 'spend_exhausted') {
+    if (result.stopReason === 'spend_exhausted' || result.stopReason === 'budget_used') {
       // Waiting, not failed: the next message goes on with this goal, its list and its judge. As failed it became an ordinary run.
       await settle(goal.sessionId, 'waiting', result.summary, ctx.emitRuntime, ctx.runId);
       return result;

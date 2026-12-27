@@ -32,7 +32,7 @@ export function modelFromSession(session: ProviderSession): ModelFn {
         { role: 'user', content: user },
       ],
       [],
-      { signal, toolChoice: 'none', ...(QUICK.has(label) ? { thinking: 'off' as const } : {}) },
+      { signal, toolChoice: 'none', usage: { kind: 'research', agent: 'codoptic' }, ...(QUICK.has(label) ? { thinking: 'off' as const } : {}) },
     )) {
       if (event.type === 'final') text = event.turn.text;
     }

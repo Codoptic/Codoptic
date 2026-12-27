@@ -37,7 +37,7 @@ export function getApprovalNonce(): string {
 // Tool servers: adding, turning off or removing one changes what the agent can reach, and signing in or out gives or takes its access.
 // Alert settings too: whoever sets the alert address can approve by email. Phone access for the same reason.
 // The phone's settings pages change the same things as the laptop's, so their writes need the same second secret.
-const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|search\/(settings|keys)|browsers|mac-control|remote|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)))$/;
+const APPROVAL_ROUTE = /^\/api\/(code-space\/(tool-calls\/[^/]+\/(approve|reject)|projects\/[^/]+\/permissions|permission-rules|access|skills\/pending\/decision|learning\/decision|schedules(\/[^/]+(\/run)?)?|mcp\/(connect|signout|servers|plugins))|alerts\/(settings|test)|analytics\/budgets|search\/(settings|keys)|browsers|mac-control|remote|phone\/(act|start|push|research\/[^/]{1,200}\/(resume|followup)|settings\/(models|keys|alerts|schedules|tools)|analytics\/budgets))$/;
 
 export function requiresApprovalAuthority(pathname: string): boolean {
   return APPROVAL_ROUTE.test(pathname);

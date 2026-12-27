@@ -66,6 +66,8 @@ import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
+import { goOnPastBudget, holdForBudget, isPastBudget, overBudget } from '@/lib/analytics/budgets';
+import { formatTokens } from '@/lib/analytics/format';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -74,7 +76,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
+  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
 }
 
 /** Turns the agent keeps its tools for after "stop after this step": enough to finish an edit and check it. */
@@ -395,6 +397,8 @@ export class CodeAgentLoop {
       }
       this.missionBase = { spendUsd: earlier?.budget.spendUsd ?? 0, wallMsUsed: earlier?.budget.wallMsUsed ?? 0, tokensUsed: earlier?.budget.tokensUsed ?? 0 };
     }
+    // The person writing again is the go-on for a run that stopped on a token budget: it passes that limit until it resets.
+    if (!ctx.isSubagent) goOnPastBudget(budgetHolder(ctx));
     await this.restoreMissionBlock(opts);
     try {
       return await this.continueUntilQuiescent(ctx, opts);
@@ -804,6 +808,15 @@ export class CodeAgentLoop {
       if (missionLimit) {
         await ctx.onBeforeCompact?.();
         return { completed: false, success: false, summary: missionLimit, stopReason: 'spend_exhausted' };
+      }
+      // Checked between two replies only: a reply in progress is never cut. A helper is stopped by its own parent's next reply.
+      const reached = ctx.isSubagent ? null : overBudget({ agent: 'codoptic', model: opts.session.model });
+      if (reached && !isPastBudget(budgetHolder(ctx), reached)) {
+        holdForBudget(budgetHolder(ctx), reached);
+        await ctx.onBeforeCompact?.();
+        const when = new Date(reached.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' });
+        const label = reached.about === 'model' ? `The model ${reached.of}` : `The agent ${reached.of}`;
+        return { completed: false, success: false, summary: `${label} has used ${formatTokens(reached.used)} tokens of its ${reached.span} limit of ${formatTokens(reached.limit)}. It starts again ${when}. Send a message to go on past this limit until then.`, stopReason: 'budget_used' };
       }
       this.loopTurn += 1;
       // The person wrote while the conversation slept: the wait stands, so the agent has to know of it.
@@ -1537,6 +1550,7 @@ export class CodeAgentLoop {
       for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
             signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
             toolChoice: mustAct ? 'required' : 'auto',
+            usage: { kind: ctx.usageKind ?? (ctx.isSubagent ? 'helper' : 'chat'), agent: 'codoptic', project: nodePath.basename(ctx.root), runId: ctx.runId, sessionId: ctx.sessionId },
             // One key for the whole session: its requests share a prefix, which a provider's prompt cache can reuse.
             promptCacheKey: ctx.sessionId,
             maxTokens: this.outputBudget(opts, ctx.thinking === 'off' && !this.stoppedThinking && !ctx.longWrite),
@@ -2777,3 +2791,6 @@ export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener('abort', onAbort, { once: true });
   });
 }
+
+/** The conversation a budget belongs to: a run's messages go on in one conversation, so its holds and passes are kept per conversation. */
+const budgetHolder = (ctx: { sessionId?: string; runId: string }): string => ctx.sessionId ?? ctx.runId;

@@ -144,7 +144,12 @@ export class OpenAIProvider implements Provider {
     let usage: AssistantTurn['usage'];
     for await (const chunk of stream) {
       if (chunk.usage) {
-        usage = { promptTokens: chunk.usage.prompt_tokens, completionTokens: chunk.usage.completion_tokens, totalTokens: chunk.usage.total_tokens };
+        usage = {
+          promptTokens: chunk.usage.prompt_tokens,
+          completionTokens: chunk.usage.completion_tokens,
+          totalTokens: chunk.usage.total_tokens,
+          cachedTokens: (chunk.usage as { prompt_tokens_details?: { cached_tokens?: number } }).prompt_tokens_details?.cached_tokens,
+        };
       }
       const choice = chunk.choices[0];
       const delta = choice?.delta;

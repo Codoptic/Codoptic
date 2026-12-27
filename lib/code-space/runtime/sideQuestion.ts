@@ -118,6 +118,7 @@ export async function streamSideAnswer(input: StreamSideAnswerInput): Promise<st
   let streamed = false;
   for await (const event of chatTurnWithToolsStream(input.session, input.messages, [], {
     signal: input.signal,
+    usage: { kind: 'chat', agent: 'codoptic' },
     toolChoice: 'none',
     maxTokens: SIDE_ANSWER_MAX_TOKENS,
   })) {

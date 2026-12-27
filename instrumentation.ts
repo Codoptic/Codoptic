@@ -28,6 +28,9 @@ export async function register(): Promise<void> {
   // Before anything below can start a run, so its first question is heard.
   const { resumeAnswers, startAlerts } = await import('@/lib/alerts/service');
   startAlerts();
+  // The usage record is filled once from the runs and logs the earlier versions kept (background, then recorded as done).
+  const { startUsageBackfill } = await import('@/lib/analytics/backfill');
+  startUsageBackfill();
   await resumeAnswers().catch((error: unknown) => console.error('[alerts] waiting answers were not restored', error));
   // Phone access, when it is on.
   const { startRemote } = await import('@/lib/remote/service');

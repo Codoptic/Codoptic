@@ -13,6 +13,7 @@ import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { requestText } from '@/lib/code-space/requestText';
 import { redactSecretText } from '@/lib/security/secrets';
+import { formatTokens } from '@/lib/analytics/format';
 import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { questionLabels, readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
 import { noteSent } from './sentLog';
@@ -167,6 +168,7 @@ const HEADLINES: Record<AlertEvent, string> = {
   finished: 'Codoptic finished the work',
   stuck: 'Codoptic is stuck',
   scheduleFailing: 'A scheduled task keeps failing',
+  budgetUsed: 'A token budget is nearly used up',
   stillGoing: 'Codoptic is still working',
 };
 
@@ -327,6 +329,26 @@ export async function alertNoProgress(runId: string, note: string): Promise<void
   if (!run) return;
   const alert: Alert = { event: 'stuck', run: { ...run, note }, noProgress: true };
   await Promise.all([sendToMac(alert, await readAlertSettings()), import('@/lib/remote/push').then(({ pushAlert }) => pushAlert(alert)), sendAway(alert)]);
+}
+
+/**
+ * Tells the person a token budget is at 80%, or used up. Same channels and settings as the other alerts. Nothing here names a key.
+ */
+export async function alertBudget(detail: { level: 80 | 100; label: string; span: 'day' | 'week' | 'month'; used: number; limit: number; resetsAt: number }): Promise<void> {
+  const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
+  const title = detail.level === 100 ? 'A token budget is used up' : HEADLINES.budgetUsed;
+  const when = detail.level === 100 ? ` It starts again ${new Date(detail.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
+  const text = redactSecretText(`${detail.label} has used ${formatTokens(detail.used)} of its ${detail.span} limit of ${formatTokens(detail.limit)}.${when}`).slice(0, 180);
+  const sends: Array<Promise<void>> = [];
+  if (settings.mac.enabled && settings.mac.events.budgetUsed) {
+    for (const tab of state.tabs) tab.send({ event: 'budgetUsed', title, text });
+    if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
+  }
+  const message: AlertMessage = { headline: title, project: 'Budgets', task: detail.label, body: text, choices: [], urgent: false };
+  if (settings.ntfy.enabled && settings.ntfy.events.budgetUsed) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
+  if (settings.email.enabled && settings.email.events.budgetUsed) sends.push(sendEmail(settings, secrets, mailMessage(message)));
+  const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
+  if (failed) throw failed.reason;
 }
 
 /**

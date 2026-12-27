@@ -20,6 +20,8 @@ const EventsSchema = z.object({
   stuck: z.boolean().default(true),
   /** A scheduled run has failed several times in a row. Sent once for each run of failures, not on every failure. */
   scheduleFailing: z.boolean().default(true),
+  /** A token budget is at 80% or used up. Sent once for each limit and span. */
+  budgetUsed: z.boolean().default(true),
   /** A run has been working for half an hour. Sent once, so it can be stopped or steered from elsewhere. */
   stillGoing: z.boolean().default(true),
 });

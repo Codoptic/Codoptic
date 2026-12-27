@@ -80,7 +80,8 @@ export interface AssistantTurn {
   text: string;
   toolCalls: ToolCall[];
   stopReason: ToolStopReason;
-  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number };
+  /** cachedTokens: the part of the prompt read from a provider's cache, when the provider says so. */
+  usage?: { promptTokens?: number; completionTokens?: number; totalTokens?: number; cachedTokens?: number };
 }
 
 /** One request to one model, as it ended. A call that rotated keys or fell back to another model has several. */

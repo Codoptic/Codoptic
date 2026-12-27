@@ -316,7 +316,7 @@ async function tryOne(input: UseInput, sessionId: string, thing: Thing, routes: 
 async function look(input: UseInput, sessionId: string, question: string, signal: AbortSignal): Promise<string> {
   const picture = await input.browser.picture(sessionId).catch(() => null);
   if (!picture) return 'The screen could not be captured.';
-  const turn = await chatTurnWithTools(input.session, [{ role: 'system', content: LOOK_SYSTEM }, { role: 'user', content: question || 'What is on the screen?', images: [{ mediaType: 'image/png', data: picture.toString('base64') }] }], [], { signal, maxTokens: 800 });
+  const turn = await chatTurnWithTools(input.session, [{ role: 'system', content: LOOK_SYSTEM }, { role: 'user', content: question || 'What is on the screen?', images: [{ mediaType: 'image/png', data: picture.toString('base64') }] }], [], { signal, maxTokens: 800, usage: { kind: 'picture', agent: 'codoptic' } });
   const answer = turn.text.trim();
   return answer && !/^NO PICTURE/i.test(answer) ? answer.slice(0, 1_500) : 'The screen could not be read this time.';
 }

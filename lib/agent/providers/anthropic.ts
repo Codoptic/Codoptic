@@ -198,6 +198,7 @@ export class AnthropicProvider implements Provider {
         promptTokens: promptTokensOf(res.usage),
         completionTokens: res.usage?.output_tokens,
         totalTokens: (promptTokensOf(res.usage) ?? 0) + (res.usage?.output_tokens ?? 0),
+        cachedTokens: (res.usage as { cache_read_input_tokens?: number | null } | undefined)?.cache_read_input_tokens ?? undefined,
       },
     };
   }
@@ -242,6 +243,7 @@ export class AnthropicProvider implements Provider {
     const toolParts = new Map<number, { id: string; name: string; inputJson: string }>();
     let promptTokens: number | undefined;
     let completionTokens: number | undefined;
+    let cachedTokens: number | undefined;
 
     for await (const event of stream) {
       if (event.type === 'message_start') {
@@ -249,6 +251,7 @@ export class AnthropicProvider implements Provider {
         const usage = event.message.usage as { input_tokens?: number; output_tokens?: number; cache_read_input_tokens?: number | null; cache_creation_input_tokens?: number | null };
         // Cached reads and writes are still input the model processed.
         promptTokens = (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0);
+        cachedTokens = usage.cache_read_input_tokens ?? undefined;
         completionTokens = usage.output_tokens ?? completionTokens;
       } else if (event.type === 'content_block_start') {
         if (event.content_block.type === 'text' && event.content_block.text) {
@@ -289,7 +292,7 @@ export class AnthropicProvider implements Provider {
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     const usage =
       promptTokens !== undefined || completionTokens !== undefined
-        ? { promptTokens, completionTokens, totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0) }
+        ? { promptTokens, completionTokens, totalTokens: (promptTokens ?? 0) + (completionTokens ?? 0), cachedTokens }
         : undefined;
     yield { type: 'final', turn: { text, toolCalls, stopReason, usage } };
   }

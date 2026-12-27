@@ -1,6 +1,7 @@
 import { getKeyPool, withKeyRotation } from '@/lib/agent/providers/keyPool';
 import { makeRetryError } from '@/lib/agent/providers/retry';
 import { freeRouterConfigured, transcribeWithGateway, type FreeRouterCallOptions } from './client';
+import { recordServiceUse } from '@/lib/analytics/record';
 
 /** FreeRouter takes 4 MiB a request, form fields included. */
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024 - 64 * 1024;
@@ -50,5 +51,7 @@ export async function transcribe(recording: Recording, opts: FreeRouterCallOptio
     },
     { signal: opts.signal },
   );
+  // The Fish route is counted here; the gateway route is counted by its own call.
+  recordServiceUse({ kind: 'voice', provider: 'fish', model: 'transcribe-2-pro' });
   return { text, model: 'fish-audio:transcribe-2-pro' };
 }

@@ -538,6 +538,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
           promptTokens: chunk.usage.prompt_tokens,
           completionTokens: chunk.usage.completion_tokens,
           totalTokens: chunk.usage.total_tokens,
+          cachedTokens: (chunk.usage as { prompt_tokens_details?: { cached_tokens?: number } }).prompt_tokens_details?.cached_tokens,
         };
       }
       if (chunk.model) onServedBy?.(chunk.model);

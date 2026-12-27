@@ -32,6 +32,32 @@ import type {
 } from './types';
 import { defaultIsRetryable, MODEL_CALL_ATTEMPTS, RetryBudget, withRetry, type RetryError } from './retry';
 import { describeTurn, recordTurn, replayTurn, turnTransport } from './cassette';
+import { recordModelReply, tokensFromChars, type UsageContext } from '@/lib/analytics/record';
+
+/**
+ * Every model reply is counted here, once, whatever calls it. A caller names what the reply was for (usage.kind); a caller that
+ * names nothing is counted as "other", so nothing goes missing. `usage: false` is for a call inside another that counts it.
+ */
+function noteReply(session: ProviderSession, messages: ChatMessage[], turn: AssistantTurn, usage: UsageContext | false | undefined, ms: number): void {
+  if (usage === false) return;
+  // A failure in the record must never fail the reply that was already paid for.
+  try {
+    const chars = messages.reduce((sum, message) => sum + (typeof message.content === 'string' ? message.content.length : 0), 0);
+    const toolChars = turn.toolCalls.reduce((sum, call) => sum + JSON.stringify(call.input ?? {}).length, 0);
+    recordModelReply({
+      provider: session.id,
+      model: session.model,
+      context: usage,
+      usage: turn.usage,
+      estimatedInput: tokensFromChars(chars),
+      estimatedOutput: tokensFromChars(turn.text.length + toolChars),
+      tools: turn.toolCalls.map((call) => call.name),
+      ms,
+    });
+  } catch (error) {
+    console.error('[usage] a reply was not counted', error instanceof Error ? error.message : 'failed');
+  }
+}
 
 export {
   OPENAI_MODELS,
@@ -168,6 +194,8 @@ export async function chatWithRetry(
     signal?: AbortSignal;
     onRetry?: RetryListener;
     jsonSchema?: Record<string, unknown>;
+    /** What the reply is for, in the usage record. See noteReply. */
+    usage?: UsageContext | false;
   } = {},
 ): Promise<string> {
   // Temperature stays out on purpose (reasoning models reject sampling overrides), but the output
@@ -179,7 +207,8 @@ export async function chatWithRetry(
     contextWindow: session.contextWindow,
     thinking: session.thinking,
   });
-  return withRetry(
+  const started = Date.now();
+  const text = await withRetry(
     () => {
       // Motivation vs Logic: Keep payloads minimal so providers don't reject unsupported sampling overrides.
       const params: ChatParams = {
@@ -192,6 +221,9 @@ export async function chatWithRetry(
     },
     { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session) },
   );
+  // A plain reply has no usage figures from the provider, so its tokens are counted from the text.
+  noteReply(session, messages, { text, toolCalls: [], stopReason: 'end_turn' }, opts.usage, Date.now() - started);
+  return text;
 }
 
 /**
@@ -211,6 +243,8 @@ export async function chatTurnWithTools(
     retryBudget?: RetryBudget;
     /** See RetryOptions.maxStatedWaitMs. */
     maxStatedWaitMs?: number;
+    /** What the reply is for, in the usage record. See noteReply. */
+    usage?: UsageContext | false;
   } = {},
 ): Promise<AssistantTurn> {
   const provider = makeProvider(session.id, {
@@ -225,6 +259,7 @@ export async function chatTurnWithTools(
     throw new Error(`Provider ${session.id} does not support tool-calling.`);
   }
   const names = prepareToolNames(tools, messages);
+  const started = Date.now();
   const turn = await withRetry(
     () =>
       provider.chatWithTools!({
@@ -237,7 +272,9 @@ export async function chatTurnWithTools(
       }),
     { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget, maxStatedWaitMs: opts.maxStatedWaitMs },
   );
-  return names.decodeTurn(turn);
+  const decoded = names.decodeTurn(turn);
+  noteReply(session, messages, decoded, opts.usage, Date.now() - started);
+  return decoded;
 }
 
 type StreamTurnOptions = {
@@ -255,6 +292,8 @@ type StreamTurnOptions = {
   begin?: string;
   /** See ChatWithToolsParams.promptCacheKey. */
   promptCacheKey?: string;
+  /** What the reply is for, in the usage record. See noteReply. */
+  usage?: UsageContext | false;
 };
 
 let liveTurnForTests: ((session: ProviderSession, messages: ChatMessage[], tools: ToolSpec[], opts: StreamTurnOptions) => AsyncGenerator<ChatWithToolsStreamEvent>) | null = null;
@@ -275,6 +314,19 @@ export async function* chatTurnWithToolsStream(
   messages: ChatMessage[],
   tools: ToolSpec[],
   opts: StreamTurnOptions = {},
+): AsyncGenerator<ChatWithToolsStreamEvent> {
+  const started = Date.now();
+  for await (const event of streamTurns(session, messages, tools, opts)) {
+    if (event.type === 'final') noteReply(session, messages, event.turn, opts.usage, Date.now() - started);
+    yield event;
+  }
+}
+
+async function* streamTurns(
+  session: ProviderSession,
+  messages: ChatMessage[],
+  tools: ToolSpec[],
+  opts: StreamTurnOptions,
 ): AsyncGenerator<ChatWithToolsStreamEvent> {
   const live = liveTurnForTests ?? liveChatTurnWithToolsStream;
   const transport = turnTransport();
@@ -342,7 +394,8 @@ async function* liveChatTurnWithToolsStream(
   }
 
   yield { type: 'status', message: 'Waiting for model turn.' };
-  const turn = await chatTurnWithTools(session, messages, tools, { ...opts, retryBudget });
+  // The streaming caller counts this reply when its final event passes, so the fallback must not count it a second time.
+  const turn = await chatTurnWithTools(session, messages, tools, { ...opts, retryBudget, usage: false });
   if (turn.text) yield { type: 'text_delta', delta: turn.text };
   yield { type: 'final', turn };
 }

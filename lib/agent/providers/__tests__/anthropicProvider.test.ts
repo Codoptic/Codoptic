@@ -299,7 +299,8 @@ describe('AnthropicProvider.chatWithToolsStream', () => {
     );
     const turn = finalTurnOf(await collect(provider));
 
-    expect(turn.usage).toEqual({ promptTokens: 250, completionTokens: 3, totalTokens: 253 });
+    // The cache read is also reported on its own, so the usage record can show how much came from the cache.
+    expect(turn.usage).toEqual({ promptTokens: 250, completionTokens: 3, totalTokens: 253, cachedTokens: 200 });
   });
 
   it('keeps a tool call cut off at max_tokens as max_tokens, so it is not runnable', async () => {

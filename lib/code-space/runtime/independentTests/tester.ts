@@ -237,7 +237,7 @@ export async function ask<T>({ session, signal }: Ask, system: string, content: 
   let failure: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const turn = await chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 16_000, ...(think ? { thinking: 'on' as const } : {}) });
+      const turn = await chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 16_000, usage: { kind: 'check', agent: 'codoptic' }, ...(think ? { thinking: 'on' as const } : {}) });
       const input = readInput(turn, tool.name);
       const value = input && read(input);
       if (value !== null) return value;
@@ -346,7 +346,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
   const again = broken
     ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. If what you call is really missing from the module, send it as it is.` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
-  const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000 });
+  const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } });
   return unfenced(turn.text);
 }
 

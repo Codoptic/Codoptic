@@ -167,6 +167,7 @@ export async function runDiagramAgent(input: DiagramAgentInput, send: (event: Di
     todoBoard: new TodoBoard(runId),
     permissionMode: 'ask',
     spendMeter: createRunSpendMeter(input.session.id),
+    usageKind: 'diagram',
   };
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   const task = diagramTask(input.kind, input.focus);

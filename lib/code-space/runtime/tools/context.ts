@@ -92,6 +92,8 @@ export interface ReviewReport {
 export type RecordedVerdict = { status: 'pass' } | { status: 'concerns'; concern: string };
 
 export interface CodeAgentContext {
+  /** What the model replies of this run are for, in the usage record. Unset: a chat reply, or a helper's. */
+  usageKind?: import('@/lib/analytics/types').UsageKind;
   /** When this run began, and whether it goes on by itself (a wake or a restart) rather than from a message of the person. */
   runStartedAt?: number;
   goesOnByItself?: boolean;

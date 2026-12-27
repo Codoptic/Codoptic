@@ -1,16 +1,17 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { AppWindow, Bell, ChevronDown, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Search, Smartphone } from 'lucide-react';
+import { AppWindow, Bell, ChevronDown, Gauge, HeartPulse, Info, KeyRound, type LucideIcon, Laptop, Search, Smartphone } from 'lucide-react';
 import { AlertSettingsPage } from '@/components/alerts/AlertSettingsPage';
 import { HealthPanel } from '@/components/health/HealthPanel';
 import { BrowsersSettings } from './BrowsersSettings';
+import { BudgetSettings } from './BudgetSettings';
 import { MacControlSettings } from './MacControlSettings';
 import { ModelsSettings } from './ModelsSettings';
 import { PhoneSettings } from './PhoneSettings';
 import { SearchSettings } from './SearchSettings';
 
-export const SETTINGS_SECTIONS = ['models', 'search', 'browsers', 'mac', 'phone', 'alerts', 'health', 'about'] as const;
+export const SETTINGS_SECTIONS = ['models', 'search', 'browsers', 'mac', 'phone', 'alerts', 'budgets', 'health', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 const LABELS: Record<SettingsSection, { label: string; hint: string; icon: LucideIcon }> = {
@@ -20,6 +21,7 @@ const LABELS: Record<SettingsSection, { label: string; hint: string; icon: Lucid
   mac: { label: 'Mac apps', hint: '', icon: Laptop },
   phone: { label: 'Phone', hint: '', icon: Smartphone },
   alerts: { label: 'Alerts', hint: '', icon: Bell },
+  budgets: { label: 'Budgets', hint: '', icon: Gauge },
   health: { label: 'Health', hint: '', icon: HeartPulse },
   about: { label: 'About', hint: '', icon: Info },
 };
@@ -114,6 +116,7 @@ export function SettingsPage() {
             {section === 'mac' && <MacControlSettings />}
             {section === 'phone' && <PhoneSettings />}
             {section === 'alerts' && <AlertsSection />}
+            {section === 'budgets' && <BudgetSettings />}
             {section === 'health' && <HealthPanel />}
             {section === 'about' && <AboutSection />}
           </section>

@@ -25,7 +25,7 @@ export async function describeScreenshot(input: { session: ProviderSession; shot
     content: `${ASK}\n\nThe picture is ${input.shot.route} at ${input.shot.width} px wide.`,
     images: [{ mediaType: 'image/png', data: bytes.toString('base64') }],
   };
-  const turn = await chatTurnWithTools(input.session, [message], [], { signal: input.signal, maxTokens: 1_200 });
+  const turn = await chatTurnWithTools(input.session, [message], [], { signal: input.signal, maxTokens: 1_200, usage: { kind: 'picture', agent: 'codoptic' } });
   const text = (turn.text ?? '').trim();
   return text ? text.slice(0, MAX_DESCRIPTION_CHARS) : null;
 }

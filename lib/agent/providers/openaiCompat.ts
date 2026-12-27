@@ -168,7 +168,7 @@ interface OpenAIChatResponse {
       tool_calls?: OpenAIToolCall[];
     };
   }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
 }
 
 /** Normalize an OpenAI-shaped chat completion into an AssistantTurn. */
@@ -195,6 +195,7 @@ export function parseOpenAIToolResponse(json: OpenAIChatResponse): AssistantTurn
       promptTokens: json.usage?.prompt_tokens,
       completionTokens: json.usage?.completion_tokens,
       totalTokens: json.usage?.total_tokens,
+      cachedTokens: json.usage?.prompt_tokens_details?.cached_tokens,
     },
   };
 }

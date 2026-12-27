@@ -161,7 +161,7 @@ export async function judgeGoal(
   const ask = async <T>(system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown> | null) => T | null): Promise<T | null> => {
     for (const model of models) {
       try {
-        const turn = await chatTurnWithTools({ ...session, model }, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 6_000 });
+        const turn = await chatTurnWithTools({ ...session, model }, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } });
         const value = read(readInput(turn, tool.name));
         if (value !== null) return value;
       } catch (error) {

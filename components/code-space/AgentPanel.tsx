@@ -7,12 +7,11 @@ import { conversationFileName, conversationMarkdown } from '@/lib/code-space/tra
 import { downloadTextFile } from '@/lib/export/download';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
-import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
-import { TokenUsageSpinbar } from './TokenUsageSpinbar';
+import { TodayTokens } from './TodayTokens';
 import { AccessPicker } from './AccessPicker';
 import { ModelPicker, shortModelName } from './ModelPicker';
 import { ModePicker, ThinkingToggle } from './RunSettings';
@@ -664,8 +663,6 @@ export function AgentPanel({
     if (!isRunning) setSteerWaiting(false);
   }, [isRunning]);
   const chatEndRef = useRef<HTMLDivElement>(null);
-  const prevMessageCountRef = useRef(0);
-  const prevSessionIdRef = useRef<string | null>(null);
 
   const effectiveIndex = useMemo<FileMentionIndex>(() => {
     if (mentionIndex) return mentionIndex;
@@ -726,29 +723,6 @@ export function AgentPanel({
     if (openDialog?.which === 'rules') setRulesOpen(true);
     if (openDialog?.which === 'servers') setToolServersOpen(true);
   }, [openDialog]);
-
-  // Estimate token usage from new messages and record to the usage tracker
-  useEffect(() => {
-    const sessionId = session?.id ?? null;
-    const messages = session?.messages ?? [];
-
-    if (sessionId !== prevSessionIdRef.current) {
-      prevSessionIdRef.current = sessionId;
-      prevMessageCountRef.current = 0;
-    }
-
-    const prevCount = prevMessageCountRef.current;
-    if (messages.length <= prevCount) return;
-
-    const newMessages = messages.slice(prevCount);
-    const combined = newMessages.map((m) => m.content).join('');
-    const estimated = estimateTokens(combined);
-    if (estimated > 0) {
-      const providerId = providerSummary.split('/')[0] ?? 'unknown';
-      addSessionTokens(estimated, providerId);
-    }
-    prevMessageCountRef.current = messages.length;
-  }, [session?.messages, session?.id, providerSummary]);
 
   // Clear the composer straight away (feels instant) but put the draft back if the server refuses
   // the steer, so a failed send never silently loses what the user typed.
@@ -1362,7 +1336,7 @@ export function AgentPanel({
             </span>
             </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">
-              {voice.state === 'idle' && <span className="ui-fit-extra flex"><TokenUsageSpinbar /></span>}
+              {voice.state === 'idle' && <span className="ui-fit-extra flex"><TodayTokens /></span>}
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
