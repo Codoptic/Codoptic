@@ -15,6 +15,7 @@ import { isFullAccess } from '../fullAccess';
 import { preloadedMcpNames } from '../mcp/loadout';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { usageScope } from '@/lib/analytics/scope';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
@@ -168,7 +169,7 @@ export async function finishCode(...args: CodeRunArgs) {
     options.onTurn?.();
   };
   try {
-    await runCode(holder, ...args);
+    await usageScope.run({ project: path.basename(request.projectRoot), runId, sessionId: request.sessionId }, () => runCode(holder, ...args));
   } finally {
     // Background jobs belong to this run and end with it (audit F1), unless it only sleeps: the run that wakes takes them over.
     if (!isFallingAsleep(args[8])) stopRunJobs(args[8]);

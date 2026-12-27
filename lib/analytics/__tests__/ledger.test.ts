@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushUsage, forgetUsageBefore, localDay, recordUsage, resetUsageForTests, usageReport, usageRows, dayOffset } from '../ledger';
 import { recordModelReply } from '../record';
+import { usageScope } from '../scope';
 import type { UsageEntry } from '../types';
 
 const setupState = process.env.CODOPTIC_STATE_DIR;
@@ -31,6 +32,18 @@ function entry(overrides: Partial<UsageEntry> = {}): UsageEntry {
 }
 
 describe('usage ledger', () => {
+  it('a reply asked for deep inside a run belongs to that run, unless it says otherwise', async () => {
+    const reply = { provider: 'nvidia', model: 'm', estimatedInput: 4, estimatedOutput: 1 };
+    await usageScope.run({ project: 'Shop', runId: 'run-1', sessionId: 's' }, async () => {
+      await Promise.resolve();
+      recordModelReply({ ...reply, context: { kind: 'check' } });
+      recordModelReply({ ...reply, context: { kind: 'helper', project: 'Other' } });
+    });
+    recordModelReply({ ...reply, context: { kind: 'voice' } });
+    flushUsage();
+    expect(usageRows(ALL).map((row) => [row.kind, row.project || '']).sort()).toEqual([['check', 'Shop'], ['helper', 'Other'], ['voice', '']]);
+  });
+
   it('one reply writes one row and adds one day', () => {
     recordUsage(entry({ runId: 'run-1', project: 'Shop', tools: ['read_file', 'edit_file'] }));
     flushUsage();

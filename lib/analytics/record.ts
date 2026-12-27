@@ -1,6 +1,7 @@
 import type { AgentId } from '@/lib/agents/outside/types';
 import { recordUsage } from './ledger';
 import { scheduleBudgetCheck, usdFor } from './budgets';
+import { usageScope } from './scope';
 import type { UsageKind } from './types';
 
 /** Who a use belongs to. Only counts and names go into the record: never a message, a file name or code. */
@@ -36,7 +37,7 @@ export function recordModelReply(reply: ModelReply): void {
     const provided = reply.usage?.promptTokens !== undefined && reply.usage?.completionTokens !== undefined;
     const inputTokens = reply.usage?.promptTokens ?? reply.estimatedInput;
     const outputTokens = reply.usage?.completionTokens ?? reply.estimatedOutput;
-    const context = reply.context ?? {};
+    const context: UsageContext = { ...usageScope.getStore(), ...reply.context };
     recordUsage({
       at: Date.now(),
       kind: context.kind ?? 'other',
