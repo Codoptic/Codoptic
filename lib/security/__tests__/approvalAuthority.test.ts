@@ -117,6 +117,17 @@ describe('proxy and the approval routes (audit API-H1)', () => {
     expect(allowed.headers.get('x-middleware-next')).toBe('1');
   });
 
+  it('asks for the approval secret on every phone settings write, and never on a read', async () => {
+    for (const page of ['models', 'keys', 'alerts', 'schedules', 'tools']) {
+      const url = `/api/phone/settings/${page}`;
+      expect(requiresApprovalAuthority(url), url).toBe(true);
+      expect(requiresApprovalNonce('POST', url), url).toBe(true);
+      const res = await proxy(request(`http://localhost:3000${url}`, { authorization: `Bearer ${PINNED}`, 'sec-fetch-site': 'same-origin' }, 'POST'));
+      expect(res.status, url).toBe(403);
+    }
+    expect(requiresApprovalAuthority('/api/phone/settings/keys/extra')).toBe(false);
+  });
+
   it('lets a read through with the API token alone', async () => {
     const res = await proxy(request('http://localhost:3000/api/code-space/runs/active', { authorization: `Bearer ${PINNED}` }, 'GET'));
     expect(res.headers.get('x-middleware-next')).toBe('1');

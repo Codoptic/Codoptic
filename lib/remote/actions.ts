@@ -38,6 +38,7 @@ import { loadWake } from '@/lib/code-space/runtime/wakes/store';
 import { isLive } from './inbox';
 import { startSchedule, switchSchedule } from './schedules';
 import { createFolder, FolderProblem, insideHome, type FolderAction } from './folders';
+import { phoneDefaults } from './settingsModels';
 import type { ActResult, PhoneProject } from './types';
 
 /** What a phone may do. Each action names the one thing it is about, and says in words what came of it. */
@@ -350,7 +351,11 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
       return no('not_possible', error instanceof PublicError ? error.message : 'The branch could not be switched.');
     }
   }
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, thinking: input.thinking, ownCopy: input.ownCopy });
+  // A request that names no model or thinking takes the phone's defaults from Settings; a blank default is the Mac's own.
+  const defaults = phoneDefaults();
+  const model = input.model ?? (defaults.model || undefined);
+  const thinking = input.thinking ?? defaults.thinking;
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

@@ -27,6 +27,7 @@ import { promises as fsp, mkdirSync, readFileSync, renameSync, writeFileSync } f
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnvFile } from './envFile';
+import { savedProviderEntries } from './savedKeys';
 import type { RetryError } from './retry';
 
 export const POOL_PREFIXES = {
@@ -646,7 +647,8 @@ export function getKeyPool(
   const entries = collectPoolKeyEntries(POOL_PREFIXES[id], env);
   // Keys saved in Settings come after the environment keys, de-duplicated by value.
   const known = new Set(entries.map((entry) => entry.key));
-  for (const extra of opts.extraEntries ?? []) {
+  // A model provider's key saved from Settings joins the pool after the environment's keys.
+  for (const extra of [...(opts.extraEntries ?? []), ...savedProviderEntries(id)]) {
     if (!known.has(extra.key)) entries.push(extra);
     known.add(extra.key);
   }

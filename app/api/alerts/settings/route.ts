@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { alertProblem, listen, phone, watcher } from '@/lib/alerts/service';
+import { alertProblem } from '@/lib/alerts/service';
 import { readSent } from '@/lib/alerts/sentLog';
-import { AlertSettingsSchema, alertSettingsView, saveAlertSettings } from '@/lib/alerts/settings';
+import { saveAlertChoices } from '@/lib/alerts/saveChoices';
+import { AlertSettingsSchema, alertSettingsView } from '@/lib/alerts/settings';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -23,12 +24,7 @@ export async function PUT(req: Request) {
     return Response.json({ error: issue?.message ?? 'Check the values and try again.', field: issue?.path.join('.') }, { status: 400 });
   }
   const { settings, smtpPassword, ntfyToken } = parsed.data;
-  if (settings.email.enabled && !settings.email.to) return Response.json({ error: 'Enter the address to send alerts to.', field: 'settings.email.to' }, { status: 400 });
-  if (settings.ntfy.enabled && !settings.ntfy.topic) return Response.json({ error: 'Enter a topic.', field: 'settings.ntfy.topic' }, { status: 400 });
-  await saveAlertSettings(settings, { smtpPassword, ntfyToken });
-  // A new mailbox or topic needs a new connection.
-  watcher().stop();
-  phone().stop();
-  listen();
-  return Response.json({ ...(await alertSettingsView()), problem: null, sent: await readSent() });
+  const saved = await saveAlertChoices(settings, { smtpPassword, ntfyToken });
+  if (!saved.ok) return Response.json({ error: saved.error, field: saved.field }, { status: 400 });
+  return Response.json(saved.view);
 }

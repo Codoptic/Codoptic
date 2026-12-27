@@ -1,7 +1,164 @@
 'use client';
 
+import { useState } from 'react';
+import { Button, Field, field, Switch } from '@/components/ui';
+import type { ActResult } from '@/lib/remote/types';
+import { changePage, PageState, Said, useReadPage } from './settingsApi';
 import type { PageProps } from './SettingsScreen';
 
-export function AlertsPage({ live }: PageProps) {
-  return <p className="text-base text-ink-300">{live ? '' : 'No connection to your Mac.'}</p>;
+/** The laptop's alert choices as the phone reads them. Secrets are only whether they are set. */
+interface AlertSettings {
+  delaySeconds: number;
+  minRunMinutes: number;
+  email: { enabled: boolean; to: string; replies: boolean; events: Events };
+  ntfy: { enabled: boolean; server: string; topic: string; replies: boolean; events: Events };
+}
+interface Events { needsYou: boolean; finished: boolean; stuck: boolean; scheduleFailing: boolean; stillGoing: boolean }
+interface AlertsView { settings: AlertSettings; has: { smtpPassword: boolean; ntfyToken: boolean }; canSendEmail: boolean; problem: string | null }
+
+const EVENTS: Array<{ key: keyof Events; label: string; hint: string }> = [
+  { key: 'needsYou', label: 'Needs you', hint: 'An approval, a question, or changes to review' },
+  { key: 'finished', label: 'Finished', hint: 'A run ended or failed' },
+  { key: 'stuck', label: 'Stuck', hint: 'The model has not answered for five minutes' },
+  { key: 'scheduleFailing', label: 'Schedule failing', hint: 'A schedule failed several times in a row' },
+  { key: 'stillGoing', label: 'Still going', hint: 'A run has been working for half an hour' },
+];
+
+/** Where and when alerts are sent. Switches save at once; the address and secrets save with their own buttons. */
+export function AlertsPage({ live, onSaid }: PageProps) {
+  const { loaded, reload, set } = useReadPage<AlertsView>('alerts');
+  return (
+    <PageState loaded={loaded} reload={reload}>
+      {(view) => <AlertsForm view={view} live={live} onSaid={onSaid} onLocal={(next) => set((now) => ({ ...now, settings: next }))} />}
+    </PageState>
+  );
+}
+
+function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: boolean; onSaid: (result: ActResult) => void; onLocal: (next: AlertSettings) => void }) {
+  const [settings, setSettings] = useState(view.settings);
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [mailPassword, setMailPassword] = useState('');
+  const [token, setToken] = useState('');
+  const [testing, setTesting] = useState<string | null>(null);
+
+  /** Saves the whole choice set. A failed save goes back to what was saved, with the reason. */
+  const saveNow = async (next: AlertSettings, secrets: { smtpPassword?: string; ntfyToken?: string } = {}) => {
+    const before = settings;
+    setSettings(next);
+    onLocal(next);
+    setBusy(true);
+    setSaid(null);
+    const result = await changePage('alerts', { do: 'save', settings: next, ...secrets });
+    setBusy(false);
+    if (result.ok) {
+      onSaid(result);
+      return true;
+    }
+    setSettings(before);
+    onLocal(before);
+    setSaid(`Not saved. ${result.said}`);
+    return false;
+  };
+
+  const setEvent = (channel: 'email' | 'ntfy', key: keyof Events, on: boolean) => {
+    const next = { ...settings, [channel]: { ...settings[channel], events: { ...settings[channel].events, [key]: on } } };
+    void saveNow(next);
+  };
+
+  const test = async (channel: 'mac' | 'email' | 'ntfy') => {
+    setTesting(channel);
+    setSaid(null);
+    const result = await changePage('alerts', { do: 'test', channel });
+    setTesting(null);
+    if (result.ok) onSaid(result);
+    else setSaid(result.said);
+  };
+
+  return (
+    <div className="space-y-7">
+      <Said text={view.problem ? `Alerts are not sent right now. ${view.problem}` : null} />
+      <section aria-labelledby="email-alerts" className="space-y-3">
+        <h2 id="email-alerts" className="text-[15px] font-medium text-ink-100">Email</h2>
+        <Switch label="Email alerts" hint={settings.email.enabled ? 'On. Alerts are emailed after the delay.' : 'Off. No email is sent.'} checked={settings.email.enabled} disabled={!live || busy} onChange={(enabled) => void saveNow({ ...settings, email: { ...settings.email, enabled } })} />
+        {settings.email.enabled && (
+          <>
+            <EmailTo key="to" value={settings.email.to} disabled={!live || busy} onSave={(to) => saveNow({ ...settings, email: { ...settings.email, to } })} />
+            <div className="space-y-1">
+              {EVENTS.map((event) => (
+                <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.email.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('email', event.key, on)} />
+              ))}
+            </div>
+          </>
+        )}
+        <SecretRow label="Mail password" set={view.has.smtpPassword} value={mailPassword} onChange={setMailPassword} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { smtpPassword: mailPassword })) setMailPassword(''); }} onClear={() => void saveNow(settings, { smtpPassword: '' })} />
+        <Button className="min-h-11" disabled={!live || testing !== null || !view.canSendEmail} busy={testing === 'email'} onClick={() => void test('email')}>Send a test email</Button>
+      </section>
+
+      <section aria-labelledby="ntfy-alerts" className="space-y-3">
+        <h2 id="ntfy-alerts" className="text-[15px] font-medium text-ink-100">Phone notifications (ntfy)</h2>
+        <Switch label="ntfy alerts" hint={settings.ntfy.enabled ? 'On. Alerts go to your ntfy topic.' : 'Off. Nothing is sent to ntfy.'} checked={settings.ntfy.enabled} disabled={!live || busy} onChange={(enabled) => void saveNow({ ...settings, ntfy: { ...settings.ntfy, enabled } })} />
+        {settings.ntfy.enabled && (
+          <>
+            <TopicRow value={settings.ntfy.topic} disabled={!live || busy} onSave={(topic) => saveNow({ ...settings, ntfy: { ...settings.ntfy, topic } })} />
+            <div className="space-y-1">
+              {EVENTS.map((event) => (
+                <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.ntfy.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('ntfy', event.key, on)} />
+              ))}
+            </div>
+          </>
+        )}
+        <SecretRow label="ntfy token" set={view.has.ntfyToken} value={token} onChange={setToken} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { ntfyToken: token })) setToken(''); }} onClear={() => void saveNow(settings, { ntfyToken: '' })} />
+        <Button className="min-h-11" disabled={!live || testing !== null || !settings.ntfy.enabled} busy={testing === 'ntfy'} onClick={() => void test('ntfy')}>Send a test to ntfy</Button>
+      </section>
+
+      <section aria-labelledby="mac-alerts" className="space-y-2">
+        <h2 id="mac-alerts" className="text-[15px] font-medium text-ink-100">This Mac</h2>
+        <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === 'mac'} onClick={() => void test('mac')}>Send a test to this Mac</Button>
+      </section>
+
+      <Said text={said} />
+    </div>
+  );
+}
+
+function EmailTo({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (to: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void onSave(draft.trim()); }}>
+      <Field label="Send alerts to">
+        <input type="email" inputMode="email" autoComplete="email" value={draft} onChange={(event) => setDraft(event.target.value)} className={`${field} min-h-11`} />
+      </Field>
+      <Button type="submit" className="min-h-11" disabled={disabled || draft.trim() === value}>Save address</Button>
+    </form>
+  );
+}
+
+function TopicRow({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (topic: string) => Promise<boolean> }) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void onSave(draft.trim()); }}>
+      <Field label="Topic (at least 24 letters or digits)">
+        <input autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={draft} onChange={(event) => setDraft(event.target.value)} className={`${field} min-h-11`} />
+      </Field>
+      <p className="text-[13px] leading-5 text-ink-400">Anyone who knows the topic can read your alerts. Keep it private.</p>
+      <Button type="submit" className="min-h-11" disabled={disabled || draft.trim() === value}>Save topic</Button>
+    </form>
+  );
+}
+
+/** A secret is only ever replaced or removed. Its value is never shown. */
+function SecretRow({ label, set, value, onChange, disabled, onSave, onClear }: { label: string; set: boolean; value: string; onChange: (value: string) => void; disabled: boolean; onSave: () => void | Promise<void>; onClear: () => void }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-base text-ink-100">{label}: <span className="text-ink-400">{set ? 'set' : 'not set'}</span></p>
+      <Field label={set ? `Replace the ${label.toLowerCase()}` : `Enter the ${label.toLowerCase()}`}>
+        <input type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} className={`${field} min-h-11`} />
+      </Field>
+      <div className="flex gap-2">
+        <Button className="min-h-11" disabled={disabled || !value} onClick={() => void onSave()}>{set ? 'Replace' : 'Save'}</Button>
+        {set && <Button className="min-h-11" tone="stop" disabled={disabled} onClick={onClear}>Remove</Button>}
+      </div>
+    </div>
+  );
 }
