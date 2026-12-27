@@ -55,6 +55,8 @@ const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
   // Tests a saved key with the Mac's check. It sends one short request and changes nothing.
   /^\/api\/phone\/settings\/keys\/check$/,
+  // The Mac's health checks, run on request. They send one short request to each model provider and change nothing.
+  /^\/api\/phone\/health$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';

@@ -66,7 +66,7 @@ export function HealthPanel() {
   );
 }
 
-function summary(report: HealthReport | null): string {
+export function summary(report: HealthReport | null): string {
   if (!report) return 'Not run yet. Run the checks to see whether Codoptic can store runs, reach its models and send alerts.';
   const failed = report.results.filter((result) => result.status === 'failed').length;
   const warned = report.results.filter((result) => result.status === 'warning').length;
@@ -75,7 +75,7 @@ function summary(report: HealthReport | null): string {
   return 'Every check passed.';
 }
 
-const ICON: Record<HealthStatus, { Icon: typeof CircleCheck; tone: string; word: string }> = {
+export const ICON: Record<HealthStatus, { Icon: typeof CircleCheck; tone: string; word: string }> = {
   ok: { Icon: CircleCheck, tone: 'text-accent-cool', word: 'Passed' },
   warning: { Icon: AlertTriangle, tone: 'text-warn', word: 'Warning' },
   failed: { Icon: CircleX, tone: 'text-danger', word: 'Failed' },
