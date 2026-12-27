@@ -337,9 +337,14 @@ const unfenced = (reply: string) => (/^```[^\n]*\n([\s\S]*?)\n```/m.exec(reply)?
 /** An error whose first line of code is the probe itself: nothing of the project had been called yet. */
 export function failedInProbe(shown: string, bench: TestBench, id: string): boolean {
   if (!shown.startsWith('It threw an error: ')) return false;
-  const frames = shown.split('\n').filter((line) => /^\s+(?:at |File ")/.test(line));
+  const probe = path.posix.basename(probeFile(bench, id));
+  // Live: the probe asked for the module with require('@/…'), which only an import resolves here, and was read as "the file was deleted".
+  const missing = /Cannot find (?:module|package) [^\n]*(?:\nRequire stack:\n- [^\n]*)?/.exec(shown)?.[0];
+  if (missing?.includes(probe)) return true;
+  // The runtime's own frames sit above the first line of anyone's code.
+  const frames = shown.split('\n').filter((line) => /^\s+(?:at |File ")/.test(line) && !/\(?node:/.test(line));
   const first = bench.kind === 'pytest' ? frames.at(-1) : frames[0];
-  return Boolean(first?.includes(path.posix.basename(probeFile(bench, id))));
+  return Boolean(first?.includes(probe));
 }
 
 async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
