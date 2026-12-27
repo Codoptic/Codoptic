@@ -61,3 +61,34 @@ export function salvageNote(salvage: SalvagedWrite, written: boolean): string {
   }
   return `\n\n[Your reply hit the output limit while writing ${path}. The ${keptLines} complete lines that arrived (${keptChars} characters) were written; the file now ends with this line:\n${lastLine.slice(0, 200)}\nDo not write it again from the start. Add the rest with create_files {path: "${path}", content: <the next part>, append: true}, in parts of at most about 40 KB each.]`;
 }
+
+/** Lines a part must share with the end of a file before it counts as that end sent again: a blank or a stray brace is not enough. */
+const MIN_OVERLAP_LINES = 3;
+
+/** The file's lines, without the empty line its final newline leaves. */
+function linesOf(text: string): string[] {
+  return (text.endsWith('\n') ? text.slice(0, -1) : text).split('\n');
+}
+
+/**
+ * How many leading lines of a part repeat the last lines of the file, exactly, or 0. Taken from the largest count down, so a
+ * part that starts again from earlier in the file is joined at its real end.
+ */
+export function overlapLines(existing: string, part: string): number {
+  const have = linesOf(existing);
+  const sent = part.split('\n');
+  for (let count = Math.min(have.length, sent.length); count >= MIN_OVERLAP_LINES; count -= 1) {
+    const tail = have.slice(-count);
+    if (tail.every((line, index) => line === sent[index]) && tail.some((line) => line.trim() !== '')) return count;
+  }
+  return 0;
+}
+
+/**
+ * What a refused part is told: how long the file is and how it ends, so the model sends only what comes after it. Sending the
+ * whole file again was what a refusal used to cost.
+ */
+export function partRefusal(filePath: string, existing: string): string {
+  const lines = linesOf(existing);
+  return `${filePath} has ${lines.length} lines. Its last three lines are:\n${lines.slice(-3).join('\n')}\nSend only the rest, starting on the line after them, with create_files {path: "${filePath}", content: <the rest>, append: true}. Do not send the lines already there.`;
+}

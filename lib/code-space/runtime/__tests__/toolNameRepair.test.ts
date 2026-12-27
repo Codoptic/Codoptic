@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolCall } from '@/lib/agent/providers';
-import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
+import { resolveToolAlias, ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
@@ -49,7 +49,7 @@ function call(name: string, input: Record<string, unknown>): ToolCall {
 }
 
 describe('ToolExecutor tool-name repair', () => {
-  it.each(['functions.read_file', 'functions:read_file', 'read_file:0', 'functions.read_file:0'])('runs %s on the first try', async (name) => {
+  it.each(['functions.read_file', 'functions:read_file', 'read_file:0', 'functions.read_file:0', 'Read_File', 'READ_FILE:0', 'Functions.Read_File'])('runs %s on the first try', async (name) => {
     await writeFile(path.join(tmpDir, 'a.ts'), 'export const marker = 42;\n', 'utf8');
     const executor = new ToolExecutor();
     const result = await executor.execute(call(name, { path: 'a.ts' }), makeContext([]));
@@ -71,5 +71,34 @@ describe('ToolExecutor tool-name repair', () => {
     const result = await executor.execute(call('functions.frobnicate_everything', {}), makeContext([]));
     expect(result.isError).toBe(true);
     expect(result.content).toContain('Unknown tool "functions.frobnicate_everything"');
+  });
+
+  it('a wrong name with no single real tool behind it is refused and names the closest one', async () => {
+    const result = await new ToolExecutor().execute(call('Read_Flie', { path: 'a.ts' }), makeContext([]));
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('Did you mean read_file?');
+  });
+
+  it('decides permission on the real name: a wrong-cased shell call gets the same answer as the right name', async () => {
+    const context = (events: AgentSSEEvent[]) => ({ ...makeContext(events), autonomy: 'suggest_only' as const });
+    const right = await new ToolExecutor().execute(call('run_command', { command: 'touch made.txt' }), context([]));
+    const wrong = await new ToolExecutor().execute(call('Run_Command', { command: 'touch made.txt' }), context([]));
+    expect(right.refused).toBeDefined();
+    expect(wrong.refused).toBe(right.refused);
+    expect(wrong.content).toContain('run_command');
+  });
+});
+
+describe('resolveToolAlias', () => {
+  it('finds the one known tool after the prefix, suffix and case are taken off', () => {
+    expect(resolveToolAlias('functions.Read_File:0', ['read_file', 'edit_file'])).toBe('read_file');
+  });
+
+  it('gives no answer when two known tools differ only in case, so the choice is not made for the model', () => {
+    expect(resolveToolAlias('Read_File', ['read_file', 'Read_File'])).toBeNull();
+  });
+
+  it('gives no answer for a name with nothing behind it', () => {
+    expect(resolveToolAlias('functions.frobnicate', ['read_file'])).toBeNull();
   });
 });

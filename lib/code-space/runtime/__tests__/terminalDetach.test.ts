@@ -71,6 +71,13 @@ describe('a foreground command past its time limit moves to a background job', (
   });
 });
 
+it('the result that moves a command to the background carries the output so far, so the first look needs no job_output', async () => {
+  const ran = await new ToolExecutor().execute({ id: 'o1', name: 'run_command', input: { command: 'echo early-line; sleep 1.5; printf "late-%s\\n" line', timeoutMs: 1_000 } }, makeContext('run-detach-output'));
+  expect(jobIdIn(ran.content)).toBeDefined();
+  expect(ran.content).toContain('early-line');
+  expect(ran.content).not.toContain('late-line');
+});
+
 describe('job_output can wait', () => {
   it('returns as soon as new output arrives, not at the timeout', async () => {
     const executor = new ToolExecutor();

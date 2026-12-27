@@ -159,6 +159,17 @@ export function toolNameCandidate(name: string): string {
   return name.trim().replace(/:\d+$/, '').replace(/^(functions|tools?)[.:]/i, '');
 }
 
+/**
+ * The one tool a slightly wrong name stands for: a namespace prefix ("functions."), a numeric suffix (":0") and letter case
+ * taken off, then exactly one of the known tools has the name. Null when none has it, or more than one, so the answer names
+ * the suggestions instead of guessing.
+ */
+export function resolveToolAlias(name: string, known: readonly string[]): string | null {
+  const bare = name.trim().replace(/:\d+$/, '').replace(/^[A-Za-z_][\w-]*[.:]/, '').toLowerCase();
+  const matches = [...new Set(known)].filter((item) => item.toLowerCase() === bare);
+  return matches.length === 1 ? matches[0]! : null;
+}
+
 /** Name the tool the model almost certainly meant, instead of telling it only that its guess was wrong. */
 export function unknownToolMessage(name: string, known: readonly string[] = []): string {
   const candidate = toolNameCandidate(name);
@@ -287,11 +298,11 @@ export class ToolExecutor implements ToolHost {
     }
   }
 
-  /** Runs the real tool a wrapped name points at. A name that is not a registered tool even once wrapped is left alone and refused. */
+  /** Runs the real tool a wrong name points at, before permission is decided, so the checks see the real name. */
   private repairToolName(call: ToolCall): ToolCall {
     if (this.registry.get(call.name)) return call;
-    const candidate = toolNameCandidate(call.name);
-    return candidate !== call.name && this.registry.get(candidate) ? { ...call, name: candidate } : call;
+    const real = resolveToolAlias(call.name, this.registry.list().map((tool) => tool.name));
+    return real ? { ...call, name: real } : call;
   }
 
   /** read_file with `paths`: each file is a call of its own, so permission rules and secret checks see every path. */
