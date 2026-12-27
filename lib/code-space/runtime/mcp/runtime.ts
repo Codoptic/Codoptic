@@ -33,6 +33,17 @@ export interface RunMcpSeams {
   onHeld?: (server: string, held: HeldMcpTool[]) => Promise<boolean>;
 }
 
+/** The servers of a folder: its own files, the person's list and approved plugins. */
+export async function configuredServers(root: string, userFile?: string): Promise<{ servers: McpServerSpec[]; findings: string[] }> {
+  const config = await loadMcpServers(root, userFile);
+  const plugins = await loadPluginServers(root, userFile);
+  // A plugin cannot take a name the person's own servers use: the first one listed keeps it.
+  const taken = new Set(config.servers.map((server) => server.name));
+  const fresh = plugins.servers.filter((server) => !taken.has(server.name));
+  const clashes = plugins.servers.filter((server) => taken.has(server.name)).map((server) => `plugin server ${server.name} is not used: the name is taken`);
+  return { servers: [...config.servers, ...fresh], findings: [...config.findings, ...plugins.findings, ...clashes] };
+}
+
 /**
  * Starts the MCP servers for one run (MCP audit section 4 and F15). Only the project's and the user's configuration
  * files are read, strictly. A server starts only when the caller says the workspace is trusted and that server is
@@ -54,14 +65,7 @@ export async function startRunMcp(
   // Plugin servers join only when the person approved that plugin's exact files (plugins.ts).
   const loaded = seams.servers
     ? { servers: seams.servers, findings: [] as string[] }
-    : await loadMcpServers(root, userFile).then(async (config) => {
-        const plugins = await loadPluginServers(root, userFile);
-        // A plugin cannot take a name the person's own servers use: the first one listed keeps it.
-        const taken = new Set(config.servers.map((server) => server.name));
-        const fresh = plugins.servers.filter((server) => !taken.has(server.name));
-        const clashes = plugins.servers.filter((server) => taken.has(server.name)).map((server) => `plugin server ${server.name} is not used: the name is taken`);
-        return { servers: [...config.servers, ...fresh], findings: [...config.findings, ...plugins.findings, ...clashes] };
-      });
+    : await configuredServers(root, userFile);
   const manager = new McpManager({
     root,
     workspaceTrusted,

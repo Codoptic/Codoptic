@@ -10,7 +10,7 @@ import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, type McpToolAnnotations } from './annotations';
-import { rememberServerPrompts } from './serverPrompts';
+import { rememberOffers } from './serverOffers';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 
@@ -294,7 +294,7 @@ export class McpManager {
     const [resources, prompts] = await Promise.all([session.listResources().catch(() => []), session.listPrompts().catch(() => [])]);
     const spec = this.specs.get(server);
     // What the server offers as prompts is kept for the `/` list, so it can be shown without starting the server.
-    if (spec) rememberServerPrompts(this.options.root, spec, prompts, resources);
+    if (spec) await rememberOffers(spec, { prompts, resources }).catch(() => undefined);
     const taken = new Set([...this.catalogue.values()].filter((entry) => entry.server === server).map((entry) => entry.tool));
     const add = (tool: string, description: string, inputSchema: Record<string, unknown>) => {
       if (taken.has(tool)) return;

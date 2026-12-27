@@ -1,7 +1,8 @@
 import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import type { McpServerSpec } from './configFile';
-import { startRunMcp, type RunMcpSeams } from './runtime';
+import { configuredServers, startRunMcp, type RunMcpSeams } from './runtime';
+import { offersOf, type ServerOffers } from './serverOffers';
 import { untrustedFrame } from '@/lib/security/untrustedFrame';
 
 /**
@@ -20,12 +21,6 @@ export interface ServerPromptListing {
   spec: McpServerSpec;
 }
 
-interface Remembered {
-  spec: McpServerSpec;
-  prompts: Array<{ name: string; description: string; arguments: string[] }>;
-  resources: Array<{ uri: string; name: string; description: string; mimeType: string }>;
-}
-
 export interface ServerResourceListing {
   server: string;
   uri: string;
@@ -38,25 +33,18 @@ const MAX_RESOURCES_PER_MESSAGE = 3;
 
 const PLAIN_NAME = /^[A-Za-z0-9_.-]{1,64}$/;
 
-/** Keyed by folder and server name, for the life of the app. A server is remembered only after a run listed it. */
-const remembered = new Map<string, Remembered>();
-
-const keyOf = (root: string, server: string) => `${root}\0${server}`;
-
-export function rememberServerPrompts(root: string, spec: McpServerSpec, prompts: Remembered['prompts'], resources: Remembered['resources'] = []): void {
-  remembered.set(keyOf(root, spec.name), { spec, prompts: prompts.slice(0, 200), resources: resources.slice(0, 200) });
+/** The approved servers of this folder as they are configured now, each with what it offered when a run last connected it. */
+async function approvedOffers(root: string, trusted: boolean, seams: RunMcpSeams): Promise<Array<{ spec: McpServerSpec; offers: ServerOffers }>> {
+  if (!trusted) return [];
+  const { servers } = seams.servers ? { servers: seams.servers } : await configuredServers(root);
+  const known = await offersOf(servers.filter((spec) => !spec.disabled && PLAIN_NAME.test(spec.name)));
+  const approved = await Promise.all(known.map(({ spec }) => isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)).catch(() => false)));
+  return known.filter((_, i) => approved[i]);
 }
 
 /** The resources of approved servers in this folder, from what was remembered. Same approval rule as the prompts. */
-export async function listServerResources(root: string, trusted: boolean): Promise<ServerResourceListing[]> {
-  if (!trusted) return [];
-  const out: ServerResourceListing[] = [];
-  for (const [key, entry] of remembered) {
-    if (!key.startsWith(`${root}\0`) || entry.spec.disabled || !PLAIN_NAME.test(entry.spec.name)) continue;
-    if (!(await isMcpServerApproved(root, entry.spec.name, mcpServerFingerprint(entry.spec)).catch(() => false))) continue;
-    for (const resource of entry.resources) out.push({ server: entry.spec.name, uri: resource.uri, name: resource.name, spec: entry.spec });
-  }
-  return out;
+export async function listServerResources(root: string, trusted: boolean, seams: RunMcpSeams = {}): Promise<ServerResourceListing[]> {
+  return (await approvedOffers(root, trusted, seams)).flatMap(({ spec, offers }) => offers.resources.map((resource) => ({ server: spec.name, uri: resource.uri, name: resource.name, spec })));
 }
 
 /**
@@ -64,7 +52,9 @@ export async function listServerResources(root: string, trusted: boolean): Promi
  * text read is added after it. Returns null when the message names no listed resource.
  */
 export async function expandServerResources(text: string, root: string, trusted: boolean, seams: RunMcpSeams = {}): Promise<{ command: string; origin: 'mcp'; expanded: string } | null> {
-  const listed = await listServerResources(root, trusted);
+  // Checked before any configuration is read: most messages name no resource.
+  if (!/(^|\s)@[A-Za-z0-9_.-]+:/.test(text)) return null;
+  const listed = await listServerResources(root, trusted, seams);
   if (!listed.length) return null;
   const wanted = [...new Set(text.split(/\s+/).filter((word) => word.startsWith('@')).map((word) => word.slice(1)))];
   const found = wanted.map((key) => listed.find((item) => `${item.server}:${item.uri}` === key)).filter((item): item is ServerResourceListing => item !== undefined);
@@ -93,19 +83,10 @@ export async function expandServerResources(text: string, root: string, trusted:
 }
 
 /** The prompts of approved servers in this folder, from what was remembered. A server whose approval no longer matches is left out. */
-export async function listServerPrompts(root: string, trusted: boolean): Promise<ServerPromptListing[]> {
-  if (!trusted) return [];
-  const out: ServerPromptListing[] = [];
-  for (const [key, entry] of remembered) {
-    if (!key.startsWith(`${root}\0`) || entry.spec.disabled) continue;
-    if (!(await isMcpServerApproved(root, entry.spec.name, mcpServerFingerprint(entry.spec)).catch(() => false))) continue;
-    for (const prompt of entry.prompts) {
-      // The name is typed after the slash and shown in the list, so only plain names are offered.
-      if (!PLAIN_NAME.test(prompt.name) || !PLAIN_NAME.test(entry.spec.name)) continue;
-      out.push({ server: entry.spec.name, name: prompt.name, description: prompt.description, arguments: prompt.arguments, spec: entry.spec });
-    }
-  }
-  return out;
+export async function listServerPrompts(root: string, trusted: boolean, seams: RunMcpSeams = {}): Promise<ServerPromptListing[]> {
+  return (await approvedOffers(root, trusted, seams)).flatMap(({ spec, offers }) =>
+    // The name is typed after the slash and shown in the list, so only plain names are offered.
+    offers.prompts.filter((prompt) => PLAIN_NAME.test(prompt.name)).map((prompt) => ({ server: spec.name, name: prompt.name, description: prompt.description, arguments: prompt.arguments, spec })));
 }
 
 /** `key=value` pairs fill named arguments; other words fill the first declared argument not named. */
@@ -132,7 +113,8 @@ export async function expandServerPrompt(text: string, root: string, trusted: bo
   const trimmed = text.trim();
   if (!trimmed.startsWith('/')) return null;
   const token = trimmed.split(/\s/, 1)[0]!.slice(1);
-  const listed = (await listServerPrompts(root, trusted)).find((item) => `${item.server}:${item.name}` === token);
+  if (!token.includes(':')) return null;
+  const listed = (await listServerPrompts(root, trusted, seams)).find((item) => `${item.server}:${item.name}` === token);
   if (!listed) return null;
   const args = parseServerPromptArgs(trimmed.slice(token.length + 1), listed.arguments);
   const command = `${listed.server}:${listed.name}`;
