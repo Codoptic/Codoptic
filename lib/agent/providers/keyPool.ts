@@ -66,6 +66,12 @@ const INVALID_CAP_MS = 24 * 60 * 60_000;
 const HEALTH_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const FORBIDDEN_MS = 10 * 60_000;
 const RATE_LIMIT_DEFAULT_MS = 15_000;
+/**
+ * NVIDIA answers 429 with no time to wait when one model is full, on some keys and not on others at the same moment, while its
+ * other models answer on every key (27 Dec 2026: Super refused on two keys of six, Lightning on none of 43 calls). So only that
+ * model rests on that key, and briefly. Resting the whole key for 15 s emptied the pool for everything after six such answers.
+ */
+const MODEL_FULL_MS = 4_000;
 const RATE_LIMIT_CAP_MS = 5 * 60_000;
 const TRANSIENT_MS = 10_000;
 
@@ -160,6 +166,8 @@ interface Slot {
   lastError?: string;
   /** Models this key's account cannot call (404), with when to try again. */
   modelBlocks: Map<string, number>;
+  /** Models that were full on this key a moment ago, with when to ask again. */
+  modelFull: Map<string, number>;
 }
 
 export interface KeyLease {
@@ -286,16 +294,16 @@ export class KeyPool {
       }
       for (let i = 0; i < this.slots.length; i++) {
         const slot = this.slots[(this.cursor + i) % this.slots.length]!;
-        if (slot.invalidUntil > now || slot.benchedUntil > now || opts.exclude?.has(slot.index)) continue;
+        if (slot.invalidUntil > now || restsUntil(slot, model) > now || opts.exclude?.has(slot.index)) continue;
         if (blockedFor(slot, model, now)) continue;
         if (slot.inFlight >= this.maxConcurrencyPerKey) continue;
         this.cursor = (this.cursor + i + 1) % this.slots.length;
         slot.inFlight++;
         return this.lease(slot, model);
       }
-      const nextFree = Math.min(...usable.map((s) => (s.benchedUntil > now ? s.benchedUntil - now : Number.POSITIVE_INFINITY)));
+      const nextFree = Math.min(...usable.map((s) => (restsUntil(s, model) > now ? restsUntil(s, model) - now : Number.POSITIVE_INFINITY)));
       const remaining = deadline - now;
-      const onlyBusy = opts.maxWaitMs === undefined && usable.some((s) => s.benchedUntil <= now);
+      const onlyBusy = opts.maxWaitMs === undefined && usable.some((s) => restsUntil(s, model) <= now);
       if (remaining <= 0 && !onlyBusy) {
         throw new KeyPoolExhaustedError(
           `All ${this.id} keys are busy or rate limited.`,
@@ -396,6 +404,8 @@ export class KeyPool {
       );
     } else if (status === 403) {
       slot.benchedUntil = now + FORBIDDEN_MS;
+    } else if (status === 429 && this.id === 'nvidia' && model && !(outcome.retryAfterMs ?? retryAfterOf(outcome.error))) {
+      slot.modelFull.set(model, now + MODEL_FULL_MS);
     } else if (status === 429) {
       // A gateway whose upstreams are out of quota is not limiting this key: a long bench would also block the models
       // that still answer on it.
@@ -443,6 +453,7 @@ function makeSlot(key: string, index: number, name?: string): Slot {
   for (const [model, until] of Object.entries(stored?.models ?? {})) if (typeof until === 'number' && until > now) modelBlocks.set(model, until);
   return {
     modelBlocks,
+    modelFull: new Map(),
     key,
     index,
     name,
@@ -452,6 +463,10 @@ function makeSlot(key: string, index: number, name?: string): Slot {
     inFlight: 0,
     lastError: stored?.lastError,
   };
+}
+
+function restsUntil(slot: Slot, model: string | undefined): number {
+  return Math.max(slot.benchedUntil, (model && slot.modelFull.get(model)) || 0);
 }
 
 function blockedFor(slot: Slot, model: string | undefined, now: number): boolean {

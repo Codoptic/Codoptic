@@ -424,7 +424,8 @@ async function runCode(
   };
   if (options.resumedFrom && request.autonomy === 'suggest_only') await restoreProposals(ctx, await savedProposals(options.resumedFrom, root));
   emit({ type: 'coverage_updated', contract: ctx.implementationContract! });
-  emit({
+  // Another agent has no tool that fills this in, so the line would stand there unanswered.
+  if (!request.agent) emit({
     type: 'agent_status',
     status: {
       id: `status:${runId}:contract`,

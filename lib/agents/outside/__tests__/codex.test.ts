@@ -47,6 +47,11 @@ async function scenario(turnId, text) {
     usage(turnId, 15);
     usage(turnId, 15);
     finish(turnId, 'completed');
+  } else if (word === 'two') {
+    note('item/agentMessage/delta', { threadId: thread, turnId, itemId: 'm1', delta: 'I will look.' });
+    note('item/agentMessage/delta', { threadId: thread, turnId, itemId: 'm2', delta: 'All ' });
+    note('item/agentMessage/delta', { threadId: thread, turnId, itemId: 'm2', delta: 'done.' });
+    finish(turnId, 'completed');
   } else if (word === 'tools') {
     note('item/started', { threadId: thread, turnId, startedAtMs: 1, item: { type: 'commandExecution', id: 'c1', command: 'ls', cwd: '/x', commandActions: [], status: 'inProgress' } });
     note('item/completed', { threadId: thread, turnId, completedAtMs: 2, item: { type: 'commandExecution', id: 'c1', command: 'ls', cwd: '/x', commandActions: [], status: 'completed', aggregatedOutput: 'a.txt\\n', exitCode: 0 } });
@@ -108,6 +113,7 @@ rl.on('line', (line) => {
     case 'thread/start':
     case 'thread/resume': {
       thread = msg.method === 'thread/start' ? 'thr-' + (++threadCount) : p.threadId;
+      if (msg.method === 'thread/resume') setTimeout(() => usage('turn-old', 7), 0);
       return write({ id: msg.id, result: { thread: { id: thread, cliVersion: '0.166.0' }, model: 'gpt-5', modelProvider: 'openai', cwd: p.cwd, approvalPolicy: p.approvalPolicy, approvalsReviewer: 'user', sandbox: { type: 'workspaceWrite' }, reasoningEffort: 'medium' } });
     }
     case 'turn/start': {
@@ -201,6 +207,19 @@ describe("Codex as another agent's program", () => {
     const methods = (await readLog()).map((line) => line.method);
     expect(methods).toContain('thread/resume');
     expect(methods).not.toContain('thread/start');
+  });
+
+  it('does not count the last reply again when it goes on with a conversation', async () => {
+    const session = await open(await fake(), { resume: 'thr-old' });
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(usages()).toEqual([]);
+    await session.send('hello');
+    expect(usages()).toHaveLength(1);
+  });
+
+  it("ends a turn with its last message's words only", async () => {
+    const session = await open(await fake());
+    expect(await session.send('two messages')).toEqual({ end: 'done', text: 'All done.' });
   });
 
   it('steers a running turn, which then reads the new message', async () => {

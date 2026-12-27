@@ -34,7 +34,7 @@ const prefixes = new Map<string, string | null>();
 
 async function git(root: string, args: string[]): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync('git', args, { cwd: root, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
+    const { stdout } = await execFileAsync('git', args, { cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, timeout: 30_000, maxBuffer: 32 * 1024 * 1024 });
     return stdout;
   } catch {
     return null;

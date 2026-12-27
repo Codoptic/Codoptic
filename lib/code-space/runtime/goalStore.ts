@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { sleptBetween } from './macSleep';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -252,14 +253,17 @@ export function updateOwnRecord(record: Pick<GoalRecord, 'kind' | 'sessionId'>, 
   return record.kind === 'run' ? updateRun(record.sessionId, change) : updateGoal(record.sessionId, change);
 }
 
+/** How long the current run has worked, without the time this computer slept. */
+const workedSince = (startedAt: number, until: number) => Math.max(0, until - startedAt - sleptBetween(startedAt, until));
+
 /** Working time left, counting the current run up to `now`. */
 export function goalTimeLeft(goal: GoalRecord, now = Date.now()): number {
-  return goal.maxMs - goal.usedMs - (goal.runStartedAt ? Math.max(0, now - goal.runStartedAt) : 0);
+  return goal.maxMs - goal.usedMs - (goal.runStartedAt ? workedSince(goal.runStartedAt, now) : 0);
 }
 
 /** Moves the current run's time into the total. `until` is when it was last working (a restart does not count the time it was down). */
 export function closeRunTime(goal: GoalRecord, until = Date.now()): void {
-  if (goal.runStartedAt) goal.usedMs += Math.max(0, until - goal.runStartedAt);
+  if (goal.runStartedAt) goal.usedMs += workedSince(goal.runStartedAt, until);
   goal.runStartedAt = undefined;
 }
 
@@ -268,6 +272,26 @@ export function goalView(goal: GoalRecord) {
   return {
     condition: goal.condition, status: goal.status, note: goal.note, maxMs: goal.maxMs, usedMs: goal.maxMs - goalTimeLeft(goal),
     checkCount: goal.checkCount, lastCheck: goal.checks.at(-1), runId: goal.runId, updatedAt: goal.updatedAt,
+    ...(goal.mission ? { mission: missionView(goal.checklist ?? [], goal.mission) } : {}),
   };
 }
+
+const ROUNDS_VIEWED = 12;
+
+/** The mission document's facts for a page or a phone, short enough to travel with every event. */
+function missionView(doneWhen: string[], mission: GoalMission) {
+  const unmet = new Set(mission.unmet);
+  return {
+    /** The document in the project. */
+    file: mission.file,
+    doneWhen: doneWhen.map((text, index) => ({ text: text.slice(0, 400), state: mission.unmet === undefined ? ('waiting' as const) : unmet.has(index + 1) ? ('open' as const) : ('shown' as const) })),
+    checks: mission.checks.map((check) => ({ command: check.command.slice(0, 200), by: check.by, result: check.last?.result, at: check.last?.at })),
+    /** Found on the way. */
+    items: mission.items.map((item) => ({ ...item, text: item.text.slice(0, 300) })),
+    outOfScope: mission.outOfScope.map((text) => text.slice(0, 300)),
+    rounds: mission.rounds.slice(-ROUNDS_VIEWED).map((round) => ({ ...round, note: round.note.slice(0, 300) })),
+    roundCount: mission.roundCount,
+  };
+}
+export type MissionView = ReturnType<typeof missionView>;
 export type GoalView = ReturnType<typeof goalView>;

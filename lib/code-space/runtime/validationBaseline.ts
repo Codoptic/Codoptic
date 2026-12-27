@@ -45,7 +45,7 @@ export function isDocumentationOnlyChange(paths: string[]): boolean {
  */
 export async function gitChangedPaths(root: string): Promise<string[] | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['status', '--porcelain', '-uall', '-z'], { cwd: root, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    const { stdout } = await execFileAsync('git', ['status', '--porcelain', '-uall', '-z'], { cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
     const entries = stdout.split('\0').filter(Boolean);
     const paths: string[] = [];
     for (let index = 0; index < entries.length; index += 1) {

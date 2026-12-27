@@ -340,6 +340,8 @@ async function tellOfUse(settings: AlertSettings, secrets: Awaited<ReturnType<ty
   const message: AlertMessage = { headline: title, project: 'Budgets', task, body: text, choices: [], urgent: false };
   if (settings.ntfy.enabled && settings.ntfy.events.budgetUsed) sends.push(sendNtfy(settings, secrets, ntfyMessage(message)));
   if (settings.email.enabled && settings.email.events.budgetUsed) sends.push(sendEmail(settings, secrets, mailMessage(message)));
+  // A paired phone hears of it as of a run that is stuck: work may be held up by it. A later note about the same one replaces the earlier.
+  sends.push(import('@/lib/remote/push').then(async ({ pushToPhones }) => void (await pushToPhones({ title, body: text, path: '/phone', tag: `use:${task}` }, 'stuck'))));
   const failed = (await Promise.allSettled(sends)).find((result) => result.status === 'rejected');
   if (failed) throw failed.reason;
 }

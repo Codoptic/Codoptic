@@ -5,6 +5,9 @@
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== 'nodejs') return;
+  // Looking at a project must not lock its git index: an agent's own `git add` at that moment failed with "index.lock: File exists".
+  process.env.GIT_OPTIONAL_LOCKS ??= '0';
+  (await import('@/lib/code-space/runtime/macSleep')).watchForSleep();
   // Runs that recorded their own ending may not have written their last event yet (a Stop that raced the restart), so their logs are left alone.
   const { endedByItself, listRunRecords } = await import('@/lib/code-space/runtime/runIndex');
   const ended = new Set((await listRunRecords(() => false, Number.POSITIVE_INFINITY)).filter(endedByItself).map((run) => run.runId));
