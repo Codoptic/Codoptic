@@ -1,7 +1,8 @@
 import { redactSecretText } from '@/lib/security/secrets';
 import { backgroundJobsOfRun, getBackgroundJob, jobControllers, STOPPED_BY_PERSON } from './backgroundJobs';
 import { getEventStore } from './eventStore';
-import { helpersForRun, helperViewsFromEvents, type HelperState } from './helperBoard';
+import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState } from './helperBoard';
+import { todoBoardOfRun } from './todoBoard';
 import { helperWorkOf, readHelperWork, stopHelperWork, type HelperStep } from './helperWork';
 import { abortRun, getRunAbortSignal } from './runAbortRegistry';
 import { listRunRecords, type RunIndexRecord } from './runIndex';
@@ -10,12 +11,12 @@ import { listRunRecords, type RunIndexRecord } from './runIndex';
  * Everything one conversation has going beside its own reply, in one list: helpers, commands left running, and runs it started in
  * other conversations. The person opens one to see what it is doing, and stops one or all of them.
  */
-export type TaskState = 'running' | 'done' | 'failed' | 'stopped' | 'lost';
+export type TaskState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'lost';
 
 export interface TaskRow {
-  /** `helper:<run>/<id>`, `command:<job id>` or `run:<run id>`. */
+  /** `helper:<run>/<id>`, `command:<job id>`, `run:<run id>` or `item:<run>/<todo id>`. */
   id: string;
-  kind: 'helper' | 'command' | 'run';
+  kind: 'helper' | 'command' | 'run' | 'item';
   title: string;
   /** Who does it: a helper's role, or the project a run works in. */
   by?: string;
@@ -48,6 +49,14 @@ const HELPER: Record<HelperState, { state: TaskState; note?: string }> = {
 };
 /** Finished rows sent to the page. The rest are in the run's own log. */
 const FINISHED_SHOWN = 100;
+
+/** A helper's latest note, as the task list words it: a quiet helper says so, a question or blocker says what it is. */
+const NOTE_WORD: Record<HelperNote['kind'], string> = { question: 'Asks', blocker: 'Blocked', finding: 'Found', quiet: 'Quiet' };
+function helperNoteText(helper: { quietMinutes?: number; note?: HelperNote; state: HelperState }): string | undefined {
+  if (helper.state !== 'running') return undefined;
+  if (helper.quietMinutes !== undefined) return `Quiet for ${helper.quietMinutes} min`;
+  return helper.note ? `${NOTE_WORD[helper.note.kind]}: ${firstLine(helper.note.text, 160)}` : undefined;
+}
 
 const isLive = (runId: string) => getRunAbortSignal(runId)?.aborted === false;
 const firstLine = (text: string, limit: number) => {
@@ -82,12 +91,37 @@ async function helperRows(runId: string): Promise<TaskRow[]> {
     title: firstLine(helper.task, 240),
     by: helper.role,
     ...HELPER[helper.state],
+    ...(helperNoteText(helper) ? { note: helperNoteText(helper) } : {}),
     startedAt: helper.startedAt ?? 0,
     endedAt: helper.endedAt,
     files: helper.files,
     canStop: helper.state === 'running' && isLive(runId),
     canMessage: helper.state === 'running' && isLive(runId) && Boolean(controls) && tracked.some((view) => view.id === helper.id),
   }));
+}
+
+/**
+ * The run's shared task list, for the items helpers take on: an item with an owner or a dependency. Open items nobody has
+ * claimed are not listed; the main agent's own plan is shown in the chat.
+ */
+function itemRows(runId: string): TaskRow[] {
+  const board = todoBoardOfRun(runId);
+  if (!board) return [];
+  return board.list().filter((item) => item.owner || item.dependsOn?.length).map((item): TaskRow => {
+    const waiting = board.waitingOn(item);
+    const state: TaskState = item.done ? 'done' : item.owner ? 'running' : 'waiting';
+    const note = item.done ? undefined : waiting.length ? `Waits for ${waiting.join(', ')}` : item.owner ? undefined : 'Open, not claimed';
+    return {
+      id: `item:${runId}/${item.id}`,
+      kind: 'item',
+      title: firstLine(item.text, 240),
+      by: item.owner ? `helper ${item.owner}` : undefined,
+      state,
+      ...(note ? { note } : {}),
+      startedAt: item.updatedAt,
+      canStop: false,
+    };
+  });
 }
 
 function commandRows(runId: string): TaskRow[] {
@@ -127,10 +161,10 @@ async function runsOf(sessionId: string, runId?: string) {
 export async function listTasks(sessionId: string, runId?: string): Promise<{ running: TaskRow[]; finished: TaskRow[] }> {
   const { own, started } = await runsOf(sessionId, runId);
   const helpers = (await Promise.all(own.slice(0, PAST_RUNS).map(helperRows))).flat();
-  const rows = [...helpers, ...own.flatMap(commandRows), ...started.map(startedRow)];
+  const rows = [...helpers, ...own.flatMap(commandRows), ...own.flatMap(itemRows), ...started.map(startedRow)];
   return {
-    running: rows.filter((row) => row.state === 'running').sort((a, b) => a.startedAt - b.startedAt),
-    finished: rows.filter((row) => row.state !== 'running').sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)).slice(0, FINISHED_SHOWN),
+    running: rows.filter((row) => row.state === 'running' || row.state === 'waiting').sort((a, b) => a.startedAt - b.startedAt),
+    finished: rows.filter((row) => row.state !== 'running' && row.state !== 'waiting').sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt)).slice(0, FINISHED_SHOWN),
   };
 }
 
@@ -155,6 +189,10 @@ export async function readTask(sessionId: string, runId: string | undefined, id:
     return job ? { text: `$ ${redactSecretText(job.command.length > MAX_COMMAND_SHOWN ? `${job.command.slice(0, MAX_COMMAND_SHOWN)} …` : job.command)}\n${redactSecretText(job.output)}` } : null;
   }
   if (row.kind === 'run') return { text: row.note ?? '' };
+  if (row.kind === 'item') {
+    const item = todoBoardOfRun(id.slice('item:'.length, id.lastIndexOf('/')))?.list().find((candidate) => candidate.id === id.slice(id.lastIndexOf('/') + 1));
+    return { text: [item?.text ?? row.title, row.note ?? ''].filter(Boolean).join('\n') };
+  }
   const helper = helperParts(id);
   const seen = readHelperWork(helper.runId, helper.helperId);
   const controls = helpersForRun(helper.runId);

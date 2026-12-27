@@ -83,6 +83,7 @@ import {
   waitSubagentsTool,
   writePlanArtifactTool,
 } from './tools/planTools';
+import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool } from './tools/helperTools';
 import { computer } from './tools/computerTool';
 import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
@@ -468,10 +469,15 @@ export class ToolExecutor implements ToolHost {
           return await recordVerdict(call, ctx);
         case 'record_decision':
           return await recordDecision(call, ctx);
+        // A helper claims from the run's list and updates only its own item; the main agent writes the list.
         case 'todo_write':
-          return todoWrite(this, call, ctx);
+          return ctx.isSubagent ? helperTodoWriteRefused() : todoWrite(this, call, ctx);
         case 'todo_update':
-          return todoUpdate(this, call, ctx);
+          return ctx.isSubagent ? helperTodoUpdate(call, ctx) : todoUpdate(this, call, ctx);
+        case 'todo_claim':
+          return todoClaimTool(call, ctx);
+        case 'tell_main':
+          return tellMainTool(call, ctx);
         case 'declare_work':
           return declareWork(this, call, ctx);
         case 'mark_requirement':

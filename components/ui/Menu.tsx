@@ -51,11 +51,13 @@ interface MenuProps {
   offer?: (typed: string) => MenuItem | null;
   /** One line above the list. */
   note?: string;
+  /** Something that stays under the list, such as a setting that is not an item. */
+  footer?: ReactNode;
   onOpen?: () => void;
 }
 
 /** A list of actions or a pick-one list, opened from any button. Arrows move, an item's key chooses it, other letters jump, Escape closes and gives focus back. */
-export function Menu({ label, items, trigger, side = 'bottom', align = 'end', width = 240, search, offer, note, onOpen }: MenuProps) {
+export function Menu({ label, items, trigger, side = 'bottom', align = 'end', width = 240, search, offer, note, footer, onOpen }: MenuProps) {
   const [typed, setTyped] = useState('');
   const [open, setOpen] = useState(false);
   const [inside, setInside] = useState<string | null>(null);
@@ -236,6 +238,7 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
                 </button>
               </Fragment>
             ))}
+            {footer && <div className="mt-1 border-t border-ink-700 px-2 pb-1 pt-2">{footer}</div>}
           </div>,
           document.body,
         )}

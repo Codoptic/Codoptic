@@ -55,6 +55,8 @@ export const AgentRuntimeRequestSchema = z.object({
   localTemperature: z.number().min(0).max(2).optional(),
   localContextWindow: z.number().int().min(2_048).max(2_000_000).optional(),
   openTabs: z.array(z.string()).default([]),
+  /** Work in the run's own copy of the project (a git worktree on its own branch), so another run in the same project does not clash. */
+  ownCopy: z.boolean().optional(),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
   /** The most changes the run may make, when the caller sets one (the CLI's --max-tool-calls). None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),

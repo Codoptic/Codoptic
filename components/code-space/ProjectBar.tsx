@@ -2,7 +2,7 @@
 
 import { ChevronDown, CloudDownload, Folder, FolderInput, GitBranch, GitBranchPlus, LoaderCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Menu, type MenuItem } from '@/components/ui';
+import { Menu, Switch, type MenuItem } from '@/components/ui';
 import { fetchBranches, switchToBranch, type BranchChoice } from '@/lib/code-space/client/branchRequests';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 
@@ -15,12 +15,14 @@ export interface ProjectBarProps {
   onBranchSwitched: () => void;
   /** A run is working in the open project, so its branch stays as it is. */
   locked: boolean;
+  /** Whether the conversation's runs work in their own copy of the project. Not offered for a folder that is not a git repository. */
+  ownCopy?: { on: boolean; onChange: (on: boolean) => void };
 }
 
 const CHIP = 'ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 hover:text-ink-100 aria-expanded:bg-ink-800 aria-expanded:text-ink-100';
 
 /** Under the message box: which folder the agent works in, and which branch. Each is a menu. */
-export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFolder, onBranchSwitched, locked }: ProjectBarProps) {
+export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFolder, onBranchSwitched, locked, ownCopy }: ProjectBarProps) {
   const root = activeProject?.rootPath;
   const branch = activeProject?.git?.branch;
   const [branches, setBranches] = useState<{ root: string; list: BranchChoice[] } | null>(null);
@@ -89,6 +91,9 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
             onOpen={() => void load()}
             items={branchItems}
             note={locked ? 'A run is working in this project. You can switch when it ends.' : undefined}
+            footer={ownCopy ? (
+              <Switch label="Work in its own copy" hint="Runs on a separate branch, so runs here do not share files." checked={ownCopy.on} disabled={locked} onChange={ownCopy.onChange} />
+            ) : undefined}
             offer={(typed) => (locked || list.some((item) => item.name === typed) ? null : { id: 'create', label: `New branch “${typed}”`, hint: `Starts from ${branch}`, icon: GitBranchPlus, tone: 'go', onSelect: () => void go(typed, true) })}
             trigger={(props) => (
               <button {...props} type="button" disabled={busy} aria-label={`Branch: ${branch}${changed ? `, ${changed} files changed` : ''}. Switch`} className={CHIP}>

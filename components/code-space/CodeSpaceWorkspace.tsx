@@ -158,6 +158,13 @@ export function CodeSpaceWorkspace() {
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? null;
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? null;
   const activeSession = sessions.find((session) => session.id === activeSessionId && session.projectId === activeProjectId) ?? null;
+  // Before a conversation exists, its own-copy choice is held here until its first message creates it.
+  const [ownCopyDraft, setOwnCopyDraft] = useState(false);
+  const ownCopyOn = activeSession ? Boolean(activeSession.ownCopy) : ownCopyDraft;
+  const setOwnCopy = (on: boolean) => {
+    if (activeSession) patchSession(activeSession.id, (current) => ({ ...current, ownCopy: on, updatedAt: Date.now() }));
+    else setOwnCopyDraft(on);
+  };
 
   useEffect(() => {
     projectsRef.current = projects;
@@ -953,7 +960,7 @@ export function CodeSpaceWorkspace() {
           projectKnowledgeGraph={activeProjectKnowledgeGraph}
           activeProjectName={activeProject?.name}
           projectRootPath={activeProject?.rootPath ?? undefined}
-          projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch() }}
+          projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch(), ownCopy: activeProject?.git ? { on: ownCopyOn, onChange: setOwnCopy } : undefined }}
           isRunning={agentRunning}
           reattached={sessionReattached}
           reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}

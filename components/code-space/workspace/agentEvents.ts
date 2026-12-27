@@ -40,7 +40,7 @@ export interface AgentEventDeps {
   onRunId: (runId: string) => void;
 
   /** Lifecycle hooks supplied by the run lifecycle. */
-  failRun: (message: string, options?: { buildFailed?: boolean }) => void;
+  failRun: (message: string, options?: { buildFailed?: boolean; offerOwnCopy?: boolean }) => void;
   markTerminal: () => void;
   setPlanBuildStatus: (status: 'available' | 'running' | 'completed' | 'failed') => void;
 }
@@ -350,6 +350,19 @@ function handleStructuredEvent(
       status: statusForRuntimePhase(payload.phase, current.status),
       updatedAt: Date.now(),
     }));
+  } else if (inner.type === 'run.worktree') {
+    const payload = inner.payload as { branch?: unknown } | undefined;
+    if (typeof payload?.branch === 'string') {
+      deps.patchSession(deps.sessionId, (current) => ({ ...current, ownCopy: true, copyBranch: payload.branch as string, copyEnd: undefined, updatedAt: Date.now() }));
+    }
+  } else if (inner.type === 'run.worktree.ended') {
+    const payload = inner.payload as { files?: unknown; removed?: unknown; problem?: unknown } | undefined;
+    const files = Array.isArray(payload?.files) ? payload.files.filter((file): file is string => typeof file === 'string') : [];
+    deps.patchSession(deps.sessionId, (current) => ({
+      ...current,
+      copyEnd: { files, removed: payload?.removed === true, ...(typeof payload?.problem === 'string' ? { problem: payload.problem } : {}) },
+      updatedAt: Date.now(),
+    }));
   } else if (inner.type === 'run.completed') {
     deps.markTerminal();
     applyRunCompleted(deps, inner.payload as { status?: string; phase?: string });
@@ -573,7 +586,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       return;
     case 'agent_error':
       deps.markTerminal();
-      deps.failRun(event.message);
+      deps.failRun(event.message, event.offerOwnCopy ? { offerOwnCopy: true } : undefined);
       deps.setPlanBuildStatus(deps.buildPlanPath ? 'failed' : 'available');
       return;
     default:
@@ -665,7 +678,7 @@ export function handleValidationEvent(event: AgentSSEEvent, deps: AgentEventDeps
       return;
     case 'agent_error':
       deps.markTerminal();
-      deps.failRun(event.message);
+      deps.failRun(event.message, event.offerOwnCopy ? { offerOwnCopy: true } : undefined);
       return;
     default:
       return;

@@ -26,6 +26,8 @@ const StartBody = z
       })
       .strict()
       .optional(),
+    /** Work in the run's own copy of the project, on its own branch. */
+    ownCopy: z.boolean().optional(),
   })
   .strict()
   .refine((value) => !value.goal || value.mode === 'code', { message: 'A goal needs mode code.', path: ['goal'] });
@@ -48,8 +50,10 @@ export async function POST(req: Request) {
     prompt: parsed.data.prompt,
     mode: parsed.data.mode,
     goal: parsed.data.goal,
+    ownCopy: parsed.data.ownCopy,
   });
-  // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it.
-  if (!started.ok) return Response.json({ error: started.error }, { status: started.refusal === 'project_busy' ? 409 : started.refusal === 'run_limit' ? 429 : 500 });
+  // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it. A busy git project can also start
+  // its own copy, which the caller is told it may do.
+  if (!started.ok) return Response.json({ error: started.error, ...(started.offerOwnCopy ? { offerOwnCopy: true } : {}) }, { status: started.refusal === 'project_busy' ? 409 : started.refusal === 'run_limit' ? 429 : 500 });
   return Response.json({ runId: started.runId }, { status: 201 });
 }

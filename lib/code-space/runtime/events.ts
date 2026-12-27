@@ -2,6 +2,9 @@ export type AgentEventType =
   | 'session.created'
   | 'session.updated'
   | 'run.created'
+  /** A run's own copy of the project: its branch, what was linked or copied into it, and what was left behind (sessionCopy.ts). */
+  | 'run.worktree'
+  | 'run.worktree.ended'
   | 'run.started'
   | 'run.paused'
   | 'run.cancelled'

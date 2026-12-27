@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUp, Bot, ChevronRight, CircleCheck, CircleSlash, CircleX, LoaderCircle, MessageSquare, SquareTerminal, Square, Unplug, Workflow, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Bot, ChevronRight, CircleCheck, CircleSlash, CircleX, ListTodo, LoaderCircle, MessageSquare, SquareTerminal, Square, Unplug, Workflow, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -12,9 +12,11 @@ const KIND: Record<TaskRow['kind'], { icon: LucideIcon; word: string }> = {
   helper: { icon: Bot, word: 'Helper' },
   command: { icon: SquareTerminal, word: 'Command' },
   run: { icon: Workflow, word: 'Run' },
+  item: { icon: ListTodo, word: 'Task' },
 };
 const STATE: Record<TaskState, { icon: LucideIcon; tone: string; word: string }> = {
   running: { icon: LoaderCircle, tone: 'text-accent-warm', word: 'Working' },
+  waiting: { icon: CircleSlash, tone: 'text-ink-400', word: 'Waiting' },
   done: { icon: CircleCheck, tone: 'text-accent-cool', word: 'Done' },
   failed: { icon: CircleX, tone: 'text-danger', word: 'Failed' },
   stopped: { icon: CircleSlash, tone: 'text-ink-400', word: 'Stopped' },

@@ -1,0 +1,371 @@
+import { spawnSync } from 'node:child_process';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { isRepositoryTop, removeWorktree, worktreePath } from './worktreeManager';
+
+/**
+ * A conversation's own copy of the project: a git worktree on one branch per conversation, so conversations in one project
+ * never write the same files. Its runs save their changes on that branch; the copy folder goes when git holds nothing of it,
+ * and the next run of the conversation puts it back on the same branch.
+ */
+export interface SessionCopy {
+  /** The copy's folder, under the project's state folder. */
+  path: string;
+  branch: string;
+  /** The commit this run started from (the branch's tip at the start of the run). */
+  base: string;
+  /** Folders the copy links to the project's (installed dependencies). Never committed. */
+  links: string[];
+  /** Files brought from the project (listed in its own config). */
+  copied: string[];
+}
+
+export type SessionCopyStart =
+  | { ok: true; copy: SessionCopy; mainRoot: string; notBrought: string[]; from?: string }
+  | { ok: false; reason: string };
+
+export interface SessionCopyEnd {
+  branch: string;
+  files: string[];
+  /** The copy folder is gone; false when it holds work git does not keep, so it stays. */
+  removed: boolean;
+  problem?: string;
+}
+
+const SAVE_OPTIONS = ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+
+/** The person's own git identity, since these commits end up in their history. A stand-in only where none is set. */
+function identityFor(dir: string): string[] {
+  const set = (key: string) => gitIn(dir, ['config', '--get', key]).stdout.trim().length > 0;
+  return set('user.name') && set('user.email') ? SAVE_OPTIONS : [...SAVE_OPTIONS, '-c', 'user.name=Codoptic', '-c', 'user.email=run@codoptic.invalid'];
+}
+
+/** The conversation's copy id: a readable part and a short hash, so two ids that differ only in punctuation do not share a copy. */
+export function copyIdFor(sessionId: string): string {
+  const readable = sessionId.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 40) || 'session';
+  return `session-${readable}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 8)}`;
+}
+
+export const copyBranchFor = (sessionId: string): string => `codoptic/${copyIdFor(sessionId)}`;
+
+/** What the project folder was on when the copy was first made: the branch a merge goes back into. */
+interface CopyRecord {
+  sessionId: string;
+  branch: string;
+  from?: string;
+}
+
+const recordFile = (root: string, sessionId: string) => projectStatePath(root, 'session-copies', `${copyIdFor(sessionId)}.json`);
+
+function readRecord(root: string, sessionId: string): CopyRecord | undefined {
+  try {
+    return JSON.parse(readFileSync(recordFile(root, sessionId), 'utf8')) as CopyRecord;
+  } catch {
+    return undefined;
+  }
+}
+
+function writeRecord(root: string, record: CopyRecord): void {
+  const file = recordFile(root, record.sessionId);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify(record), 'utf8');
+}
+
+/** One relative path inside the project: no absolute paths, no "..", no git folder. */
+function safeRelative(entry: unknown): string | undefined {
+  if (typeof entry !== 'string') return undefined;
+  const clean = path.posix.normalize(entry.trim().replace(/\\/g, '/').replace(/\/+$/, ''));
+  if (!clean || clean === '.' || clean.startsWith('/') || clean.split('/').includes('..') || clean === '.git' || clean.startsWith('.git/')) return undefined;
+  return clean;
+}
+
+function isDirectory(file: string): boolean {
+  try {
+    return statSync(file).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(file: string): boolean {
+  try {
+    return statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** The entries the project asks for: `.codoptic/worktree.json` ({ link, copy }) and `.worktreeinclude` (one path a line). */
+function listedEntries(root: string): { link: string[]; copy: string[] } {
+  const link: string[] = [];
+  const copy: string[] = [];
+  try {
+    const json = JSON.parse(readFileSync(path.join(root, '.codoptic', 'worktree.json'), 'utf8')) as { link?: unknown; copy?: unknown };
+    for (const entry of Array.isArray(json.link) ? json.link : []) {
+      const clean = safeRelative(entry);
+      if (clean) link.push(clean);
+    }
+    for (const entry of Array.isArray(json.copy) ? json.copy : []) {
+      const clean = safeRelative(entry);
+      if (clean) copy.push(clean);
+    }
+  } catch {
+    // No config, or it is not JSON: nothing is listed.
+  }
+  try {
+    for (const line of readFileSync(path.join(root, '.worktreeinclude'), 'utf8').split('\n')) {
+      if (line.trim().startsWith('#')) continue;
+      const clean = safeRelative(line);
+      if (!clean) continue;
+      // A folder is linked and a file copied: the project's own listing names the entry, not the kind.
+      (isDirectory(path.join(root, clean)) ? link : copy).push(clean);
+    }
+  } catch {
+    // No include file.
+  }
+  return { link: [...new Set(link)], copy: [...new Set(copy)] };
+}
+
+/** True when git ignores the entry. Only ignored folders are linked, so a tracked one is never shadowed. */
+function ignoredByGit(root: string, entry: string): boolean {
+  return spawnSync('git', ['check-ignore', '-q', entry], { cwd: root }).status === 0;
+}
+
+/**
+ * Brings what a copy needs and nothing more: the folders the project lists (linked, if git ignores them) and the files it
+ * lists (copied). Entries already in the copy are left as they are. An environment file that is not listed is named back.
+ */
+export function bringEssentials(root: string, dest: string): { links: string[]; copied: string[]; notBrought: string[] } {
+  const { link, copy } = listedEntries(root);
+  // Installed packages: without them no test or build runs in the copy, so they are linked even when nothing is listed.
+  if (!link.includes('node_modules') && isDirectory(path.join(root, 'node_modules')) && ignoredByGit(root, 'node_modules/')) link.push('node_modules');
+  const links: string[] = [];
+  const copied: string[] = [];
+  const notBrought: string[] = [];
+  for (const name of link) {
+    if (existsSync(path.join(dest, name))) continue;
+    if (!isDirectory(path.join(root, name)) || !ignoredByGit(root, `${name}/`)) {
+      notBrought.push(`${name} (not an ignored folder in the project)`);
+      continue;
+    }
+    try {
+      symlinkSync(path.join(root, name), path.join(dest, name), 'dir');
+      links.push(name);
+    } catch {
+      notBrought.push(name);
+    }
+  }
+  for (const name of copy) {
+    if (existsSync(path.join(dest, name))) continue;
+    if (!isFile(path.join(root, name))) {
+      notBrought.push(`${name} (not a file in the project)`);
+      continue;
+    }
+    try {
+      mkdirSync(path.dirname(path.join(dest, name)), { recursive: true });
+      copyFileSync(path.join(root, name), path.join(dest, name));
+      copied.push(name);
+    } catch {
+      notBrought.push(name);
+    }
+  }
+  // Environment files are often secrets: they come only when listed, and a run is told when one is left behind.
+  for (const name of readdirSync(root).filter((file) => /^\.env(\.|$)/.test(file))) {
+    if (!copied.includes(name) && !existsSync(path.join(dest, name))) notBrought.push(`${name} (not listed in .worktreeinclude or .codoptic/worktree.json)`);
+  }
+  return { links, copied, notBrought };
+}
+
+function gitIn(dir: string, args: string[]) {
+  return spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+}
+
+/** The branch the folder is on, or undefined when its HEAD is detached. */
+export function currentBranch(root: string): string | undefined {
+  const name = gitIn(root, ['rev-parse', '--abbrev-ref', 'HEAD']).stdout.trim();
+  return name && name !== 'HEAD' ? name : undefined;
+}
+
+/**
+ * Starts a run in its conversation's copy. The copy is made the first time, on a new branch from the project's last commit,
+ * and put back on the same branch afterwards. Refused, with the reason, for a folder that is not a git repository or has no
+ * commit yet.
+ */
+export function startSessionCopy(root: string, sessionId: string): SessionCopyStart {
+  if (!isRepositoryTop(root)) return { ok: false, reason: 'This project is not a git repository, so this run cannot have its own copy. Run it in the project folder instead.' };
+  if (gitIn(root, ['rev-parse', '--verify', '-q', 'HEAD']).status !== 0) return { ok: false, reason: 'This repository has no commit yet, so there is nothing to copy. Make a first commit, then start the run again.' };
+  const id = copyIdFor(sessionId);
+  const branch = copyBranchFor(sessionId);
+  const dest = worktreePath(root, id);
+  if (existsSync(dest)) {
+    if (gitIn(dest, ['rev-parse', '--show-toplevel']).status !== 0) return { ok: false, reason: 'The copy for this conversation is damaged. Its folder is kept, so nothing is lost; ask for it to be cleaned up.' };
+  } else {
+    const onBranch = gitIn(root, ['rev-parse', '--verify', '-q', `refs/heads/${branch}`]).status === 0;
+    const made = onBranch
+      ? gitIn(root, ['worktree', 'add', dest, branch])
+      : gitIn(root, ['worktree', 'add', '-b', branch, dest, 'HEAD']);
+    if (made.status !== 0) return { ok: false, reason: `Could not make the copy: ${(made.stderr || made.stdout || '').split('\n')[0]}` };
+  }
+  const record = readRecord(root, sessionId) ?? { sessionId, branch, from: currentBranch(root) };
+  writeRecord(root, record);
+  const base = gitIn(dest, ['rev-parse', 'HEAD']).stdout.trim();
+  const brought = bringEssentials(root, dest);
+  return {
+    ok: true,
+    mainRoot: root,
+    from: record.from,
+    notBrought: brought.notBrought,
+    copy: { path: dest, branch, base, links: brought.links, copied: brought.copied },
+  };
+}
+
+/** Files of the copy that are the project's own (listed for the copy), not ones the run made. */
+function projectGiven(mainRoot: string, copy: SessionCopy, name: string): boolean {
+  return copy.copied.some((copied) => name === copied || name.startsWith(`${copied}/`)) || existsSync(path.join(mainRoot, name));
+}
+
+/**
+ * Saves the run's changes on the conversation's branch, then removes the copy folder. The folder goes only when nothing in
+ * it is left that git does not keep: an uncommitted file, or an ignored file the run made, keeps it, and says which.
+ */
+export function finishSessionCopy(mainRoot: string, copy: SessionCopy): SessionCopyEnd {
+  const dest = copy.path;
+  const run = (args: string[]) => gitIn(dest, args);
+  const links = copy.links.map((name) => `:(exclude,top)${name}`);
+  const status = run(['status', '--porcelain', '--', '.', ...links]);
+  if (status.status !== 0) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${(status.stderr || '').split('\n')[0]}. The copy is kept at ${dest}.` };
+  if (status.stdout.trim()) {
+    const saved = run(['add', '-A', '--', '.', ...links]);
+    const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', `Changes from ${copy.branch}`]).status === 0;
+    if (!committed) return { branch: copy.branch, files: [], removed: false, problem: `Could not save the changes on ${copy.branch}. The copy is kept at ${dest}.` };
+  }
+  const files = run(['diff', '--name-only', copy.base, 'HEAD']).stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  const ignored = unsavedIgnored(mainRoot, copy);
+  unlinkLinks(copy);
+  if (ignored.length) return { branch: copy.branch, files, removed: false, problem: `The copy holds files git does not keep (${ignored.slice(0, 6).join(', ')}), so it is kept at ${dest}.` };
+  if (run(['status', '--porcelain', '--', '.']).stdout.trim()) return { branch: copy.branch, files, removed: false, problem: `The copy has changes that are not saved, so it is kept at ${dest}.` };
+  const removed = removeWorktree(mainRoot, path.basename(dest));
+  return { branch: copy.branch, files, removed, ...(removed ? {} : { problem: `Could not remove the copy; it is still at ${dest}.` }) };
+}
+
+/** Ignored files in the copy that the run made: nothing keeps them, so they are what a removal would lose. */
+function unsavedIgnored(mainRoot: string, copy: SessionCopy): string[] {
+  const links = copy.links.map((name) => `:(exclude,top)${name}`);
+  return gitIn(copy.path, ['status', '--porcelain', '--ignored', '--', '.', ...links]).stdout.split('\n')
+    .filter((line) => line.startsWith('!! '))
+    .map((line) => line.slice(3).replace(/\/$/, ''))
+    .filter((name) => !projectGiven(mainRoot, copy, name));
+}
+
+/** The copy's links are the project's own folders: unlink them, never remove what they point at. */
+function unlinkLinks(copy: SessionCopy): void {
+  for (const name of copy.links) {
+    try {
+      if (lstatSync(path.join(copy.path, name)).isSymbolicLink()) unlinkSync(path.join(copy.path, name));
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+/** Where a conversation's copy stands: its branch, the branch it started from, and whether its folder is still there. */
+export interface SessionCopyStatus {
+  branch: string;
+  from?: string;
+  folderKept: boolean;
+  /** Files the copy's branch changes compared with the branch it started from. */
+  changes: Array<{ file: string; added: number; deleted: number }>;
+}
+
+export function sessionCopyStatus(root: string, sessionId: string): SessionCopyStatus | null {
+  const record = readRecord(root, sessionId);
+  if (!record) return null;
+  const changes = changesBetween(root, record.from, record.branch);
+  return { branch: record.branch, from: record.from, folderKept: existsSync(worktreePath(root, copyIdFor(sessionId))), changes };
+}
+
+function changesBetween(root: string, from: string | undefined, branch: string): SessionCopyStatus['changes'] {
+  if (!from || gitIn(root, ['rev-parse', '--verify', '-q', `refs/heads/${from}`]).status !== 0) return [];
+  const stats = gitIn(root, ['diff', '--numstat', `${from}...${branch}`]).stdout.split('\n').filter(Boolean);
+  return stats.map((line) => {
+    const [added, deleted, ...file] = line.split('\t');
+    return { file: file.join('\t'), added: Number(added) || 0, deleted: Number(deleted) || 0 };
+  });
+}
+
+export type MergeOutcome =
+  | { ok: true; merged: string; into: string }
+  | { ok: false; reason: string; conflicts?: string[]; dirty?: string[] };
+
+/**
+ * Merges the conversation's branch into the branch it started from. The merge is made in a throwaway folder first, so a
+ * conflict leaves the person's folder exactly as it was and names the files. Only when it is clean is the branch moved, and
+ * the folder brought up to it, which refuses (and changes nothing) if a local change would be overwritten.
+ */
+export function mergeSessionCopy(root: string, sessionId: string): MergeOutcome {
+  const record = readRecord(root, sessionId);
+  if (!record) return { ok: false, reason: 'This conversation has no copy to merge.' };
+  const { branch, from } = record;
+  if (!from) return { ok: false, reason: 'The project folder was not on a branch when the copy was made, so there is no branch to merge into.' };
+  if (currentBranch(root) !== from) return { ok: false, reason: `The project folder is on ${currentBranch(root) ?? 'no branch'}. Switch it to ${from} first, then merge.` };
+  const touched = gitIn(root, ['diff', '--name-only', `${from}...${branch}`]).stdout.split('\n').filter(Boolean);
+  const dirty = gitIn(root, ['status', '--porcelain', '--untracked-files=no']).stdout.split('\n').filter(Boolean).map((line) => line.slice(3));
+  const overlap = dirty.filter((file) => touched.includes(file));
+  if (overlap.length) return { ok: false, reason: `Your uncommitted changes in ${overlap.join(', ')} would be changed by this merge. Commit or put them aside first, then merge.`, dirty: overlap };
+
+  const scratchId = `merge-${copyIdFor(sessionId)}`;
+  const scratch = worktreePath(root, scratchId);
+  if (existsSync(scratch)) removeWorktree(root, scratchId);
+  if (gitIn(root, ['worktree', 'add', '--detach', scratch, from]).status !== 0) return { ok: false, reason: 'Could not make a scratch folder for the merge. Nothing was changed.' };
+  const merged = gitIn(scratch, [...identityFor(scratch), 'merge', '--no-edit', '--no-ff', '-m', `Merge ${branch} into ${from}`, branch]);
+  if (merged.status !== 0) {
+    const conflicts = gitIn(scratch, ['diff', '--name-only', '--diff-filter=U']).stdout.split('\n').filter(Boolean);
+    gitIn(scratch, ['merge', '--abort']);
+    removeWorktree(root, scratchId);
+    return { ok: false, reason: conflicts.length ? `These files conflict: ${conflicts.join(', ')}. Nothing was changed; resolve them on the branch and merge again.` : 'The merge could not be made. Nothing was changed.', conflicts };
+  }
+  const newTip = gitIn(scratch, ['rev-parse', 'HEAD']).stdout.trim();
+  removeWorktree(root, scratchId);
+  // Moves the branch and the folder together. A fast-forward keeps what is staged and what is not, and refuses, changing nothing,
+  // when a local change or an untracked file would be overwritten.
+  const brought = gitIn(root, ['-c', 'core.hooksPath=/dev/null', 'merge', '--ff-only', '-q', newTip]);
+  if (brought.status !== 0) return { ok: false, reason: `A local change would be overwritten by this merge, so nothing was changed. ${(brought.stderr || '').split('\n')[0]}` };
+  return { ok: true, merged: newTip, into: from };
+}
+
+export type DeleteOutcome = { ok: true; removed: boolean; branchKept: string } | { ok: false; needsConfirm: true; unsaved: string[] } | { ok: false; reason: string };
+
+/**
+ * Deletes the conversation's copy folder. Its branch stays, so the work on it is kept. Asks first (needsConfirm) when the folder
+ * holds anything git does not keep, and goes ahead only when `force` is set.
+ */
+export function deleteSessionCopy(root: string, sessionId: string, options: { force?: boolean } = {}): DeleteOutcome {
+  const record = readRecord(root, sessionId);
+  if (!record) return { ok: false, reason: 'This conversation has no copy.' };
+  const dest = worktreePath(root, copyIdFor(sessionId));
+  if (!existsSync(dest)) return { ok: true, removed: false, branchKept: record.branch };
+  const copy: SessionCopy = { path: dest, branch: record.branch, base: '', links: listedLinks(dest), copied: [] };
+  const uncommitted = gitIn(dest, ['status', '--porcelain', '--', '.', ...copy.links.map((name) => `:(exclude,top)${name}`)]).stdout.split('\n').filter(Boolean).map((line) => line.slice(3));
+  const unsaved = [...uncommitted, ...unsavedIgnored(root, copy)];
+  if (unsaved.length && !options.force) return { ok: false, needsConfirm: true, unsaved: unsaved.slice(0, 12) };
+  unlinkLinks(copy);
+  const removed = removeWorktree(root, copyIdFor(sessionId));
+  return removed ? { ok: true, removed: true, branchKept: record.branch } : { ok: false, reason: `Could not remove the copy at ${dest}. Its branch ${record.branch} is kept.` };
+}
+
+/** The links a copy has, read from the copy's own folder: a symbolic link there is one the copy made. */
+function listedLinks(dest: string): string[] {
+  try {
+    return readdirSync(dest).filter((name) => {
+      try {
+        return lstatSync(path.join(dest, name)).isSymbolicLink();
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return [];
+  }
+}

@@ -368,6 +368,8 @@ export function useAgentRun(params: UseAgentRunParams) {
       }
 
       const deps = buildEventDeps({ sessionId: sessionWithPrompt.id, userMessageId: userMessage.id, buildPlanPath, project, run });
+      // A run in its own copy keeps the conversation's later runs in that copy too.
+      if (options.ownCopy) deps.patchSession(sessionWithPrompt.id, (current) => ({ ...current, ownCopy: true }));
       const state = createRunEventState(deps);
       balance();
 
@@ -391,6 +393,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               projectName: project.name,
               messages: latestHistory,
               images: options.images ?? [],
+              ...(options.ownCopy ? { ownCopy: true } : {}),
               model,
               providerId: provider.provider,
               apiKey,

@@ -10,6 +10,7 @@ import { safeTest } from '../safeRegex';
 import { getRunAbortSignal } from '../runAbortRegistry';
 import { hasEnded, listRunRecords, readRunRecord } from '../runIndex';
 import { onRunSignal } from '../runSignals';
+import { onHelperSignal } from '../helperBoard';
 import { stampOf } from '../tools/fileStamp';
 import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
@@ -17,7 +18,7 @@ import { listWakes, loadWake, saveWake, takeWake, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
 /** `pull_request`: a pull request Codoptic opened has failing checks or new review comments (pullRequests/watcher.ts). */
-export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked' | 'pull_request';
+export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked' | 'pull_request' | 'helper';
 
 /** A project another run works in, or no free place: tried again after these minutes, the last one for as long as it takes. */
 const BUSY_WAITS_MIN = [1, 2, 5, 10];
@@ -103,6 +104,11 @@ function listen(wake: Wake, deps: WakeDeps): void {
     stop.push(onJobEvent(jobId, look));
     look();
   }
+  // A background helper of the run ended, or sent it a note, while the run sleeps: it wakes once. A run the person stopped never does.
+  stop.push(onHelperSignal(wake.runId, (signal) => {
+    if (signal.runStopped || getRunAbortSignal(wake.runId)?.aborted) return;
+    if (signal.kind === 'end' || signal.asks) fire('helper');
+  }));
   if (wake.path) {
     const file = wake.path;
     void stampOf(wake.projectRoot, file).then((stamp) => { if (stamp !== wake.stamp) fire('file'); });
@@ -145,6 +151,10 @@ async function messageFor(wake: Wake, cause: WakeCause, now: number): Promise<{ 
     notice = `You woke it after ${waited}: ${wake.reason}`;
   }
   if (cause === 'file') lines.push(`${wake.path} changed.`);
+  if (cause === 'helper') {
+    lines.push('A background helper you started has ended or sent you a note while you waited. Its report or note comes with this turn; collect it with wait_subagents if it has not.');
+    notice = `A helper ended or sent a note: ${wake.reason}`;
+  }
   if (cause === 'run') {
     for (const id of runsIn(wake.forRunId!)) {
       const first = await readRunRecord(id, isLive).catch(() => null);

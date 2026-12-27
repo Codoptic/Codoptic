@@ -13,7 +13,7 @@ export function worktreePath(root: string, packageId: string): string {
 }
 
 /** True when `root` is the top folder of its own git repository, not a folder inside someone else's. */
-function isRepositoryTop(root: string): boolean {
+export function isRepositoryTop(root: string): boolean {
   const top = spawnSync('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' });
   if (top.status !== 0) return false;
   try {

@@ -741,6 +741,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'record_decision', description: 'Record a decision or open question in the mission record (project state folder, not the repository).', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_write', description: 'Write the task list for this run.', riskLevel: 'safe', permission: 'auto' },
     { name: 'todo_update', description: 'Update one task on the list.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'todo_claim', description: 'Claim one open task on the list (helpers only).', riskLevel: 'safe', permission: 'auto' },
+    { name: 'tell_main', description: 'Tell the main agent a question, blocker or finding while a helper works (helpers only).', riskLevel: 'safe', permission: 'auto' },
     { name: 'declare_work', description: 'Declare the kind of work, its requirements and reproduction command.', riskLevel: 'safe', permission: 'auto' },
     { name: 'mark_requirement', description: 'Mark a requirement met with evidence, or not applicable with a reason.', riskLevel: 'safe', permission: 'auto' },
     { name: 'read_skill', description: 'Read the full text of a skill from the skill index.', riskLevel: 'safe', permission: 'auto' },

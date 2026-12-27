@@ -68,6 +68,28 @@ describe('TasksPane', () => {
     expect(open).toHaveBeenCalledWith('s9');
   });
 
+  it('shows what a helper asked, found or is quiet about, beside its name', async () => {
+    await show(board({
+      running: [
+        row({ id: 'helper:2', kind: 'helper', title: 'Schema', note: 'Asks: which table holds the invoices?' }),
+        row({ id: 'helper:3', kind: 'helper', title: 'Tests', note: 'Quiet for 6 min' }),
+        row({ id: 'helper:4', kind: 'helper', title: 'Docs', note: 'Found: the README is stale' }),
+      ],
+    }));
+    expect(container.textContent).toContain('Schema');
+    expect(container.textContent).toContain('Asks: which table holds the invoices?');
+    expect(container.textContent).toContain('Quiet for 6 min');
+    expect(container.textContent).toContain('Found: the README is stale');
+  });
+
+  it('shows a task waiting on another, with what it waits for', async () => {
+    await show(board({
+      running: [row({ id: 'item:1', kind: 'item', title: 'Write the migration', state: 'waiting', note: 'Waits for Design the schema', canStop: false })],
+    }));
+    expect(container.textContent).toContain('Write the migration');
+    expect(container.textContent).toContain('Waits for Design the schema');
+  });
+
   it('writes times short', () => {
     expect([clock(4_000), clock(65_000), clock(3_720_000)]).toEqual(['4s', '1m 5s', '1h 2m']);
   });

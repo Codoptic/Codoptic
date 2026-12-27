@@ -153,4 +153,38 @@ describe('SideQuestionPanel', () => {
     root = null;
     expect(signal?.aborted).toBe(true);
   });
+
+  it('starts a new session from an answer with one button, in the same project, and says so once it has started', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      streamResponse(frames({ type: 'source', source: 'live', omittedMessages: 0 }, { type: 'delta', delta: 'Two files changed.' }, { type: 'done' })),
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ runId: 'run:new:1' }), { status: 201 }));
+    render();
+    act(() => buttonWith('Ask about this run').click());
+    await ask('What changed?');
+    await act(async () => buttonWith('Start a new session from this').click());
+    await flush();
+    const call = vi.mocked(fetch).mock.calls[1]!;
+    expect(call[0]).toBe('/api/code-space/runs/start');
+    const body = JSON.parse(String(call[1]!.body));
+    expect(body).toMatchObject({ projectRoot: '/work/project', mode: 'ask' });
+    expect(body.prompt).toContain('Question: What changed?');
+    expect(body.prompt).toContain('Answer: Two files changed.');
+    expect(buttonWith('New session started').getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('keeps the answer and says why when the new session cannot start', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(
+      streamResponse(frames({ type: 'source', source: 'live', omittedMessages: 0 }, { type: 'delta', delta: 'Two files changed.' }, { type: 'done' })),
+    );
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: 'The project is busy with another run.' }), { status: 409 }));
+    render();
+    act(() => buttonWith('Ask about this run').click());
+    await ask('What changed?');
+    await act(async () => buttonWith('Start a new session from this').click());
+    await flush();
+    expect(container!.textContent).toContain('The project is busy with another run.');
+    expect(container!.textContent).toContain('Two files changed.');
+    expect(buttonWith('Start a new session from this').disabled).toBe(false);
+  });
 });

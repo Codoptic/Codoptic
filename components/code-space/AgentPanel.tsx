@@ -48,6 +48,7 @@ import type { MentionIndexStatus } from '@/lib/code-space/mentions/useMentionInd
 import type { SelectedMention } from '@/lib/code-space/mentions/types';
 import { MentionChip } from './mentions/MentionChip';
 import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
+import { OwnCopyCard } from './OwnCopyCard';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { WakeStrip } from './WakeStrip';
@@ -850,7 +851,7 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
-    onSubmitPrompt(value, mentions, { images: pictures.toRequest() });
+    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), ownCopy: projectBar?.ownCopy?.on });
     pictures.clear();
     setPrompt('');
     setPromptMentions([]);
@@ -1050,6 +1051,13 @@ export function AgentPanel({
     return (
       <div key={item.id} className="min-w-0 max-w-full overflow-hidden break-words rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-[13px] leading-5 text-danger">
         {item.text}
+        {item.ownCopyPrompt && onSubmitPrompt && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button type="button" disabled={isRunning} onClick={() => onSubmitPrompt(item.ownCopyPrompt ?? '', [], { ownCopy: true })} className="ui-row inline-flex min-h-11 items-center rounded-lg border border-accent bg-accent/10 px-3 text-[13px] font-medium text-ink-100 hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+              Run it in its own copy
+            </button>
+          </div>
+        )}
       </div>
     );
   };
@@ -1065,6 +1073,7 @@ export function AgentPanel({
           {session && onRenameSession ? (
             <button type="button" title={`${session.title}. Click to rename`} onClick={() => onRenameSession(session)} className="ui-row min-h-8 min-w-0 truncate rounded-md px-1.5 text-left hover:bg-ink-800">{session.title}</button>
           ) : <span className="truncate px-1.5">{activeProjectName ?? 'Code'}</span>}
+          {session?.copyBranch && <span title={`Own copy on branch ${session.copyBranch}`} className="ml-1 inline-flex min-w-0 shrink items-center gap-1 text-[13px] font-normal text-ink-400"><GitBranch size={16} aria-hidden className="shrink-0 text-accent-cool" /><span className="truncate">{session.copyBranch}</span></span>}
         </h1>
         <Menu
           label="Conversation actions"
@@ -1124,6 +1133,9 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
+              {session?.copyBranch && !isRunning && projectRootPath && (
+                <OwnCopyCard projectRoot={projectRootPath} sessionId={session.id} branch={session.copyBranch} problem={session.copyEnd?.problem} removed={session.copyEnd?.removed} />
+              )}
               <PlanLink
                 filePath={session?.planMarkdown?.filePath}
                 disabled={isRunning}

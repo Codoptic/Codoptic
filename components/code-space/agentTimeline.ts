@@ -39,7 +39,8 @@ export type AgentTimelineItem =
   | { id: string; kind: 'file_group'; count: number; files: string[]; createdAt: number }
   | { id: string; kind: 'review_gate'; count: number; createdAt: number }
   | { id: string; kind: 'validation_summary'; command: string; status: 'passed' | 'failed' | 'skipped'; output?: string; createdAt: number }
-  | { id: string; kind: 'error'; text: string; createdAt: number }
+  /** `ownCopyPrompt`: the refused request, which its own copy can run instead. */
+  | { id: string; kind: 'error'; text: string; ownCopyPrompt?: string; createdAt: number }
   /** A screenshot or console lines from the agent's browser, shown with its own card. */
   | { id: string; kind: 'evidence'; title: string; evidence: RunEvidence; createdAt: number }
   /** What the browser showed, one after another, folded into one line. */
@@ -125,7 +126,9 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
     items.push({ id, kind: 'status_summary', text: clean, status, createdAt });
   };
 
+  let lastUserPrompt = '';
   for (const message of session.messages) {
+    if (message.role === 'user') lastUserPrompt = splitAttached(message.content).text;
     if (message.role === 'system') {
       // "⚠ <reason>" notices (a failed run, an interrupted run, an unconfirmed stop) are why the run stopped;
       // without them the panel said only "Run stopped with an error". The run-limit refusal has its own notice,
@@ -133,7 +136,8 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       const notice = message.content.startsWith('⚠') ? message.content.replace(/^⚠\s*/, '').trim() : '';
       if (notice && !isRunLimitMessage(notice)) {
         const text = sanitizeAgentDisplayText(notice) || notice;
-        items.push({ id: `notice:${message.id}`, kind: 'error', text, createdAt: message.createdAt });
+        const ownCopyPrompt = message.metadata?.offerOwnCopy && lastUserPrompt ? lastUserPrompt : undefined;
+        items.push({ id: `notice:${message.id}`, kind: 'error', text, ...(ownCopyPrompt ? { ownCopyPrompt } : {}), createdAt: message.createdAt });
       } else if (message.metadata?.notice === true) {
         // A notice for the person that is not an error, such as a message the run ended before reading.
         pushStatusSummary(`notice:${message.id}`, message.content, undefined, message.createdAt);

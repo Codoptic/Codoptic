@@ -676,6 +676,20 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'tell_main',
+    description:
+      'Helpers only: tell the main agent something while you work. kind "question" when you need a decision (state the assumption you will carry on with); "blocker" when something stops part of your work; "finding" for something it should know. Keep it to one or two sentences. You keep working; the main agent reads it at its next step, and a question is answered by a message at your next step.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', enum: ['question', 'blocker', 'finding'] },
+        text: { type: 'string' },
+        files: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['kind', 'text'],
+    },
+  },
+  {
     name: 'stop_subagent',
     description: 'Stop a running background helper. It ends at its next step and keeps the changes it has made; its report reaches you at your next turn.',
     inputSchema: {
@@ -736,6 +750,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
               text: { type: 'string' },
               done: { type: 'boolean' },
               requirementId: { type: 'string', description: 'The requirement this item works towards, e.g. R2.' },
+              dependsOn: { type: 'array', items: { type: 'string' }, description: 'Ids of items that must be done before this one can be claimed.' },
             },
             required: ['text'],
           },
@@ -778,6 +793,16 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         files: { type: 'array', items: { type: 'string' } },
       },
       required: ['id', 'status'],
+    },
+  },
+  {
+    name: 'todo_claim',
+    description:
+      'Helpers only: claim one open item on the run task list before you work on it. A claimed item is yours until you finish or stop; a second claim is refused with its holder, and a blocked item says what it waits for.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
     },
   },
   {

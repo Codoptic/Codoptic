@@ -74,6 +74,8 @@ export const StartSchema = z.strictObject({
   /** Blank or missing: the Mac's default. */
   model: z.enum(PHONE_MODELS).optional(),
   thinking: z.boolean().optional(),
+  /** Work in the conversation's own copy of the project (a git worktree on its own branch). */
+  ownCopy: z.boolean().optional(),
   /** A branch of the project to work on, or a new one made from where the project is now. */
   branch: z.strictObject({ name: z.string().trim().min(1).max(200), create: z.boolean() }).optional(),
 });
@@ -249,7 +251,7 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
       return no('not_possible', error instanceof PublicError ? error.message : 'The branch could not be switched.');
     }
   }
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, thinking: input.thinking });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, thinking: input.thinking, ownCopy: input.ownCopy });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

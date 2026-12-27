@@ -1,0 +1,114 @@
+'use client';
+
+import { FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+
+interface CopyStatus {
+  branch: string;
+  from?: string;
+  folderKept: boolean;
+  changes: Array<{ file: string; added: number; deleted: number }>;
+}
+interface CopyCall {
+  ok?: boolean;
+  status?: CopyStatus;
+  merged?: string;
+  into?: string;
+  reason?: string;
+  conflicts?: string[];
+  removed?: boolean;
+  needsConfirm?: boolean;
+  unsaved?: string[];
+  error?: string;
+}
+
+const BUTTON = 'ui-row inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
+
+/**
+ * The end of a run that worked in its own copy: its branch, and three actions on it. Each one goes through the same route, so
+ * a merge that conflicts leaves the person's folder as it was and names the files, and a delete asks first when it would lose work.
+ */
+export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }: { projectRoot: string; sessionId: string; branch: string; problem?: string; removed?: boolean }) {
+  const [status, setStatus] = useState<CopyStatus | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const [unsaved, setUnsaved] = useState<string[] | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const call = async (action: 'status' | 'merge' | 'delete', extra: Record<string, unknown> = {}): Promise<CopyCall> => {
+    const response = await fetch('/api/code-space/session-copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ projectRoot, sessionId, action, ...extra }),
+    });
+    return (await response.json().catch(() => ({ error: 'The copy could not be read.' }))) as CopyCall;
+  };
+
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await work();
+    } catch {
+      setNote('The copy could not be reached. Nothing was changed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const seeChanges = () => run(async () => {
+    const answer = await call('status');
+    setNote(answer.status ? null : answer.error ?? 'The copy could not be read.');
+    setStatus(answer.status ?? null);
+  });
+
+  const merge = () => run(async () => {
+    const answer = await call('merge');
+    setUnsaved(null);
+    if (answer.ok) {
+      setNote(`Merged into ${answer.into ?? 'the branch it started from'}.`);
+      return;
+    }
+    const conflicts = answer.conflicts?.length ? ` Conflicting files: ${answer.conflicts.join(', ')}.` : '';
+    setNote(`${answer.reason ?? 'The merge did not happen.'}${conflicts}`);
+  });
+
+  const remove = (force: boolean) => run(async () => {
+    const answer = await call('delete', force ? { force: true } : {});
+    if (answer.needsConfirm) {
+      setUnsaved(answer.unsaved ?? []);
+      return;
+    }
+    setUnsaved(null);
+    setNote(answer.removed ? `Deleted the copy. Its branch ${branch} keeps the work.` : answer.error ?? 'The copy was not deleted.');
+  });
+
+  return (
+    <section aria-label="Run in its own copy" className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-200">
+      <p className="flex min-w-0 items-center gap-2 break-all text-ink-100">
+        <GitBranch size={16} aria-hidden className="shrink-0 text-accent-cool" />
+        <span>Its work is on branch <span className="font-medium">{branch}</span>.</span>
+      </p>
+      {removed && <p className="mt-1 text-ink-400">The copy folder was removed. The branch keeps the work.</p>}
+      {problem && <p role="status" className="mt-1 text-warn">{problem}</p>}
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button type="button" disabled={busy} onClick={() => void seeChanges()} className={BUTTON}><FileDiff size={16} aria-hidden />See the changes</button>
+        <button type="button" disabled={busy} onClick={() => void merge()} className={BUTTON}><GitMerge size={16} aria-hidden />Merge into {status?.from ?? 'the branch it started from'}</button>
+        <button type="button" disabled={busy} onClick={() => void remove(false)} className={BUTTON}><Trash2 size={16} aria-hidden />Delete the copy</button>
+      </div>
+      {status && (
+        <ul className="mt-2 space-y-0.5 tabular-nums text-ink-300">
+          {status.changes.length === 0 && <li>No changes on the branch yet.</li>}
+          {status.changes.map((change) => (
+            <li key={change.file} className="break-all">{change.file} <span className="text-ink-400">+{change.added} −{change.deleted}</span></li>
+          ))}
+        </ul>
+      )}
+      {unsaved && (
+        <div role="alert" className="mt-2 rounded-md border border-warn/60 p-2 text-warn">
+          <p>The copy holds work git does not keep: {unsaved.join(', ')}. Deleting it loses those files.</p>
+          <button type="button" disabled={busy} onClick={() => void remove(true)} className={`${BUTTON} mt-2 border-warn text-warn`}>Delete anyway</button>
+        </div>
+      )}
+      {note && <p role="status" className="mt-2 break-words text-ink-200">{note}</p>}
+    </section>
+  );
+}

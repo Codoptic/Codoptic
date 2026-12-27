@@ -9,6 +9,8 @@ export interface CodeSpacePromptOptions {
   images?: ToolImage[];
   /** Send a plan back with comments: the run revises `basePlanPath` (see planVersions.ts). */
   planRevision?: { basePlanPath: string; comments: string; stepIndex?: number; stepTitle?: string };
+  /** Run in the conversation's own copy of the project, on its own branch. */
+  ownCopy?: boolean;
 }
 
 export function appendInstructionToPrompt(prompt: string, instruction?: string | null): string {

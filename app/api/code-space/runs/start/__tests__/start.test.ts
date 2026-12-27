@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/code-space/runs/start/route';
 
-type Start = { ok: boolean; runId?: string; error?: string; refusal?: string };
+type Start = { ok: boolean; runId?: string; error?: string; refusal?: string; offerOwnCopy?: boolean };
 const started = vi.fn(async (_input: unknown): Promise<Start> => ({ ok: true, runId: 'run:1:abc' }));
 vi.mock('@/lib/code-space/runtime/detachedRun', () => ({ startDetachedRun: (input: unknown) => started(input) }));
 
@@ -63,6 +63,22 @@ describe('POST /api/code-space/runs/start', () => {
     expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 5000 } })).status).toBe(400);
     expect((await post({ ...valid(), goal: { condition: 'tests pass', maxHours: 2 } })).status).toBe(201);
     expect(started).toHaveBeenLastCalledWith(expect.objectContaining({ goal: { condition: 'tests pass', maxHours: 2 } }));
+  });
+
+  it('passes ownCopy on to the run, and a busy git project says it can run in its own copy', async () => {
+    const ok = await post({ ...valid(), ownCopy: true });
+    expect(ok.status).toBe(201);
+    expect(started.mock.calls[0]?.[0]).toMatchObject({ ownCopy: true });
+    started.mockResolvedValueOnce({ ok: false, error: 'The project is busy with another run.', refusal: 'project_busy', offerOwnCopy: true });
+    const busy = await post(valid());
+    expect(busy.status).toBe(409);
+    expect(await busy.json()).toMatchObject({ offerOwnCopy: true });
+  });
+
+  it('refuses an ownCopy that is not a yes or no', async () => {
+    const response = await post({ ...valid(), ownCopy: 'yes' });
+    expect(response.status).toBe(400);
+    expect(started).not.toHaveBeenCalled();
   });
 
   it('answers 409 when the project is busy and 429 at the run limit, so a caller knows to wait', async () => {

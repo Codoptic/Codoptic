@@ -173,6 +173,8 @@ export interface CodeSpaceMessage {
     notice?: boolean;
     /** Pictures sent with this message. Files sent from the phone are listed in its text instead. */
     attachments?: AttachedFile[];
+    /** The project was busy with another run, and this conversation's run can work in its own copy instead. */
+    offerOwnCopy?: boolean;
   };
 }
 
@@ -272,6 +274,12 @@ export interface CodeSpaceAgentSession {
   seenAt?: number;
   localCacheVersion: number;
   toolBudget: number;
+  /** The conversation's runs work in their own copy of the project (its own branch). Remembered for the conversation. */
+  ownCopy?: boolean;
+  /** The branch the conversation's own copy works on, once a run has made it. */
+  copyBranch?: string;
+  /** How the last run in its own copy ended: the files it changed, whether its folder was removed, and any problem. */
+  copyEnd?: { files: string[]; removed: boolean; problem?: string };
   toolCallCount: number;
   filesChanged: string[];
   runFeed?: AgentRunFeedEntry[];

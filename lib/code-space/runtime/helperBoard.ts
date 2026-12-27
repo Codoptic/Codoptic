@@ -23,6 +23,20 @@ export interface HelperView {
   timeoutSeconds?: number;
   /** The report has reached the main agent (once, at a turn or in a wait or a completion check). */
   reported: boolean;
+  /** The helper's latest note to the main agent (tell_main), shown next to it in the task list. */
+  note?: HelperNote;
+  /** Running, and no step for the quiet threshold: how many whole minutes. Nothing is stopped by it. */
+  quietMinutes?: number;
+}
+
+/** What a helper tells the main agent while it works. A finding or blocker is for the next step; a question can wait for an answer. */
+export type HelperNoteKind = 'question' | 'blocker' | 'finding' | 'quiet';
+
+export interface HelperNote {
+  kind: HelperNoteKind;
+  text: string;
+  files?: string[];
+  at: number;
 }
 
 export interface HelperActionResult {
@@ -43,6 +57,34 @@ export interface HelperControls {
   completionBlock(): string;
   /** Reports not yet delivered, said at the start of the main agent's next turn. '' when there are none. */
   takeNotes(): string;
+}
+
+/**
+ * What happens to a run's helpers, told to whoever waits on them: a helper ended or sent a note. The waits return on it and the
+ * wake dispatcher reads it, so neither has to poll.
+ */
+export type HelperSignal = {
+  kind: 'end' | 'note';
+  helperId: string;
+  /** A note that asks for a decision or reports a blocker: it wakes a sleeping run. A finding does not. */
+  asks?: boolean;
+  /** The run itself was stopped: nothing should wake it. */
+  runStopped?: boolean;
+};
+const signalListeners = processShared('helperBoard.signals', () => new Map<string, Set<(signal: HelperSignal) => void>>());
+
+export function onHelperSignal(runId: string, listener: (signal: HelperSignal) => void): () => void {
+  const set = signalListeners.get(runId) ?? new Set<(signal: HelperSignal) => void>();
+  set.add(listener);
+  signalListeners.set(runId, set);
+  return () => {
+    set.delete(listener);
+    if (!set.size && signalListeners.get(runId) === set) signalListeners.delete(runId);
+  };
+}
+
+export function emitHelperSignal(runId: string, signal: HelperSignal): void {
+  for (const listener of [...(signalListeners.get(runId) ?? [])]) listener(signal);
 }
 
 /** The helpers of each live run, by run id. Routes reach a run's helpers through it; a run with none is read from its events. */
@@ -132,4 +174,11 @@ export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payl
       report: end?.summary,
     };
   });
+}
+
+/** A note a helper sent the main agent, framed like a report so its text cannot end the frame early or pass as the person's word. */
+export function frameHelperNote(note: { id: string; role: string; kind: HelperNoteKind; text: string; files?: string[] }): string {
+  const text = clip(note.text.replace(/<\/?subagent_output/gi, '[subagent_output]'));
+  const files = note.files?.length ? `\nFiles: ${note.files.join(', ')}` : '';
+  return [`[subagent:${note.role}] ${note.id} ${note.kind}:`, `<subagent_output role="${note.role}" helper="${note.id}">`, `${text}${files}`, '</subagent_output>'].join('\n');
 }

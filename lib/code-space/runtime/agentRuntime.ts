@@ -26,6 +26,8 @@ import { storePictures, withFiles } from '@/lib/remote/attachments';
 import { PageEventLog } from './pageEvents';
 import { storesUnchanged } from './eventStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
+import { finishSessionCopy, startSessionCopy, type SessionCopyStart } from './sessionCopy';
+import { isRepositoryTop } from './worktreeManager';
 import { loadPendingValidation } from './pendingValidation';
 import { PublicError } from './publicErrors';
 import { readRunRecord, RunRecorder } from './runIndex';
@@ -228,7 +230,8 @@ export class AgentRuntime implements RuntimeHost {
     if (request.autonomy !== withAccess(request.autonomy)) request = { ...request, autonomy: withAccess(request.autonomy) };
     const guarded = guardPath(request.projectRoot);
     if (!guarded.ok) throw new Error(guarded.reason ?? 'Invalid project root');
-    const root = guarded.resolved;
+    // A run with its own copy works in that copy: its root is the copy's folder (see sessionCopy.ts).
+    let root = guarded.resolved;
     const mode = normalizeCodeSpaceAgentMode(request.mode);
     let latestUserMessage = [...request.messages]
       .reverse()
@@ -351,6 +354,20 @@ export class AgentRuntime implements RuntimeHost {
       });
       return;
     }
+    // Its own copy, when asked: another run in the same project then never shares its files. Taken before the lock, which
+    // is held on the copy's folder.
+    let sessionCopy: Extract<SessionCopyStart, { ok: true }> | undefined;
+    if (request.ownCopy) {
+      const made = startSessionCopy(root, request.sessionId);
+      if (!made.ok) {
+        releaseRunSlot(runId);
+        clearRunAbort(runId);
+        await emit({ type: 'agent_error', message: made.reason, recoverable: true });
+        return;
+      }
+      sessionCopy = made;
+      root = made.copy.path;
+    }
     try {
       acquireWorkspaceLock(root, runId);
     } catch (error) {
@@ -361,6 +378,7 @@ export class AgentRuntime implements RuntimeHost {
         message: error instanceof Error ? error.message : String(error),
         recoverable: true,
         refusal: 'project_busy',
+        offerOwnCopy: isRepositoryTop(root),
       });
       return;
     }
@@ -418,6 +436,14 @@ export class AgentRuntime implements RuntimeHost {
 
     try {
       await emitRuntime('run.created', { mode });
+      if (sessionCopy) {
+        await emitRuntime('run.worktree', {
+          branch: sessionCopy.copy.branch,
+          linked: sessionCopy.copy.links,
+          copied: sessionCopy.copy.copied,
+          notBrought: sessionCopy.notBrought,
+        });
+      }
       await emitRuntime('run.started', { projectName: request.projectName });
       goal = await openGoal(request, root, runId, mode, options.resumeGoal === true);
       if (goal) {
@@ -635,6 +661,11 @@ export class AgentRuntime implements RuntimeHost {
       if (goal) await closeGoalRun(goal.sessionId, runId, combinedSignal, emitRuntime).catch(() => undefined);
       if (runRecord) await closeRunRecord(runRecord.sessionId, runId, combinedSignal?.aborted === true);
       releaseWorkspaceLock(root, runId);
+      // The run's changes are saved on its branch, and the copy goes only when nothing unsaved is left in it.
+      if (sessionCopy) {
+        const ended = finishSessionCopy(sessionCopy.mainRoot, sessionCopy.copy);
+        await emitRuntime('run.worktree.ended', { branch: ended.branch, files: ended.files, removed: ended.removed, problem: ended.problem }).catch(() => undefined);
+      }
       releaseRunSlot(runId);
       clearRunAbort(runId);
       unregisterLiveRunThread(runId);

@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { processShared } from '@/lib/processShared';
 
 export interface LiveTodo {
   id: string;
@@ -8,7 +9,23 @@ export interface LiveTodo {
   done: boolean;
   /** The requirement this item works towards (R1, R2...), the same id the plan and the ledger use. */
   requirementId?: string;
+  /** The helper that claimed the item. Set by a claim, cleared when that helper ends. */
+  owner?: string;
+  /** Items that must be done before this one can be claimed. */
+  dependsOn?: string[];
   updatedAt: number;
+}
+
+/** The task list of each live run, so the task panel can show who holds each item. */
+const boards = processShared('todoBoard.runs', () => new Map<string, TodoBoard>());
+export function registerTodoBoard(runId: string, board: TodoBoard): void {
+  boards.set(runId, board);
+}
+export function unregisterTodoBoard(runId: string, board: TodoBoard): void {
+  if (boards.get(runId) === board) boards.delete(runId);
+}
+export function todoBoardOfRun(runId: string): TodoBoard | undefined {
+  return boards.get(runId);
 }
 
 /** A carried-over list older than this belongs to a different piece of work and is ignored. */
@@ -34,7 +51,8 @@ export class TodoBoard {
       const saved = JSON.parse(await fs.readFile(board.persistFile, 'utf8')) as { items?: LiveTodo[] };
       const now = Date.now();
       const open = (saved.items ?? []).filter((item) => item && typeof item.text === 'string' && !item.done && now - (item.updatedAt ?? 0) < CARRY_OVER_MAX_AGE_MS);
-      for (const item of open) board.items.set(item.id, item);
+      // A claim does not survive a restart: the helper that held it was cut off with the process, so the item is open again.
+      for (const item of open) board.items.set(item.id, { ...item, owner: undefined });
       board.carriedOver = open.length;
     } catch {
       // No saved list, or it is unreadable: start empty.
@@ -63,20 +81,25 @@ export class TodoBoard {
     return this.list().some((item) => !item.done);
   }
 
-  write(todos: Array<{ id?: string; text: string; done?: boolean; requirementId?: string }>): LiveTodo[] {
+  write(todos: Array<{ id?: string; text: string; done?: boolean; requirementId?: string; dependsOn?: string[] }>): LiveTodo[] {
     const now = Date.now();
     const written: LiveTodo[] = [];
     // todo_write is documented as "create or replace": a rewritten list must not leave the old items
     // behind (they were never cleared, so finished and stale tasks piled up and blocked nothing).
     const incoming = todos.filter((todo) => typeof todo.text === 'string' && todo.text.trim());
+    // A rewrite keeps a claim on an item that is still there, so a helper's work is not handed on by a re-plan.
+    const claimed = new Map([...this.items].filter(([, item]) => item.owner).map(([id, item]) => [id, item.owner!]));
     if (incoming.length) this.items.clear();
     for (const [index, todo] of incoming.entries()) {
       const id = todo.id?.trim() || `todo:${this.runId}:${index + 1}`;
+      const dependsOn = (todo.dependsOn ?? []).map((dep) => dep.trim()).filter(Boolean);
       const item: LiveTodo = {
         id,
         text: todo.text.trim(),
         done: Boolean(todo.done),
         ...(todo.requirementId?.trim() ? { requirementId: todo.requirementId.trim() } : {}),
+        ...(claimed.get(id) ? { owner: claimed.get(id) } : {}),
+        ...(dependsOn.length ? { dependsOn } : {}),
         updatedAt: now,
       };
       this.items.set(id, item);
@@ -105,9 +128,43 @@ export class TodoBoard {
     return [...this.items.values()];
   }
 
+  /**
+   * Gives an open item to a helper. Synchronous, so two helpers that ask at once cannot both get it: the second is refused
+   * with who holds it. An item that waits on another open item is refused with what it waits for.
+   */
+  claim(id: string, owner: string): { ok: true; item: LiveTodo } | { ok: false; reason: string } {
+    const current = this.items.get(id);
+    if (!current) return { ok: false, reason: `No item ${id} on the task list.` };
+    if (current.done) return { ok: false, reason: `${id} is already done.` };
+    if (current.owner && current.owner !== owner) return { ok: false, reason: `${id} is claimed by ${current.owner}.` };
+    const waiting = this.waitingOn(current);
+    if (waiting.length) return { ok: false, reason: `${id} waits for ${waiting.join(', ')}, which ${waiting.length === 1 ? 'is' : 'are'} not done yet.` };
+    const next: LiveTodo = { ...current, owner, updatedAt: Date.now() };
+    this.items.set(id, next);
+    this.save();
+    return { ok: true, item: next };
+  }
+
+  /** The open items this one waits for. An item that names an unknown item waits for it too, so a typo does not look free. */
+  waitingOn(item: LiveTodo): string[] {
+    return (item.dependsOn ?? []).filter((dep) => this.items.get(dep)?.done !== true);
+  }
+
+  /** Gives back the open items a helper claimed, when it ends. Done items keep their owner as a record. */
+  release(owner: string): string[] {
+    const released: string[] = [];
+    for (const [id, item] of this.items) {
+      if (item.owner !== owner || item.done) continue;
+      this.items.set(id, { ...item, owner: undefined, updatedAt: Date.now() });
+      released.push(id);
+    }
+    if (released.length) this.save();
+    return released;
+  }
+
   format(): string {
     const items = this.list();
     if (!items.length) return 'Live TODOs: none yet. Call todo_write to own the task list.';
-    return ['Live TODOs:', ...items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.id}${item.requirementId ? ` (${item.requirementId})` : ''}: ${item.text}`)].join('\n');
+    return ['Live TODOs:', ...items.map((item) => `- [${item.done ? 'x' : ' '}] ${item.id}${item.requirementId ? ` (${item.requirementId})` : ''}: ${item.text}${item.owner ? ` [owner ${item.owner}]` : ''}${!item.done && this.waitingOn(item).length ? ` [blocked: waits for ${this.waitingOn(item).join(', ')}]` : ''}`)].join('\n');
   }
 }

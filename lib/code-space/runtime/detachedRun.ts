@@ -25,9 +25,11 @@ export interface DetachedRunInput {
   thinking?: boolean;
   /** The conversation that started it, when a run did. */
   startedBy?: string;
+  /** Work in the run's own copy of the project, so it does not share files with another run there. */
+  ownCopy?: boolean;
 }
 
-export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal };
+export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal; offerOwnCopy?: boolean };
 
 const MESSAGE_CHARS = 500;
 
@@ -58,6 +60,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         autonomy: clampAutonomy('auto_safe_tools').value,
         goal: input.goal,
         startedBy: input.startedBy,
+        ...(input.ownCopy ? { ownCopy: true } : {}),
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
         ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),
@@ -70,7 +73,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
           trackRun(runId, { projectName: input.projectName, headless: false });
           settle({ ok: true, runId });
         } else if (event.type === 'agent_error') {
-          settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS), ...(event.refusal ? { refusal: event.refusal } : {}) });
+          settle({ ok: false, error: redactSecretText(event.message).slice(0, MESSAGE_CHARS), ...(event.refusal ? { refusal: event.refusal } : {}), ...(event.offerOwnCopy ? { offerOwnCopy: true } : {}) });
         }
       };
       try {

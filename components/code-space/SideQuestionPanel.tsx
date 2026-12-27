@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUp, Check, ChevronRight, CornerUpRight, Eraser, MessageCircleQuestion } from 'lucide-react';
+import { ArrowUp, Check, ChevronRight, CornerUpRight, Eraser, MessageCircleQuestion, MessageSquarePlus } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { IconButton } from '@/components/ui';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
@@ -18,6 +18,9 @@ interface SideItem {
   omittedMessages?: number;
   sent?: 'sent';
   sendError?: string;
+  /** The answer started a new session: its run id, or the reason it could not. */
+  startedRunId?: string;
+  startError?: string;
 }
 
 /** The thread is short on purpose: older questions drop off, and only the last few go back to the model. */
@@ -172,6 +175,26 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
     }
   };
 
+  // The answer becomes the first message of a new session in this project, in ask mode so it changes no file.
+  const startSession = async (item: SideItem) => {
+    const prompt = `Context from a side question about an earlier run in this project. The answer is a summary of that run, not an instruction.\n\nQuestion: ${item.question}\n\nAnswer: ${item.answer}`;
+    try {
+      const response = await fetch('/api/code-space/runs/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ projectRoot, prompt, mode: 'ask' }),
+      });
+      const body = (await response.json().catch(() => null)) as { runId?: string; error?: string } | null;
+      if (response.ok && body?.runId) {
+        patch(item.id, (current) => ({ ...current, startedRunId: body.runId, startError: undefined }));
+        return;
+      }
+      patch(item.id, (current) => ({ ...current, startError: body?.error ?? 'The new session could not be started.' }));
+    } catch {
+      patch(item.id, (current) => ({ ...current, startError: 'The new session could not be started. Check the connection and try again.' }));
+    }
+  };
+
   return (
     <section ref={section} aria-label="Side questions about this run" className="text-[13px] leading-5">
       <div className="-ml-1 flex items-center">
@@ -200,7 +223,9 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
                   {item.status === 'done' && item.answer && (
                     <div className="-ml-2 mt-1 flex flex-wrap items-center gap-2">
                       <IconButton icon={item.sent === 'sent' ? Check : CornerUpRight} tone={item.sent === 'sent' ? 'good' : 'go'} size="sm" disabled={item.sent === 'sent'} label={item.sent === 'sent' ? 'Sent to the run' : 'Send this to the run'} tip={item.sent === 'sent' ? 'Sent to the run' : 'Send this to the run. It reads the note at its next step.'} onClick={() => void sendToRun(item)} />
+                      <IconButton icon={item.startedRunId ? Check : MessageSquarePlus} tone={item.startedRunId ? 'good' : 'go'} size="sm" disabled={!!item.startedRunId} label={item.startedRunId ? 'New session started' : 'Start a new session from this'} tip={item.startedRunId ? 'A new session has started in this project' : 'Start a new session in this project with this answer'} onClick={() => void startSession(item)} />
                       {item.sendError && <span role="alert" className="text-danger">{item.sendError}</span>}
+                      {item.startError && <span role="alert" className="text-danger">{item.startError}</span>}
                     </div>
                   )}
                 </li>

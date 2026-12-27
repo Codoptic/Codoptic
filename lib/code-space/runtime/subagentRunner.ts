@@ -51,9 +51,10 @@ import { modelForRole } from './roleRouting';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
-import { REPORT_PREAMBLE, frameHelperReport, helperViewsFromEvents, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperState, type HelperView } from './helperBoard';
+import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
 import { hasPendingSteer, onSteerArrival } from './steerQueue';
 import { clip } from './tools/shared';
+import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -155,6 +156,13 @@ function specByName(name: string): ToolSpec | undefined {
 /** Tools only the main agent may use: a helper cannot start, wait for, message or stop another helper. */
 const MAIN_ONLY_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent']);
 
+/** A helper's own tools that are not in the role's list: it can tell the main agent something, and claim a task from the shared list. */
+const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update'] as const;
+
+/** A helper with no step for this long is shown as quiet, and the main agent is told once. Nothing is stopped by it. */
+export const QUIET_AFTER_MS = 5 * 60_000;
+const NOTE_MAX_CHARS = 1_000;
+
 function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: string[], disallowedTools?: string[], ownsFiles = false): ToolSpec[] {
   const readSpecs = CODE_MODE_TOOL_SPECS.filter((spec) => isReadOnlyTool(spec.name) && !MAIN_ONLY_TOOLS.has(spec.name));
   const completion = specByName('attempt_completion');
@@ -164,9 +172,15 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
     for (const name of definition.writeTools) {
       // A writer that owns files changes them through its edit tools only; its shell is the read-only one below.
       if (ownsFiles && name === 'run_command') continue;
+      // A helper cannot rewrite the run's list: the main agent writes it, and a helper claims and updates its own items.
+      if (name === 'todo_write') continue;
       const spec = specByName(name);
       if (spec) specs.push(spec);
     }
+  }
+  for (const name of HELPER_TOOLS) {
+    const spec = specByName(name);
+    if (spec && !specs.some((existing) => existing.name === name)) specs.push(spec);
   }
   // A reviewer runs tests and checks where the operating system holds the project read-only, and nowhere else. So does a
   // writer that owns files: its edits go through the edit tools, where ownership is checked, never through the shell.
@@ -382,6 +396,15 @@ interface TrackedHelper {
   /** Resolves when the helper has ended, whatever the way. Never rejects. */
   finished: Promise<void>;
   markFinished: () => void;
+  /** Notes to the main agent (tell_main), newest last, for the task list. */
+  notes: HelperNote[];
+  /** The notes and quiet flags the main agent has not been given yet. */
+  undelivered: HelperNote[];
+  /** No step for QUIET_AFTER_MS. Cleared by the next step. */
+  quiet: boolean;
+  quietTimer?: ReturnType<typeof setTimeout>;
+  /** The main agent has been told this helper is quiet: once per helper, not once per quiet spell. */
+  quietTold: boolean;
 }
 
 export class SubagentRunner implements HelperControls {
@@ -399,6 +422,7 @@ export class SubagentRunner implements HelperControls {
     parentCtx.heldByHelper ??= (file) => this.heldBy(file);
     parentCtx.takeHelperNotes ??= () => this.takeNotes();
     if (parentCtx.helpers === this) registerHelpers(parentCtx.runId, this);
+    if (parentCtx.todoBoard) registerTodoBoard(parentCtx.runId, parentCtx.todoBoard);
     if (options.loadEvents) void this.syncPriorRuns();
   }
 
@@ -577,10 +601,34 @@ export class SubagentRunner implements HelperControls {
       reported: false,
       finished,
       markFinished,
+      notes: [],
+      undelivered: [],
+      quiet: false,
+      quietTold: false,
     };
     if (init.timeoutMs !== undefined) record.timer = setTimeout(() => this.halt(record, 'timed_out'), init.timeoutMs);
     this.tracked.set(id, record);
+    this.armQuiet(record);
     return record;
+  }
+
+  /** Restarts the quiet clock: called at each step. A helper that stays silent past the threshold is marked once. */
+  private armQuiet(record: TrackedHelper): void {
+    clearTimeout(record.quietTimer);
+    record.quietTimer = setTimeout(() => this.goQuiet(record), QUIET_AFTER_MS);
+    record.quietTimer.unref?.();
+  }
+
+  private goQuiet(record: TrackedHelper): void {
+    if (record.state !== 'running') return;
+    record.quiet = true;
+    if (record.quietTold) return;
+    record.quietTold = true;
+    const minutes = Math.floor(QUIET_AFTER_MS / 60_000);
+    // Not signalled: a quiet helper must not wake or cut short a wait. The note is read at the main agent's next step.
+    const note: HelperNote = { kind: 'quiet', text: `${record.id} (${record.role}) has had no step for ${minutes} min. Nothing has been stopped; check it with wait_subagents or message it.`, at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
   }
 
   private halt(record: TrackedHelper, reason: 'stopped' | 'timed_out'): void {
@@ -600,12 +648,15 @@ export class SubagentRunner implements HelperControls {
   private finish(record: TrackedHelper, result: SubagentResult): void {
     if (record.state !== 'running') return;
     clearTimeout(record.timer);
+    clearTimeout(record.quietTimer);
+    record.quiet = false;
     record.endedAt = Date.now();
     record.state = record.stopReason ?? (this.parentCtx.signal?.aborted ? 'stopped' : result.success ? 'done' : 'failed');
     record.report = result.summary;
     record.toolCalls = result.toolCalls;
     record.success = result.success;
     record.markFinished();
+    emitHelperSignal(this.parentCtx.runId, { kind: 'end', helperId: record.id, runStopped: Boolean(this.parentCtx.signal?.aborted) });
   }
 
   private heldBy(file: string): string | undefined {
@@ -621,6 +672,39 @@ export class SubagentRunner implements HelperControls {
     if (step.type !== 'tool_start' || !step.tool) return;
     record.lastStep = step.tool.slice(0, 120);
     record.lastStepAt = Date.now();
+    record.quiet = false;
+    this.armQuiet(record);
+  }
+
+  /** The notes not yet given to the main agent, each once, in the order they were sent. */
+  private takeUndelivered(): string {
+    const lines: string[] = [];
+    for (const helper of this.tracked.values()) {
+      for (const note of helper.undelivered.splice(0)) lines.push(frameHelperNote({ id: helper.id, role: helper.role, kind: note.kind, text: note.text, files: note.files }));
+    }
+    return lines.join('\n');
+  }
+
+  /**
+   * A helper tells the main agent something while it works and carries on. A finding or blocker is read at the main agent's
+   * next step; a question is answered (through message_subagent) at the helper's next step, so the helper states its own assumption.
+   */
+  tellMain(id: string, input: { kind: string; text: string; files?: string[] }): HelperActionResult {
+    const record = this.tracked.get(id);
+    if (!record) return { ok: false, text: 'Only a background helper can tell the main agent something: this one is working in the foreground, so the main agent reads its summary when it returns.' };
+    if (record.state !== 'running') return { ok: false, text: `The main agent has already been given ${id}'s result; ${id} has ended, so the note was not sent.` };
+    const kind = input.kind as HelperNoteKind;
+    if (kind !== 'question' && kind !== 'blocker' && kind !== 'finding') return { ok: false, text: 'The kind must be question, blocker or finding.' };
+    const text = input.text.trim().slice(0, NOTE_MAX_CHARS);
+    if (!text) return { ok: false, text: 'The note is empty, so nothing was sent.' };
+    const files = (input.files ?? []).filter((file) => typeof file === 'string' && file.trim()).slice(0, 20).map((file) => file.trim().slice(0, 200));
+    const note: HelperNote = { kind, text, ...(files.length ? { files } : {}), at: Date.now() };
+    record.notes.push(note);
+    record.undelivered.push(note);
+    emitHelperSignal(this.parentCtx.runId, { kind: 'note', helperId: id, asks: kind !== 'finding' });
+    if (kind === 'question') return { ok: true, text: 'Sent to the main agent. Carry on with the most likely answer and say it as your assumption in your summary; an answer sent to you arrives as a message at your next step.' };
+    if (kind === 'blocker') return { ok: true, text: 'Sent to the main agent. Carry on with whatever does not depend on it.' };
+    return { ok: true, text: 'Sent to the main agent, which reads it at its next step. Carry on.' };
   }
 
   /** A message the main agent sent this helper, read at its next turn. */
@@ -648,9 +732,12 @@ export class SubagentRunner implements HelperControls {
   /** The main agent's turn start: the reports that have just come in, each once. */
   takeNotes(): string {
     const fresh = this.unreported();
-    if (!fresh.length) return '';
+    const notes = this.takeUndelivered();
+    const noteBlock = notes ? [`Notes from helpers that are still working.`, REPORT_PREAMBLE, notes].join('\n') : '';
+    if (!fresh.length) return noteBlock;
     for (const helper of fresh) helper.reported = true;
-    return [`Background helpers that ended since your last turn.`, REPORT_PREAMBLE, ...fresh.map((helper) => this.reportText(helper))].join('\n');
+    const reports = [`Background helpers that ended since your last turn.`, REPORT_PREAMBLE, ...fresh.map((helper) => this.reportText(helper))].join('\n');
+    return noteBlock ? `${noteBlock}\n${reports}` : reports;
   }
 
   /** Said when the main agent tries to finish: reports not yet delivered, and the helpers still working. '' when there are none. */
@@ -680,6 +767,8 @@ export class SubagentRunner implements HelperControls {
       files: helper.files,
       timeoutSeconds: helper.timeoutMs !== undefined ? Math.round(helper.timeoutMs / 1000) : undefined,
       reported: helper.reported,
+      note: [...helper.notes].reverse().find((note) => note.kind !== 'quiet'),
+      quietMinutes: helper.state === 'running' && helper.quiet ? Math.floor((Date.now() - (helper.lastStepAt ?? helper.startedAt)) / 60_000) : undefined,
     }));
     return [...this.priorViews, ...live];
   }
@@ -701,12 +790,16 @@ export class SubagentRunner implements HelperControls {
     } else {
       targets = [...this.tracked.values()].filter((helper) => helper.state === 'running' || !helper.reported);
     }
+    // A note from a helper is for the main agent now: the wait returns with it rather than holding it until the helpers end.
+    const early = this.takeUndelivered();
+    if (early) return { ok: true, text: [REPORT_PREAMBLE, early].join('\n') };
     if (!targets.length) return { ok: true, text: 'No background helper has an unread result, and none is working.' };
     const live = targets.filter((helper) => helper.state === 'running');
     if (live.length && options.timeoutMs > 0) {
       const done = options.mode === 'any' ? Promise.race(live.map((helper) => helper.finished)) : Promise.all(live.map((helper) => helper.finished));
       await this.untilOrMessage(done, options.timeoutMs);
     }
+    const noted = this.takeUndelivered();
     const lines: string[] = [];
     let reports = false;
     for (const helper of targets) {
@@ -719,6 +812,7 @@ export class SubagentRunner implements HelperControls {
       }
     }
     if (reports) lines.unshift(REPORT_PREAMBLE);
+    if (noted) lines.unshift(REPORT_PREAMBLE, noted);
     const stillWorking = targets.filter((helper) => helper.state === 'running').length;
     if (stillWorking) lines.push(`${stillWorking} still working. Wait again to collect the rest, or stop one with stop_subagent.`);
     return { ok: true, text: lines.join('\n') };
@@ -730,14 +824,19 @@ export class SubagentRunner implements HelperControls {
     if (hasPendingSteer(runId)) return Promise.resolve();
     return new Promise<void>((resolve) => {
       let unsubscribe: () => void = () => undefined;
+      let unsubscribeNotes: () => void = () => undefined;
       const finish = () => {
         clearTimeout(timer);
         unsubscribe();
+        unsubscribeNotes();
         this.parentCtx.signal?.removeEventListener('abort', finish);
         resolve();
       };
       const timer = setTimeout(finish, timeoutMs);
       unsubscribe = onSteerArrival(runId, finish);
+      unsubscribeNotes = onHelperSignal(runId, (signal) => {
+        if (signal.kind === 'note') finish();
+      });
       this.parentCtx.signal?.addEventListener('abort', finish, { once: true });
       void done.then(finish);
     });
@@ -769,6 +868,7 @@ export class SubagentRunner implements HelperControls {
     this.disposed = true;
     for (const record of this.tracked.values()) this.halt(record, 'stopped');
     unregisterHelpers(this.parentCtx.runId, this);
+    if (this.parentCtx.todoBoard) unregisterTodoBoard(this.parentCtx.runId, this.parentCtx.todoBoard);
     if (this.parentCtx.helpers === this) this.parentCtx.helpers = undefined;
   }
 
@@ -829,6 +929,10 @@ export class SubagentRunner implements HelperControls {
       background: this.live(helper.id) !== undefined,
       // Read at each turn: a message the main agent sent this helper.
       takeHelperNotes: () => this.takeInbox(helper.id),
+      // The helper's own id (its owner on the shared task list), what it tells the main agent, and the run's task list.
+      helperId: helper.id,
+      tellMain: (input) => this.tellMain(helper.id, input),
+      todoBoard: this.parentCtx.todoBoard,
       emitRuntime: this.parentCtx.emitRuntime,
       isSubagent: true,
       ledger: new Map<string, LedgerEntry>(),
@@ -1005,6 +1109,8 @@ export class SubagentRunner implements HelperControls {
     } finally {
       helper.busy = false;
       helper.thread = loop.exportThread();
+      // A helper that ends, by finishing or by a stop, gives back the items it claimed, so another helper can take them.
+      this.parentCtx.todoBoard?.release(helper.id);
       // An isolated helper's edits are in its own folder, not in the parent's tree, so they are not merged into the
       // parent's ledger. They are saved on a branch, and the folder removed (or kept, if that failed).
       if (opts.isolation) {

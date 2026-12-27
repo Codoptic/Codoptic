@@ -18,7 +18,7 @@ export interface RunLifecycleOptions {
   setAgentRunning: (running: boolean) => void;
   setConnection: (state: StreamConnectionState | null) => void;
   patchSession: (sessionId: string, updater: (session: CodeSpaceAgentSession) => CodeSpaceAgentSession) => void;
-  appendSessionMessage: (sessionId: string, message: { id: string; role: CodeSpaceMessage['role']; content: string; createdAt: number }) => void;
+  appendSessionMessage: (sessionId: string, message: { id: string; role: CodeSpaceMessage['role']; content: string; createdAt: number; metadata?: CodeSpaceMessage['metadata'] }) => void;
   /** Set for plan builds: enables the watchdog and plan build status updates. */
   buildPlanPath?: string | null;
   watchdogMs?: number;
@@ -38,7 +38,7 @@ export interface RunLifecycle {
   readonly cancelledByUser: boolean;
   isCurrent: () => boolean;
   markTerminal: () => void;
-  failRun: (message: string, options?: { buildFailed?: boolean }) => void;
+  failRun: (message: string, options?: { buildFailed?: boolean; offerOwnCopy?: boolean }) => void;
   /** A reattached run the server no longer has: a clear non-running state, never a stale 'running'. */
   interruptRun: (message: string, options?: { connectionLost?: boolean }) => void;
   setPlanBuildStatus: (status: 'available' | 'running' | 'completed' | 'failed') => void;
@@ -94,7 +94,7 @@ export function createRunLifecycle(options: RunLifecycleOptions): RunLifecycle {
       if (!isCurrent() || failureRecorded) return;
       failureRecorded = true;
       if (message) {
-        options.appendSessionMessage(sessionId, { id: nowId('msg'), role: 'system', content: `⚠ ${message}`, createdAt: Date.now() });
+        options.appendSessionMessage(sessionId, { id: nowId('msg'), role: 'system', content: `⚠ ${message}`, createdAt: Date.now(), ...(failOptions.offerOwnCopy ? { metadata: { offerOwnCopy: true } } : {}) });
       }
       options.patchSession(sessionId, (current) => ({ ...current, status: 'blocked', updatedAt: Date.now() }));
       if (buildPlanPath && failOptions.buildFailed !== false) lifecycle.setPlanBuildStatus('failed');

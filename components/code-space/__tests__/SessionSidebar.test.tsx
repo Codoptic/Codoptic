@@ -125,3 +125,13 @@ it('marks a conversation as unread, and as read again', () => {
   choose('Read one', 'Mark as read');
   expect(again.onChangeSession!.mock.lastCall?.[1].seenAt).toBeGreaterThan(0);
 });
+
+it('shows the branch of a conversation that works in its own copy, as a named icon, and none for the others', () => {
+  show({ sessions: [{ ...mine, copyBranch: 'codoptic/session-mine-1a2b3c4d' }] });
+  const icon = document.querySelector<HTMLElement>('[role="img"][aria-label^="Works in its own copy"]');
+  expect(icon?.getAttribute('aria-label')).toBe('Works in its own copy, on branch codoptic/session-mine-1a2b3c4d');
+  expect(icon?.getAttribute('title')).toBe('Own copy on branch codoptic/session-mine-1a2b3c4d');
+  cleanup();
+  show({ sessions: [mine] });
+  expect(document.querySelector('[role="img"][aria-label^="Works in its own copy"]')).toBeNull();
+});
