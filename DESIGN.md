@@ -26,7 +26,7 @@ Every text colour is at least 4.5:1 on its ground.
 Archivo for the interface, JetBrains Mono for code and paths. Nothing below 13px (`text-xs` is 13px). Diagram text stays Inter, which layout measures against.
 
 ## Layout
-Four places: Code, Diagrams, Runs, Settings. A 76px rail on the left from 768px, a bar along the bottom edge on a phone. Rules separate regions; cards are not nested.
+Five places: Code, Diagrams, Runs, Analytics, Settings. A 76px rail on the left from 768px, a bar along the bottom edge on a phone. On the phone, Analytics sits under More, so the bottom bar keeps three. Rules separate regions; cards are not nested.
 
 Code Space puts the conversation in the centre, sessions on the left and one work panel (changes, files, terminal) on the right. Side panels close, open and resize. On a phone one of them shows at a time.
 

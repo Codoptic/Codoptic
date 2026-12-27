@@ -3,7 +3,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, Code2, Ellipsis, Moon, Search, Settings2, Sun, Workflow } from 'lucide-react';
+import { Activity, ChartNoAxesColumn, Code2, Ellipsis, Moon, Search, Settings2, Sun, Workflow } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
@@ -19,6 +19,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'multi-layer', label: 'Layered diagrams from a repository', hint: 'A repository as a set of linked layers' },
   { id: 'custom-prompt', label: 'Diagram from an idea', hint: 'Describe it, answer a few questions, get a diagram' },
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
+  { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
 ];
 
@@ -29,14 +30,16 @@ export const MODE_ROUTES: Record<Mode, string> = {
   'multi-layer': '/multi',
   'custom-prompt': '/plan',
   runs: '/runs',
+  analytics: '/analytics',
   settings: '/settings',
 };
 
-/** The four places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
+/** The five places. The three ways to make a diagram belong to Diagrams, so it stays lit on their pages. */
 const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
   { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
   { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
   { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
+  { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
