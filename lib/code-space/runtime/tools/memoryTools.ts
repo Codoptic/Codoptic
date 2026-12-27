@@ -1,4 +1,5 @@
-import { formatBudget, MemoryManager, normalizeMemoryPath } from '../memoryManager';
+import { neverAsks } from '../fullAccess';
+import { applyMemoryProposal, formatBudget, MemoryManager, normalizeMemoryPath } from '../memoryManager';
 import { addMemoryProposal, MAX_MEMORY_PROPOSAL_CHARS } from '../learning/learningStore';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -88,11 +89,17 @@ export async function proposeMemoryUpdate(
     const parked = await host.parkApproval(call, ctx, 'propose_memory_update', decision.reason);
     if (parked) return parked;
   }
-  // A run never writes its own memory: the write waits in the learning panel for the person's yes, as lessons do.
+  // Full Access never waits for a yes, and an approval just given is one. Otherwise the write waits in the learning panel, as lessons do.
+  if (decision.permission === 'approval_required' || neverAsks(ctx)) {
+    await applyMemoryProposal(ctx.root, { path: normalized, content, reason });
+    await ctx.emitRuntime('memory.update.applied', { path: normalized });
+    return { content: `Saved memory ${normalized}.` };
+  }
   if (content.length > MAX_MEMORY_PROPOSAL_CHARS) {
     return { content: `Memory ${normalized} is ${content.length} characters, over the ${MAX_MEMORY_PROPOSAL_CHARS} allowed. Send a shorter memory, or split it across files.`, isError: true, recoverable: true };
   }
-  await addMemoryProposal(ctx.root, { runId: ctx.runId, path: normalized, content, reason });
+  const held = await addMemoryProposal(ctx.root, { runId: ctx.runId, path: normalized, content, reason });
+  if (!held) return { content: `This memory for ${normalized} was proposed before, so it is not proposed again and NOT saved now.` };
   await ctx.emitRuntime('memory.update.held', { path: normalized });
   return { content: `Memory update for ${normalized} is waiting for the person's approval in the learning panel and is NOT saved yet. Tell the user it is not stored.` };
 }

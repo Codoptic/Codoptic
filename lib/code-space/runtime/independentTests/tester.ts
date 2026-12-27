@@ -331,6 +331,8 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
     .map((row, index) => ({ id: `P${index + 1}`, ...row }));
 }
 
+/** For who reads the result: the document's words alone where there are any. Whoever listed the point guesses the outcome, and "5 words" for a text of four was held against code that counted right. */
+const forReader = (point: Point) => (point.passage ? describe({ ...point, expected: 'Work it out from the document below.' }) : describe(point));
 const describe = (point: Point) => `${point.requirement}\nInput: ${point.example}\nExpected: ${point.expected}${point.passage ? `\nWhat the document the request follows says about it, word for word:\n${point.passage}` : ''}`;
 /** A file sent inside a fence is still the file. */
 const unfenced = (reply: string) => (/^```[^\n]*\n([\s\S]*?)\n```/m.exec(reply)?.[1] ?? reply).trim();
@@ -440,7 +442,7 @@ interface Shown { request: string; interfaces: string; point: Point; probe: stri
 
 function whatHappened({ request, interfaces, point, probe, shown }: Shown): string {
   const seen = shown.length <= READ_CHARS ? shown : `${shown.slice(0, READ_CHARS)}\n[${shown.length - READ_CHARS} more characters are not shown]`;
-  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${describe(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}`;
+  return `The request:\n${request}\n\nThe public interface:\n${interfaces}\n\nThe point:\n${forReader(point)}\n\nThe probe:\n${probe}\n\nWhat the code gave back:\n${seen}`;
 }
 
 async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {

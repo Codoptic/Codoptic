@@ -22,7 +22,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  process.env.CODOPTIC_STATE_DIR = savedStateDir;
+  if (savedStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = savedStateDir;
   await rm(tmpDir, { recursive: true, force: true });
 });
 
@@ -697,11 +697,20 @@ describe('nested project rules', () => {
 });
 
 describe('ToolExecutor.propose_memory_update (audit C6)', () => {
-  it('holds the memory until the person approves it, even when autonomy allows, and keeps keys out of the proposal', async () => {
+  it('saves at once with Full Access, which never waits for a yes, and keeps keys out of the file', async () => {
+    const key = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
+    const result = await new ToolExecutor().execute(call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }), makeContext([], 'full_access_local'));
+    expect(result.content).toMatch(/^Saved memory/);
+    const saved = await readFile(path.join(tmpDir, 'memories', 'notes.md'), 'utf8');
+    expect(saved).toContain('Use pnpm');
+    expect(saved).not.toContain(key);
+  });
+
+  it('holds the memory until the person approves it otherwise, and keeps keys out of the proposal', async () => {
     const key = 'sk-fr-' + 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4';
     const result = await new ToolExecutor().execute(
       call('propose_memory_update', { path: 'notes.md', content: `Use pnpm. key=${key}`, reason: 'learned' }),
-      makeContext([], 'full_access_local'),
+      makeContext([], 'auto_safe_tools'),
     );
     expect(result.content).toMatch(/^Memory update for memories\/notes\.md/);
     expect(result.content).toMatch(/NOT saved/);
