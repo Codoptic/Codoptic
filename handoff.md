@@ -61,6 +61,10 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - A clean JavaScript or TypeScript edit was followed by an 8 s wait for the language server; now it is asked directly (`lsp/client.ts`).
 - Reviewers get each check's result and end once their verdict is recorded. An edit that drops an export says so once (`exportedByFile.ts`).
 - The independent check (`runtime/independentTests/tester.ts`): comments are demands only when the request leaves the work to them, and then as they were before the run; demands no call can show are left out; a list of points that arrives cut off keeps its whole points. A fault now needs two readers who each read the output afresh. Asked to refute a complaint, the model dismissed 7 of 12 true ones; afresh it found 12 of 16 and raised none of 16 false ones. Live on ten small modules: a copy with three faults was caught 3 times in 3, right copies passed. Measure it with `scripts/live/independent-tester.mts`.
+- Diagrams: lines go round boxes, their own two included (`lib/render/edgePath.ts`), a line from a box to itself is drawn, a group is wide enough for its title, and group names stay whole and in view from far away. elkjs does not turn a minimum size with a top-to-bottom picture, so `elk.ts` sets it on the other side.
+- Three reviewers attacked the day's changes. Fixed from that: a read sent after an edit in one turn showed the file before the edit; another conversation's lines were held once per file instead of line by line, and a changed operator was not noticed; the check lost whole last points and late demands, and one call reading the author's own words could clear a confirmed fault.
+- An edit to a file that changed since it was read is applied when its words are there exactly once. A whole-file rewrite is still refused.
+- Live since 20:45: `8f0380c`, 6,692 tests passed, 2 skipped.
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
