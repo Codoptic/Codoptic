@@ -23,7 +23,7 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - A goal starts from its facts and a checklist. When it is stuck, it starts again from a summary and is told which tests fail (`run/goalDriver.ts`, `startAfresh` in `codeAgentLoop.ts`). Unit-tested only; no live goal has used it yet.
 
 ### 27 December: the seven-part request
-- Phone (`components/phone`): sessions by their own names with search and archive, a new session that opens as a chat (folder explorer over the Mac, new project, branch, mode, model), slash commands, research reports. Live and checked on a simulated phone; not yet confirmed by the user.
+- Phone (`components/phone`): sessions by their own names with search and archive, a new session that opens as a chat (folder explorer over the Mac, new project, branch, mode, model), slash commands, research reports. Live; the user said it works well.
 - Agent: worktrees and pull requests, deep research run by Codoptic with claims checked against sources, reverse engineering (`own readers`, then REA), helpers with lanes that report and ask, tool servers with sign-in and plugins, a live browser view, monitors, a loop journal and waits that survive a restart.
 - The person's own messages are kept in the app's state (`personMessageLog.ts`) and copied into `.agent/` only when a summary has no room for them. Removing a session from the phone deletes its history for good; archiving keeps it.
 - Tests: 6416 passed, 2 skipped, type check and build clean at ff2ea2b.
@@ -34,6 +34,16 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - After a restart, a session whose conversation never heard its request is given it again (`restartMessage` in `goalResume.ts`). Before, it was told only to carry on and went looking for work in another project with Full Access.
 - Going back to a message uses `POST /api/code-space/sessions/<id>/rewind`, so the agent's memory is cut with the files, and the mission, requirements, to-dos, person's messages and loop journal go back too (`sessionRecords.ts`). Tried in the page across a server restart: the agent named only the request that was left.
 - A skill from the person's own folder is used from a temporary copy, because the shell may not touch `~/.codoptic`.
+
+### 27 December, evening: the phone does what the laptop does
+- The user's decisions: a terminal with no check beyond unlocking; every file action; commit, push and pull requests (never forced, the default branch asks first); models, alerts, schedules, tools and API keys. Browser and Mac-app settings, and adding or approving anything that runs code, stay on the Mac.
+- Questions: all of a run's questions in one sheet, in any order, with own words or "You decide", checked before one Send (`QuestionSheet.tsx`, act `answers`). The session then shows the answers, not the request again (`said` on the run record).
+- Sessions: go back and edit, branch, queued messages, copy, share, pin, `/` commands and skills, `@` files, mode, model and thinking for the next message, notes to helpers, approvals for the rest of a run or always (`lib/remote/goBack.ts`, `components/phone/RunScreen.tsx`).
+- A project's files, git and terminal: `components/phone/project`, `lib/remote/projectFiles.ts`, `projectGit.ts`, `terminal.ts`. Settings: `components/phone/settings`, `lib/remote/settings*.ts`.
+- A model key saved from the phone is kept in `~/.codoptic/providers/keys.json` and used after the ones in the environment. Changing keys, or where alerts go, needs the passkey each time.
+- The agent is told today's date (`runtime/today.ts`). It was not before, and wrote 2025 dates.
+- Going back on the Mac also cuts the copy that a phone or email reply goes on from. It did not before.
+- Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. Not tried live: a push and a pull request from the phone, saving a key, a real iPhone keyboard in the terminal.
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
