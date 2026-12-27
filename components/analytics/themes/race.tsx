@@ -8,6 +8,7 @@ import { inkFor, kindHue, modelHue, type Ink } from '../palette';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow } from './paint';
 import type { AnalyticsTheme, StageProps } from './types';
 import { useStage, type Frame } from './useStage';
+import { shortModel } from '@/lib/code-space/runInfo';
 
 /**
  * Lap Race. The track is paved with the days: one lit tile per day, round the whole lap, brightness by how busy the day was and colour by
@@ -608,7 +609,14 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
         ctx.fillRect(px + 12, y - 5, 10, 10);
         ctx.fillStyle = '#f2f5fb';
         ctx.textAlign = 'left';
-        ctx.fillText(`${rank + 1}. ${r.m.model}`, px + 28, y);
+        // The part that tells models apart, cut to the room left of its share.
+        const room = pw - 40 - ctx.measureText('100%').width - 8;
+        let name = `${rank + 1}. ${shortModel(r.m.model)}`;
+        if (ctx.measureText(name).width > room) {
+          while (name.length > 4 && ctx.measureText(`${name}…`).width > room) name = name.slice(0, -1);
+          name = `${name}…`;
+        }
+        ctx.fillText(name, px + 28, y);
         ctx.textAlign = 'right';
         ctx.fillText(`${prep.shares[r.mi] ?? 0}%`, px + pw - 12, y);
       });
