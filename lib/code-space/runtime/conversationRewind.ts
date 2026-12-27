@@ -1,5 +1,6 @@
 import { restoreSnapshot, snapshotForRun } from './snapshots/shadowGit';
 import { acquireWorkspaceLock, releaseWorkspaceLock, workspaceLockOwner } from './workspaceLock';
+import { restoreSessionRecords } from './sessionRecords';
 import { cutSessionThreadBefore, turnMarkFor } from './sessionThreadStore';
 
 export type ConversationRewindOutcome =
@@ -38,6 +39,7 @@ export async function rewindConversation(args: {
     const outcome = await restoreSnapshot(root, snapshot.id);
     // The conversation is cut only after the files are back: a failed restore leaves both as they were.
     if (!outcome.ok) return { ok: false, reason: `The files could not be put back: ${outcome.reason}. Nothing was changed.` };
+    await restoreSessionRecords(root, args.sessionId, runId);
     await cutSessionThreadBefore(args.sessionId, args.ordinal);
     return { ok: true, snapshotId: snapshot.id, restored: outcome.restored, deleted: outcome.deleted, skipped: outcome.skipped };
   } finally {

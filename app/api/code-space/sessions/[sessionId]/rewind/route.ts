@@ -29,6 +29,6 @@ export async function POST(req: Request, { params: paramsPromise }: { params: Pr
     });
     return NextResponse.json(outcome, { status: outcome.ok ? 200 : 409 });
   } catch {
-    return NextResponse.json({ ok: false, reason: 'The conversation could not be rewound. Nothing was changed.' }, { status: 500 });
+    return NextResponse.json({ ok: false, reason: 'Going back did not finish. Check the files and the conversation before you go on.' }, { status: 500 });
   }
 }

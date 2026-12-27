@@ -4,6 +4,9 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { captureSnapshot } from '../snapshots/shadowGit';
 import { rewindConversation } from '../conversationRewind';
+import { loadMission, updateMission } from '../missionStore';
+import { readPersonMessages, recordPersonMessages } from '../personMessageLog';
+import { keepSessionRecords } from '../sessionRecords';
 import { loadSessionThread, saveSessionThread, threadDigest, type SessionThread } from '../sessionThreadStore';
 
 // A conversation with two turns, each taken with a file snapshot on disk. Rewinding to the second turn puts its files back and
@@ -110,5 +113,19 @@ describe('rewinding a conversation to an earlier message', () => {
     } finally {
       releaseWorkspaceLock(root, 'run-busy');
     }
+  });
+
+  it('takes back what the conversation remembers outside its messages, and keeps what was spent', async () => {
+    await twoTurns();
+    await updateMission(root, SESSION, (mission) => { mission.goal = 'Make the first change'; });
+    await recordPersonMessages(SESSION, ['Make the first change']);
+    await keepSessionRecords(root, SESSION, 'run-2');
+    await updateMission(root, SESSION, (mission) => { mission.directions.push('Make the second change'); mission.budget.tokensUsed = 500; });
+    await recordPersonMessages(SESSION, ['Make the first change', 'Make the second change']);
+    expect((await rewindConversation({ sessionId: SESSION, ordinal: 2, rootOf: async () => root })).ok).toBe(true);
+    const mission = await loadMission(root, SESSION);
+    expect(mission).toMatchObject({ goal: 'Make the first change', directions: [] });
+    expect(mission!.budget.tokensUsed).toBe(500);
+    expect(await readPersonMessages(SESSION)).toEqual(['Make the first change']);
   });
 });

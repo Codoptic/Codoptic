@@ -11,11 +11,11 @@ import { emptyJournal, type Journal } from './journal';
  * and wake stores, one file per conversation, named by a hash of its id.
  */
 const root = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_journals');
-const fileFor = (sessionId: string) => path.join(root(), `${createHash('sha256').update(`journal:${sessionId}`).digest('hex').slice(0, 32)}.json`);
+export const journalFile = (sessionId: string) => path.join(root(), `${createHash('sha256').update(`journal:${sessionId}`).digest('hex').slice(0, 32)}.json`);
 
 export async function loadJournal(sessionId: string, now = Date.now()): Promise<Journal> {
   try {
-    const parsed = JSON.parse(await fs.readFile(fileFor(sessionId), 'utf8')) as Journal;
+    const parsed = JSON.parse(await fs.readFile(journalFile(sessionId), 'utf8')) as Journal;
     if (parsed?.version === 1 && parsed.sessionId === sessionId && Array.isArray(parsed.rounds)) return parsed;
   } catch {
     // Not there yet, or damaged: a new journal starts, and the damaged file is replaced on the next save.
@@ -26,7 +26,7 @@ export async function loadJournal(sessionId: string, now = Date.now()): Promise<
 /** Applies a change under a lock, so two records in one conversation cannot overwrite each other. */
 export async function changeJournal<T>(sessionId: string, change: (journal: Journal) => Promise<T> | T): Promise<T> {
   await fs.mkdir(root(), { recursive: true, mode: 0o700 });
-  const file = fileFor(sessionId);
+  const file = journalFile(sessionId);
   return withFileLock(file, async () => {
     const journal = await loadJournal(sessionId);
     const before = JSON.stringify(journal);

@@ -54,6 +54,7 @@ import {
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
+import { keepSessionRecords } from '../sessionRecords';
 import { clipGoal, updateMission, type MissionRecord } from '../missionStore';
 import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { stopRunJobs } from '../tools/terminalTools';
@@ -291,6 +292,8 @@ async function runCode(
     return;
   }
 
+  // Before anything of this run touches them. A message the harness sent is not one a person can go back to.
+  if (request.sessionId && !options.resumed) await keepSessionRecords(root, request.sessionId, runId).catch((error: unknown) => console.error('[rewind] session records not kept', error instanceof Error ? error.message : error));
   await emitRuntime('plan.updated', { phase: 'proposing_patch' });
   const buildPlanPath = extractBuildPlanPath(prompt);
   const contextLedger = new ContextLedger(runId);

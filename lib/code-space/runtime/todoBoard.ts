@@ -31,6 +31,8 @@ export function todoBoardOfRun(runId: string): TodoBoard | undefined {
 /** A carried-over list older than this belongs to a different piece of work and is ignored. */
 const CARRY_OVER_MAX_AGE_MS = 100 * 24 * 60 * 60 * 1000;
 
+export const todoFile = (root: string, sessionId: string): string => projectStatePath(root, 'todos', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80)}.json`);
+
 export class TodoBoard {
   private readonly items = new Map<string, LiveTodo>();
   /** Items restored from an earlier run in the same session (empty for a fresh board). */
@@ -46,7 +48,7 @@ export class TodoBoard {
    */
   static async forSession(root: string, sessionId: string, runId: string): Promise<TodoBoard> {
     const board = new TodoBoard(runId);
-    board.persistFile = projectStatePath(root, 'todos', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80)}.json`);
+    board.persistFile = todoFile(root, sessionId);
     try {
       const saved = JSON.parse(await fs.readFile(board.persistFile, 'utf8')) as { items?: LiveTodo[] };
       const now = Date.now();

@@ -129,6 +129,8 @@ function freshState(contract: ImplementationContract): LedgerState {
   };
 }
 
+export const workFile = (root: string, sessionId: string): string => projectStatePath(root, 'work', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'session'}.json`);
+
 export class WorkTracker {
   private saving: Promise<void> = Promise.resolve();
 
@@ -143,7 +145,7 @@ export class WorkTracker {
    * restart keeps what was met and proven; a finished run starts a new one. `root` null keeps it in memory (tests).
    */
   static async open(root: string | null, sessionId: string, fresh: ImplementationContract): Promise<WorkTracker> {
-    const file = root ? projectStatePath(root, 'work', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'session'}.json`) : null;
+    const file = root ? workFile(root, sessionId) : null;
     if (file) {
       try {
         const saved = JSON.parse(await fs.readFile(file, 'utf8')) as LedgerState;

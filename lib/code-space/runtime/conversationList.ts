@@ -96,7 +96,11 @@ export const removeConversations = async (sessionIds: readonly string[], now = D
   }
   if (!history) return;
   const { forgetPersonMessages } = await import('./personMessageLog');
-  for (const id of sessionIds) await forgetPersonMessages(id).catch(() => undefined);
+  const { forgetSessionRecords } = await import('./sessionRecords');
+  for (const id of sessionIds) {
+    await forgetPersonMessages(id).catch(() => undefined);
+    await forgetSessionRecords(id).catch(() => undefined);
+  }
   // The event logs of a removed conversation go with it; the logs of every other conversation stay.
   await (await import('./eventStore')).getEventStore().removeLogsOf(sessionIds).catch(() => undefined);
 };

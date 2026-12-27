@@ -18,7 +18,7 @@ const FOLDER = path.join('.agent', 'person-messages');
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 export const personMessageFileName = (sessionId: string): string => `${digest(sessionId).slice(0, 24)}.jsonl`;
-const fileFor = (sessionId: string) => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_person-messages', personMessageFileName(sessionId));
+export const personMessageFile = (sessionId: string) => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_person-messages', personMessageFileName(sessionId));
 
 interface Line { k: string; t: string }
 
@@ -44,7 +44,7 @@ async function readLines(file: string): Promise<Line[]> {
 
 /** Adds the messages the file does not have yet, in order. Returns how many were added. */
 export async function recordPersonMessages(sessionId: string, messages: string[]): Promise<number> {
-  const file = fileFor(sessionId);
+  const file = personMessageFile(sessionId);
   const have = new Set((await readLines(file)).map((line) => line.k));
   const seen = new Map<string, number>();
   const fresh: string[] = [];
@@ -65,11 +65,11 @@ export async function recordPersonMessages(sessionId: string, messages: string[]
 
 /** Every message kept for the conversation, oldest first. */
 export async function readPersonMessages(sessionId: string): Promise<string[]> {
-  return (await readLines(fileFor(sessionId))).map((line) => line.t);
+  return (await readLines(personMessageFile(sessionId))).map((line) => line.t);
 }
 
 /** Deletes what is kept for a conversation, when its history is deleted. */
-export const forgetPersonMessages = (sessionId: string): Promise<void> => fs.rm(fileFor(sessionId), { force: true });
+export const forgetPersonMessages = (sessionId: string): Promise<void> => fs.rm(personMessageFile(sessionId), { force: true });
 
 /** Puts the copy the agent reads in the project. The folder ignores itself, so the person's words never go into a commit. */
 async function copyIntoProject(root: string, sessionId: string): Promise<boolean> {
@@ -77,7 +77,7 @@ async function copyIntoProject(root: string, sessionId: string): Promise<boolean
   try {
     await fs.mkdir(folder, { recursive: true });
     await fs.writeFile(path.join(folder, '.gitignore'), '*\n');
-    await fs.copyFile(fileFor(sessionId), path.join(folder, personMessageFileName(sessionId)));
+    await fs.copyFile(personMessageFile(sessionId), path.join(folder, personMessageFileName(sessionId)));
     return true;
   } catch {
     return false;
