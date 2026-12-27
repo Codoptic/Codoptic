@@ -1,7 +1,7 @@
 import { mkdtemp, rm, symlink, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { buildWorkState, estimateThreadTokens, fitThreadToBudget } from '../compactionEngine';
 import { allocateContextBudget, learnContextWindow, resetLearnedContextWindows } from '../contextWindowManager';
@@ -14,6 +14,9 @@ async function tempDir(): Promise<string> {
   dirs.push(dir);
   return dir;
 }
+
+// Plan threads are looked for in the project here, where they are by default.
+beforeEach(() => void delete process.env.CODE_SPACE_PLAN_THREAD_DIR);
 
 afterEach(async () => {
   resetLearnedContextWindows();
