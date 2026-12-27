@@ -75,10 +75,32 @@ export interface OutsideAsk {
   questions?: Array<{ header?: string; question: string; options: Array<{ label: string; description?: string }>; allowMultiple?: boolean }>;
 }
 
+/** One item of a program's own plan or to-do list. Codoptic's list shows only done or not, so `in_progress` shows as open. */
+export interface OutsideTodo {
+  text: string;
+  state: 'pending' | 'in_progress' | 'done';
+}
+const TODO_STATES: readonly string[] = ['pending', 'in_progress', 'done'];
+
+/** The whole list, or undefined when any part of it does not read: a partial list is not shown, and the last whole one stays. */
+export function todoList(value: unknown): OutsideTodo[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: OutsideTodo[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') return undefined;
+    const { text, state } = item as Record<string, unknown>;
+    if (typeof text !== 'string' || !text.trim() || typeof state !== 'string' || !TODO_STATES.includes(state)) return undefined;
+    items.push({ text: text.trim(), state: state as OutsideTodo['state'] });
+  }
+  return items;
+}
+
 /** What a program reports while it works, the same for all of them. */
 export type OutsideSignal =
   /** Its own name for the conversation, kept so a later run can go on with it. */
   | { type: 'session'; id: string }
+  /** Its whole plan or to-do list as it stands now, each time it changes. */
+  | { type: 'todos'; items: OutsideTodo[] }
   /** Words for the person. `newMessage` begins another message. */
   | { type: 'text'; text: string; newMessage?: boolean }
   | { type: 'reasoning'; text: string }
