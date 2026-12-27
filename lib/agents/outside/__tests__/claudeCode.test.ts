@@ -189,12 +189,12 @@ describe("Claude Code as another agent's program", () => {
     expect((await readLog())[0]?.flags).toContain('abc-123');
   });
 
-  it('holds a message steered in during a turn and sends it when the turn is over', async () => {
+  it('leaves a message sent during a turn to the caller, for when the turn is over', async () => {
     const session = await open(await fake());
     const turn = session.send('long one');
     expect(await session.steer('more')).toBe('next');
     expect(await turn).toEqual({ end: 'done', text: 'one' });
-    await vi.waitFor(() => expect(texts()).toContain('echo:more'), { timeout: 5_000 });
+    expect(await session.send('more')).toMatchObject({ end: 'done', text: 'echo:more' });
   });
 
   it('ends a turn on interrupt, and ends the whole process group on close', async () => {
@@ -279,7 +279,7 @@ describe("Claude Code as another agent's program", () => {
     const env = (await readLog())[0]?.env as Record<string, string | null>;
     expect(env.OPENAI_API_KEY).toBeNull();
     expect(env.CLAUDECODE ?? '').toBe('');
-    expect(env.CLAUDE_CODE_ENTRYPOINT ?? '').toBe('');
+    expect(env.CLAUDE_CODE_ENTRYPOINT).toBeNull();
   });
 
   it('ignores lines it does not know and still finishes the turn', async () => {

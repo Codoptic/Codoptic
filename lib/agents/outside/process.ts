@@ -29,8 +29,15 @@ export interface ProcessInput {
   cwd: string;
   /** Added to the cleaned environment. Codoptic's own keys never reach another agent. */
   env?: Record<string, string>;
+  /** Variables it must not see, by the start of their names. */
+  without?: string[];
   /** Each line of JSON it prints. Anything else it prints is ignored. */
   onLine: (value: unknown) => void;
+}
+
+export function childEnv({ env, without = [] }: Pick<ProcessInput, 'env' | 'without'> = {}): NodeJS.ProcessEnv {
+  const kept = Object.entries(scrubbedChildEnv(process.env)).filter(([name]) => !without.some((start) => name.startsWith(start)));
+  return { ...Object.fromEntries(kept), ...env } as NodeJS.ProcessEnv;
 }
 
 export class AgentProcess {
@@ -42,7 +49,7 @@ export class AgentProcess {
 
   constructor(input: ProcessInput) {
     stopWithCodoptic();
-    this.child = spawn(input.command, input.args, { cwd: input.cwd, env: { ...scrubbedChildEnv(process.env), ...input.env } as NodeJS.ProcessEnv, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+    this.child = spawn(input.command, input.args, { cwd: input.cwd, env: childEnv(input), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     running.add(this);
     this.child.stdout!.setEncoding('utf8').on('data', (text: string) => this.read(text, input.onLine));
     this.child.stderr!.setEncoding('utf8').on('data', (text: string) => (this.said = `${this.said}${text}`.slice(-ERROR_CHARS)));

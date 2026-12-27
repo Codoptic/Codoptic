@@ -77,7 +77,7 @@ export interface OutsideTurn {
 export interface OutsideSession {
   /** Sends a message and resolves when the turn is over. One at a time. */
   send(text: string): Promise<OutsideTurn>;
-  /** A message while it works. `now`: it reads it during this turn. `next`: held here and sent when the turn is over. */
+  /** A message while it works. `now`: it reads it during this turn. `next`: it cannot, so the caller sends it when the turn is over. */
   steer(text: string): Promise<'now' | 'next'>;
   /** Ends the turn; the conversation can go on. */
   interrupt(): Promise<void>;

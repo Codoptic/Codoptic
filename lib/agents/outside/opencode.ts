@@ -72,8 +72,8 @@ export function permissionRules(access: OutsideAccess, readOnly: boolean | undef
   const folder = cwd.replace(/\/+$/, '');
   return [
     { action: 'read', resource: '*', effect: 'allow' },
-    { action: 'edit', resource: '*', effect: 'ask' },
-    { action: 'edit', resource: `${folder}/**`, effect: 'allow' },
+    // A file in the folder is named by its path from there; one outside it is an `external_directory` as well, which asks.
+    { action: 'edit', resource: '*', effect: 'allow' },
     { action: 'shell', resource: '*', effect: 'allow' },
     { action: 'external_directory', resource: '*', effect: 'ask' },
     { action: 'external_directory', resource: `${folder}/**`, effect: 'allow' },
@@ -264,15 +264,10 @@ class OpenCodeSession implements OutsideSession {
   }
 
   async steer(text: string): Promise<'now' | 'next'> {
-    if (this.closed) throw new Error('This OpenCode session is closed.');
-    if (!this.turn) throw new Error('Nothing is running. Send the message instead.');
-    const path = `/api/session/${encodeURIComponent(this.sid)}/prompt`;
-    // `steer` reads it before the next model call; `queue` waits until the current work is done.
-    const now = await request(this.server, 'POST', path, { text, delivery: 'steer' });
-    if (now.status < 300) return 'now';
-    const next = await request(this.server, 'POST', path, { text, delivery: 'queue' });
-    if (next.status < 300) return 'next';
-    throw new Error(errorText(next.body, next.status));
+    if (this.closed || !this.turn) return 'next';
+    // `steer` is read before the next model call.
+    const answer = await request(this.server, 'POST', `/api/session/${encodeURIComponent(this.sid)}/prompt`, { text, delivery: 'steer' });
+    return answer.status < 300 ? 'now' : 'next';
   }
 
   async interrupt(): Promise<void> {
@@ -408,12 +403,10 @@ class OpenCodeSession implements OutsideSession {
         const input = num(tokens?.input);
         const outputTokens = num(tokens?.output);
         const cached = isObj(tokens?.cache) ? num(tokens.cache.read) : undefined;
-        if (input !== undefined) usage.inputTokens = input;
+        // What came from the cache is not in its input figure.
+        if (input !== undefined) usage.inputTokens = input + (cached ?? 0);
         if (outputTokens !== undefined) usage.outputTokens = outputTokens;
         if (cached !== undefined) usage.cachedTokens = cached;
-        // A cost is passed on only when the program sends one for this call.
-        const usd = num(data.cost);
-        if (usd !== undefined) usage.usd = usd;
         if (Object.keys(usage).length) turn.steps.set(eventId || `step-${turn.steps.size}`, { usage });
         return;
       }
@@ -482,7 +475,6 @@ class OpenCodeSession implements OutsideSession {
         if (part.inputTokens !== undefined) total.inputTokens = (total.inputTokens ?? 0) + part.inputTokens;
         if (part.outputTokens !== undefined) total.outputTokens = (total.outputTokens ?? 0) + part.outputTokens;
         if (part.cachedTokens !== undefined) total.cachedTokens = (total.cachedTokens ?? 0) + part.cachedTokens;
-        if (part.usd !== undefined) total.usd = (total.usd ?? 0) + part.usd;
       }
       if (this.model) total.model = this.model;
       this.input.onSignal({ type: 'usage', usage: total });
@@ -548,7 +540,12 @@ export function opencodeAgent(program?: OpenCodeProgram): OutsideAgent {
       const found = await resolve();
       if (!found) return [];
       return withServer(found, async (server) => {
-        const reply = await request(server, 'GET', '/api/model');
+        let reply = await request(server, 'GET', '/api/model');
+        // The list fills in after the server has started: at first it is there and empty.
+        for (let tries = 0; tries < 12 && reply.status === 200 && isObj(reply.body) && Array.isArray(reply.body.data) && !reply.body.data.length; tries += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          reply = await request(server, 'GET', '/api/model');
+        }
         if (reply.status !== 200 || !isObj(reply.body) || !Array.isArray(reply.body.data)) return [];
         return reply.body.data.filter(isObj).flatMap((model) => {
           const providerID = str(model.providerID);

@@ -1,6 +1,5 @@
 import { execFile } from 'node:child_process';
-import { scrubbedChildEnv } from '@/lib/security/secrets';
-import { AgentProcess, findProgram } from './process';
+import { AgentProcess, childEnv, findProgram } from './process';
 import type {
   Allowance,
   AllowanceWindow,
@@ -30,15 +29,8 @@ export interface ClaudeCodeOptions {
   prefix?: string[];
 }
 
-/**
- * The environment Claude Code gets. Claude Code refuses to start a nested session when CLAUDECODE is set, and its CLAUDE_CODE_*
- * variables describe the parent session. AgentProcess only adds to the environment, so each one is passed empty.
- */
-export function claudeChildEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const name of Object.keys(base)) if (name === 'CLAUDECODE' || name.startsWith('CLAUDE_CODE_')) out[name] = '';
-  return out;
-}
+/** Claude Code refuses to start inside another session, and these describe the one Codoptic itself may have been started from. */
+const PARENT_SESSION = ['CLAUDECODE', 'CLAUDE_CODE_'];
 
 /** The flags for one run. Access and readOnly decide the permission mode; nothing else changes what Claude may do. */
 export function claudeArgs(open: Pick<OutsideOpen, 'access' | 'model' | 'effort' | 'readOnly' | 'resume'>): string[] {
@@ -121,7 +113,7 @@ function runClaude(command: string, args: string[], waitMs: number): Promise<str
     execFile(
       command,
       args,
-      { env: { ...scrubbedChildEnv(process.env), ...claudeChildEnv() } as NodeJS.ProcessEnv, timeout: waitMs, maxBuffer: 1_000_000 },
+      { env: childEnv({ without: PARENT_SESSION }), timeout: waitMs, maxBuffer: 1_000_000 },
       (error, stdout) => resolve(error && !stdout ? null : String(stdout)),
     );
   });
@@ -209,7 +201,7 @@ class ClaudeChild {
       command,
       args,
       cwd,
-      env: claudeChildEnv(),
+      without: PARENT_SESSION,
       onLine: (value) => this.route(value),
     });
     void this.process.ended.then(() => {
@@ -278,7 +270,6 @@ class ClaudeSession implements OutsideSession {
   private pending: Pending | null = null;
   /** Results still owed by turns that were stopped early; the next result of each belongs to them, not to a newer turn. */
   private owed = 0;
-  private held: string[] = [];
   private asks = new Map<string, { input: Record<string, unknown>; toolUseId: string }>();
   private seenTools = new Set<string>();
   private streamedMessages = new Set<string>();
@@ -319,11 +310,7 @@ class ClaudeSession implements OutsideSession {
     });
   }
 
-  /** Held and sent when the running turn is over. Claude Code only reads a message at the end of a turn here, so "now" is not used. */
-  async steer(text: string): Promise<'now' | 'next'> {
-    if (this.closed || this.child.exited) return 'next';
-    if (this.pending) this.held.push(text);
-    else void this.startTurn(text);
+  async steer(_text: string): Promise<'now' | 'next'> {
     return 'next';
   }
 
@@ -335,7 +322,6 @@ class ClaudeSession implements OutsideSession {
     this.pending = null;
     this.child.write({ type: 'control_request', request_id: `int_${Date.now()}`, request: { subtype: 'interrupt' } });
     pending.resolve({ end: 'stopped', text: pending.lastText });
-    this.held = [];
   }
 
   async answer(id: string, answer: { allow: boolean; text?: string }): Promise<void> {
@@ -351,7 +337,6 @@ class ClaudeSession implements OutsideSession {
     this.closed = true;
     const pending = this.pending;
     this.pending = null;
-    this.held = [];
     pending?.resolve({ end: 'stopped', text: pending.lastText });
     await this.child.stop();
   }
@@ -409,6 +394,11 @@ class ClaudeSession implements OutsideSession {
       const message = event.message as { id?: unknown } | undefined;
       this.currentMessageId = typeof message?.id === 'string' ? message.id : '';
       this.newMessageNext = true;
+      return;
+    }
+    // The figures on the message itself are from its start; the end of the reply carries the tokens it wrote.
+    if (event.type === 'message_delta' && this.reply?.id === this.currentMessageId) {
+      this.reply.usage = mergeUsage(this.reply.usage, event.usage);
       return;
     }
     if (event.type !== 'content_block_delta') return;
@@ -477,12 +467,6 @@ class ClaudeSession implements OutsideSession {
         cause: claudeCause(pending.errorKind),
       });
     } else pending.resolve({ end: 'done', text: reported || pending.lastText });
-    this.startHeld();
-  }
-
-  private startHeld(): void {
-    const next = this.held.shift();
-    if (next !== undefined) void this.startTurn(next);
   }
 
   private onRateLimit(info: unknown): void {

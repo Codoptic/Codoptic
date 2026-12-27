@@ -281,7 +281,6 @@ class CodexSession implements OutsideSession {
   private model: string | undefined;
   private effort: string | undefined;
   private pending: Pending | null = null;
-  private held: string[] = [];
   /** Server requests waiting for an answer: the id shown to the person maps back to the JSON-RPC id. */
   private asks = new Map<string, number | string>();
   /** The last usage reported, by its total. A repeated update for the same reply carries the same total and is not counted again. */
@@ -335,29 +334,10 @@ class CodexSession implements OutsideSession {
     });
   }
 
-  /** Sent to the running turn at once (`now`). With no turn running, it starts one. A refused steer is held for the next turn. */
   async steer(text: string): Promise<'now' | 'next'> {
-    if (this.closed) return 'next';
-    const pending = this.pending;
-    if (!pending) {
-      void this.startTurn(text);
-      return 'next';
-    }
-    if (!pending.turnId) {
-      this.held.push(text);
-      return 'next';
-    }
-    try {
-      await this.server.request('turn/steer', {
-        threadId: this.threadId,
-        expectedTurnId: pending.turnId,
-        input: [{ type: 'text', text, text_elements: [] }],
-      });
-      return 'now';
-    } catch {
-      this.held.push(text);
-      return 'next';
-    }
+    const turnId = this.pending?.turnId;
+    if (this.closed || !turnId) return 'next';
+    return this.server.request('turn/steer', { threadId: this.threadId, expectedTurnId: turnId, input: [{ type: 'text', text, text_elements: [] }] }).then(() => 'now' as const, () => 'next' as const);
   }
 
   async interrupt(): Promise<void> {
@@ -386,7 +366,6 @@ class CodexSession implements OutsideSession {
     if (this.closed) return;
     this.closed = true;
     const pending = this.pending;
-    this.held = [];
     if (pending) this.finish(pending, { end: 'stopped', text: pending.lastText });
     await this.server.stop();
   }
@@ -401,8 +380,6 @@ class CodexSession implements OutsideSession {
     if (this.pending !== pending) return;
     this.pending = null;
     pending.resolve(turn);
-    const next = this.held.shift();
-    if (next !== undefined) void this.startTurn(next);
   }
 
   private emit(signal: OutsideSignal): void {

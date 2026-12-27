@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { antigravityAgent, accessArgs, sumUsage, usageOf } from '../antigravity';
+import { antigravityAgent, accessArgs, readAllowance } from '../antigravity';
 import type { OutsideAccess, OutsideSession, OutsideSignal, OutsideTurn } from '../types';
 
 /** A stand-in for `agy`: prints the lines the adapter reads, and logs what it was sent to a file. */
@@ -18,44 +18,48 @@ if (argv[0] === 'login') process.exit(Number(process.env.FAKE_SIGNED_OUT ? 1 : 0
 if (argv[0] === 'models') { emit('Fetching available models...'); emit('gemini-helium-high\\tGemini Helium (High)'); process.exit(0); }
 if (argv[0] === 'usage') { emit(process.env.FAKE_USAGE ?? '{}'); process.exit(0); }
 log({ argv, keys: Object.keys(process.env).filter((name) => /KEY/.test(name)) });
-let askOpen = false;
+const given = argv[argv.indexOf('--conversation') + 1];
+const id = argv.includes('--conversation') ? given : 'conv-1';
+let step = 0;
+emit({ event: 'init', conversation_id: id, init: { tools: [] } });
+const update = (value) => emit({ event: 'step_update', step_update: { conversation_id: id, ...value } });
+const says = (text, more = {}) => update({ step_index: step, state: 'ACTIVE', step_type: 'agent_response', text_delta: text, ...more });
+const done = (response, more = {}) => emit({ event: 'result', result: { conversation_id: id, status: 'SUCCESS', response, usage: { input_tokens: 99, output_tokens: 99 }, ...more } });
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   let msg;
   try { msg = JSON.parse(line); } catch { return; }
-  if (msg.type === 'permission_response') { askOpen = false; log({ reply: msg }); emit({ type: 'result', result: 'answered' }); return; }
-  const text = msg.message?.content?.[0]?.text ?? '';
+  if (msg.event !== 'user' || !msg.message) { done('', { status: 'ERROR', error: 'stream input message is missing the "event" field' }); return; }
+  const text = msg.message.content;
   log({ message: text });
+  step += 1;
   if (text === 'basic') {
-    emit({ type: 'system', conversation_id: 'conv-1' });
-    emit({ type: 'text', text: 'Hello ' });
-    emit({ type: 'text', text: 'there' });
-    emit({ type: 'tool_use', id: 't1', name: 'read_file', input: { path: 'a.txt' } });
-    emit({ type: 'tool_result', tool_use_id: 't1', content: 'file body' });
-    emit({ type: 'assistant', message: { id: 'm1', role: 'assistant', usage: { input_tokens: 10, output_tokens: 4 } } });
-    emit({ type: 'assistant', message: { id: 'm1', role: 'assistant', usage: { input_tokens: 10, output_tokens: 4 } } });
-    emit({ type: 'result', result: 'Hello there', usage: { input_tokens: 12, output_tokens: 7, cache_read_input_tokens: 3 } });
+    says('Hello '); says('there');
+    update({ step_index: step, state: 'DONE', step_type: 'agent_response', usage: { input_tokens: 12, output_tokens: 7, cache_read_tokens: 3 } });
+    step += 1;
+    const tool = { step_index: step, step_type: 'tool', tool_name: 'read_file' };
+    update({ ...tool, state: 'ACTIVE', tool_info: { name: 'read_file', parameters: { Path: 'a.txt' } } });
+    update({ ...tool, state: 'DONE', tool_info: { name: 'read_file', parameters: { Path: 'a.txt' }, output: 'file body' } });
+    done('Hello there');
   } else if (text === 'long') {
-    emit({ type: 'text', text: 'working' });
-    setTimeout(() => emit({ type: 'result', result: 'finished' }), 300);
+    says('working');
+    setTimeout(() => done('finished'), 300);
   } else if (text === 'hang') {
-    emit({ type: 'text', text: 'start' });
-  } else if (text === 'ask') {
-    askOpen = true;
-    emit({ type: 'permission_request', id: 'p1', title: 'Run command', command: 'rm -rf build' });
+    says('start');
   } else if (text === 'crash') {
-    emit({ type: 'text', text: 'partial' });
-    process.exit(3);
+    says('partial');
+    process.stderr.write('warning: something else\\nerror: out of luck\\n', () => process.exit(3));
   } else if (text === 'junk') {
     process.stdout.write('not json at all\\n');
-    emit({ type: 'weird', foo: 1 });
-    emit({ type: 'text' });
-    emit({ type: 'tool_result', unexpected: true });
-    emit({ type: 'result', result: 'ok' });
-  } else if (text === 'auth') {
-    emit({ type: 'error', error: { status: 401, message: 'Sign in again' } });
+    emit({ event: 'weird', foo: 1 });
+    emit({ event: 'step_update' });
+    update({ step_type: 'agent_response' });
+    says('from a helper', { conversation_id: 'another' });
+    done('ok');
+  } else if (text === 'error') {
+    done('', { status: 'ERROR', error: 'The model is not available' });
   } else {
-    emit({ type: 'text', text: 'echo: ' + text });
-    emit({ type: 'result', result: 'echo: ' + text });
+    says('echo: ' + text);
+    done('echo: ' + text);
   }
 });
 `;
@@ -108,20 +112,20 @@ describe('the Antigravity adapter', () => {
     expect(turn).toEqual({ end: 'done', text: 'Hello there' });
     expect(signals).toEqual([
       { type: 'session', id: 'conv-1' },
-      { type: 'text', text: 'Hello ' },
+      { type: 'text', text: 'Hello ', newMessage: true },
       { type: 'text', text: 'there' },
-      { type: 'tool_start', id: 't1', tool: 'read_file', input: { path: 'a.txt' } },
-      { type: 'tool_end', id: 't1', output: 'file body', failed: false },
-      { type: 'usage', usage: { inputTokens: 12, outputTokens: 7, cachedTokens: 3 } },
+      { type: 'usage', usage: { inputTokens: 15, outputTokens: 7, cachedTokens: 3 } },
+      { type: 'tool_start', id: 'step-2', tool: 'read_file', input: { Path: 'a.txt' } },
+      { type: 'tool_end', id: 'step-2', output: 'file body', failed: false },
     ]);
     expect(signals.filter((signal) => signal.type === 'usage')).toHaveLength(1);
   });
 
-  it('counts a message seen twice once, and keeps usage out of the signals when none is given', () => {
-    expect(usageOf({ type: 'x' })).toBeUndefined();
-    expect(usageOf({ usage: { input_tokens: 1 }, message_id: 'a' })).toEqual({ usage: { inputTokens: 1 }, key: 'a' });
-    expect(sumUsage([{ inputTokens: 4, outputTokens: 1 }, { inputTokens: 6 }])).toEqual({ inputTokens: 10, outputTokens: 1 });
-    expect(sumUsage([])).toBeUndefined();
+  it('reads what is left of the allowance, and nothing from an answer it does not know', () => {
+    const text = JSON.stringify({ command: { data: { groups: [{ name: 'Gemini Models', buckets: [{ window: 'weekly', remaining_fraction: 0.98, reset_time: '2027-01-03T11:51:51Z' }] }] } } });
+    expect(readAllowance(text, 5)).toEqual({ windows: [{ name: 'Week', usedPercent: 2, resetsAt: Date.parse('2027-01-03T11:51:51Z') }], readAt: 5 });
+    expect(readAllowance('{}', 5)).toBeNull();
+    expect(readAllowance('not json', 5)).toBeNull();
   });
 
   it('resumes the named conversation and says so at once', async () => {
@@ -132,22 +136,20 @@ describe('the Antigravity adapter', () => {
     expect(launch?.argv).toEqual(expect.arrayContaining(['--conversation', 'conv-9']));
   });
 
-  it('holds a message sent during a turn and runs it after that turn ends', async () => {
-    const { session, signals } = await open();
+  it('leaves a message sent during a turn to the caller, for when the turn is over', async () => {
+    const { session } = await open();
     const first = session.send('long');
-    await vi.waitFor(() => expect(signals.some((signal) => signal.type === 'text')).toBe(true));
     await expect(session.steer('next one')).resolves.toBe('next');
     await expect(first).resolves.toEqual({ end: 'done', text: 'finished' });
-    await vi.waitFor(() => expect(signals.some((signal) => signal.type === 'text' && signal.text === 'echo: next one')).toBe(true));
+    await expect(session.send('next one')).resolves.toMatchObject({ end: 'done', text: 'echo: next one' });
   });
 
-  it('refuses a second send while a turn runs, and a steer when nothing runs', async () => {
+  it('refuses a second send while a turn runs', async () => {
     const { session } = await open();
     const running = session.send('hang');
     await expect(session.send('again')).rejects.toThrow('already running');
     await session.interrupt();
     await expect(running).resolves.toMatchObject({ end: 'stopped' });
-    await expect(session.steer('late')).rejects.toThrow('Nothing is running');
   });
 
   it('stops a turn on interrupt, and the process goes with it', async () => {
@@ -171,37 +173,19 @@ describe('the Antigravity adapter', () => {
     await expect(running).resolves.toMatchObject({ end: 'stopped' });
   });
 
-  it('passes an allowed permission request on, and a refused one as a refusal', async () => {
-    const allowed = await open();
-    const first = allowed.session.send('ask');
-    await vi.waitFor(() => expect(allowed.signals.some((signal) => signal.type === 'ask')).toBe(true));
-    expect(allowed.signals.find((signal) => signal.type === 'ask')).toEqual({ type: 'ask', ask: { id: 'p1', kind: 'permission', title: 'Run command', detail: 'rm -rf build' } });
-    await allowed.session.answer('p1', { allow: true });
-    await expect(first).resolves.toEqual({ end: 'done', text: 'answered' });
-    await allowed.session.close();
-
-    const refused = await open();
-    const second = refused.session.send('ask');
-    await vi.waitFor(() => expect(refused.signals.some((signal) => signal.type === 'ask')).toBe(true));
-    await refused.session.answer('p1', { allow: false });
-    await expect(second).resolves.toMatchObject({ end: 'done' });
-    const replies = (await logged()).filter((entry) => entry.reply).map((entry) => entry.reply as Record<string, unknown>);
-    expect(replies.map((reply) => reply.allow)).toEqual([true, false]);
-    await expect(refused.session.answer('nope', { allow: true })).rejects.toThrow('No open question');
-  });
 
   it('ends a turn as failed when the program exits in the middle of it', async () => {
     const { session, signals } = await open();
     const turn = await session.send('crash');
     expect(turn.end).toBe('failed');
     expect(turn.text).toMatch(/^Antigravity stopped/);
-    expect(signals).toContainEqual({ type: 'text', text: 'partial' });
+    expect(turn.text).toContain('error: out of luck');
+    expect(signals).toContainEqual({ type: 'text', text: 'partial', newMessage: true });
   });
 
-  it('reads a signed-out error from its structured status and names the cause', async () => {
+  it('ends a turn as failed with the reason the program gives', async () => {
     const { session } = await open();
-    const turn: OutsideTurn = await session.send('auth');
-    expect(turn).toEqual({ end: 'failed', text: 'Sign in again', cause: 'signed_out' });
+    expect(await session.send('error')).toEqual({ end: 'failed', text: 'The model is not available', cause: 'other' });
   });
 
   it('ignores lines it does not know and never throws on them', async () => {
@@ -237,13 +221,10 @@ describe('the Antigravity adapter', () => {
     expect(launch?.keys).not.toContain('OPENAI_API_KEY');
   });
 
-  it('allows one live session per profile, and frees it on close', async () => {
-    const first = await open();
-    await expect(agent().open({ cwd: dir, access: 'guarded', onSignal: () => undefined })).rejects.toThrow('already running on this profile');
-    await first.session.close();
-    sessions.splice(sessions.indexOf(first.session), 1);
-    const second = await open();
-    expect(second.session).toBeDefined();
+  it('runs two sessions at once', async () => {
+    const [one, two] = [await open(), await open()];
+    const both = await Promise.all([one.session.send('long'), two.session.send('basic')]);
+    expect(both.map((turn) => turn.text)).toEqual(['finished', 'Hello there']);
   });
 
   it('closes a session once, ends its process, and a second close does nothing', async () => {
@@ -272,8 +253,7 @@ describe('the Antigravity adapter', () => {
     expect((await broken.status()).signedIn).toBeNull();
   });
 
-  it('reads no allowance, and never calls the usage command, which runs a turn', async () => {
+  it('says nothing of the allowance when the program does not', async () => {
     expect(await agent().allowance()).toBeNull();
-    expect((await logged()).some((entry) => Array.isArray(entry.argv) && entry.argv.includes('usage'))).toBe(false);
   });
 });
