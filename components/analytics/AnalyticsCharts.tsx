@@ -77,7 +77,7 @@ export function DailyBars({ report, by, dark, chart, height = 180 }: { report: U
                     height={Math.max(0.5, h)}
                     rx={Math.min(chart.barRadius, barW / 3)}
                     fill={s.colour}
-                    style={{ transition: `all 600ms ${chart.barEase}` }}
+                    style={{ transition: `y 600ms ${chart.barEase}, height 600ms ${chart.barEase}` }}
                   />
                 );
               })}

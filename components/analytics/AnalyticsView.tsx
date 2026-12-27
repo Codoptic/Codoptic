@@ -44,7 +44,7 @@ export interface AnalyticsViewProps {
 export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false }: AnalyticsViewProps) {
   const themeMode = useDiagramStore((s) => s.theme);
   const dark = themeMode !== 'light';
-  const [range, setRange] = useState<RangeId>('30');
+  const [range, setRange] = useState<RangeId>('365');
   const [group, setGroup] = useState<GroupBy>('kind');
   const [model, setModel] = useState('');
   const [agent, setAgent] = useState('');
