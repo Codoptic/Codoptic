@@ -54,7 +54,7 @@ const MAX_POINTS = 24;
 const MAX_LEFT_OUT = 6;
 const AT_ONCE = 5;
 /** With a document's many points: most of the time is waiting for replies, about a minute for each point (27 Dec 2026). */
-const AT_ONCE_MANY = 12;
+const AT_ONCE_MANY = 16;
 const PROBE_ATTEMPTS = 3;
 /** The most output one reader is given. */
 const READ_CHARS = 24_000;
@@ -210,6 +210,7 @@ const PROBE_SYSTEM = `You write a short probe for software you have not seen: on
 - Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
 - Import only what the interface lists, by the same kind of path the sample test uses. A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).
+- Choose an input to which the point applies, so that the code has to do what the point says. A stand-in such as '...' or an empty value shows nothing.
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
 - In TypeScript the file is checked against the project's own types: no casts and nothing that turns the checker off.
 - No network, no other packages.`;
@@ -243,11 +244,11 @@ function readInput(turn: { text: string; toolCalls: Array<{ name: string; input?
 }
 
 /** One tool call's input, as `read` understands it. Asked again when it is unusable; an outage is thrown. */
-export async function ask<T>({ session, signal }: Ask, system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown>) => T | null, think = false): Promise<T | null> {
+export async function ask<T>({ session, signal }: Ask, system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown>) => T | null): Promise<T | null> {
   let failure: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const turn = await chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 16_000, usage: { kind: 'check', agent: 'codoptic' }, ...(think ? { thinking: 'on' as const } : {}) });
+      const turn = await chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 16_000, usage: { kind: 'check', agent: 'codoptic' } });
       const input = readInput(turn, tool.name);
       const value = input && read(input);
       if (value !== null) return value;
@@ -347,23 +348,59 @@ export function failedInProbe(shown: string, bench: TestBench, id: string): bool
   return Boolean(first?.includes(probe));
 }
 
+const FRAMEWORK = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest' };
+
+function probeShape(bench: TestBench): string {
+  if (bench.kind === 'pytest') return `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)`;
+  return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
+}
+
 async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
-  const framework = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest' }[bench.kind];
-  const shape = bench.kind === 'pytest' ? `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)` : `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${framework}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
   const content = [
     `The request, for context:\n${input.request}`,
     `The point to probe:\n${describe(point)}`,
     `The public interface:\n${input.interfaces}`,
     bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
     input.other ? `Someone else probed this point like this, and it is not certain that their input was right:\n${input.other}\n\nShow the point another way: a different and simpler input, built from the document's own words. Where a count or a size matters, build it in code, such as Array(20).fill('word').join(' '), instead of writing it out.` : '',
-    `Write ${probeFile(bench, point.id)} with ${framework}, in this shape:\n${shape}`,
+    `Write ${probeFile(bench, point.id)} with ${FRAMEWORK[bench.kind]}, in this shape:\n${probeShape(bench)}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
     ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
   const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } });
   return unfenced(turn.text);
+}
+
+/** Points whose first probes one reply writes. */
+const PROBES_A_REPLY = 4;
+
+/**
+ * First probes for several points, written in one reply. A reply waits about 20 s for its turn at the model and writes for a few, so
+ * one for each point left 40 of 48 points unsettled after eight minutes. A point left out is written on its own.
+ */
+async function writeProbes({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; points: Point[] }): Promise<Map<string, string>> {
+  const { bench, points } = input;
+  const content = [
+    `The request, for context:\n${input.request}`,
+    `The public interface:\n${input.interfaces}`,
+    bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
+    ...points.map((point) => `Point ${point.id}, to probe in ${probeFile(bench, point.id)}:\n${describe(point)}`),
+    `Write one file for each of the ${points.length} points, each complete on its own, in this shape:\n${probeShape(bench)}\n\nPut a line with only "=== P1", with the point's own id, before each file.`,
+  ].filter(Boolean).join('\n\n');
+  const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }], [], { signal, maxTokens: 4_000 * points.length, usage: { kind: 'check', agent: 'codoptic' } });
+  return probesIn(turn.text, points.map((point) => point.id));
+}
+
+/** The files in a reply that holds several, by the point each is for. */
+export function probesIn(reply: string, ids: string[]): Map<string, string> {
+  const found = new Map<string, string>();
+  const parts = reply.split(/^[ \t]*=== *(P\d+)[ =]*$/m);
+  for (let at = 1; at + 1 < parts.length; at += 2) {
+    const code = unfenced(parts[at + 1]!);
+    if (ids.includes(parts[at]!) && !found.has(parts[at]!) && code.includes('show(')) found.set(parts[at]!, code);
+  }
+  return found;
 }
 
 type Reading = { verdict: 'right' | 'wrong' | 'cannot_tell'; evidence: string; why: string; /** The kind of value a correct result is. */ kind?: string };
@@ -415,13 +452,13 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     // Live: "wrong: 3.5; it should be 3.5". What it calls wrong is what it worked out as correct.
     if (letters(text(row.wrong_part, 400)) && letters(text(row.wrong_part, 400)) === letters(text(row.correct, 400))) return { verdict: 'cannot_tell', evidence: '', why };
     return evidence ? { verdict, evidence, why, kind: text(row.correct_kind) } : { verdict: 'cannot_tell', evidence: '', why };
-  }, true);
+  });
 }
 
 /** Someone else tries to show the claim is mistaken. Asked to agree, a second reader repeats the first one's slip. */
 /** Whether a fault still stands after what its author answered. */
 async function survives(asked: Ask, input: Shown, claim: Reading, answer: string): Promise<{ holds: boolean; inputValid: boolean } | null> {
-  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null), true);
+  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null));
 }
 
 export interface TesterInput extends Ask {
@@ -501,7 +538,7 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
   const { interfaces, comments, system } = await shownFor({ ...input, changed: [] });
   const documents = await documentsFor(input);
   const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments), true)) ?? [];
+  const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments))) ?? [];
   const own = points.length ? await withLeftOut(input, points, comments) : [];
   // Nothing of what is to be built is there yet, so the documents are read whole.
   return numbered([...own, ...(documents.length ? await pointsOfDocuments(input, documents, []) : [])]);
@@ -540,10 +577,25 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   let problem = '';
   const { timeUp } = input;
   const within = timeUp ? { ...input, signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp } : input;
+  const drafts = new Map<string, Promise<Map<string, string>>>();
+  const drafted = async (point: Point): Promise<string | undefined> => {
+    const wanted = points.filter((item) => !previous?.probes[item.id]);
+    if (wanted.length <= PROBES_A_REPLY || !wanted.includes(point)) return undefined;
+    const from = Math.floor(wanted.indexOf(point) / PROBES_A_REPLY) * PROBES_A_REPLY;
+    const key = String(from);
+    if (!drafts.has(key)) {
+      drafts.set(key, writeProbes(within, { request, interfaces, bench, points: wanted.slice(from, from + PROBES_A_REPLY) }).catch((error: unknown) => {
+        if (within.signal?.aborted) throw error;
+        return new Map<string, string>();
+      }));
+    }
+    return (await drafts.get(key))!.get(point.id);
+  };
   /** A new probe, checked against the project's types and corrected once. Not `sound`: what it shows cannot be held against the code. */
   const newProbe = async (point: Point, more: Partial<Parameters<typeof writeProbe>[1]> = {}): Promise<{ probe: string; sound: boolean }> => {
     const asked = { request, interfaces, bench, point, ...more };
-    const probe = await writeProbe(within, asked);
+    // A first probe comes from the reply that wrote its neighbours' too.
+    const probe = (Object.keys(more).length && !('broken' in more && !more.broken) ? undefined : await drafted(point)) ?? await writeProbe(within, asked);
     const misuse = await misuseIn(root, bench, point.id, probe, within.signal, input.terminal);
     if (!misuse) return { probe, sound: true };
     const again = await writeProbe(within, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
@@ -632,7 +684,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       }
       // The request leaves this demand to a comment, so it does ask for it.
       if (fault.point.asked && !saidIn(request, fault.point.asked)) return;
-      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null), true);
+      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null));
       if (!asked?.asked) faults.splice(faults.indexOf(fault), 1);
     });
   }
