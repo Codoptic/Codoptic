@@ -1,5 +1,5 @@
-import { nodeTestFlags } from '../testBench';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { misuseIn, nodeTestFlags, type TestBench } from '../testBench';
+import { mkdir, mkdtemp, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,6 +20,40 @@ beforeEach(async () => {
   mocked.mockReset();
 });
 afterEach(() => rm(root, { recursive: true, force: true }));
+
+const terminal = {
+  run: async (command: { command: string; args: string[]; cwd: string }) => {
+    const env = { ...process.env };
+    delete env.NODE_TEST_CONTEXT;
+    const ran = spawnSync(command.command, command.args, { cwd: command.cwd, encoding: 'utf8', env });
+    return { status: ran.status === 0 ? 'passed' : 'failed', output: `${ran.stdout}${ran.stderr}` };
+  },
+} as never;
+const seen: Array<{ tool: string; content: string }> = [];
+let ASKED = 'Double a number';
+let words = '';
+let kind = 'number';
+let clean = false;
+beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false)));
+const answer = (holds: boolean | ((content: string) => boolean)) => {
+  seen.length = 0;
+  let readings = 0;
+  mocked.mockImplementation(async (...args: unknown[]) => {
+    const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+    const tool = (args[2] as ToolSpec[])[0]?.name ?? 'write';
+    seen.push({ tool, content });
+    if (tool === 'points_to_check') return call(tool, { points: [{ asked: ASKED, requirement: 'It doubles a number.', example: '4', expected: '8' }] });
+    if (tool === 'where_demands_are') return call(tool, { in_comments: false, words: '' });
+    if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
+    if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
+    const good = /"result": 8/.test(content);
+    readings += tool === 'read_result' ? 1 : 0;
+    // Without an answer from the author, the later readings decide whether the first one stands.
+    const agrees = !clean && (readings === 1 || (typeof holds === 'function' ? holds('') : holds));
+    if (tool === 'read_result') return call(tool, { correct: '8', correct_kind: kind, found: '', verdict: good || !agrees ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
+    return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
+  });
+};
 
 describe('what a test author is shown', () => {
   it('has the exported signatures and types, and none of the code', () => {
@@ -50,6 +84,30 @@ describe('what a test author is shown', () => {
   it('follows relative and aliased imports', () => {
     expect(importedFiles('lib/a.ts', "import { b } from './b';\nimport c from '@/lib/c';\nimport React from 'react';", new Set(['lib/b.ts', 'lib/c.ts']))).toEqual(['lib/b.ts', 'lib/c.ts']);
   });
+});
+
+describe('whether a probe calls the code as its types allow', () => {
+  it('names a missing field and a cast, passes a true call, and leaves nothing behind', async () => {
+    await mkdir(path.join(root, 'node_modules'));
+    await symlink(path.join(process.cwd(), 'node_modules/typescript'), path.join(root, 'node_modules/typescript'));
+    await writeFile(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true, module: 'esnext', moduleResolution: 'bundler', target: 'es2022', types: [] } }));
+    // An error elsewhere in the project is not the probe's.
+    await writeFile(path.join(root, 'step.ts'), 'export interface Step { text: string; called: string[] }\nexport const count = (step: Step) => step.called.length;\nexport const broken: number = "no";\n');
+    const bench: TestBench = { kind: 'vitest', home: '', folder: '.', extension: '.test.ts' };
+    const probe = (argument: string) => `import { count } from './step';\nexport const shown = () => count(${argument});\n`;
+    const [sound, missing, cast] = await Promise.all([
+      misuseIn(root, bench, 'P1', probe("{ text: 'a', called: [] }"), undefined, terminal),
+      misuseIn(root, bench, 'P2', probe("{ text: 'a' }"), undefined, terminal),
+      misuseIn(root, bench, 'P3', probe("{ text: 'a' } as any"), undefined, terminal),
+    ]);
+    expect(sound).toBe('');
+    expect(missing).toContain("Property 'called' is missing");
+    expect(cast).toContain('`as any`');
+    expect((await readdir(root)).sort()).toEqual(['node_modules', 'step.ts', 'tsconfig.json']);
+    // A checker that could not run says nothing either way.
+    expect(await misuseIn(root, bench, 'P5', probe('1'), undefined, { run: async () => ({ command: '', status: 'failed', output: 'It cannot run here.', durationMs: 1, exitCode: 126, timedOut: false }) as never })).toBeNull();
+    expect(await misuseIn(root, { ...bench, extension: '.test.mjs' }, 'P4', probe('1'))).toBeNull();
+  }, 30_000);
 });
 
 describe('the kind of value a probe showed', () => {
@@ -127,39 +185,6 @@ describe('the independent check, with node:test', () => {
     await writeFile(path.join(root, 'double.mjs'), `export function double(x) {\n  return ${body};\n}\n`);
   };
   // The sandbox is off under the test runner, and probes refuse to run without it.
-  const terminal = {
-    run: async (command: { command: string; args: string[]; cwd: string }) => {
-      const env = { ...process.env };
-      delete env.NODE_TEST_CONTEXT;
-      const ran = spawnSync(command.command, command.args, { cwd: command.cwd, encoding: 'utf8', env });
-      return { status: ran.status === 0 ? 'passed' : 'failed', output: `${ran.stdout}${ran.stderr}` };
-    },
-  } as never;
-  const seen: Array<{ tool: string; content: string }> = [];
-  let ASKED = 'Double a number';
-  let words = '';
-  let kind = 'number';
-  let clean = false;
-  beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false)));
-  const answer = (holds: boolean | ((content: string) => boolean)) => {
-    seen.length = 0;
-    let readings = 0;
-    mocked.mockImplementation(async (...args: unknown[]) => {
-      const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
-      const tool = (args[2] as ToolSpec[])[0]?.name ?? 'write';
-      seen.push({ tool, content });
-      if (tool === 'points_to_check') return call(tool, { points: [{ asked: ASKED, requirement: 'It doubles a number.', example: '4', expected: '8' }] });
-      if (tool === 'where_demands_are') return call(tool, { in_comments: false, words: '' });
-      if (tool === 'write') return turn({ text: "```js\nimport { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\nimport { double } from '../double.mjs';\nit('probe', async () => { await show(() => ({ result: double(4) })); });\n```", stopReason: 'end_turn' });
-      if (tool === 'asked_to_change') return call(tool, { about: '', asked: Boolean(words), words });
-      const good = /"result": 8/.test(content);
-      readings += tool === 'read_result' ? 1 : 0;
-      // Without an answer from the author, the later readings decide whether the first one stands.
-      const agrees = !clean && (readings === 1 || (typeof holds === 'function' ? holds('') : holds));
-      if (tool === 'read_result') return call(tool, { correct: '8', correct_kind: kind, found: '', verdict: good || !agrees ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
-      return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
-    });
-  };
   const input = (previous?: IndependentResult, extra = {}) => ({ session: { id: 'openai', model: 'm', apiKey: '' } as never, root, request: 'Double a number.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['package.json', 'double.mjs'], previous, terminal, ...extra });
 
   it('finds a wrong result, sees it put right, and leaves nothing behind', async () => {

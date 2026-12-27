@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isTestPath } from '../completionEvidence';
 import type { TerminalCommand } from '../terminalPolicy';
@@ -165,4 +165,48 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
     await rm(full, { force: true });
     await rm(shownAt, { force: true });
   }
+}
+
+/** Ways to tell the type checker to look away, which is how a probe hides a call that nobody could make. */
+const LOOKS_AWAY = /\bas (?:any|never|unknown)\b|<any>|@ts-(?:ignore|expect-error|nocheck)/;
+let checking: Promise<unknown>[] = [];
+const CHECKS_AT_ONCE = 4;
+
+/**
+ * What the project's own type checker says about a probe: a call without a required field, or a function that makes a stream used as
+ * one. Such a probe throws whatever the code is like. Live: 7 of 12 faults in a rebuild gave the same result on the original, 6 of
+ * them from calls like these. '' is sound, null is not known (no types, or no checker in the project).
+ */
+export async function misuseIn(root: string, bench: TestBench, id: string, code: string, signal?: AbortSignal, terminal: Pick<TerminalRunner, 'run'> = new TerminalRunner()): Promise<string | null> {
+  if (!/\.[cm]?tsx?$/.test(bench.extension)) return null;
+  const home = path.join(root, bench.home);
+  const there = (file: string) => access(file).then(() => true, () => false);
+  const tsc = (await Promise.all([home, root].map(async (folder) => ((await there(path.join(folder, 'node_modules/typescript/bin/tsc'))) ? path.join(folder, 'node_modules/typescript/bin/tsc') : null)))).find(Boolean);
+  if (!tsc || !(await there(path.join(home, 'tsconfig.json')))) return null;
+  // Named apart from the probe that runs, which may be on disk at the same time.
+  const file = path.join(root, bench.folder, `${NAME}-types-${id}${bench.extension}`);
+  const config = path.join(home, `${NAME}-types-${id}.json`);
+  while (checking.length >= CHECKS_AT_ONCE) await Promise.race(checking);
+  const work = (async () => {
+    try {
+      await writeFile(file, code);
+      await writeFile(config, JSON.stringify({ extends: './tsconfig.json', files: [file], include: ['*.d.ts'], compilerOptions: { noEmit: true, incremental: false, composite: false, skipLibCheck: true, noUnusedLocals: false, noUnusedParameters: false, noImplicitAny: false, allowImportingTsExtensions: true } }));
+      const ran = await terminal.run({ kind: 'test', command: 'node', args: [tsc, '-p', config, '--pretty', 'false'], cwd: home, timeoutMs: 60_000, reason: 'Independent check of the request' } as TerminalCommand, root, signal, { sandbox: true, offline: true });
+      // Errors in other files are the project's own. No error listed and no clean exit: the checker did not run.
+      if (ran.status !== 'passed' && !ran.output.includes('error TS')) return null;
+      // The lines under an error say why, such as which field is missing.
+      const errors = ran.output.split(/\n(?!\s)/).filter((item) => item.includes(path.basename(file)) && item.includes(': error TS') && !item.includes('codoptic-show'));
+      return errors.slice(0, 8).map((item) => item.slice(item.indexOf('(')).slice(0, 600)).join('\n');
+    } finally {
+      await rm(file, { force: true });
+      await rm(config, { force: true });
+    }
+  })();
+  const slot = work.catch(() => undefined);
+  checking.push(slot);
+  void slot.then(() => { checking = checking.filter((item) => item !== slot); });
+  const errors = await work;
+  if (errors === null) return null;
+  const cast = LOOKS_AWAY.exec(code)?.[0];
+  return [errors, cast ? `The file uses \`${cast}\`, which hides whether the call is a real one.` : ''].filter(Boolean).join('\n');
 }

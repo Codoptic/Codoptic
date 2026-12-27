@@ -4,7 +4,7 @@ import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/ag
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
 import { interfacesFor } from './publicInterface';
-import { findBench, probeFile, runProbe, showImport, withBench, type TestBench } from './testBench';
+import { misuseIn, findBench, probeFile, runProbe, showImport, withBench, type TestBench } from './testBench';
 
 /**
  * Checks a change against what the person asked for, by someone who has seen neither the code nor its author's tests.
@@ -211,6 +211,7 @@ const PROBE_SYSTEM = `You write a short probe for software you have not seen: on
 - Write no assertions and no judgement of your own.
 - Import only what the interface lists, by the same kind of path the sample test uses. A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
+- In TypeScript the file is checked against the project's own types: no casts and nothing that turns the checker off.
 - No network, no other packages.`;
 
 const READ_SYSTEM = `You check whether software did what was asked, by reading what it really gave back for one input.
@@ -341,7 +342,7 @@ export function failedInProbe(shown: string, bench: TestBench, id: string): bool
   return Boolean(first?.includes(path.posix.basename(probeFile(bench, id))));
 }
 
-async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
   const framework = { vitest: 'vitest', jest: 'jest', node: 'node:test', pytest: 'pytest' }[bench.kind];
   const shape = bench.kind === 'pytest' ? `${showImport(bench)}\n\ndef test_probe():\n    show(lambda: ...)` : `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${framework}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
@@ -354,7 +355,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
     `Write ${probeFile(bench, point.id)} with ${framework}, in this shape:\n${shape}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
-    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
+    ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
   const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } });
   return unfenced(turn.text);
@@ -534,20 +535,29 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   let problem = '';
   const { timeUp } = input;
   const within = timeUp ? { ...input, signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp } : input;
+  /** A new probe, checked against the project's types and corrected once. Not `sound`: what it shows cannot be held against the code. */
+  const newProbe = async (point: Point, more: Partial<Parameters<typeof writeProbe>[1]> = {}): Promise<{ probe: string; sound: boolean }> => {
+    const asked = { request, interfaces, bench, point, ...more };
+    const probe = await writeProbe(within, asked);
+    const misuse = await misuseIn(root, bench, point.id, probe, within.signal, input.terminal);
+    if (!misuse) return { probe, sound: true };
+    const again = await writeProbe(within, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
+    return { probe: again, sound: !(await misuseIn(root, bench, point.id, again, within.signal, input.terminal)) };
+  };
   const settle = async (point: Point) => {
+    let sound = true;
     let probe = previous?.probes[point.id] ?? '';
     let shown: string | null = null;
     let output = '';
     for (let attempt = 0; attempt < PROBE_ATTEMPTS && shown === null; attempt += 1) {
       within.signal?.throwIfAborted();
-      if (!probe || attempt) probe = await writeProbe(within, { request, interfaces, bench, point, broken: probe ? { code: probe, output } : undefined });
+      if (!probe || attempt) ({ probe, sound } = await newProbe(point, { broken: probe ? { code: probe, output } : undefined }));
       ({ shown, output } = await runProbe(root, bench, point.id, probe, within.signal, input.terminal));
     }
     // Live: a CommonJS module loaded as an ES module has none of its names, and two functions that were there were reported missing.
     if (shown !== null && failedInProbe(shown, bench, point.id) && probe !== previous?.probes[point.id]) {
-      const again = await writeProbe(within, { request, interfaces, bench, point, broken: { code: probe, output: shown, reached: false } });
-      const ran = await runProbe(root, bench, point.id, again, within.signal, input.terminal);
-      [probe, shown, output] = [again, ran.shown, ran.output];
+      ({ probe, sound } = await newProbe(point, { broken: { code: probe, output: shown, reached: false } }));
+      ({ shown, output } = await runProbe(root, bench, point.id, probe, within.signal, input.terminal));
       // Twice it did not get as far as the code, so it says nothing about it.
       if (shown !== null && failedInProbe(shown, bench, point.id)) [shown, output] = [null, shown];
     }
@@ -570,6 +580,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     // A probe that does not show its point is written anew next time.
     if (reading?.verdict === 'cannot_tell') delete probes[point.id];
     if (reading?.verdict !== 'wrong') return;
+    if (!sound) return void delete probes[point.id];
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
     // complaint, a model found an excuse for 7 of 12 true ones; read afresh, 12 of 16 true ones and none of 16 false ones were called wrong.
@@ -579,9 +590,9 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     // A point from a document rests on one sentence of it, and a miscounted or wrongly built input reads as a fault: 8 of 9 faults
     // found in a rebuild that was right gave the very same output on the original. A real one shows with another input too.
     if (others.includes('wrong') && point.passage) {
-      const other = await writeProbe(within, { request, interfaces, bench, point, other: probe });
+      const { probe: other, sound: soundToo } = await newProbe(point, { other: probe });
       const ran = await runProbe(root, bench, point.id, other, within.signal, input.terminal);
-      const seen = ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(within, { request, interfaces, point, probe: other, shown: ran.shown });
+      const seen = !soundToo || ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(within, { request, interfaces, point, probe: other, shown: ran.shown });
       if (seen?.verdict !== 'wrong') return void delete probes[point.id];
     }
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
