@@ -7,7 +7,7 @@ import { isAbort, isoDay } from './text';
 import type { PageRead, SearchHit } from './book';
 
 /** Each model step has a label. Tests use the label to answer with canned replies. */
-export type ModelLabel = 'plan' | 'choose' | 'notes' | 'gaps' | 'write' | 'judge' | 'repair';
+export type ModelLabel = 'plan' | 'choose' | 'notes' | 'gaps' | 'write' | 'judge' | 'repair' | 'compare';
 
 /** One model call: a system instruction and a user message, and the reply text. */
 export type ModelFn = (label: ModelLabel, system: string, user: string, signal?: AbortSignal) => Promise<string>;

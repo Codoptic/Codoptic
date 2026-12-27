@@ -1,5 +1,5 @@
 import { processShared } from '@/lib/processShared';
-import { newRecordId, saveRecord } from './store';
+import { loadRecord, newRecordId, saveRecord } from './store';
 import { SourceBook } from './book';
 import type { ResearchDeps } from './model';
 import { runResearch } from './engine';
@@ -36,7 +36,34 @@ export interface StartOptions {
   web?: boolean;
   /** The plan waits for the person before any page is read. */
   reviewPlan?: boolean;
+  /** With reviewPlan: the run starts on its own after this many milliseconds, keeping the plan as it stands. Unset, it waits for the person. */
+  planWindowMs?: number;
+  /** A stored report to carry on from. Its finished questions and pages are kept. */
+  resume?: ResearchRecord;
   emit?: (message: string) => void;
+}
+
+/** Ids whose run is being set up. Set before any read, so two carry-on requests cannot both start a worker. */
+const starting = new Set<string>();
+
+export type ResumeRefusal = 'missing' | 'running' | 'complete';
+
+/**
+ * Carries on a stored report that stopped (restart, error or a stop). A report that is still running, here or in another
+ * process, is refused, so two workers never write one report.
+ */
+export async function resumeRun(id: string, deps: ResearchDeps, emit?: (message: string) => void): Promise<{ ok: true; handle: RunHandle } | { ok: false; reason: ResumeRefusal }> {
+  if (active.has(id) || starting.has(id)) return { ok: false, reason: 'running' };
+  starting.add(id);
+  try {
+    const stored = await loadRecord(id).catch(() => null);
+    if (!stored) return { ok: false, reason: 'missing' };
+    if (stored.status === 'running') return { ok: false, reason: 'running' };
+    if (stored.status === 'complete') return { ok: false, reason: 'complete' };
+    return { ok: true, handle: startResearch({ question: stored.question, deps, resume: stored, emit }) };
+  } finally {
+    starting.delete(id);
+  }
 }
 
 export interface RunHandle {
@@ -85,29 +112,33 @@ export function approvePlan(id: string, questions: string[]): boolean {
 
 export function startResearch(opts: StartOptions): RunHandle {
   const now = Date.now();
-  const id = newRecordId();
+  const id = opts.resume?.id ?? newRecordId();
   const inherited: ResearchSource[] = (opts.parent?.sources ?? []).map((s) => ({ ...s, lanes: [] }));
-  const record: ResearchRecord = {
-    id,
-    question: opts.question.trim().slice(0, 2000),
-    title: opts.question.trim().slice(0, 200),
-    status: 'running',
-    stage: 'planning',
-    stopped: false,
-    parentId: opts.parent?.id,
-    createdAt: now,
-    updatedAt: now,
-    pid: process.pid,
-    outOfScope: [],
-    lanes: [],
-    sources: inherited,
-    findings: [],
-    claims: [],
-    check: null,
-    markdown: '',
-    markedMarkdown: '',
-    timings: {},
-  };
+  const record: ResearchRecord = opts.resume
+    ? // Carried on: the plan, findings, pages and timings stay; the run is live again.
+      { ...opts.resume, status: 'running', stopped: false, error: undefined, pid: process.pid, updatedAt: now, timings: { ...opts.resume.timings }, conflicts: opts.resume.conflicts ?? [] }
+    : {
+        id,
+        question: opts.question.trim().slice(0, 2000),
+        title: opts.question.trim().slice(0, 200),
+        status: 'running',
+        stage: 'planning',
+        stopped: false,
+        parentId: opts.parent?.id,
+        createdAt: now,
+        updatedAt: now,
+        pid: process.pid,
+        outOfScope: [],
+        lanes: [],
+        sources: inherited,
+        findings: [],
+        claims: [],
+        conflicts: [],
+        check: null,
+        markdown: '',
+        markedMarkdown: '',
+        timings: {},
+      };
   const book = new SourceBook(record.sources);
   for (const doc of opts.localDocs ?? []) book.addLocal(doc);
 
@@ -117,14 +148,29 @@ export function startResearch(opts: StartOptions): RunHandle {
   active.set(id, run);
   const confirmPlan = () =>
     new Promise<string[]>((resolve, reject) => {
-      const stop = () => reject(Object.assign(new Error('Stopped.'), { name: 'AbortError' }));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        clearTimeout(timer);
+        run.approve = undefined;
+        controller.signal.removeEventListener('abort', stop);
+      };
+      const stop = () => {
+        finish();
+        reject(Object.assign(new Error('Stopped.'), { name: 'AbortError' }));
+      };
       if (controller.signal.aborted) return stop();
       controller.signal.addEventListener('abort', stop, { once: true });
       run.approve = (questions) => {
-        run.approve = undefined;
-        controller.signal.removeEventListener('abort', stop);
+        finish();
         resolve(questions);
       };
+      // Without a window the plan waits for the person. With one, the plan as it stands starts on its own.
+      if (opts.planWindowMs) {
+        timer = setTimeout(() => {
+          finish();
+          resolve(record.lanes.map((lane) => lane.question));
+        }, opts.planWindowMs);
+      }
     });
 
   // Saves run one after another, so the last state written is the last state made.
@@ -150,6 +196,7 @@ export function startResearch(opts: StartOptions): RunHandle {
         parallel: opts.parallel,
         maxRounds: opts.maxRounds,
         web: opts.web,
+        ...(opts.resume ? { resumeFrom: opts.resume.stage } : {}),
         ...(opts.reviewPlan ? { confirmPlan } : {}),
       });
     } catch (err) {

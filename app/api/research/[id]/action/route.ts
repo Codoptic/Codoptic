@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { liveSearchAndRead, modelFromSession } from '@/lib/research/model';
-import { approvePlan, askInRun, isRunning, startResearch, stopRun } from '@/lib/research/runs';
+import { approvePlan, askInRun, isRunning, resumeRun, startResearch, stopRun } from '@/lib/research/runs';
 import { sessionFromBody, SessionBody } from '@/lib/research/session';
 import { loadRecord } from '@/lib/research/store';
 import { describeError } from '@/lib/research/text';
@@ -14,6 +14,7 @@ const Body = z.discriminatedUnion('action', [
   z.object({ action: z.literal('plan'), questions: z.array(z.string().trim().min(1).max(400)).min(1).max(20) }),
   z.object({ action: z.literal('question'), question: z.string().trim().min(1).max(400) }),
   z.object({ action: z.literal('followup'), question: z.string().trim().min(1).max(2000) }).extend(SessionBody.shape),
+  z.object({ action: z.literal('resume') }).extend(SessionBody.shape),
 ]);
 
 /**
@@ -35,6 +36,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   }
   if (body.action === 'plan') {
     return approvePlan(id, body.questions) ? NextResponse.json({ ok: true }) : NextResponse.json({ error: 'This plan is not waiting for you any more.' }, { status: 409 });
+  }
+  if (body.action === 'resume') {
+    // Carry on a report that stopped. Its finished questions are not researched again.
+    const session = await sessionFromBody(body);
+    if (!session.ok) return NextResponse.json({ error: session.error }, { status: 400 });
+    const result = await resumeRun(id, { model: modelFromSession(session.session), ...liveSearchAndRead() });
+    if (!result.ok) {
+      if (result.reason === 'missing') return NextResponse.json({ error: 'There is no such report.' }, { status: 404 });
+      if (result.reason === 'complete') return NextResponse.json({ error: 'This report is complete. Ask a follow-up instead.' }, { status: 409 });
+      return NextResponse.json({ error: 'This report is already being researched.' }, { status: 409 });
+    }
+    await result.handle.saved.catch(() => undefined);
+    return NextResponse.json({ id }, { status: 202 });
   }
   if (body.action === 'question') {
     if (!isRunning(id)) return NextResponse.json({ error: 'This report is not running. Ask a follow-up instead.' }, { status: 409 });

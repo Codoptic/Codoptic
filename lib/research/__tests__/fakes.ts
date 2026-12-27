@@ -23,6 +23,7 @@ const DEFAULTS: Record<ModelLabel, string> = {
   write: '# Title\n\n## Result\nNothing was found.',
   judge: '{"verdicts":[]}',
   repair: '{"remove":true,"reason":"no support"}',
+  compare: '{"conflicts":[]}',
 };
 
 /** Canned replies by step. A reply can be a function of the user message, and may throw. */

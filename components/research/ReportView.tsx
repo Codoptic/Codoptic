@@ -6,9 +6,10 @@ import { webAddress } from '@/lib/security/webAddress';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { useModelSettings } from '@/components/runs/StartForms';
+import { researchedOn } from '@/lib/research/text';
 import { PlanEditor } from './PlanEditor';
 import type { Claim, ClaimStatus, Lane, LaneState, ReportStage, ReportStatus, ResearchRecord, ResearchSource } from '@/lib/research/types';
 
@@ -64,6 +65,12 @@ function sourceStatus(s: ResearchSource): string {
 function withoutSources(markdown: string): string {
   const at = markdown.lastIndexOf('\n## Sources\n');
   return at < 0 ? markdown : markdown.slice(0, at);
+}
+
+/** The Markdown with the day it was researched under the title, for copying and downloading. */
+export function exportMarkdown(record: Pick<ResearchRecord, 'markdown' | 'createdAt'>): string {
+  const dated = `Researched ${researchedOn(record.createdAt)}.`;
+  return /^# .+$/m.test(record.markdown) ? record.markdown.replace(/^(# .+)$/m, `$1\n\n${dated}`) : `${dated}\n\n${record.markdown}`;
 }
 
 /** "22 of 24 statements confirmed. 1 rewritten, 1 left out." Only what happened is named. */
@@ -163,9 +170,19 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
     }
   }
 
+  /** Carries on a report that stopped or failed. Finished questions and their pages are kept. */
+  async function carryOn() {
+    const ok = await act({ action: 'resume', ...settings.target(settings.chosen) });
+    if (ok) {
+      setRunning(true);
+      setMessage('Carrying on. Questions that finished are not researched again.');
+      void refresh();
+    }
+  }
+
   async function copy() {
     try {
-      await navigator.clipboard.writeText(record.markdown);
+      await navigator.clipboard.writeText(exportMarkdown(record));
       setFailure(null);
       setMessage('Copied.');
     } catch {
@@ -174,7 +191,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   }
 
   function download() {
-    const blob = new Blob([record.markdown], { type: 'text/markdown' });
+    const blob = new Blob([exportMarkdown(record)], { type: 'text/markdown' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -250,6 +267,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               {status.label}
             </span>
             {record.status === 'running' && record.stage !== 'plan_ready' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
+            <span className="text-ink-400">Researched {researchedOn(record.createdAt)}</span>
             {record.parentId ? (
               <a href={`/research/${record.parentId}`} className="text-accent underline-offset-2 hover:underline">
                 Continues an earlier report
@@ -267,6 +285,9 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
             <IconButton icon={Download} label="Download Markdown" tip="Download .md" onClick={download} disabled={!record.markdown} />
             <IconButton icon={Printer} label="Print" tip="Print" onClick={() => window.print()} disabled={!record.markdown} />
             {running ? null : <IconButton icon={Trash2} label="Delete report" tip="Delete report" tone="stop" onClick={() => void remove()} busy={busy} />}
+            {!running && (record.status === 'partial' || record.status === 'failed') ? (
+              <IconButton icon={Play} label="Carry on" tip="Carry on" tone="go" onClick={() => void carryOn()} busy={busy} />
+            ) : null}
             {running ? (
               <>
                 {record.stage === 'plan_ready' ? null : <IconButton icon={Plus} label="Add a question" tip="Add a question" tone="go" pressed={mode === 'question'} onClick={() => setMode(mode === 'question' ? null : 'question')} />}
