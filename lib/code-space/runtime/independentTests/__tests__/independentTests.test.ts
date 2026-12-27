@@ -7,7 +7,7 @@ import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec 
 import { importedFiles, publicInterface, interfacesFor } from '../publicInterface';
 import { documentParts, namedDocuments, offeredNames, passageOf } from '../spec';
 import { checkableFiles, independentRound, requestText } from '../round';
-import { isAsked, kindShown, proven, saidIn, testIndependently, wholeObjects, type IndependentResult } from '../tester';
+import { isAsked, kindShown, proven, saidIn, prepareCheck, testIndependently, wholeObjects, type IndependentResult } from '../tester';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -198,6 +198,24 @@ describe('the independent check, with node:test', () => {
     expect(await readdir(path.join(root, 'tests'))).toEqual([]);
     await project('x * 2');
     expect(await testIndependently(input(first))).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
+    expect(seen.filter((item) => item.tool === 'points_to_check')).toHaveLength(1);
+  }, 30_000);
+
+  it('uses the list and probes made while the author was at work, for the same names only', async () => {
+    await project('x + 2');
+    answer(true);
+    const early = (await prepareCheck(input()))!;
+    expect(early).toMatchObject({ names: 'double', points: [{ id: 'P1' }] });
+    expect(early.drafts.size).toBe(1);
+    // Nothing was put into the project while its author worked in it.
+    expect(await readdir(path.join(root, 'tests'))).toEqual([]);
+    await project('x * 2');
+    seen.length = 0;
+    const calls = mocked.mock.calls.length;
+    expect(await testIndependently(input(undefined, { prepared: async (names: string) => (names === 'double' ? early : null) }))).toMatchObject({ status: 'passed', held: ['P1'] });
+    // Only the reading is left to do.
+    expect(mocked.mock.calls.length - calls).toBe(1);
+    expect(await testIndependently(input(undefined, { prepared: async () => null }))).toMatchObject({ status: 'passed', held: ['P1'] });
     expect(seen.filter((item) => item.tool === 'points_to_check')).toHaveLength(1);
   }, 30_000);
 

@@ -1,3 +1,4 @@
+import { CheckAhead } from '../independentTests/ahead';
 import { redactSecretText } from '@/lib/security/secrets';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
 import { isMacControlOn } from '@/lib/mac-control/helper';
@@ -669,6 +670,7 @@ async function runCode(
       return `The mission has started and this run goes on until all of it is shown. Its document:\n\n${await ctx.mission.text()}`;
     };
   }
+  if (request.autonomy !== 'suggest_only') ctx.checkAhead = new CheckAhead(ctx, { session, prompt, signal });
   if (goal?.points) ctx.agreedPoints = goal.points;
   else if (goal && !goal.usedMs && request.autonomy !== 'suggest_only' && !options.resumed) {
     const brief = await prepareBrief(ctx, { session, prompt, condition: goal.condition, signal });

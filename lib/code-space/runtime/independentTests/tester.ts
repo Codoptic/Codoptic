@@ -4,6 +4,7 @@ import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/ag
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
 import { interfacesFor } from './publicInterface';
+import { soonest } from './soonest';
 import { misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
 
 /**
@@ -56,6 +57,9 @@ const AT_ONCE = 5;
 /** With a document's many points: most of the time is waiting for replies, about a minute for each point (27 Dec 2026). */
 const AT_ONCE_MANY = 16;
 const PROBE_ATTEMPTS = 3;
+/** An answer that is not there after this long is asked for once more. Reading takes about 5 s, listing and writing up to 20. */
+const SLOW_MS = 20_000;
+const SLOW_TO_WRITE_MS = 40_000;
 /** The most output one reader is given. */
 const READ_CHARS = 24_000;
 
@@ -248,7 +252,7 @@ export async function ask<T>({ session, signal }: Ask, system: string, content: 
   let failure: unknown;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const turn = await chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 16_000, usage: { kind: 'check', agent: 'codoptic' } });
+      const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal: either, toolChoice: 'required', maxTokens: 16_000, usage: { kind: 'check', agent: 'codoptic' } }), 'points' in ((tool.inputSchema as { properties?: object }).properties ?? {}) ? SLOW_TO_WRITE_MS : SLOW_MS, signal);
       const input = readInput(turn, tool.name);
       const value = input && read(input);
       if (value !== null) return value;
@@ -371,7 +375,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
   const again = broken
     ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
-  const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } });
+  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal: either, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_MS, signal);
   return unfenced(turn.text);
 }
 
@@ -391,7 +395,8 @@ async function writeProbes({ session, signal }: Ask, input: { request: string; i
     ...points.map((point) => `Point ${point.id}, to probe in ${probeFile(bench, point.id)}:\n${describe(point)}`),
     `Write one file for each of the ${points.length} points, each complete on its own, in this shape:\n${probeShape(bench)}\n\nPut a line with only "=== P1", with the point's own id, before each file.`,
   ].filter(Boolean).join('\n\n');
-  const turn = await chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }], [], { signal, maxTokens: 4_000 * points.length, usage: { kind: 'check', agent: 'codoptic' } });
+  // Four probes take 400 to 1,700 tokens. One reply that never stopped ran to 16,000 and held up its four points for 223 s.
+  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }], [], { signal: either, maxTokens: 2_000 * points.length, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_TO_WRITE_MS, signal);
   return probesIn(turn.text, points.map((point) => point.id));
 }
 
@@ -533,6 +538,8 @@ export interface TesterInput extends Ask {
   points?: Point[];
   /** When it aborts, no further point is begun or finished: what is settled counts, and the rest stays open. */
   timeUp?: AbortSignal;
+  /** The list and first probes made while the author was at work, when they were made for these names. */
+  prepared?: (names: string) => Promise<Prepared | null>;
   /** What the author answered to the earlier round's faults: weighed for each one that is still there. */
   answer?: string;
 }
@@ -550,8 +557,9 @@ async function documentsFor(input: Ask & { root: string; request: string; projec
 }
 
 /** What the author of the checks is shown, and the comments and documents that count as demands: none, unless the request says to follow them. */
-async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before']; previous?: IndependentResult }) {
-  const said = input.previous?.follow !== undefined ? { follow: input.previous.follow } : await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
+async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before']; previous?: IndependentResult; follow?: boolean }) {
+  const settled = input.follow ?? input.previous?.follow;
+  const said = settled !== undefined ? { follow: settled } : await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
   const follow = said?.follow ?? false;
   const interfaces = await interfacesFor({ root: input.root, changed: input.changed, projectFiles: input.projectFiles, request: input.request, before: input.before, comments: follow });
   return { follow, interfaces, comments: follow ? commentsOf(interfaces) : '', system: follow ? `${POINTS_SYSTEM}${FOLLOW_COMMENTS}` : POINTS_SYSTEM };
@@ -561,10 +569,10 @@ async function shownFor(input: Ask & { root: string; request: string; projectFil
  * What the documents demand, part by part, each point with the passage it comes from. Shown the code's declarations beside a whole
  * document, a model quoted the declarations, 35 of 35 times: so it is given the names alone.
  */
-async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: string[]): Promise<Point[]> {
+async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: string[], atOnce = AT_ONCE_MANY): Promise<Point[]> {
   const parts = documentParts(documents, names);
   const lists: Point[][] = parts.map(() => []);
-  await eachAtOnce(parts.map((part, index) => ({ part, index })), AT_ONCE_MANY, async ({ part, index }) => {
+  await eachAtOnce(parts.map((part, index) => ({ part, index })), atOnce, async ({ part, index }) => {
     const listed = await ask(input, PART_SYSTEM, `The part:\n${part}\n\nNames the check can call or read: ${names.join(', ') || '(not known yet)'}`, PART_TOOL, (row) => pointsFor('', part)(row));
     lists[index] = (listed ?? []).filter((point) => !names.length || names.includes(point.calls ?? '')).slice(0, POINTS_OF_A_PART).map(({ calls, ...point }) => {
       // Someone who writes a call from one quoted sentence puts the arguments in the wrong places: 4 false faults in a rebuild that was right.
@@ -596,19 +604,34 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
   return numbered([...own, ...(documents.length ? await pointsOfDocuments(input, documents, []) : [])]);
 }
 
-export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
-  const { root, request, signal, previous } = input;
-  const bench = previous?.bench ?? (await findBench(root, input));
-  if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
+/** What is to be checked, and the first probes for it. The model makes both from the request and the names the code offers alone. */
+export interface Prepared {
+  /** The names the changed files offered when it was made. Other names later mean another list. */
+  names: string;
+  follow: boolean;
+  interfaces: string;
+  own: Point[] | null;
+  madeUp: boolean;
+  points: Point[];
+  followed: NamedDocument[];
+  drafts: Map<string, string>;
+}
+
+type ToPrepare = Omit<TesterInput, 'asBefore' | 'timeUp' | 'previous' | 'points' | 'answer'>;
+
+/** The names the changed files offer now, as one text to compare. */
+export async function namesOffered(root: string, changed: string[]): Promise<string> {
+  return offeredNames(await interfacesFor({ root, changed, projectFiles: [], request: '', comments: false })).sort().join(' ');
+}
+
+async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prepared> {
+  const { root, request } = input;
   const { follow, interfaces, comments, system } = await shownFor(input);
-  const agreed = previous?.points.length ? previous.points : input.points?.length ? input.points : null;
-  const followed = agreed ? [] : await documentsFor(input);
-  const documents = agreed ? previous?.documents : followed.map((item) => item.path);
-  let whole: Promise<NamedDocument[]> | undefined;
-  const wholeDocuments = () => (whole ??= followed.length ? Promise.resolve(followed) : documentsFor(input));
+  const followed = await documentsFor(input);
+  const names = await namesOffered(root, input.changed);
   let madeUp = false;
   const read = pointsFor(request, comments);
-  const [own, ofDocuments] = agreed ? [agreed, []] : await Promise.all([
+  const [own, ofDocuments] = await Promise.all([
     ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
       const asked = read(row);
       madeUp = !asked && Boolean(pointsIn(row)?.length);
@@ -616,11 +639,54 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       return asked ?? (followed.length ? [] : null);
     }),
     // Only what the work itself offers: a document about a whole project says much about code nobody touched.
-    followed.length ? interfacesFor({ root, changed: input.changed, projectFiles: [], request: '', comments: false }).then((made) => pointsOfDocuments(input, followed, offeredNames(made))) : [],
+    followed.length ? pointsOfDocuments(input, followed, names.split(' ').filter(Boolean), atOnce) : [],
   ]);
-  const points = agreed ?? numbered([...(own ?? []), ...ofDocuments]);
-  if (!points.length && madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
-  if (!points.length && !own) return nothing('unavailable', 'The model did not list anything to check.');
+  return { names, follow, interfaces, own, madeUp, points: numbered([...(own ?? []), ...ofDocuments]), followed, drafts: new Map() };
+}
+
+/** How many questions are asked at once while the author is still at work: they share the provider. */
+const AT_ONCE_AHEAD = 4;
+
+/**
+ * Lists the points and writes the first probes while the author is still at work. It runs nothing and writes nothing into the
+ * project. In a rebuild the module was there after 85 s and its author went on to 479 s, and only then did this begin (28 Dec 2026).
+ */
+export async function prepareCheck(input: ToPrepare): Promise<Prepared | null> {
+  const bench = await findBench(input.root, input);
+  if (!bench) return null;
+  const made = await listPoints(input, AT_ONCE_AHEAD);
+  const groups = Array.from({ length: Math.ceil(made.points.length / PROBES_A_REPLY) }, (_, index) => made.points.slice(index * PROBES_A_REPLY, (index + 1) * PROBES_A_REPLY));
+  await eachAtOnce(groups, AT_ONCE_AHEAD, async (points) => {
+    try {
+      const known = { request: input.request, interfaces: made.interfaces, bench };
+      const written = points.length > 1 ? await writeProbes(input, { ...known, points }) : new Map([[points[0]!.id, await writeProbe(input, { ...known, point: points[0]! })]]);
+      for (const [id, code] of written) made.drafts.set(id, code);
+    } catch (error) {
+      // A probe that is not here yet is written when its turn comes.
+      if (input.signal?.aborted) throw error;
+    }
+  });
+  return made;
+}
+
+export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
+  const { root, request, signal, previous } = input;
+  const bench = previous?.bench ?? (await findBench(root, input));
+  if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
+  const agreed = previous?.points.length ? previous.points : input.points?.length ? input.points : null;
+  const ready = agreed ? null : await input.prepared?.(await namesOffered(root, input.changed));
+  // The author may have changed what the calls take since: the interface shown is always the present one.
+  const shown = agreed || ready ? await shownFor({ ...input, follow: ready?.follow }) : null;
+  const listed = ready ?? (agreed ? null : await listPoints(input));
+  const interfaces = shown?.interfaces ?? listed!.interfaces;
+  const follow = shown?.follow ?? listed!.follow;
+  const followed = listed?.followed ?? [];
+  const documents = agreed ? previous?.documents : followed.map((item) => item.path);
+  let whole: Promise<NamedDocument[]> | undefined;
+  const wholeDocuments = () => (whole ??= followed.length ? Promise.resolve(followed) : documentsFor(input));
+  const points = agreed ?? listed!.points;
+  if (!points.length && listed?.madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
+  if (!points.length && !listed?.own) return nothing('unavailable', 'The model did not list anything to check.');
   if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
 
   const held: string[] = [];
@@ -633,6 +699,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const within = timeUp ? { ...input, signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp } : input;
   const drafts = new Map<string, Promise<Map<string, string>>>();
   const drafted = async (point: Point): Promise<string | undefined> => {
+    const early = ready?.drafts.get(point.id);
+    if (early) return early;
     const wanted = points.filter((item) => !previous?.probes[item.id]);
     if (wanted.length <= PROBES_A_REPLY || !wanted.includes(point)) return undefined;
     const from = Math.floor(wanted.indexOf(point) / PROBES_A_REPLY) * PROBES_A_REPLY;

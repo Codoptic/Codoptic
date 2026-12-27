@@ -7,7 +7,7 @@ import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
-import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutTrailingClosers } from './tools/editTools';
+import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutTrailingClosers } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog, isLoadableTool } from './tools/specs';
@@ -1304,6 +1304,7 @@ export class CodeAgentLoop {
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
+      if (!ctx.isSubagent) await ctx.checkAhead?.look();
       // The answer is given. A reviewer went on for up to 40 s after its verdict, writing a summary nothing reads.
       if (opts.finalTool?.report && opts.finalTool.done()) return { completed: true, success: true, summary: opts.finalTool.report(), stopReason: 'completed' };
       // Every further edit is rejected once the budget is spent; without this the loop kept calling the
@@ -1348,6 +1349,7 @@ export class CodeAgentLoop {
     const remainder = finished ? withoutLeadingClosers(text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '')) : '';
     if (finished) text = text.slice(0, endAt);
     const rewriting = Boolean(write.replace);
+    const holding = write.replace === 'if-again' ? (ctx.ledger.get(write.path)?.afterContent ?? '') : '';
     const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
     // Later in a write, or when thinking used the whole reply, a short unmarked reply is the model talking while it has no
     // tools: taken as file text it went into the source, 13 times in one file (re-bench cmp2). Two in a row and the model
@@ -1364,14 +1366,14 @@ export class CodeAgentLoop {
     if (!carried && write.path && remark) {
       write.remarks = (write.remarks ?? 0) + 1;
       if (write.remarks < 2) {
-        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting, started)}`);
+        notes.push(`Nothing was added: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line, and reads as a remark. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, started || holding)}`);
         return;
       }
       ctx.longWrite = undefined;
       ctx.stoppedWrite = { ...write, replies: 0, remarks: 0 };
       (ctx.unfinishedFiles ??= new Set()).add(write.path);
-      const holding = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
-      notes.push(`${write.path} holds ${holding.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+      const holds = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
+      notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
       return;
     }
     if (text.trim()) write.remarks = 0;
@@ -1379,7 +1381,7 @@ export class CodeAgentLoop {
     // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
     // A file being rewritten gets one more such reply: taking a remark would replace the whole file with it.
     if (!carried && write.path && (write.replies === 1 || (rewriting && write.replies === 2)) && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
-      notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), rewriting)}`);
+      notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, holding)}`);
       return;
     }
     // With no file named yet the first line may be the path, so there the opening line is only taken out.
@@ -1451,9 +1453,14 @@ export class CodeAgentLoop {
       replace = !existing.trim() || firstOf(existing) === firstOf(text);
       if (!replace && existing && !existing.endsWith('\n')) text = `\n${text}`;
     }
+    // A file this run wrote and ended: more of it goes after what is there, unless what came is the file again.
+    if (holding && text.trim() && !isFileAgain(holding, text)) {
+      replace = false;
+      if (!holding.endsWith('\n')) text = `\n${text}`;
+    }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
     if (write.replies === 1 || rewriting) text = text.replace(/^\s*```[\w.-]*\n/, '');
-    if (!started) text = withoutLeadingClosers(text);
+    if (!started && !(holding && !replace)) text = withoutLeadingClosers(text);
     if (finishedHere) text = withoutTrailingClosers(text).replace(/\n```\s*$/, '\n');
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
     if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);

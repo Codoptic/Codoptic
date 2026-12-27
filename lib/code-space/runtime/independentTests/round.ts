@@ -26,7 +26,7 @@ export interface IndependentState {
   rounds: number;
 }
 
-type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints'>;
+type Ctx = Pick<CodeAgentContext, 'root' | 'ledger' | 'emit' | 'emitRuntime' | 'runId' | 'autonomy' | 'personSaid' | 'independent' | 'agreedPoints' | 'checkAhead'>;
 
 const markOf = (ctx: Ctx) => Array.from(ctx.ledger, ([file, entry]) => `${file}:${entry.deleted ? 'gone' : entry.afterContent}`).sort().join('\0');
 
@@ -72,6 +72,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       timeUp,
       points: ctx.agreedPoints,
+      prepared: (names) => ctx.checkAhead?.take(names) ?? Promise.resolve(null),
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
       asBefore: (work) => asBefore(ctx.root, ctx.ledger, work),
