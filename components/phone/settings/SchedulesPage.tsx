@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { CalendarClock, ChevronRight } from 'lucide-react';
 import { Button, Dialog, Field, field, Switch } from '@/components/ui';
 import { nextOccurrence, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActResult, PhoneProject, PhoneSchedule } from '@/lib/remote/types';
@@ -21,6 +22,17 @@ export function nextInWords(timing: Timing, now = Date.now()): string {
 }
 
 /** The laptop's schedules: make, edit, remove, turn on or off, run now. Changes go through the same checks as the Mac. */
+/** The one way to Schedules from the sessions list: a row that opens the Schedules page in Settings. */
+export function ScheduleLink({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" onClick={onOpen} className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-ink-700 px-4 text-left active:bg-ink-850">
+      <CalendarClock size={20} aria-hidden className="shrink-0 text-ink-400" />
+      <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium text-ink-100">Schedules</span><span className="block truncate text-[13px] text-ink-400">Work that starts by itself</span></span>
+      <ChevronRight size={20} aria-hidden className="shrink-0 text-ink-500" />
+    </button>
+  );
+}
+
 export function SchedulesPage({ live, onSaid }: PageProps) {
   const { loaded, reload, set } = useReadPage<SchedulesView>('schedules');
   const [form, setForm] = useState<{ mode: 'new' } | { mode: 'edit'; id: string } | null>(null);

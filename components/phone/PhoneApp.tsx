@@ -1,7 +1,7 @@
 'use client';
 
 import { useHeld } from './useHeld';
-import { Bell, BellOff, CalendarClock, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
+import { Bell, BellOff, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -10,15 +10,16 @@ import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { PHONE_MODELS } from '@/lib/remote/options';
-import type { ActResult, HomeView, NeedView, PhoneSchedule } from '@/lib/remote/types';
+import type { ActResult, HomeView, NeedView } from '@/lib/remote/types';
 import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine } from './connection';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
-import { ago, money, tokens, until, useNow } from './parts';
+import { money, tokens, until } from './parts';
 import { ChangesSheet } from './ChangesSheet';
 import { addWords, RunScreen } from './RunScreen';
 import { Away, useAway } from './Away';
+import { ScheduleLink } from './settings/SchedulesPage';
 import { addressOf, placeFrom, type Place, type SettingsPage, type Tab } from './place';
 import { Projects } from './project/Projects';
 import { ProjectScreen } from './project/ProjectScreen';
@@ -132,7 +133,7 @@ export function PhoneApp() {
               {home ? <div className="space-y-6">
                 {home.paused && <PauseAll paused live={live} onSaid={done} />}
                 <Sessions home={home} heldBy={heldBy} pause={!home.paused && home.runs.some((run) => run.live) ? <PauseAll paused={false} live={live} onSaid={done} /> : undefined} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
-                <Schedules live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />
+                <ScheduleLink onOpen={() => go({ tab: 'more', run: null, settings: 'schedules' })} />
                 <Today home={home} />
               </div> : <Waiting onRetry={reconnect} />}
             </>}
@@ -180,50 +181,6 @@ function PauseAll({ paused, live, onSaid }: { paused: boolean; live: boolean; on
       <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every session and schedule is paused.</p>
       <Button icon={Play} tone="go" filled className="min-h-11" busy={busy} disabled={!live} onClick={() => void press()}>Carry on</Button>
     </div>
-  );
-}
-
-const LAST_WORDS: Record<string, string> = { running: 'running', finished: 'finished', stopped: 'stopped', failed: 'failed', skipped: 'skipped', missed: 'missed', unchanged: 'skipped, nothing had changed' };
-
-/** Work that starts by itself. Folded away, and absent when there is none. */
-function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: ActResult) => void; onRun: (id: string) => void }) {
-  const now = useNow();
-  const [list, setList] = useState<PhoneSchedule[]>([]);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
-  const load = useCallback(() => fetch('/api/phone/schedules').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error('The schedules did not arrive.')))).then((value: { schedules: PhoneSchedule[] }) => { setFailed(false); setList(value.schedules); }, () => setFailed(true)), []);
-  useEffect(() => void load(), [load]);
-  const press = async (item: PhoneSchedule, body: Record<string, unknown>) => {
-    setBusy(item.id);
-    onSaid(await send('act', { ...body, id: item.id }));
-    await load();
-    setBusy(null);
-  };
-  if (failed && !list.length) return (
-    <p role="alert" className="flex flex-wrap items-center gap-x-3 text-sm leading-5 text-danger">Your schedules could not be loaded.<button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>
-  );
-  if (!list.length) return null;
-  const on = list.filter((item) => item.on);
-  return (
-    <details className="rounded-2xl border border-ink-700">
-      <summary className="flex min-h-14 cursor-pointer items-center gap-3 px-4">
-        <CalendarClock size={20} aria-hidden className="shrink-0 text-ink-400" />
-        <span className="min-w-0 flex-1"><span className="block text-[15px] font-medium text-ink-100">Schedules</span><span className="block truncate text-[13px] text-ink-400">{on[0]?.nextRunAt ? `Next: ${on[0].name}, ${until(on[0].nextRunAt, now)}` : 'All are off'}</span></span>
-      </summary>
-      <ul className="divide-y divide-ink-700 border-t border-ink-700 px-4">
-        {list.map((item) => (
-          <li key={item.id} className="flex items-center gap-2 py-3">
-            <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 break-words text-[15px] leading-5 text-ink-100">{item.name}</span>
-              <span className="block text-[13px] leading-[18px] text-ink-400">{item.project}. {item.when}.</span>
-              {item.lastRunAt && <button type="button" disabled={!item.lastRunId} onClick={() => item.lastRunId && onRun(item.lastRunId)} className="min-h-11 text-left text-[13px] text-ink-300 underline-offset-2 enabled:underline">Last: {LAST_WORDS[item.lastResult ?? ''] ?? 'ran'}, {ago(item.lastRunAt, now)}</button>}
-            </span>
-            <IconButton icon={Play} label={`Start ${item.name} now`} tip="Start now" tone="go" className="!h-11 !w-11" disabled={!live || item.running || busy !== null} busy={busy === item.id} onClick={() => void press(item, { do: 'run_schedule' })} />
-            <button type="button" role="switch" aria-checked={item.on} aria-label={`${item.name} is ${item.on ? 'on' : 'off'}`} disabled={!live || busy !== null} onClick={() => void press(item, { do: 'schedule', on: !item.on })} className="flex h-11 w-14 shrink-0 items-center justify-center disabled:opacity-50"><span className={`flex h-7 w-12 items-center rounded-full p-0.5 transition-colors ${item.on ? 'bg-accent' : 'bg-ink-600'}`}><span className={`h-6 w-6 rounded-full bg-ink-950 transition-transform ${item.on ? 'translate-x-5' : ''}`} /></span></button>
-          </li>
-        ))}
-      </ul>
-    </details>
   );
 }
 
