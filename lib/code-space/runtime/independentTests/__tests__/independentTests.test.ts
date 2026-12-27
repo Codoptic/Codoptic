@@ -103,6 +103,8 @@ describe('whether a probe calls the code as its types allow', () => {
     expect(sound).toBe('');
     expect(missing).toContain("Property 'called' is missing");
     expect(cast).toContain('`as any`');
+    // The same thing said another way.
+    expect(await misuseIn(root, bench, 'P6', `import { count } from './step';\nconst step: any = { text: 'a' };\nexport const shown = () => count(step);\n`, undefined, terminal)).toContain('`: any `');
     expect((await readdir(root)).sort()).toEqual(['node_modules', 'step.ts', 'tsconfig.json']);
     // A checker that could not run says nothing either way.
     expect(await misuseIn(root, bench, 'P5', probe('1'), undefined, { run: async () => ({ command: '', status: 'failed', output: 'It cannot run here.', durationMs: 1, exitCode: 126, timedOut: false }) as never })).toBeNull();

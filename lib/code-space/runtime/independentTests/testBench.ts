@@ -168,7 +168,7 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
 }
 
 /** Ways to tell the type checker to look away, which is how a probe hides a call that nobody could make. */
-const LOOKS_AWAY = /\bas (?:any|never|unknown)\b|<any>|@ts-(?:ignore|expect-error|nocheck)/;
+const LOOKS_AWAY = /\bas (?:any|never|unknown)\b|:\s*any\b(?:\[\])?\s*(?==)|<any>|@ts-(?:ignore|expect-error|nocheck)/;
 let checking: Promise<unknown>[] = [];
 const CHECKS_AT_ONCE = 4;
 
