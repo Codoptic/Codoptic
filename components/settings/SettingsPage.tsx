@@ -105,8 +105,9 @@ export function SettingsPage() {
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[220px_minmax(0,1fr)]">
-        <nav className="hidden border-r border-ink-700 p-3 lg:sticky lg:top-0 lg:block lg:h-full" aria-label="Settings">
-          {nav}
+        <nav className="hidden border-r border-ink-700 lg:block" aria-label="Settings">
+          {/* The column is as tall as the page; the list in it stays in view. */}
+          <div className="sticky top-0 max-h-[calc(100dvh-4rem)] overflow-y-auto p-3">{nav}</div>
         </nav>
 
         <main className="mx-auto w-full max-w-3xl space-y-4 p-4 sm:p-6">
