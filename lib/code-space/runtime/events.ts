@@ -79,6 +79,8 @@ export type AgentEventType =
   | 'subagent.started'
   | 'subagent.message'
   | 'subagent.completed'
+  | 'subagent.progress'
+  | 'subagent.reported'
   | 'subagent.reconciled'
   | 'integration.reviewed'
   | 'supervisor.verdict'

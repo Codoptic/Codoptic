@@ -55,6 +55,7 @@ import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, 
 import { hasPendingSteer, onSteerArrival } from './steerQueue';
 import { clip } from './tools/shared';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
+import { claimFiles, claimedElsewhere, releaseFiles } from './fileClaims';
 
 /** The provider's fast model, or undefined when it has none (so the main model is kept). */
 function fastModelFor(session: ProviderSession): string | undefined {
@@ -332,6 +333,11 @@ interface HelperRunOptions {
   changedNote?: string;
 }
 
+/** A time limit as the person reads it: whole seconds, or one decimal under ten seconds, so 400 ms is not "0 s". */
+export function secondsText(ms: number): string {
+  return ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`;
+}
+
 function listNames(names: string[]): string {
   return names.length > 20 ? `${names.slice(0, 20).join(', ')} and ${names.length - 20} more` : names.join(', ');
 }
@@ -405,6 +411,10 @@ interface TrackedHelper {
   quietTimer?: ReturnType<typeof setTimeout>;
   /** The main agent has been told this helper is quiet: once per helper, not once per quiet spell. */
   quietTold: boolean;
+  /** The files it had changed when it last made a step; kept in the run's events, so a cut-off helper can say what it finished. */
+  changedFiles?: string[];
+  /** When its work began. Undefined while it waits for its turn at its files: such a helper has not started. */
+  started?: number;
 }
 
 export class SubagentRunner implements HelperControls {
@@ -445,7 +455,6 @@ export class SubagentRunner implements HelperControls {
   private readonly byCall = new Map<string, string>();
   /** Helpers an earlier process of this run started: read from its events, so a restart can say which were cut off. */
   private priorSync?: Promise<void>;
-  private readonly priorViews: Array<HelperView & { report?: string }> = [];
   private disposed = false;
 
   /** Merges a helper's contributions into the parent context for supervisor reconciliation. */
@@ -515,8 +524,25 @@ export class SubagentRunner implements HelperControls {
         const number = typeof id === 'string' ? /^h(\d+)$/.exec(id)?.[1] : undefined;
         if (number) this.helperSeq = Math.max(this.helperSeq, Number(number));
       }
+      // A helper of the earlier process is kept like one of this process, so wait, message, stop and the report read it alike.
       for (const view of helperViewsFromEvents(events)) {
-        this.priorViews.push(view);
+        if (this.tracked.has(view.id)) continue;
+        const record = this.record(view.id, { role: view.role, task: view.task, startedAt: view.startedAt ?? 0, files: view.files, timeoutMs: view.timeoutSeconds !== undefined ? view.timeoutSeconds * 1000 : undefined });
+        record.state = view.state;
+        record.endedAt = view.endedAt;
+        record.report = view.report;
+        record.reported = view.reported;
+        record.changedFiles = view.changedFiles;
+        if (view.state === 'cut_off') {
+          const files = view.changedFiles?.length ? ` It had changed ${listNames(view.changedFiles)}.` : ' It had changed no files that the run recorded.';
+          const note: HelperNote = {
+            kind: 'blocker',
+            text: `${view.id} (${view.role}) was cut off when the run restarted, while it was working on: ${view.task.split('\n')[0] ?? ''}.${files} Its work may be partial. Check those files, or start a new helper with the rest of the task.`,
+            at: Date.now(),
+          };
+          record.notes.push(note);
+          record.undelivered.push(note);
+        }
       }
       for (const event of events) {
         const payload = (event.payload ?? {}) as { helperId?: unknown; callId?: unknown };
@@ -527,7 +553,7 @@ export class SubagentRunner implements HelperControls {
   }
 
   private stateOf(id: string): string {
-    const state = this.tracked.get(id)?.state ?? this.priorViews.find((view) => view.id === id)?.state ?? 'unknown';
+    const state = this.tracked.get(id)?.state ?? 'unknown';
     return state === 'running' ? 'still working' : `ended: ${state.replace('_', ' ')}`;
   }
 
@@ -573,7 +599,7 @@ export class SubagentRunner implements HelperControls {
     const owns = files?.length ? ` It owns ${files.join(', ')}: leave those files to it until it finishes, and collect it with wait_subagents.` : '';
     return {
       role,
-      summary: `Started in the background as ${id}. It works while you carry on, and its report reaches you at your next turn after it ends.${owns}${timeoutMs !== undefined ? ` Time limit ${Math.round(timeoutMs / 1000)} s.` : ''} Check it with wait_subagents, send it a note with message_subagent, or stop it with stop_subagent.`,
+      summary: `Started in the background as ${id}. It works while you carry on, and its report reaches you at your next turn after it ends.${owns}${timeoutMs !== undefined ? ` Time limit ${secondsText(timeoutMs)}, counted from when it starts.` : ''} Check it with wait_subagents, send it a note with message_subagent, or stop it with stop_subagent.`,
       success: true,
       toolCalls: 0,
       background: true,
@@ -583,6 +609,23 @@ export class SubagentRunner implements HelperControls {
 
   /** Creates a background record. Its stop and time limit both end through one signal the helper's loop already honours. */
   private track(id: string, init: { role: string; task: string; files?: string[]; callId?: string; timeoutMs?: number }): TrackedHelper {
+    return this.record(id, { ...init, startedAt: Date.now() });
+  }
+
+  /**
+   * Starts a helper's time limit and quiet clock once it has its turn (after its file slot and its file claims). A limit counts
+   * work, not waiting: a helper queued behind another writer gets its full limit when it starts.
+   */
+  private startClock(id: string): void {
+    const record = this.live(id);
+    if (!record || record.started !== undefined) return;
+    record.started = Date.now();
+    if (record.timeoutMs !== undefined) record.timer = setTimeout(() => this.halt(record, 'timed_out'), record.timeoutMs);
+    this.armQuiet(record);
+  }
+
+  /** A helper's record, running or not: nothing is timed here. */
+  private record(id: string, init: { role: string; task: string; startedAt: number; files?: string[]; callId?: string; timeoutMs?: number }): TrackedHelper {
     let markFinished: () => void = () => undefined;
     const finished = new Promise<void>((resolve) => {
       markFinished = resolve;
@@ -592,7 +635,7 @@ export class SubagentRunner implements HelperControls {
       role: init.role,
       task: init.task,
       state: 'running',
-      startedAt: Date.now(),
+      startedAt: init.startedAt,
       files: init.files,
       callId: init.callId,
       timeoutMs: init.timeoutMs,
@@ -606,9 +649,7 @@ export class SubagentRunner implements HelperControls {
       quiet: false,
       quietTold: false,
     };
-    if (init.timeoutMs !== undefined) record.timer = setTimeout(() => this.halt(record, 'timed_out'), init.timeoutMs);
     this.tracked.set(id, record);
-    this.armQuiet(record);
     return record;
   }
 
@@ -659,10 +700,19 @@ export class SubagentRunner implements HelperControls {
     emitHelperSignal(this.parentCtx.runId, { kind: 'end', helperId: record.id, runStopped: Boolean(this.parentCtx.signal?.aborted) });
   }
 
-  private heldBy(file: string): string | undefined {
+  /**
+   * Who is writing `file` right now, in this run or another run of the same folder: the reason an edit is refused. The main
+   * agent (no `self`) is also kept off a file a helper is queued for; a helper (`self`) is held only by a claim, which is
+   * taken when a helper starts, so a queued helper never blocks another.
+   */
+  private heldBy(file: string, self?: string): string | undefined {
     const wanted = normaliseOwned(file);
-    const owner = [...this.tracked.values()].find((helper) => helper.state === 'running' && helper.files?.includes(wanted));
-    return owner ? `helper ${owner.id} (${owner.role}), which is still working on it` : undefined;
+    if (self === undefined) {
+      const owner = [...this.tracked.values()].find((helper) => helper.state === 'running' && helper.files?.includes(wanted));
+      if (owner) return `helper ${owner.id} (${owner.role}), which is still working on it`;
+    }
+    const claim = claimedElsewhere(this.parentCtx.root, wanted, self);
+    return claim ? `${claim.label}, which is still working on it` : undefined;
   }
 
   private noteStep(id: string, event: unknown): void {
@@ -719,10 +769,18 @@ export class SubagentRunner implements HelperControls {
     return [...this.tracked.values()].filter((helper) => helper.state !== 'running' && !helper.reported);
   }
 
+  /** The report reached the main agent. Kept in the run's events, so a restart does not give it again. */
+  private markReported(helper: TrackedHelper): void {
+    helper.reported = true;
+    void this.parentCtx.emitRuntime('subagent.reported', { helperId: helper.id });
+  }
+
   private describe(helper: TrackedHelper): string {
+    const task = helper.task.split('\n')[0]?.slice(0, 120) ?? '';
+    if (helper.started === undefined) return `${helper.id} (${helper.role}): ${task}; queued, not started yet (waiting for files another agent is writing)`;
     const elapsed = Math.round((Date.now() - helper.startedAt) / 1000);
     const step = helper.lastStep ? `, last step ${helper.lastStep}` : '';
-    return `${helper.id} (${helper.role}): ${helper.task.split('\n')[0]?.slice(0, 120) ?? ''}; running for ${elapsed} s${step}`;
+    return `${helper.id} (${helper.role}): ${task}; running for ${elapsed} s${step}`;
   }
 
   private reportText(helper: TrackedHelper): string {
@@ -735,7 +793,7 @@ export class SubagentRunner implements HelperControls {
     const notes = this.takeUndelivered();
     const noteBlock = notes ? [`Notes from helpers that are still working.`, REPORT_PREAMBLE, notes].join('\n') : '';
     if (!fresh.length) return noteBlock;
-    for (const helper of fresh) helper.reported = true;
+    for (const helper of fresh) this.markReported(helper);
     const reports = [`Background helpers that ended since your last turn.`, REPORT_PREAMBLE, ...fresh.map((helper) => this.reportText(helper))].join('\n');
     return noteBlock ? `${noteBlock}\n${reports}` : reports;
   }
@@ -745,7 +803,7 @@ export class SubagentRunner implements HelperControls {
     const fresh = this.unreported();
     const live = [...this.tracked.values()].filter((helper) => helper.state === 'running');
     if (!fresh.length && !live.length) return '';
-    for (const helper of fresh) helper.reported = true;
+    for (const helper of fresh) this.markReported(helper);
     const parts: string[] = [];
     if (fresh.length) parts.push('Background helpers ended, and their reports reach you now.', REPORT_PREAMBLE, ...fresh.map((helper) => this.reportText(helper)));
     if (live.length) {
@@ -767,14 +825,15 @@ export class SubagentRunner implements HelperControls {
       files: helper.files,
       timeoutSeconds: helper.timeoutMs !== undefined ? Math.round(helper.timeoutMs / 1000) : undefined,
       reported: helper.reported,
+      changedFiles: helper.changedFiles,
       note: [...helper.notes].reverse().find((note) => note.kind !== 'quiet'),
       quietMinutes: helper.state === 'running' && helper.quiet ? Math.floor((Date.now() - (helper.lastStepAt ?? helper.startedAt)) / 60_000) : undefined,
     }));
-    return [...this.priorViews, ...live];
+    return live;
   }
 
   report(id: string): string | undefined {
-    return this.tracked.get(id)?.report ?? this.priorViews.find((view) => view.id === id)?.report;
+    return this.tracked.get(id)?.report;
   }
 
   /**
@@ -790,23 +849,23 @@ export class SubagentRunner implements HelperControls {
     } else {
       targets = [...this.tracked.values()].filter((helper) => helper.state === 'running' || !helper.reported);
     }
-    // A note from a helper is for the main agent now: the wait returns with it rather than holding it until the helpers end.
+    // A note from a helper is for the main agent now: the wait does not hold it back until the helpers end, and it goes out with
+    // the reports of the helpers named, so a note never hides a report that is owed.
     const early = this.takeUndelivered();
-    if (early) return { ok: true, text: [REPORT_PREAMBLE, early].join('\n') };
-    if (!targets.length) return { ok: true, text: 'No background helper has an unread result, and none is working.' };
+    if (!targets.length && !early) return { ok: true, text: 'No background helper has an unread result, and none is working.' };
     const live = targets.filter((helper) => helper.state === 'running');
-    if (live.length && options.timeoutMs > 0) {
+    if (live.length && options.timeoutMs > 0 && !early) {
       const done = options.mode === 'any' ? Promise.race(live.map((helper) => helper.finished)) : Promise.all(live.map((helper) => helper.finished));
       await this.untilOrMessage(done, options.timeoutMs);
     }
-    const noted = this.takeUndelivered();
+    const noted = [early, this.takeUndelivered()].filter(Boolean).join('\n');
     const lines: string[] = [];
     let reports = false;
     for (const helper of targets) {
       if (helper.state === 'running') {
         lines.push(`${this.describe(helper)}. Still working.`);
       } else {
-        helper.reported = true;
+        this.markReported(helper);
         reports = true;
         lines.push(this.reportText(helper));
       }
@@ -847,6 +906,9 @@ export class SubagentRunner implements HelperControls {
     if (!record) return { ok: false, text: `No background helper ${id} in this run.` };
     const clean = text.trim().slice(0, 4000);
     if (!clean) return { ok: false, text: 'The message is empty, so nothing was sent.' };
+    if (record.state === 'cut_off') {
+      return { ok: false, text: `${id} was cut off when the run restarted, so it will not read a message. Start a new helper with the rest of its task.` };
+    }
     if (record.state !== 'running') {
       return { ok: false, text: `${id} has already ended (${record.state.replace('_', ' ')}), so it will not read a message. Give it a new instruction with spawn_subagent {continue: "${id}", task}.` };
     }
@@ -913,6 +975,8 @@ export class SubagentRunner implements HelperControls {
   }
 
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
+    const ledger = new Map<string, LedgerEntry>();
+    let progressSize = 0;
     return {
       root: helper.root,
       ownership: helper.ownership,
@@ -923,19 +987,28 @@ export class SubagentRunner implements HelperControls {
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
+        // What it has changed is written to the run's events at the step after a change, so a restart can name it.
+        if (event.type === 'tool_start' && ledger.size !== progressSize) {
+          progressSize = ledger.size;
+          const record = this.tracked.get(helper.id);
+          if (record) record.changedFiles = [...ledger.keys()];
+          void this.parentCtx.emitRuntime('subagent.progress', { helperId: helper.id, changedFiles: [...ledger.keys()] });
+        }
         return this.parentCtx.emit(event);
       },
       // A background helper ignores a steer message: it is for the main agent, and the helper is not ended by it.
       background: this.live(helper.id) !== undefined,
       // Read at each turn: a message the main agent sent this helper.
       takeHelperNotes: () => this.takeInbox(helper.id),
+      // Another run's or helper's file is refused here too, so a writer never writes over a file another one holds (audit F2).
+      heldByHelper: (file) => this.heldBy(file, `${this.parentCtx.runId}/${helper.id}`),
       // The helper's own id (its owner on the shared task list), what it tells the main agent, and the run's task list.
       helperId: helper.id,
       tellMain: (input) => this.tellMain(helper.id, input),
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: this.parentCtx.emitRuntime,
       isSubagent: true,
-      ledger: new Map<string, LedgerEntry>(),
+      ledger,
       patchHistory: [],
       implementationContract: this.parentCtx.implementationContract,
       proposedFiles: new Set<string>(),
@@ -1057,6 +1130,28 @@ export class SubagentRunner implements HelperControls {
    * with the changed-files note first. The helper's edits are merged into the parent in a finally (audit F6).
    */
   private async execute(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult> {
+    const files = helper.ownedFiles ?? [];
+    const holder = `${this.parentCtx.runId}/${helper.id}`;
+    // A helper's files are claimed for the whole run of the helper, so no other run or helper writes them meanwhile. The wait
+    // for another's claim ends when it is released, or when the helper is stopped first.
+    if (files.length) {
+      const label = `helper ${helper.id} (${helper.role}) of run ${this.parentCtx.runId}`;
+      if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) return this.notStarted(helper);
+    }
+    this.startClock(helper.id);
+    try {
+      return await this.runHelper(helper, childCtx, opts);
+    } finally {
+      if (files.length) releaseFiles(this.parentCtx.root, holder);
+    }
+  }
+
+  /** A helper stopped before its turn came: it did no work, and says so. */
+  private notStarted(helper: RetainedHelper): SubagentResult {
+    return { role: helper.role, summary: `It was stopped before it started, so it did no work and changed no files.`, success: false, toolCalls: 0, advisory: helper.readOnly };
+  }
+
+  private async runHelper(helper: RetainedHelper, childCtx: CodeAgentContext, opts: HelperRunOptions): Promise<SubagentResult> {
     const { role, readOnly, ownedFiles, tools } = helper;
     const budget = new ToolBudget();
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
@@ -1065,7 +1160,12 @@ export class SubagentRunner implements HelperControls {
       loop.importThread(helper.thread);
       loop.appendUserMessage([opts.changedNote ?? '', '', 'New subtask (your earlier conversation and reads still hold):', opts.task, '', `Use your tools to complete this subtask, then call ${finishTool}.`].join('\n'));
     } else {
-      loop.seed(opts.system ?? '', buildSubagentSeedMessage(opts.task, [opts.reference, requirementsBrief(this.parentCtx.work?.contract)].filter(Boolean).join('\n\n') || undefined, ownedFiles));
+      // A writer that starts after its file was written (by another helper or run) is told so: it must check its subtask against it (audit F4).
+      const present = (ownedFiles ?? []).filter((file) => existsSync(path.join(childCtx.root, file)));
+      const task = present.length
+        ? `${opts.task}\n\nThese files of yours already exist, written before you started: ${present.join(', ')}. Check your subtask against them, and say in your summary whether they already cover it.`
+        : opts.task;
+      loop.seed(opts.system ?? '', buildSubagentSeedMessage(task, [opts.reference, requirementsBrief(this.parentCtx.work?.contract)].filter(Boolean).join('\n\n') || undefined, ownedFiles));
     }
 
     const record = this.live(helper.id);
@@ -1131,7 +1231,7 @@ export class SubagentRunner implements HelperControls {
     const byPerson = seen.signal.aborted;
     if (record?.stopReason || byPerson) {
       const why = byPerson ? 'The person stopped it. Start it again only if they ask.' : record?.stopReason === 'timed_out'
-        ? `It reached its time limit (${Math.round((record?.timeoutMs ?? 0) / 1000)} s) and was ended.`
+        ? `It reached its time limit (${secondsText(record?.timeoutMs ?? 0)}) and was ended.`
         : 'The main agent stopped it.';
       // The loop's own message ("Run aborted.") says nothing the person can use; the files it left are the work that counts.
       const changed = Array.from(childCtx.ledger.keys());

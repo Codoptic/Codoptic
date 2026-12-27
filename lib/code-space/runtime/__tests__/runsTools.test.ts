@@ -7,8 +7,9 @@ import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { RUN_MESSAGE_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from '../agentRuntime';
+import { claimFiles, releaseFiles } from '../fileClaims';
 import { listRunRecords } from '../runIndex';
-import { PAIR_LIMIT, isRunLive, sendRunMessage } from '../runMessages';
+import { isRunLive, sendRunMessage } from '../runMessages';
 import { scheduledRunRequest } from '../schedules/scheduler';
 import { listAllSchedules } from '../schedules/store';
 import type { CodeAgentContext } from '../tools/context';
@@ -90,17 +91,35 @@ describe('messages between runs', () => {
     expect((await sendRunMessage({ runId: 'run:me', sessionId: 's-a' }, id, 'hello')).ok).toBe(false);
   }, 40_000);
 
-  it('stops two conversations that keep writing to each other', async () => {
+  it('does not count the messages between two conversations, so no hourly limit cuts them off (owner decision, F6)', async () => {
     await run('s-b', 'Wait here');
     const id = (await listRunRecords(() => false))[0]!.runId;
     const results = [];
-    for (let i = 0; i <= PAIR_LIMIT; i += 1) {
+    for (let i = 0; i <= 16; i += 1) {
       results.push(await sendRunMessage({ runId: 'run:me', sessionId: 's-loop' }, id, `ping ${i}`));
     }
-    expect(results.filter((item) => item.ok)).toHaveLength(PAIR_LIMIT);
-    expect(results.at(-1)!.said).toMatch(/in an hour/);
+    expect(results.filter((item) => item.ok)).toHaveLength(17);
+    // The same words again are still dropped: that is what keeps two runs from keeping each other busy.
+    expect((await sendRunMessage({ runId: 'run:me', sessionId: 's-loop' }, id, 'ping 1')).said).toMatch(/already sent/);
     await quiet();
   }, 60_000);
+});
+
+describe('list_runs: who works on what in the project', () => {
+  it('shows the helpers still working and the files they hold, in this project only', async () => {
+    const claimed = await claimFiles(root, 'run:other/h3', 'helper h3 (implementer) of run run:other', ['src/a.ts']);
+    expect(claimed).toBe(true);
+    const helpers = {
+      views: () => [{ id: 'h1', role: 'explorer', task: 'Look at the build', state: 'running', reported: false, files: undefined }],
+    } as unknown as CodeAgentContext['helpers'];
+    const text = (await listRunsTool(call({}), ctx({ helpers }))).content;
+    expect(text).toContain('Working in this project now:');
+    expect(text).toContain('- helper h1 (explorer) of run run:me: Look at the build');
+    expect(text).toContain('src/a.ts is held by helper h3 (implementer) of run run:other');
+    releaseFiles(root, 'run:other/h3');
+    const after = (await listRunsTool(call({}), ctx({ helpers }))).content;
+    expect(after).not.toContain('src/a.ts');
+  });
 });
 
 describe('start_run', () => {

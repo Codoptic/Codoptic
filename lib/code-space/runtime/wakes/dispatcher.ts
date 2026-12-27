@@ -218,7 +218,18 @@ async function fireWake(sessionId: string, armedAt: number, cause: WakeCause, de
     const minutes = BUSY_WAITS_MIN[Math.min(tries, BUSY_WAITS_MIN.length - 1)]!;
     again(afterLong(minutes * 60_000, () => void fireWake(sessionId, armedAt, cause, deps, tries + 1).catch(() => undefined)));
   } else if (result !== 'started') stopJobsOf(wake.runId);
+  else if (cause === 'helper') await goOnWaiting(wake, deps);
   changed();
+}
+
+/**
+ * A helper's news woke the run, not the wait it was in: a timed wait that is still due goes on afterwards, unless the agent
+ * has armed another wait meanwhile. Nothing here stops the wait; only the agent or the person can.
+ */
+async function goOnWaiting(wake: Wake, deps: WakeDeps): Promise<void> {
+  if (wake.dueAt <= deps.now() || (await loadWake(wake.sessionId))) return;
+  await saveWake(wake);
+  listen(wake, deps);
 }
 
 /**

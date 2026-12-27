@@ -9,11 +9,10 @@ import { enqueueSteer } from './steerQueue';
 
 /**
  * A run writes to another run, in any project. The words arrive at once and are marked as coming from a run: they inform or
- * ask, and never count as the person's word. Two limits keep runs from keeping each other busy: the same words to the same
- * conversation are dropped, and a pair may exchange only so many in an hour.
+ * ask, and never count as the person's word. The same words to the same conversation within an hour are dropped, which is
+ * what keeps two runs from keeping each other busy. There is no count of messages: the owner chose no limits on rounds.
  */
 const HOUR = 60 * 60_000;
-export const PAIR_LIMIT = 12;
 export const MESSAGE_CHARS = 8_000;
 
 const sent = processShared('runMessages.sent', () => [] as Array<{ pair: string; text: string; at: number }>);
@@ -37,7 +36,6 @@ export async function sendRunMessage(from: { runId: string; sessionId: string },
   const pair = [from.sessionId, target.sessionId].sort().join('\0');
   const between = sent.filter((item) => item.pair === pair);
   if (between.some((item) => item.text === text)) return { ok: false, said: 'Those words were already sent there within the hour. Not sent again.' };
-  if (between.length >= PAIR_LIMIT) return { ok: false, said: `These two conversations have exchanged ${PAIR_LIMIT} messages in an hour, so this one was not sent. Go on without an answer, or wait.` };
 
   const sender = await readRunRecord(from.runId, isRunLive);
   const who = sender ? `"${sender.title}" in ${sender.projectName}` : 'another run';

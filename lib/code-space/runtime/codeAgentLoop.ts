@@ -183,6 +183,8 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 const MAX_CUT_OFF_NOTES = 3;
 /** How a finish is refused while background helpers work. */
 const HELPERS_AT_WORK = 'Cannot finish while helpers work.';
+/** How long a reply that ends the turn waits for helpers before it looks again. Nothing is stopped by it. */
+const HELPER_HOLD_MS = 60_000;
 const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
 /**
  * A file written with create_files more: true stops after this many replies in a row that add no line. A long file takes
@@ -316,6 +318,28 @@ export class CodeAgentLoop {
     ctx.fileTextFollows = Boolean(REPLY_DEADLINE_MS[opts.session.id]);
     ctx.modelSession = opts.session;
     return this.drive(ctx, opts);
+  }
+
+  /**
+   * Waits while helpers of this run still work, and hands what they say into the conversation. True when it waited, so the turn
+   * goes on; false when none works (or the run was stopped), so the reply ends the run as before. It returns as soon as there
+   * is something to read: a helper may have asked a question and be waiting for the answer.
+   */
+  private async holdForHelpers(ctx: CodeAgentContext): Promise<boolean> {
+    const helpers = ctx.helpers;
+    const working = () => helpers?.views().some((view) => view.state === 'running') ?? false;
+    if (!helpers || !working()) return false;
+    while (!ctx.signal?.aborted && working()) {
+      // A message from the person is read first: the loop's next step takes it, so the wait does not return at once for it.
+      if (hasPendingSteer(ctx.runId)) return true;
+      const waited = await helpers.wait(undefined, { mode: 'all', timeoutMs: HELPER_HOLD_MS });
+      if (!waited.text.includes('<subagent_output')) continue;
+      this.messages.push({ role: 'user', harness: 'note', content: waited.text });
+      return true;
+    }
+    const block = helpers.completionBlock();
+    if (block) this.messages.push({ role: 'user', harness: 'note', content: block });
+    return !ctx.signal?.aborted;
   }
 
   /**
@@ -1179,6 +1203,9 @@ export class CodeAgentLoop {
           });
           continue;
         }
+        // A reply in words does not end a run while its helpers work: the run waits for them and reads their reports, as an
+        // attempt to finish does. Ending here used to stop the helpers with no report (audit F10).
+        if (!ctx.isSubagent && (await this.holdForHelpers(ctx))) continue;
         // A reply that ends the run with text is the agent saying it is done, so Stop hooks run here too (QA C-5).
         if (turn.stopReason === 'end_turn' && turn.text.trim()) {
           const stopped = await this.stopHookGate(ctx, turn.text, true);

@@ -3,13 +3,15 @@ import type { ToolCall } from '@/lib/agent/providers';
 import { redactSecretText } from '@/lib/security/secrets';
 import { startDetachedRun } from '../detachedRun';
 import { neverAsks } from '../fullAccess';
-import { listRunRecords, readRunRecord } from '../runIndex';
+import { listRunRecords, readRunRecord, type RunIndexRecord } from '../runIndex';
 import { isRunLive, runLine, sendRunMessage, stateWords } from '../runMessages';
 import { keepRunCopy, makeRunCopy } from '../runCopies';
 import { removeSchedule, ScheduleInputSchema, addSchedule, findSchedule, listAllSchedules, type ScheduleRecord } from '../schedules/store';
 import { describeTiming, nextOccurrence } from '../schedules/timing';
 import { loadSessionThread } from '../sessionThreadStore';
 import { workspaceLockOwner } from '../workspaceLock';
+import { claimsIn } from '../fileClaims';
+import { helpersForRun } from '../helperBoard';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import type { ToolHost } from './host';
 import { str } from './shared';
@@ -18,8 +20,6 @@ import { localTime } from './waitTool';
 const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
 const LISTED = 30;
 const REPORT_CHARS = 6_000;
-/** Runs one conversation may start in a day: a run that starts runs that start runs must end somewhere. */
-const STARTS_A_DAY = 40;
 
 /** list_runs: the runs on this Mac, in every project, newest first. */
 export async function listRunsTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
@@ -29,8 +29,33 @@ export async function listRunsTool(call: ToolCall, ctx: CodeAgentContext): Promi
   // One line per conversation: its latest run.
   const seen = new Set<string>([ctx.sessionId]);
   const latest = all.filter((run) => !seen.has(run.sessionId) && seen.add(run.sessionId));
-  if (!latest.length) return { content: running ? 'No other run is working.' : 'There are no other runs.' };
-  return { content: ['Run | project | state | last activity | title', ...latest.slice(0, LISTED).map((run) => runLine(run)), ...(latest.length > LISTED ? [`${latest.length - LISTED} more; name a project to narrow it.`] : [])].join('\n') };
+  const work = projectWork(ctx, all);
+  if (!latest.length) return { content: [...work, running ? 'No other run is working.' : 'There are no other runs.'].join('\n') };
+  return { content: [...work, 'Run | project | state | last activity | title', ...latest.slice(0, LISTED).map((run) => runLine(run)), ...(latest.length > LISTED ? [`${latest.length - LISTED} more; name a project to narrow it.`] : [])].join('\n') };
+}
+
+/**
+ * Who works on what in this project, across runs: each helper still working (its run, its files) and each file a helper holds.
+ * A line per item; nothing when nothing is under way.
+ */
+function projectWork(ctx: CodeAgentContext, runs: RunIndexRecord[]): string[] {
+  const lines: string[] = [];
+  const sameProject = runs.filter((run) => run.projectRoot === ctx.root);
+  const owners: Array<{ runId: string; views: ReturnType<NonNullable<CodeAgentContext['helpers']>['views']> }> = [];
+  if (ctx.helpers) owners.push({ runId: ctx.runId, views: ctx.helpers.views() });
+  for (const run of sameProject) {
+    const views = helpersForRun(run.runId)?.views();
+    if (views) owners.push({ runId: run.runId, views });
+  }
+  for (const { runId, views } of owners) {
+    for (const view of views) {
+      if (view.state !== 'running') continue;
+      const files = view.files?.length ? `, writing ${view.files.join(', ')}` : '';
+      lines.push(`- helper ${view.id} (${view.role}) of run ${runId}: ${view.task.split('\n')[0]?.slice(0, 120) ?? ''}${files}`);
+    }
+  }
+  for (const claim of claimsIn(ctx.root)) lines.push(`- ${claim.file} is held by ${claim.label}`);
+  return lines.length ? ['Working in this project now:', ...lines, ''] : [];
 }
 
 /** read_run: where another run stands, and what it last said. */
@@ -65,8 +90,6 @@ export async function startRunTool(host: ToolHost, call: ToolCall, ctx: CodeAgen
   const projects = await phoneProjects();
   const project = !wanted || wanted === ctx.root ? { name: ctx.projectId || path.basename(ctx.root), root: ctx.root } : projects.find((item) => item.root === wanted) ?? projects.find((item) => item.name.toLowerCase() === wanted.toLowerCase());
   if (!project) return refuse(`No project "${wanted}" on this Mac. Known: ${projects.map((item) => item.name).join(', ') || 'none'}.`);
-  const today = (await listRunRecords(isRunLive, 500)).filter((run) => run.startedBy === ctx.sessionId && Date.now() - run.startedAt < 86_400_000).length;
-  if (today >= STARTS_A_DAY) return refuse(`This conversation has started ${today} runs today, which is the most allowed. Carry on with the ones there are.`);
   if (!neverAsks(ctx)) {
     const parked = await host.parkApproval(call, ctx, 'start_run', `Start another run in ${project.name}.`, { everyTime: true });
     if (parked) return parked;

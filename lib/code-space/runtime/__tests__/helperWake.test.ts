@@ -52,16 +52,20 @@ function deps(result: 'started' | 'busy' | 'gone' | 'needs_key' = 'started') {
 describe('a background helper wakes a sleeping run', () => {
   it('wakes once when a helper ends while the run sleeps, and says why', async () => {
     const { value, woken } = deps();
-    await armWake(sleeping(), value);
+    const timed = sleeping();
+    await armWake(timed, value);
     emitHelperSignal('run-helper', { kind: 'end', helperId: 'h1' });
     await vi.waitFor(() => expect(woken).toHaveLength(1));
     expect(woken[0]).toMatch(new RegExp(`^${WAKE_HEADING}`));
     expect(woken[0]).toContain('background helper');
-    // A second helper ending does not wake it again: the wait was taken by the first.
+    // The timed wait the run was in still goes on afterwards: the helper's news woke it, the wait was not ended (owner decision).
+    await vi.waitFor(async () => expect(await loadWake('s-helper')).not.toBeNull());
+    const still = await loadWake('s-helper');
+    expect(still!.dueAt).toBe(timed.dueAt);
+    // Each later helper event wakes the run once more.
     emitHelperSignal('run-helper', { kind: 'end', helperId: 'h2' });
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(woken).toHaveLength(1);
-    expect(await loadWake('s-helper')).toBeNull();
+    await vi.waitFor(() => expect(woken).toHaveLength(2));
+    expect(woken[1]).toContain('background helper');
   });
 
   it('wakes on a question or blocker from a helper, but not on a finding', async () => {

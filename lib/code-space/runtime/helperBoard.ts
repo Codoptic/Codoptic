@@ -27,6 +27,8 @@ export interface HelperView {
   note?: HelperNote;
   /** Running, and no step for the quiet threshold: how many whole minutes. Nothing is stopped by it. */
   quietMinutes?: number;
+  /** The files it had changed when it last made a step, kept in the run's events: what a cut-off helper finished. */
+  changedFiles?: string[];
 }
 
 /** What a helper tells the main agent while it works. A finding or blocker is for the next step; a question can wait for an answer. */
@@ -135,14 +137,29 @@ export function frameSubagentResult(result: SubagentResult): ToolExecutionResult
   };
 }
 
-/** Records one helper's start and end from the run's events, for a run that is no longer live. `all` counts those the main agent waited for too. */
+/**
+ * Records one helper's start, progress and end from the run's events, for a run that is no longer live. `all` counts those the
+ * main agent waited for too. A helper with a start and no end was cut off by a restart; `reported` is true only once its report
+ * was given to the main agent, so one not yet given is still owed.
+ */
 export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payload: unknown; createdAt?: number }>, all = false): Array<HelperView & { report?: string }> {
   const started = new Map<string, { role: string; task: string; files?: string[]; timeoutSeconds?: number; createdAt?: number }>();
   const ended = new Map<string, { state: HelperState; summary: string; createdAt?: number }>();
+  const progress = new Map<string, string[]>();
+  const reported = new Set<string>();
   for (const event of events) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const id = typeof payload.helperId === 'string' ? payload.helperId : '';
-    if (!id || typeof payload.role !== 'string') continue;
+    if (!id) continue;
+    if (event.type === 'subagent.reported') {
+      reported.add(id);
+      continue;
+    }
+    if (event.type === 'subagent.progress') {
+      if (started.has(id) && Array.isArray(payload.changedFiles)) progress.set(id, payload.changedFiles.filter((file): file is string => typeof file === 'string'));
+      continue;
+    }
+    if (typeof payload.role !== 'string') continue;
     if (event.type === 'subagent.started' && (all || payload.background === true)) {
       started.set(id, {
         role: payload.role,
@@ -170,8 +187,9 @@ export function helperViewsFromEvents(events: ReadonlyArray<{ type: string; payl
       endedAt: end?.createdAt,
       files: start.files,
       timeoutSeconds: start.timeoutSeconds,
-      reported: true,
+      reported: reported.has(id),
       report: end?.summary,
+      changedFiles: progress.get(id),
     };
   });
 }

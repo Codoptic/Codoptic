@@ -251,7 +251,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'start_run',
-    description: 'Start a new conversation that works on its own, beside this one: a separate task, a mission in another project, or work the person should be able to open and steer apart from this. In a busy project it works in its own copy on a branch. For a part of the task at hand use spawn_subagent instead.',
+    description: 'Start a new conversation that works on its own, beside this one: a separate task, a mission in another project, or work the person should be able to open and steer apart from this. A run started in the same project as this one always works in its own copy on a branch, because both would write at once. For a part of the task at hand use spawn_subagent instead.',
     inputSchema: {
       type: 'object',
       properties: {
