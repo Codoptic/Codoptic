@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ReportItem, ReportOpen } from '@/lib/remote/reports';
+import { researchedOn } from '@/lib/research/text';
 import { ago, useNow, Words } from './parts';
 
 /** The research reports on this Mac, read only: the list, and one report in full. Nothing here starts or changes a report. */
@@ -36,15 +37,48 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
 function ReportReader({ id, onBack, onClose }: { id: string; onBack: () => void; onClose: () => void }) {
   const [report, setReport] = useState<ReportOpen | null>(null);
   const [state, setState] = useState<'loading' | 'missing' | 'ready'>('loading');
-  useEffect(() => {
+  const [carrying, setCarrying] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const load = useCallback(() => {
     fetch(`/api/phone/research/${encodeURIComponent(id)}`).then((response) => (response.ok ? response.json() : null)).then((value: { report: ReportOpen } | null) => {
       if (value) { setReport(value.report); setState('ready'); } else setState('missing');
     }).catch(() => setState('missing'));
   }, [id]);
+  useEffect(() => load(), [load]);
+  /** Carries on a stopped report on the Mac. Finished questions are not researched again. */
+  async function carryOn() {
+    setCarrying(true);
+    setFailure(null);
+    try {
+      const response = await fetch(`/api/phone/research/${encodeURIComponent(id)}/resume`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setFailure(body?.error?.message ?? 'That did not work. Try again.');
+        return;
+      }
+      load();
+    } catch {
+      setFailure('The report could not be carried on. Check the line and try again.');
+    } finally {
+      setCarrying(false);
+    }
+  }
+  const canCarryOn = report?.status === 'partial' || report?.status === 'failed';
   return (
-    <Dialog title={report?.title ?? 'Research report'} description={report ? (report.stopped ? `Stopped early. ${report.error ?? ''}`.trim() : `${report.sourceCount} sources`) : undefined} onClose={onClose} actions={<Button className="min-h-11 w-full" onClick={onBack}>Back to reports</Button>}>
+    <Dialog
+      title={report?.title ?? 'Research report'}
+      description={report ? [report.stopped ? `Stopped early. ${report.error ?? ''}`.trim() : `${report.sourceCount} sources`, `Researched ${researchedOn(report.createdAt)}`].join(' · ') : undefined}
+      onClose={onClose}
+      actions={
+        <div className="flex flex-col gap-2">
+          {canCarryOn && <Button tone="go" filled className="min-h-11 w-full" busy={carrying} onClick={() => void carryOn()}>Carry on</Button>}
+          <Button className="min-h-11 w-full" onClick={onBack}>Back to reports</Button>
+        </div>
+      }
+    >
       {state === 'loading' && <p className="text-base text-ink-300">Reading the report…</p>}
       {state === 'missing' && <p role="alert" className="text-sm text-danger">That report is no longer on this Mac.</p>}
+      {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
       {report && <Words text={report.markdown} />}
     </Dialog>
   );

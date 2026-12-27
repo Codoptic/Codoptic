@@ -130,3 +130,8 @@ export function isAbort(err: unknown): boolean {
   const name = (err as { name?: string })?.name;
   return name === 'AbortError' || name === 'TimeoutError';
 }
+
+/** The day a report was researched, as the page and the export show it: "27 December 2026". */
+export function researchedOn(at: number): string {
+  return new Date(at).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
+}

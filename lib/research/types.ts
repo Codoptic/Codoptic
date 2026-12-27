@@ -60,7 +60,7 @@ export interface Claim {
   citations: number[];
   findings: string[];
   status: ClaimStatus;
-  /** True when the sentence is in the report body. Removed claims are listed under "Could not confirm" or "Where sources disagree". */
+  /** True when the sentence is in the report body. Removed claims are listed under "Could not confirm" or "Sources disagree". */
   inBody: boolean;
   note?: string;
 }
@@ -74,6 +74,23 @@ export interface CheckCounts {
   contradicted: number;
   removed: number;
   uncited: number;
+}
+
+/** One side of a disagreement: a stored finding, with the quote the code checked against its page. */
+export interface ConflictSide {
+  finding: string;
+  source: number;
+  statement: string;
+  quote: string;
+}
+
+/** Two findings from different sources that answer the same question differently. follow is the finding the report keeps, or null when it stays open. */
+export interface Conflict {
+  id: string;
+  question: string;
+  sides: [ConflictSide, ConflictSide];
+  follow: string | null;
+  why: string;
 }
 
 export type ReportStatus = 'running' | 'complete' | 'partial' | 'failed';
@@ -100,6 +117,8 @@ export interface ResearchRecord {
   sources: ResearchSource[];
   findings: Finding[];
   claims: Claim[];
+  /** Disagreements between sources. Optional so reports saved before this existed still load. */
+  conflicts?: Conflict[];
   check: CheckCounts | null;
   /** The report as Markdown: [n] citations, a Sources list, and sections for what was not confirmed. */
   markdown: string;

@@ -43,7 +43,7 @@ async function run(opts: { replies?: Parameters<typeof fakeModel>[0]; web?: Para
 
 const claimStatuses = (r: ResearchRecord) => r.claims.map((c) => c.status);
 /** The report text before its trailing sections, where only checked claims may appear. */
-const bodyOf = (r: ResearchRecord) => r.markdown.split(/\n## (?:Could not confirm|Where sources disagree|Sources)/)[0] ?? '';
+const bodyOf = (r: ResearchRecord) => r.markdown.split(/\n## (?:Could not confirm|Sources disagree|Sources)/)[0] ?? '';
 
 describe('deep research engine: happy path', () => {
   it('writes a cited report, checks each claim, and lists its sources with dates', async () => {
@@ -92,7 +92,7 @@ describe('deep research engine: checks', () => {
   it('reports a contradicted claim under where sources disagree, with the dates of the sources', async () => {
     const judge = JSON.stringify({ verdicts: [{ id: 'c1', verdict: 'contradicted', note: 'The page says latency rose' }, { id: 'c2', verdict: 'supported', note: '' }] });
     const { record } = await run({ replies: { notes: quoteAll, judge, write: writeTwo } });
-    expect(record.markdown).toContain('## Where sources disagree');
+    expect(record.markdown).toContain('## Sources disagree');
     expect(record.markdown).toContain('The sources differ: The page says latency rose.');
     expect(record.markdown).toContain('[1] (2026-03-02)');
     expect(bodyOf(record)).not.toContain('Latency fell 40% after the change [1].');

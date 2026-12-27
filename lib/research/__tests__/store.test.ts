@@ -58,7 +58,7 @@ describe('report store', () => {
     const r = record();
     await saveRecord(r);
     const names = await readdir(path.join(dir, 'research'));
-    expect(names).toEqual([`${r.id}.json`]);
+    expect(names.sort()).toEqual([`${r.id}.json`, `${r.id}.summary.json`].sort());
   });
 
   it('refuses a malformed id, so a request cannot reach another file', async () => {

@@ -3,7 +3,7 @@ import type { SourceBook } from './book';
 import type { ResearchDeps } from './model';
 import { GAPS_SYSTEM, PLAN_SYSTEM, today } from './prompts';
 import { newLane, runLane, throwIfAborted, type RunCtx } from './lanes';
-import { assemble, checkClaims, counts, parseBody, partialReport, sections, titleOf, writeRaw, type ReportState } from './report';
+import { assemble, checkClaims, compareFindings, counts, parseBody, partialReport, sections, titleOf, writeRaw, type ReportState } from './report';
 import { describeError, isAbort, parseJsonObject, untrusted } from './text';
 import type { Lane, ReportStage, ResearchRecord } from './types';
 
@@ -29,6 +29,8 @@ export interface EngineInput {
   confirmPlan?: () => Promise<string[]>;
   /** Default true. False when only local folders were named. */
   web?: boolean;
+  /** The stage a carried-on report stopped at. Unset for a new report. */
+  resumeFrom?: ReportStage;
 }
 
 const DEFAULT_PARALLEL = 8;
@@ -64,38 +66,60 @@ export async function runResearch(input: EngineInput): Promise<void> {
     await input.save();
   };
   let state: ReportState | null = null;
+  // A carried-on report keeps its plan, finished questions and pages. It goes on from the stage it stopped at.
+  const from: ReportStage = input.resumeFrom ?? 'planning';
   try {
-    await setStage('planning');
-    const plan = await timed('plan', () => planLanes(record.question, deps, signal));
-    record.outOfScope = plan.outOfScope;
-    record.lanes = plan.lanes.map((p, i) => newLane(record, p.question, p.settles, p.firstQueries, 'plan', i));
-    if (input.confirmPlan) {
-      await setStage('plan_ready');
-      record.lanes = approvedLanes(record, await input.confirmPlan());
+    if (record.lanes.length === 0) {
+      await setStage('planning');
+      const plan = await timed('plan', () => planLanes(record.question, deps, signal));
+      record.outOfScope = plan.outOfScope;
+      record.lanes = plan.lanes.map((p, i) => newLane(record, p.question, p.settles, p.firstQueries, 'plan', i));
+      if (input.confirmPlan) {
+        // Registered before the stage is saved, so a plan that shows as waiting can always be approved.
+        const approval = input.confirmPlan();
+        approval.catch(() => undefined);
+        await setStage('plan_ready');
+        record.lanes = approvedLanes(record, await approval);
+      }
+      input.emit(`Plan: ${record.lanes.length} lanes`);
+      await input.save();
     }
-    input.emit(`Plan: ${record.lanes.length} lanes`);
-    await input.save();
 
-    await setStage('researching');
-    await timed('research', () => runLanes(ctx, record.lanes, input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
-    throwIfAborted(signal);
+    // The writer and the checks rerun from stored findings, so only the lanes and the gap check are skipped for them.
+    if (from !== 'writing' && from !== 'checking') {
+      await setStage('researching');
+      // Questions that finished are not researched again. Every other lane runs, including one a restart or error cut off.
+      for (const lane of record.lanes) {
+        if (lane.state !== 'done') {
+          lane.state = 'queued';
+          lane.note = undefined;
+        }
+      }
+      await timed('research', () => runLanes(ctx, record.lanes.filter((lane) => lane.state !== 'done'), input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
+      throwIfAborted(signal);
 
-    await setStage('gaps');
-    // The gap check is extra. If it fails, the report goes on from the lanes it has.
-    const gaps = await timed('gaps', () => gapLanes(record, deps, signal)).catch((err: unknown) => {
-      if (isAbort(err)) throw err;
-      input.emit(`Gap check skipped: ${describeError(err)}`);
-      return [] as PlannedLane[];
-    });
-    // Runs even with no gap lanes, so a question the person added during the check still gets its lane.
-    const added = gaps.map((g, i) => newLane(record, g.question, g.settles, g.firstQueries, 'gap', i));
-    record.lanes.push(...added);
-    if (added.length) input.emit(`Gap check: ${added.length} more lane${added.length === 1 ? '' : 's'}`);
-    await timed('research', () => runLanes(ctx, added, input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
-    throwIfAborted(signal);
+      await setStage('gaps');
+      // The gap check runs once per report: when gap lanes already exist, it has run.
+      const gapsRan = record.lanes.some((lane) => lane.origin === 'gap');
+      // The gap check is extra. If it fails, the report goes on from the lanes it has.
+      const gaps = gapsRan
+        ? []
+        : await timed('gaps', () => gapLanes(record, deps, signal)).catch((err: unknown) => {
+            if (isAbort(err)) throw err;
+            input.emit(`Gap check skipped: ${describeError(err)}`);
+            return [] as PlannedLane[];
+          });
+      // Runs even with no gap lanes, so a question the person added during the check still gets its lane.
+      const added = gaps.map((g, i) => newLane(record, g.question, g.settles, g.firstQueries, 'gap', i));
+      record.lanes.push(...added);
+      if (added.length) input.emit(`Gap check: ${added.length} more lane${added.length === 1 ? '' : 's'}`);
+      await timed('research', () => runLanes(ctx, added, input.parallel ?? DEFAULT_PARALLEL, input.takeInbox));
+      throwIfAborted(signal);
+    }
 
     input.book.renumber(record.findings);
     await setStage('writing');
+    record.conflicts = [];
     const raw = await timed('write', () => writeRaw(record, deps, signal));
     state = parseBody(raw, record);
     record.title = titleOf(raw, record.question);
@@ -111,6 +135,12 @@ export async function runResearch(input: EngineInput): Promise<void> {
     await timed('check', () => checkClaims(state!, record, deps, signal));
     record.claims = state.claims;
     record.check = counts(state, state.uncited);
+    // A failed comparison leaves the report as it is: the other checks still stand.
+    record.conflicts = await timed('compare', () => compareFindings(record, deps, signal)).catch((err: unknown) => {
+      if (isAbort(err)) throw err;
+      input.emit(`Source comparison skipped: ${describeError(err)}`);
+      return [];
+    });
     const body = assemble(state, record);
     const tail = sections(record, state, false);
     record.markdown = `${body.body}\n\n${tail.plain}`.trim();
@@ -141,7 +171,8 @@ export async function runResearch(input: EngineInput): Promise<void> {
     }
   } finally {
     record.timings.total = Date.now() - started;
-    record.stage = 'done';
+    // A report that did not finish keeps the stage it stopped at, so a carry-on knows where to go on from.
+    if (record.status === 'complete') record.stage = 'done';
     record.updatedAt = Date.now();
     await input.save().catch(() => undefined);
   }

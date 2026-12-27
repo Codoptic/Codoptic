@@ -15,6 +15,8 @@ import type { ResearchRecord } from './types';
 
 /** A report returned to the agent is cut here. The rest is on its page, and research_report reads it. */
 const REPORT_CHARS = 9_000;
+/** How long an agent-started plan can be changed on the report page before the run starts. A choice, not a limit. */
+export const AGENT_PLAN_WINDOW_MS = 60_000;
 
 export const RESEARCH_TOOL_SPECS: ToolSpec[] = [
   {
@@ -68,6 +70,10 @@ export async function runDeepResearchTool(call: ToolCall, ctx: CodeAgentContext)
     deps,
     localDocs: local.docs,
     web,
+    // The plan is shown on the report page for a short window, and can be changed there. The agent is not held for approval:
+    // the run starts on its own when the window ends.
+    reviewPlan: true,
+    planWindowMs: AGENT_PLAN_WINDOW_MS,
     emit: (message) => void ctx.emitRuntime('tool.stdout', { tool: 'deep_research', message }),
   });
   const onAbort = () => stopRun(handle.id);

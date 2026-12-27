@@ -1,7 +1,7 @@
 import type { ResearchDeps } from './model';
-import { JUDGE_SYSTEM, REPAIR_SYSTEM, WRITE_SYSTEM } from './prompts';
+import { COMPARE_SYSTEM, JUDGE_SYSTEM, REPAIR_SYSTEM, WRITE_SYSTEM } from './prompts';
 import { describeError, excerptAround, figureInText, figuresIn, findingIdsIn, FINDING_MARK, isAbort, parseJsonObject, quoteInText, splitSentences, untrusted } from './text';
-import type { CheckCounts, Claim, ClaimStatus, Finding, ResearchRecord, ResearchSource } from './types';
+import type { CheckCounts, Claim, ClaimStatus, Conflict, ConflictSide, Finding, ResearchRecord, ResearchSource } from './types';
 
 /**
  * The report stage: the writer, then code checks on every sentence that cites a finding, then a model judge that did not
@@ -288,10 +288,75 @@ function collapse(lines: string[]): string {
   return lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+const MAX_COMPARED = 60;
+const MAX_CONFLICTS = 10;
+
+/**
+ * Asks the model which findings from different sources disagree. The reply is checked before anything is kept: each id must
+ * be a stored finding, the two sides must come from different sources, and each quote must be in its source's stored text.
+ */
+export async function compareFindings(record: ResearchRecord, deps: ResearchDeps, signal?: AbortSignal): Promise<Conflict[]> {
+  if (new Set(record.findings.map((f) => f.source)).size < 2) return [];
+  const listed = record.findings.slice(0, MAX_COMPARED).map((f) => {
+    const s = record.sources.find((x) => x.n === f.source);
+    return `${f.id} (source ${f.source}: ${s?.title ?? 'untitled'}, ${s?.date ?? 'no date'}): ${f.statement}`;
+  });
+  const user = `Question: ${record.question}\n\nFindings:\n${untrusted(listed.join('\n'))}`;
+  return checkedConflicts(parseJsonObject(await deps.model('compare', COMPARE_SYSTEM, user, signal)), record);
+}
+
+/** Keeps only the disagreements the stored findings and page texts back. Anything else the model said is dropped. */
+export function checkedConflicts(parsed: Record<string, unknown> | null, record: ResearchRecord): Conflict[] {
+  const out: Conflict[] = [];
+  const seen = new Set<string>();
+  const items: unknown[] = Array.isArray(parsed?.conflicts) ? parsed.conflicts : [];
+  for (const item of items) {
+    if (out.length >= MAX_CONFLICTS) break;
+    const v = (item ?? {}) as Record<string, unknown>;
+    const a = findingNamed(record, v.a);
+    const b = findingNamed(record, v.b);
+    if (!a || !b || a.id === b.id || a.source === b.source) continue;
+    const key = [a.id, b.id].sort().join('|');
+    if (seen.has(key)) continue;
+    const question = typeof v.question === 'string' ? v.question.trim().slice(0, 200) : '';
+    const sideA = sideOf(a, record);
+    const sideB = sideOf(b, record);
+    if (!question || !sideA || !sideB) continue;
+    seen.add(key);
+    const follow = v.follow === a.id ? a.id : v.follow === b.id ? b.id : null;
+    out.push({ id: `D${out.length + 1}`, question, sides: [sideA, sideB], follow, why: typeof v.why === 'string' ? v.why.trim().slice(0, 300) : '' });
+  }
+  return out;
+}
+
+function findingNamed(record: ResearchRecord, id: unknown): Finding | undefined {
+  return typeof id === 'string' ? record.findings.find((f) => f.id === id) : undefined;
+}
+
+function sideOf(f: Finding, record: ResearchRecord): ConflictSide | null {
+  const source = record.sources.find((s) => s.n === f.source);
+  if (!source || !quoteInText(f.quote, source.passages)) return null;
+  return { finding: f.id, source: f.source, statement: f.statement, quote: f.quote };
+}
+
+/** One disagreement as a line: both values with their sources and dates, then what the report follows or that it is open. */
+function conflictLine(c: Conflict, record: ResearchRecord): string {
+  const side = (s: ConflictSide) => {
+    const date = record.sources.find((x) => x.n === s.source)?.date ?? 'no date';
+    return `${s.statement} [${s.source}] (${date})`;
+  };
+  const [a, b] = c.sides;
+  const verdict = c.follow
+    ? `The report follows source ${c.sides.find((s) => s.finding === c.follow)?.source}${c.why ? `: ${c.why}` : ''}`
+    : `Left open${c.why ? `: ${c.why}` : ''}`;
+  return `- ${c.question}: ${side(a)} against ${side(b)}. ${verdict}.`;
+}
+
 /** Sections placed after the body: what was not confirmed, where sources disagree, and the source list. */
 export function sections(record: ResearchRecord, state: ReportState | null, stopped: boolean): { plain: string; marked: string } {
   const unconfirmed: string[] = [];
   const disagree: string[] = [];
+  for (const c of record.conflicts ?? []) disagree.push(conflictLine(c, record));
   for (const claim of state?.claims ?? []) {
     if (claim.status === 'contradicted') disagree.push(`- ${renderSentence(claim.text, record)} The sources differ: ${claim.note ?? 'see the sources'}. ${datedCitations(claim.citations, record)}`);
     else if (!claim.inBody) unconfirmed.push(`- ${renderSentence(claim.text, record)} ${claim.note ? `(${claim.note})` : '(not supported by the sources)'}`);
@@ -306,7 +371,7 @@ export function sections(record: ResearchRecord, state: ReportState | null, stop
   const list = record.sources.filter((s) => s.status === 'read').map((s) => `${s.n}. ${s.title} — ${s.address} — ${s.date ?? 'no date'}${s.truncated ? ' — cut short: only the start of the page was read' : ''}`);
   const parts: string[] = [];
   if (unconfirmed.length) parts.push(`## Could not confirm\n${unconfirmed.join('\n')}`);
-  if (disagree.length) parts.push(`## Where sources disagree\n${disagree.join('\n')}`);
+  if (disagree.length) parts.push(`## Sources disagree\n${disagree.join('\n')}`);
   if (list.length) parts.push(`## Sources\n${list.join('\n')}`);
   const text = parts.join('\n\n');
   return { plain: text, marked: text };
