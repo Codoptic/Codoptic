@@ -568,9 +568,10 @@ export async function runCommand(
   const sandboxNote = denied
     ? `\n${formatSandboxDenied('syscall', 'the shell sandbox stopped a write outside the project, temporary folders and tool caches')}\nIf this write is needed, run the command again with escalateSandbox:true. ${neverAsks(ctx) ? 'It runs at once: nobody is asked. Do that before you report the step as impossible or done another way.' : 'The person approves it. Otherwise change it to write inside the project.'}`
     : '';
+  const toolNote = calledAsCommand(result.output, (name) => ctx.registry.get(name) !== undefined);
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed' || hidden !== null,
     recoverable:
@@ -582,6 +583,16 @@ export async function runCommand(
     ...(stages && stages.length > 1 && result.status !== 'skipped' && !result.timedOut ? { stages } : {}),
     artifactId: artifact.artifactId,
   };
+}
+
+/**
+ * A tool looked for in the shell ("monitor: command not found"): said at once, since the model otherwise decides the tool does
+ * not exist and works around it (live, 27 Dec 2026).
+ */
+export function calledAsCommand(output: string, isTool: (name: string) => boolean): string {
+  const missing = [...output.matchAll(/(?:^|[\s:])([\w-]+): (?:command )?not found\b/gm)].map((match) => match[1]!);
+  const names = [...new Set(missing)].filter(isTool);
+  return names.length ? `\n[${names.join(', ')}: a tool of yours, not a shell command. Call it as a tool; load_tools shows its fields.]` : '';
 }
 
 /** Commands whose exit code 1 is an answer ("no match", "they differ"), not a failure. */

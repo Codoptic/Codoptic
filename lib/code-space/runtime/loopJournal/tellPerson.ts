@@ -11,7 +11,8 @@ const refuse = (content: string): ToolExecutionResult => ({ content, isError: tr
  */
 export async function tellPersonTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   if (ctx.isSubagent) return refuse('A helper does not write to the person. Report to the agent that started you.');
-  const message = str(call.input.message).trim();
+  // Models often send the note as `text` (twice in two live runs): the meaning is plain.
+  const message = (str(call.input.message) || str(call.input.text)).trim();
   if (!message) return refuse('Say in message what the person needs to know, in a sentence or two.');
   const urgency = call.input.urgency === 'urgent' ? 'urgent' : 'normal';
   const sent = await alertPerson(ctx.runId, message, urgency);
