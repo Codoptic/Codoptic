@@ -6,6 +6,7 @@ import { safeReadTextFile } from './repoMap';
 import { isAgentScratchPath } from './agentScratch';
 import type { CodeAgentContext } from './tools/context';
 import { changedByAnotherRun } from './workspaceLock';
+import { noteWork, notYetTold, takesOut, type TakenOut } from './othersWork';
 
 const execFileAsync = promisify(execFile);
 
@@ -93,12 +94,13 @@ async function committedText(root: string, prefix: string, file: string): Promis
  * Records in the ledger every file the command changed, and returns their paths. A file the ledger already holds keeps
  * its before-state from earlier in the run; one the command put back as it was at the start leaves the ledger. Binary and oversized files are left out, as the edit tools leave them.
  */
-export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[] }> {
+export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[] }> {
   const after = await changedPaths(ctx.root, before.prefix);
-  if (!after || after.length > MAX_TRACKED_PATHS) return { changed: [], restored: [] };
+  if (!after || after.length > MAX_TRACKED_PATHS) return { changed: [], restored: [], keptForOthers: [] };
   const candidates = new Set([...after, ...before.dirty.keys()].filter(tracked));
   const recorded: string[] = [];
   const restored: string[] = [];
+  const keptForOthers: TakenOut[] = [];
   for (const file of candidates) {
     const now = await safeReadTextFile(ctx.root, file);
     const present = now !== null || (await exists(ctx.root, file));
@@ -111,6 +113,17 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     const existing = ctx.ledger.get(file);
     // Another conversation works in this folder too: its edit is not this command's, and undoing this run must not undo it.
     if (!existing && changedByAnotherRun(ctx.root, ctx.ledger, file, present ? now : null)) continue;
+    // The command wiped another conversation's uncommitted work (a checkout, a stash, an rm). The text is put back, once.
+    if (wasDirty && previous !== null) {
+      const taken = notYetTold(ctx, takesOut(ctx, file, previous, now ?? ''));
+      if (taken.length) {
+        await fs.mkdir(path.dirname(path.join(ctx.root, file)), { recursive: true });
+        await fs.writeFile(path.join(ctx.root, file), previous, 'utf8');
+        keptForOthers.push(...taken);
+        continue;
+      }
+    }
+    noteWork(ctx, file, previous ?? '', now ?? '');
     // Back to how it was when the run started: no longer a change of this run. Re-bench sys8: a build rewrote
     // client/package-lock.json and the agent restored it with git checkout, but the file stayed on the list of changes,
     // so a spec-only run was not treated as documentation and a code reviewer was sent to review it.
@@ -137,5 +150,5 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     ctx.syntaxDrafts?.delete(file);
     await ctx.emitRuntime(!present ? 'file.deleted' : previous === null && !existing ? 'file.created' : 'file.updated', { path: file, source: 'shell' });
   }
-  return { changed: recorded.sort(), restored: restored.sort() };
+  return { changed: recorded.sort(), restored: restored.sort(), keptForOthers };
 }

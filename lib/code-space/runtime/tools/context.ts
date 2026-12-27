@@ -255,6 +255,8 @@ export interface CodeAgentContext {
   frozenTestRoots?: string[];
   /** The person's request for this run, as typed. A new file it names is never refused as a throwaway check. */
   userRequest?: string;
+  /** Another conversation's work in a file this run was told about (othersWork.ts). */
+  toldOfOthers?: Set<string>;
   /** Every message the person sent in this conversation, oldest first. */
   personSaid?: string[];
   /** The latest independent check of this run's result (independentTests/round.ts). */

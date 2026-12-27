@@ -1,3 +1,4 @@
+import { takenOutMessage } from '../othersWork';
 import { ensureRunTempDir } from '../runTempDir';
 import { recordShellChanges, snapshotBeforeShell } from '../shellChanges';
 import { formatSandboxDenied, readOnlyShellAvailable, sandboxDeniedOutput, sandboxEnabled } from '../sandboxRuntime';
@@ -530,7 +531,7 @@ export async function runCommand(
   }
   const leftBehind = ran.timedOut || ctx.signal?.aborted ? [] : await endLeftBehind(shellPid);
   const leftNote = leftBehind.length ? `\n[still running when the command ended, so stopped now: ${leftBehind.slice(0, 3).join('; ')}. Start a server with background: true and stop it with job_kill]` : '';
-  const { changed: shellChanged, restored: shellRestored } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [] };
+  const { changed: shellChanged, restored: shellRestored, keptForOthers } = shellSnapshot ? await recordShellChanges(ctx, shellSnapshot) : { changed: [], restored: [], keptForOthers: [] };
   const { output: cleaned, cwd: endCwd, stages, pipes } = takeCwdMarker(ran.output, marker);
   const result = { ...ran, output: cleaned || (ran.output.includes(marker) ? '' : ran.output) };
   let cwdNote = '';
@@ -577,7 +578,7 @@ export async function runCommand(
   const toolNote = calledAsCommand(result.output, (name) => ctx.registry.get(name) !== undefined);
   const offlineNote = offline && result.status !== 'passed' ? '\n[code on the command line runs with no network. If it needs one, put it in a file and run that, or run it again with escalateSandbox:true, which the person approves]' : '';
   return {
-    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}`,
+    content: `${exit} · ${formatSeconds(result.durationMs)}\n$ ${line}\n${preview || '(no output)'}${leftNote}${cwdNote}${sandboxNote}${toolNote}${offlineNote}${shellChanged.length ? `\n[this command changed ${formatChanged(shellChanged)}; recorded as changes of this run]` : ''}${shellRestored.length ? `\n[this command put ${formatChanged(shellRestored)} back as it was when the run started; no longer a change of this run]` : ''}${keptForOthers.length ? `\n[Put back, because this command took out work that is not yours.\n${takenOutMessage(keptForOthers)}\nLeave it there and work beside it. Only if the person's request needs it gone, run the command again; it then stays gone.]` : ''}`,
     // A skipped command never ran (circuit breaker, cancelled); reporting it as a success let the model assume the work was done.
     isError: result.status !== 'passed' || hidden !== null,
     recoverable:

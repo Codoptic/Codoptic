@@ -1,3 +1,4 @@
+import { noteWork, notYetTold, othersNote, takenOutMessage, takesOut } from '../othersWork';
 import { readEdits } from './editShapes';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { runInDependencyOrder } from '../writerSchedule';
@@ -393,7 +394,7 @@ export async function editFile(
       assertFreshHash(ctx.readHashes?.get(filePath), hashContent(disk ?? ''), filePath);
     } catch (error) {
       return {
-        content: error instanceof Error ? error.message : String(error),
+        content: `${error instanceof Error ? error.message : String(error)}${othersNote(ctx, filePath)}`,
         isError: true,
         recoverable: true,
       };
@@ -557,6 +558,15 @@ export async function editFile(
     const normalized = normalizeContextPath(preview.path);
     return applyToDisk || isSuggestOnlySelectiveWritePath(normalized);
   });
+  // Another conversation's lines are not this run's to tidy away. Held before anything is written; sent again, it is meant.
+  const taken = notYetTold(ctx, writePreviews.flatMap((preview) => takesOut(ctx, normalizeContextPath(preview.path), preview.beforeContent, preview.afterContent)));
+  if (taken.length) {
+    return {
+      content: `Held once, nothing was written: this edit takes out work that is not yours.\n${takenOutMessage(taken)}\nKeep those lines and make your change beside them. Only if the person's request needs them gone, send the same edit again; it then goes through.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   if (writePreviews.length) {
     const writePaths = writePreviews.map((preview) => normalizeContextPath(preview.path));
     try {
@@ -707,6 +717,7 @@ export async function editFile(
     ctx.readHashes ??= new Map();
     ctx.readHashes.set(normalized, hashContent(preview.afterContent));
     applied.push(normalized);
+    noteWork(ctx, normalized, preview.beforeContent, preview.afterContent);
     await recordPatchHistory(ctx, patch);
     await ctx.emit({
       type: 'file_applied',

@@ -1,3 +1,4 @@
+import { othersNote } from '../othersWork';
 import { loadKnowledgeGraph } from '../knowledgeGraph';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
@@ -264,7 +265,7 @@ export async function readFile(
     ? `${target} [pending proposed content — not yet written to disk] (lines ${start}-${end} of ${lines.length}):`
     : `${target} (lines ${start}-${end} of ${lines.length}):`;
   const rules = await nestedRulesFor(ctx, normalized);
-  return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}` };
+  return { content: `${header}\n${rendered.join('\n')}${more}${rules}${await importersNote(ctx, normalized)}${othersNote(ctx, normalized)}` };
 }
 
 /** Folder-scoped rules apply to files below them; show them the first time the agent reads there. */
@@ -410,7 +411,7 @@ async function renderNotebook(
   const header = `Cells ${first}-${shownLast} of ${total} in ${prefix}${target}:`;
   const rules = await nestedRulesFor(ctx, normalized);
   return {
-    content: `${header}\n${redactSecretText(rendered.join('\n\n'))}${more}${rules}${await importersNote(ctx, normalized)}`,
+    content: `${header}\n${redactSecretText(rendered.join('\n\n'))}${more}${rules}${await importersNote(ctx, normalized)}${othersNote(ctx, normalized)}`,
   };
 }
 
