@@ -6,7 +6,7 @@ import type { ChatMessage } from '@/lib/agent/providers';
 import { appendJobOutput, completeJob, jobControllers, resetBackgroundJobs, startBackgroundJob } from '../backgroundJobs';
 import { beginHelperWork, helperSteps } from '../helperWork';
 import { registerRunAbort, clearRunAbort } from '../runAbortRegistry';
-import { withoutEndMark } from '../tools/editTools';
+import { withoutEndMark, withoutEndMarkIn } from '../tools/editTools';
 import { leavesProcessBehind, withoutTrailingAmpersand } from '../tools/terminalTools';
 import { listTasks, readTask, stopTasks } from '../taskBoard';
 
@@ -85,6 +85,13 @@ describe('a file whose text ends with the closing mark', () => {
     expect(withoutEndMark('const a = 1;\n@@END_OF_FILE@@')).toBe('const a = 1;\n');
     expect(withoutEndMark('const a = 1;\n@@END_OF_FILE@@\n')).toBe('const a = 1;\n');
     for (const text of ["const mark = '@@END_OF_FILE@@';\n", 'a\n@@END_OF_FILE@@\nb', '']) expect(withoutEndMark(text)).toBe(text);
+  });
+
+  it('loses it in the new text of an edit too, unless the edit is about the mark', () => {
+    expect(withoutEndMarkIn('};\nmore();\n@@END_OF_FILE@@', '};')).toBe('};\nmore();');
+    expect(withoutEndMarkIn('};\nmore();\n@@END_OF_FILE@@\n', '};\n')).toBe('};\nmore();\n');
+    expect(withoutEndMarkIn('b\n@@END_OF_FILE@@', 'a\n@@END_OF_FILE@@')).toBe('b\n@@END_OF_FILE@@');
+    expect(withoutEndMarkIn('b\n', 'a')).toBe('b\n');
   });
 });
 

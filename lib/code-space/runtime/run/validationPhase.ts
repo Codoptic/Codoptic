@@ -269,6 +269,14 @@ export async function runValidationPhase(
     await emitRuntime('review.completed', { skipped: true, reason: helperPolicy.reason });
   let criticConcern = '';
   let reviewUnavailable: string | undefined;
+  // The check of the request runs beside the reviewers. After them, it made a finished rebuild wait another seven minutes (re-bench
+  // proof-7), and a run that both found fault with was sent back twice.
+  const goalChecked = Boolean(ctx.independent);
+  let readersDone = () => {};
+  const readers = new Promise<void>((resolve) => { readersDone = resolve; });
+  const checkedBeside = documentationOnly || goalChecked || !helperPolicy.run
+    ? null
+    : independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, readers }).catch(() => null);
   if (helperPolicy.run)
     try {
       const { files } = await buildAggregatedDiff(
@@ -324,6 +332,9 @@ export async function runValidationPhase(
       reviewUnavailable = reviewUnavailableReason('failed', error instanceof Error ? error.message : String(error));
       await emitRuntime('review.completed', { skipped: true, reason: reviewUnavailable });
     }
+  readersDone();
+  // Before anything changes the files again.
+  const beside = await checkedBeside;
 
   // Stop-hook style nudge (audit GM-2): files changed, nothing failed, and no test, build or typecheck passed
   // (neither the validation runs nor the agent's own run_command). Send the model back once to run a targeted
@@ -396,9 +407,10 @@ export async function runValidationPhase(
   // The agent gets one turn to check it, fix it if it holds or say why not, and validation runs again.
   let summary = params.loopSummary ?? '';
   // A goal's own rounds are over by now: what they left open is reported, not sent back again.
-  const goalChecked = Boolean(ctx.independent);
   let concernSentBack = false;
-  const followUp = await followUpOnReviewerConcern({ concern: criticConcern, ctx, loop, loopOptions, signal, emitRuntime });
+  // What the reviewers and the check found goes back together: one turn of the agent, one validation.
+  const foundBeside = beside?.result.status === 'failed' ? faultsForAgent(beside.result) : '';
+  const followUp = await followUpOnReviewerConcern({ concern: criticConcern, found: foundBeside, ctx, loop, loopOptions, signal, emitRuntime });
   if (followUp) {
     concernSentBack = true;
     corrections += 1;
@@ -413,8 +425,9 @@ export async function runValidationPhase(
 
   // Not beside the reviewers: it writes its probes into the project and puts the original files back for a moment to compare.
   // Last, on the code as it will be left: does it do what was asked? Its author's tests cannot say, and neither can a review of the diff.
-  let independent = documentationOnly ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal });
-  for (let round = 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
+  // Nothing changed since it ran beside the reviewers: that result stands.
+  let independent = documentationOnly ? null : await independentRound(ctx, { session: loopOptions.session, prompt, validation: validationCommands, signal, ...(foundBeside && followUp ? { answer: followUp.summary } : {}) });
+  for (let round = foundBeside && followUp ? 1 : 0; round < RUN_ROUNDS && independent?.result.status === 'failed' && !goalChecked && !signal?.aborted; round += 1) {
     corrections += 1;
     const fixed = await loop.continueWith(faultsForAgent(independent.result), ctx, loopOptions);
     if (fixed.summary.trim()) summary = fixed.summary;
@@ -994,16 +1007,19 @@ export async function runAndEmitValidation(
  */
 export async function followUpOnReviewerConcern(args: {
   concern: string;
+  /** What the check of the request found, ready to send. */
+  found?: string;
   ctx: Pick<CodeAgentContext, 'ledger'>;
   loop: Pick<CodeAgentLoop, 'continueWith'>;
   loopOptions: CodeAgentLoopOptions;
   signal?: AbortSignal;
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
 }): Promise<CodeAgentLoopResult | undefined> {
-  if (!args.concern || !args.ctx.ledger.size || args.signal?.aborted) return undefined;
-  await args.emitRuntime('review.started', { followUp: 'reviewer-concern' });
+  if (!(args.concern || args.found) || !args.ctx.ledger.size || args.signal?.aborted) return undefined;
+  await args.emitRuntime('review.started', { followUp: args.concern ? 'reviewer-concern' : 'independent-tests' });
+  const concern = args.concern && `An independent reviewer of this change reported: ${args.concern}\nCheck whether it holds. If it does, fix it and run a check that shows the fix. If it does not, say why in your final summary.`;
   return args.loop.continueWith(
-    `An independent reviewer of this change reported: ${args.concern}\nCheck whether it holds. If it does, fix it and run a check that shows the fix. If it does not, say why in your final summary.`,
+    [concern, args.found].filter(Boolean).join('\n\n'),
     args.ctx as CodeAgentContext,
     args.loopOptions,
   );

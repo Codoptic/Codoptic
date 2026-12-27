@@ -465,6 +465,21 @@ describe('one round inside a run', () => {
     expect(test).toHaveBeenCalledTimes(3);
   });
 
+  it('puts the original files back only once the others have finished reading', async () => {
+    const order: string[] = [];
+    let done = () => {};
+    const readers = new Promise<void>((resolve) => { done = () => { order.push('read'); resolve(); }; });
+    const running = independentRound(context({ 'a.ts': entry('const a = 1;') }), { session: {} as never, prompt: 'p', readers, test: async (input) => {
+      await input.asBefore!(async () => void order.push('compared'));
+      return failed;
+    } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(order).toEqual([]);
+    done();
+    await running;
+    expect(order).toEqual(['read', 'compared']);
+  });
+
   it('is never a pass when it breaks', async () => {
     const state = await independentRound(context({ 'a.ts': entry('const a = 1;') }), { session: {} as never, prompt: 'p', test: async () => { throw new Error('no model'); } });
     expect(state?.result).toMatchObject({ status: 'unavailable', note: 'no model' });

@@ -27,6 +27,16 @@ describe('a reviewer concern', () => {
     expect(result?.summary).toBe('Fixed U.S. handling; test passes.');
   });
 
+  it('goes back in one turn with what the check of the request found, or that alone', async () => {
+    const both = args({ found: 'P3. It stops at 99.' });
+    await followUpOnReviewerConcern(both.value);
+    expect(both.continueWith).toHaveBeenCalledTimes(1);
+    expect((both.continueWith.mock.calls[0] as unknown as [string])[0]).toMatch(/splits U\.S\.[\s\S]*\n\nP3\. It stops at 99\.$/);
+    const alone = args({ concern: '', found: 'P3. It stops at 99.' });
+    await followUpOnReviewerConcern(alone.value);
+    expect((alone.continueWith.mock.calls[0] as unknown as [string])[0]).toBe('P3. It stops at 99.');
+  });
+
   it('is not sent when there is none, nothing changed, or the run was stopped', async () => {
     const controller = new AbortController();
     controller.abort();

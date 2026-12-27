@@ -340,7 +340,7 @@ export async function editFile(
     .map((edit) => ({
       path: str(edit.path),
       search: str(edit.search),
-      replace: str(edit.replace),
+      replace: withoutEndMarkIn(str(edit.replace), str(edit.search)),
       reason: str(edit.reason) || 'Code edit',
       // Models send the flag as true, "true", snake_case, or once for the whole call (QA pass 3 rename efficiency).
       replaceAll: isTrue(edit.replaceAll) || isTrue(edit.replace_all) || callWideReplaceAll,
@@ -1256,6 +1256,16 @@ export function longWriteEnd(reply: string): number {
 
 /** Text given inside a call without the closing mark a model puts there too: it ends a plain-text reply and is never part of a file. */
 export const withoutEndMark = (content: string): string => content.replace(new RegExp(`(^|\\n)[^\\S\\n]*${LONG_WRITE_END}\\s*$`), '$1');
+
+/**
+ * The same for the new text of an edit. A helper that had been continuing a file in plain text added the next part with an edit and
+ * closed it with the mark, which then stood in the source and stopped its tests from loading (re-bench proof-7).
+ */
+export function withoutEndMarkIn(replace: string, search: string): string {
+  if (search.includes(LONG_WRITE_END)) return replace;
+  const text = withoutEndMark(replace);
+  return text !== replace && !search.endsWith('\n') ? text.replace(/\n$/, '') : text;
+}
 
 /** The file's text in a reply: what follows the opening line, or the whole reply when there is none. */
 export function longWriteText(reply: string): string {

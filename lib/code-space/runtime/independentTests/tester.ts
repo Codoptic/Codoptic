@@ -730,14 +730,14 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     return (await drafts.get(key))!.get(point.id);
   };
   /** A new probe, checked against the project's types and corrected once. Not `sound`: what it shows cannot be held against the code. */
-  const newProbe = async (point: Point, more: Partial<Parameters<typeof writeProbe>[1]> = {}): Promise<{ probe: string; sound: boolean }> => {
+  const newProbe = async (point: Point, more: Partial<Parameters<typeof writeProbe>[1]> = {}, who = within): Promise<{ probe: string; sound: boolean }> => {
     const asked = { request, interfaces, bench, point, ...more };
     // A first probe comes from the reply that wrote its neighbours' too.
-    const probe = (Object.keys(more).length && !('broken' in more && !more.broken) ? undefined : await drafted(point)) ?? await writeProbe(within, asked);
-    const misused = async (code: string) => (usesProject(code) ? misuseIn(root, bench, point.id, code, within.signal, input.terminal) : 'It calls nothing of the project: what it shows is its own input.');
+    const probe = (Object.keys(more).length && !('broken' in more && !more.broken) ? undefined : await drafted(point)) ?? await writeProbe(who, asked);
+    const misused = async (code: string) => (usesProject(code) ? misuseIn(root, bench, point.id, code, who.signal, input.terminal) : 'It calls nothing of the project: what it shows is its own input.');
     const misuse = await misused(probe);
     if (!misuse) return { probe, sound: true };
-    const again = await writeProbe(within, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
+    const again = await writeProbe(who, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
     return { probe: again, sound: !(await misused(again)) };
   };
   const settle = async (point: Point) => {
@@ -780,21 +780,35 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
     // complaint, a model found an excuse for 7 of 12 true ones; read afresh, 12 of 16 true ones and none of 16 false ones were called wrong.
-    const second = await readResult(within, what);
-    const third = second?.verdict === 'wrong' ? null : await readResult(within, what);
-    const others = [second?.verdict, third?.verdict];
+    // All of what decides it is asked for at once: one after another, the last two points held a check of 45 up for three minutes.
+    const notNeeded = new AbortController();
+    const aside = { ...input, signal: within.signal ? AbortSignal.any([within.signal, notNeeded.signal]) : notNeeded.signal };
+    const elsewhere = point.passage ? (async () => {
+      const { probe: other, sound: soundToo } = await newProbe(point, { other: probe }, aside);
+      const ran = await runProbe(root, bench, point.id, other, aside.signal, input.terminal);
+      const seen = !soundToo || ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(aside, { request, interfaces, point, probe: other, shown: ran.shown });
+      return { other, seen };
+    })() : null;
+    // Awaited below only when it is needed.
+    elsewhere?.catch(() => undefined);
+    const [second, third] = await Promise.all([readResult(within, what), readResult(within, what)]);
+    const others = [second?.verdict, second?.verdict === 'wrong' ? undefined : third?.verdict];
     // A point from a document rests on one sentence of it, and a miscounted or wrongly built input reads as a fault: 8 of 9 faults
     // found in a rebuild that was right gave the very same output on the original. A real one shows with another input too.
-    if (others.includes('wrong') && point.passage) {
-      const { probe: other, sound: soundToo } = await newProbe(point, { other: probe });
-      const ran = await runProbe(root, bench, point.id, other, within.signal, input.terminal);
-      const seen = !soundToo || ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(within, { request, interfaces, point, probe: other, shown: ran.shown });
+    if (elsewhere && !others.includes('wrong')) {
+      notNeeded.abort();
+      // It takes its probe off the disk before the folder is left.
+      await elsewhere.catch(() => undefined);
+    }
+    if (elsewhere && others.includes('wrong')) {
+      const { other, seen } = await elsewhere;
       if (seen?.verdict !== 'wrong') return void delete probes[point.id];
       // Both inputs have to be ones the rule is about, which the rest of the document may settle.
       const text = (await wholeDocuments()).map((item) => item.text).join('\n\n');
       const rule = `${point.asked ?? ''}\n${point.requirement}`;
-      for (const one of text ? [probe, other] : []) {
-        let about = await ruleApplies(within, { rule, documents: text, probe: one });
+      const applies = await Promise.all((text ? [probe, other] : []).map(async (one) => ({ one, first: await ruleApplies(within, { rule, documents: text, probe: one }) })));
+      for (const { one, first } of applies) {
+        let about = first;
         // Live: a part was taken for one scored by its count, and another for one with 4 as its most. Neither was, and one look at
         // the project's own table would have said so. What still nobody can show is not held against the code.
         if (about?.notShown.length) {

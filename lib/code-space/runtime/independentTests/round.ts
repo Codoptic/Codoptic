@@ -47,7 +47,7 @@ export function requestText(prompt: string, said: string[] = [], condition?: str
 }
 
 /** Checks the change, or returns the last result when nothing changed since. Null when there is nothing to check or it was stopped. */
-export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently; /** Run again even when nothing changed: an unsettled check is not an answer. */ fresh?: boolean }): Promise<IndependentState | null> {
+export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently; /** Run again even when nothing changed: an unsettled check is not an answer. */ fresh?: boolean; /** Others still reading the project: the original files are put back for the comparison only once they are done. */ readers?: Promise<unknown> }): Promise<IndependentState | null> {
   const { session, signal } = input;
   const changed = checkableFiles(ctx.ledger);
   if (!session || signal?.aborted || ctx.autonomy === 'suggest_only' || !changed.length) return null;
@@ -58,7 +58,9 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   await status('Checking the result against your request', 'running');
   await ctx.emitRuntime('review.started', { critic: 'independent-tests' });
   const timeUp = AbortSignal.timeout(ROUND_LIMIT_MS);
-  const deadline = AbortSignal.timeout(ROUND_LIMIT_MS + WIND_UP_MS);
+  const over = new AbortController();
+  const deadline = over.signal;
+  let clock = setTimeout(() => over.abort(), ROUND_LIMIT_MS + WIND_UP_MS);
   let result: IndependentResult;
   try {
     result = await (input.test ?? testIndependently)({
@@ -75,7 +77,16 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       prepared: (names) => ctx.checkAhead?.take(names) ?? Promise.resolve(null),
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
-      asBefore: (work) => asBefore(ctx.root, ctx.ledger, work),
+      asBefore: async (work) => {
+        if (input.readers) {
+          // Waiting for them is not time the check takes.
+          clearTimeout(clock);
+          await input.readers.catch(() => undefined);
+          signal?.throwIfAborted();
+          clock = setTimeout(() => over.abort(), WIND_UP_MS);
+        }
+        return asBefore(ctx.root, ctx.ledger, work);
+      },
       before: (file) => {
         const entry = ctx.ledger.get(file);
         return entry && (entry.existedBefore ? entry.beforeContent : null);
@@ -85,6 +96,8 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
     if (signal?.aborted) return null;
     const why = deadline.aborted ? `It was not done after ${(ROUND_LIMIT_MS + WIND_UP_MS) / 60_000} minutes.` : error instanceof Error ? error.message : String(error);
     result = { status: 'unavailable', points: [], held: [], faults: [], open: [], probes: {}, outputs: {}, note: why };
+  } finally {
+    clearTimeout(clock);
   }
   ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
   const settled = result.status === 'passed' || result.status === 'failed';
