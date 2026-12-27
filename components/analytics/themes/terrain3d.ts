@@ -1,9 +1,13 @@
 import * as THREE from 'three';
-import type { GridLayout } from '../grid';
+import { inkFor, kindHue } from '../palette';
+import { TERRAIN_COLS, cellOfDay, smooth, type TerrainLayout } from './terrainLayout';
 
 /**
- * The three.js half of Synthwave Terrain. Only the terrain theme imports this file (by a dynamic import), so the other six themes
- * never download three.js. Throws when WebGL is missing; the caller then draws the 2D fallback.
+ * The three.js half of Synthwave Terrain. Only the terrain theme imports this file (by a dynamic import), so the other six themes never
+ * download three.js. Throws when WebGL is missing; the caller then draws the 2D fallback.
+ *
+ * The land is one mesh: a dark surface with a bright wireframe drawn over the same vertices. Heights are the days, smooth between the
+ * centres of the cells. A low camera flies forward through the weeks, turns, and flies back over the same year, so it never ends.
  */
 
 export interface TerrainHandle {
@@ -11,11 +15,13 @@ export interface TerrainHandle {
   resize(): void;
   /** Index into `report.days` under a pointer, or null. */
   pick(x: number, y: number): number | null;
+  /** Puts the marker post and its label on a day, or takes them away with null. */
+  setPicked(dayIndex: number | null, label: string): void;
   dispose(): void;
 }
 
 export interface TerrainOptions {
-  layout: GridLayout;
+  layout: TerrainLayout;
   dark: boolean;
   reduced: boolean;
   phone: boolean;
@@ -23,13 +29,49 @@ export interface TerrainOptions {
   onLost: () => void;
 }
 
+/** Height of a full day in world units. The camera sits at about 1.8, so the busiest ridges rise above the eye. */
+const RIDGE = 2.4;
+/** Seconds for one out-and-back of the flight, and the seconds the entrance takes to raise the land. */
+const FLIGHT_PERIOD = 70;
+const RISE_MS = 4200;
+const EYE = 1.8;
+
+function sampleLevel(layout: TerrainLayout, u: number, v: number): number {
+  const fu = u - 0.5;
+  const fv = v - 0.5;
+  const c0 = Math.floor(fu);
+  const r0 = Math.floor(fv);
+  const tu = smooth(fu - c0);
+  const tv = smooth(fv - r0);
+  const at = (c: number, r: number) => {
+    const cc = Math.min(TERRAIN_COLS - 1, Math.max(0, c));
+    const rr = Math.min(layout.rows - 1, Math.max(0, r));
+    return layout.level[rr * TERRAIN_COLS + cc] ?? 0;
+  };
+  const top = at(c0, r0) * (1 - tu) + at(c0 + 1, r0) * tu;
+  const bottom = at(c0, r0 + 1) * (1 - tu) + at(c0 + 1, r0 + 1) * tu;
+  return top * (1 - tv) + bottom * tv;
+}
+
+function canvasTexture(width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) paint(ctx);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
 export function mountTerrain(container: HTMLElement, options: TerrainOptions): TerrainHandle {
   const { layout, dark, reduced, phone, onLost } = options;
+  const ink = inkFor(dark);
   const canvas = document.createElement('canvas');
   canvas.className = 'absolute inset-0 h-full w-full';
   canvas.setAttribute('aria-hidden', 'true');
   container.appendChild(canvas);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !phone, alpha: true });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1.5 : 2));
   const onContextLost = (event: Event) => {
     event.preventDefault();
@@ -37,91 +79,244 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
   };
   canvas.addEventListener('webglcontextlost', onContextLost);
 
-  const cols = Math.max(2, layout.cols);
-  const rows = 7;
-  // A ridge for each cell; empty cells stay flat. Vertices sit on a grid one more than the cells, so each cell is a quad.
-  const heights = new Float32Array(cols * rows);
-  for (const c of layout.cells) heights[c.col * rows + c.row] = c.level;
-  const vertexCount = (cols + 1) * (rows + 1);
-  const positions = new Float32Array(vertexCount * 3);
-  const colours = new Float32Array(vertexCount * 3);
-  const indices: number[] = [];
-  const height = (ix: number, iy: number) => heights[Math.min(cols - 1, ix) * rows + Math.min(rows - 1, iy)] ?? 0;
-  for (let iy = 0; iy <= rows; iy++) {
-    for (let ix = 0; ix <= cols; ix++) {
-      const v = iy * (cols + 1) + ix;
-      positions[v * 3] = ix - cols / 2;
-      positions[v * 3 + 2] = iy - rows / 2;
-    }
-  }
-  for (let iy = 0; iy < rows; iy++) {
-    for (let ix = 0; ix < cols; ix++) {
-      const a = iy * (cols + 1) + ix;
-      const b = a + 1;
-      const c = a + cols + 1;
-      const d = c + 1;
-      indices.push(a, c, b, b, c, d);
-    }
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setIndex(indices);
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colours, 3));
-  const low = new THREE.Color(dark ? '#2b1d5c' : '#c9cff5');
-  const high = new THREE.Color(dark ? '#ff7fb0' : '#b0246b');
-  const material = new THREE.MeshBasicMaterial({ vertexColors: true, wireframe: !dark, transparent: true, opacity: dark ? 0.92 : 0.8 });
-  const mesh = new THREE.Mesh(geometry, material);
-  const scene = new THREE.Scene();
-  scene.add(mesh);
-  const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
+  // Palette: the sky, the haze at the horizon, the ground and the sun, dark or at sunrise.
+  const horizonHex = dark ? '#3a1452' : '#ffd6c4';
+  const skyTop = dark ? '#05020e' : '#f6d9e8';
+  const skyMid = dark ? '#1a0a33' : '#ffe7d6';
 
-  const maxHeight = Math.min(5, cols * 0.08);
-  const c = new THREE.Color();
-  const apply = (grow: number) => {
-    for (let iy = 0; iy <= rows; iy++) {
-      for (let ix = 0; ix <= cols; ix++) {
-        const v = iy * (cols + 1) + ix;
-        const h = height(ix, iy) * grow * maxHeight;
-        positions[v * 3 + 1] = h;
-        c.copy(low).lerp(high, height(ix, iy));
-        colours[v * 3] = c.r;
-        colours[v * 3 + 1] = c.g;
-        colours[v * 3 + 2] = c.b;
+  const scene = new THREE.Scene();
+  scene.background = canvasTexture(4, 256, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, skyTop);
+    g.addColorStop(0.62, skyMid);
+    g.addColorStop(1, horizonHex);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 256);
+  });
+  scene.fog = new THREE.FogExp2(new THREE.Color(horizonHex), dark ? 0.075 : 0.06);
+
+  // The land: vertices on a grid of cells, each cell split into SUB by SUB quads.
+  const SUB = phone ? 3 : 4;
+  const cols = TERRAIN_COLS;
+  const rows = layout.rows;
+  const nx = cols * SUB + 1;
+  const nz = rows * SUB + 1;
+  const vertexCount = nx * nz;
+  const positions = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3);
+  const surfaceColours = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3);
+  const lineColours = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3);
+  const surfaceIndex: number[] = [];
+  const lineIndex: number[] = [];
+  const at = (ix: number, iz: number) => iz * nx + ix;
+  for (let iz = 0; iz < nz; iz++) {
+    for (let ix = 0; ix < nx; ix++) {
+      if (ix < nx - 1) lineIndex.push(at(ix, iz), at(ix + 1, iz));
+      if (iz < nz - 1) lineIndex.push(at(ix, iz), at(ix, iz + 1));
+      if (ix < nx - 1 && iz < nz - 1) {
+        const a = at(ix, iz);
+        const b = at(ix + 1, iz);
+        const c = at(ix, iz + 1);
+        const d = at(ix + 1, iz + 1);
+        surfaceIndex.push(a, c, b, b, c, d);
       }
     }
-    geometry.attributes['position']!.needsUpdate = true;
-    geometry.attributes['color']!.needsUpdate = true;
+  }
+
+  // Colour by height and by the kind of the day: dark ground with a glow up the ridges; pale ground and pink lines at sunrise.
+  const low = new THREE.Color(dark ? '#07030f' : '#f6e6ee');
+  const white = new THREE.Color('#ffffff');
+  const deepInk = new THREE.Color('#2a0c2e');
+  const hue = new THREE.Color();
+  const tint = new THREE.Color();
+  for (let iz = 0; iz < nz; iz++) {
+    for (let ix = 0; ix < nx; ix++) {
+      const u = ix / SUB;
+      const v = iz / SUB;
+      const level = sampleLevel(layout, u, v);
+      const cc = Math.min(cols - 1, Math.floor(u));
+      const rr = Math.min(rows - 1, Math.floor(v));
+      hue.set(kindHue(layout.kind[rr * cols + cc] ?? 'other', dark));
+      const t = smooth(level);
+      // Surface: the ground, lit a little by its height.
+      tint.copy(low).lerp(hue, dark ? 0.02 + 0.1 * t * t : 0.04 + 0.16 * t * t);
+      surfaceColours.setXYZ(at(ix, iz), tint.r, tint.g, tint.b);
+      // Wireframe: the kind's colour, brighter on the high ridges.
+      tint.copy(hue).lerp(dark ? white : deepInk, dark ? 0.04 + 0.3 * t : 0.25);
+      lineColours.setXYZ(at(ix, iz), tint.r, tint.g, tint.b);
+    }
+  }
+  const surfaceGeometry = new THREE.BufferGeometry();
+  surfaceGeometry.setIndex(surfaceIndex);
+  surfaceGeometry.setAttribute('position', positions);
+  surfaceGeometry.setAttribute('color', surfaceColours);
+  const lineGeometry = new THREE.BufferGeometry();
+  lineGeometry.setIndex(lineIndex);
+  lineGeometry.setAttribute('position', positions);
+  lineGeometry.setAttribute('color', lineColours);
+
+  const surfaceMaterial = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, fog: true });
+  const lineMaterial = new THREE.LineBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: dark ? 0.95 : 0.9,
+    blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending,
+    depthWrite: false,
+    fog: true,
+  });
+  const surface = new THREE.Mesh(surfaceGeometry, surfaceMaterial);
+  const wire = new THREE.LineSegments(lineGeometry, lineMaterial);
+  scene.add(surface, wire);
+
+  // Writes heights for the land: the entrance raises it from flat.
+  const writeHeights = (grow: number) => {
+    const arr = positions.array as Float32Array;
+    for (let iz = 0; iz < nz; iz++) {
+      for (let ix = 0; ix < nx; ix++) {
+        const u = ix / SUB;
+        const v = iz / SUB;
+        const k = at(ix, iz) * 3;
+        arr[k] = u - cols / 2;
+        arr[k + 1] = RIDGE * Math.pow(sampleLevel(layout, u, v), 1.05) * grow;
+        arr[k + 2] = -v;
+      }
+    }
+    positions.needsUpdate = true;
+    surfaceGeometry.computeBoundingSphere();
   };
 
-  let angle = 0.6;
-  // Changing the size of the container is picked up by the caller through `resize`.
-  const resize = () => {
-    const rect = container.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    renderer.setSize(rect.width, rect.height, false);
-    camera.aspect = rect.width / rect.height;
-    camera.updateProjectionMatrix();
-  };
-  resize();
+  // The sun: a striped disc on the horizon with a glow, far ahead in the flight's path.
+  const sunZ = -(rows + 70);
+  const sunTexture = canvasTexture(512, 512, (ctx) => {
+    const g = ctx.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0, dark ? '#fff3c2' : '#ffe7a3');
+    g.addColorStop(0.5, dark ? '#ffb36b' : '#ffb07a');
+    g.addColorStop(1, dark ? '#ff4f9a' : '#ff6f91');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(256, 256, 250, 0, Math.PI * 2);
+    ctx.fill();
+    // Stripes cut from the lower half, thinner towards the bottom.
+    ctx.globalCompositeOperation = 'destination-out';
+    let y = 300;
+    let gap = 8;
+    while (y < 512) {
+      ctx.fillRect(0, y, 512, gap);
+      y += gap + 14;
+      gap = Math.max(2, gap - 0.7);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  });
+  const sun = new THREE.Mesh(new THREE.PlaneGeometry(44, 44), new THREE.MeshBasicMaterial({ map: sunTexture, transparent: true, fog: false, depthWrite: false }));
+  sun.position.set(0, 9.5, sunZ);
+  const glowTexture = canvasTexture(256, 256, (ctx) => {
+    const g = ctx.createRadialGradient(128, 128, 20, 128, 128, 128);
+    g.addColorStop(0, dark ? 'rgba(255,150,120,0.55)' : 'rgba(255,160,110,0.4)');
+    g.addColorStop(1, dark ? 'rgba(255,150,120,0)' : 'rgba(255,160,110,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+  });
+  const glow = new THREE.Mesh(new THREE.PlaneGeometry(130, 130), new THREE.MeshBasicMaterial({ map: glowTexture, transparent: true, fog: false, depthWrite: false, blending: dark ? THREE.AdditiveBlending : THREE.NormalBlending }));
+  glow.position.set(0, 9.5, sunZ + 0.5);
+  scene.add(sun, glow);
 
-  // Reduced motion draws the finished terrain from a fixed camera, once. Otherwise the terrain rises over 4 s, then the camera orbits.
+  // Stars in the dark: a dome of points beyond the haze (dark only).
+  let stars: THREE.Points | null = null;
+  if (dark) {
+    const count = phone ? 220 : 380;
+    const pts = new Float32Array(count * 3);
+    let seed = 17;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < count; i++) {
+      const theta = rand() * Math.PI * 2;
+      const elevation = Math.pow(rand(), 0.6) * 0.9 + 0.05;
+      const r = 300;
+      pts[i * 3] = Math.cos(theta) * Math.cos(elevation) * r;
+      pts[i * 3 + 1] = Math.sin(elevation) * r;
+      pts[i * 3 + 2] = Math.sin(theta) * Math.cos(elevation) * r;
+    }
+    const starGeometry = new THREE.BufferGeometry();
+    starGeometry.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    stars = new THREE.Points(starGeometry, new THREE.PointsMaterial({ color: '#ffffff', size: 1.6, sizeAttenuation: false, transparent: true, opacity: 0.85, depthWrite: false, fog: false }));
+    scene.add(stars);
+  }
+
+  // Marker post for the picked day: a thin post, a bead on top and a label.
+  const post = new THREE.Group();
+  const postMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 1, 6), new THREE.MeshBasicMaterial({ color: ink.accent, fog: false }));
+  const bead = new THREE.Mesh(new THREE.SphereGeometry(0.08, 12, 8), new THREE.MeshBasicMaterial({ color: '#ffffff', fog: false }));
+  post.add(postMesh);
+  post.visible = false;
+  scene.add(post, bead);
+  bead.visible = false;
+  const label = document.createElement('div');
+  label.setAttribute('role', 'status');
+  label.className = 'pointer-events-none absolute left-0 top-0 whitespace-nowrap rounded-md border px-2 py-1 text-[13px]';
+  label.style.display = 'none';
+  label.style.background = ink.panel;
+  label.style.borderColor = ink.rule;
+  label.style.color = ink.text;
+  container.appendChild(label);
+  let pickedCell: { x: number; z: number; top: number } | null = null;
+  let pickedText = '';
+
+  const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 800);
+  const flightLength = Math.max(0, rows - 4);
+  const flightZ = (t: number) => 3 - (flightLength * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
+  let grow = reduced ? 1 : 0;
+  writeHeights(grow);
+
   let raf: number | null = null;
+  let visible = true;
   const start = performance.now();
-  const render = () => {
+  const placePost = () => {
+    if (!pickedCell) {
+      post.visible = false;
+      bead.visible = false;
+      label.style.display = 'none';
+      return;
+    }
+    post.visible = true;
+    bead.visible = true;
+    const height = Math.max(0.05, pickedCell.top + 1.2);
+    post.position.set(pickedCell.x, 0, pickedCell.z);
+    post.scale.set(1, height, 1);
+    bead.position.set(pickedCell.x, height, pickedCell.z);
+    const top = new THREE.Vector3(pickedCell.x, pickedCell.top + 1.3, pickedCell.z).project(camera);
+    const rect = container.getBoundingClientRect();
+    if (top.z > 1 || rect.width <= 0) {
+      label.style.display = 'none';
+      return;
+    }
+    label.style.display = 'block';
+    label.textContent = pickedText;
+    const sx = ((top.x + 1) / 2) * rect.width;
+    const sy = ((1 - top.y) / 2) * rect.height;
+    label.style.transform = `translate(${Math.min(rect.width - label.offsetWidth - 6, Math.max(6, sx - label.offsetWidth / 2))}px, ${Math.max(6, sy - label.offsetHeight - 8)}px)`;
+  };
+
+  const render = (now: number) => {
     raf = null;
-    const elapsed = performance.now() - start;
-    apply(reduced ? 1 : Math.min(1, elapsed / 4000));
-    angle += reduced ? 0 : 0.002;
-    const radius = cols * 0.9;
-    camera.position.set(Math.sin(angle) * radius, maxHeight * 2.2 + 4, Math.cos(angle) * radius + rows * 0.6);
-    camera.lookAt(0, maxHeight * 0.2, 0);
+    const elapsed = now - start;
+    if (!reduced) {
+      grow = smooth(Math.min(1, elapsed / RISE_MS));
+      writeHeights(grow);
+    }
+    const t = reduced ? FLIGHT_PERIOD / 4 : elapsed / 1000;
+    const z = reduced ? flightZ(FLIGHT_PERIOD / 4) : flightZ(t);
+    const x = reduced ? 0 : 0.9 * Math.sin(t * 0.23);
+    const eye = EYE + (1 - grow) * 5.2;
+    camera.position.set(x, eye + (reduced ? 0 : 0.12 * Math.sin(t * 0.6)), z);
+    camera.lookAt(x * 0.5, 1.0, z - 10);
     renderer.render(scene, camera);
-    if (!reduced && !document.hidden) raf = requestAnimationFrame(render);
+    placePost();
+    if (!reduced && visible && !document.hidden) raf = requestAnimationFrame(render);
   };
   const kick = () => {
-    if (raf === null && !document.hidden) raf = requestAnimationFrame(render);
+    if (raf === null && visible && !document.hidden && !reduced) raf = requestAnimationFrame(render);
   };
-  kick();
   const onVisibility = () => {
     if (document.hidden && raf !== null) {
       cancelAnimationFrame(raf);
@@ -129,6 +324,32 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     } else kick();
   };
   document.addEventListener('visibilitychange', onVisibility);
+  // Off screen the flight pauses: nothing is drawn until the stage comes back into view.
+  const observer = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((entries) => {
+    const entry = entries[entries.length - 1];
+    if (!entry) return;
+    visible = entry.isIntersecting;
+    if (visible) kick();
+    else if (raf !== null) {
+      cancelAnimationFrame(raf);
+      raf = null;
+    }
+  }) : null;
+  observer?.observe(container);
+
+  const resize = () => {
+    const rect = container.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    renderer.setSize(rect.width, rect.height, false);
+    camera.aspect = rect.width / rect.height;
+    camera.updateProjectionMatrix();
+    if (reduced) renderer.render(scene, camera);
+  };
+  resize();
+  if (reduced) {
+    render(start + RISE_MS);
+  } else kick();
+
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
 
@@ -136,25 +357,64 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     resize,
     pick(x, y) {
       const rect = canvas.getBoundingClientRect();
+      if (rect.width <= 0) return null;
       ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
-      const hit = raycaster.intersectObject(mesh)[0];
+      const hit = raycaster.intersectObject(surface)[0];
       if (!hit) return null;
-      const col = Math.floor(hit.point.x + cols / 2);
-      const row = Math.floor(hit.point.z + rows / 2);
-      const cell = layout.cells.find((c) => c.col === col && c.row === row);
-      return cell ? cell.index : null;
+      const col = Math.min(cols - 1, Math.max(0, Math.floor(hit.point.x + cols / 2)));
+      const row = Math.min(rows - 1, Math.max(0, Math.floor(-hit.point.z)));
+      const day = layout.dayAt[row * cols + col] ?? -1;
+      return day >= 0 ? day : null;
+    },
+    setPicked(dayIndex, text) {
+      if (dayIndex === null) {
+        pickedCell = null;
+        pickedText = '';
+      } else {
+        const k = cellOfDay(layout, dayIndex);
+        if (k < 0) {
+          pickedCell = null;
+        } else {
+          const col = k % cols;
+          const row = Math.floor(k / cols);
+          const x = col + 0.5 - cols / 2;
+          const z = -(row + 0.5);
+          pickedCell = { x, z, top: RIDGE * Math.pow(layout.level[k] ?? 0, 1.05) * grow };
+          pickedText = text;
+        }
+      }
+      if (!raf) placePost();
     },
     dispose() {
       if (raf !== null) cancelAnimationFrame(raf);
       raf = null;
+      observer?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       canvas.removeEventListener('webglcontextlost', onContextLost);
-      geometry.dispose();
-      material.dispose();
+      surfaceGeometry.dispose();
+      lineGeometry.dispose();
+      surfaceMaterial.dispose();
+      lineMaterial.dispose();
+      sunTexture.dispose();
+      glowTexture.dispose();
+      (scene.background as THREE.Texture | null)?.dispose();
+      sun.geometry.dispose();
+      (sun.material as THREE.Material).dispose();
+      glow.geometry.dispose();
+      (glow.material as THREE.Material).dispose();
+      postMesh.geometry.dispose();
+      (postMesh.material as THREE.Material).dispose();
+      bead.geometry.dispose();
+      (bead.material as THREE.Material).dispose();
+      if (stars) {
+        stars.geometry.dispose();
+        (stars.material as THREE.Material).dispose();
+      }
       renderer.dispose();
       renderer.forceContextLoss();
       canvas.remove();
+      label.remove();
     },
   };
 }
