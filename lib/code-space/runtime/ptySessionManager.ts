@@ -32,8 +32,8 @@ export type PtyOutputEvent = { kind: 'data'; chunk: string; end: number } | { ki
 
 const MAX_SESSIONS = 16;
 const IDLE_TTL_MS = 30 * 60 * 1000;
-/** A phone's terminal closes after this long with no input and no output. */
-export const PHONE_IDLE_MS = 10 * 60 * 1000;
+/** A phone's terminal closes after this long with no input and no output. Long, because a build can be silent for an hour and a person comes back the next morning. */
+export const PHONE_IDLE_MS = 24 * 60 * 60 * 1000;
 /** A phone's terminal stays this long after its shell exits, so the phone can show the exit code. */
 const PHONE_EXIT_KEEP_MS = 60 * 1000;
 /** The buffer is cut back to the smaller size only when it passes the larger one, so the join is not repeated on every write. */

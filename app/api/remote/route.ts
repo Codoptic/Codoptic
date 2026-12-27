@@ -1,3 +1,4 @@
+import { endPhoneTerminals } from '@/lib/remote/terminal';
 import { z } from 'zod';
 import { toString as qrCode } from 'qrcode';
 import { endSessionsOf, removePhone } from '@/lib/remote/access';
@@ -25,7 +26,10 @@ export async function POST(req: Request) {
   const { data } = parsed;
   if (data.do === 'on' || data.do === 'off') await setRemote(data.do === 'on');
   if (data.do === 'lock') endSessionsOf();
-  if (data.do === 'remove') await removePhone(data.id);
+  if (data.do === 'remove') {
+    await removePhone(data.id);
+    endPhoneTerminals(data.id);
+  }
   if (data.do === 'pair') {
     const made = pairingLink();
     if (!made) return Response.json({ error: 'Turn phone access on first.' }, { status: 409 });

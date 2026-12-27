@@ -93,6 +93,11 @@ export function closePhoneTerminal(phoneId: string, id: string): OpenResult | { 
   return { ok: true, said: 'Closed the terminal.' };
 }
 
+/** Ends every shell a phone opened, when that phone is removed. */
+export function endPhoneTerminals(phoneId: string): void {
+  for (const session of phoneTerminalsOf(phoneId)) disposePtySession(session.id);
+}
+
 export type InputOutcome = { status: 200; seq: number } | { status: 404 | 409 | 413; said: string; expected?: number };
 
 /**

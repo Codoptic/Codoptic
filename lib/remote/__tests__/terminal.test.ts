@@ -238,28 +238,38 @@ describe('phone terminal ownership', () => {
 });
 
 describe('phone terminal idle closing', () => {
-  it('closes a phone terminal after ten minutes with no input and no output', () => {
+  it('closes a phone terminal after a day with no input and no output, and not during a long silent build', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T10:00:00Z') });
     const idle = open();
     const busy = open();
-    vi.setSystemTime(new Date('2026-01-01T10:09:00Z'));
+    vi.setSystemTime(new Date('2026-01-02T09:00:00Z'));
     ptyOf(busy).emitData('still here');
     sweepPtySessions();
     expect(terminal.ownPhoneTerminal(PHONE, idle)).not.toBeNull();
 
-    vi.setSystemTime(new Date('2026-01-01T10:10:30Z'));
+    vi.setSystemTime(new Date('2026-01-02T10:00:30Z'));
     sweepPtySessions();
     expect(terminal.ownPhoneTerminal(PHONE, idle)).toBeNull();
     expect(ptyOf(idle).killed).toBe(true);
     expect(terminal.ownPhoneTerminal(PHONE, busy)).not.toBeNull();
   });
 
+  it('ends a removed phone’s shells and nobody else’s', () => {
+    const mine = open();
+    const laptop = track(createPtySession(ROOT, 80, 24));
+    terminal.endPhoneTerminals('another-phone');
+    expect(terminal.ownPhoneTerminal(PHONE, mine)).not.toBeNull();
+    terminal.endPhoneTerminals(PHONE);
+    expect(ptyOf(mine).killed).toBe(true);
+    expect(listPtySessions().some((session) => session.id === laptop.id)).toBe(true);
+  });
+
   it('typing counts as activity', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-01-01T10:00:00Z') });
     const id = open();
-    vi.setSystemTime(new Date('2026-01-01T10:09:00Z'));
+    vi.setSystemTime(new Date('2026-01-02T09:00:00Z'));
     terminal.sendPhoneInput(PHONE, id, 1, 'x');
-    vi.setSystemTime(new Date('2026-01-01T10:15:00Z'));
+    vi.setSystemTime(new Date('2026-01-02T11:00:00Z'));
     sweepPtySessions();
     expect(terminal.ownPhoneTerminal(PHONE, id)).not.toBeNull();
   });
