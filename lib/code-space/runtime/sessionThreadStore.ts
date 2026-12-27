@@ -223,6 +223,9 @@ export async function turnMarkFor(sessionId: string, ordinal: number): Promise<{
   return { ok: true, mark };
 }
 
+/** Every message of the person's that the saved thread still holds, with the run that answered it. */
+export const turnMarksOf = async (sessionId: string): Promise<TurnMark[]> => (await readThread(sessionId).catch(() => null))?.turnMarks ?? [];
+
 /**
  * Cuts the saved conversation back to just before the user's message `ordinal`. The message itself goes too, as it does when
  * a person edits and sends it again. Nothing before it is changed.

@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, ArchiveRestore, Bell, BellOff, CircleHelp, Folder, GitBranch, Pencil, SquareTerminal, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, BellOff, CircleHelp, Folder, GitBranch, Pencil, Pin, PinOff, Share, SquareTerminal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, RunView } from '@/lib/remote/types';
@@ -12,7 +12,7 @@ const ROW = 'flex min-h-14 w-full items-center gap-3.5 rounded-xl px-3 text-left
 const PROJECT = [{ view: 'files', label: 'Files', icon: Folder }, { view: 'git', label: 'Git', icon: GitBranch }, { view: 'terminal', label: 'Terminal', icon: SquareTerminal }] as const;
 
 /** What can be done with the conversation itself. Its name and its place in the list are the same on the Mac. */
-export function SessionMenu({ run, live, onProject, onAside, onClose, onSaid, onGone }: { run: RunView; live: boolean; onProject: (view: ProjectView) => void; onAside: () => void; onClose: () => void; onSaid: (result: ActResult) => void; onGone: () => void }) {
+export function SessionMenu({ run, live, onProject, onShare, onAside, onClose, onSaid, onGone }: { run: RunView; live: boolean; onProject: (view: ProjectView) => void; onShare: () => void; onAside: () => void; onClose: () => void; onSaid: (result: ActResult) => void; onGone: () => void }) {
   const [step, setStep] = useState<'menu' | 'rename' | 'remove'>('menu');
   const [title, setTitle] = useState(run.title);
   const [busy, setBusy] = useState(false);
@@ -52,6 +52,8 @@ export function SessionMenu({ run, live, onProject, onAside, onClose, onSaid, on
         )}
         <button type="button" className={ROW} onClick={() => { onClose(); onAside(); }}><CircleHelp size={20} aria-hidden className="text-accent" />Ask on the side</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'watch', on: !run.watching })}>{run.watching ? <BellOff size={20} aria-hidden className="text-ink-400" /> : <Bell size={20} aria-hidden className="text-ink-400" />}{run.watching ? 'Stop telling me when it finishes' : 'Tell me when this finishes'}</button>
+        <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'pin', on: !run.pinned })}>{run.pinned ? <PinOff size={20} aria-hidden className="text-ink-400" /> : <Pin size={20} aria-hidden className="text-ink-400" />}{run.pinned ? 'Unpin' : 'Pin to the top'}</button>
+        <button type="button" className={ROW} disabled={!live} onClick={() => { onClose(); onShare(); }}><Share size={20} aria-hidden className="text-ink-400" />Share as a file</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => setStep('rename')}><Pencil size={20} aria-hidden className="text-ink-400" />Rename</button>
         {/* Put away, not removed: the conversation stays under Archived until it is brought back. */}
         <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'archive', on: !run.archived })}>{run.archived ? <ArchiveRestore size={20} aria-hidden className="text-ink-400" /> : <Archive size={20} aria-hidden className="text-ink-400" />}{run.archived ? 'Bring back from Archived' : 'Archive'}</button>

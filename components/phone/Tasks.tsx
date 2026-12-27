@@ -1,8 +1,8 @@
 'use client';
 
-import { Square, Wrench } from 'lucide-react';
+import { MessageSquareText, Square, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dialog } from '@/components/ui';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { send } from './connection';
 import { ago, useNow } from './parts';
@@ -45,6 +45,17 @@ export function TasksSheet({ runId, tasks, live, onClose, onSaid, reload }: { ru
   const now = useNow(15_000);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<{ id: string; text: string } | null>(null);
+  const tell = async () => {
+    if (!note) return;
+    setBusy(note.id);
+    setError(null);
+    const result = await send('act', { do: 'task_note', runId, task: note.id, text: note.text.trim() });
+    setBusy(null);
+    if (!result.ok) return setError(result.said);
+    setNote(null);
+    onSaid(result);
+  };
   const stop = async (task: TaskItem) => {
     setBusy(task.id);
     setError(null);
@@ -59,13 +70,21 @@ export function TasksSheet({ runId, tasks, live, onClose, onSaid, reload }: { ru
       {tasks.length === 0 && <p className="text-base text-ink-300">Nothing is at work now.</p>}
       <ul className="divide-y divide-ink-700">
         {tasks.map((task) => (
-          <li key={task.id} className="flex items-start gap-3 py-3">
+          <li key={task.id} className="py-3"><div className="flex items-start gap-3">
             <span className="min-w-0 flex-1">
               <span className="block break-words text-base leading-6 text-ink-100">{task.title}</span>
               <span className="block text-[13px] leading-5 text-ink-400">{KIND[task.kind]}{task.by ? `, ${task.by}` : ''}. Working, started {ago(task.startedAt, now)}.</span>
               {task.note && <span className="block break-words text-[13px] leading-5 text-ink-300">{task.note}</span>}
             </span>
+            {task.kind === 'helper' && task.canStop && <IconButton icon={MessageSquareText} label={`Tell ${task.title} something`} tip="Tell it something" pressed={note?.id === task.id} className="!h-11 !w-11 shrink-0" disabled={!live || busy !== null} onClick={() => setNote(note?.id === task.id ? null : { id: task.id, text: '' })} />}
             {task.canStop && <Button icon={Square} tone="stop" className="min-h-11 shrink-0" busy={busy === task.id} disabled={!live || busy !== null} onClick={() => void stop(task)}>Stop</Button>}
+          </div>
+            {note?.id === task.id && (
+              <form className="mt-2 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (note.text.trim()) void tell(); }}>
+                <input autoFocus value={note.text} maxLength={4_000} aria-label="Your note" placeholder="It reads this at its next step" onChange={(event) => setNote({ id: task.id, text: event.target.value })} className="h-11 min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-400" />
+                <Button type="submit" tone="go" filled className="min-h-11" busy={busy === task.id} disabled={!note.text.trim()}>Send</Button>
+              </form>
+            )}
           </li>
         ))}
       </ul>

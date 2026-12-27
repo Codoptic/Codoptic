@@ -1,5 +1,6 @@
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import type { AwayRun } from '@/lib/code-space/client/runRequests';
+import { rewoundSession } from './editPromptRewind';
 import type { CodeSpaceAgentSession } from '@/lib/code-space/core';
 import { IN_FLIGHT_SESSION_STATUSES } from './agentEvents';
 
@@ -110,10 +111,13 @@ export function withAwayRun(session: CodeSpaceAgentSession, run: AwayRun): CodeS
       updatedAt: Date.now(),
     };
   }
+  // The person went back to an earlier message from away: what came after it leaves this page too.
+  const cut = run.wentBackTo ? session.messages.findIndex((message) => message.role === 'user' && message.metadata?.runId === run.wentBackTo) : -1;
+  const before = cut >= 0 ? rewoundSession(session, cut) : session;
   return {
-    ...session,
+    ...before,
     status: 'running',
-    messages: [...session.messages, { id: `away-${run.runId}`, role: 'user', content: run.text, createdAt: run.startedAt, metadata: { runId: run.runId } }],
+    messages: [...before.messages, { id: `away-${run.runId}`, role: 'user', content: run.text, createdAt: run.startedAt, metadata: { runId: run.runId } }],
     toolCallCount: 0,
     clarifyingQuestions: [],
     clarifyingQuestionAnswers: {},

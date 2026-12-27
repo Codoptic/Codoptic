@@ -22,6 +22,10 @@ const Changes = z.object({
   placed: z.record(z.string(), z.string()).default({}),
   /** Conversations put away under Archived, by id, with when. Still on the list for whoever looks for them; the mark is kept with the conversation. */
   archived: z.record(z.string(), z.number()).default({}),
+  /** Conversations kept on top, by id, with when. */
+  pinned: z.record(z.string(), z.number()).default({}),
+  /** Runs the conversation went back to before: what they said and did is no longer part of it. */
+  takenBack: z.record(z.string(), z.number()).default({}),
 });
 type Changes = z.infer<typeof Changes>;
 
@@ -31,7 +35,7 @@ const bare = (root: string) => root.replace(/\/+$/, '');
 const file = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_conversations', 'list.json');
 
 async function read(): Promise<Changes> {
-  const none: Changes = { version: 1, removed: {}, titles: {}, moved: {}, placed: {}, archived: {} };
+  const none: Changes = { version: 1, removed: {}, titles: {}, moved: {}, placed: {}, archived: {}, pinned: {}, takenBack: {} };
   try {
     const parsed = Changes.safeParse(JSON.parse(await fs.readFile(file(), 'utf8')));
     return parsed.success ? parsed.data : none;
@@ -47,7 +51,7 @@ function change(edit: (changes: Changes) => void): Promise<void> {
   const mine = line.last.then(async () => {
     const changes = await read();
     edit(changes);
-    for (const key of ['removed', 'titles', 'moved', 'placed', 'archived'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
+    for (const key of ['removed', 'titles', 'moved', 'placed', 'archived', 'pinned', 'takenBack'] as const) changes[key] = Object.fromEntries(Object.entries(changes[key]).slice(-KEPT)) as never;
     await writeFileAtomic(file(), JSON.stringify(changes), 0o600);
   });
   line.last = mine.catch(() => undefined);
@@ -118,6 +122,19 @@ export const unarchiveConversations = (sessionIds: readonly string[]): Promise<v
 /** The conversations put away under Archived. */
 export const archivedIds = async (): Promise<Set<string>> => new Set(Object.keys((await read()).archived));
 
+/** Keeps a conversation on top of the list, or lets it go. */
+export const pinConversation = (sessionId: string, on: boolean, now = Date.now()): Promise<void> => change((changes) => {
+  if (on) changes.pinned[sessionId] = now;
+  else delete changes.pinned[sessionId];
+});
+export const pinnedIds = async (): Promise<Set<string>> => new Set(Object.keys((await read()).pinned));
+
+/** The conversation went back to before these runs. */
+export const takeBackRuns = (runIds: readonly string[], now = Date.now()): Promise<void> => change((changes) => {
+  for (const id of runIds) changes.takenBack[id] = now;
+});
+export const takenBackRuns = async (): Promise<Set<string>> => new Set(Object.keys((await read()).takenBack));
+
 export const renameConversation = (sessionId: string, title: string): Promise<void> => change((changes) => void (changes.titles[sessionId] = title));
 
 /** A project's folder has a new path: conversations that ran under the old one belong to the new one. */
@@ -138,10 +155,13 @@ const AT_WORK: ReadonlySet<RunIndexRecord['state']> = new Set(['working', 'queue
 
 /** The runs as the list shows them: each under its conversation's name, which is the one the person gave it or else what it was first asked. A removed conversation is back once it works again: nothing runs on this Mac out of sight. */
 export async function asListed(runs: readonly RunIndexRecord[]): Promise<RunIndexRecord[]> {
-  const { removed, titles, moved, placed } = await read();
+  const { removed, titles, moved, placed, takenBack } = await read();
   const first = new Map<string, RunIndexRecord>();
+  // A conversation that went back to its very start still has its place in the list.
+  const stays = new Set(runs.filter((run) => !takenBack[run.runId]).map((run) => run.sessionId));
   for (const run of runs) if (run.startedAt < (first.get(run.sessionId)?.startedAt ?? Infinity)) first.set(run.sessionId, run);
   return runs
+    .filter((run) => !takenBack[run.runId] || !stays.has(run.sessionId))
     .filter((run) => AT_WORK.has(run.state) || !(run.startedAt <= (removed[run.sessionId] ?? 0)))
     .map((run) => {
       const root = placed[run.sessionId] ?? moved[bare(run.projectRoot)];

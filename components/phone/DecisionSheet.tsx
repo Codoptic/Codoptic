@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, Fingerprint, Laptop, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
+import { Check, CheckCheck, Fingerprint, Laptop, Play, ShieldAlert, ShieldCheck, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
 import { Button, Dialog } from '@/components/ui';
@@ -61,6 +61,12 @@ function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedVie
               <Button icon={X} className="flex-1" busy={busy === 'decline'} disabled={off} onClick={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })}>Decline</Button>
               {!need.atMac && <Button icon={need.critical ? Fingerprint : Check} tone="good" filled className="flex-[1.4]" busy={busy === 'approve'} disabled={off} onClick={() => void approve(false)}>Approve</Button>}
             </div>
+            {(need.forRun || need.rule) && (
+              <div className="flex flex-wrap gap-x-3">
+                {need.forRun && <Button icon={CheckCheck} className="min-h-11 flex-1" busy={busy === 'run'} disabled={off} onClick={() => void run('run', { do: 'approve', toolCallId: need.toolCallId, keep: 'run' }, need.critical ? need.toolCallId : undefined)}>Until this work ends</Button>}
+                {need.rule && <Button icon={ShieldCheck} className="min-h-11 flex-1" busy={busy === 'always'} disabled={off} onClick={() => void run('always', { do: 'approve', toolCallId: need.toolCallId, keep: 'always' }, need.critical ? need.toolCallId : undefined)}>Always here</Button>}
+              </div>
+            )}
             {/* Quiet on purpose: turning Full access on is a choice for the whole Mac, not the first thing to reach for. */}
             {!need.atMac && <button type="button" disabled={off} onClick={() => void run('full', { do: 'access', full: true, toolCallId: 'full-access' }, 'full-access')} className="min-h-11 self-center px-3 text-sm text-ink-300 underline underline-offset-4 disabled:opacity-50">Stop asking: turn on Full access</button>}
           </div>
@@ -98,6 +104,7 @@ function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedVie
         {need.form && !other && <ServerQuestionForm question={need.form} disabled={off} onSend={(values) => void run('approve', { do: 'approve', toolCallId: need.toolCallId, values })} onDecline={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })} />}
         {message.body && !need.form && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
         {message.detail && <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 font-mono text-[13px] leading-5 text-ink-100 [overflow-wrap:anywhere]">{message.detail}</pre>}
+        {need.rule && <p className="break-words text-sm leading-5 text-ink-400">“Always here” saves the rule <span className="font-mono text-[13px]">{need.rule}</span> for this project.</p>}
         {need.kind === 'review' && <Button className="w-full" onClick={onChanges}>Read the changes</Button>}
         {dropping && <p role="alert" className="rounded-xl border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-[15px] leading-[22px] text-ink-100">Dropping them undoes these changes. Are you sure?</p>}
 

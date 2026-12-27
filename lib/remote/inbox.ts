@@ -9,9 +9,10 @@ import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
 import { getRunAbortSignal } from '@/lib/code-space/runtime/runAbortRegistry';
-import { archivedIds, asListed } from '@/lib/code-space/runtime/conversationList';
+import { archivedIds, asListed, pinnedIds } from '@/lib/code-space/runtime/conversationList';
 import { hasEnded, listRunRecords, wentOn, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
+import { listQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
 import { listWakes, wakeView, type WakeView } from '@/lib/code-space/runtime/wakes/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { isCritical } from './critical';
@@ -40,7 +41,7 @@ async function approval(run: RunIndexRecord, call: ParkedToolCall): Promise<Need
   const { message } = await composeAlert({ event: 'needsYou', run, call });
   return {
     id: call.toolCallId, kind: 'approval', runId: run.runId, project: run.projectName, task: run.title, since: call.createdAt, message, toolCallId: call.toolCallId,
-    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), ...(isServerQuestion(call.name) ? { form: { server: serverOf(call.name), message: String(call.input.message ?? ''), fields: Array.isArray(call.input.fields) ? call.input.fields : [] } } : {}), expiresAt: call.expiresAt,
+    critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, ...(!call.grant && !call.everyTime && !call.yours && !call.setup && call.runId && !isServerQuestion(call.name) ? { forRun: true, ...(call.suggestedRule ? { rule: call.suggestedRule } : {}) } : {}), atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), ...(isServerQuestion(call.name) ? { form: { server: serverOf(call.name), message: String(call.input.message ?? ''), fields: Array.isArray(call.input.fields) ? call.input.fields : [] } } : {}), expiresAt: call.expiresAt,
   };
 }
 
@@ -71,7 +72,7 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   return {
     runId: run.runId, sessionId: run.sessionId, project: run.projectName, projectId: projectIdOf(run.projectRoot), title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
     ...(run.ownCopy ? { ownCopy: true } : {}), model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
-    ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}),
+    ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}), ...(live && listQueuedSteer(run.runId).length ? { queued: listQueuedSteer(run.runId).map(({ id, text }) => ({ id, text })) } : {}),
   };
 }
 
@@ -98,10 +99,10 @@ const newestFirst = (a: Pick<SessionView, 'updatedAt' | 'sessionId'>, b: Pick<Se
  * One page of conversations, newest first. `cursor` is the last one of the previous page; `query` matches the name, the project,
  * and what the person asked or was answered in any run of the conversation.
  */
-export async function sessionPage(input: { cursor?: string; query?: string; archived?: boolean } = {}): Promise<{ sessions: SessionView[]; nextCursor: string | null }> {
+export async function sessionPage(input: { cursor?: string; query?: string; archived?: boolean; pinned?: boolean } = {}): Promise<{ sessions: SessionView[]; nextCursor: string | null }> {
   const all = await listRunRecords(isLive, Number.POSITIVE_INFINITY);
   const { records, titles } = await visibleRuns(all);
-  const put = await archivedIds();
+  const [put, pinned] = await Promise.all([archivedIds(), pinnedIds()]);
   const asked = (input.query ?? '').trim().toLowerCase();
   const said = new Map<string, string>();
   if (asked) for (const run of all) said.set(run.sessionId, `${said.get(run.sessionId) ?? ''}\n${run.request ?? ''}\n${run.answer ?? ''}`);
@@ -109,8 +110,9 @@ export async function sessionPage(input: { cursor?: string; query?: string; arch
   const latest = new Map<string, RunIndexRecord>();
   for (const run of records) if (!run.comparisonId && !latest.has(run.sessionId)) latest.set(run.sessionId, run);
   let rows = [...latest.values()].map((run): SessionView => ({
-    sessionId: run.sessionId, runId: run.runId, title: titles.get(run.sessionId) ?? run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt, ...(put.has(run.sessionId) ? { archived: true } : {}),
+    sessionId: run.sessionId, runId: run.runId, title: titles.get(run.sessionId) ?? run.title, project: run.projectName, state: run.state, needsLook: run.needsLook, live: isLive(run.runId), updatedAt: run.updatedAt, ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}),
   })).filter((row) => put.has(row.sessionId) === Boolean(input.archived));
+  if (input.pinned) rows = rows.filter((row) => row.pinned);
   if (asked) rows = rows.filter((row) => `${row.title}\n${row.project}\n${said.get(row.sessionId) ?? ''}`.toLowerCase().includes(asked));
   rows.sort(newestFirst);
   const cut = input.cursor?.indexOf('_') ?? -1;
@@ -121,6 +123,8 @@ export async function sessionPage(input: { cursor?: string; query?: string; arch
   const page = rows.slice(0, SESSIONS_SHOWN);
   return redactSecretsDeep({ sessions: page, nextCursor: rows.length > SESSIONS_SHOWN ? sessionKey(page[page.length - 1]!) : null }) as { sessions: SessionView[]; nextCursor: string | null };
 }
+
+const pinnedSessions = async () => (await sessionPage({ pinned: true })).sessions;
 
 export async function home(): Promise<HomeView> {
   const all = await listRunRecords(isLive, Number.POSITIVE_INFINITY);
@@ -137,7 +141,10 @@ export async function home(): Promise<HomeView> {
   for (const run of records) if (!run.comparisonId) first.set(run.sessionId, run.startedAt);
   const page = await sessionPage();
   const open = new Set(page.sessions.map((session) => session.runId));
-  const put = await archivedIds();
-  const runs = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => ({ ...runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt), ...(put.has(run.sessionId) ? { archived: true } : {}) }));
-  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: page.sessions, sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView;
+  const [put, pinned] = await Promise.all([archivedIds(), pinnedIds()]);
+  // Kept on top, wherever in the list it would be.
+  const kept = pinned.size ? await pinnedSessions() : [];
+  for (const session of kept) open.add(session.runId);
+  const runs = records.filter((run, index) => index < RUNS_SHOWN || open.has(run.runId)).map((run) => ({ ...runView(run, old.has(run.runId), hasEnded(run.state), waits.get(run.sessionId), (first.get(run.sessionId) ?? run.startedAt) < run.startedAt), ...(put.has(run.sessionId) ? { archived: true } : {}), ...(pinned.has(run.sessionId) ? { pinned: true } : {}) }));
+  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView;
 }

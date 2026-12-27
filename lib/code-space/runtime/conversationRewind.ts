@@ -1,7 +1,9 @@
 import { restoreSnapshot, snapshotForRun } from './snapshots/shadowGit';
 import { acquireWorkspaceLock, releaseWorkspaceLock, workspaceLockOwner } from './workspaceLock';
 import { restoreSessionRecords } from './sessionRecords';
-import { cutSessionThreadBefore, turnMarkFor } from './sessionThreadStore';
+import { cutContinuation } from './sessionContinuation';
+import { takeBackRuns } from './conversationList';
+import { cutSessionThreadBefore, turnMarkFor, turnMarksOf } from './sessionThreadStore';
 
 export type ConversationRewindOutcome =
   | { ok: true; snapshotId: string; restored: string[]; deleted: string[]; skipped: string[] }
@@ -40,7 +42,11 @@ export async function rewindConversation(args: {
     // The conversation is cut only after the files are back: a failed restore leaves both as they were.
     if (!outcome.ok) return { ok: false, reason: `The files could not be put back: ${outcome.reason}. Nothing was changed.` };
     await restoreSessionRecords(root, args.sessionId, runId);
+    const marks = await turnMarksOf(args.sessionId);
     await cutSessionThreadBefore(args.sessionId, args.ordinal);
+    // What an answer from a phone or by email goes on from ends at the same place, or it would bring the removed messages back.
+    await cutContinuation(args.sessionId, args.ordinal, marks.find((mark) => mark.ordinal === args.ordinal - 1)?.runId);
+    await takeBackRuns(marks.filter((mark) => mark.ordinal >= args.ordinal && mark.runId).map((mark) => mark.runId!));
     return { ok: true, snapshotId: snapshot.id, restored: outcome.restored, deleted: outcome.deleted, skipped: outcome.skipped };
   } finally {
     releaseWorkspaceLock(root, lockId);

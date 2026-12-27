@@ -1,7 +1,7 @@
 import { projectIdOf } from './projectId';
 import path from 'node:path';
 import { z } from 'zod';
-import { archiveConversations, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
+import { archiveConversations, pinConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
@@ -14,7 +14,7 @@ import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex
 import { answerAllQuestions, answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { PicturesSchema } from '@/lib/code-space/images/pictures';
 import { settleReview } from '@/lib/code-space/runtime/settleReview';
-import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
+import { editQueuedSteer, enqueueSteer, listQueuedSteer, removeQueuedSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { guardPath } from '@/lib/security/pathGuard';
 import { changeAccess } from '@/lib/code-space/runtime/changeAccess';
@@ -24,8 +24,10 @@ import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
 import { askToCompact } from '@/lib/code-space/runtime/contextControl';
 import { listBranches, switchBranch, type BranchChoice } from '@/lib/code-space/runtime/gitBranches';
 import { PublicError } from '@/lib/code-space/runtime/publicErrors';
-import { stopTasks } from '@/lib/code-space/runtime/taskBoard';
+import { messageTask, stopTasks } from '@/lib/code-space/runtime/taskBoard';
 import { isWatchingFinish, watchFinish } from './watchFinish';
+import { branchFrom, editMessage } from './goBack';
+import { getEventStore } from '@/lib/code-space/runtime';
 import { setFileChange } from './changes';
 import { askAside } from './aside';
 import { AttachmentsSchema, storeAttachments, storePictures, withFiles } from './attachments';
@@ -49,12 +51,23 @@ const text = z.string().trim().min(1).max(8_000);
 export const ACCESS_REQUEST = 'full-access';
 
 export const ActSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
+  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), /** For longer than once: until the run ends, or a rule kept for the project. */ keep: z.enum(['run', 'always']).optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
   z.strictObject({ do: z.literal('answers'), requestId, runId: id, answers: z.array(z.strictObject({ questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() })).min(1).max(20) }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
-  z.strictObject({ do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
+  z.strictObject({
+    do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional(),
+    /** While it works: cut in now. Otherwise the message waits for the agent's next step and can still be changed. */
+    now: z.boolean().optional(),
+    /** For this message and those after it. A working run keeps what it has. */
+    mode: z.enum(['ask', 'plan', 'code']).optional(), model: z.enum(PHONE_MODELS).optional(), thinking: z.boolean().optional(),
+  }),
+  z.strictObject({ do: z.literal('queued'), requestId, runId: id, id, to: z.enum(['edit', 'remove', 'now']), text: text.optional() }),
+  z.strictObject({ do: z.literal('edit'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
+  z.strictObject({ do: z.literal('branch'), requestId, runId: id, text }),
+  z.strictObject({ do: z.literal('pin'), requestId, sessionId: id, on: z.boolean() }),
+  z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
@@ -118,8 +131,9 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (call.setup) return no('at_mac', 'This has to be set up at your Mac.');
       if (confirmed !== action.toolCallId && isCritical(call, await projectRootForRun(call.runId))) return no('confirm', 'Confirm this one with your passkey.');
       if (action.site && !call.grant) return no('not_possible', 'This can only be approved once.');
-      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.site ? 'session' : 'once', ...(action.values ? { values: action.values } : {}) });
-      return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : action.site ? 'Approved. The site is allowed for this run.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
+      if (action.keep && (call.everyTime || call.grant || (action.keep === 'always' && !call.suggestedRule))) return no('not_possible', 'This can only be approved once.');
+      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.keep === 'always' ? 'always' : action.site || action.keep ? 'session' : 'once', ...(action.values ? { values: action.values } : {}) });
+      return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : action.site ? 'Approved. The site is allowed for this run.' : action.keep === 'always' ? 'Approved, and always in this project.' : action.keep ? 'Approved until this work ends.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
     }
     case 'decline': {
       const call = getParkedToolCall(action.toolCallId);
@@ -152,17 +166,24 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (action.do === 'say' && isLive(action.runId)) {
         try {
           // A message reaches a working agent as words, so its pictures go as files the agent opens.
-          enqueueSteer(action.runId, withFiles(words, await storePictures(action.images ?? [])), 'steer');
+          const message = enqueueSteer(action.runId, withFiles(words, await storePictures(action.images ?? [])), action.now ? 'steer' : 'queue');
+          await getEventStore().emit({ type: 'user.steering', runId: action.runId, payload: message });
         } catch (error) {
           return no('not_possible', (error as Error).message);
         }
-        return yes('Sent. The agent reads it now.', action.runId);
+        return yes(action.now ? 'Sent. The agent reads it now.' : 'Queued. The agent reads it at its next step.', action.runId);
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined);
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}) } } : {});
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
+    case 'queued': return changeQueued(action);
+    case 'edit': return editMessage(action.runId, withFiles(action.text, await storeAttachments(action.files ?? [])), action.images);
+    case 'branch': return branchFrom(action.runId, action.text);
+    case 'pin':
+      await pinConversation(action.sessionId, action.on);
+      return yes(action.on ? 'Kept on top.' : 'No longer kept on top.');
     case 'finish':
       if (!isLive(action.runId)) return no('gone', 'The run had already ended.');
       requestFinish(action.runId);
@@ -215,9 +236,31 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (!run) return no('gone', 'That session is no longer in the list.');
       return (await stopTasks(run.sessionId, action.runId, action.task)) > 0 ? yes('Stopped.') : no('gone', 'It had already ended.');
     }
+    case 'task_note': {
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That session is no longer in the list.');
+      const sent = await messageTask(run.sessionId, action.runId, action.task, action.text);
+      return sent.ok ? yes('Sent. The helper reads it at its next step.') : no('not_possible', sent.text);
+    }
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
   }
+}
+
+/** A message that still waits for the agent's next step: changed, taken back, or sent in at once. */
+async function changeQueued(action: Extract<Act, { do: 'queued' }>): Promise<ActResult> {
+  const waiting = isLive(action.runId) ? listQueuedSteer(action.runId).find((item) => item.id === action.id) : undefined;
+  if (!waiting) return no('gone', 'The agent has already read that message.');
+  if (action.to === 'edit') {
+    if (!action.text) return no('empty', 'Write the message first.');
+    editQueuedSteer(action.runId, action.id, action.text);
+    await getEventStore().emit({ type: 'user.steering.edited', runId: action.runId, payload: { id: action.id, text: action.text } });
+  } else {
+    removeQueuedSteer(action.runId, action.id);
+    await getEventStore().emit({ type: 'user.steering.removed', runId: action.runId, payload: { id: action.id } });
+    if (action.to === 'now') enqueueSteer(action.runId, waiting.text, 'steer');
+  }
+  return yes(action.to === 'edit' ? 'Changed.' : action.to === 'now' ? 'Sent. The agent reads it now.' : 'Taken back.');
 }
 
 /** What is wrong with an answer, in words, or null. */

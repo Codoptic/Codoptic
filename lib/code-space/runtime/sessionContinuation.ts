@@ -104,6 +104,33 @@ export async function latestContinuation(sessionId: string): Promise<string | nu
   return (await readFile(fileFor(sessionId)))?.runId ?? null;
 }
 
+/** The messages before the person's message `ordinal` (1-based). */
+function messagesBefore(messages: AgentRuntimeRequest['messages'], ordinal: number): AgentRuntimeRequest['messages'] {
+  let seen = 0;
+  const at = messages.findIndex((message) => message.role === 'user' && ++seen === ordinal);
+  return at < 0 ? messages : messages.slice(0, at);
+}
+
+/** The conversation went back to before the person's message `ordinal`. It goes on from there, as the run `runId` left it. */
+export async function cutContinuation(sessionId: string, ordinal: number, runId?: string): Promise<void> {
+  const file = fileFor(sessionId);
+  await withFileLock(file, async () => {
+    const record = await readFile(file);
+    if (!record) return;
+    const cut: Continuation = { ...record, runId: runId ?? record.runId, request: { ...record.request, messages: messagesBefore(record.request.messages, ordinal) }, questions: [], answers: {}, planPath: undefined };
+    await writeFileAtomic(file, JSON.stringify(cut), 0o600);
+  });
+}
+
+/** A new conversation goes on from what `source` was after the person's message `ordinal` was answered. False when nothing is kept of it. */
+export async function branchContinuation(source: string, target: string, ordinal: number, runId: string): Promise<boolean> {
+  const record = await readFile(fileFor(source));
+  if (!record) return false;
+  const branch: Continuation = { ...record, runId, request: { ...record.request, sessionId: target, messages: messagesBefore(record.request.messages, ordinal + 1) }, questions: [], answers: {}, planPath: undefined, savedAt: Date.now() };
+  await withFileLock(fileFor(target), () => writeFileAtomic(fileFor(target), JSON.stringify(branch), 0o600));
+  return true;
+}
+
 /** The first question without an answer, with its place among them. */
 export function nextQuestion(record: Continuation): { question: CodeSpaceClarifyingQuestion; number: number; of: number } | null {
   const index = record.questions.findIndex((question) => !record.answers[question.id]);
@@ -164,9 +191,11 @@ export interface AwayRun {
   /** The proposed changes of this very run were kept or dropped. Its new events come after `sequence`. */
   decision?: 'confirm' | 'cancel';
   sequence?: number;
+  /** The conversation first went back to before this run's message: an open page takes the same messages out. */
+  wentBackTo?: string;
 }
 
-const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number(), restarted: z.boolean().optional(), decision: z.enum(['confirm', 'cancel']).optional(), sequence: z.number().optional() }));
+const AwayRunSchema = z.array(z.object({ sessionId: z.string(), fromRunId: z.string(), runId: z.string(), text: z.string(), startedAt: z.number(), restarted: z.boolean().optional(), decision: z.enum(['confirm', 'cancel']).optional(), sequence: z.number().optional(), wentBackTo: z.string().optional() }));
 const AWAY_KEPT = 100;
 const awayFile = () => path.join(folder(), '_away.json');
 
@@ -183,7 +212,14 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
   }
 }
 
-export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }): Promise<ContinueResult> {
+export interface ContinueMore {
+  /** What the person chose for this message and those after it. */
+  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId'>>;
+  /** The conversation was just taken back to before the run `to`; `from` was its newest run until then. */
+  wentBack?: { to: string; from: string };
+}
+
+export async function continueSession(sessionId: string, runId: string, say?: string | { build: true }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }, more: ContinueMore = {}): Promise<ContinueResult> {
   const file = fileFor(sessionId);
   const record = await withFileLock(file, async () => {
     const found = await readFile(file);
@@ -196,10 +232,11 @@ export async function continueSession(sessionId: string, runId: string, say?: st
     if (!(await readFile(file))) await writeFileAtomic(file, JSON.stringify(record), 0o600);
   });
 
+  const providerId = more.setup?.providerId ?? record.request.providerId;
   if (record.hadKey) {
     const { resolveProviderCredentials } = await import('./run/shared');
-    const credentials = await resolveProviderCredentials(record.request.projectRoot, { providerId: record.request.providerId, apiKey: '', endpoint: record.request.endpoint }).catch(() => ({ apiKey: '' }));
-    if (!credentials.apiKey && record.request.providerId !== 'local') {
+    const credentials = await resolveProviderCredentials(record.request.projectRoot, { providerId, apiKey: '', endpoint: record.request.endpoint }).catch(() => ({ apiKey: '' }));
+    if (!credentials.apiKey && providerId !== 'local') {
       await putBack();
       return { ok: false, reason: 'needs_key', message: 'This conversation used an API key typed in the page, which is never saved. Continue it in Codoptic.' };
     }
@@ -216,13 +253,13 @@ export async function continueSession(sessionId: string, runId: string, say?: st
     const emit = (event: AgentSSEEvent) => {
       if (!started && event.type === 'structured_event' && event.event.type === 'run.created' && event.event.runId) {
         started = event.event.runId;
-        void noteAwayRun({ sessionId, fromRunId: runId, runId: started, text: woken?.notice ?? shown, startedAt: Date.now(), ...(woken ? { restarted: true } : {}) }).catch(() => undefined);
+        void noteAwayRun({ sessionId, fromRunId: more.wentBack?.from ?? runId, ...(more.wentBack ? { wentBackTo: more.wentBack.to } : {}), runId: started, text: woken?.notice ?? shown, startedAt: Date.now(), ...(woken ? { restarted: true } : {}) }).catch(() => undefined);
         trackRun(started, { projectName: record.request.projectName, headless: false });
         resolve({ ok: true, runId: started });
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
     // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
-    void start({ ...record.request, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...record.request, ...more.setup, autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

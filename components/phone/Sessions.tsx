@@ -81,9 +81,9 @@ const dayOf = (at: number) => new Date(at).setHours(0, 0, 0, 0);
 export function groups(sessions: readonly SessionView[], now: number): Array<{ name: string; sessions: SessionView[] }> {
   const today = dayOf(now);
   const yesterday = dayOf(today - 1);
-  const found = new Map<string, SessionView[]>([['Working', []], ['Today', []], ['Yesterday', []], ['Earlier', []]]);
+  const found = new Map<string, SessionView[]>([['Pinned', []], ['Working', []], ['Today', []], ['Yesterday', []], ['Earlier', []]]);
   for (const session of sessions) {
-    const name = session.live ? 'Working' : session.updatedAt >= today ? 'Today' : session.updatedAt >= yesterday ? 'Yesterday' : 'Earlier';
+    const name = session.pinned ? 'Pinned' : session.live ? 'Working' : session.updatedAt >= today ? 'Today' : session.updatedAt >= yesterday ? 'Yesterday' : 'Earlier';
     found.get(name)!.push(session);
   }
   return [...found].filter(([, list]) => list.length).map(([name, list]) => ({ name, sessions: list }));

@@ -154,6 +154,8 @@ export interface AwayRun {
   restarted?: boolean;
   decision?: 'confirm' | 'cancel';
   sequence?: number;
+  /** The conversation went back to before this run's message first. */
+  wentBackTo?: string;
 }
 
 /** Runs started from a phone or by email, or by a server that came back. Empty when the server cannot be reached: the page asks again later. */

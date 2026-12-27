@@ -112,7 +112,7 @@ export function PhoneApp() {
   return (
     <>
       {place.run && feed ? (
-        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} onProject={(view) => run?.projectId && go({ tab: 'sessions', run: null, project: { id: run.projectId, name: run.project, view } })} />
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} onGo={go} />
       ) : place.project ? (
         <ProjectScreen project={place.project} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onView={(view) => go({ ...place, project: { ...place.project!, view } }, true)} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} />
       ) : place.settings ? (

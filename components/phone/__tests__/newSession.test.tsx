@@ -1,7 +1,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { matching, NewSession, slashAt } from '../NewSession';
+import { NewSession } from '../NewSession';
+import { matching, signAt } from '../Suggest';
+
+const slashAt = (text: string, caret: number) => signAt('/', text, caret);
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

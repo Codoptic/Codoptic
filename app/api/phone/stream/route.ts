@@ -86,7 +86,8 @@ export async function GET(req: Request) {
         feed.add(event);
         feedTimer ??= setTimeout(push, FEED_AFTER_MS);
         // An approval that was answered changes what needs the person without changing the run's state.
-        if (event.type.startsWith('tool.approv') || event.type === 'tool.rejected') sendHome();
+        // So does a message that was read, changed or taken back.
+        if (event.type.startsWith('tool.approv') || event.type === 'tool.rejected' || event.type.startsWith('user.steering')) sendHome();
       }), () => clearTimeout(feedTimer));
       for (const event of await store.list(runId)) feed.add(event);
       loading = false;

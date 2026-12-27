@@ -1,13 +1,12 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CommandSheet } from '../CommandSheet';
 import { TasksRow, TasksSheet, type TaskItem } from '../Tasks';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const task = (change: Partial<TaskItem> = {}): TaskItem => ({ id: 'command:abc', kind: 'command', title: 'npm test', startedAt: Date.now() - 120_000, canStop: true, ...change });
 
-describe('helpers and commands at work, and the phone’s commands', () => {
+describe('helpers and commands at work', () => {
   let root: Root;
   let host: HTMLDivElement;
   let bodies: Array<Record<string, unknown>>;
@@ -38,25 +37,14 @@ describe('helpers and commands at work, and the phone’s commands', () => {
     expect(bodies).toEqual([expect.objectContaining({ do: 'task_stop', runId: 'r', task: 'command:abc' })]);
   });
 
-  it('a loop asks for what to repeat, then sends the same request the Mac would', async () => {
-    act(() => root.render(<CommandSheet run={{ runId: 'r', project: 'p', title: 't' } as never} live usage="Usage: 1 turn" onClose={() => {}} onChanges={() => {}} onSaid={() => {}} />));
-    await act(async () => (button('Loop') as HTMLButtonElement).click());
-    expect((button('Start repeating') as HTMLButtonElement).disabled).toBe(true);
-    const box = host.querySelector('textarea')!;
-    act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'check the deploy');
-      box.dispatchEvent(new Event('input', { bubbles: true }));
-    });
-    await act(async () => (button('Start repeating') as HTMLButtonElement).click());
-    await act(async () => undefined);
-    expect(bodies).toEqual([expect.objectContaining({ do: 'say', runId: 'r' })]);
-    expect(String(bodies[0]!.text)).toMatch(/^check the deploy\n\n\(Do this again at a pace that fits it/);
-  });
-
-  it('Usage shows the run’s usage line without sending anything', async () => {
-    act(() => root.render(<CommandSheet run={{ runId: 'r', project: 'p', title: 't' } as never} live usage="Usage: 1 turn" onClose={() => {}} onChanges={() => {}} onSaid={() => {}} />));
-    await act(async () => (button('Usage') as HTMLButtonElement).click());
-    expect(document.body.textContent).toContain('Usage: 1 turn');
-    expect(bodies).toEqual([]);
+  it('sends a helper a note, and offers none for a command', async () => {
+    const tasks = [task({ id: 'helper:1', kind: 'helper', title: 'Reader' }), task()];
+    act(() => root.render(<TasksSheet runId="r" tasks={tasks} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+    expect(document.querySelectorAll('button[aria-label^="Tell "]')).toHaveLength(1);
+    act(() => document.querySelector<HTMLButtonElement>('button[aria-label^="Tell "]')!.click());
+    const box = document.querySelector<HTMLInputElement>('input')!;
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'skip the tests folder'); box.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => (button('Send') as HTMLButtonElement).click());
+    expect(bodies).toEqual([expect.objectContaining({ do: 'task_note', task: 'helper:1', text: 'skip the tests folder' })]);
   });
 });

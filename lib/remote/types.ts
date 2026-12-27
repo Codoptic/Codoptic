@@ -20,6 +20,10 @@ export interface NeedView {
   critical?: boolean;
   /** "Allow this site for this run" is possible. */
   site?: string;
+  /** This exact action can be allowed until the run ends. */
+  forRun?: boolean;
+  /** The rule "always" would save for this project. */
+  rule?: string;
   /** Can only be done at the Mac. */
   atMac?: boolean;
   /** Something to do on the live screen, not a permission. */
@@ -53,6 +57,10 @@ export interface RunView {
   ownCopy?: boolean;
   /** Its conversation is put away under Archived. */
   archived?: boolean;
+  /** Its conversation is kept on top of the list. */
+  pinned?: boolean;
+  /** Messages sent while it works that it has not read yet. */
+  queued?: Array<{ id: string; text: string }>;
   /** The conversation's name: the one the person gave it, or what it was first asked. */
   title: string;
   mode: string;
@@ -95,6 +103,7 @@ export interface SessionView {
   updatedAt: number;
   /** Put away under Archived. */
   archived?: boolean;
+  pinned?: boolean;
 }
 
 /** An earlier run of a conversation, read when the person scrolls up to it. */

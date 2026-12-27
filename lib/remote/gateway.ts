@@ -32,7 +32,7 @@ const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands)$/,
-  /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier)?$/,
+  /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier|\/export)?$/,
   // What helpers and commands are at work in a run. Read only.
   /^\/api\/phone\/runs\/[^/]{1,200}\/tasks$/,
   // The loop journal of a run's conversation, and the research reports on this Mac. Read only.
