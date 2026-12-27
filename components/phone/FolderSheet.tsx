@@ -2,7 +2,7 @@
 
 import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, House, Loader2, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button, Dialog, IconButton, Segmented } from '@/components/ui';
+import { Button, Dialog, Segmented } from '@/components/ui';
 import type { FolderView, PhoneProject } from '@/lib/remote/types';
 import { send } from './connection';
 
@@ -70,6 +70,8 @@ export function FolderSheet({ projects, chosen, live, onChoose, onClose }: { pro
   const steps = at ? at.split('/') : [];
   const here = steps.at(-1) ?? 'Home';
   const recent = words ? projects.filter((item) => `${item.name} ${item.folder}`.toLowerCase().includes(words.toLowerCase())) : projects;
+  // A search lists the projects used before on top, so they are not listed again below.
+  const found = listing?.folders.filter((folder) => !words || !recent.some((item) => `${item.folder}/${item.name}` === `~/${folder.path}`)) ?? [];
   const actions = naming !== null ? (
     <form className="w-full space-y-3" onSubmit={(event) => { event.preventDefault(); if (naming.trim() && live) void take({ do: 'create', path: at, name: naming.trim() }); }}>
       <label className="block text-sm font-medium text-ink-200">New project in {here}
@@ -122,7 +124,7 @@ export function FolderSheet({ projects, chosen, live, onChoose, onClose }: { pro
           {(words || view === 'mac') && !listing && !problem && <p role="status" className="flex items-center gap-2 px-3 py-4 text-sm text-ink-400"><Loader2 size={16} aria-hidden className="motion-safe:animate-spin" />{words ? 'Searching' : 'Opening'}…</p>}
           {listing && (words || view === 'mac') && (
             <ul aria-label={words ? 'Found' : here}>
-              {listing.folders.map((folder) => {
+              {found.map((folder) => {
                 const Icon = folder.repo ? FolderGit2 : Folder;
                 return (
                   <li key={folder.path} className="flex items-center">
@@ -131,7 +133,7 @@ export function FolderSheet({ projects, chosen, live, onChoose, onClose }: { pro
                       <span className="min-w-0 flex-1"><span className="block truncate text-base leading-6 text-ink-100">{folder.name}</span>{words && <span className="block truncate text-[13px] leading-5 text-ink-400">~/{folder.path.split('/').slice(0, -1).join('/')}</span>}</span>
                       {!folder.repo && <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" />}
                     </button>
-                    {folder.repo && <IconButton icon={Check} label={`Use ${folder.name}`} tip="Use this project" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void take({ do: 'open', path: folder.path })} />}
+                    {folder.repo && <Button aria-label={`Use ${folder.name}`} className="min-h-11 shrink-0 !text-accent" disabled={!live || busy} onClick={() => void take({ do: 'open', path: folder.path })}>Use</Button>}
                   </li>
                 );
               })}
