@@ -1182,6 +1182,18 @@ export function longWriteText(reply: string): string {
   return lines.slice(from).join('\n');
 }
 
+const CALL_CLOSERS = '(?:[^\\S\\n]*</(?:parameter|function|tool_call|invoke|function_calls)>\\s*)';
+const CLOSERS_FIRST = new RegExp(`^\\s*${CALL_CLOSERS}+`);
+const CLOSERS_LAST = new RegExp(`(^|\\n)${CALL_CLOSERS}*[^\\S\\n]*</tool_call>\\s*$`);
+
+/**
+ * Text without the tags that close a tool call, where a file starts or ends. The model closes the call it thinks it is in after
+ * the end line, and those tags became the first lines of the next file; it could not take them out with edit_file either, since
+ * the same tags inside a call end the call (dls rebuild of 27 December 2026: eight calls to remove three lines).
+ */
+export const withoutLeadingClosers = (text: string): string => text.replace(CLOSERS_FIRST, '');
+export const withoutTrailingClosers = (text: string): string => text.replace(CLOSERS_LAST, '$1');
+
 /** New files in a run (made before plus listed now, their text to follow) from which each further one goes to a writer. */
 export const WRITER_FANOUT_MIN = 3;
 

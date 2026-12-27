@@ -6,7 +6,7 @@ import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { declaredRequirement } from './implementationContract';
 import { isTestPath, workspaceHasValidationSync } from './completionEvidence';
 import { isNonCode } from './validationBaseline';
-import { ranNoTests } from './checkCommands';
+import { isRecognisedCheckCommand, ranNoTests } from './checkCommands';
 import { writeFileAtomic } from './atomicWrite';
 import type { ToolExecutionResult } from './tools/context';
 import { commandResult, printedCodes, provenCommands, validationRuns, type RanLine } from './commandProof';
@@ -290,7 +290,11 @@ export class WorkTracker {
     const onlyFiles = proven.every((item) => item.kind === 'file' || item.kind === 'tool');
     const source = proven.find((item): item is Extract<RequirementEvidence, { kind: 'file' }> => item.kind === 'file' && !isNonCode(item.path));
     if (onlyFiles && source && this.root && workspaceHasValidationSync(this.root)) {
-      return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
+      // The check it would be sent to run may have passed already: then that run is the proof. Sent back, the model cited it in
+      // prose, was refused again, and spent three replies on one mark (dls rebuild of 27 December 2026).
+      const passed = this.checkPassedSince(Math.max(cutoff, source.seq));
+      if (passed) (proven as RequirementEvidence[]).push(passed);
+      else return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
     }
     const absent = this.namedButAbsent(requirement.text);
     if (absent.length) {
@@ -316,6 +320,16 @@ export class WorkTracker {
       if (existsSync(path.join(root, file)) || edited.some((one) => one === file || one.endsWith(`/${file}`))) return false;
       return spawnSync('git', ['cat-file', '-e', `HEAD:./${file}`], { cwd: root }).status !== 0;
     });
+  }
+
+  /** The latest recognised check (test, build, typecheck, lint) shown to pass after `seq`. */
+  private checkPassedSince(seq: number): Extract<RequirementEvidence, { kind: 'command' }> | null {
+    for (const command of provenCommands(this.ran(), seq, this.root, Infinity)) {
+      if (!isRecognisedCheckCommand(command)) continue;
+      const latest = commandResult(command, this.ran(), this.root);
+      if (latest.state === 'passed' && latest.seq > seq) return { kind: 'command', command, seq: latest.seq };
+    }
+    return null;
   }
 
   private cutoffFor(files: string[]): number {

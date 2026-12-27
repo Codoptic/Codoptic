@@ -353,6 +353,27 @@ describe('WorkTracker: a file alone proves only what is not source code (F1, F3)
     }
   });
 
+  it('takes a check that already passed after the edit as the proof for a source file, and not an older or a failed one', async () => {
+    const root = await project(true);
+    try {
+      const tracker = await WorkTracker.open(root, 'f1-passed', feature());
+      run(tracker, 'npm test');
+      edit(tracker, 'src/guards.ts');
+      const mark = () => tracker.mark({ id: 'R1', status: 'met', evidence: [{ file: 'src/guards.ts' }] });
+      expect(mark().ok).toBe(false);
+      run(tracker, 'node scripts/print.js');
+      expect(mark().ok).toBe(false);
+      run(tracker, 'npm test');
+      run(tracker, 'npm test', { content: '1 failing', command: 'npm test', exitCode: 1 });
+      expect(mark().ok).toBe(false);
+      run(tracker, 'npm test');
+      const met = mark();
+      expect(met.ok && met.message).toMatch(/proven by: .*src\/guards\.ts.*npm test/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('accepts a file alone for docs, and for source when the project has no check', async () => {
     const withCheck = await project(true);
     const bare = await project(false);

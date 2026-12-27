@@ -129,6 +129,24 @@ describe('a file written with create_files more: true', () => {
     expect(begun.slice(0, 3)).toEqual([undefined, `${LONG_WRITE_START}\n`, undefined]);
   });
 
+  it('keeps the tags that close a tool call out of the files around them', async () => {
+    const closers = '</parameter>\n</function>\n</tool_call>';
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', reason: 'a' }, { path: 'b.js', reason: 'b' }, { path: 'c.html', reason: 'c' }] } }] }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\nconst a = 1;\n${LONG_WRITE_END}\n${closers}` }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\nconst b = 2;\n${closers}\n${LONG_WRITE_END}\n` }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\n<config>\n<function>\n<parameter>x</parameter>\n</function>\n</config>\n${LONG_WRITE_END}\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote them.' } }] }),
+    ];
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' }));
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write a.js, b.js and c.html');
+    await loop.run(context(), { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+    expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('const a = 1;\n');
+    expect(await readFile(path.join(tmpDir, 'b.js'), 'utf8')).toBe('const b = 2;\n');
+    expect(await readFile(path.join(tmpDir, 'c.html'), 'utf8')).toBe('<config>\n<function>\n<parameter>x</parameter>\n</function>\n</config>\n');
+  });
+
   it('takes a marked file that comes right after the tools were given back', async () => {
     const remark = (text: string) => turn({ stopReason: 'end_turn', text });
     const replies: AssistantTurn[] = [

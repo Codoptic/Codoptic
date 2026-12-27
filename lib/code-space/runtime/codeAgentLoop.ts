@@ -7,7 +7,7 @@ import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
-import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText } from './tools/editTools';
+import { LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutTrailingClosers } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog, isLoadableTool } from './tools/specs';
@@ -1310,7 +1310,7 @@ export class CodeAgentLoop {
     // The end line closes this file; with more files to follow, what comes after it starts the next.
     const endAt = longWriteEnd(text);
     const finished = endAt !== -1;
-    const remainder = finished ? text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '') : '';
+    const remainder = finished ? withoutLeadingClosers(text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '')) : '';
     if (finished) text = text.slice(0, endAt);
     const rewriting = Boolean(write.replace);
     const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
@@ -1418,7 +1418,8 @@ export class CodeAgentLoop {
     }
     // A model that wraps the file in a code fence despite being asked not to: the fence is not part of the file.
     if (write.replies === 1 || rewriting) text = text.replace(/^\s*```[\w.-]*\n/, '');
-    if (finishedHere) text = text.replace(/\n```\s*$/, '\n');
+    if (!started) text = withoutLeadingClosers(text);
+    if (finishedHere) text = withoutTrailingClosers(text).replace(/\n```\s*$/, '\n');
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
     if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);
     if (finishedHere && text && !text.endsWith('\n')) text += '\n';
