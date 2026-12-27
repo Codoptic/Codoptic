@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { withFileLock } from '@/lib/code-space/runtime/fileLock';
 import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
 import { PROVIDER_POOL } from './credentials';
 import type { ProviderId } from './types';
@@ -44,18 +45,20 @@ export function savedProviderEntries(id: string): Array<{ key: string; name: str
 /** Saves or replaces a provider's key. Returns a reason when the key's shape is wrong; the reason never repeats the key. */
 export async function saveProviderKey(id: ProviderId, key: string): Promise<string | null> {
   if (!KEY.test(key)) return 'A key is 8 to 500 characters with no spaces or line breaks.';
-  const store = readStore();
-  await writeFileAtomic(savedKeysFile(), `${JSON.stringify({ ...store, [id]: key }, null, 2)}\n`, 0o600);
+  // One change at a time: two saved together would each write back the list without the other.
+  await withFileLock(savedKeysFile(), () => writeFileAtomic(savedKeysFile(), `${JSON.stringify({ ...readStore(), [id]: key }, null, 2)}\n`, 0o600));
   return null;
 }
 
 /** Removes the saved key for a provider. The environment's key, if any, is not touched. */
 export async function removeProviderKey(id: ProviderId): Promise<boolean> {
-  const store = readStore();
-  if (!(id in store)) return false;
-  delete store[id];
-  await writeFileAtomic(savedKeysFile(), `${JSON.stringify(store, null, 2)}\n`, 0o600);
-  return true;
+  return withFileLock(savedKeysFile(), async () => {
+    const store = readStore();
+    if (!(id in store)) return false;
+    delete store[id];
+    await writeFileAtomic(savedKeysFile(), `${JSON.stringify(store, null, 2)}\n`, 0o600);
+    return true;
+  });
 }
 
 export type ProviderKeyState = 'env' | 'saved' | 'none';

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { resolveProviderApiKey } from '../credentials';
-import { providerKeyState, removeProviderKey, saveProviderKey, savedKeysFile } from '../savedKeys';
+import { providerKeyState, removeProviderKey, savedProviderKey, saveProviderKey, savedKeysFile } from '../savedKeys';
 
 const KEY = 'sk-saved-canary-0123456789';
 let dir = '';
@@ -52,5 +52,10 @@ describe('model provider keys saved from Settings', () => {
     expect(await removeProviderKey('openai')).toBe(true);
     expect(await removeProviderKey('openai')).toBe(false);
     expect(resolveProviderApiKey('openai')).toBe('sk-environment-key-0123456789');
+  });
+
+  it('keeps both of two keys saved at the same moment', async () => {
+    await Promise.all([saveProviderKey('openai', 'first-key-1234'), saveProviderKey('mistral', 'second-key-1234')]);
+    expect([savedProviderKey('openai'), savedProviderKey('mistral')]).toEqual(['first-key-1234', 'second-key-1234']);
   });
 });

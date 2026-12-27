@@ -30,7 +30,7 @@ export interface PtySession {
 
 export type PtyOutputEvent = { kind: 'data'; chunk: string; end: number } | { kind: 'exit'; code: number; end: number };
 
-const MAX_SESSIONS = 16;
+export const MAX_SESSIONS = 16;
 const IDLE_TTL_MS = 30 * 60 * 1000;
 /** A phone's terminal closes after this long with no input and no output. Long, because a build can be silent for an hour and a person comes back the next morning. */
 export const PHONE_IDLE_MS = 24 * 60 * 60 * 1000;
@@ -89,7 +89,7 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
   const map = sessionMap();
   if (map.size >= MAX_SESSIONS) {
     // A phone's terminal is kept while a laptop or agent shell can go instead.
-    const oldest = [...map.values()].sort((a, b) => Number(!!a.phoneId) - Number(!!b.phoneId) || a.lastActiveAt - b.lastActiveAt)[0];
+    const oldest = [...map.values()].sort((a, b) => Number(a.exitedAt === undefined) - Number(b.exitedAt === undefined) || Number(!!a.phoneId) - Number(!!b.phoneId) || a.lastActiveAt - b.lastActiveAt)[0];
     if (oldest) disposePtySession(oldest.id);
   }
 

@@ -4,6 +4,7 @@ import {
   createPtySession,
   disposePtySession,
   listPtySessions,
+  MAX_SESSIONS,
   readPtySession,
   resizePtySession,
   writePtySession,
@@ -79,6 +80,8 @@ export function openPhoneTerminal(phoneId: string, root: string, name: string, c
   if (phoneTerminalsOf(phoneId).length >= MAX_PHONE_TERMINALS) {
     return { ok: false, code: 'limit', said: `${MAX_PHONE_TERMINALS} terminals are already open from your phone. Close one to open another.` };
   }
+  // Making room would close the shell used least, and that can be an agent's server at work.
+  if (listPtySessions().filter((session) => session.exitedAt === undefined).length >= MAX_SESSIONS) return { ok: false, code: 'limit', said: 'Your Mac has as many terminals open as it can. Close one first.' };
   try {
     const session = createPtySession(root, cols, rows, undefined, phoneId);
     return { ok: true, said: `Opened a terminal in ${name}.`, terminal: infoOf(session) };

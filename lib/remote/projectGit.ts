@@ -85,6 +85,12 @@ async function defaultBranchOf(root: string, branches: BranchChoice[]): Promise<
   return ['main', 'master'].find((name) => branches.some((branch) => branch.name === name)) ?? null;
 }
 
+/** The branch the remote itself calls its default. Asked for before a push, because a project made here may never have been told. */
+async function defaultOnRemote(root: string, remote: string, known: string | null): Promise<string | null> {
+  const answer = await runGit(root, ['ls-remote', '--symref', remote, 'HEAD'], { timeout: 20_000 }).catch(() => '');
+  return /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(answer)?.[1] ?? known;
+}
+
 async function remoteFor(root: string, branch: string): Promise<string | null> {
   const linked = await configOf(root, `branch.${branch}.remote`);
   if (linked) return linked;
@@ -141,6 +147,10 @@ export interface DiffView { path: string; diff: string; cut: boolean }
 async function addedText(root: string, file: string): Promise<string> {
   const full = await resolveWorkspacePath(root, file, { allowMissing: true });
   if (!full) throw new GitRefusal('outside', 'That file is outside the project.', 400);
+  // What git would keep for a link is where it points, never what is there.
+  const lexical = path.join(root, file);
+  if ((await fs.lstat(lexical).catch(() => null))?.isSymbolicLink()) return `diff --git a/${file} b/${file}\nnew file mode 120000\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1 @@\n+${await fs.readlink(lexical)}\n`;
+  if (isSecretFilePath(path.relative(await fs.realpath(root), full))) throw new GitRefusal('secret', 'That leads to a secret file, so it is not shown.', 403);
   const stat = await fs.stat(full).catch(() => null);
   if (!stat?.isFile()) return '';
   if (stat.size > 5 * 1024 * 1024) return `Not shown: ${file} is too large for a phone.`;
@@ -398,11 +408,11 @@ async function push(root: string, confirmDefault: boolean): Promise<GitResult> {
   await requireTop(root);
   const branch = await currentBranch(root);
   if (!branch) throw new GitRefusal('detached', 'Not on a branch. Switch to a branch first.', 409);
-  const defaultBranch = await defaultBranchOf(root, await listBranches(root).then((list) => list ?? []));
-  // The default branch goes up only after the person confirms it in the page.
-  if (branch === defaultBranch && !confirmDefault) throw new GitRefusal('confirm_default', `${branch} is the default branch. Push it?`, 409);
   const remote = await remoteFor(root, branch);
   if (!remote) throw new GitRefusal('no_remote', 'There is no remote to push to yet. Add one on your Mac.', 409);
+  const defaultBranch = await defaultOnRemote(root, remote, await defaultBranchOf(root, await listBranches(root).then((list) => list ?? [])));
+  // The default branch goes up only after the person confirms it in the page.
+  if (branch === defaultBranch && !confirmDefault) throw new GitRefusal('confirm_default', `${branch} is the default branch. Push it?`, 409);
   return pushTo(root, branch, remote, defaultBranch);
 }
 
@@ -506,9 +516,10 @@ async function openPull(root: string, action: Extract<GitAction, { do: 'open_pul
   await requireTop(root);
   const branch = await currentBranch(root);
   if (!branch) throw new GitRefusal('detached', 'Not on a branch. Switch to a branch first.', 409);
-  const defaultBranch = await defaultBranchOf(root, await listBranches(root).then((list) => list ?? []));
-  if (branch === defaultBranch) throw new GitRefusal('default', 'Make a new branch first. A pull request needs its own branch.', 409);
+  const known = await defaultBranchOf(root, await listBranches(root).then((list) => list ?? []));
   const remote = await remoteFor(root, branch);
+  const defaultBranch = remote ? await defaultOnRemote(root, remote, known) : known;
+  if (branch === defaultBranch) throw new GitRefusal('default', 'Make a new branch first. A pull request needs its own branch.', 409);
   if (!remote) throw new GitRefusal('no_remote', 'There is no remote to push to yet. Add one on your Mac.', 409);
   // The branch goes up first, so the pull request has something to show. Pushing an up-to-date branch is a no-op.
   await pushTo(root, branch, remote, defaultBranch);
@@ -554,7 +565,9 @@ export function cleanMessage(text: string): string {
 async function suggest(root: string, wanted: string[], deps: GitDeps): Promise<string> {
   await requireTop(root);
   const changes = await readGitChanges(root);
-  const chosen = chooseFiles(changes.files, wanted);
+  // A secret can be ticked by mistake. It is refused at the commit, and must not reach the model before that.
+  const chosen = chooseFiles(changes.files, wanted).filter((file) => !isSecretFilePath(file) && !holdsCredential(path.join(root, file)));
+  if (!chosen.length) throw new GitRefusal('secret', 'Those look like secret files. Leave them out.', 409);
   const tracked = chosen.filter((file) => changes.files.some((entry) => entry.path === file && !entry.untracked));
   const untracked = chosen.filter((file) => !tracked.includes(file));
   const diff = tracked.length ? await runGit(root, ['diff', 'HEAD', '--no-color', '-U1', '--', ...tracked], { raw: true }).catch(() => '') : '';

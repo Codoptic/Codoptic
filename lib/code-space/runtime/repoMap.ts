@@ -176,7 +176,8 @@ export function isSecretFilePath(relativePath: string): boolean {
   // Credential stores kept in the project: git config can hold remote URLs with embedded tokens.
   // mcp.json holds server launch commands and the API keys the setup template puts in them (audit MCP-2).
   if (/(^|\/)\.(git|ssh|aws|gnupg)(\/|$)/i.test(full)) return true;
-  return /^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^\.?mcp\.json$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
+  if (/(^|\/)(\.docker\/config\.json|gh\/hosts\.yml)$/i.test(full)) return true;
+  return /^\.git-credentials$|\.tfvars(\.json)?$|^(id_rsa|id_ed25519|id_ecdsa)(\.pub)?$|\.pem$|\.p12$|\.pfx$|\.key$|\.keystore$|\.jks$|^\.npmrc$|^\.netrc$|^\.pgpass$|^\.htpasswd$|^\.pypirc$|^kubeconfig$|^api-token$|^\.?mcp\.json$|^credentials(\.(json|ya?ml|toml|ini|xml))?$|^secrets?([._-].*)?\.(json|ya?ml|toml|env)$|^service[-_]account.*\.json$/.test(base);
 }
 
 /**

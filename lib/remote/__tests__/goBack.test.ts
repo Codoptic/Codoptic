@@ -53,6 +53,12 @@ describe('going back from the phone', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it('goes back once when tapped twice', async () => {
+    const both = await Promise.all([editMessage(`${session}-r2`, 'x'), editMessage(`${session}-r2`, 'x')]);
+    expect(both.filter((result) => result.ok)).toHaveLength(1);
+    expect(m.restore).toHaveBeenCalledTimes(1);
+  });
+
   it('after going back on the Mac, a reply from the phone goes on from there too', async () => {
     expect(await rewindConversation({ sessionId: session, ordinal: 3, rootOf: async () => m.root })).toMatchObject({ ok: true });
     expect((await readContinuation(session, `${session}-r2`))?.request.messages.map((message) => message.content)).toEqual(['first', 'first answered', 'second', 'second answered']);

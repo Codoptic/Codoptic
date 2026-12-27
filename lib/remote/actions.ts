@@ -257,9 +257,10 @@ async function changeQueued(action: Extract<Act, { do: 'queued' }>): Promise<Act
     editQueuedSteer(action.runId, action.id, action.text);
     await getEventStore().emit({ type: 'user.steering.edited', runId: action.runId, payload: { id: action.id, text: action.text } });
   } else {
+    // Sent in before it leaves the queue, so it is never in neither.
+    if (action.to === 'now') enqueueSteer(action.runId, waiting.text, 'steer');
     removeQueuedSteer(action.runId, action.id);
     await getEventStore().emit({ type: 'user.steering.removed', runId: action.runId, payload: { id: action.id } });
-    if (action.to === 'now') enqueueSteer(action.runId, waiting.text, 'steer');
   }
   return yes(action.to === 'edit' ? 'Changed.' : action.to === 'now' ? 'Sent. The agent reads it now.' : 'Taken back.');
 }

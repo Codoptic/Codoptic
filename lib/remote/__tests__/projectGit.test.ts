@@ -223,6 +223,38 @@ describe('a branch that follows main', () => {
   });
 });
 
+describe('what the review found', () => {
+  it('asks before pushing the branch the remote calls its default, even when this project was never told', async () => {
+    git(root, 'branch', '-q', '-m', 'main', 'trunk');
+    git(root, 'push', '-q', '-u', 'origin', 'trunk');
+    git(remote, 'symbolic-ref', 'HEAD', 'refs/heads/trunk');
+    expect((await act({ do: 'push', requestId: 'push-00070' })).body).toMatchObject({ code: 'confirm_default' });
+    git(root, 'switch', '-q', '-c', 'work', '--track', 'origin/trunk');
+    place('a.txt', 'work\n');
+    await act({ do: 'commit', requestId: 'commit-0070', files: ['a.txt'], message: 'Work' });
+    const before = git(remote, 'rev-parse', 'trunk');
+    expect((await act({ do: 'push', requestId: 'push-00071' })).body).toMatchObject({ ok: true });
+    expect(git(remote, 'rev-parse', 'trunk')).toBe(before);
+  });
+
+  it('shows where a new link points and not what is there', async () => {
+    place('.env', 'AWS_ACCESS_KEY_ID=canary-value\n');
+    symlinkSync('.env', path.join(root, 'notes.txt'));
+    const shown = await diffOf(root, { path: 'notes.txt', staged: false });
+    expect(shown.diff).toContain('+.env');
+    expect(shown.diff).not.toContain('canary-value');
+  });
+
+  it('never gives a secret file to the model for a message', async () => {
+    place('.env', 'AWS_ACCESS_KEY_ID=canary-value\n');
+    place('a.txt', 'two\n');
+    const draft = vi.fn(async (_prompt: string) => 'Change a');
+    await act({ do: 'suggest_message', files: ['.env', 'a.txt'] }, { draft });
+    expect(draft.mock.calls[0]![0]).not.toMatch(/canary-value|\.env/);
+    expect((await act({ do: 'suggest_message', files: ['.env'] }, { draft })).body).toMatchObject({ ok: false, code: 'secret' });
+  });
+});
+
 describe('discarding and putting back', () => {
   it('does not put an old copy over what was written since', async () => {
     place('a.txt', 'changed\n');

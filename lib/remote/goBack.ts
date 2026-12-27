@@ -4,12 +4,28 @@ import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex
 import { branchContinuation, continueSession, latestContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { forkSessionThread, turnMarksOf } from '@/lib/code-space/runtime/sessionThreadStore';
 import { projectForRun } from '@/lib/code-space/runtime/snapshots/runProject';
+import { processShared } from '@/lib/processShared';
 import { isLive } from './inbox';
 import type { ActResult } from './types';
 
 /** Going back to an earlier message, and going another way from one, as on the Mac. A message is named by the run that answered it. */
 
 const no = (code: string, said: string): ActResult => ({ ok: false, code, said });
+
+/** Sessions being taken back or branched now. A second tap must not go back once more from where the first one landed. */
+const moving = processShared('goBack', () => new Set<string>());
+async function oneAtATime(runId: string, work: (place: NonNullable<Awaited<ReturnType<typeof placeOf>>>) => Promise<ActResult>): Promise<ActResult> {
+  const place = await placeOf(runId);
+  if (!place) return no('gone', 'That session is no longer in the list.');
+  if (moving.has(place.sessionId)) return no('busy', 'It is already going back. Give it a moment.');
+  moving.add(place.sessionId);
+  try {
+    // Read again: what was true before this one's turn may not be now.
+    return await work((await placeOf(runId)) ?? place);
+  } finally {
+    moving.delete(place.sessionId);
+  }
+}
 
 async function placeOf(runId: string) {
   const run = await readRunRecord(runId, isLive);
@@ -20,8 +36,10 @@ async function placeOf(runId: string) {
 
 /** The files and the conversation go back to just before the message, then the person's new words go in its place. */
 export async function editMessage(runId: string, words: string, images?: ToolImage[]): Promise<ActResult> {
-  const place = await placeOf(runId);
-  if (!place) return no('gone', 'That session is no longer in the list.');
+  return oneAtATime(runId, (place) => goBack(place, runId, words, images));
+}
+
+async function goBack(place: NonNullable<Awaited<ReturnType<typeof placeOf>>>, runId: string, words: string, images?: ToolImage[]): Promise<ActResult> {
   if (place.busy) return no('busy', 'It is still working. Stop it first.');
   if (!place.mark) return no('not_possible', 'The agent no longer remembers that message exactly, so it cannot go back to it.');
   // Asked before anything changes: without it nothing could be sent afterwards.
