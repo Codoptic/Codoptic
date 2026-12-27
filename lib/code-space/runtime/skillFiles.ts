@@ -1,5 +1,9 @@
 import { promises as fs } from 'node:fs';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
+import { referencesTokenLocation } from '@/lib/security/tokenReference';
+import { processShared } from '@/lib/processShared';
 import { isSecretFilePath } from './repoMap';
 import type { DiskSkill } from './skillFormat';
 
@@ -18,9 +22,63 @@ export function skillFolderFor(target: string, skills: readonly DiskSkill[]): st
   if (!path.isAbsolute(target)) return null;
   const resolved = path.resolve(target);
   for (const skill of skills) {
-    if (skill.folder && inside(path.resolve(skill.folder), resolved)) return path.resolve(skill.folder);
+    if (!skill.folder) continue;
+    const folder = path.resolve(skill.folder);
+    if (inside(folder, resolved)) return folder;
+    const copy = copies.get(folder)?.path;
+    if (copy && inside(copy, resolved)) return copy;
   }
   return null;
+}
+
+/** Working copies of skill folders, by the folder they were made from. */
+const copies = processShared('skill-working-copies', () => new Map<string, { path: string; version: string }>());
+const COPY_LIMITS = { files: 500, bytes: 20 * 1024 * 1024 };
+
+/**
+ * The person's skills lie beside Codoptic's own trust records and plugin hooks, a place no command the model writes may touch. So a
+ * skill that comes with references or scripts gave the agent a path it was refused at. It works from a copy instead: plain files
+ * only, in a temporary folder. What it does there never reaches the original. Null when no copy is needed or one cannot be made.
+ */
+export async function skillWorkingCopy(skill: DiskSkill): Promise<string | null> {
+  if (!skill.folder) return null;
+  const folder = path.resolve(skill.folder);
+  if (!referencesTokenLocation(folder)) return null;
+  const files: Array<{ rel: string; mode: number }> = [];
+  const seen = createHash('sha256');
+  let bytes = 0;
+  const walk = async (rel: string): Promise<void> => {
+    for (const entry of (await fs.readdir(path.join(folder, rel), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+      const at = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.name.startsWith('.') || isSecretFilePath(at)) continue;
+      if (entry.isDirectory()) await walk(at);
+      else if (entry.isFile()) {
+        const stat = await fs.lstat(path.join(folder, at));
+        bytes += stat.size;
+        files.push({ rel: at, mode: stat.mode });
+        seen.update(`${at}:${stat.size}:${stat.mtimeMs}\n`);
+        if (files.length > COPY_LIMITS.files || bytes > COPY_LIMITS.bytes) throw new Error('too large to copy');
+      }
+    }
+  };
+  try {
+    await walk('');
+    const version = seen.digest('hex');
+    const before = copies.get(folder);
+    // Made afresh when the skill changed, or when the system cleared the temporary folder.
+    if (before?.version === version && (await fs.stat(path.join(before.path, 'SKILL.md')).then(() => true, () => false))) return before.path;
+    const made = path.join(await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-skill-'))), path.basename(folder));
+    for (const file of files) {
+      const to = path.join(made, file.rel);
+      await fs.mkdir(path.dirname(to), { recursive: true });
+      await fs.copyFile(path.join(folder, file.rel), to);
+      await fs.chmod(to, file.mode & 0o755);
+    }
+    copies.set(folder, { path: made, version });
+    return made;
+  } catch {
+    return null;
+  }
 }
 
 export async function readSkillFile(folder: string, target: string): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {

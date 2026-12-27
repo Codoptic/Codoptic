@@ -1,7 +1,8 @@
 import { type CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { type ToolCall } from '@/lib/agent/providers';
 import { planContainsRequiredSections, REQUIRED_PLAN_SECTIONS } from '../planningEngine';
-import { findSkills, readSkillBody } from '../skills';
+import { skillWorkingCopy } from '../skillFiles';
+import { findSkills, readSkillBody, skillByName } from '../skills';
 import { assertPersistableWorkPackage } from '../workGraphPolicy';
 import { buildAdvisorPacket } from '../roleRouting';
 import { str } from './shared';
@@ -328,12 +329,16 @@ export function todoUpdate(
   return { content: ctx.todoBoard?.format() || updated.text };
 }
 
-export function readSkill(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): ToolExecutionResult {
+export async function readSkill(host: ToolHost, call: ToolCall, ctx?: CodeAgentContext): Promise<ToolExecutionResult> {
   const disk = ctx?.diskSkills ?? [];
   const id = str(call.input.id);
   if (!id && str(call.input.query)) return { content: findSkills(str(call.input.query), disk) };
   const body = readSkillBody(id, disk);
-  if (body) return { content: body };
+  if (body) {
+    const skill = skillByName(id, disk);
+    const copy = skill && body.includes(skill.folder ?? '\0') ? await skillWorkingCopy(skill) : null;
+    return { content: copy ? body.split(skill!.folder!).join(copy) : body };
+  }
   return { content: `There is no skill ${id || '(no id given)'}. ${id ? findSkills(id.replace(/[:-]/g, ' '), disk) : 'Give an id, or a query to find one.'}`, isError: true, recoverable: true };
 }
 

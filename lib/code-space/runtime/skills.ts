@@ -243,7 +243,7 @@ const CLAUDE_TOOLS: ReadonlyArray<[RegExp, string]> = [
 
 function frameDiskBody(skill: DiskSkill): string {
   const body = skill.body.length > SKILL_BODY_BUDGET_CHARS
-    ? `${skill.body.slice(0, SKILL_BODY_BUDGET_CHARS)}\n(body truncated at ${SKILL_BODY_BUDGET_CHARS} characters)`
+    ? `${skill.body.slice(0, SKILL_BODY_BUDGET_CHARS)}\n(body truncated at ${SKILL_BODY_BUDGET_CHARS} characters${skill.folder ? `; the rest is in ${skill.folder}/SKILL.md, and the skill's other files are beside it` : ''})`
     : skill.body;
   // A body cannot close its own frame.
   const safe = body.replace(/<\/skill_body/gi, '<\\/skill_body');
