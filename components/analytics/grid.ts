@@ -105,3 +105,16 @@ export function summaryLine(report: UsageReport, rangeWord: string): string {
   const estimated = t.estimatedShare > 0 ? ` About ${Math.round(t.estimatedShare * 100)}% is estimated.` : '';
   return `${formatInt(t.tokens)} tokens in ${rangeWord}, on ${t.activeDays} active ${t.activeDays === 1 ? 'day' : 'days'}.${estimated}`;
 }
+
+/** Days the bars and lines show at least. */
+const LEAST_DAYS = 14;
+
+/**
+ * The report from the first day something was used. A year with five days of use drew five bars of one pixel at the edge of a phone.
+ * The picture above and the table keep every day.
+ */
+export function fromFirstUse(report: UsageReport): UsageReport {
+  const first = report.days.findIndex((day) => day.tokens > 0);
+  const from = Math.max(0, Math.min(first < 0 ? 0 : first, report.days.length - LEAST_DAYS));
+  return from ? { ...report, days: report.days.slice(from) } : report;
+}

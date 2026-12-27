@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import type { UsageReport } from '@/lib/analytics/types';
+import { agentName } from '@/lib/agents/outside/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt, formatShort, shareRound } from './grid';
 import { kindHue, modelHue, inkFor } from './palette';
@@ -17,6 +18,9 @@ interface Series {
   colour: string;
 }
 
+/** The first day drawn, which is not always the first of the chosen period. */
+const sinceOf = (report: UsageReport) => (report.days[0] ? `, since ${report.days[0].day}` : '');
+
 const OTHER = 'Other';
 const TOP_MODELS = 5;
 /** Plot space in SVG units; the SVG stretches to the width of the page. */
@@ -30,7 +34,7 @@ export function seriesFor(report: UsageReport, by: GroupBy, dark: boolean): Seri
     return USAGE_KINDS.filter((k) => report.days.some((d) => (d.byKind[k] ?? 0) > 0)).map((k) => ({ key: k, label: k, colour: kindHue(k, dark) }));
   }
   if (by === 'agent') {
-    return report.agents.map((a, i) => ({ key: a.agent, label: a.agent, colour: modelHue(i, dark) }));
+    return report.agents.map((a, i) => ({ key: a.agent, label: agentName(a.agent), colour: modelHue(i, dark) }));
   }
   const top = report.models.slice(0, TOP_MODELS);
   const series: Series[] = top.map((m, i) => ({ key: m.model, label: m.model, colour: modelHue(i, dark) }));
@@ -131,7 +135,7 @@ function Legend({ series, focus, onFocus, rows }: { series: Series[]; focus: str
               type="button"
               aria-pressed={on}
               onClick={() => onFocus(on ? null : s.key)}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1 transition-opacity duration-150 hover:text-ink-100 ${focus && !on ? 'opacity-40' : 'opacity-100'} ${on ? 'bg-ink-800 text-ink-100' : ''}`}
+              className={`ui-target flex items-center gap-1.5 rounded-md px-2 py-1 text-left transition-opacity duration-150 hover:text-ink-100 ${focus && !on ? 'opacity-40' : 'opacity-100'} ${on ? 'bg-ink-800 text-ink-100' : ''}`}
             >
               <span aria-hidden className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: s.colour }} />
               <span>{s.label}</span>
@@ -181,7 +185,7 @@ export function DailyBars({ report, by, dark, chart, height = 180 }: { report: U
 
   return (
     <figure className="flex flex-col gap-2">
-      <figcaption className="text-sm text-ink-300">Tokens a day, by {by === 'kind' ? 'kind of use' : by}</figcaption>
+      <figcaption className="text-sm text-ink-300">Tokens a day, by {by === 'kind' ? 'kind of use' : by}{sinceOf(report)}</figcaption>
       <div className="relative">
         <svg
           viewBox={`0 0 ${W} ${height}`}
@@ -284,7 +288,7 @@ export function ModelLines({ report, dark, chart, height = 180 }: { report: Usag
 
   return (
     <figure className="flex flex-col gap-2">
-      <figcaption className="text-sm text-ink-300">Tokens a day, by model</figcaption>
+      <figcaption className="text-sm text-ink-300">Tokens a day, by model{sinceOf(report)}</figcaption>
       <div className="relative">
         <svg
           viewBox={`0 0 ${W} ${height}`}

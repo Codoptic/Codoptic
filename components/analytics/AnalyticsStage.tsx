@@ -65,10 +65,10 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
         {day ? (
           <span>
             <span className="font-semibold text-ink-100">{day.day}</span>: {formatInt(day.tokens)} tokens in {day.replies} {day.replies === 1 ? 'reply' : 'replies'}
-            {topModel ? `, most on ${topModel}` : ''}. Use the arrow keys to move between days, Escape to clear.
+            {topModel ? `, most on ${topModel}` : ''}{phone ? '.' : '. Arrow keys move between days, Escape clears.'}
           </span>
         ) : (
-          <span className="text-ink-400">Hover a day, tap it, or use the arrow keys to read its figures here.</span>
+          <span className="text-ink-400">{phone ? 'Tap a day to read its figures.' : 'Hover a day, or use the arrow keys, to read its figures.'}</span>
         )}
       </div>
     </section>

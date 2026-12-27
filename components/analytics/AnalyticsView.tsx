@@ -1,18 +1,18 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Download, Table2 } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
-import type { AgentId } from '@/lib/agents/outside/types';
+import { agentName, type AgentId } from '@/lib/agents/outside/types';
 import { IconButton, Segmented, ErrorLine } from '@/components/ui';
 import { field } from '@/components/ui/Field';
-import { useDiagramStore } from '@/lib/state/store';
 import { AnalyticsStage } from './AnalyticsStage';
 import { AnalyticsTable } from './AnalyticsTable';
 import { DailyBars, ModelLines, type GroupBy } from './AnalyticsCharts';
 import { Figures } from './Figures';
 import { ThemePicker } from './ThemePicker';
 import { DEFAULT_THEME_ID, themeById } from './themes';
+import { fromFirstUse } from './grid';
 import { buildSampleReport } from './sample';
 
 /**
@@ -35,6 +35,14 @@ const GROUPS: Array<{ id: GroupBy; label: string }> = [
   { id: 'agent', label: 'Agent' },
 ];
 
+/** What the page itself shows. The phone page sets its own theme, and the desktop's setting drew dark pictures on its light page. */
+const pageIsDark = () => document.documentElement.dataset.theme !== 'light';
+function watchPage(changed: () => void) {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  return () => observer.disconnect();
+}
+
 export interface AnalyticsViewProps {
   /** The usage route for this layout: the desktop route, or the phone's. */
   endpoint?: string;
@@ -42,8 +50,7 @@ export interface AnalyticsViewProps {
 }
 
 export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false }: AnalyticsViewProps) {
-  const themeMode = useDiagramStore((s) => s.theme);
-  const dark = themeMode !== 'light';
+  const dark = useSyncExternalStore(watchPage, pageIsDark, () => true);
   const [range, setRange] = useState<RangeId>('365');
   const [group, setGroup] = useState<GroupBy>('kind');
   const [model, setModel] = useState('');
@@ -111,6 +118,10 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
   const theme = themeById(themeId);
   const rangeWord = RANGES.find((r) => r.id === range)?.word ?? 'the period';
   const exportQuery = filters.toString();
+  const used = useMemo(() => report && fromFirstUse(report), [report]);
+  const filterClass = `flex min-w-0 flex-col gap-1 text-[13px] font-medium text-ink-300 ${phone ? '[&>select]:w-full' : ''}`;
+  // Each choice says what it is about ("All models"), so on a phone the picture gets the room of three labels.
+  const filterName = (name: string) => <span className={phone ? 'sr-only' : ''}>{name}</span>;
 
   return (
     <div className={`flex min-h-0 flex-col gap-5 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px] overflow-y-auto p-4 md:p-6'}`}>
@@ -129,10 +140,10 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
           </div>
       </header>}
 
-      <div className="flex flex-wrap items-end gap-3">
-        <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
-        <label className="flex min-w-0 flex-col gap-1 text-[13px] font-medium text-ink-300">
-          Model
+      <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-3'}>
+        <Segmented className={phone ? 'col-span-2' : ''} label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
+        <label className={`${filterClass} ${phone ? 'col-span-2' : ''}`}>
+          {filterName('Model')}
           <select className={`${field} h-9`} value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">All models</option>
             {(report?.choices.models ?? []).map((m) => (
@@ -142,19 +153,19 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
             ))}
           </select>
         </label>
-        <label className="flex min-w-0 flex-col gap-1 text-[13px] font-medium text-ink-300">
-          Agent
+        <label className={filterClass}>
+          {filterName('Agent')}
           <select className={`${field} h-9`} value={agent} onChange={(e) => setAgent(e.target.value)}>
             <option value="">All agents</option>
             {(report?.choices.agents ?? []).map((a: AgentId) => (
               <option key={a} value={a}>
-                {a}
+                {agentName(a)}
               </option>
             ))}
           </select>
         </label>
-        <label className="flex min-w-0 flex-col gap-1 text-[13px] font-medium text-ink-300">
-          Project
+        <label className={filterClass}>
+          {filterName('Project')}
           <select className={`${field} h-9`} value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">All projects</option>
             {(report?.choices.projects ?? []).map((p) => (
@@ -195,8 +206,8 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
             </div>
             {showTable ? <AnalyticsTable report={report} /> : (
               <>
-                <DailyBars report={report} by={group} dark={dark} chart={theme.chart} />
-                <ModelLines report={report} dark={dark} chart={theme.chart} />
+                <DailyBars report={used ?? report} by={group} dark={dark} chart={theme.chart} />
+                <ModelLines report={used ?? report} dark={dark} chart={theme.chart} />
               </>
             )}
             {report.tools.length > 0 ? (
