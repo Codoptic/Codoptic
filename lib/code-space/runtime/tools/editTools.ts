@@ -1133,7 +1133,9 @@ export async function createFiles(
       const repeated = overlapLines(existing, file.content);
       // Sending the end of the file shows the model knows it, so the join does not wait for a read.
       if (repeated) {
-        file.content = file.content.split('\n').slice(repeated).join('\n');
+        const rest = file.content.split('\n').slice(repeated).join('\n');
+        // The file may stop without ending its last line; what follows still starts on a line of its own.
+        file.content = rest && !existing.endsWith('\n') ? `\n${rest}` : rest;
         ctx.readFiles.add(file.path);
       }
     }

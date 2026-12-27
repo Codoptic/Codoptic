@@ -94,6 +94,12 @@ describe('a part appended to a file this run has not read', () => {
 });
 
 describe('a part appended to a file the run has read', () => {
+  it('a joined part starts on its own line when the file does not end its last one', async () => {
+    await writeFile(path.join(tmpDir, 'long.md'), FIRST.trimEnd(), 'utf8');
+    await new ToolExecutor().execute(appendCall('line 3\nline 4\nline 5\nline 6\n'), makeContext(new Set(['long.md'])));
+    expect(await readFile(path.join(tmpDir, 'long.md'), 'utf8')).toBe(`${FIRST}line 6\n`);
+  });
+
   it('is appended as sent, with no refusal', async () => {
     await writeFile(path.join(tmpDir, 'long.md'), FIRST, 'utf8');
     const result = await new ToolExecutor().execute(appendCall('line 6\nline 7\n'), makeContext(new Set(['long.md'])));
