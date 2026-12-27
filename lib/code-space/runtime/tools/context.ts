@@ -179,6 +179,9 @@ export interface CodeAgentContext {
   planClarification?: { questions: CodeSpaceClarifyingQuestion[] };
   /** Code mode: on-demand tools whose schemas load_tools added to later turns. */
   loadedTools?: Set<string>;
+  /** Reverse reads made this run, and whether a spec has been written: the reverse answer notes once that claims can be written. */
+  reverseReads?: number;
+  reverseSpecWritten?: boolean;
   /** Plan mode: the finalized plan artifact the model authored (terminal). */
   planArtifactRequest?: {
     planMarkdown: string;

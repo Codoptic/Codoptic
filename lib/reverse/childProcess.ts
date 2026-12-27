@@ -12,7 +12,9 @@ type Job = { task: 'scan'; record: TargetRecord; limits?: ReadLimits } | { task:
 process.on('message', (job: Job) => {
   let reply: { ok: boolean; result?: unknown; message?: string };
   try {
-    const result = job.task === 'scan' ? extractTarget(job.record, job.limits ?? DEFAULT_LIMITS) : job.task === 'read' ? readPart(job.record, job) : traceTerm(job.record, job.term);
+    // Progress goes to the server as it happens; the answer comes last and ends the child.
+    const progress = (message: string) => process.send?.({ progress: message });
+    const result = job.task === 'scan' ? extractTarget(job.record, job.limits ?? DEFAULT_LIMITS, progress) : job.task === 'read' ? readPart(job.record, job) : traceTerm(job.record, job.term);
     reply = { ok: true, result };
   } catch (error) {
     reply = { ok: false, message: (error as Error).message };

@@ -2,6 +2,7 @@ import { constants, promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import { attachedFile } from '@/lib/remote/attachments';
+import { reverseDir } from '@/lib/reverse/limits';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 import { isSecretFilePath, normalizeContextPath } from '../repoMap';
@@ -24,10 +25,19 @@ const refuse = (content: string): ToolExecutionResult => ({ content, isError: tr
 export const notTextRefusal = (filePath: string): ToolExecutionResult =>
   refuse(`${filePath} is not a text file, so nothing was written: its content cannot be sent as words. To use a file that exists, such as a picture the person attached, name it: {"path": "${filePath}", "copyFrom": "<its path>", "reason": "…"}. To make a new one, run a command that produces it.`);
 
-/** The real path of a file to copy: one the person attached, or one in the project that is not a secret. */
+/** The real path of a spec or diagram the reverse tools wrote, or null for anything else. */
+async function writtenSpec(from: string): Promise<string | null> {
+  if (!/\.(md|dsl)$/.test(from)) return null;
+  const [specs, file] = await Promise.all([fs.realpath(path.join(reverseDir(), 'specs')), fs.realpath(from)]).catch(() => [null, null]);
+  return specs && file?.startsWith(`${specs}${path.sep}`) ? file : null;
+}
+
+/** The real path of a file to copy: one the person attached, a written spec, or one in the project that is not a secret. */
 async function sourceOf(root: string, from: string): Promise<string | null> {
   const attached = await attachedFile(from);
   if (attached) return attached;
+  const spec = await writtenSpec(from);
+  if (spec) return spec;
   const [base, file] = await Promise.all([fs.realpath(root), fs.realpath(path.resolve(root, from))]).catch(() => [null, null]);
   if (!base || !file?.startsWith(`${base}${path.sep}`)) return null;
   return isSecretFilePath(path.relative(base, file)) ? null : file;

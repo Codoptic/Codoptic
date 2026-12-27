@@ -1057,7 +1057,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'reverse_spec',
     description:
-      'Write a Markdown spec for a target. Each claim cites evidence ids from reverse_inspect, reverse_trace or reverse_compare, and "quote" must appear in a cited record. Unknowns go in their own list. Optional diagram {nodes, links} becomes a Codoptic diagram. Refused, with the problems listed, if any claim cites nothing or a missing id.',
+      'Write a Markdown spec for a target. Each claim cites evidence ids from reverse_inspect, reverse_trace or reverse_compare, and "quote" must appear in a cited record. Unknowns go in their own list. Optional diagram {nodes, links} becomes a Codoptic diagram. The person sees the spec and diagram in the conversation. Refused, with the problems listed, if any claim cites nothing or a missing id.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1233,7 +1233,7 @@ export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new
 const PULL_REQUEST_TOOL_NAMES = new Set(['create_pull_request', 'pull_request_status', 'check_logs', 'reply_to_review', 'merge_branch']);
 
 const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
-  { label: 'Reverse engineering: how a shipped app, archive, package, web bundle or recorded traffic works, from the thing itself. They unpack and index it for you, with evidence for each fact, so load these instead of unpacking it in the shell; reverse_open comes first', match: (name) => name.startsWith('reverse_') },
+  { label: 'Reverse engineering, for "study this app" or "how does this shipped app, package, archive, web bundle or recorded traffic work": start with reverse_open, which loads the rest. They read the thing in place, with evidence for each fact, so do not unpack it in the shell', match: (name) => name.startsWith('reverse_') },
   { label: 'Other runs on this Mac, in any project (see them, read them, write to them, start one), and schedules', match: (name) => /_runs?$/.test(name) || name === 'manage_schedule' },
   { label: 'Git and pull requests', match: (name) => name.startsWith('git_') || PULL_REQUEST_TOOL_NAMES.has(name) },
   { label: 'Test browser, for checking a page you are building', match: (name) => name.startsWith('browser_') },

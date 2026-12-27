@@ -38,6 +38,7 @@ import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
+import { StudyCards } from '@/components/reverse/StudyCards';
 import { PlanRevisionPanel } from './PlanRevisionPanel';
 import { SideQuestionPanel } from './SideQuestionPanel';
 import type { CodeSpacePendingDiff } from '@/components/code-space/diffHunks';
@@ -1163,6 +1164,7 @@ export function AgentPanel({
                 />
               ) : null}
               </PlanLink>
+              {session?.toolCalls && projectRootPath ? <StudyCards toolCalls={session.toolCalls} projectRoot={projectRootPath} /> : null}
               {session?.runCursor?.runId && session.id && projectRootPath ? (
                 <SideQuestionPanel runId={session.runCursor.runId} sessionId={session.id} projectRoot={projectRootPath} asked={sideAsked} />
               ) : null}

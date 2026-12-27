@@ -47,7 +47,7 @@ import { listMemories, proposeMemoryUpdate, readMemory } from './tools/memoryToo
 import { searchSessionsTool } from './tools/sessionSearchTool';
 import { recordDecision } from './tools/missionTools';
 import { compileDiagram } from './tools/diagramTools';
-import { reverseCompare, reverseInspect, reverseNative, reverseOpen, reverseRead, reverseSpec, reverseTrace } from './tools/reverseTools';
+import { reverseCompare, reverseFieldRefusal, reverseInspect, reverseNative, reverseOpen, reverseRead, reverseSpec, reverseTrace } from './tools/reverseTools';
 import { recordVerdict } from './tools/verdictTools';
 import { reportFindings, ruleOnFindings } from './tools/reviewTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
@@ -349,6 +349,10 @@ export class ToolExecutor implements ToolHost {
           if (parked) return parked;
         }
       }
+      if (call.name.startsWith('reverse_')) {
+        const refused = reverseFieldRefusal(call);
+        if (refused) return refused;
+      }
       switch (call.name) {
         case 'read_file':
           return await readFile(this, call, ctx);
@@ -373,7 +377,7 @@ export class ToolExecutor implements ToolHost {
         case 'reverse_native':
           return await reverseNative(call);
         case 'reverse_spec':
-          return await reverseSpec(call);
+          return await reverseSpec(call, ctx);
         case 'repo_map':
           return await repoMap(this, call, ctx);
         case 'lsp':

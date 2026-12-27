@@ -36,7 +36,10 @@ function readMember(scan: Scan, name: string, bytes: Buffer, sibling: (from: str
  * .asar inside a folder tree (an .app bundle, for example) is opened as if it had been given directly, with
  * paths such as `Contents/Resources/app.asar/dist/main.js`.
  */
-function readSource(scan: Scan, source: Source, prefix: string, folderRoot: string | null): void {
+/** Entries read between two progress reports while a target is read. */
+const PROGRESS_EVERY = 500;
+
+function readSource(scan: Scan, source: Source, prefix: string, folderRoot: string | null, progress?: (message: string) => void): void {
   const limits = scan.limits;
   const names = new Set(source.entries.map((entry) => entry.path));
   const sibling = (from: string, url: string): string | null => {
@@ -55,7 +58,11 @@ function readSource(scan: Scan, source: Source, prefix: string, folderRoot: stri
     .sort((a, b) => Number(isLibraryPath(a.entry.path)) - Number(isLibraryPath(b.entry.path)) || a.index - b.index)
     .map((item) => item.entry);
   // The sources already bound the list: app members to maxMembers, library summaries to their own limit.
+  progress?.(`Reading ${prefix || 'the target'}: ${ordered.length} entries`);
+  let seen = 0;
   for (const entry of ordered) {
+    seen += 1;
+    if (seen % PROGRESS_EVERY === 0) progress?.(`Read ${seen} of ${ordered.length} entries in ${prefix || 'the target'}`);
     const where = `${prefix}${entry.path}`;
     const library = isLibraryPath(entry.path);
     if (entry.type === 'dir') {
@@ -89,7 +96,7 @@ function readSource(scan: Scan, source: Source, prefix: string, folderRoot: stri
     try {
       // A nested archive is opened before the size check: an app.asar is often larger than a single file may be read.
       if (folderRoot !== null && entry.path.endsWith('.asar')) {
-        readNestedAsar(scan, folderRoot, entry.path, where);
+        readNestedAsar(scan, folderRoot, entry.path, where, progress);
         continue;
       }
       if (entry.size > limits.maxFileBytes) {
@@ -106,14 +113,14 @@ function readSource(scan: Scan, source: Source, prefix: string, folderRoot: stri
   }
 }
 
-function readNestedAsar(scan: Scan, root: string, memberPath: string, where: string): void {
+function readNestedAsar(scan: Scan, root: string, memberPath: string, where: string, progress?: (message: string) => void): void {
   const safe = safeMemberPath(memberPath);
   if (!safe) return skip(scan, where, 'path escapes the target, not read');
   const file = path.join(root, safe);
   if (!existsSync(file) || !lstatSync(file).isFile()) return;
   const nestedSource = sourceFor({ path: file, kind: 'asar' }, scan.limits);
   try {
-    readSource(scan, nestedSource, `${where}/`, null);
+    readSource(scan, nestedSource, `${where}/`, null, progress);
   } catch (error) {
     skip(scan, where, error instanceof ReverseRefusal ? error.message : 'the nested archive could not be read');
   } finally {
@@ -122,12 +129,12 @@ function readNestedAsar(scan: Scan, root: string, memberPath: string, where: str
 }
 
 /** Everything a target shows, read within the limits. The result is not stored here; callers cache or record it. */
-export function extractTarget(record: TargetRecord, limits: ReadLimits = DEFAULT_LIMITS): Scan {
+export function extractTarget(record: TargetRecord, limits: ReadLimits = DEFAULT_LIMITS, progress?: (message: string) => void): Scan {
   const scan = newScan(limits);
   try {
     const source = sourceFor(record, limits);
     try {
-      readSource(scan, source, '', FOLDER_KINDS.has(record.kind) ? path.resolve(record.path) : null);
+      readSource(scan, source, '', FOLDER_KINDS.has(record.kind) ? path.resolve(record.path) : null, progress);
     } finally {
       source.close();
     }

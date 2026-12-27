@@ -255,7 +255,7 @@ describe('reading a section of a file', () => {
     const folder = path.join(work, 'read');
     const key = `AKIA${'ABCDEFGH23456789'}`;
     writeTree(folder, {
-      'app/main.js': `${'a'.repeat(20_000)}first needle${'b'.repeat(20_000)}second needle\nconst awsKey = "${key}";\n`,
+      'app/main.js': `var long = "${'a'.repeat(20_000)}first needle${'b'.repeat(20_000)}second needle";\nconst awsKey = "${key}";\n`,
       '.env': 'TOKEN=abcdefghijklmnop\n',
     });
     const record = recordFor(folder, 'folder');

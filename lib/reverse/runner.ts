@@ -82,7 +82,7 @@ function writeCache(id: string, fp: string, scan: Scan): void {
 type Job = { task: 'scan'; record: TargetRecord; limits: ReadLimits } | { task: 'trace'; record: TargetRecord; term: string } | { task: 'read'; record: TargetRecord; file: string; near?: string; page?: number };
 
 /** Runs one job in the child process. Stopping the signal, or the time limit, kills the child. */
-function runChild<T>(job: Job, signal?: AbortSignal): Promise<T> {
+function runChild<T>(job: Job, signal?: AbortSignal, onProgress?: (message: string) => void): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     // spawn, not fork: the production build tries to bundle what fork is given, and this script runs from the source folder.
     const child = spawn(process.execPath, ['--import', 'tsx', childScript()], {
@@ -113,7 +113,11 @@ function runChild<T>(job: Job, signal?: AbortSignal): Promise<T> {
     }, CHILD_TIMEOUT_MS);
     if (signal?.aborted) onAbort();
     signal?.addEventListener('abort', onAbort, { once: true });
-    child.on('message', (message: { ok: boolean; result?: T; message?: string }) => {
+    child.on('message', (message: { ok?: boolean; result?: T; message?: string; progress?: string }) => {
+      if (typeof message.progress === 'string') {
+        onProgress?.(message.progress.slice(0, 200));
+        return;
+      }
       finish(() => (message.ok ? resolve(message.result as T) : reject(new Error(message.message ?? 'the reader failed'))));
     });
     child.on('error', (error) => finish(() => reject(error)));
@@ -137,7 +141,7 @@ export interface ScanOutcome {
 const reading = processShared('reverse.reading', () => new Map<string, Promise<Scan>>());
 
 /** The target's scan: from the cache when the fingerprint still matches, otherwise read in the child and cached. */
-export async function scanTarget(record: TargetRecord, options: { signal?: AbortSignal } = {}): Promise<ScanOutcome> {
+export async function scanTarget(record: TargetRecord, options: { signal?: AbortSignal; onProgress?: (message: string) => void } = {}): Promise<ScanOutcome> {
   const started = Date.now();
   const fp = fingerprint(record);
   const cached = readCache(record.id, fp);
@@ -147,7 +151,7 @@ export async function scanTarget(record: TargetRecord, options: { signal?: Abort
   const shared = reading.get(key);
   let scan = shared ? await shared.catch(() => null) : null;
   if (!scan) {
-    const own = runChild<Scan>({ task: 'scan', record, limits: DEFAULT_LIMITS }, options.signal);
+    const own = runChild<Scan>({ task: 'scan', record, limits: DEFAULT_LIMITS }, options.signal, options.onProgress);
     reading.set(key, own);
     try {
       scan = await own;

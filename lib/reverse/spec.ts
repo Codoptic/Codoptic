@@ -146,15 +146,15 @@ export function renderSpec(input: SpecInput, record: TargetRecord, ledger: Recor
   return `${lines.join('\n')}\n`;
 }
 
-/** Writes the spec and its diagram source under the state folder. Returns the paths. */
-export function writeSpec(record: TargetRecord, markdown: string, diagramDsl?: string): { spec: string; diagram?: string } {
+/** Writes the spec and its diagram source under the state folder. Returns the paths and the study's id (the file name). */
+export function writeSpec(record: TargetRecord, markdown: string, diagramDsl?: string): { id: string; spec: string; diagram?: string } {
   const dir = path.join(reverseDir(), 'specs', record.id);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  const spec = path.join(dir, `${stamp}.md`);
+  const id = new Date().toISOString().replace(/[:.]/g, '-');
+  const spec = path.join(dir, `${id}.md`);
   writeFileSync(spec, markdown, { mode: 0o600 });
-  if (!diagramDsl) return { spec };
-  const diagram = path.join(dir, `${stamp}.dsl`);
+  if (!diagramDsl) return { id, spec };
+  const diagram = path.join(dir, `${id}.dsl`);
   writeFileSync(diagram, diagramDsl, { mode: 0o600 });
-  return { spec, diagram };
+  return { id, spec, diagram };
 }
