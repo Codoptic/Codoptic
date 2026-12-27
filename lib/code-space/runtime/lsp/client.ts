@@ -41,6 +41,20 @@ export interface LspSymbol {
   line: number;
   column: number;
 }
+export interface LspCaller {
+  name: string;
+  file: string;
+  line: number;
+  column: number;
+}
+export interface LspWorkspaceSymbol extends LspSymbol {
+  file: string;
+}
+/** One file's part of a rename: the 0-based text edits the server asks for, as the server sends them. */
+export interface LspFileEdits {
+  file: string;
+  edits: Array<{ startLine: number; startCharacter: number; endLine: number; endCharacter: number; newText: string }>;
+}
 
 const SEVERITY: Record<number, LspSeverity> = { 1: 'error', 2: 'warning', 3: 'info', 4: 'hint' };
 const SYMBOL_KIND: Record<number, string> = {
@@ -86,6 +100,30 @@ function toDiagnostic(raw: Record<string, unknown>): LspDiagnostic {
   };
 }
 
+/** The files and text edits of a WorkspaceEdit, in either of the two shapes servers send. Non-file URIs are dropped. */
+export function workspaceEditFiles(raw: unknown): LspFileEdits[] {
+  const edit = (raw ?? {}) as { changes?: Record<string, unknown[]>; documentChanges?: Array<{ textDocument?: { uri?: string }; edits?: unknown[] }> };
+  const byFile = new Map<string, LspFileEdits['edits']>();
+  const add = (uri: string | undefined, edits: unknown[] | undefined) => {
+    if (!uri?.startsWith('file:') || !Array.isArray(edits)) return;
+    let file: string;
+    try {
+      file = fileURLToPath(uri);
+    } catch {
+      return;
+    }
+    const list = byFile.get(file) ?? [];
+    for (const item of edits as Array<{ range?: Range; newText?: string }>) {
+      if (!item.range) continue;
+      list.push({ startLine: item.range.start.line, startCharacter: item.range.start.character, endLine: item.range.end.line, endCharacter: item.range.end.character, newText: item.newText ?? '' });
+    }
+    byFile.set(file, list);
+  };
+  for (const [uri, edits] of Object.entries(edit.changes ?? {})) add(uri, edits);
+  for (const change of edit.documentChanges ?? []) add(change.textDocument?.uri, change.edits);
+  return Array.from(byFile, ([file, edits]) => ({ file, edits }));
+}
+
 function toLocation(raw: unknown): LspLocation | null {
   const item = raw as { uri?: string; targetUri?: string; range?: Range; targetSelectionRange?: Range } | null;
   const uri = item?.targetUri ?? item?.uri;
@@ -114,6 +152,8 @@ export class LspClient {
   private nextId = 1;
   private exited = false;
   private closing = false;
+  /** What the server said it can do, from its initialize answer. Unknown (null) when it said nothing. */
+  private serverCapabilities: Record<string, unknown> | null = null;
   private stderrTail = '';
   private exitListeners: Array<() => void> = [];
 
@@ -157,7 +197,7 @@ export class LspClient {
     const rootUri = pathToFileURL(launch.cwd).href;
     const client = new LspClient(child, rootUri);
     try {
-      await client.request(
+      const initialized = await client.request(
         'initialize',
         {
           processId: process.pid,
@@ -181,6 +221,7 @@ export class LspClient {
         launch.initTimeoutMs ?? 15_000,
         'the language server did not start (initialize timed out)',
       );
+      client.serverCapabilities = (initialized as { capabilities?: Record<string, unknown> } | null)?.capabilities ?? null;
       client.notify('initialized', {});
     } catch (error) {
       await client.close();
@@ -328,6 +369,46 @@ export class LspClient {
   async references(file: string, line: number, column: number): Promise<LspLocation[]> {
     const raw = await this.request('textDocument/references', { ...this.position(file, line, column), context: { includeDeclaration: true } });
     return (Array.isArray(raw) ? raw : []).map(toLocation).filter((item): item is LspLocation => item !== null);
+  }
+
+  /** Whether the server offers a feature (such as renameProvider). A server that said nothing is asked anyway. */
+  supports(capability: string): boolean {
+    return this.serverCapabilities ? Boolean(this.serverCapabilities[capability]) : true;
+  }
+
+  async implementations(file: string, line: number, column: number): Promise<LspLocation[]> {
+    const raw = await this.request('textDocument/implementation', this.position(file, line, column));
+    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    return list.map(toLocation).filter((item): item is LspLocation => item !== null);
+  }
+
+  /** The server's plan for renaming the symbol: the files and text edits, nothing written. */
+  async rename(file: string, line: number, column: number, newName: string): Promise<LspFileEdits[]> {
+    return workspaceEditFiles(await this.request('textDocument/rename', { ...this.position(file, line, column), newName }));
+  }
+
+  /** The places that call the function or method at this position (call hierarchy: one step up). */
+  async callers(file: string, line: number, column: number): Promise<LspCaller[]> {
+    const items = (await this.request('textDocument/prepareCallHierarchy', this.position(file, line, column))) as unknown[] | null;
+    const callers: LspCaller[] = [];
+    for (const item of Array.isArray(items) ? items.slice(0, 1) : []) {
+      const incoming = (await this.request('callHierarchy/incomingCalls', { item })) as Array<{ from?: { name?: string; uri?: string; selectionRange?: Range; range?: Range } }> | null;
+      for (const call of Array.isArray(incoming) ? incoming : []) {
+        const location = toLocation({ uri: call.from?.uri, range: call.from?.selectionRange ?? call.from?.range });
+        if (location && call.from?.name) callers.push({ name: call.from.name, ...location });
+      }
+    }
+    return callers;
+  }
+
+  async workspaceSymbols(query: string): Promise<LspWorkspaceSymbol[]> {
+    const raw = (await this.request('workspace/symbol', { query })) as Array<{ name?: string; kind?: number; location?: unknown }> | null;
+    const out: LspWorkspaceSymbol[] = [];
+    for (const item of Array.isArray(raw) ? raw : []) {
+      const location = toLocation(item.location);
+      if (item.name && location) out.push({ name: item.name, kind: SYMBOL_KIND[item.kind ?? 0] ?? 'symbol', line: location.line, column: location.column, file: location.file });
+    }
+    return out;
   }
 
   async hover(file: string, line: number, column: number): Promise<string> {

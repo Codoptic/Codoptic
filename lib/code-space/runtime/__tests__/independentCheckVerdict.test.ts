@@ -1,0 +1,157 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AssistantTurn } from '@/lib/agent/providers';
+import { checkVerdict, type IndependentState } from '../independentTests/round';
+import type { IndependentResult, Point } from '../independentTests/tester';
+import { Supervisor } from '../supervisor';
+import { verdictLead } from '../responsePolicy';
+import { createGoal, loadGoal, updateGoal } from '../goalStore';
+import type { AgentRuntimeRequest } from '../agentRuntime';
+
+// Whether a check's result lets a goal or a run count as held. An unsettled check never does; a check with nothing to run says so.
+
+const point = (id: string, requirement = `Requirement ${id}`): Point => ({ id, requirement, example: 'e', expected: 'x' });
+const result = (partial: Partial<IndependentResult>): IndependentResult => ({ status: 'passed', points: [point('P1'), point('P2', 'Two sharps for D')], held: ['P1', 'P2'], faults: [], open: [], probes: {}, outputs: {}, ...partial });
+const state = (partial: Partial<IndependentResult>): IndependentState => ({ mark: 'm', rounds: 1, result: result(partial) });
+
+describe('what a check result lets a goal or a run say', () => {
+  it('counts a check as held only when every point held', () => {
+    expect(checkVerdict(state({}), 2)).toEqual({ kind: 'held' });
+    // Other points held is not enough while one is still open.
+    expect(checkVerdict(state({ status: 'unavailable', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'unsettled', reason: 'not settled: Two sharps for D' });
+    expect(checkVerdict(state({ status: 'passed', held: ['P1'], open: ['P2'] }), 2)).toMatchObject({ kind: 'unsettled' });
+  });
+
+  it('does not let a check that could not run pass', () => {
+    expect(checkVerdict(state({ status: 'unavailable', held: [], open: ['P1', 'P2'], note: 'The probe would not run.' }), 2)).toEqual({ kind: 'unsettled', reason: 'not settled: Requirement P1; Two sharps for D' });
+    expect(checkVerdict(state({ status: 'unavailable', points: [], held: [], open: [], note: 'The model did not list anything to check.' }), 2)).toEqual({ kind: 'unsettled', reason: 'The model did not list anything to check' });
+  });
+
+  it('does not let "nothing to check" pass when the request has agreed points', () => {
+    expect(checkVerdict(state({ status: 'nothing_to_check', points: [], held: [], open: [] }), 2)).toMatchObject({ kind: 'unsettled' });
+    expect(checkVerdict(state({ status: 'nothing_to_check', points: [], held: [], open: [], note: 'The request changes nothing that can be seen.' }), 0)).toEqual({ kind: 'not_checkable', reason: 'The request changes nothing that can be seen' });
+  });
+
+  it('does not let a change with no checkable code pass when points were agreed, and says so when none were', () => {
+    expect(checkVerdict(null, 2)).toMatchObject({ kind: 'unsettled' });
+    expect(checkVerdict(null, 0)).toEqual({ kind: 'not_checkable', reason: 'the change has no code that a check can call' });
+    // Under suggest-only nothing was written, so the check is not run on purpose: that is not unsettled.
+    expect(checkVerdict(null, 2, 'suggest_only')).toMatchObject({ kind: 'not_checkable' });
+  });
+
+  it('says plainly when the project has nothing that can run the check', () => {
+    expect(checkVerdict(state({ status: 'no_runner', points: [], held: [], open: [], note: 'This kind of project has no test runner the independent check can use.' }), 2)).toEqual({ kind: 'not_checkable', reason: 'This kind of project has no test runner the independent check can use' });
+  });
+
+  it('is a fault only when a point is wrong', () => {
+    expect(checkVerdict(state({ status: 'failed', faults: [{ point: point('P1'), probe: 'p', shown: 's', evidence: 'e', why: 'w' }] }), 2)).toEqual({ kind: 'faults' });
+  });
+});
+
+describe('a run whose independent check did not settle', () => {
+  it('is not verified, and the reason is a blocker', () => {
+    const verdict = new Supervisor().reconcile({
+      ledgerSize: 1,
+      coherence: [],
+      unresolvedEditFailures: '',
+      validationRuns: [{ command: 'npm test', kind: 'test', status: 'passed', output: '' } as never],
+      independentUnsettled: 'not settled: Two sharps for D',
+    });
+    expect(verdict.status).toBe('needs_review');
+    expect(verdict.blockers.join(' ')).toContain('could not settle');
+    expect(new Supervisor().reconcile({ ledgerSize: 1, coherence: [], unresolvedEditFailures: '', validationRuns: [{ command: 'npm test', kind: 'test', status: 'passed', output: '' } as never] }).status).toBe('verified');
+  });
+});
+
+describe('the first line of a closing message that is not verified', () => {
+  it('names the failed check by command, before anything the agent wrote', () => {
+    expect(verdictLead({ blockers: ['Validation failed: pnpm run build.'] }, [{ command: 'pnpm run build', status: 'failed', output: '' }])).toBe('Not verified: `pnpm run build` failed.');
+  });
+
+  it('otherwise names the first open gate', () => {
+    expect(verdictLead({ blockers: ['The independent check could not settle, so the request is not confirmed: not settled: P2.'] }, [])).toBe('Not verified: The independent check could not settle, so the request is not confirmed: not settled: P2.');
+  });
+});
+
+// The goal driver, with a fake check: a goal is met only when the check held, or when nothing here can run it.
+let dir: string;
+let root: string;
+const saved = { state: process.env.CODOPTIC_STATE_DIR, threads: process.env.CODE_SPACE_SESSION_THREAD_DIR };
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(process.cwd(), '.tmp-check-verdict-'));
+  root = path.join(dir, 'project');
+  await mkdir(root);
+  await writeFile(path.join(root, 'README.md'), '# p\n');
+  process.env.CODOPTIC_STATE_DIR = path.join(dir, 'state');
+  process.env.CODE_SPACE_SESSION_THREAD_DIR = path.join(dir, 'threads');
+});
+
+afterEach(async () => {
+  for (const [name, value] of [['CODOPTIC_STATE_DIR', saved.state], ['CODE_SPACE_SESSION_THREAD_DIR', saved.threads]] as const) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const request = (content: string): AgentRuntimeRequest => ({
+  sessionId: 's-verdict', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content }], mode: 'code', model: 'test', providerId: 'openai',
+  apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
+} as AgentRuntimeRequest);
+
+async function drive(check: (call: number) => IndependentState | null, agreed: Point[] | undefined) {
+  const { driveToGoal } = await import('../run/goalDriver');
+  const created = await createGoal({ condition: 'every demand holds', maxMs: 60_000, root, request: request('x') });
+  await updateGoal(created.sessionId, (record) => {
+    record.runId = 'r';
+  });
+  const goal = { ...created, runId: 'r' };
+  const ok = { completed: true, success: true, summary: 'All tests pass.', stopReason: 'completed' as const };
+  const ctx = { runId: 'r', ledger: new Map([['src/a.ts', { afterContent: 'x' }]]), emit: vi.fn(), emitRuntime: vi.fn(async () => undefined), agreedPoints: agreed };
+  let calls = 0;
+  await driveToGoal({
+    goal,
+    loop: { run: async () => ok, continueWith: vi.fn(async () => ok), exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never,
+    ctx: ctx as never,
+    options: {} as never,
+    session: {} as never,
+    prompt: 'x',
+    newBudget: () => ({}) as never,
+    judge: async () => ({ met: true, reason: 'tests pass' }),
+    independent: (async () => {
+      calls += 1;
+      return check(calls);
+    }) as never,
+    waitUnitMs: 1,
+  });
+  return { goal: await loadGoal('s-verdict'), calls };
+}
+
+describe('a goal and its independent check', () => {
+  it('is not met when the check cannot run: it is tried again, then the goal waits for a person to look', async () => {
+    const { goal, calls } = await drive(() => state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'], note: 'The probe would not run.' }), [point('P1')]);
+    expect(calls).toBe(2);
+    expect(goal).toMatchObject({ status: 'waiting' });
+    expect(goal?.note).toMatch(/^Needs a look: The independent check could not settle, twice/);
+  });
+
+  it('is not met when the check finds nothing to call although the request has agreed points', async () => {
+    const { goal } = await drive(() => null, [point('P1')]);
+    expect(goal).toMatchObject({ status: 'waiting' });
+    expect(goal?.note).toContain('Needs a look');
+  });
+
+  it('is met when a retry settles the check and every point holds', async () => {
+    const { goal, calls } = await drive((call) => (call === 1 ? state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'] }) : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
+    expect(calls).toBe(2);
+    expect(goal).toMatchObject({ status: 'met' });
+  });
+
+  it('is met, and says so, when nothing in the project can run the check', async () => {
+    const { goal } = await drive(() => state({ status: 'no_runner', points: [], held: [], open: [], note: 'This kind of project has no test runner the independent check can use.' }), [point('P1')]);
+    expect(goal).toMatchObject({ status: 'met' });
+    expect(goal?.checks.at(-1)?.reason).toContain('Nothing here can run the independent check');
+  });
+});

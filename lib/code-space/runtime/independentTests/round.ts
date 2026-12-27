@@ -45,13 +45,13 @@ export function requestText(prompt: string, said: string[] = [], condition?: str
 }
 
 /** Checks the change, or returns the last result when nothing changed since. Null when there is nothing to check or it was stopped. */
-export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently }): Promise<IndependentState | null> {
+export async function independentRound(ctx: Ctx, input: { session?: ProviderSession; prompt: string; condition?: string; answer?: string; validation?: TerminalCommand[]; signal?: AbortSignal; test?: typeof testIndependently; /** Run again even when nothing changed: an unsettled check is not an answer. */ fresh?: boolean }): Promise<IndependentState | null> {
   const { session, signal } = input;
   const changed = checkableFiles(ctx.ledger);
   if (!session || signal?.aborted || ctx.autonomy === 'suggest_only' || !changed.length) return null;
   const mark = markOf(ctx);
   // The same files with the same words are the same answer; an answer to its faults is weighed even when no file changed.
-  if (ctx.independent?.mark === mark && !(input.answer && ctx.independent.result.status === 'failed')) return ctx.independent;
+  if (!input.fresh && ctx.independent?.mark === mark && !(input.answer && ctx.independent.result.status === 'failed')) return ctx.independent;
   const status = (title: string, state: 'running' | 'success' | 'warning') => ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:independent`, title, phase: 'independent_check', status: state, createdAt: Date.now() } });
   await status('Checking the result against your request', 'running');
   await ctx.emitRuntime('review.started', { critic: 'independent-tests' });
@@ -78,13 +78,49 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
     result = { status: 'unavailable', points: [], held: [], faults: [], open: [], probes: {}, outputs: {}, note: why };
   }
   ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };
-  await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : result.status === 'unavailable' ? 'unknown' : 'pass', transcript: false });
-  await status(independentSummary(result), result.status === 'failed' || result.status === 'unavailable' ? 'warning' : 'success');
+  const settled = result.status === 'passed' || result.status === 'failed';
+  await ctx.emitRuntime('review.completed', { critic: 'independent-tests', summary: independentSummary(result), success: result.status !== 'unavailable', verdict: result.status === 'failed' ? 'concerns' : settled ? 'pass' : 'unknown', transcript: false });
+  await status(independentSummary(result), settled ? 'success' : 'warning');
   return ctx.independent;
+}
+
+/**
+ * What a check result lets a goal or a run say. Held and not checkable both let the work stand: the second says plainly that nothing
+ * here can run the check. Faults send the work back. Anything else is unsettled, and never passes as met.
+ */
+export type CheckVerdict =
+  | { kind: 'held' }
+  | { kind: 'faults' }
+  | { kind: 'not_checkable'; reason: string }
+  | { kind: 'unsettled'; reason: string };
+
+/**
+ * `agreed` is how many points the request had agreed before the work began. Null state: the check did not run. Under suggest-only
+ * nothing was written, so the check is not run on purpose, and that is said rather than read as unsettled.
+ */
+export function checkVerdict(state: IndependentState | null, agreed: number, autonomy?: string): CheckVerdict {
+  const result = state?.result;
+  const note = result?.note?.replace(/[.\s]+$/, '');
+  if (!result && autonomy === 'suggest_only') return { kind: 'not_checkable', reason: 'the changes were only proposed, so nothing was run against them' };
+  if (!result) {
+    return agreed ? { kind: 'unsettled', reason: 'nothing was checked against the points agreed for the request' } : { kind: 'not_checkable', reason: 'the change has no code that a check can call' };
+  }
+  switch (result.status) {
+    case 'failed': return { kind: 'faults' };
+    case 'passed': return result.open.length ? { kind: 'unsettled', reason: `not settled: ${result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement).join('; ')}` } : { kind: 'held' };
+    case 'no_runner': return { kind: 'not_checkable', reason: note || 'this project has no test runner the check can use' };
+    case 'nothing_to_check':
+      return agreed ? { kind: 'unsettled', reason: 'the check found nothing to call, though the request has agreed points' } : { kind: 'not_checkable', reason: note || 'the request asks for nothing that calling the code shows' };
+    case 'unavailable': {
+      const open = result.points.filter((point) => result.open.includes(point.id)).map((point) => point.requirement);
+      return { kind: 'unsettled', reason: open.length ? `not settled: ${open.join('; ')}` : note || 'the check could not run' };
+    }
+  }
 }
 
 export function independentSummary(result: IndependentResult): string {
   if (result.status === 'nothing_to_check') return 'Nothing in the request could be checked by calling the code';
+  if (result.status === 'no_runner') return 'Nothing here can run the independent check: no test runner';
   if (result.status === 'unavailable') return result.points.length ? `Independent check: too little could be checked (${result.held.length} of ${result.points.length})` : 'The independent check could not run';
   const open = result.open.length ? `, ${result.open.length} not settled` : '';
   return result.faults.length ? `Independent check: ${result.faults.length} of ${result.points.length} points are wrong${open}` : `Independent check: ${result.held.length} of ${result.points.length} points hold${open}`;

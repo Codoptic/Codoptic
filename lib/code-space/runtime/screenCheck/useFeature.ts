@@ -1,6 +1,6 @@
 import { deflateSync, crc32 } from 'node:zlib';
 import { chatTurnWithTools, type ChatMessage, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
-import { ask, proven } from '../independentTests/tester';
+import { ask, proven, saidIn } from '../independentTests/tester';
 import type { BrowserController, PageStep } from '../browserController';
 import type { TerminalRunner } from '../terminalRunner';
 import { DEV_SERVER_READY_MS, findDevCommand, startDevServer } from './devServer';
@@ -17,6 +17,8 @@ import { webTargetsFor } from './webTargets';
  */
 
 export interface Tried { asked: string; steps: string; seen: string; verdict: 'works' | 'broken' | 'not_tried' }
+/** One thing the request asks for: the request's own words, and what the person does on the page to see it. */
+interface Thing { asked: string; does: string }
 export interface UseResult {
   /** done: it was used, and `tried` says how it went. unavailable: it could not be used, and `note` says why. */
   status: 'done' | 'unavailable';
@@ -39,12 +41,31 @@ const LOG_CHARS = 40_000;
 
 const THINGS_TOOL: ToolSpec = {
   name: 'things_to_try',
-  description: 'What the person will do on the page to see whether they got what they asked for.',
-  inputSchema: { type: 'object', properties: { things: { type: 'array', items: { type: 'string', description: 'One thing to do and what must happen then, in one sentence.' } } }, required: ['things'] },
+  description: 'What the request asks for that a person can see or do on the page.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      things: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            asked: { type: 'string', description: 'The words of the request that ask for this, copied exactly.' },
+            does: { type: 'string', description: 'In one sentence: what the person does on the page, and what must then happen.' },
+          },
+          required: ['asked', 'does'],
+        },
+      },
+    },
+    required: ['things'],
+  },
 };
-const THINGS_SYSTEM = `A change was made to a web page. From the request alone, list what the person who asked will do on the page to see whether they got it, and what must happen then: each in one sentence, most important first, at most ${MAX_THINGS}.
-- One entry for each demand. Add the cases a careless version gets wrong: another choice, going back, an unusual input, after a reload when the choice should be remembered.
-- Only what can be seen or done in a browser. Nothing the request does not ask for, and nothing about how the code is written.
+// 26 Dec 2026 and later: advice such as "try an unusual input" or "reload to check" was listed as things to test. The request is the
+// only source, so an item whose words the request does not say is dropped.
+const THINGS_SYSTEM = `A change was made to a web page. List what the request asks for that a person can see or do on the page, most important first, at most ${MAX_THINGS}.
+- For each: "asked" is the words of the request that ask for it, copied exactly; "does" is one sentence saying what the person does on the page and what must then happen.
+- Only what the request asks for. Do not add tests a careful tester might try: other choices, going back, unusual input, reloading, or advice. Those are not part of the request.
+- Only what a browser can show. Nothing about how the code is written.
 - Return an empty list when the request changes nothing on a page.
 Call things_to_try once.`;
 
@@ -208,10 +229,14 @@ async function tryAll(input: UseInput, origin: string, routes: string[], signal:
   if (refused) return { status: 'unavailable', tried: [], note: `the page ${routes[0]} answers with an error (${refused.split(' ')[0]}) here` };
   const things = await ask({ session: input.session, signal }, THINGS_SYSTEM, `The request:\n${input.request}`, THINGS_TOOL, (row) => {
     const list = typeof row.things === 'string' ? (JSON.parse(row.things) as unknown) : row.things;
-    return Array.isArray(list) ? list.map((item) => words(item, 300)).filter(Boolean).slice(0, MAX_THINGS) : null;
+    if (!Array.isArray(list)) return null;
+    const items = list.map((item): Thing => ({ asked: words(item?.asked, 300), does: words(item?.does, 300) })).filter((item) => item.asked && item.does);
+    // Made up when the request does not say the words: a list in which none is said is made again.
+    const said = items.filter((item) => saidIn(input.request, item.asked)).slice(0, MAX_THINGS);
+    return list.length && !said.length ? null : said;
   }, true);
   if (!things) return { status: 'unavailable', tried: [], note: 'the model did not list anything to try' };
-  const tried: Tried[] = things.map((asked) => ({ asked, steps: '', seen: 'It was not reached.', verdict: 'not_tried' }));
+  const tried: Tried[] = things.map(({ asked }) => ({ asked, steps: '', seen: 'It was not reached.', verdict: 'not_tried' }));
   const queue = things.map((_, index) => index);
   let failure: unknown;
   await Promise.all(Array.from({ length: Math.min(AT_ONCE, queue.length) }, async () => {
@@ -230,7 +255,7 @@ async function tryAll(input: UseInput, origin: string, routes: string[], signal:
   return { status: 'done', tried };
 }
 
-async function tryOne(input: UseInput, sessionId: string, thing: string, routes: string[], signal: AbortSignal): Promise<Tried> {
+async function tryOne(input: UseInput, sessionId: string, thing: Thing, routes: string[], signal: AbortSignal): Promise<Tried> {
   const { browser, session } = input;
   let errorsTold = 0;
   const view = async () => {
@@ -244,7 +269,7 @@ async function tryOne(input: UseInput, sessionId: string, thing: string, routes:
   const first = await view();
   const messages: ChatMessage[] = [
     { role: 'system', content: SYSTEM },
-    { role: 'user', content: `The request, for context:\n${input.request}\n\nThe thing to do:\n${thing}\n\nPages the change reaches: ${routes.join(', ')}\n\nThe page now:\n${first}` },
+    { role: 'user', content: `The request, for context:\n${input.request}\n\nThe thing to do:\n${thing.does}\n\nPages the change reaches: ${routes.join(', ')}\n\nThe page now:\n${first}` },
   ];
   // What was done, for whoever weighs a claim; and what the page showed, which alone can prove one.
   const log = [first];
@@ -262,7 +287,7 @@ async function tryOne(input: UseInput, sessionId: string, thing: string, routes:
     let missing = '';
     const report = calls.find((call) => call.name === 'report');
     if (report) {
-      const claim = reported(report.input, thing);
+      const claim = reported(report.input, thing.asked);
       const weighed = claim && (await weigh(input, claim, log.join('\n\n'), shown.join('\n'), signal));
       if (weighed && (weighed.verdict !== 'not_tried' || claim.verdict === 'not_tried' || last || sentBack >= SEND_BACKS)) return weighed;
       sentBack += 1;
@@ -285,7 +310,7 @@ async function tryOne(input: UseInput, sessionId: string, thing: string, routes:
     }
     messages.push({ role: 'assistant', content: turn.text, toolCalls: calls }, { role: 'tool', content: '', toolResults });
   }
-  return { asked: thing, steps: '', seen: 'It was not settled in the steps there were.', verdict: 'not_tried' };
+  return { asked: thing.asked, steps: '', seen: 'It was not settled in the steps there were.', verdict: 'not_tried' };
 }
 
 async function look(input: UseInput, sessionId: string, question: string, signal: AbortSignal): Promise<string> {

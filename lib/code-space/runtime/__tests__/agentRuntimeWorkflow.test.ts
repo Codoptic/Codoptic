@@ -88,29 +88,37 @@ describe('AgentRuntime workflow contracts', () => {
     );
     await writeFile(path.join(tmpDir, 'src.ts'), 'export const answer = 1;\n', 'utf8');
 
-    mockedTurn
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't0', name: 'declare_work', input: { kind: 'other' } }, { id: 't1', name: 'read_file', input: { path: 'src.ts' } }] }))
-      .mockResolvedValueOnce(turn({
+    // The independent check asks for the points of the request first. Nothing it could call is asked for here, so it says so; the
+    // other turns are the agent's, in order.
+    const script: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 't0', name: 'declare_work', input: { kind: 'other' } }, { id: 't1', name: 'read_file', input: { path: 'src.ts' } }] }),
+      turn({
         toolCalls: [{
           id: 't2',
           name: 'edit_file',
           input: { edits: [{ path: 'src.ts', search: 'export const answer = 1;', replace: 'export const answer = 2;', reason: 'Update answer.' }] },
         }],
-      }))
+      }),
       // The evidence gate holds a completion back until a check has passed since the last edit.
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't2b', name: 'run_command', input: { command: 'npm', args: ['test'], reason: 'Run the tests.' } }] }))
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't3', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Updated answer.' } }] }))
-      .mockResolvedValueOnce(turn({
+      turn({ toolCalls: [{ id: 't2b', name: 'run_command', input: { command: 'npm', args: ['test'], reason: 'Run the tests.' } }] }),
+      turn({ toolCalls: [{ id: 't3', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Updated answer.' } }] }),
+      turn({
         toolCalls: [{
           id: 't4',
           name: 'edit_file',
           input: { edits: [{ path: '.agent/tests/smoke.js', search: '', replace: 'console.log("smoke");\n', reason: 'Add focused smoke script.' }] },
         }],
-      }))
-      .mockResolvedValueOnce(turn({
+      }),
+      turn({
         toolCalls: [{ id: 't5', name: 'run_command', input: { command: 'node', args: ['.agent/tests/smoke.js'], reason: 'Run focused smoke script.' } }],
-      }))
-      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't6', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Smoke script passed.' } }] }));
+      }),
+      turn({ toolCalls: [{ id: 't6', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Smoke script passed.' } }] })
+    ];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      const names = ((args[2] as Array<{ name: string }> | undefined) ?? []).map((tool) => tool.name);
+      if (names.includes('points_to_check')) return turn({ toolCalls: [{ id: 'points', name: 'points_to_check', input: { points: [] } }] });
+      return script.shift() ?? turn({ toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Done.' } }] });
+    });
 
     const events: AgentSSEEvent[] = [];
     await new AgentRuntime().run(

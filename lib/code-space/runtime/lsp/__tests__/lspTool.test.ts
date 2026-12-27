@@ -91,7 +91,7 @@ describe('the lsp tool', () => {
 
   it('asks for what is missing instead of guessing', async () => {
     expect((await run({ operation: 'definition', path: 'a.fake' })).content).toMatch(/requires "symbol" or "line"/);
-    expect((await run({ operation: 'rename', path: 'a.fake', line: 1 })).content).toMatch(/one of definition, references, hover, symbols/);
+    expect((await run({ operation: 'format', path: 'a.fake', line: 1 })).content).toMatch(/one of definition, references, hover, symbols/);
     expect((await run({ operation: 'hover' })).content).toMatch(/requires "path"/);
     expect((await run({ operation: 'hover', path: 'missing.fake', line: 1 })).isError).toBe(true);
   });

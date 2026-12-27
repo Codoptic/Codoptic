@@ -21,7 +21,9 @@ import {
 } from '../autonomyPolicy';
 import { applyPatchFiles, PatchApplyError } from '../patchApply';
 import { beginWrite } from '../toolDeadline';
-import { formatTypeIssues, newTypeErrors } from '@/lib/code-space/agent/typeDiagnostics';
+import { formatImporterTypeIssues, formatTypeIssues, newTypeErrors, newTypeErrorsInImporters } from '@/lib/code-space/agent/typeDiagnostics';
+import { publicInterface } from '../independentTests/publicInterface';
+import { loadKnowledgeGraph } from '../knowledgeGraph';
 import { findOmittedCodeLine } from '@/lib/code-space/agent/omittedCode';
 import { lspNoteForEdit } from '../lsp/postEdit';
 import { formatForProject, lintNoteForEdit } from '../projectTooling';
@@ -774,13 +776,45 @@ export async function editFile(
     )
   ).filter(Boolean);
   const lintNotes = (await lintPromise).filter(Boolean);
-  const allNotes = [...formatNotes, ...typeNotes, ...languageNotes, ...lintNotes];
+  const importerNotes = await importerTypeNotes(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
+  const allNotes = [...formatNotes, ...typeNotes, ...importerNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
   const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
   const scratchBlock = scratchLike.filter((file) => applied.includes(file)).map(scratchFileMessage).join('\n');
   return {
     content: (scratchBlock ? `${scratchBlock}\n\n` : '') + syntaxBlock + clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
   };
+}
+
+/**
+ * An edit that changes what a TypeScript file exports can break the files that import it. Those importers are checked in this edit's
+ * result, from the project's import graph, so the break is seen where it was made.
+ */
+async function importerTypeNotes(ctx: CodeAgentContext, previews: Array<{ path: string; beforeContent: string; beforeExists?: boolean; afterContent: string }>): Promise<string[]> {
+  const changed = previews.filter((preview) => preview.beforeExists !== false && publicInterface(preview.path, preview.beforeContent) !== publicInterface(preview.path, preview.afterContent));
+  if (!changed.length) return [];
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+    .then((graph) => {
+      if (!graph) return null;
+      const map = new Map<string, string[]>();
+      for (const edge of graph.edges) {
+        if (edge.type !== 'imports' || edge.from === edge.to) continue;
+        map.set(edge.to, [...(map.get(edge.to) ?? []), edge.from]);
+      }
+      return map;
+    })
+    .catch(() => null);
+  const graph = await ctx.importersByFile;
+  const notes: string[] = [];
+  for (const preview of changed) {
+    const file = normalizeContextPath(preview.path);
+    const importers = graph?.get(file) ?? [];
+    if (!importers.length) continue;
+    const result = newTypeErrorsInImporters(ctx.root, file, preview.beforeContent, preview.afterContent, importers);
+    for (const { file: importer, issues } of result.found) notes.push(formatImporterTypeIssues(importer, file, issues));
+    if (result.unchecked) notes.push(`${result.unchecked} file(s) that import ${file} were not type-checked in time: run the typecheck before you finish.`);
+  }
+  return notes;
 }
 
 /**

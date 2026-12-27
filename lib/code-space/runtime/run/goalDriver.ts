@@ -5,7 +5,7 @@ import { isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goal
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
-import { faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
+import { checkVerdict, faultsForAgent, GOAL_ROUNDS, independentRound, independentSummary } from '../independentTests/round';
 import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -41,6 +41,9 @@ const LONG_OUTAGE_MIN = 360;
 const LONG_OUTAGE_WAIT_MIN = 60;
 /** Waits before the check is asked again when every model answered something unusable. Free models have such spells (26 Dec 2026). */
 const UNUSABLE_WAITS_MIN = [1, 5];
+
+/** Runs of the independent check in a row that may not settle before the goal ends for a person to look at. */
+export const CHECK_ATTEMPTS = 2;
 
 /** Other failures in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
 const MAX_OTHER_FAILURES = 3;
@@ -207,13 +210,30 @@ export async function driveToGoal(input: {
     // the result against the request.
     // An agent that says it is done is told both at once: what the judge misses, and what is wrong when its code is called. Kept for
     // after "met", the second came 75 minutes into a run that had gone wrong in its first ten.
+    let needsLook: string | undefined;
     if (checked.met || (result.success && ctx.agreedPoints?.length)) {
-      const second = await (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal });
+      const runCheck = (fresh: boolean) => (input.independent ?? independentRound)(ctx, { session: input.session, prompt: input.prompt, condition: goal.condition, answer: result.summary, signal, fresh });
+      const agreed = ctx.agreedPoints?.length ?? 0;
+      let second = await runCheck(false);
       if (signal?.aborted) return { ...result, stopReason: 'aborted' };
-      if (second?.result.status === 'failed') {
+      let outcome = checkVerdict(second, agreed, ctx.autonomy);
+      // A check that did not settle is run once more on the same code. Two that did not settle end the goal for a person to look at:
+      // a check that cannot run must not loop the goal for ever.
+      for (let attempt = 1; outcome.kind === 'unsettled' && attempt < CHECK_ATTEMPTS && !signal?.aborted; attempt += 1) {
+        second = await runCheck(true);
+        if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+        outcome = checkVerdict(second, agreed, ctx.autonomy);
+      }
+      if (outcome.kind === 'faults' && second) {
         sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent(second.result)}`;
         gaveUp = second.rounds > GOAL_ROUNDS;
         checked = { ...checked, met: false, reason: `${checked.met ? '' : `${checked.reason}\n`}${independentSummary(second.result)}. ${second.result.faults.map((fault) => fault.why).join(' ')}`.slice(0, 3_000) };
+      } else if (outcome.kind === 'unsettled') {
+        needsLook = `The independent check could not settle, twice: ${outcome.reason}`.slice(0, 1_000);
+        checked = { ...checked, met: false, reason: `${checked.reason}\n${needsLook}` };
+      } else if (outcome.kind === 'not_checkable' && checked.met) {
+        // Said plainly, so a goal met without a check does not read as one that was checked.
+        checked = { ...checked, reason: `${checked.reason}\nNothing here can run the independent check: ${outcome.reason}.`.slice(0, 3_000) };
       }
     }
     if (checked.checklist && !checklist) checklist = checked.checklist;
@@ -235,6 +255,10 @@ export async function driveToGoal(input: {
     });
     if (record && record.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(record));
     if (checked.met) return result;
+    if (needsLook) {
+      await settle(goal.sessionId, 'waiting', `Needs a look: ${needsLook}. Send a message to go on.`, ctx.emitRuntime, ctx.runId);
+      return result;
+    }
     if (stuck) {
       if (!rests) await input.tellStuck?.(ctx.runId, `The goal is not met, and the agent is not getting further. It goes on trying. Still missing: ${checked.reason}`.slice(0, 1_000)).catch(() => undefined);
       rests += 1;

@@ -6,9 +6,9 @@
  * are noise the model cannot act on, and a file full of them would bury the one it just caused.
  * Both read an IDE language server; here the TypeScript language service plays that part. The
  * file is checked twice, once with its content from before the edit and once with the content
- * after, and the difference is reported. Only the edited file is checked, so an error that surfaces
- * in a different file (a changed signature, say) is left to the model's own typecheck run, which
- * the completion gate already requires.
+ * after, and the difference is reported. The edited file alone is checked by `newTypeErrors`. When an edit changes what
+ * the file exports, `newTypeErrorsInImporters` checks the files that import it the same way, so a changed signature shows up
+ * in the edit that broke its callers, not only at the final typecheck.
  */
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -30,6 +30,9 @@ const TYPED_EXTENSION = /\.(?:ts|tsx|mts|cts)$/i;
 /** A single check slower than this turns diagnostics off for the project for the rest of the process. */
 const SLOW_CHECK_MS = 20_000;
 const MAX_ISSUES = 5;
+/** Importers checked after one edit, and the time they may take together: the same budget as the language-server check. */
+const MAX_IMPORTERS = 25;
+const IMPORTER_BUDGET_MS = 9_000;
 
 const projects = new Map<string, ProjectService | null>();
 let counter = 0;
@@ -95,6 +98,25 @@ function diagnosticsFor(project: ProjectService, file: string, content: string):
 
 const keyOf = (d: ts.Diagnostic) => `${d.code}:${ts.flattenDiagnosticMessageText(d.messageText, ' ')}`;
 
+/** Errors in `current` that `baseline` does not have, matched by code and message with multiplicity, never by line. */
+function freshErrors(baseline: ts.Diagnostic[], current: ts.Diagnostic[]): TypeIssue[] {
+  const remaining = new Map<string, number>();
+  for (const d of baseline) remaining.set(keyOf(d), (remaining.get(keyOf(d)) ?? 0) + 1);
+  const fresh: TypeIssue[] = [];
+  for (const d of current) {
+    const key = keyOf(d);
+    const left = remaining.get(key) ?? 0;
+    if (left > 0) {
+      remaining.set(key, left - 1);
+      continue;
+    }
+    const position = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
+    fresh.push({ line: position, code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, ' ') });
+    if (fresh.length >= MAX_ISSUES) break;
+  }
+  return fresh;
+}
+
 /**
  * Errors in `relativePath` that exist in `after` and not in `before`. Matching is by code and
  * message with multiplicity, never by line, because an edit shifts every line below it.
@@ -110,24 +132,63 @@ export function newTypeErrors(root: string, relativePath: string, before: string
     const baseline = before === undefined ? [] : diagnosticsFor(project, file, before);
     const current = diagnosticsFor(project, file, after);
     if (Date.now() - started > SLOW_CHECK_MS) project.disabled = true;
-    const remaining = new Map<string, number>();
-    for (const d of baseline) remaining.set(keyOf(d), (remaining.get(keyOf(d)) ?? 0) + 1);
-    const fresh: TypeIssue[] = [];
-    for (const d of current) {
-      const key = keyOf(d);
-      const left = remaining.get(key) ?? 0;
-      if (left > 0) {
-        remaining.set(key, left - 1);
-        continue;
-      }
-      const position = d.file && d.start !== undefined ? d.file.getLineAndCharacterOfPosition(d.start).line + 1 : 0;
-      fresh.push({ line: position, code: d.code, message: ts.flattenDiagnosticMessageText(d.messageText, ' ') });
-      if (fresh.length >= MAX_ISSUES) break;
-    }
-    return fresh;
+    return freshErrors(baseline, current);
   } catch {
     return [];
   }
+}
+
+/** Errors the edit introduced in one importer of `edited`: the importer is checked with `edited` as it was, then as it is now. */
+function importerDiagnostics(project: ProjectService, importer: string, edited: string, editedContent: string): ts.Diagnostic[] {
+  project.overrides.set(edited, { version: (counter += 1), content: editedContent });
+  try {
+    return project.service.getSemanticDiagnostics(importer).filter((d) => d.category === ts.DiagnosticCategory.Error);
+  } catch {
+    // Not part of the project's program: nothing can be said about it.
+    return [];
+  } finally {
+    project.overrides.delete(edited);
+  }
+}
+
+export interface ImporterIssues {
+  file: string;
+  issues: TypeIssue[];
+}
+
+/**
+ * New type errors in the files that import `edited`, for an edit that changed what it exports. `unchecked` counts the importers
+ * the time budget did not reach, so the result never reads as "all clean" when it is not. Empty when checking is off.
+ */
+export function newTypeErrorsInImporters(root: string, edited: string, before: string, after: string, importers: string[]): { found: ImporterIssues[]; unchecked: number } {
+  const typed = importers.filter((file) => TYPED_EXTENSION.test(file));
+  const none = { found: [], unchecked: 0 };
+  if (!typeDiagnosticsEnabled() || !TYPED_EXTENSION.test(edited) || !typed.length) return none;
+  try {
+    const project = loadProject(root);
+    if (!project || project.disabled) return none;
+    const editedAbsolute = path.resolve(root, edited);
+    const started = Date.now();
+    const found: ImporterIssues[] = [];
+    let checked = 0;
+    for (const importer of typed.slice(0, MAX_IMPORTERS)) {
+      if (Date.now() - started > IMPORTER_BUDGET_MS) break;
+      const absolute = path.resolve(root, importer);
+      const issues = freshErrors(importerDiagnostics(project, absolute, editedAbsolute, before), importerDiagnostics(project, absolute, editedAbsolute, after));
+      checked += 1;
+      if (issues.length) found.push({ file: importer, issues });
+    }
+    return { found, unchecked: typed.length - checked };
+  } catch {
+    return none;
+  }
+}
+
+export function formatImporterTypeIssues(importer: string, edited: string, issues: TypeIssue[]): string {
+  return [
+    `New type errors in ${importer}, which imports ${edited}; this edit changed what ${edited} exports (fix them in ${importer}, or in ${edited} if the change was a mistake):`,
+    ...issues.map((issue) => `- ${importer}:${issue.line} TS${issue.code} ${issue.message}`),
+  ].join('\n');
 }
 
 export function formatTypeIssues(file: string, issues: TypeIssue[]): string {

@@ -113,15 +113,18 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'lsp',
     description:
-      'Ask the language server about a symbol: its definition, every reference, its type and documentation (hover), or the symbols in a file. Give the symbol name and the file, and the position is found for you; or give line and column (1-based, on the symbol name). Works for TypeScript, JavaScript, Python, Go and Rust where a server is available.',
+      'Ask the language server about code: a symbol\'s definition, references, implementations, callers (who calls this function), its type and documentation (hover), the symbols in a file, or symbols across the project (workspace_symbols, with query). Give the symbol name and the file, and the position is found for you; or give line and column (1-based, on the symbol name). rename lists every place a new name would change, and writes only when apply is true. Works where a language server is available and offers the feature.',
     inputSchema: {
       type: 'object',
       properties: {
-        operation: { type: 'string', enum: ['definition', 'references', 'hover', 'symbols'] },
+        operation: { type: 'string', enum: ['definition', 'references', 'hover', 'symbols', 'implementations', 'callers', 'rename', 'workspace_symbols'] },
         path: { type: 'string' },
         symbol: { type: 'string', description: 'The name to look up in path; used when line is not given.' },
         line: { type: 'number' },
         column: { type: 'number' },
+        new_name: { type: 'string', description: 'For rename: the new identifier.' },
+        apply: { type: 'boolean', description: 'For rename: true to make the change, through edit_file, all files or none.' },
+        query: { type: 'string', description: 'For workspace_symbols: the name or part of a name to find.' },
       },
       required: ['operation', 'path'],
     },

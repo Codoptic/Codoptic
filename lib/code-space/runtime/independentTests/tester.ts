@@ -24,8 +24,12 @@ import { findBench, probeFile, runProbe, showImport, withBench, type TestBench }
 export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it. */ asked?: string }
 export interface Fault { point: Point; probe: string; shown: string; evidence: string; why: string }
 export interface IndependentResult {
-  /** passed: most points were checked and none is at fault. unavailable: too little could be checked to say. */
-  status: 'passed' | 'failed' | 'unavailable' | 'nothing_to_check';
+  /**
+   * passed: every point was checked and holds. failed: a point is wrong. unavailable: the check could not settle every point.
+   * no_runner: this project has no test runner the check can use, so nothing can be checked here. nothing_to_check: the request
+   * asks for nothing that calling the code shows.
+   */
+  status: 'passed' | 'failed' | 'unavailable' | 'nothing_to_check' | 'no_runner';
   points: Point[];
   held: string[];
   faults: Fault[];
@@ -317,7 +321,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const { root, request, signal, previous } = input;
   const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request });
   const bench = previous?.bench ?? (await findBench(root, input));
-  if (!bench) return nothing('unavailable', 'This kind of project has no test runner the independent check can use.');
+  if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
   let madeUp = false;
   const read = pointsFor(request);
   const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
@@ -379,7 +383,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   signal?.throwIfAborted();
   const known = new Set([...held, ...faults.map((fault) => fault.point.id)]);
   const open = points.map((point) => point.id).filter((id) => !known.has(id));
-  const status = faults.length ? 'failed' : held.length > open.length ? 'passed' : 'unavailable';
+  // A point left open is not settled, so it never counts as held, however many others held.
+  const status = faults.length ? 'failed' : held.length && !open.length ? 'passed' : 'unavailable';
   const order = (id: string) => Number(id.slice(1));
   return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, ...(problem && open.length ? { note: problem } : {}) };
 }

@@ -1,4 +1,4 @@
-import { faultLines, faultsForAgent, independentRound, requestText, RUN_ROUNDS } from '../independentTests/round';
+import { checkVerdict, faultLines, faultsForAgent, independentRound, requestText, RUN_ROUNDS } from '../independentTests/round';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
 import { isTestPath } from '../completionEvidence';
@@ -37,7 +37,7 @@ import { Supervisor, hasPassingCheck } from '../supervisor';
 import { assertWritableTarget } from '../patchApply';
 import { finishCancelled } from './shared';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
-import { buildCodeFinalResponse } from '../responsePolicy';
+import { buildCodeFinalResponse, verdictLead } from '../responsePolicy';
 import { didRealWork, proposeRunLearning } from '../learning/proposeLessons';
 import { guardPath } from '@/lib/security/pathGuard';
 import {
@@ -502,6 +502,11 @@ export async function runValidationPhase(
     ],
     reviewUnavailable,
     independentFaults,
+    // A check that ran and did not settle, or could not run where the request has points, blocks: "no fault" is not "held".
+    independentUnsettled: documentationOnly ? undefined : (() => {
+      const outcome = checkVerdict(independent, ctx.agreedPoints?.length ?? 0, ctx.autonomy);
+      return outcome.kind === 'unsettled' ? outcome.reason : undefined;
+    })(),
     delegationRequired: params.delegationReport?.plan.required,
     delegationReconciled: params.delegationReport ? params.delegationReport.reconciled : true,
     implementationContract: ctx.implementationContract,
@@ -526,7 +531,10 @@ export async function runValidationPhase(
     }),
   );
 
+  // The one place a run's closing words are written. When the verdict is not verified, what failed comes first, by command, so the
+  // agent's own words (which may say "done") cannot stand alone above a failed build.
   const answer = [
+    verdict.status === 'needs_review' ? verdictLead({ blockers: sanitizedVerdictBlockers }, validationRuns) : '',
     buildCodeFinalResponse({
       projectName,
       files: filesChanged.map((filePath) => ({
@@ -544,11 +552,9 @@ export async function runValidationPhase(
     reasoned.length ? `Left as it is, for you to check:\n${bulletList(reasoned)}` : '',
     // One blocker at most, in the user's terms (the rest are in the run details); helper test scripts
     // are removed when the run ends, so their folder is not worth naming.
-    verdict.status === 'needs_review' && sanitizedVerdictBlockers.length
-      ? `Needs review: ${sanitizedVerdictBlockers[0]}`
-      : criticConcern && !concernSentBack
-        ? reviewConcernNote(criticConcern)
-        : '',
+    verdict.status === 'needs_review' || !criticConcern || concernSentBack
+      ? ''
+      : reviewConcernNote(criticConcern),
     // An advisory helper that ran out of turns is not a blocker, so the run would read as clean; say what was not checked (GM-3).
     testScripts.result && !testScripts.result.success && testScripts.result.advisory
       ? EXTRA_CHECKS_UNFINISHED_NOTE
