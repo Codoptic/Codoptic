@@ -34,16 +34,20 @@ export function useAway(): { lines: RecapLine[]; dismiss: () => void } {
   return { lines, dismiss: () => setLines([]) };
 }
 
+/** So the news never pushes the list itself off the screen. */
+const SHORT = 3;
+
 export function Away({ lines, onDismiss, onRun }: { lines: RecapLine[]; onDismiss: () => void; onRun: (runId: string) => void }) {
+  const [all, setAll] = useState(false);
   if (!lines.length) return null;
   return (
-    <section aria-labelledby="away" className="mb-6 rounded-2xl border border-ink-600 bg-ink-900 p-4">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <section aria-labelledby="away" className="mb-5 rounded-2xl border border-ink-600 bg-ink-900 py-1.5 pl-4 pr-1.5">
+      <div className="flex items-center justify-between gap-2">
         <h2 id="away" className="text-base font-semibold text-ink-100">While you were away</h2>
         <IconButton icon={X} label="Dismiss" tip="Dismiss" className="!h-11 !w-11" onClick={onDismiss} />
       </div>
-      <ul className="divide-y divide-ink-700">
-        {lines.map((line, index) => {
+      <ul className="divide-y divide-ink-700 pr-2.5">
+        {(all ? lines : lines.slice(0, SHORT)).map((line, index) => {
           const { icon: Icon, text } = TONE[line.tone];
           return (
             <li key={`${line.runId}:${index}`}>
@@ -55,6 +59,7 @@ export function Away({ lines, onDismiss, onRun }: { lines: RecapLine[]; onDismis
           );
         })}
       </ul>
+      {!all && lines.length > SHORT && <button type="button" onClick={() => setAll(true)} className="min-h-11 text-[15px] font-medium text-accent">{lines.length - SHORT} more</button>}
     </section>
   );
 }

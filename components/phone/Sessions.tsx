@@ -55,8 +55,6 @@ import { seenUntil } from './RunRecap';
 import { ReportsSheet } from './Reports';
 
 const NEED_ICON = { approval: ShieldAlert, question: CircleHelp, review: FileDiff, plan: FileDiff, interrupted: CircleAlert } as const;
-/** Fewer than this fit on one screen, so a search field would only take room. */
-const SEARCH_FROM = 8;
 /** When this phone first showed the list. What ended before that is not news to it. */
 const FIRST = 'codoptic:phone-list-from';
 
@@ -135,16 +133,14 @@ export function Sessions({ home, heldBy = {}, pause, onNeed, onOpen, onNew }: { 
     </div>
   );
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {reports && <ReportsSheet onClose={() => setReports(false)} />}
       <Bar pause={pause} onReports={() => setReports(true)} onArchived={() => setArchivedView(true)}>
-      {(home.sessions.length >= SEARCH_FROM || pages.cursor) && (
         <div className="relative">
           <Search size={18} aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-ink-400" />
           <input type="search" value={find} onChange={(event) => setFind(event.target.value)} aria-label="Search sessions" placeholder="Search" className="h-11 w-full rounded-xl border border-ink-700 bg-ink-900 pl-10 pr-11 text-base text-ink-100 placeholder:text-ink-400 [&::-webkit-search-cancel-button]:hidden" />
           {find && <button type="button" aria-label="Clear the search" onClick={() => setFind('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center text-ink-400"><X size={18} aria-hidden /></button>}
         </div>
-      )}
       </Bar>
       {!asked && home.needs.length > 0 && (
         <section aria-labelledby="needs">
@@ -201,7 +197,7 @@ function Row({ session, fresh, held, now, onPress }: { session: SessionView; fre
     <button type="button" onClick={onPress} className="-mx-3 flex min-h-[60px] w-[calc(100%+24px)] items-center gap-3 rounded-xl px-3 py-2 text-left active:bg-ink-850">
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline justify-between gap-3">
-          <span className={`truncate text-base leading-6 text-ink-100 ${fresh ? 'font-semibold' : ''}`}>{session.title}</span>
+          <span className={`line-clamp-2 break-words text-base leading-6 text-ink-100 ${fresh ? 'font-semibold' : ''}`}>{session.title}</span>
           <span className="shrink-0 text-[13px] tabular-nums text-ink-400">{ago(session.updatedAt, now)}</span>
         </span>
         <span className="flex items-center gap-2 text-[13px] leading-5 text-ink-400"><span className="truncate">{session.project}</span>{held > 0 && <span className="shrink-0 text-warn">{held} held</span>}{!quiet && <span className="shrink-0"><StateWord state={session.state} needsLook={session.needsLook} /></span>}</span>

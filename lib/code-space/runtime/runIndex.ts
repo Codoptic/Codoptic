@@ -135,8 +135,14 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
 }
 
 /** What a request is called in a list: its first line. A heading such as "Fix these:" says nothing alone, so the line under it goes with it. */
+/** Skills and commands named at the start (`/pack:skill`) say how, not what. The words after them are the title; alone, the last one's short name is. */
+function withoutCommands(line: string): string {
+  const words = line.replace(/^(?:\/[a-z0-9][\w-]*(?::[\w-]+)*(?=\s|$)\s*)+/i, '').trim();
+  return words || line.replace(/^.*[/:]/, '').trim() || line;
+}
+
 export function titleOf(request: string): string {
-  const [first = 'Untitled run', second] = splitAttached(request).text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const [first = 'Untitled run', second] = splitAttached(request).text.split('\n').map((line) => line.trim()).filter(Boolean).map((line, index) => (index === 0 && line.startsWith('/') ? withoutCommands(line) : line));
   const under = first.endsWith(':') && first.length < 40 ? second?.replace(/^(?:[-*•]|\d+[.)/])\s*/, '') : undefined;
   return (under ? `${first} ${under}` : first).slice(0, TITLE_CHARS);
 }
