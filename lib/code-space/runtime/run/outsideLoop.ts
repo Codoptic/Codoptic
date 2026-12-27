@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ProjectPaths } from './projectPaths';
 import type { ToolImage } from '@/lib/agent/providers/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { recordUsage } from '@/lib/analytics/ledger';
@@ -236,13 +237,25 @@ export class OutsideLoop extends CodeAgentLoop {
       if (before) await recordShellChanges(ctx, before);
       lookedAt = Date.now();
     };
+    const paths = new ProjectPaths(ctx.root);
+    const show = (delta: string, newMessage?: boolean) => {
+      if (delta) later(async () => void (await ctx.emit({ type: 'text_delta', delta, newMessage: newMessage || undefined })));
+    };
+    let begins = false;
     this.onSignal = (event) => {
+      if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'usage' && event.type !== 'allowance') show(paths.rest());
       if (event.type === 'session') {
         this.conversation = event.id;
         later(() => this.start.keep(event.id));
       } else if (event.type === 'text') {
-        words = event.newMessage ? event.text : words + event.text;
-        later(async () => void (await ctx.emit({ type: 'text_delta', delta: event.text, newMessage: event.newMessage || undefined })));
+        if (event.newMessage) {
+          show(paths.rest());
+          begins = true;
+        }
+        const delta = paths.push(event.text);
+        words = event.newMessage ? delta : words + delta;
+        show(delta, begins);
+        if (delta) begins = false;
       } else if (event.type === 'reasoning') {
         later(async () => void (await ctx.emit({ type: 'agent_reasoning_delta', delta: event.text })));
       } else if (event.type === 'tool_start') {
@@ -307,9 +320,11 @@ export class OutsideLoop extends CodeAgentLoop {
       turn = await session.send(message);
     } finally {
       stopListening();
+      show(paths.rest());
       await this.line;
       await look();
     }
+    turn = { ...turn, text: paths.whole(turn.text) };
     // Stopped to ask, or by a message: it goes on from there, so nothing about it failed.
     if (turn.text.trim() && turn.end !== 'failed') {
       this.messages.push({ role: 'assistant', content: turn.text });
