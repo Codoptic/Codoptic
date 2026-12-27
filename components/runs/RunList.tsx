@@ -70,7 +70,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             <summary className="ui-row inline-flex cursor-pointer items-center gap-1 rounded py-1 hover:text-ink-200">Details</summary>
             <p className="tabular-nums">{more.join(' · ')}</p>
           </details>
-          {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
+          {(run.wentOn || (run.note && !run.approvals.length)) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
           {run.wake && <LoopJournal sessionId={run.wake.sessionId} />}
         </div>
         {run.wake && (
@@ -117,7 +117,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
       {run.approvals.map((approval) => (
         <div key={approval.id} className="mt-3 rounded-lg border border-warn/50 p-3">
           <p className="text-[13px] text-ink-200">
-            It wants to use <strong className="font-semibold text-ink-100">{approval.tool}</strong>:
+            {approval.tool === 'run_command' ? 'It wants to run a command:' : <>It wants to use <strong className="font-semibold text-ink-100">{approval.tool.replace(/_/g, ' ')}</strong>:</>}
           </p>
           <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-ink-950 p-2 font-mono text-[13px] text-ink-300">{approval.input}</pre>
           <div className="mt-3 flex flex-wrap gap-2">

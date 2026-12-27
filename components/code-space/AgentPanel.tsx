@@ -5,7 +5,7 @@ import { CheckLine } from './CheckLine';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -1126,6 +1126,24 @@ export function AgentPanel({
             <div className="py-10">
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
+              {!projectRootPath && projectBar && (
+                <div className="mt-5">
+                  <Button icon={FolderInput} tone="go" filled onClick={projectBar.onOpenFolder}>Open a folder</Button>
+                  {projectBar.projects.length > 0 && (
+                    <ul aria-label="Your projects" className="mt-4 max-w-md">
+                      {projectBar.projects.slice(0, 5).map((project) => (
+                        <li key={project.id}>
+                          <button type="button" onClick={() => projectBar.onSelectProject(project.id)} className="flex min-h-11 w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left hover:bg-ink-800">
+                            <Folder size={18} aria-hidden className="shrink-0 text-accent-warm" />
+                            <span className="shrink-0 text-ink-100">{project.name}</span>
+                            <span className="min-w-0 truncate text-[13px] text-ink-400">{project.rootPath}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="min-w-0 space-y-4">

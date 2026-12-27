@@ -6,7 +6,7 @@ import { activeRunCount, maxActiveRuns } from '@/lib/code-space/runtime/runCapac
 import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
 import { listRunRecords, wentOn } from '@/lib/code-space/runtime/runIndex';
 import { listWakes, wakeView } from '@/lib/code-space/runtime/wakes/store';
-import { redactSecretText } from '@/lib/security/secrets';
+import { requestText } from '@/lib/code-space/requestText';
 
 export const runtime = 'nodejs';
 
@@ -26,7 +26,7 @@ export async function GET() {
       wentOn: carriedOn.has(run.runId),
       wake: run.state === 'asleep' && !carriedOn.has(run.runId) ? waits.get(run.sessionId) : undefined,
       approvals: live.has(run.runId)
-        ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: redactSecretText(Object.keys(call.input).length === 1 && typeof call.input.command === 'string' ? call.input.command : JSON.stringify(call.input, null, 2)).slice(0, 4_000), forRun: call.grant ? 'site' : call.everyTime ? 'no' : 'action', atMac: Boolean(call.setup) }))
+        ? listParkedToolCalls(run.runId).map((call) => ({ id: call.toolCallId, tool: call.name, input: requestText(call.input).slice(0, 4_000), forRun: call.grant ? 'site' : call.everyTime ? 'no' : 'action', atMac: Boolean(call.setup) }))
         : [],
     })),
     comparisons: comparisons.map(({ pid: _pid, ...item }) => item),
