@@ -130,7 +130,7 @@ describe('continuing a finished helper', () => {
       .mockResolvedValueOnce(edit('src.ts', 'x = 1', 'x = 3'))
       .mockResolvedValueOnce(finish('bumped x'))
       // The continued helper, after the file changed outside its reads:
-      .mockResolvedValueOnce(edit('src.ts', 'x = 9', 'x = 2'))
+      .mockResolvedValueOnce(edit('src.ts', 'x = 3', 'x = 2'))
       .mockResolvedValueOnce(finish('stopped'))
       .mockResolvedValue(finish('again'));
 

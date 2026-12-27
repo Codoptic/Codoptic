@@ -342,6 +342,7 @@ export async function editFile(
   const uniquePaths = Array.from(new Set(edits.map((edit) => normalizeContextPath(edit.path))));
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
+  const changedSinceRead: string[] = [];
   for (const filePath of uniquePaths) {
     const refused = await notYours(filePath, ctx);
     if (refused) return refused;
@@ -395,6 +396,14 @@ export async function editFile(
       const { assertFreshHash } = await import('../fileFreshness');
       assertFreshHash(ctx.readHashes?.get(filePath), hashContent(disk ?? ''), filePath);
     } catch (error) {
+      // The words to replace are there once each, so the edit names what the file holds now, whatever else changed in it (often the
+      // run's own formatter or script). Sent back, it cost a read and the same edit again; that was half of all refused calls.
+      // A whole file written anew names all it holds, and would take the change out: that one is refused.
+      const wanted = edits.filter((edit) => normalizeContextPath(edit.path) === filePath);
+      if (disk != null && wanted.every((edit) => edit.search && edit.search.trim() !== disk.trim() && disk.split(edit.search).length === 2)) {
+        changedSinceRead.push(filePath);
+        continue;
+      }
       return {
         content: `${error instanceof Error ? error.message : String(error)}${othersNote(ctx, filePath)}`,
         isError: true,
@@ -790,7 +799,10 @@ export async function editFile(
   ).filter(Boolean);
   const lintNotes = (await lintPromise).filter(Boolean);
   const importerNotes = await importerTypeNotes(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
-  const exportNotes = applied.flatMap((file) => lostExportsNote(ctx, file));
+  const exportNotes = [
+    ...applied.flatMap((file) => lostExportsNote(ctx, file)),
+    ...changedSinceRead.map((file) => `${file} had changed on disk since you last read it. Your edit went into what is there now; read the file again before you rely on the rest of it.`),
+  ];
   const allNotes = [...formatNotes, ...exportNotes, ...typeNotes, ...importerNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
   const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));

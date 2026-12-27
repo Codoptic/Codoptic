@@ -142,6 +142,18 @@ describe('ledger-steered harness', () => {
     expect(await readFile(path.join(tmpDir, 'a.ts'), 'utf8')).toContain('x = 99');
   });
 
+  it('applies an edit whose words are still there once, though the rest of the file changed, and says so', async () => {
+    await writeFile(path.join(tmpDir, 'a.ts'), 'export const x = 1;\nexport const y = 1;\n', 'utf8');
+    const ctx = context();
+    const executor = new ToolExecutor();
+    await executor.execute({ id: 'r1', name: 'read_file', input: { path: 'a.ts' } }, ctx);
+    await writeFile(path.join(tmpDir, 'a.ts'), 'export const x = 1;\nexport const y = 7;\n', 'utf8');
+    const result = await executor.execute({ id: 'e1', name: 'edit_file', input: { edits: [{ path: 'a.ts', search: 'x = 1;', replace: 'x = 2;', reason: 'bump' }] } }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('had changed on disk since you last read it');
+    expect(await readFile(path.join(tmpDir, 'a.ts'), 'utf8')).toBe('export const x = 2;\nexport const y = 7;\n');
+  });
+
   it('parks then executes after resolveApproval', async () => {
     parkToolCall({ toolCallId: 'tc-1', runId: 'run-harness', name: 'run_command', input: { command: 'echo' }, createdAt: Date.now() });
     const pending = waitForApproval('tc-1');
