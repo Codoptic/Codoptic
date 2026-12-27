@@ -241,7 +241,7 @@ export interface CommandListing {
   name: string;
   description: string;
   argumentHint?: string;
-  origin: 'project' | 'user' | 'skill';
+  origin: 'project' | 'user' | 'skill' | 'mcp';
 }
 
 /** The skills that can be called by name: a command of the same name wins, and a name a command cannot have is left out. */
@@ -275,7 +275,7 @@ export const MAX_COMMANDS_PER_MESSAGE = 6;
 export interface ExpandedMessage {
   /** Every command and skill used, in order. */
   command: string;
-  origin: 'project' | 'user' | 'skill';
+  origin: 'project' | 'user' | 'skill' | 'mcp';
   expanded: string;
 }
 

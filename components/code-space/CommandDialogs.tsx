@@ -180,6 +180,7 @@ export function HelpDialog({ commands, onPick, onClose }: { commands: readonly S
       { name: 'Commands', items: matching.filter((command) => command.origin === 'app') },
       { name: 'Yours and this project’s', items: matching.filter((command) => command.origin === 'project' || command.origin === 'user') },
       { name: 'Skills', items: matching.filter((command) => command.origin === 'skill') },
+      { name: 'Tool servers', items: matching.filter((command) => command.origin === 'mcp') },
     ].filter((group) => group.items.length);
   }, [commands, query]);
   return (

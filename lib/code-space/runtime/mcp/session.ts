@@ -1,15 +1,14 @@
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { Client } from '@modelcontextprotocol/client';
 import { capOutput, renderCallContent } from './output';
 import { McpError } from './errors';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { FetchLike } from '@modelcontextprotocol/client';
 import { MAX_DESCRIPTION_BYTES, MAX_TOOLS_PER_SERVER, schemaProblem } from './schemaLimits';
 import { StdioProcessTransport } from './stdioTransport';
 import type { HttpServerSpec, StdioServerSpec } from './configFile';
 import { createPinnedFetch } from './ssrf';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
-import { ElicitRequestSchema, ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import { UnauthorizedError, type OAuthClientProvider } from '@modelcontextprotocol/client';
+import type { Transport } from '@modelcontextprotocol/client';
 import { answerElicitation } from './elicitation';
 import { readAnnotations, type McpToolAnnotations } from './annotations';
 
@@ -75,6 +74,11 @@ export class McpSession {
     private readonly options: { cwd?: string; fetch?: FetchLike; authProvider?: SessionAuthProvider; onToolsChanged?: () => void } = {},
   ) {}
 
+  /** The protocol revision the server agreed to, for example 2026-07-28 or 2025-11-25. Undefined before the connection is up. */
+  get protocolVersion(): string | undefined {
+    return this.client?.getNegotiatedProtocolVersion();
+  }
+
   get pid(): number | undefined {
     return this.stdio?.pid;
   }
@@ -89,7 +93,9 @@ export class McpSession {
     this.transport = transport;
     // Form questions from the server are answered by elicitation.ts: refused or declined, never filled in.
     const client = new Client(CLIENT_INFO, { capabilities: { elicitation: { form: {} } } });
-    client.setRequestHandler(ElicitRequestSchema, async (request) => {
+    // Auto: the newest revision is tried first (server/discover), and a server that only speaks the older handshake gets it unchanged.
+    client.setVersionNegotiation({ mode: 'auto' });
+    client.setRequestHandler('elicitation/create', async (request) => {
       // Asked during a call that has a question handler: the person answers it. Otherwise it is declined, as before.
       const ask = [...this.questionHandlers].at(-1);
       // Form mode only: a URL question is declined (no page is opened for the server).
@@ -111,7 +117,7 @@ export class McpSession {
       this.abortInflight(this.fault ?? new McpError('mcp_server_crashed', 'the server closed its connection'));
     };
     // The server says its tool list changed: the manager re-lists it. The notice carries no data, so nothing from it is trusted.
-    client.setNotificationHandler(ToolListChangedNotificationSchema, () => this.options.onToolsChanged?.());
+    client.setNotificationHandler('notifications/tools/list_changed', () => this.options.onToolsChanged?.());
     try {
       await this.guard(client.connect(transport), this.spec.timeoutMs, 'mcp_init_timeout');
       this.state = 'ready';
@@ -196,7 +202,7 @@ export class McpSession {
    */
   private async callToolWith(client: Client, name: string, args: Record<string, unknown>, options: CallOptions, clock: QuestionClock): Promise<CallOutcome> {
     const response = await this.guard(
-      client.callTool({ name, arguments: args }, undefined, {
+      client.callTool({ name, arguments: args }, {
         signal: options.signal,
         // With questions possible, the limit below is the only one: the SDK's own timer cannot be stopped while the person answers.
         timeout: options.onQuestion ? 2_147_483_647 : this.spec.timeoutMs + 5_000,

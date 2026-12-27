@@ -4,7 +4,7 @@ import { loadMcpServers } from './configFile';
 import { createPinnedFetch } from './ssrf';
 import { defaultTokenStore, startLoopbackAuthorization, TokenStore, tokenKey, unionScopes, type LoopbackAuthorization } from './oauth';
 import { signOutOfServer, type SignOutResult } from './oauthSignOut';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { FetchLike } from '@modelcontextprotocol/client';
 
 // Starts the browser authorisation for a remote MCP server that the user has already approved (MCP audit F12, F14, F24).
 // It opens nothing itself: it returns the address the user's browser should open. The token it stores is read by the

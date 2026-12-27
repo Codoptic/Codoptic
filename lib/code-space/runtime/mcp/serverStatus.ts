@@ -4,7 +4,7 @@ import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { defaultTokenStore, TokenStore, tokenKey } from './oauth';
 import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { FetchLike } from '@modelcontextprotocol/client';
 
 /**
  * What each configured server offers the agent right now, for the Tool servers screen. It starts the approved, turned-on

@@ -3,10 +3,10 @@ import { promises as fs } from 'node:fs';
 import http, { type Server } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { auth } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from '@modelcontextprotocol/sdk/shared/auth.js';
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { auth } from '@modelcontextprotocol/client';
+import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthDiscoveryState, OAuthTokens } from '@modelcontextprotocol/client';
+import type { OAuthClientProvider } from '@modelcontextprotocol/client';
+import type { FetchLike } from '@modelcontextprotocol/client';
 import { McpError } from './errors';
 import { discoverAuthServer, type AuthServerFacts } from './oauthMetadata';
 import { SecretKeychain } from './keychain';
@@ -170,6 +170,8 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
   readonly clientMetadata: OAuthClientMetadata;
   private pending?: PendingState;
   private verifier?: string;
+  /** The authorisation server found during discovery, kept for the redirect so the callback's issuer can be checked (RFC 9207). */
+  private discovery?: OAuthDiscoveryState;
   authorizationUrl?: URL;
 
   constructor(
@@ -281,6 +283,13 @@ export class LoopbackOAuthProvider implements OAuthClientProvider {
   codeVerifier(): string {
     if (!this.verifier) throw new McpError('mcp_oauth_state', 'no code verifier is stored for this authorization');
     return this.verifier;
+  }
+  /** Kept in memory with the verifier: it lives only for this one authorisation, so it is never stored on disk. */
+  saveDiscoveryState(state: OAuthDiscoveryState): void {
+    this.discovery = state;
+  }
+  discoveryState(): OAuthDiscoveryState | undefined {
+    return this.discovery;
   }
 
   async invalidateCredentials(scope: 'all' | 'client' | 'tokens' | 'verifier' | 'discovery'): Promise<void> {
@@ -423,9 +432,9 @@ export async function startLoopbackAuthorization(options: LoopbackAuthorizationO
 
   const complete = (async () => {
     try {
-      const { code, state } = await callback;
+      const { code, state, iss } = await callback;
       if (!provider.consumeState(state)) throw new McpError('mcp_oauth_state', 'the authorisation response does not match this request');
-      const outcome = await auth(provider, { serverUrl: options.serverUrl, authorizationCode: code, scope: options.scope, fetchFn });
+      const outcome = await auth(provider, { serverUrl: options.serverUrl, authorizationCode: code, iss: iss ?? undefined, scope: options.scope, fetchFn });
       if (outcome !== 'AUTHORIZED') throw new McpError('mcp_oauth_failed', 'the token exchange did not complete');
     } finally {
       clearTimeout(timer);
