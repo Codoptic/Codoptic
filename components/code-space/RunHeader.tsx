@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useState } from 'react';
+import { isLimited } from '@/lib/code-space/goalLimit';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { AgentMark } from '@/components/agents/AgentMark';
@@ -158,7 +159,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
           <p className="text-ink-400">
             {GOAL_STATUS_TEXT[info.goal.status]}
             {info.goal.checkCount ? ` · checked ${info.goal.checkCount} time${info.goal.checkCount === 1 ? '' : 's'}` : ''}
-            {info.goal.status === 'active' ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
+            {info.goal.status === 'active' && isLimited(info.goal.maxMs) ? ` · up to ${formatDuration(info.goal.maxMs)}` : ''}
           </p>
           {/* The mission's own line says what it does now. */}
           {(info.goal.note && !info.goal.mission) || (info.goal.lastCheck && !info.goal.lastCheck.met) ? (

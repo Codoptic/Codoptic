@@ -1,3 +1,4 @@
+import { DEFAULT_GOAL_HOURS } from '@/lib/code-space/goalLimit';
 import { createHash } from 'node:crypto';
 import { sleptBetween } from './macSleep';
 import { promises as fs } from 'node:fs';
@@ -75,7 +76,7 @@ export interface GoalRecord {
 
 const HOUR = 60 * 60_000;
 /** The person decided a goal ends when it is met, not when a clock runs out (26 Dec 2026): 90 days of working time unless they set less. */
-export const DEFAULT_GOAL_HOURS = 90 * 24;
+export { DEFAULT_GOAL_HOURS };
 export const MAX_GOAL_HOURS = DEFAULT_GOAL_HOURS;
 const CHECKS_KEPT = 50;
 const CONDITION_CHARS = 40_000;
