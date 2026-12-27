@@ -20,6 +20,16 @@ import { commandResult, printedCodes, provenCommands, validationRuns, type RanLi
 
 export const TASK_KINDS: readonly TaskKind[] = ['bug_fix', 'feature', 'refactor', 'docs', 'other'];
 export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks']);
+/**
+ * Tools whose use can be the very thing a requirement asks for ("watch it", "tell me", "open a pull request"). No command or
+ * file shows those, so finished work ended as not verified (live, 27 Dec 2026). A changed source file beside one still needs its check. Reading, editing and running are left out:
+ * they have proof of their own, and citing them would prove nothing about the result.
+ */
+const ACTION_TOOLS: ReadonlySet<string> = new Set([
+  'monitor', 'wait_for', 'tell_person', 'loop_journal', 'manage_schedule', 'message_run', 'start_run', 'spawn_subagent', 'message_subagent', 'user_browser', 'computer',
+  'git_commit', 'create_pull_request', 'reply_to_review', 'merge_branch', 'ask_clarifying_questions', 'propose_memory_update', 'record_decision', 'deep_research', 'web_search', 'fetch_url', 'reverse_open', 'reverse_spec',
+]);
+const isAction = (name: string) => ACTION_TOOLS.has(name) || name.startsWith('mcp__');
 /** A completion held for open items is sent back this many times; after that the run finishes as needs review. */
 export const MAX_COMPLETION_HOLDS = 2;
 const DECLARE_FIRST =
@@ -58,6 +68,8 @@ export interface LedgerState {
   lastEditSeq: number;
   commands: CommandRun[];
   browsers: BrowserRun[];
+  /** The last successful use of each action tool. Absent in a ledger saved before it was kept. */
+  actions?: Record<string, number>;
   /** The command that reproduces a bug, as declared with declare_work. */
   reproduction?: string;
   /** Why a bug could not be reproduced, shown in the result. Lifts the reproduction gate. */
@@ -187,7 +199,12 @@ export class WorkTracker {
       s.browsers = [...s.browsers, { url: input.url.trim(), seq: s.seq }].slice(-BROWSER_RUNS_KEPT);
       changed = true;
     }
-    if (changed) this.save();
+    if (isAction(name) && !result.isError) {
+      s.seq += 1;
+      s.actions = { ...s.actions, [name]: s.seq };
+      // Kept, but nothing on the checklist changed.
+      this.save();
+    } else if (changed) this.save();
     return changed;
   }
 
@@ -256,7 +273,7 @@ export class WorkTracker {
     const cited = Array.isArray(input.evidence) ? input.evidence : input.evidence && typeof input.evidence === 'object' ? [input.evidence] : [];
     // Files named beside a claim with no other evidence are the evidence it means.
     const citations = cited.length ? cited : files.map((file) => ({ file }));
-    if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.` };
+    if (!citations.length) return { ok: false, error: `${id} needs evidence to be marked met: cite a command that exited 0 after your last edit, a file you changed, or a browser check you ran.${this.citable()}` };
 
     const proven: RequirementEvidence[] = [];
     const refused: string[] = [];
@@ -267,7 +284,7 @@ export class WorkTracker {
     }
     if (refused.length) return { ok: false, error: `${id} is not marked met. ${[...new Set(refused)].join(' ')}` };
     // A changed file proves a requirement only when it is not source code, or the project has no check to run: source needs a check that passed after the edit.
-    const onlyFiles = proven.every((item) => item.kind === 'file');
+    const onlyFiles = proven.every((item) => item.kind === 'file' || item.kind === 'tool');
     const source = proven.find((item): item is Extract<RequirementEvidence, { kind: 'file' }> => item.kind === 'file' && !isNonCode(item.path));
     if (onlyFiles && source && this.root && workspaceHasValidationSync(this.root)) {
       return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
@@ -312,11 +329,17 @@ export class WorkTracker {
       if (latest.state === 'passed' && latest.seq > cutoff) return { evidence: { kind: 'command', command, seq: latest.seq } };
       const proven = provenCommands(this.ran(), cutoff, this.root);
       const instead = proven.length ? ` Shown to exit 0 since then: ${proven.map((item) => `\`${item}\``).join(', ')}.` : ' No command has been shown to exit 0 since the last edit.';
-      if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}` };
+      if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}${this.citable()}` };
       if (latest.state === 'failed') return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0. If what failed has nothing to do with this requirement, run a narrower command that shows only this one.` };
       if (latest.state === 'no_tests') return { refused: `\`${command}\` ran no tests (its output says so), so a pass proves nothing. Run the tests that cover this change.` };
       if (latest.state === 'hidden') return { refused: `\`${command}\` ran inside \`${latest.line.slice(0, 200)}\`, whose exit code does not say whether it passed: a ";", "|" or "||" after it hides that. Run it on its own, or join commands with "&&".` };
       return { refused: `\`${command}\` has not run since the last edit to the files concerned.${instead}` };
+    }
+    if (typeof citation.tool === 'string') {
+      const tool = citation.tool.trim();
+      const seq = s.actions?.[tool];
+      if (seq !== undefined) return { evidence: { kind: 'tool', tool, seq } };
+      return { refused: isAction(tool) ? `${tool} has not succeeded in this run.` : `${tool} cannot be cited as an action. For a change or a check, cite the command that passed or the file.` };
     }
     if (typeof citation.file === 'string') {
       const file = normalizePath(citation.file);
@@ -331,7 +354,13 @@ export class WorkTracker {
       if (latest.seq <= cutoff) return { refused: `The browser check of ${url} came before the last edit.` };
       return { evidence: { kind: 'browser', url: latest.url, seq: latest.seq } };
     }
-    return { refused: 'Evidence must name a command, a file or a browser url.' };
+    return { refused: 'Evidence must name a command, a file, a browser url or a tool.' };
+  }
+
+  /** The actions this run took that can be cited, for a claim that has no command to show. */
+  private citable(): string {
+    const names = Object.keys(this.state.actions ?? {});
+    return names.length ? ` Where the action itself was asked for, cite {tool}: ${names.join(', ')}.` : '';
   }
 
   /**
@@ -450,5 +479,6 @@ export function requirementsBrief(contract: ImplementationContract | undefined):
 function describeEvidence(evidence: RequirementEvidence): string {
   if (evidence.kind === 'command') return `\`${evidence.command}\` exited 0`;
   if (evidence.kind === 'file') return `the change to ${evidence.path}`;
+  if (evidence.kind === 'tool') return `${evidence.tool}, used in this run`;
   return `the browser check of ${evidence.url}`;
 }

@@ -136,7 +136,9 @@ export type TaskKind = 'bug_fix' | 'feature' | 'refactor' | 'docs' | 'other';
 export type RequirementEvidence =
   | { kind: 'command'; command: string; seq: number }
   | { kind: 'file'; path: string; seq: number }
-  | { kind: 'browser'; url: string; seq: number };
+  | { kind: 'browser'; url: string; seq: number }
+  /** An action that was itself asked for, such as telling the person or watching a command. */
+  | { kind: 'tool'; tool: string; seq: number };
 
 export interface PlanRequirement {
   /** Stable for the whole run, and the same id the plan, the todo list, helpers and the goal judge use: R1, R2... */

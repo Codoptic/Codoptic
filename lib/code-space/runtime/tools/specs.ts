@@ -441,7 +441,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'loop_journal',
-    description: 'Keep the stage record of long work that spans rounds: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate, in that order, each round. Use it for work that will take many turns or days, not for a short task. do: "next" says the stage due; "record" adds one (stage, summary with evidence, findings for Evaluate and Audit, acceptance "pass" or "fail" plus open for Revalidate, optional signature); "decide" ends the round after Revalidate; "show" prints the rounds. A command you run is attached with its exit status by Codoptic, so a test result needs a command run in this conversation.',
+    description: 'Keep a loop journal: the stage record of long work that spans rounds: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate, in that order, each round. Use it for work that will take many turns or days, not for a short task. do: "next" says the stage due; "record" adds one (stage, summary with evidence, findings for Evaluate and Audit, acceptance "pass" or "fail" plus open for Revalidate, optional signature); "decide" ends the round after Revalidate; "show" prints the rounds. A command you run is attached with its exit status by Codoptic, so a test result needs a command run in this conversation.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -822,7 +822,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'mark_requirement',
     description:
-      'Mark requirements met: one id, or several that the same evidence proves, as "R1, R2, R3". Give evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, or {browser} a browser check you ran. Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
+      'Mark requirements met: one id, or several that the same evidence proves, as "R1, R2, R3". Give evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, {browser} a browser check you ran, or {tool} when the action itself was asked for (monitor, tell_person, git_commit). Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -833,7 +833,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
           type: 'array',
           items: {
             type: 'object',
-            properties: { command: { type: 'string' }, file: { type: 'string' }, browser: { type: 'string' } },
+            properties: { command: { type: 'string' }, file: { type: 'string' }, browser: { type: 'string' }, tool: { type: 'string' } },
           },
         },
         files: { type: 'array', items: { type: 'string' } },

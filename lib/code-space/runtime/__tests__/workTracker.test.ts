@@ -388,3 +388,36 @@ describe('WorkTracker: unchecked source edits end the run as blockers (F2)', () 
     expect(tracker.blockers().some((line) => line.includes('no test ran'))).toBe(false);
   });
 });
+
+describe('an action that was itself asked for', () => {
+  const ok = { content: 'Done.', isError: false };
+  const work = async (requirement: string) => {
+    const tracker = await WorkTracker.open(null, 's', { id: 'c', requirements: [] } as never);
+    tracker.declare({ kind: 'other', requirements: [requirement] });
+    return tracker;
+  };
+
+  it('is proof once the tool has succeeded, and only then', async () => {
+    const tracker = await work('Tell me what its last line said.');
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: { tool: 'tell_person' } })).toMatchObject({ ok: false, error: expect.stringContaining('has not succeeded') });
+    tracker.observe('tell_person', {}, { ...ok, isError: true }, []);
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: { tool: 'tell_person' } }).ok).toBe(false);
+    tracker.observe('tell_person', {}, ok, []);
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: { tool: 'tell_person' } })).toMatchObject({ ok: true, message: expect.stringContaining('tell_person, used in this run') });
+    expect(tracker.blockers()).toEqual([]);
+  });
+
+  it('is offered when a claim names a command that never ran', async () => {
+    const tracker = await work('Watch it with a monitor.');
+    tracker.observe('monitor', {}, ok, []);
+    expect(tracker.mark({ id: 'R1', status: 'met', evidence: { command: 'monitor watched it' } })).toMatchObject({ ok: false, error: expect.stringContaining('cite {tool}: monitor') });
+  });
+
+  it('never stands for reading, editing or running', async () => {
+    const tracker = await work('Fix sum().');
+    for (const name of ['read_file', 'edit_file', 'run_command']) {
+      tracker.observe(name, {}, ok, []);
+      expect(tracker.mark({ id: 'R1', status: 'met', evidence: { tool: name } })).toMatchObject({ ok: false, error: expect.stringContaining('cannot be cited') });
+    }
+  });
+});
