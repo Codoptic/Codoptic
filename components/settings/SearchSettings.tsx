@@ -140,7 +140,7 @@ export function SearchSettings() {
   return (
     <div className="space-y-6">
       <p className="text-[13px] leading-5 text-ink-400">
-        Your own keys are used first, in this order, then FreeRouter. A key stays on this Mac and is never shown again.
+        Each search asks one service that has a key, in turn, together with SearXNG and DuckDuckGo when they are on, and merges what they find. Deep research asks them all. A key stays on this Mac and is never shown again.
       </p>
 
       <div>
@@ -235,8 +235,8 @@ export function SearchSettings() {
 
       <section aria-label="DuckDuckGo" className="space-y-3">
         <Switch
-          label="DuckDuckGo, last resort (experimental, unofficial)"
-          hint="Used only when no key and FreeRouter both fail. It reads their public results page, so it can stop working at any time."
+          label="DuckDuckGo (experimental, unofficial)"
+          hint="Asked beside the others. It reads their public results page, so it can stop working at any time; it is then left alone for half an hour."
           checked={view.duckduckgo}
           onChange={(on) => void setDuckDuckGo(on)}
         />

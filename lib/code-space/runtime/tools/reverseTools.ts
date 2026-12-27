@@ -92,9 +92,11 @@ export async function reverseInspect(call: ToolCall, ctx?: { signal?: AbortSigna
   } catch (error) {
     return refuse((error as Error).message);
   }
-  const what = str(call.input.what) || 'overview';
+  const asked = str(call.input.what) || 'overview';
+  // A subject given as "what" ("worktree") is a search for it.
+  const what = WHAT.includes(asked) || str(call.input.query) ? asked : 'find';
   if (!WHAT.includes(what)) return refuse(`reverse_inspect: "what" must be one of ${WHAT.join(', ')}.`);
-  const query = str(call.input.query).toLowerCase();
+  const query = (str(call.input.query) || (what === asked ? '' : asked)).toLowerCase();
   // "a|b" is how a model writes "either".
   const terms = query.split('|').map((term) => term.trim()).filter(Boolean);
   if (what === 'find' && !query) return refuse('reverse_inspect with what "find" needs "query".');

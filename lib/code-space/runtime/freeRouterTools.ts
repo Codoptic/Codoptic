@@ -571,11 +571,11 @@ async function githubSummary(repo: string, signal?: AbortSignal): Promise<string
   ].join('\n');
 }
 
-function formatSearch(query: string, results: Array<{ index: number; title: string | null; url: string; published_date: string | null; highlights?: unknown; text?: string | null; page?: { content: string; truncated: boolean; warning?: string }; page_error?: { code: string } }>, maxPageChars: number): string {
+function formatSearch(query: string, results: Array<{ index: number; title: string | null; url: string; published_date: string | null; highlights?: unknown; text?: string | null; page?: { content: string; truncated: boolean; warning?: string }; page_error?: { code: string }; sources?: string[]; tier_label?: string }>, maxPageChars: number): string {
   const lines = [`## Search: ${query}`];
   for (const r of results) {
     const highlights = Array.isArray(r.highlights) ? r.highlights.join(' … ') : typeof r.highlights === 'string' ? r.highlights : r.text ?? '';
-    lines.push(`\n[${r.index + 1}] ${r.title ?? '(untitled)'}\n${r.url}${r.published_date ? ` · ${r.published_date.slice(0, 10)}` : ''}`);
+    lines.push(`\n[${r.index + 1}] ${r.title ?? '(untitled)'}\n${r.url}${r.published_date ? ` · ${r.published_date.slice(0, 10)}` : ''}${r.tier_label ? ` · ${r.tier_label}` : ''}${r.sources?.length ? ` · found by ${r.sources.join(', ')}` : ''}`);
     if (highlights) lines.push(String(highlights).slice(0, 600));
     if (r.page?.content) lines.push(`\n<page>\n${r.page.content.slice(0, maxPageChars)}${r.page.truncated ? '\n…[truncated]' : ''}\n</page>`);
     else if (r.page_error) lines.push(`(page not read: ${r.page_error.code})`);
