@@ -1,4 +1,5 @@
 import { longTimeout } from './longTimer';
+import type { RunAgent } from './run/schemas';
 import { randomBytes } from 'node:crypto';
 import type { ToolImage } from '@/lib/agent/providers/types';
 import type { AgentSSEEvent, RunRefusal } from '@/lib/code-space/agent/types';
@@ -27,6 +28,8 @@ export interface DetachedRunInput {
   startedBy?: string;
   /** Work in the run's own copy of the project, so it does not share files with another run there. */
   ownCopy?: boolean;
+  /** Another agent on this Mac that does the work. */
+  agent?: RunAgent;
 }
 
 export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal; offerOwnCopy?: boolean };
@@ -61,6 +64,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         goal: input.goal,
         startedBy: input.startedBy,
         ...(input.ownCopy ? { ownCopy: true } : {}),
+        ...(input.agent ? { agent: input.agent } : {}),
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
         ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),

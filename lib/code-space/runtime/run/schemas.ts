@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { OUTSIDE_AGENTS } from '@/lib/agents/outside/types';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -42,6 +43,15 @@ export const RuntimeAttachmentSchema = z.union([
   }),
 ]);
 
+/** Another coding agent on this Mac that does the work (lib/agents/outside). Codoptic's own agent when it is not set. */
+export const RunAgentSchema = z.strictObject({
+  id: z.enum(OUTSIDE_AGENTS),
+  /** One of that agent's own models; its default when not set. */
+  model: z.string().trim().min(1).max(200).optional(),
+  effort: z.enum(['low', 'medium', 'high']).optional(),
+});
+export type RunAgent = z.infer<typeof RunAgentSchema>;
+
 export const AgentRuntimeRequestSchema = z.object({
   sessionId: z.string(),
   projectRoot: z.string(),
@@ -55,6 +65,7 @@ export const AgentRuntimeRequestSchema = z.object({
   localTemperature: z.number().min(0).max(2).optional(),
   localContextWindow: z.number().int().min(2_048).max(2_000_000).optional(),
   openTabs: z.array(z.string()).default([]),
+  agent: RunAgentSchema.optional(),
   /** Work in the run's own copy of the project (a git worktree on its own branch), so another run in the same project does not clash. */
   ownCopy: z.boolean().optional(),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),

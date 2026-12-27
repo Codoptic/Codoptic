@@ -1,3 +1,4 @@
+import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import type { AttachedFile } from './attachmentLimits';
 import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
 import type { AlertMessage } from '@/lib/alerts/message';
@@ -76,6 +77,8 @@ export interface RunView {
   updatedAt: number;
   endedAt?: number;
   model?: string;
+  /** Another agent on the Mac did the work. */
+  agent?: OutsideAgentId;
   filesChanged?: number;
   turns: number;
   /** Tokens in and out, and the estimated cost in dollars (absent when the provider's rate is not known). */

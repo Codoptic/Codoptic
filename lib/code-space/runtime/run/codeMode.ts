@@ -93,6 +93,10 @@ import { Mission } from '../mission/mission';
 import { closeRunTime, loadGoal, updateGoal, updateRun, type GoalRecord } from '../goalStore';
 import { prepareBrief } from '../independentTests/brief';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { noteSessionAgent, sessionAgents } from '@/lib/agents/outside/conversations';
+import type { OutsideAgentId } from '@/lib/agents/outside/types';
+import { outsideAgent } from '@/lib/agents/outside/registry';
+import { missedWords, OutsideLoop } from './outsideLoop';
 
 /**
  * Note where the user turn just appended starts in the thread, so a fork can cut the thread there. A restarted goal
@@ -265,6 +269,22 @@ async function removeRunTestScripts(root: string, runId: string): Promise<void> 
   }
 }
 
+/** The other agent of this run, in the conversation it had in this session, with what was said there since. */
+async function openOutside(executor: ToolExecutor, request: AgentRuntimeRequest & { agent?: { id: OutsideAgentId; model?: string; effort?: 'low' | 'medium' | 'high' } }, root: string): Promise<OutsideLoop> {
+  const { id, model, effort } = request.agent!;
+  const { last, agents } = await sessionAgents(request.sessionId);
+  const earlier = request.messages.slice(0, -1);
+  const known = agents[id];
+  // Gone back to an earlier message, its conversation holds what no longer counts. In another folder it is another conversation.
+  const usable = known && known.cwd === root && known.said <= earlier.length ? known : undefined;
+  return new OutsideLoop(executor, {
+    agent: await outsideAgent(id), model, effort,
+    resume: usable?.id,
+    missed: usable && last === id ? undefined : missedWords(usable ? earlier.slice(usable.said) : earlier) || undefined,
+    keep: (conversation) => noteSessionAgent(request.sessionId, id, { id: conversation, cwd: root, said: request.messages.length }),
+  });
+}
+
 async function runCode(
   holder: CodeRunHolder,
   host: RuntimeHost,
@@ -284,7 +304,7 @@ async function runCode(
   options: CodeRunOptions = {},
 ) {
   const credentials = await resolveProviderCredentials(root, request);
-  if (!credentials.apiKey && request.providerId !== 'local') {
+  if (!credentials.apiKey && request.providerId !== 'local' && !request.agent) {
     const answer = `The "${request.providerId}" provider is not configured (no API key found), so Code mode cannot run autonomously. Add a provider key and retry.`;
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', {
@@ -535,12 +555,16 @@ async function runCode(
     });
   }
 
-  const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
+  const executor = new ToolExecutor(ctx.registry, ctx.permission);
+  const outside = request.agent ? await openOutside(executor, request, root) : null;
+  const loop = outside ?? new CodeAgentLoop(executor);
   holder.changes = () => Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
   holder.cleanup = async () => {
     // The run has ended: its background helpers stop with it.
     subagentRunner.dispose();
+    await outside?.close();
+    if (request.sessionId && !outside) await noteSessionAgent(request.sessionId, 'codoptic').catch(() => undefined);
     await removeRunTestScripts(root, runId);
     await removeScratchFiles(root, ctx.scratchFiles ?? []);
     await runMcp.manager.close();
@@ -593,7 +617,7 @@ async function runCode(
     // reported and checked with its own changes (the before-state is the one from before the pause).
     await restorePendingChanges(ledger, root, priorThread.pendingChanges);
     loop.appendUserMessage(
-      `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, diskSkills)}`,
+      outside ? prompt : `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, diskSkills)}`,
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
@@ -605,7 +629,7 @@ async function runCode(
     if (request.sessionId) await updateMission(root, request.sessionId, (mission) => noteMission(mission, prompt, options.resumed === true));
     loop.seed(
       systemPromptWithMcp,
-      await buildCodeSeedMessage(
+      outside ? prompt : await buildCodeSeedMessage(
         root,
         prompt,
         context,
@@ -687,6 +711,23 @@ async function runCode(
       record.status = 'waiting';
       record.note = 'The run made all the changes it was allowed before it finished. Send a message to go on.';
     }).catch(() => undefined);
+  }
+  // A token budget or a plan's allowance is used up, or the other agent could not begin: what it did is kept as it is, and the next message goes on.
+  if (loopResult.stopReason === 'budget_used' || (outside && !loopResult.completed && loopResult.stopReason === 'provider_end' && !ledger.size)) {
+    const changed = Array.from(ledger.keys());
+    holder.pendingChanges = holder.changes?.();
+    if (request.sessionId && !goal) {
+      await updateRun(request.sessionId, (record) => {
+        if (record.runId !== runId || record.status !== 'active') return;
+        closeRunTime(record);
+        record.status = 'waiting';
+        record.note = loopResult.summary.slice(0, 400);
+      }).catch(() => undefined);
+    }
+    await streamAnswer(loopResult.summary, emit, emitRuntime);
+    await emitRuntime('run.completed', { status: 'needs_review', phase: 'needs_review', summary: loopResult.summary, filesChanged: changed });
+    emit({ type: 'agent_done', summary: loopResult.summary, filesChanged: changed });
+    return;
   }
   // Asked to stop after its step: no checks or repairs start now. What it did is kept, with a point to rewind to.
   if (loopResult.stopReason === 'user_finish') {

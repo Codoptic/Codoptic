@@ -6,6 +6,7 @@ import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
+import { RunAgentSchema } from '@/lib/code-space/runtime/run/schemas';
 import { getParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { ProjectManager } from '@/lib/code-space/runtime/projectManager';
@@ -97,6 +98,8 @@ export const StartSchema = z.strictObject({
   thinking: z.boolean().optional(),
   /** Work in the conversation's own copy of the project (a git worktree on its own branch). */
   ownCopy: z.boolean().optional(),
+  /** Another agent on the Mac that does the work, in mode code. */
+  agent: RunAgentSchema.optional(),
   /** A branch of the project to work on, or a new one made from where the project is now. */
   branch: z.strictObject({ name: z.string().trim().min(1).max(200), create: z.boolean() }).optional(),
 });
@@ -364,7 +367,7 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   const defaults = phoneDefaults();
   const model = input.model ?? (defaults.model || undefined);
   const thinking = input.thinking ?? defaults.thinking;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

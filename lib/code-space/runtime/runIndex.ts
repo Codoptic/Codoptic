@@ -5,6 +5,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
+import { OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/outside/types';
 import type { RunInfo } from '../runInfo';
 import { reduceRunInfo } from '../runInfo';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -55,6 +56,8 @@ const RecordSchema = z.object({
   updatedAt: z.number(),
   endedAt: z.number().optional(),
   model: z.string().optional(),
+  /** Another agent on this Mac did the work. */
+  agent: z.enum(OUTSIDE_AGENTS).optional().catch(undefined),
   tokens: z.number(),
   /** Estimated cost in US dollars, from the provider's rates. Absent on a record written before this existed. */
   usd: z.number().optional(),
@@ -162,7 +165,7 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean; homeRoot?: string }) {
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean; homeRoot?: string; agent?: OutsideAgentId }) {
     const { request: asked, said, ownCopy, ...known } = start;
     const request = redactSecretText(asked);
     const { text: asText, lines } = splitAttached(request);

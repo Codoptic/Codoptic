@@ -26,6 +26,8 @@ export interface ShellSnapshot {
   prefix: string;
   /** Changed files before the command, by project-relative path: their text, or null when missing, binary or too large. */
   dirty: Map<string, string | null>;
+  /** The commit before the work, when what is committed during it counts too: another agent may commit what it did. */
+  head?: string;
 }
 
 const prefixes = new Map<string, string | null>();
@@ -65,7 +67,7 @@ function tracked(file: string): boolean {
 }
 
 /** Taken before a foreground command; null outside a git repository or when too much is already changed. */
-export async function snapshotBeforeShell(ctx: CodeAgentContext): Promise<ShellSnapshot | null> {
+export async function snapshotBeforeShell(ctx: CodeAgentContext, options: { commits?: boolean } = {}): Promise<ShellSnapshot | null> {
   // Where the project sits in its repository does not change during a run: asked once per root.
   let prefix = prefixes.get(ctx.root);
   if (prefix === undefined) {
@@ -78,7 +80,8 @@ export async function snapshotBeforeShell(ctx: CodeAgentContext): Promise<ShellS
   if (!paths || paths.length > MAX_TRACKED_PATHS) return null;
   const dirty = new Map<string, string | null>();
   for (const file of paths) if (tracked(file)) dirty.set(file, await safeReadTextFile(ctx.root, file));
-  return { prefix, dirty };
+  const head = options.commits ? (await git(ctx.root, ['rev-parse', '--verify', 'HEAD']))?.trim() : undefined;
+  return { prefix, dirty, ...(head ? { head } : {}) };
 }
 
 async function exists(root: string, file: string): Promise<boolean> {
@@ -86,8 +89,8 @@ async function exists(root: string, file: string): Promise<boolean> {
 }
 
 /** The committed text of a file that was clean before the command; null when it is not committed. */
-async function committedText(root: string, prefix: string, file: string): Promise<string | null> {
-  return git(root, ['show', `HEAD:${prefix}${file}`]);
+async function committedText(root: string, prefix: string, file: string, at = 'HEAD'): Promise<string | null> {
+  return git(root, ['show', `${at}:${prefix}${file}`]);
 }
 
 /**
@@ -97,7 +100,8 @@ async function committedText(root: string, prefix: string, file: string): Promis
 export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSnapshot): Promise<{ changed: string[]; restored: string[]; keptForOthers: TakenOut[] }> {
   const after = await changedPaths(ctx.root, before.prefix);
   if (!after || after.length > MAX_TRACKED_PATHS) return { changed: [], restored: [], keptForOthers: [] };
-  const candidates = new Set([...after, ...before.dirty.keys()].filter(tracked));
+  const committed = before.head ? ((await git(ctx.root, ['diff', '--name-only', '--no-renames', '-z', before.head, 'HEAD', '--', '.'])) ?? '').split('\0').filter((file) => file.startsWith(before.prefix)).map((file) => file.slice(before.prefix.length)) : [];
+  const candidates = new Set([...after, ...committed, ...before.dirty.keys()].filter((file) => file && tracked(file)));
   const recorded: string[] = [];
   const restored: string[] = [];
   const keptForOthers: TakenOut[] = [];
@@ -107,10 +111,12 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     // Binary, oversized or a secret: not something the ledger can hold.
     if (now === null && present) continue;
     const wasDirty = before.dirty.has(file);
-    const previous = wasDirty ? before.dirty.get(file)! : await committedText(ctx.root, before.prefix, file);
+    const previous = wasDirty ? before.dirty.get(file)! : await committedText(ctx.root, before.prefix, file, before.head);
     if (wasDirty && previous === null && present) continue;
     if ((now ?? null) === previous) continue;
     const existing = ctx.ledger.get(file);
+    // Recorded already, by an earlier look at the same work.
+    if (existing && before.head && existing.deleted === !present && existing.afterContent === (now ?? '')) continue;
     // Another conversation works in this folder too: its edit is not this command's, and undoing this run must not undo it.
     if (!existing && changedByAnotherRun(ctx.root, ctx.ledger, file, present ? now : null)) continue;
     // The command wiped another conversation's uncommitted work (a checkout, a stash, an rm). The text is put back, once.

@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
+import { RunAgentSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
 import { requestProblem } from '@/lib/security/requestProblem';
@@ -28,8 +29,11 @@ const StartBody = z
       .optional(),
     /** Work in the run's own copy of the project, on its own branch. */
     ownCopy: z.boolean().optional(),
+    /** Another coding agent on this Mac that does the work. */
+    agent: RunAgentSchema.optional(),
   })
   .strict()
+  .refine((value) => !value.agent || value.mode === 'code', { message: 'Another agent works in mode code.', path: ['agent'] })
   .refine((value) => !value.goal || value.mode === 'code', { message: 'A goal needs mode code.', path: ['goal'] });
 
 export async function POST(req: Request) {
@@ -51,6 +55,7 @@ export async function POST(req: Request) {
     mode: parsed.data.mode,
     goal: parsed.data.goal,
     ownCopy: parsed.data.ownCopy,
+    agent: parsed.data.agent,
   });
   // Busy is not a fault: a caller can wait and try again, which a 500 does not tell it. A busy git project can also start
   // its own copy, which the caller is told it may do.

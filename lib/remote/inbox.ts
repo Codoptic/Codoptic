@@ -76,7 +76,7 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   const live = isLive(run.runId);
   return {
     runId: run.runId, sessionId: run.sessionId, project: run.projectName, projectId: projectIdOf(folderOfRun(run)), title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
-    ...(run.ownCopy ? { ownCopy: true, ...(!live && run.homeRoot && run.endedAt && !mergedSince(run.homeRoot, run.sessionId, run.endedAt) ? { toMerge: true } : {}) } : {}), model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
+    ...(run.ownCopy ? { ownCopy: true, ...(!live && run.homeRoot && run.endedAt && !mergedSince(run.homeRoot, run.sessionId, run.endedAt) ? { toMerge: true } : {}) } : {}), model: run.model, ...(run.agent ? { agent: run.agent } : {}), filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
     ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}), ...(live && listQueuedSteer(run.runId).length ? { queued: listQueuedSteer(run.runId).map(({ id, text }) => ({ id, text })) } : {}),
   };
 }

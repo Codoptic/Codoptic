@@ -370,7 +370,8 @@ export class AgentRuntime implements RuntimeHost {
     let sessionCopy: Extract<SessionCopyStart, { ok: true }> | undefined;
     // Names the branch and its commit, so a credential in the request must not reach either.
     const copyTitle = redactSecretText(titleOf(latestUserMessage?.content ?? ''));
-    if (request.ownCopy) {
+    // Another agent writes with its own tools, so it gets a copy wherever one can be made.
+    if (request.ownCopy || (request.agent && mode === 'code' && isRepositoryTop(root))) {
       const made = startSessionCopy(root, request.sessionId, copyTitle);
       if (!made.ok) {
         releaseRunSlot(runId);
@@ -425,7 +426,7 @@ export class AgentRuntime implements RuntimeHost {
     let runRecord: GoalRecord | null = null;
     let heartbeat: (() => void) | undefined;
     const mayRest = keepAwake(runId);
-    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot });
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {

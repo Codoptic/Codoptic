@@ -63,6 +63,15 @@ export function drainSteerQueue(runId: string): SteerMessage[] {
   return items.filter((item) => item.text);
 }
 
+/** Takes only the messages meant for now. Queued ones wait for the turn to end, and can still be changed until then. */
+export function takeUrgentSteer(runId: string): SteerMessage[] {
+  const items = queues.get(runId) ?? [];
+  const waiting = items.filter((item) => item.mode === 'queue');
+  if (waiting.length) queues.set(runId, waiting);
+  else queues.delete(runId);
+  return items.filter((item) => item.mode !== 'queue' && item.text);
+}
+
 /**
  * Messages typed during a run that never reached the model (the run ended first, for example at a
  * question pause). They are returned so the run can report them, instead of disappearing (audit AU-2).
