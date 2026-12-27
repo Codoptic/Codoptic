@@ -167,6 +167,21 @@ export async function runProbe(root: string, bench: TestBench, id: string, code:
   }
 }
 
+/**
+ * A probe with what can be put right without asking for it again (28 Dec 2026: 39 of 43 first probes of one project did not load, for the
+ * first of these, and 12 of 47 of another came back for the second):
+ * - `require` in a file that has imports, where it has to be made;
+ * - `as any`, taken out: the type checker then says whether the call is a real one.
+ */
+export function mended(bench: TestBench, code: string): string {
+  if (bench.kind === 'pytest') return code;
+  let text = code.replace(/\s+as any\b(?!\[)/g, '');
+  const uses = /(?<![\w$.])require\s*\(/.test(text);
+  const made = /\b(?:const|let|var)\s+require\b|\bfunction\s+require\b/.test(text);
+  if (bench.kind !== 'jest' && uses && !made) text = `import { createRequire as codopticRequire } from 'node:module';\nconst require = codopticRequire(import.meta.url);\n${text}`;
+  return text;
+}
+
 /** Ways to tell the type checker to look away, which is how a probe hides a call that nobody could make. */
 const LOOKS_AWAY = /\bas (?:any|never|unknown)\b|:\s*any\b(?:\[\])?\s*(?==)|<any>|@ts-(?:ignore|expect-error|nocheck)/;
 let checking: Promise<unknown>[] = [];

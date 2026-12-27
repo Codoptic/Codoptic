@@ -75,7 +75,7 @@ function commonJsExports(source: ts.SourceFile): Map<string, ts.Node> | null {
   return any ? found : null;
 }
 
-const COMMON_JS_NOTE = '// A CommonJS module: load it with require().';
+export const COMMON_JS_NOTE = '// A CommonJS module: load it with require().';
 
 export function publicInterface(file: string, text: string, comments?: ReadonlyMap<string, string>): string {
   if (!SCRIPT.test(file)) return skeletonizeFileContent(file, text);

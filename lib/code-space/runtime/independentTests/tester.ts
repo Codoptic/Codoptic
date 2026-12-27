@@ -3,9 +3,9 @@ import { definitionOf, documentParts, namedDocuments, offeredNames, passageOf, t
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
-import { interfacesFor } from './publicInterface';
+import { COMMON_JS_NOTE, interfacesFor } from './publicInterface';
 import { soonest } from './soonest';
-import { misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
+import { mended, misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
 
 /**
  * Checks a change against what the person asked for, by someone who has seen neither the code nor its author's tests.
@@ -54,8 +54,11 @@ const MAX_POINTS = 24;
 /** Room kept for demands the first list left out: a full list would push them off again. */
 const MAX_LEFT_OUT = 6;
 const AT_ONCE = 5;
-/** With a document's many points: most of the time is waiting for replies, about a minute for each point (27 Dec 2026). */
-const AT_ONCE_MANY = 16;
+/**
+ * With a document's many points. More at once is slower: the free keys answered 61 short questions a minute with 6 at once and 35 with
+ * 16, where each then waited half a minute for its turn (28 Dec 2026).
+ */
+const AT_ONCE_MANY = 6;
 const PROBE_ATTEMPTS = 3;
 /** An answer that is not there after this long is asked for once more. Reading takes about 5 s, listing and writing up to 20. */
 const SLOW_MS = 20_000;
@@ -213,9 +216,10 @@ Return only those, each with one worked example, the way points_to_check asks. R
 const PROBE_SYSTEM = `You write a short probe for software you have not seen: one test file that builds one input, calls the code and shows the result. Reply with the file and nothing else: no explanation, no code fence.
 - Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
-- Import only what the interface lists, by the same kind of path the sample test uses. A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).
+- Import only what the interface lists, by the same kind of path and the same kind of import the sample test uses.
 - Choose an input to which the point applies, so that the code has to do what the point says. A stand-in such as '...' or an empty value shows nothing.
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
+- When a function gives back another function (its type says so), call that one too: a maker of a stream is not the stream.
 - In TypeScript the file is checked against the project's own types: no casts and nothing that turns the checker off.
 - No network, no other packages.`;
 
@@ -234,6 +238,10 @@ const REFUTE_SYSTEM = `A reviewer claims that software is at fault, from one pro
 - Ask what else the output could mean. If the request or the standard allows this form, or the thing said to be missing is written another way, the claim fails.
 - A claim that survives all of that holds.
 Call weigh_claim once.`;
+
+/** Said only where it applies: told to everyone, a model loaded seven of 47 typed modules with require(), and none of those probes ran. */
+const PROBE_COMMONJS = '\n- A file marked as a CommonJS module is loaded with require(); in an ES module test, make one with createRequire(import.meta.url).';
+const probeSystem = (interfaces: string) => (interfaces.includes(COMMON_JS_NOTE) ? `${PROBE_SYSTEM}${PROBE_COMMONJS}` : PROBE_SYSTEM);
 
 export type Ask = { session: ProviderSession; signal?: AbortSignal };
 
@@ -375,8 +383,8 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
   const again = broken
     ? [{ role: 'assistant' as const, content: broken.code }, { role: 'user' as const, content: broken.misuse ? `That file calls the code in a way its types do not allow, so what it shows would say nothing about the code:\n${broken.output}\n\nGive every required field, typed as the interface says, with no cast. Send the whole file again, corrected.` : broken.reached === false ? `The error came from your own file, before any of the project's code ran:\n${broken.output}\n\nLook at how you load the module and at the names you use. A CommonJS module (module.exports) is loaded with createRequire(import.meta.url)(path), or its names are on the default export. Send the whole file again, corrected. ` : `That file could not run, so it showed nothing:\n${broken.output}\n\nSend the whole file again, corrected.` }]
     : [];
-  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }, ...again], [], { signal: either, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_MS, signal);
-  return unfenced(turn.text);
+  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: probeSystem(input.interfaces) }, { role: 'user', content }, ...again], [], { signal: either, maxTokens: 6_000, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_MS, signal);
+  return mended(bench, unfenced(turn.text));
 }
 
 /** Points whose first probes one reply writes. */
@@ -396,8 +404,8 @@ async function writeProbes({ session, signal }: Ask, input: { request: string; i
     `Write one file for each of the ${points.length} points, each complete on its own, in this shape:\n${probeShape(bench)}\n\nPut a line with only "=== P1", with the point's own id, before each file.`,
   ].filter(Boolean).join('\n\n');
   // Four probes take 400 to 1,700 tokens. One reply that never stopped ran to 16,000 and held up its four points for 223 s.
-  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: PROBE_SYSTEM }, { role: 'user', content }], [], { signal: either, maxTokens: 2_000 * points.length, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_TO_WRITE_MS, signal);
-  return probesIn(turn.text, points.map((point) => point.id));
+  const turn = await soonest((either) => chatTurnWithTools(session, [{ role: 'system', content: probeSystem(input.interfaces) }, { role: 'user', content }], [], { signal: either, maxTokens: 2_000 * points.length, usage: { kind: 'check', agent: 'codoptic' } }), SLOW_TO_WRITE_MS, signal);
+  return new Map(Array.from(probesIn(turn.text, points.map((point) => point.id)), ([id, code]) => [id, mended(bench, code)]));
 }
 
 /** The files in a reply that holds several, by the point each is for. */
@@ -552,7 +560,15 @@ async function documentsFor(input: Ask & { root: string; request: string; projec
   if (settled && !settled.length) return [];
   const named = await namedDocuments(input);
   if (settled || !named.length) return named.filter((item) => settled?.includes(item.path));
-  const chosen = await ask(input, DOCUMENTS_SYSTEM, `The request:\n${input.request}\n\nDocuments it names:\n${named.map((item) => `- ${item.path}`).join('\n')}`, DOCUMENTS_TOOL, (row) => (Array.isArray(row.documents) ? (saidIn(input.request, text(row.words)) ? row.documents.map((item) => text(item)) : []) : null));
+  const choose = () => ask(input, DOCUMENTS_SYSTEM, `The request:\n${input.request}\n\nDocuments it names:\n${named.map((item) => `- ${item.path}`).join('\n')}`, DOCUMENTS_TOOL, (row) => {
+    if (!Array.isArray(row.documents)) return null;
+    const paths = row.documents.map((item) => text(item)).filter((item) => named.some((document) => document.path === item));
+    // Chosen without the words that say so: asked again. Taken for "none", it ended the whole check of a rebuild from SPEC.md (28 Dec 2026).
+    return paths.length && !saidIn(input.request, text(row.words)) ? null : paths;
+  });
+  // "None" leaves everything a document demands unchecked, so it takes two to say so.
+  const first = await choose();
+  const chosen = first?.length ? first : await choose();
   return named.filter((item) => chosen?.includes(item.path));
 }
 
