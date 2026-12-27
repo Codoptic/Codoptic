@@ -17,7 +17,7 @@ import { Queued } from './Queued';
 import { GoalMission } from './GoalMission';
 import { SessionSetup, MODES, shortModel, useAgents, type AgentPick, type Mode, type Setup } from './SetupSheet';
 import { AgentMark } from '@/components/agents/AgentMark';
-import { AGENT_NAMES } from '@/lib/agents/outside/types';
+import { agentName } from '@/lib/agents/outside/types';
 import { useSuggest } from './Suggest';
 import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
 import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
@@ -251,7 +251,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
               <LineState line={line} heardAt={heardAt} onRetry={onRetry} />
               {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
-              {run?.agent && <span className="inline-flex shrink-0 items-center gap-1 text-ink-300"><AgentMark agent={run.agent} size={14} />{AGENT_NAMES[run.agent]}</span>}
+              {run?.agent && <span className="inline-flex shrink-0 items-center gap-1 text-ink-300"><AgentMark agent={run.agent} size={14} />{agentName(run.agent)}</span>}
               {mine.length > 0 && <span className="shrink-0 text-warn">{mine.length} held</span>}
               {run?.ownCopy && <span className="shrink-0">In its own copy</span>}
             </p>
@@ -319,7 +319,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {suggest.list}
         {run?.canSay && live && !needs.length && !suggest.list && (!text || !run.live) && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
-            {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${shownAgent ? AGENT_NAMES[shownAgent.id] : setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{shownAgent ? `, ${AGENT_NAMES[shownAgent.id]}` : setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
+            {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${shownAgent ? agentName(shownAgent.id) : setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{shownAgent ? `, ${agentName(shownAgent.id)}` : setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
             {!text && (run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
             {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
           </div>

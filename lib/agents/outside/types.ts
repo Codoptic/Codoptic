@@ -6,11 +6,31 @@
  * changed, the checks, the review and undo work on whatever changed in the folder (run/outsideLoop.ts).
  */
 
-export const OUTSIDE_AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode'] as const;
-export type OutsideAgentId = (typeof OUTSIDE_AGENTS)[number];
+/** The agents that speak the Agent Client Protocol: one adapter for all of them (acp.ts). */
+export const ACP_AGENTS = ['cursor', 'grok', 'copilot', 'gemini', 'goose', 'kilo', 'kimi', 'qwen', 'cline', 'kiro', 'droid', 'auggie', 'vibe'] as const;
+export type AcpAgentId = (typeof ACP_AGENTS)[number];
+/** Every agent Codoptic knows by itself. Those the person added are `own:` and a name (ownAgents.ts). */
+export const OUTSIDE_AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode', ...ACP_AGENTS] as const;
+export type OwnAgentId = `own:${string}`;
+export type OutsideAgentId = (typeof OUTSIDE_AGENTS)[number] | OwnAgentId;
 /** Who did a piece of work: Codoptic's own agent or one of the others. */
 export type AgentId = 'codoptic' | OutsideAgentId;
-export const AGENT_NAMES: Record<AgentId, string> = { codoptic: 'Codoptic', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
+
+const NAMES: Record<Exclude<AgentId, OwnAgentId>, string> = {
+  codoptic: 'Codoptic', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode', cursor: 'Cursor', grok: 'Grok Build', copilot: 'GitHub Copilot',
+  gemini: 'Gemini CLI', goose: 'Goose', kilo: 'Kilo Code', kimi: 'Kimi', qwen: 'Qwen Code', cline: 'Cline', kiro: 'Kiro', droid: 'Factory Droid', auggie: 'Augment', vibe: 'Mistral Vibe',
+};
+
+const OWN = /^own:([a-z0-9][a-z0-9-]{0,39})$/;
+
+/** The value as an agent's id, or undefined when it is not one. */
+export const asOutsideAgent = (value: unknown): OutsideAgentId | undefined => OUTSIDE_AGENTS.find((id) => id === value) ?? (typeof value === 'string' && OWN.test(value) ? (value as OwnAgentId) : undefined);
+
+/** An agent the person added goes by the words of its id: "own:my-agent" is "My agent". */
+export function agentName(id: AgentId): string {
+  const own = OWN.exec(id)?.[1]?.replace(/-/g, ' ');
+  return own ? own[0]!.toUpperCase() + own.slice(1) : NAMES[id as Exclude<AgentId, OwnAgentId>];
+}
 
 /** `full`: the program's own no-questions mode. `guarded`: its own sandboxed or automatic mode; what goes beyond that is asked. */
 export type OutsideAccess = 'full' | 'guarded';

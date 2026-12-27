@@ -1,16 +1,15 @@
 import { z } from 'zod';
-import { OUTSIDE_AGENTS, type AgentId } from '@/lib/agents/outside/types';
+import { asOutsideAgent, type AgentId } from '@/lib/agents/outside/types';
 import { allPrices, budgetSettings, budgetUse, saveBudgetSettings, setPrice } from './budgets';
 import { forgetUsageBefore, usageReport, usageRows, type UsageRow } from './ledger';
 import { USAGE_KINDS, type BudgetSettings, type TokenLimits, type UsageFilter } from './types';
 
 /** The route handlers' shared logic. Routes only check who is asking and read the body. */
 
-const AGENTS = ['codoptic', ...OUTSIDE_AGENTS] as const;
 const FilterQuery = z.object({
   days: z.coerce.number().int().min(1).max(366).default(30),
   model: z.string().min(1).max(200).optional(),
-  agent: z.enum(AGENTS).optional(),
+  agent: z.custom<AgentId>((id) => id === 'codoptic' || Boolean(asOutsideAgent(id))).optional(),
   project: z.string().min(1).max(200).optional(),
   kind: z.enum(USAGE_KINDS).optional(),
 });
@@ -76,7 +75,7 @@ const BudgetBody = z.strictObject({
     on: z.boolean(),
     standard: Limits,
     models: z.record(z.string().min(1).max(200), Limits).refine((value) => Object.keys(value).length <= 200, 'Keep to 200 models.'),
-    agents: z.partialRecord(z.enum(AGENTS), Limits),
+    agents: z.partialRecord(z.custom<AgentId>((id) => id === 'codoptic' || Boolean(asOutsideAgent(id))), Limits),
   }).optional(),
   /** A price per million tokens for one model of a provider paid by key. Null clears it. */
   price: z

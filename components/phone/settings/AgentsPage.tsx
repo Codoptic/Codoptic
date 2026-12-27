@@ -5,7 +5,7 @@ import { AgentMark } from '@/components/agents/AgentMark';
 import { Button } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
 import type { AllowanceWindow } from '@/lib/agents/outside/types';
-import { AGENT_NAMES } from '@/lib/agents/outside/types';
+import { agentName } from '@/lib/agents/outside/types';
 import { PageState, type Loaded } from './settingsApi';
 import type { PageProps } from './SettingsScreen';
 
@@ -41,7 +41,8 @@ export function AgentsPage({ live }: PageProps) {
       <PageState loaded={loaded} reload={reload}>
         {(agents) => (
           <div className="space-y-7">
-            {agents.map((agent) => <AgentCard key={agent.id} agent={agent} />)}
+            {agents.filter((agent) => agent.installed).map((agent) => <AgentCard key={agent.id} agent={agent} />)}
+            {agents.some((agent) => !agent.installed) && <p className="text-sm leading-5 text-ink-400">Also works with {new Intl.ListFormat('en-AU').format(agents.filter((agent) => !agent.installed).map((agent) => agentName(agent.id)))}, once installed on your Mac.</p>}
           </div>
         )}
       </PageState>
@@ -50,7 +51,6 @@ export function AgentsPage({ live }: PageProps) {
 }
 
 function stateOf(agent: AgentView): { text: string; tone: string } {
-  if (!agent.installed) return { text: 'Not installed on this Mac', tone: 'text-ink-400' };
   if (agent.signedIn === false) return { text: 'Signed out. Sign in on the Mac.', tone: 'text-warn' };
   if (agent.signedIn === null) return { text: 'Installed. Sign-in not known.', tone: 'text-ink-300' };
   return { text: 'Ready', tone: 'text-ink-300' };
@@ -63,11 +63,11 @@ function AgentCard({ agent }: { agent: AgentView }) {
     <section aria-labelledby={`agent-${agent.id}`} className="space-y-3">
       <div className="flex items-center gap-2.5">
         <AgentMark agent={agent.id} size={20} />
-        <h2 id={`agent-${agent.id}`} className="min-w-0 flex-1 text-[15px] font-medium text-ink-100">{AGENT_NAMES[agent.id]}{agent.allowance?.plan && <span className="ml-2 text-sm font-normal text-ink-400">{agent.allowance.plan}</span>}</h2>
+        <h2 id={`agent-${agent.id}`} className="min-w-0 flex-1 text-[15px] font-medium text-ink-100">{agentName(agent.id)}{agent.allowance?.plan && <span className="ml-2 text-sm font-normal text-ink-400">{agent.allowance.plan}</span>}</h2>
       </div>
       <p className={`text-sm leading-5 ${state.tone}`}>{state.text}</p>
       {agent.problem && <p className="text-sm leading-5 text-ink-300">{agent.problem}</p>}
-      {windows.map((item) => <Meter key={item.name} agent={AGENT_NAMES[agent.id]} window={item} />)}
+      {windows.map((item) => <Meter key={item.name} agent={agentName(agent.id)} window={item} />)}
       {agent.allowance?.credit && <p className="text-sm leading-5 text-ink-300">Credit left: {agent.allowance.credit}</p>}
       {agent.allowance && <p className="text-[13px] leading-5 text-ink-500">Read {when(agent.allowance.readAt)}</p>}
     </section>

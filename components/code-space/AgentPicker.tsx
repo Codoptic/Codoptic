@@ -1,11 +1,11 @@
 'use client';
 
-import { ChevronDown, type LucideIcon } from 'lucide-react';
+import { ChevronDown, Plus, type LucideIcon } from 'lucide-react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { AgeNote, WindowMeter, tightestWindow } from '@/components/agents/AllowanceMeter';
 import { Menu, Tooltip, type MenuItem } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
-import { AGENT_NAMES, OUTSIDE_AGENTS, type AgentId, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { agentName, type AgentId, type OutsideAgentId } from '@/lib/agents/outside/types';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import type { AgentChoice } from './agentChoice';
 
@@ -14,7 +14,13 @@ function makeIcon(agent: AgentId): LucideIcon {
   const Icon = ({ size = 16 }: { size?: number }) => <AgentMark agent={agent} size={size} />;
   return Icon as unknown as LucideIcon;
 }
-const ICONS = Object.fromEntries((['codoptic', ...OUTSIDE_AGENTS] as AgentId[]).map((id) => [id, makeIcon(id)])) as Record<AgentId, LucideIcon>;
+const icons = new Map<AgentId, LucideIcon>();
+/** One for each agent, kept: a new one at every render would draw the menu anew. */
+function iconOf(id: AgentId): LucideIcon {
+  const icon = icons.get(id) ?? makeIcon(id);
+  icons.set(id, icon);
+  return icon;
+}
 
 /** Installed and signed in, as far as the program can say. Signed in unknown (null) still counts. */
 export function agentUsable(view: AgentView | undefined): boolean {
@@ -50,29 +56,33 @@ export function AgentPicker({ agent, mode, views, checking, failed, locked, onCh
   const now = Date.now();
   const window = current?.allowance ? tightestWindow(current.allowance) : undefined;
 
+  // Only what is on this Mac: the others are listed in Settings.
+  const installed = (views ?? []).filter((item) => item.installed).map((item) => item.id);
+  const shown = agent && !installed.includes(agent.id) ? [agent.id, ...installed] : installed;
   const items: MenuItem[] = [
-    { id: 'codoptic', label: 'Codoptic', hint: 'Its own models and checks', icon: ICONS.codoptic, checked: !agent, onSelect: () => onChoose(undefined) },
-    ...OUTSIDE_AGENTS.map((id, index): MenuItem => {
+    { id: 'codoptic', label: 'Codoptic', hint: 'Its own models and checks', icon: iconOf('codoptic'), checked: !agent, onSelect: () => onChoose(undefined) },
+    ...shown.map((id, index): MenuItem => {
       const view = views?.find((item) => item.id === id);
       const usable = agentUsable(view);
       // Until the programs have been asked, a choice is taken; the run reports anything the program then refuses.
       const open = usable || (!view && !failed);
       return {
         id,
-        label: AGENT_NAMES[id],
+        label: agentName(id),
         hint: reasonFor(view, checking, failed),
-        icon: ICONS[id],
+        icon: iconOf(id),
         checked: agent?.id === id,
         separated: index === 0,
         onSelect: () => (open ? onChoose({ id }) : onOpenSettings()),
       };
     }),
+    { id: 'more', label: views ? 'More agents' : failed ? 'Look again' : 'Looking for other agents…', icon: Plus, separated: true, disabled: !views && !failed, onSelect: onOpenSettings },
   ];
 
   const footer = current && current.allowance && window ? (
     <div className="space-y-1.5 px-1 pb-1">
       <p className="text-[13px] leading-5 text-ink-300">
-        {AGENT_NAMES[current.id]}{current.allowance.plan ? ` · ${current.allowance.plan} plan` : ''}
+        {agentName(current.id)}{current.allowance.plan ? ` · ${current.allowance.plan} plan` : ''}
       </p>
       <WindowMeter window={window} now={now} />
       <AgeNote readAt={current.allowance.readAt} now={now} />
@@ -92,9 +102,9 @@ export function AgentPicker({ agent, mode, views, checking, failed, locked, onCh
         footer={footer}
         onOpen={onOpen}
         trigger={(props) => (
-          <button {...props} data-agent-picker type="button" aria-label={`Agent: ${AGENT_NAMES[currentId]}. Change`} className="ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 aria-expanded:bg-ink-800">
+          <button {...props} data-agent-picker type="button" aria-label={`Agent: ${agentName(currentId)}. Change`} className="ui-row inline-flex h-8 min-w-0 items-center gap-1.5 rounded-lg px-2 text-[13px] text-ink-300 hover:bg-ink-800 aria-expanded:bg-ink-800">
             <AgentMark agent={currentId} size={16} />
-            <span className="max-w-[8rem] truncate ui-fit-roomy">{AGENT_NAMES[currentId]}</span>
+            <span className="max-w-[8rem] truncate ui-fit-roomy">{agentName(currentId)}</span>
             <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />
           </button>
         )}

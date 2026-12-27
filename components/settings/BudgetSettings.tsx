@@ -1,5 +1,6 @@
 'use client';
 
+import { agentName, OUTSIDE_AGENTS, type AgentId } from '@/lib/agents/outside/types';
 import { useEffect, useState } from 'react';
 import { CircleAlert, Check, History, Plus, Save, Trash2 } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
@@ -10,7 +11,8 @@ import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits 
 type Span = 'day' | 'week' | 'month';
 const SPANS: Span[] = ['day', 'week', 'month'];
 const SPAN_NAME: Record<Span, string> = { day: 'Day', week: 'Week', month: 'Month' };
-const AGENT_NAME: Record<string, string> = { codoptic: 'Codoptic', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
+/** Those that report what they use on the Mac, and those a limit is set for. */
+const AGENT_IDS: AgentId[] = ['codoptic', ...OUTSIDE_AGENTS];
 /** Providers billed by the token with an API key. Plans and local models never get a price. */
 const PAID_PROVIDERS = ['openai', 'anthropic', 'gemini', 'foundry', 'grok', 'mistral', 'deepseek', 'openrouter'] as const;
 
@@ -263,7 +265,7 @@ export function BudgetSettings() {
         />
         {draft.on && limitBlock({ about: 'standard' }, 'Every model')}
         {draft.on && modelRows.map((model) => limitBlock({ about: 'model', of: model }, model, () => removeRow({ about: 'model', of: model })))}
-        {draft.on && agentRows.map((agent) => limitBlock({ about: 'agent', of: agent }, AGENT_NAME[agent] ?? agent, () => removeRow({ about: 'agent', of: agent })))}
+        {draft.on && agentRows.map((agent) => limitBlock({ about: 'agent', of: agent }, agentName(agent as AgentId), () => removeRow({ about: 'agent', of: agent })))}
         {draft.on && (
           <div className="flex flex-wrap items-end gap-2 border-t border-ink-700 pt-3">
             <label className="flex min-w-0 flex-1 flex-col gap-1 text-sm text-ink-300">
@@ -285,7 +287,7 @@ export function BudgetSettings() {
             <label className="flex flex-col gap-1 text-sm text-ink-300">
               Agent
               <select className={field} value={newAgent} onChange={(event) => setNewAgent(event.target.value)}>
-                {Object.entries(AGENT_NAME).map(([id, name]) => (
+                {AGENT_IDS.map((id) => [id, agentName(id)] as const).map(([id, name]) => (
                   <option key={id} value={id}>{name}</option>
                 ))}
               </select>

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { OUTSIDE_AGENTS } from '@/lib/agents/outside/types';
+import { asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -45,7 +45,7 @@ export const RuntimeAttachmentSchema = z.union([
 
 /** Another coding agent on this Mac that does the work (lib/agents/outside). Codoptic's own agent when it is not set. */
 export const RunAgentSchema = z.strictObject({
-  id: z.enum(OUTSIDE_AGENTS),
+  id: z.custom<OutsideAgentId>((id) => Boolean(asOutsideAgent(id))),
   /** One of that agent's own models; its default when not set. */
   model: z.string().trim().min(1).max(200).optional(),
   effort: z.enum(['low', 'medium', 'high']).optional(),

@@ -6,7 +6,7 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 import { IconButton } from '@/components/ui';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { MissionPanel } from './MissionPanel';
-import { AGENT_NAMES, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { agentName, type OutsideAgentId } from '@/lib/agents/outside/types';
 import {
   GOAL_STATUS_TEXT, formatDuration, formatTokens, shortModel,
   type RunInfo, type RunLane, type RunMark,
@@ -131,7 +131,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
         <p className="min-w-0 flex-1 tabular-nums">
           {agent ? (
             <>
-              <span className="inline-flex items-center gap-1.5 align-middle"><AgentMark agent={agent} size={14} />{AGENT_NAMES[agent]}</span>
+              <span className="inline-flex items-center gap-1.5 align-middle"><AgentMark agent={agent} size={14} />{agentName(agent)}</span>
               <span className="text-ink-400"> · </span>
             </>
           ) : null}

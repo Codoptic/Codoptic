@@ -86,6 +86,21 @@ describe('AgentsSettings', () => {
     expect(container.textContent).toContain('Week: 82% used');
   });
 
+  it('keeps what is not installed to one line with where to get it', async () => {
+    const { container } = await render([[view('codex'), view('cursor', { installed: false })]]);
+    expect(container.querySelector('#agent-cursor-heading')).toBeNull();
+    expect(container.querySelector('a[title="How to install Cursor"]')?.getAttribute('href')).toBe('https://cursor.com/docs/cli/acp');
+  });
+
+  it('removes an agent the person added, even when its program is missing', async () => {
+    const { container, fetchMock } = await render([[view('own:my-agent', { installed: false })], []]);
+    expect(container.textContent).toContain('My agent');
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Remove My agent from the list"]')?.click());
+    await flush();
+    expect(fetchMock.mock.calls.at(-1)).toEqual(['/api/agents?id=own%3Amy-agent', { method: 'DELETE' }]);
+    expect(container.textContent).not.toContain('My agent');
+  });
+
   it('links to the budget page', async () => {
     const { container } = await render([[view('codex')]]);
     expect(container.querySelector('a[href="#budgets"]')?.textContent).toBe('Budgets');

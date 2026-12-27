@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectStateBase } from '@/lib/code-space/projectStateDir';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { processShared } from '@/lib/processShared';
-import { AGENT_NAMES, OUTSIDE_AGENTS, type Allowance, type OutsideAgentId } from './types';
+import { agentName, asOutsideAgent, type Allowance, type OutsideAgentId } from './types';
 
 /**
  * The newest allowance each agent has reported, kept across restarts because Claude Code tells it only while it works. At 80% and
@@ -23,7 +23,7 @@ function load(): Known {
   } catch {
     // Nothing reported yet.
   }
-  const allowances = Object.fromEntries(OUTSIDE_AGENTS.flatMap((id) => (Array.isArray(value.allowances?.[id]?.windows) ? [[id, value.allowances[id]]] : []))) as Known['allowances'];
+  const allowances = Object.fromEntries(Object.entries(value.allowances ?? {}).filter(([id, allowance]) => asOutsideAgent(id) && Array.isArray(allowance?.windows))) as Known['allowances'];
   return (memory.known = { allowances, told: Array.isArray(value.told) ? value.told.filter((item) => typeof item === 'string') : [] });
 }
 
@@ -50,7 +50,7 @@ export async function noteAllowance(agent: OutsideAgentId, allowance: Allowance)
   }).catch((error: unknown) => console.error('[allowance] not saved', error instanceof Error ? error.message : 'failed'));
   await memory.writing;
   for (const { window, level } of news) {
-    await import('@/lib/alerts/service').then(({ alertAllowance }) => alertAllowance({ agent: AGENT_NAMES[agent], window: window.name, level, usedPercent: window.usedPercent, resetsAt: window.resetsAt }))
+    await import('@/lib/alerts/service').then(({ alertAllowance }) => alertAllowance({ agent: agentName(agent), window: window.name, level, usedPercent: window.usedPercent, resetsAt: window.resetsAt }))
       .catch((error: unknown) => console.error('[allowance] alert not sent', error instanceof Error ? error.message : 'failed'));
   }
 }

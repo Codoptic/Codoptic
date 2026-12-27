@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { Button, Field, field, Switch } from '@/components/ui';
-import { AGENT_NAMES, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { agentName, asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { formatTokens, parseTokens } from '@/lib/analytics/format';
 import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits } from '@/lib/analytics/types';
 import { confirmWithPasskey } from '../connection';
@@ -115,7 +115,7 @@ function BudgetsForm({ view, live, onSaid, onSaved }: { view: BudgetView; live: 
 function UseMeter({ use }: { use: BudgetUse }) {
   const percent = use.limit > 0 ? Math.min(100, Math.round((use.used / use.limit) * 100)) : 0;
   const bar = percent >= 90 ? 'bg-danger' : percent >= 75 ? 'bg-warn' : 'bg-accent';
-  const name = use.about === 'agent' && isAgent(use.of) ? AGENT_NAMES[use.of] : use.of;
+  const name = use.about === 'agent' && isAgent(use.of) ? agentName(use.of) : use.of;
   const spanName = use.span === 'day' ? 'today' : use.span === 'week' ? 'this week' : 'this month';
   return (
     <div className="space-y-1.5">
@@ -131,5 +131,5 @@ function UseMeter({ use }: { use: BudgetUse }) {
   );
 }
 
-const isAgent = (of: string): of is OutsideAgentId => of in AGENT_NAMES && of !== 'codoptic';
+const isAgent = (of: string): of is OutsideAgentId => Boolean(asOutsideAgent(of));
 const textOf = (limits: TokenLimits): Record<Span, string> => ({ day: limits.day ? formatTokens(limits.day) : '', week: limits.week ? formatTokens(limits.week) : '', month: limits.month ? formatTokens(limits.month) : '' });

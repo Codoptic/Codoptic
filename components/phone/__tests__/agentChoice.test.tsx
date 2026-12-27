@@ -78,15 +78,13 @@ describe('choosing another agent for a new session on the phone', () => {
   const show = () => render(<NewSession live full={false} line="live" heardAt={null} onRetry={() => {}} onBack={() => {}} onStarted={() => {}} onSaid={() => {}} />);
   const sent = () => asked.find((item) => item.url === '/api/phone/start')?.body;
 
-  it('lists an agent that is not installed or not signed in, and does not let it be chosen', async () => {
+  it('does not let one that is not signed in be chosen, and leaves out what is not installed', async () => {
     await show();
     await press(buttonWith('Agent: Codoptic'));
     const claude = buttonWith('Claude Code');
-    const antigravity = buttonWith('Antigravity');
     expect(claude?.disabled).toBe(true);
     expect(claude?.textContent).toContain('Sign in on the Mac');
-    expect(antigravity?.disabled).toBe(true);
-    expect(antigravity?.textContent).toContain('Sign in on the Mac');
+    expect(buttonWith('Antigravity')).toBeUndefined();
     expect(buttonWith('Codex')?.disabled).toBe(false);
   });
 

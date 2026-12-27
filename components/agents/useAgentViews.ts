@@ -12,6 +12,8 @@ export interface AgentViews {
   failed: boolean;
   /** Asks the programs again, after the person has signed in or installed one. */
   recheck: () => Promise<void>;
+  /** Adds an agent by its command, or removes one. Gives what went wrong, or null. */
+  change: (change: { add: { name: string; command: string } } | { remove: string }) => Promise<string | null>;
 }
 
 /** The other agents on this Mac, read once when `enabled` first turns on, and again when asked. Asking starts each program, so it waits until someone needs the answer. */
@@ -40,5 +42,18 @@ export function useAgentViews(enabled = true): AgentViews {
   }, [enabled, ask]);
 
   const recheck = useCallback(() => ask(true), [ask]);
-  return { views, checking, failed, recheck };
+  const change = useCallback<AgentViews['change']>(async (what) => {
+    try {
+      const response = 'add' in what
+        ? await fetch('/api/agents', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(what.add) })
+        : await fetch(`/api/agents?id=${encodeURIComponent(what.remove)}`, { method: 'DELETE' });
+      const body = (await response.json()) as { agents?: AgentView[]; error?: string };
+      if (!response.ok || !body.agents) return body.error ?? 'Codoptic could not save that.';
+      setViews(body.agents);
+      return null;
+    } catch {
+      return 'Codoptic did not answer. Try again.';
+    }
+  }, []);
+  return { views, checking, failed, recheck, change };
 }

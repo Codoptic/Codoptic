@@ -5,7 +5,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
 import type { RunInfo } from '../runInfo';
 import { reduceRunInfo } from '../runInfo';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -57,7 +57,7 @@ const RecordSchema = z.object({
   endedAt: z.number().optional(),
   model: z.string().optional(),
   /** Another agent on this Mac did the work. */
-  agent: z.enum(OUTSIDE_AGENTS).optional().catch(undefined),
+  agent: z.custom<OutsideAgentId>((id) => Boolean(asOutsideAgent(id))).optional().catch(undefined),
   tokens: z.number(),
   /** Estimated cost in US dollars, from the provider's rates. Absent on a record written before this existed. */
   usd: z.number().optional(),

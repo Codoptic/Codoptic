@@ -8,7 +8,7 @@ import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Dialog, Segmented, Switch } from '@/components/ui';
-import { AGENT_NAMES, type AgentId } from '@/lib/agents/outside/types';
+import { agentName, type AgentId } from '@/lib/agents/outside/types';
 import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, PhoneProject } from '@/lib/remote/types';
 import { Access } from './Access';
@@ -169,7 +169,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
           <Chip icon={Folder} label="Folder" value={project?.name ?? (projects ? 'Choose' : '…')} disabled={!projects || sending !== null} onClick={() => setSheet('folder')} />
           {branches.length > 0 && <Chip icon={ownCopy ? Copy : GitBranch} label="Branch" value={ownCopy ? 'Own copy' : branch?.name ?? current?.name ?? 'Branch'} disabled={sending !== null} onClick={() => setSheet('branch')} />}
           <Chip icon={goal && setup.mode === 'code' ? Target : mode.icon} label="Mode" value={goal && setup.mode === 'code' ? 'Until done' : mode.label} disabled={sending !== null} onClick={() => setSheet('mode')} />
-          {setup.mode === 'code' && <Chip mark={agent?.id ?? 'codoptic'} label="Agent" value={AGENT_NAMES[agent?.id ?? 'codoptic']} disabled={sending !== null} onClick={() => setSheet('agent')} />}
+          {setup.mode === 'code' && <Chip mark={agent?.id ?? 'codoptic'} label="Agent" value={agentName(agent?.id ?? 'codoptic')} disabled={sending !== null} onClick={() => setSheet('agent')} />}
           {outside
             ? <Chip icon={Sparkles} label="Model" value={`${outside.model ? shortModel(outside.model) : 'Default'}${outside.effort ? `, ${outside.effort}` : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />
             : <Chip icon={Sparkles} label="Model" value={`${setup.model ? shortModel(setup.model) : 'Default'}${setup.thinking ? ', thinks' : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />}
@@ -217,7 +217,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
         </Dialog>
       )}
       {sheet === 'model' && (
-        <Dialog title={outside ? AGENT_NAMES[outside.id] : 'Model'} onClose={() => setSheet(null)}>
+        <Dialog title={outside ? agentName(outside.id) : 'Model'} onClose={() => setSheet(null)}>
           {outside ? (
             picked ? <AgentModelList view={picked} model={outside.model} effort={outside.effort} onChange={(next) => setAgent({ id: outside.id, ...next })} /> : <p className="text-base text-ink-400">Checking…</p>
           ) : (

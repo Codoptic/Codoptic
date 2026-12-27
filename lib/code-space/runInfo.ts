@@ -1,4 +1,4 @@
-import { OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
 import type { AgentEvent } from './runtime/events';
 import type { MissionView } from './runtime/goalStore';
 
@@ -115,7 +115,7 @@ export function reduceRunInfo(current: RunInfo | undefined, event: AgentEvent): 
   if (event.type === 'run.created') {
     // The checks after a confirmed diff go on in the same run; a new run starts a new line.
     if (current && current.runId === event.runId) return { ...current, endedAt: undefined };
-    return { ...emptyRunInfo(at, event.runId), agent: OUTSIDE_AGENTS.find((id) => id === payload.agent), sequence: event.sequence, goal: current?.goal?.status === 'active' ? current.goal : undefined };
+    return { ...emptyRunInfo(at, event.runId), agent: asOutsideAgent(payload.agent), sequence: event.sequence, goal: current?.goal?.status === 'active' ? current.goal : undefined };
   }
   if (!current) return current;
   if (event.sequence !== undefined && current.sequence !== undefined && event.sequence <= current.sequence) return current;

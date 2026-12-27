@@ -4,7 +4,7 @@ import { Archive, ChevronLeft, FileText, CircleAlert, CircleHelp, FileDiff, Plus
 import { useEffect, useMemo, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { Button } from '@/components/ui';
-import { AGENT_NAMES } from '@/lib/agents/outside/types';
+import { agentName } from '@/lib/agents/outside/types';
 import type { HomeView, NeedView, SessionView } from '@/lib/remote/types';
 
 /** One page of sessions, from the server, for a search or for the sessions after the first page. */
@@ -202,7 +202,7 @@ function Row({ session, fresh, held, now, onPress }: { session: SessionView; fre
           <span className={`line-clamp-2 break-words text-base leading-6 text-ink-100 ${fresh ? 'font-semibold' : ''}`}>{session.title}</span>
           <span className="shrink-0 text-[13px] tabular-nums text-ink-400">{ago(session.updatedAt, now)}</span>
         </span>
-        <span className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">{session.agent && <span className="flex shrink-0 items-center gap-1" title={AGENT_NAMES[session.agent]}><AgentMark agent={session.agent} size={14} /><span className="sr-only">{AGENT_NAMES[session.agent]}, </span></span>}<span className="truncate">{session.project}</span>{held > 0 && <span className="shrink-0 text-warn">{held} held</span>}{!quiet && <span className="shrink-0"><StateWord state={session.state} needsLook={session.needsLook} /></span>}</span>
+        <span className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">{session.agent && <span className="flex shrink-0 items-center gap-1" title={agentName(session.agent)}><AgentMark agent={session.agent} size={14} /><span className="sr-only">{agentName(session.agent)}, </span></span>}<span className="truncate">{session.project}</span>{held > 0 && <span className="shrink-0 text-warn">{held} held</span>}{!quiet && <span className="shrink-0"><StateWord state={session.state} needsLook={session.needsLook} /></span>}</span>
       </span>
       {fresh && <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-accent"><span className="sr-only">New</span></span>}
     </button>

@@ -59,7 +59,7 @@ describe('AgentPicker', () => {
   it('lists Codoptic and the four others, with Codoptic chosen by default', () => {
     const { container } = picker();
     act(() => container.querySelector<HTMLButtonElement>('[data-agent-picker]')?.click());
-    expect(Array.from(document.querySelectorAll('[role^="menuitem"]')).map((el) => el.getAttribute('data-id'))).toEqual(['codoptic', 'claude-code', 'codex', 'antigravity', 'opencode']);
+    expect(Array.from(document.querySelectorAll('[role^="menuitem"]')).map((el) => el.getAttribute('data-id'))).toEqual(['codoptic', 'claude-code', 'codex', 'antigravity', 'opencode', 'more']);
     expect(item('codoptic')?.getAttribute('aria-checked')).toBe('true');
   });
 
@@ -85,11 +85,13 @@ describe('AgentPicker', () => {
     expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
   });
 
-  it('an agent that is not installed cannot be chosen either', () => {
-    const { props, container } = picker({ views: [ready('claude-code'), ready('codex', { installed: false }), ready('antigravity'), ready('opencode')] });
+  it('lists only what is on this Mac, the chosen one always, and leads to Settings for the rest', () => {
+    const { props, container } = picker({ agent: { id: 'codex' }, views: [ready('claude-code'), ready('codex', { installed: false }), ready('cursor'), ready('kimi', { installed: false }), ready('own:my-agent')] });
     act(() => container.querySelector<HTMLButtonElement>('[data-agent-picker]')?.click());
+    expect(Array.from(document.querySelectorAll('[role^="menuitem"]')).map((el) => el.getAttribute('data-id'))).toEqual(['codoptic', 'codex', 'claude-code', 'cursor', 'own:my-agent', 'more']);
     expect(item('codex')?.textContent).toContain('Not installed');
-    act(() => item('codex')?.click());
+    expect(item('own:my-agent')?.textContent).toContain('My agent');
+    act(() => item('more')?.click());
     expect(props.onChoose).not.toHaveBeenCalled();
     expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
   });

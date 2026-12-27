@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { Dialog, Segmented, Switch } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
-import { AGENT_NAMES, OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { agentName, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { PHONE_MODELS } from '@/lib/remote/options';
 
 export type Mode = 'code' | 'plan' | 'ask';
@@ -46,19 +46,20 @@ export function ModeList({ mode, onMode }: { mode: Mode; onMode: (mode: Mode) =>
   return <ul className="-mx-2">{MODES.map((item) => <li key={item.id}><button type="button" aria-pressed={mode === item.id} onClick={() => onMode(item.id)} className={ROW}><item.icon size={20} aria-hidden className={`shrink-0 ${mode === item.id ? 'text-accent' : 'text-ink-400'}`} /><span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{item.label}</span><span className="block text-[13px] leading-5 text-ink-400">{item.hint}</span></span>{mode === item.id && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>;
 }
 
-/** Codoptic's own agent first, then each other program. One that is not installed or not signed in cannot be chosen. */
+/** Codoptic's own agent first, then each other one installed on the Mac. One that is not signed in cannot be chosen. */
 export function AgentList({ agents, chosen, onChoose }: { agents: AgentView[] | null; chosen: OutsideAgentId | null; onChoose: (id: OutsideAgentId | null) => void }) {
   return (
     <ul className="-mx-2">
-      <li><button type="button" aria-pressed={chosen === null} onClick={() => onChoose(null)} className={ROW}><AgentMark agent="codoptic" size={20} /><span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{AGENT_NAMES.codoptic}</span><span className="block text-[13px] leading-5 text-ink-400">Its own models and thinking</span></span>{chosen === null && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>
-      {OUTSIDE_AGENTS.map((id) => {
-        const view = agents?.find((item) => item.id === id);
+      <li><button type="button" aria-pressed={chosen === null} onClick={() => onChoose(null)} className={ROW}><AgentMark agent="codoptic" size={20} /><span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">Codoptic</span><span className="block text-[13px] leading-5 text-ink-400">Its own models and thinking</span></span>{chosen === null && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>
+      {agents === null && <li className="px-2 py-3 text-sm leading-5 text-ink-400">Looking for other agents on your Mac…</li>}
+      {(agents ?? []).filter((item) => item.installed || item.id === chosen).map((view) => {
+        const { id } = view;
         const ready = agentReady(view);
         const on = chosen === id;
         return (
           <li key={id}><button type="button" aria-pressed={on} disabled={!ready} onClick={() => onChoose(id)} className={ROW}>
             <AgentMark agent={id} size={20} className={ready ? '' : 'opacity-50'} />
-            <span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{AGENT_NAMES[id]}</span><span className="block text-[13px] leading-5 text-ink-400">{agents === null ? 'Checking…' : ready ? 'Its own models and effort' : 'Sign in on the Mac'}</span></span>
+            <span className="min-w-0 flex-1"><span className="block text-base leading-6 text-ink-100">{agentName(id)}</span><span className="block text-[13px] leading-5 text-ink-400">{ready ? 'Its own models and effort' : 'Sign in on the Mac'}</span></span>
             {on && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
           </button></li>
         );
@@ -71,11 +72,16 @@ const EFFORTS = [{ id: 'default', label: 'Default' }, { id: 'low', label: 'Low' 
 
 /** The chosen agent's own models, its default first, and its effort. Codoptic's model and thinking do not show here. */
 export function AgentModelList({ view, model, effort, onChange }: { view: AgentView; model?: string; effort?: Effort; onChange: (next: { model?: string; effort?: Effort }) => void }) {
+  const [typed, setTyped] = useState('');
+  const words = typed.trim().toLowerCase();
+  const models = view.models.filter((item) => `${item.name} ${item.id}`.toLowerCase().includes(words));
   return (
     <div className="space-y-4">
       <Segmented label="Effort" value={effort ?? 'default'} options={EFFORTS} onChange={(value) => onChange({ model, effort: value === 'default' ? undefined : value })} className="w-full" />
+      {view.models.length > 8 && <input type="search" aria-label="Find a model" placeholder="Find a model" value={typed} onChange={(event) => setTyped(event.target.value)} autoCapitalize="off" autoCorrect="off" className="min-h-11 w-full rounded-lg border border-ink-700 bg-ink-900 px-3 text-base text-ink-100 placeholder:text-ink-500" />}
+      {words && !models.length && <p role="status" className="text-sm leading-5 text-ink-400">No model with that name.</p>}
       <ul className="-mx-2 border-t border-ink-700 pt-2">
-        {[{ id: '', name: 'Default' }, ...view.models].map((item) => (
+        {[...(words ? [] : [{ id: '', name: 'Default' }]), ...models].map((item) => (
           <li key={item.id || 'default'}><button type="button" aria-pressed={(model ?? '') === item.id} onClick={() => onChange({ model: item.id || undefined, effort })} className={ROW}>
             <span className="min-w-0 flex-1 truncate text-base text-ink-100">{item.id ? shortModel(item.name || item.id) : 'Default'}{!item.id && <span className="ml-2 text-sm text-ink-400">{view.name} default</span>}</span>
             {(model ?? '') === item.id && <Check size={20} aria-hidden className="shrink-0 text-accent" />}
