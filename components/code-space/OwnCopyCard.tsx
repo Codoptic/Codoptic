@@ -1,6 +1,6 @@
 'use client';
 
-import { FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
+import { Bot, FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { Tooltip } from '@/components/ui/Tooltip';
@@ -34,9 +34,11 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   const [status, setStatus] = useState<CopyStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
+  // Set by a merge that conflicts, until a merge goes through: the card then offers to have the conversation resolve them.
+  const [conflicted, setConflicted] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const call = async (action: 'status' | 'merge' | 'delete', extra: Record<string, unknown> = {}): Promise<CopyCall> => {
+  const call = async (action: 'status' | 'merge' | 'delete' | 'resolve', extra: Record<string, unknown> = {}): Promise<CopyCall> => {
     const response = await fetch('/api/code-space/session-copy', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -69,9 +71,11 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
     // A reply with no outcome in it is not a result: read the branch instead.
     if (!answer.ok && !answer.reason) throw new Error('The merge reply had no outcome.');
     if (answer.ok) {
+      setConflicted(false);
       setNote(`Merged into ${answer.into ?? 'the branch it started from'}.`);
       return;
     }
+    setConflicted(Boolean(answer.conflicts?.length));
     const conflicts = answer.conflicts?.length ? ` Conflicting files: ${answer.conflicts.join(', ')}.` : '';
     setNote(`${answer.reason ?? 'The merge did not happen.'}${conflicts}`);
   }, async () => {
@@ -82,6 +86,11 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
     return waiting === 0
       ? 'The result of the merge is not known. The branch has no changes waiting, so the merge may have gone through.'
       : `The result of the merge is not known. ${waiting} changed ${waiting === 1 ? 'file is' : 'files are'} still waiting on the branch.`;
+  });
+
+  const resolve = () => run(async () => {
+    const answer = await call('resolve');
+    setNote(answer.ok ? `Sent to the conversation: it is resolving the conflicts on ${branch}. Merge again when it has finished.` : answer.reason ?? answer.error ?? 'Nothing was sent.');
   });
 
   const remove = (force: boolean) => run(async () => {
@@ -107,6 +116,11 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
         <Tooltip text={`Merges ${branch} into ${status?.from ?? 'the branch it started from'} in your folder. A conflict stops it and changes nothing.`} side="bottom">
           <button type="button" disabled={busy} onClick={() => void merge()} className={BUTTON}><GitMerge size={16} aria-hidden />Merge into {status?.from ?? 'the branch it started from'}</button>
         </Tooltip>
+        {conflicted && (
+          <Tooltip text={`Sends the conversation to merge ${status?.from ?? 'the branch it started from'} into ${branch} and fix the conflicts there. Merge again after it finishes.`} side="bottom">
+            <button type="button" disabled={busy} onClick={() => void resolve()} className={BUTTON}><Bot size={16} aria-hidden />Resolve the conflicts</button>
+          </Tooltip>
+        )}
         <button type="button" disabled={busy} onClick={() => void remove(false)} className={BUTTON}><Trash2 size={16} aria-hidden />Delete the copy</button>
       </div>
       {status && (

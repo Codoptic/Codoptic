@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { askToResolveCopy } from '@/lib/code-space/runtime/copyResolve';
 import { copyInUse, deleteSessionCopy, mergeSessionCopy, sessionCopyStatus } from '@/lib/code-space/runtime/sessionCopy';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -16,7 +17,7 @@ const CopyBody = z
   .object({
     projectRoot: z.string().min(1).max(4_096).refine((value) => path.isAbsolute(value), { message: 'The project path must be absolute.' }),
     sessionId: z.string().trim().min(1).max(200),
-    action: z.enum(['status', 'merge', 'delete']),
+    action: z.enum(['status', 'merge', 'delete', 'resolve']),
     /** Delete anyway, after the person has been asked about what would be lost. */
     force: z.boolean().optional(),
   })
@@ -38,6 +39,10 @@ export async function POST(req: Request) {
   // A run still working in the copy keeps it: merging or deleting it now would pull files out from under that run.
   if (await copyInUse(guarded.resolved, sessionId)) {
     return Response.json({ ok: false, reason: 'A run is still working in this copy. Wait for it to finish or stop it, then try again.' }, { status: 409 });
+  }
+  if (action === 'resolve') {
+    const sent = await askToResolveCopy(guarded.resolved, sessionId);
+    return Response.json(sent, { status: sent.ok ? 200 : 409 });
   }
   if (action === 'merge') {
     const merged = mergeSessionCopy(guarded.resolved, sessionId);

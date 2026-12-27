@@ -93,3 +93,13 @@ it('after a merge whose reply was lost, it reads the branch again and does not c
   expect(note).not.toContain('Nothing was changed');
   expect(note).toContain('not known');
 });
+
+it('after a merge that conflicts, offers to send the conversation to resolve them on the branch, and says it was sent', async () => {
+  answers.push({ ok: false, reason: 'These files conflict: app.txt. Nothing was changed; resolve them on the branch and merge again.', conflicts: ['app.txt'] });
+  answers.push({ ok: true });
+  await show();
+  await press('Merge into the branch it started from');
+  await press('Resolve the conflicts');
+  expect(calls[1]).toMatchObject({ action: 'resolve', sessionId: 'sess-1', projectRoot: '/work/demo' });
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Sent to the conversation');
+});
