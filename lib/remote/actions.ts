@@ -20,6 +20,11 @@ import { changeAccess } from '@/lib/code-space/runtime/changeAccess';
 import { pauseAll } from '@/lib/code-space/runtime/pauseAll';
 import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
+import { askToCompact } from '@/lib/code-space/runtime/contextControl';
+import { listBranches, switchBranch, type BranchChoice } from '@/lib/code-space/runtime/gitBranches';
+import { PublicError } from '@/lib/code-space/runtime/publicErrors';
+import { stopTasks } from '@/lib/code-space/runtime/taskBoard';
+import { isWatchingFinish, watchFinish } from './watchFinish';
 import { setFileChange } from './changes';
 import { askAside } from './aside';
 import { AttachmentsSchema, storeAttachments, storePictures, withFiles } from './attachments';
@@ -59,6 +64,9 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('rename'), requestId, sessionId: id, title: z.string().trim().min(1).max(200) }),
   z.strictObject({ do: z.literal('remove'), requestId, sessionId: id }),
   z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
+  z.strictObject({ do: z.literal('compact'), requestId, runId: id, focus: z.string().trim().max(500).optional() }),
+  z.strictObject({ do: z.literal('watch'), requestId, sessionId: id, on: z.boolean() }),
+  z.strictObject({ do: z.literal('task_stop'), requestId, runId: id, task: z.string().min(1).max(300) }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
 export const StartSchema = z.strictObject({
@@ -66,6 +74,8 @@ export const StartSchema = z.strictObject({
   /** Blank or missing: the Mac's default. */
   model: z.enum(PHONE_MODELS).optional(),
   thinking: z.boolean().optional(),
+  /** A branch of the project to work on, or a new one made from where the project is now. */
+  branch: z.strictObject({ name: z.string().trim().min(1).max(200), create: z.boolean() }).optional(),
 });
 
 const yes = (said: string, runId?: string): ActResult => ({ ok: true, said, ...(runId ? { runId } : {}) });
@@ -179,6 +189,20 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       return yes('Removed from the list.');
     }
     case 'side': return askAside(action.runId, action.text);
+    case 'compact': {
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That run is no longer in the list.');
+      askToCompact(run.sessionId, action.focus ?? '');
+      return yes('It will shorten this conversation at its next step.');
+    }
+    case 'watch':
+      watchFinish(action.sessionId, action.on);
+      return yes(action.on ? 'I will tell you when it finishes. Then this is off again.' : 'Off.');
+    case 'task_stop': {
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That run is no longer in the list.');
+      return (await stopTasks(run.sessionId, action.runId, action.task)) > 0 ? yes('Stopped.') : no('gone', 'It had already ended.');
+    }
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
   }
@@ -218,6 +242,20 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   if (!project) return no('gone', 'That project is no longer on this Mac.');
   const goal = input.goal && input.mode === 'code' ? { condition: input.prompt, ...(input.hours ? { maxHours: input.hours } : {}) } : undefined;
   const prompt = withFiles(input.prompt, await storeAttachments(input.files ?? []));
+  if (input.branch) {
+    try {
+      await switchBranch(project.root, input.branch.name, input.branch.create);
+    } catch (error) {
+      return no('not_possible', error instanceof PublicError ? error.message : 'The branch could not be switched.');
+    }
+  }
   const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model: input.model, thinking: input.thinking });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
+}
+
+/** The branches of a phone's project, found by the same id the start action uses. Null when the project is gone. */
+export async function phoneBranches(projectId: string): Promise<BranchChoice[] | null> {
+  const project = (await phoneProjects()).find((item) => item.id === projectId);
+  if (!project) return null;
+  return (await listBranches(project.root)) ?? [];
 }

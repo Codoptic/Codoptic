@@ -120,6 +120,8 @@ const requestId = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (
 
 /** How long one request may take before the line is given up on for it. A slow line that answers later is still counted once. */
 export const ANSWER_MS = 20_000;
+/** A slow line still gets the bytes through: 30 KB a second on top of the limit, so a picture is not cut off half-sent. */
+export const answerLimitFor = (bytes: number): number => ANSWER_MS + Math.ceil(bytes / 30);
 
 async function post<T>(path: string, body: unknown, signal?: AbortSignal, limitMs?: number): Promise<{ status: number; value: T | null }> {
   // A button's request is abandoned after its limit, so it can never spin for ever. Other requests keep their own pace.
@@ -144,9 +146,10 @@ export const TRIES = 3;
 /** Sends one press of a button. Sent again under the same name when the line drops or does not answer in time. */
 export async function send(path: 'act' | 'start', body: Record<string, unknown>, name: string = requestId()): Promise<ActResult> {
   const full = { ...body, requestId: name };
+  const limit = answerLimitFor(JSON.stringify(full).length);
   for (let attempt = 0; ; attempt++) {
     try {
-      const { status, value } = await post<ActResult & Failure>(`/api/phone/${path}`, full, undefined, ANSWER_MS);
+      const { status, value } = await post<ActResult & Failure>(`/api/phone/${path}`, full, undefined, limit);
       if (status === 401) {
         location.reload();
         return { ok: false, code: 'locked', said: 'Unlock Codoptic to go on.' };

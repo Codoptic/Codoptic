@@ -28,8 +28,10 @@ const MESSAGE_BODY = 90 * 1024 * 1024;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
-  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment)$/,
+  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier)?$/,
+  // What helpers and commands are at work in a run. Read only.
+  /^\/api\/phone\/runs\/[^/]{1,200}\/tasks$/,
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
 ];

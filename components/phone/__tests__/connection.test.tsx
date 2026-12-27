@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_MS, send, TRIES } from '../connection';
+import { ANSWER_MS, answerLimitFor, send, TRIES } from '../connection';
 
 /** A line that never answers: each request waits until the phone gives up on it. */
 function silentLine() {
@@ -19,7 +19,8 @@ describe('a press on a weak line', () => {
     const bodies = silentLine();
     const done = send('act', { do: 'approve', toolCallId: 'a' });
     for (let attempt = 0; attempt < TRIES; attempt++) {
-      await vi.advanceTimersByTimeAsync(ANSWER_MS);
+      // Past the limit for this small body, which adds a few milliseconds.
+      await vi.advanceTimersByTimeAsync(ANSWER_MS + 100);
       if (attempt < TRIES - 1) await vi.advanceTimersByTimeAsync(800 * (attempt + 1));
     }
     const result = await done;
@@ -36,6 +37,19 @@ describe('a press on a weak line', () => {
     void done.then(() => (settled = true));
     await Promise.resolve();
     expect(settled).toBe(false);
+  });
+
+  it('gives a large message the time its body needs on a slow line', async () => {
+    const bodies = silentLine();
+    // 300 KB of words is about ten seconds more at 30 KB a second.
+    expect(answerLimitFor(300_000)).toBe(ANSWER_MS + 10_000);
+    const done = send('act', { do: 'say', runId: 'r', text: 'x'.repeat(300_000) });
+    await vi.advanceTimersByTimeAsync(ANSWER_MS + 9_000);
+    expect(bodies).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(bodies).toHaveLength(2);
+    expect(new Set(bodies.map((body) => body.requestId)).size).toBe(1);
+    void done;
   });
 
   it('returns the Mac’s answer as soon as it comes', async () => {

@@ -20,6 +20,7 @@ import { NtfyReplies, type NtfyReply } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
 import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, sentBeforeOpened, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
 import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
+import { takeFinishWatch } from '@/lib/remote/watchFinish';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
 export const STUCK_MS = 5 * 60_000;
@@ -118,6 +119,12 @@ async function onSignal(signal: RunSignal): Promise<void> {
       const alert: Alert = { event: 'stillGoing', run };
       await Promise.all([sendToMac(alert, await readAlertSettings()), sendAway(alert)]);
     });
+  // The phone asked to hear when this conversation finishes: that is said once, here and on the phone, instead of the usual alert.
+  if (!toolCallId && (run.state === 'done' || run.state === 'failed') && !run.comparisonId && takeFinishWatch(run.sessionId)) {
+    const watched: Alert = { event: 'finished', run };
+    await Promise.allSettled([sendToMac(watched, settings), (await import('@/lib/remote/push')).pushAlert(watched)]);
+    return;
+  }
   const alert = alertFor(signal, settings, toolCallId ? getParkedToolCall(toolCallId) : undefined);
   if (!alert) return;
   const { event } = alert;

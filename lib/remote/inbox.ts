@@ -1,4 +1,5 @@
 import { screenState } from '@/lib/live-view/hub';
+import { isWatchingFinish } from './watchFinish';
 import path from 'node:path';
 import { composeAlert } from '@/lib/alerts/service';
 import { asListed } from '@/lib/code-space/runtime/conversationList';
@@ -60,6 +61,7 @@ export function runView(run: RunIndexRecord, superseded: boolean, saved: boolean
   return {
     runId: run.runId, sessionId: run.sessionId, project: run.projectName, title: run.title, mode: run.mode, ...(earlier ? { earlier } : {}), state: run.state, needsLook: run.needsLook, note: run.note, startedAt: run.startedAt, updatedAt: run.updatedAt, endedAt: run.endedAt,
     model: run.model, filesChanged: run.filesChanged, turns: run.turns, tokens: run.tokens, usd: run.usd, live, canSay: live || (saved && !superseded), ...(live && screenState(run.runId).sources.length ? { screen: true } : {}), ...(run.state === 'asleep' && !superseded && wake ? { wake } : {}),
+    ...(isWatchingFinish(run.sessionId) ? { watching: true } : {}),
   };
 }
 

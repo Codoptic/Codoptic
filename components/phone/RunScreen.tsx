@@ -16,6 +16,8 @@ import { phoneTranscribe, requestId, send, type Line, type RunFeedState } from '
 import { heldFor, saveHeld, type Held } from './kept';
 import { useDraft } from './useDraft';
 import { useVisibleView, visibleStyle } from './viewport';
+import { CommandSheet } from './CommandSheet';
+import { TasksRow, TasksSheet, useTasks } from './Tasks';
 import { LineState, Waiting } from './parts';
 import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
@@ -51,6 +53,9 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
   const [changes, setChanges] = useState(false);
   const [asking, setAsking] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [commanding, setCommanding] = useState(false);
+  const [working, setWorking] = useState(false);
+  const tasks = useTasks(feed.runId, live);
   const [screen, setScreen] = useState(false);
   const turn = needs.find((need) => need.yours)?.id;
   // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
@@ -230,6 +235,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
           </button>
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
+        {tasks.running.length > 0 && <TasksRow count={tasks.running.length} onOpen={() => setWorking(true)} />}
         {held.length > 0 && <p role="status" className="px-1 text-sm leading-5 text-warn">{held.length === 1 ? '1 message' : `${held.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</p>}
         {run?.canSay && live && !needs.length && !text && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
@@ -242,6 +248,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
         {run?.canSay && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
           <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
+            <button type="button" aria-label="Commands" title="Commands" disabled={!live || busy} onClick={() => setCommanding(true)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-lg font-semibold text-ink-200 active:bg-ink-800 disabled:opacity-40">/</button>
             <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />
             <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />
             <label className="min-w-0 flex-1">
@@ -269,6 +276,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
       {menu && run && <SessionMenu run={run} live={live} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
+      {commanding && run && <CommandSheet run={run} live={live} usage={usageText(run, now)} onClose={() => setCommanding(false)} onChanges={() => setChanges(true)} onSaid={onSaid} />}
+      {working && <TasksSheet runId={feed.runId} tasks={tasks.running} live={live} onClose={() => setWorking(false)} onSaid={onSaid} reload={tasks.reload} />}
     </div>
   );
 }

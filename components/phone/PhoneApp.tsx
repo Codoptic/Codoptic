@@ -225,6 +225,10 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
   const [hours, setHours] = useState(0);
   // Blank is the Mac's default, which is always the first choice.
   const [model, setModel] = useState('');
+  // The project's branches, from the Mac. '' keeps the one the Mac is on; '__new__' makes a branch with the name typed.
+  const [branches, setBranches] = useState<Array<{ name: string; current: boolean; remote?: string; elsewhere?: string }>>([]);
+  const [branch, setBranch] = useState('');
+  const [newBranch, setNewBranch] = useState('');
   const [thinking, setThinking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -249,10 +253,17 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
   }, []);
   const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => addWords(now, words)), []), phoneTranscribe);
   const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
+  // The branch to work on, if it is not the one the Mac is on already.
+  const branchRequest = branch === '__new__' ? (newBranch.trim() ? { name: newBranch.trim(), create: true } : undefined) : branch && !branches.find((item) => item.name === branch)?.current ? { name: branch, create: false } : undefined;
+  useEffect(() => {
+    setBranches([]);
+    if (!project) return;
+    fetch(`/api/phone/branches?project=${encodeURIComponent(project)}`).then((answer) => (answer.ok ? answer.json() : null)).then((value: { branches?: typeof branches } | null) => setBranches(value?.branches ?? []), () => undefined);
+  }, [project]);
   const begin = async () => {
     setBusy(true);
     setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
+    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(branchRequest ? { branch: branchRequest } : {}), ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
     setBusy(false);
     if (!result.ok) return setError(result.said);
     forget();
@@ -263,11 +274,22 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
     <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); void begin(); }}>
       <label className="block">
         <span className="mb-1.5 block text-sm font-semibold text-ink-200">Project</span>
-        <select value={project} onChange={(event) => setProject(event.target.value)} disabled={!projects} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
+        <select value={project} onChange={(event) => { setProject(event.target.value); setBranch(''); }} disabled={!projects} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
           {projects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         {chosen && <span className="mt-1 block truncate text-[13px] text-ink-400">{chosen.folder}</span>}
       </label>
+      <div className="space-y-2">
+        <label className="block">
+          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Branch</span>
+          <select value={branch} onChange={(event) => setBranch(event.target.value)} disabled={!project} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
+            <option value="">Keep the Mac’s branch</option>
+            {branches.map((item) => <option key={`${item.remote ?? 'local'}:${item.name}`} value={item.name} disabled={Boolean(item.elsewhere) && !item.current}>{item.name}{item.current ? ' (current)' : ''}{item.elsewhere ? ' (open in another folder)' : ''}{item.remote ? ' (remote)' : ''}</option>)}
+            <option value="__new__">New branch…</option>
+          </select>
+        </label>
+        {branch === '__new__' && <input value={newBranch} maxLength={200} onChange={(event) => setNewBranch(event.target.value)} placeholder="Branch name" aria-label="New branch name" className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-500" />}
+      </div>
       <div>
         <label htmlFor="new-prompt" className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</label>
         <div className="rounded-xl border border-ink-600 bg-ink-950 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
@@ -310,7 +332,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
       )}
       {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">When should it stop?</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '0', label: 'When done' }, { id: '4', label: '4 h' }, { id: '24', label: '1 day' }, { id: '168', label: '1 week' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
       {error && <p role="alert" className="text-danger">{error}</p>}
-      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim()}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
+      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim() || (branch === '__new__' && !newBranch.trim())}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
     </form>
   );
 }

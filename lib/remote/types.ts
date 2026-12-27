@@ -56,6 +56,8 @@ export interface RunView {
   earlier?: boolean;
   /** It has a browser or an app on screen, to watch live. */
   screen?: boolean;
+  /** The phone asked to hear when it finishes. */
+  watching?: boolean;
 }
 
 /** One conversation, by its latest run. The phone lists these, as the Mac does. */
