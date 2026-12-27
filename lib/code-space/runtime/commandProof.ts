@@ -101,9 +101,11 @@ export interface RanLine {
   printed?: Record<number, number>;
   /** What each command of the line's last pipe exited with (`npm test | tail -5` runs both, and the shell reports only the last). */
   stages?: number[];
+  /** The output says the run found no tests: exit 0 then proves nothing. */
+  noTests?: boolean;
 }
 
-export type StepResult = { state: 'never' } | { state: 'passed' | 'failed' | 'hidden'; seq: number; exitCode: number | null; line: string };
+export type StepResult = { state: 'never' } | { state: 'passed' | 'failed' | 'hidden' | 'no_tests'; seq: number; exitCode: number | null; line: string };
 
 /** What the latest run of every command in `cited` shows, over all the lines that ran. The worst of them counts. */
 export function commandResult(cited: string, ran: readonly RanLine[], root?: string | null): StepResult {
@@ -113,12 +115,13 @@ export function commandResult(cited: string, ran: readonly RanLine[], root?: str
       const step = commandSteps(run.line, root, run.printed, run.stages).filter((candidate) => candidate.key === wanted.key).at(-1);
       if (!step) continue;
       const exitCode = step.code ?? run.exitCode;
-      return { state: step.exit === 'hidden' ? 'hidden' : exitCode === 0 ? 'passed' : 'failed', seq: run.seq, exitCode, line: run.line };
+      const state = step.exit === 'hidden' ? 'hidden' : exitCode !== 0 ? 'failed' : run.noTests ? 'no_tests' : 'passed';
+      return { state, seq: run.seq, exitCode, line: run.line };
     }
     return { state: 'never' };
   });
   const worst = (state: StepResult['state']) => results.find((result) => result.state === state);
-  const bad = worst('never') ?? worst('failed') ?? worst('hidden');
+  const bad = worst('never') ?? worst('failed') ?? worst('hidden') ?? worst('no_tests');
   if (bad) return bad;
   // All passed: as old as the oldest of them.
   return results.reduce((oldest, result) => ('seq' in result && 'seq' in oldest && result.seq < oldest.seq ? result : oldest));
@@ -126,7 +129,7 @@ export function commandResult(cited: string, ran: readonly RanLine[], root?: str
 
 /** The commands proven to have exited 0 after `cutoff`, newest first, for a refusal to name what could be cited instead. */
 export function provenCommands(ran: readonly RanLine[], cutoff: number, root?: string | null, max = 5): string[] {
-  const labels = [...ran].reverse().filter((run) => run.seq > cutoff).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
+  const labels = [...ran].reverse().filter((run) => run.seq > cutoff && !run.noTests).flatMap((run) => commandSteps(run.line, root, run.printed, run.stages).filter((step) => step.exit !== 'hidden' && (step.code ?? run.exitCode) === 0).map((step) => step.label));
   return [...new Set(labels)].filter((label) => !/^(?:echo|true|ls|cat|pwd|sleep)\b/.test(label)).slice(0, max);
 }
 

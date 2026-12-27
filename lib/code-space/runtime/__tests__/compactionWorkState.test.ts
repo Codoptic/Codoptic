@@ -161,3 +161,19 @@ it('names the tests a run wrote as its own, and failed commands without the scri
   expect(summary.length).toBeLessThan(2_000);
   expect(structuredCompactSummary({ task: 'x', workState: { ...workState, createdFiles: ['a.ts'] } })).not.toContain('are your own');
 });
+
+describe('a failed test run keeps its failing names and artifact through compaction (F6)', () => {
+  it('names the failing tests and the artifact of the output in the open problems', async () => {
+    const { buildWorkState } = await import('../compactionEngine');
+    const output = '✖ loyalty tier pricing (0.29ms)\n✖ tax rounds (0.1ms)\nℹ tests 3\nℹ fail 2\n\n[output clipped; read full output via read_artifact id=art-42]';
+    const state = buildWorkState([
+      { role: 'user', content: 'Fix the pricing' },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'c1', name: 'run_command', input: { command: 'node --test' } }] },
+      { role: 'tool', content: '', toolResults: [{ toolCallId: 'c1', content: output, isError: true }] },
+    ]);
+    const open = state.openErrors.join('\n');
+    expect(open).toContain('loyalty tier pricing');
+    expect(open).toContain('tax rounds');
+    expect(open).toContain('art-42');
+  });
+});

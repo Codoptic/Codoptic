@@ -1,6 +1,7 @@
 import type { ChatMessage } from '@/lib/agent/providers';
 import { contextWindowForModel } from './contextWindowManager';
 import { isTestPath, isValidationCommand } from './completionEvidence';
+import { artifactIdOf, failedNamesLine, failedTestList, isRecognisedCheckCommand, testsFailedInOutput } from './checkCommands';
 
 export interface CompactResult {
   messages: ChatMessage[];
@@ -217,14 +218,21 @@ function collectWork(messages: ChatMessage[]): CarriedWork {
           }
         } else if (call.name === 'run_command' || call.name === 'run_validation_matrix') {
           const command = typeof call.input.command === 'string' ? call.input.command : call.name;
-          const ok = !result.isError;
+          // A run whose output reports failing tests did not pass, even when a pipe hid its exit code (F6).
+          // Only a check's own output counts: a command that prints an old log is not a failing run.
+          const testsFailed = (call.name === 'run_validation_matrix' || isRecognisedCheckCommand(command)) && testsFailedInOutput(result.content);
+          const ok = !result.isError && !testsFailed;
           state.commands.push({ command: clip(command, 140), ok, note: clip(lastLine(result.content), 140) });
           if (ok && (call.name === 'run_validation_matrix' || isValidationCommand(command))) {
             state.validationPassed = true;
             state.editsSinceValidation = 0;
           }
-          if (!ok) unresolved.set(`cmd:${command}`, `\`${clip(command, 100)}\` failed: ${clip(lastLine(result.content), 160)}`);
-          else unresolved.delete(`cmd:${command}`);
+          if (!ok) {
+            // The failing names and the artifact of the full output stay open, so a compacted thread still knows what fails.
+            const failed = testsFailed ? failedTestList(result.content) : null;
+            const names = failed?.names.length ? ` Failing: ${clip(failedNamesLine({ ...failed, artifactId: artifactIdOf(result.content) }), 1_000)}.` : '';
+            unresolved.set(`cmd:${command}`, `\`${clip(command, 100)}\` ${testsFailed ? 'reported failing tests' : 'failed'}: ${clip(lastLine(result.content), 160)}.${names}`);
+          } else unresolved.delete(`cmd:${command}`);
         }
       }
     }

@@ -21,7 +21,7 @@ import { ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
 import { coerceToolInput, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
-import { failedTestNames, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
+import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
 import { REPEAT_HARD_THRESHOLD, RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
@@ -561,7 +561,7 @@ export class CodeAgentLoop {
 
   private earlierAsks = 0;
   /** The last recognised test run, when its output reported failing tests and no later run passed. */
-  private lastFailedCheck: { command: string; names: string[] } | null = null;
+  private lastFailedCheck: { command: string; names: string[]; total: number; artifactId?: string } | null = null;
   private verifiedClaimTurnedBack = false;
   /** Timing of the last streamed turn, for the model.turn event. */
   /** How long the attempt that produced the last reply took, without attempts that failed before it. */
@@ -721,7 +721,7 @@ export class CodeAgentLoop {
   /** The tests that failed in the last run of them, in words, or '' when none did. */
   failingTests(): string {
     const failed = this.lastFailedCheck;
-    return failed ? `the last test run (\`${failed.command.slice(0, 300)}\`) still fails${failed.names.length ? `: ${failed.names.slice(0, 20).join('; ')}` : ''}` : '';
+    return failed ? `the last test run (\`${failed.command.slice(0, 300)}\`) still fails${failed.names.length ? `: ${failedNamesLine(failed)}` : ''}` : '';
   }
 
   /**
@@ -1770,6 +1770,7 @@ export class CodeAgentLoop {
               toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
               continue;
             }
+            if (!ctx.isSubagent) ctx.work?.setUnchecked(this.evidence.uncheckedReason());
           }
           if (success && canMutateSource && !ctx.isSubagent && opts.evidenceGate !== false && ctx.ledger.size) {
             ctx.leftAsIs = new Map([...(ctx.leftAsIs ?? []), ...reasonsGiven(call.input?.leftAsIs)]);
@@ -1788,7 +1789,7 @@ export class CodeAgentLoop {
           // once with the failing names, whatever the summary says: the fact is the last run, not the wording of the claim.
           if (success && this.lastFailedCheck && !this.verifiedClaimTurnedBack) {
             this.verifiedClaimTurnedBack = true;
-            const names = this.lastFailedCheck.names.length ? ` (failing: ${this.lastFailedCheck.names.join('; ')})` : '';
+            const names = this.lastFailedCheck.names.length ? ` (failing: ${failedNamesLine(this.lastFailedCheck)})` : '';
             toolResults.push({
               toolCallId: call.id,
               isError: true,
@@ -2045,7 +2046,7 @@ export class CodeAgentLoop {
     // recognised check reports failing tests, say so in the result and do not count the run as a check that passed (live probe P40).
     const maskedFailure = !repeatBlocked && !result.isError && call.name !== 'run_validation_matrix' && Boolean(result.command && isRecognisedCheckCommand(result.command)) && testsFailedInOutput(result.content);
     if (!repeatBlocked && call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command)) {
-      if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, names: failedTestNames(result.content) };
+      if (testsFailedInOutput(result.content)) this.lastFailedCheck = { command: result.command, ...failedTestList(result.content), artifactId: result.artifactId };
       else if (!result.isError) this.lastFailedCheck = null;
     }
     if (maskedFailure) result = { ...result, content: `${result.content}\n\n[Note: this command exited 0, but its output reports failing tests. A pipe such as "| tail" hides the exit code of the command before it. The tests did not pass; do not report them as passing.]` };
@@ -2074,7 +2075,8 @@ export class CodeAgentLoop {
     if (!repeatBlocked && !result.isError && !maskedFailure) {
       if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
       else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
-        this.evidence.noteValidationPassed();
+        // A run that found no tests exited 0 and checked nothing: it does not clear the gate (F3).
+        if (call.name === 'run_validation_matrix' || !ranNoTests(result.content)) this.evidence.noteValidationPassed();
         // A check the agent ran itself and that passed counts toward "verified" (audit GM-2). The end-of-run
         // validation covers run_validation_matrix, and a script run by path is not a check.
         if (call.name !== 'run_validation_matrix' && result.command && isRecognisedCheckCommand(result.command) && !ranNoTests(result.content)) {

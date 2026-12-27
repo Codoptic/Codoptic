@@ -7,7 +7,7 @@
  * without running anything (no runnable checks, sandbox limits) says so in its summary and the
  * second attempt is accepted.
  */
-import { readFile, stat } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { isNonCode } from './validationBaseline';
 
@@ -26,19 +26,10 @@ export function isValidationCommand(command: string): boolean {
   return VALIDATION_COMMAND.test(command);
 }
 
-async function exists(file: string): Promise<boolean> {
+/** Whether the workspace root has something to run: a real npm script, a TS/Python/Rust/Go project. Synchronous, so the work ledger can ask too. */
+export function workspaceHasValidationSync(root: string): boolean {
   try {
-    await stat(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-/** Whether the workspace root has something to run: a real npm script, a TS/Python/Rust/Go project. */
-export async function workspaceHasValidation(root: string): Promise<boolean> {
-  try {
-    const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { scripts?: Record<string, string> };
     const scripts = pkg.scripts ?? {};
     for (const name of ['test', 'typecheck', 'type-check', 'lint', 'build', 'check']) {
       const body = scripts[name];
@@ -47,10 +38,11 @@ export async function workspaceHasValidation(root: string): Promise<boolean> {
   } catch {
     // no package.json, or unreadable: fall through to the other markers
   }
-  for (const marker of ['tsconfig.json', 'pytest.ini', 'pyproject.toml', 'tox.ini', 'Cargo.toml', 'go.mod']) {
-    if (await exists(path.join(root, marker))) return true;
-  }
-  return false;
+  return ['tsconfig.json', 'pytest.ini', 'pyproject.toml', 'tox.ini', 'Cargo.toml', 'go.mod'].some((marker) => existsSync(path.join(root, marker)));
+}
+
+export async function workspaceHasValidation(root: string): Promise<boolean> {
+  return workspaceHasValidationSync(root);
 }
 
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|specs?)\/|\.(?:test|spec)\.[a-z]+$|_test\.[a-z]+$|(?:^|\/)test_[^/]+$/i;
@@ -75,9 +67,12 @@ export function isTestPath(file: string): boolean {
   return TEST_PATH.test(file.replace(/\\/g, '/'));
 }
 
+/** A completion after unchecked source edits is sent back this many times; then it goes through as needs review (F2). */
+export const MAX_EVIDENCE_HOLDS = 2;
+
 export class CompletionEvidence {
   private editsSinceValidation = 0;
-  private nudged = false;
+  private holds = 0;
   private editedAny = false;
   private editedTest = false;
   private testNudged = false;
@@ -103,12 +98,18 @@ export class CompletionEvidence {
     this.editsSinceValidation = 0;
   }
 
-  /** The reason to hold a successful completion back, or null to accept it. Nudges at most once. */
+  /** The reason to hold a successful completion back, or null to accept it. Holds at most MAX_EVIDENCE_HOLDS times. */
   async check(root: string): Promise<string | null> {
-    if (this.editsSinceValidation === 0 || this.nudged) return null;
+    if (this.editsSinceValidation === 0) return null;
     this.hasValidation ??= await workspaceHasValidation(root);
-    if (!this.hasValidation) return null;
-    this.nudged = true;
-    return 'Cannot complete yet: you changed source files and no test, typecheck, lint or build has passed since your last edit. Run the most specific check for what you changed (a single test file first, then the typecheck or wider suite) and fix what it reports. If nothing can be run here, call attempt_completion again and state in the summary why the change is unverified.';
+    if (!this.hasValidation || this.holds >= MAX_EVIDENCE_HOLDS) return null;
+    this.holds += 1;
+    return 'Cannot complete yet: you changed source files and no test, typecheck, lint or build has passed since your last edit. Run the most specific check for what you changed (a single test file first, then the typecheck or wider suite) and fix what it reports. If nothing can be run here, say so in the summary. After two holds the run finishes as needs review and says what was not checked.';
+  }
+
+  /** Set once the holds are used up with source still unchecked: the run then ends as needs review and says so. */
+  uncheckedReason(): string | null {
+    if (this.holds < MAX_EVIDENCE_HOLDS || this.editsSinceValidation === 0) return null;
+    return 'source files were changed, and no test, typecheck, lint or build has passed since.';
   }
 }

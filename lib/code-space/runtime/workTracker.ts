@@ -4,8 +4,9 @@ import path from 'node:path';
 import type { ImplementationContract, RequirementEvidence, TaskKind } from '@/lib/code-space/core';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { declaredRequirement } from './implementationContract';
-import { isTestPath } from './completionEvidence';
+import { isTestPath, workspaceHasValidationSync } from './completionEvidence';
 import { isNonCode } from './validationBaseline';
+import { ranNoTests } from './checkCommands';
 import { writeFileAtomic } from './atomicWrite';
 import type { ToolExecutionResult } from './tools/context';
 import { commandResult, printedCodes, provenCommands, validationRuns, type RanLine } from './commandProof';
@@ -38,6 +39,8 @@ export interface CommandRun {
   stages?: number[];
   exitCode: number | null;
   seq: number;
+  /** The output said no tests ran: a pass that proves nothing. */
+  noTests?: boolean;
 }
 
 export interface BrowserRun {
@@ -63,6 +66,8 @@ export interface LedgerState {
   /** The run was asked to declare its work. It is asked once. */
   declarationAsked?: boolean;
   completionHolds: number;
+  /** Source changed and no check ran after it, when the evidence gate ran out of holds. Shown as a blocker. */
+  unchecked?: string;
   /** A completion was accepted, so the ledger is not carried over to a later run. */
   completed: boolean;
   updatedAt: number;
@@ -173,7 +178,8 @@ export class WorkTracker {
       const line = command.trim();
       const known = normalizeCommand(command, this.root);
       const printed = name === 'run_command' ? printedCodes(line, result.content) : {};
-      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), ...(name === 'run_command' && result.stages ? { stages: result.stages } : {}), exitCode, seq: s.seq }].slice(-COMMANDS_KEPT);
+      const noTests = name === 'run_command' && ranNoTests(result.content);
+      s.commands = [...s.commands, { command: known, ...(line !== known && line.length <= 4_000 ? { line } : {}), ...(Object.keys(printed).length ? { printed } : {}), ...(name === 'run_command' && result.stages ? { stages: result.stages } : {}), exitCode, seq: s.seq, ...(noTests ? { noTests } : {}) }].slice(-COMMANDS_KEPT);
       changed = true;
     }
     if (name.startsWith('browser_') && !result.isError && typeof input.url === 'string' && input.url.trim()) {
@@ -260,6 +266,12 @@ export class WorkTracker {
       else refused.push(result.refused);
     }
     if (refused.length) return { ok: false, error: `${id} is not marked met. ${[...new Set(refused)].join(' ')}` };
+    // A changed file proves a requirement only when it is not source code, or the project has no check to run: source needs a check that passed after the edit.
+    const onlyFiles = proven.every((item) => item.kind === 'file');
+    const source = proven.find((item): item is Extract<RequirementEvidence, { kind: 'file' }> => item.kind === 'file' && !isNonCode(item.path));
+    if (onlyFiles && source && this.root && workspaceHasValidationSync(this.root)) {
+      return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
+    }
     const absent = this.namedButAbsent(requirement.text);
     if (absent.length) {
       return { ok: false, error: `${id} is not marked met. It names ${absent.join(', ')}, and there is no such file. Do what it says at that path, even where another file would also do. If it cannot be done, mark ${id} unchecked with the reason, so the person is told.` };
@@ -302,6 +314,7 @@ export class WorkTracker {
       const instead = proven.length ? ` Shown to exit 0 since then: ${proven.map((item) => `\`${item}\``).join(', ')}.` : ' No command has been shown to exit 0 since the last edit.';
       if (latest.state === 'never') return { refused: `No run of \`${command}\` is recorded in this run.${instead}` };
       if (latest.state === 'failed') return { refused: `The last run of \`${command}\` exited ${latest.exitCode ?? 'with no exit code'}, not 0. If what failed has nothing to do with this requirement, run a narrower command that shows only this one.` };
+      if (latest.state === 'no_tests') return { refused: `\`${command}\` ran no tests (its output says so), so a pass proves nothing. Run the tests that cover this change.` };
       if (latest.state === 'hidden') return { refused: `\`${command}\` ran inside \`${latest.line.slice(0, 200)}\`, whose exit code does not say whether it passed: a ";", "|" or "||" after it hides that. Run it on its own, or join commands with "&&".` };
       return { refused: `\`${command}\` has not run since the last edit to the files concerned.${instead}` };
     }
@@ -375,7 +388,15 @@ export class WorkTracker {
   /** What the run finishes with open: shown to the person as blockers, so the verdict is needs_review. */
   blockers(): string[] {
     const unchecked = this.state.contract.requirements.filter((item) => item.status === 'unchecked').map((item) => `Not checked: ${item.text}${item.reason ? ` (${item.reason})` : ''}`);
-    return [...this.problems().map((problem) => `Still open at completion: ${problem}`), ...unchecked];
+    const edits = this.state.unchecked ? [`Not checked: ${this.state.unchecked}`] : [];
+    return [...this.problems().map((problem) => `Still open at completion: ${problem}`), ...unchecked, ...edits];
+  }
+
+  /** The unchecked source edits left by the evidence gate, or null once a check ran after them. */
+  setUnchecked(reason: string | null): void {
+    if ((this.state.unchecked ?? null) === reason) return;
+    this.state.unchecked = reason ?? undefined;
+    this.save();
   }
 
   /** Text added to the completion summary, so the person sees why a bug was not reproduced first. */
@@ -390,7 +411,7 @@ export class WorkTracker {
   }
 
   private ran(): RanLine[] {
-    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed, stages: run.stages }));
+    return this.state.commands.map((run) => ({ line: run.line ?? run.command, exitCode: run.exitCode, seq: run.seq, printed: run.printed, stages: run.stages, noTests: run.noTests }));
   }
 
   private declared(): boolean {

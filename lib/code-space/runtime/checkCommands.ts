@@ -90,24 +90,42 @@ export function testsFailedInOutput(output: string): boolean {
 }
 
 const FAILED_NAME_CHARS = 80;
-const FAILED_NAMES_SHOWN = 5;
+/** Names shown with a failure; the rest are counted, and the full output is in the artifact. */
+export const FAILED_NAMES_SHOWN = 20;
 
 /**
  * The names of the tests that failed, read from a failed test command's own output, for the line that tells the person what still
- * fails. Each pattern is the shape one runner prints for one failed test; the list is deduplicated, capped and shortened.
+ * fails. Each pattern is the shape one runner prints for one failed test; the list is deduplicated and shortened. `total` counts every
+ * name found, so the caller can say how many were left out.
  */
-export function failedTestNames(output: string): string[] {
-  if (!output) return [];
+export function failedTestList(output: string): { names: string[]; total: number } {
+  if (!output) return { names: [], total: 0 };
   const found: string[] = [];
   const add = (name: string | undefined) => {
     const clean = (name ?? '').replace(/\s+/g, ' ').trim();
-    if (clean && !found.includes(clean.slice(0, FAILED_NAME_CHARS))) found.push(clean.length > FAILED_NAME_CHARS ? clean.slice(0, FAILED_NAME_CHARS - 1) + '…' : clean);
+    const short = clean.length > FAILED_NAME_CHARS ? clean.slice(0, FAILED_NAME_CHARS - 1) + '…' : clean;
+    if (clean && !found.includes(short)) found.push(short);
   };
   for (const match of output.matchAll(/^\s*✖ (?!failing tests:)(.+?) \(\d+(?:\.\d+)?ms\)\s*$/gm)) add(match[1]); // node --test
   for (const match of output.matchAll(/^\s*FAIL\s+\S+ > (.+?)\s*$/gm)) add(match[1]); // vitest
   for (const match of output.matchAll(/^\s*✕ (.+?)(?: \(\d+ ?ms\))?\s*$/gm)) add(match[1]); // jest
   for (const match of output.matchAll(/^FAILED (\S+?)(?: - .*)?$/gm)) add(match[1]); // pytest
   for (const match of output.matchAll(/^--- FAIL: (\S+)/gm)) add(match[1]); // go
-  return found.slice(0, FAILED_NAMES_SHOWN);
+  for (const match of output.matchAll(/^test (\S+) \.\.\. FAILED$/gm)) add(match[1]); // cargo
+  return { names: found.slice(0, FAILED_NAMES_SHOWN), total: found.length };
 }
 
+export function failedTestNames(output: string): string[] {
+  return failedTestList(output).names;
+}
+
+/** The failing names, up to twenty, then how many more there are and where the full output is. */
+export function failedNamesLine(failed: { names: string[]; total: number; artifactId?: string }): string {
+  const more = failed.total - failed.names.length;
+  return `${failed.names.join('; ')}${more > 0 ? `; and ${more} more${failed.artifactId ? `, in artifact ${failed.artifactId}` : ''}` : ''}`;
+}
+
+/** The artifact a clipped output names for its full text, from the notice the clip left in it. */
+export function artifactIdOf(output: string): string | undefined {
+  return output.match(/read_artifact id=([^\s\]]+)/)?.[1];
+}

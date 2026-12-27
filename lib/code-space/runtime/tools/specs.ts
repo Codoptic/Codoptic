@@ -394,7 +394,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'wait_for',
-    description: 'Wait for a time or an event, however long: minutes to weeks. A long wait ends your turn, costs nothing, survives a restart, and this conversation wakes by itself with what happened. Use it for a long command (start it with run_command background:true, then wait for its jobId), a build or service that needs time, a file or another run you depend on, or to look again later. Do not poll or run sleep. With more than one of jobId, path and runId, the first to happen wakes you.',
+    description: 'Wait for a time or an event, however long: minutes to weeks. A long wait ends your turn, costs nothing, survives a restart, and this conversation wakes by itself with what happened. Use wait_for when you have nothing to do until something finishes or a time passes. Use it for a long command (start it with run_command background:true, then wait for its jobId), a build or service that needs time, a file or another run you depend on, or to look again later. Do not poll or run sleep. With more than one of jobId, path and runId, the first to happen wakes you.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -412,7 +412,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'monitor',
-    description: 'Watch a background command, a file, or a command run at an interval, and wake this conversation with each batch of new lines, until you stop it. Use it instead of polling with sleep. Give exactly one of: jobId (a background job of this run, with an optional pattern regex), path (a file or folder in the project), or command with everyMinutes. A burst of lines wakes once. Stop it with stop (its id); list shows the monitors here. A monitor whose command ends when the server restarts tells you so.',
+    description: 'Watch a background command, a file, or a command run at an interval, and wake this conversation with each batch of new lines, until you stop it. Use monitor when you keep working and want new output from a job or file as it arrives. Use it instead of polling with sleep. Give exactly one of: jobId (a background job of this run, with an optional pattern regex), path (a file or folder in the project), or command with everyMinutes. A burst of lines wakes once. Stop it with stop (its id); list shows the monitors here. A monitor whose command ends when the server restarts tells you so.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1207,7 +1207,14 @@ export const LOAD_TOOLS_SPEC: ToolSpec = {
   },
 };
 
-const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL_SPEC, LOAD_TOOLS_SPEC];
+/** Searches the tools not offered yet. Offered only once loaded, and named in the prompt only when MCP names overflow (F5). */
+const TOOL_SEARCH_SPEC: ToolSpec = {
+  name: 'tool_search',
+  description: 'Search the tools that are not offered yet, by name or description, including MCP tools. Returns names only; load a name with load_tools.',
+  inputSchema: { type: 'object', properties: { query: { type: 'string' }, offset: { type: 'number', description: 'MCP tools to skip: the answer says which offset shows the next page.' } }, required: [] },
+};
+
+const ALL_CODE_SPECS = (): ToolSpec[] => [...CODE_MODE_TOOL_SPECS, ASK_USER_TOOL_SPEC, LOAD_TOOLS_SPEC, TOOL_SEARCH_SPEC];
 
 /** The specs a Code-mode turn offers: the core set plus any tools loaded so far, in a stable order. */
 export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set(), mcp: ToolSpec[] = []): ToolSpec[] {
@@ -1226,6 +1233,7 @@ export function codeModeToolSpecs(loaded: ReadonlySet<string> = new Set(), mcp: 
 /** True when `name` is a Code-mode tool that load_tools can add. */
 export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new Set()): boolean {
   if (mcpNames.has(name)) return true;
+  if (name === TOOL_SEARCH_SPEC.name) return true;
   return CODE_MODE_TOOL_SPECS.some((spec) => spec.name === name) && !CODE_CORE_TOOL_NAMES.includes(name);
 }
 
@@ -1242,10 +1250,16 @@ const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }>
   { label: 'Saved tool output', match: (name) => name.endsWith('_artifact') },
 ];
 
-function firstSentence(text: string): string {
+/** Longest first sentence shown for an on-demand tool; long enough for lsp's operations (F7). */
+const FIRST_SENTENCE_MAX = 320;
+
+/** The first sentence, cut at a word boundary when it is still too long: a half word tells the model nothing. */
+export function firstSentence(text: string): string {
   const guarded = text.replace(/\b(e\.g|i\.e|etc)\./g, '$1\u2024');
   const first = (guarded.split(/(?<=[.!?])\s/)[0] ?? guarded).replace(/\u2024/g, '.');
-  return first.length > 120 ? `${first.slice(0, 119)}…` : first;
+  if (first.length <= FIRST_SENTENCE_MAX) return first;
+  const cut = first.lastIndexOf(' ', FIRST_SENTENCE_MAX - 1);
+  return `${first.slice(0, cut > 0 ? cut : FIRST_SENTENCE_MAX - 1)}…`;
 }
 
 const MCP_NAME_BUDGET_PER_SERVER = 1_200;
@@ -1277,7 +1291,7 @@ export function formatOnDemandToolCatalog(deferredMcp: string[] = []): string {
       remaining -= cost;
     }
     const left = names.length - shown.length;
-    const tail = left > 0 ? `${shown.length ? ', ' : ''}and ${left} more (find them with tool_search)` : '';
+    const tail = left > 0 ? `${shown.length ? ', ' : ''}and ${left} more (load tool_search with load_tools to find them)` : '';
     lines.push(`- MCP server "${server}" (load before calling; a call before loading is refused): ${shown.join(', ')}${tail}`);
   }
   const grouped = new Set<string>();

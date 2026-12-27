@@ -328,3 +328,63 @@ describe('what a command line proves (41 live probes: 150 of 272 marks refused o
     expect(cites('run_validation_matrix')).toBe('met');
   });
 });
+
+describe('WorkTracker: a file alone proves only what is not source code (F1, F3)', () => {
+  const feature = () => createImplementationContract('Add the guards', '## Acceptance\n- Guards reject bad input.');
+  async function project(withCheck: boolean): Promise<string> {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'proof-'));
+    await mkdir(path.join(root, 'src'));
+    await writeFile(path.join(root, 'package.json'), JSON.stringify(withCheck ? { scripts: { test: 'vitest run' } } : { name: 'demo' }));
+    return root;
+  }
+
+  it('refuses a source file as the only proof when the project has a check, and accepts a passing check after the edit', async () => {
+    const root = await project(true);
+    try {
+      const tracker = await WorkTracker.open(root, 'f1-source', feature());
+      edit(tracker, 'src/guards.ts');
+      const refused = tracker.mark({ id: 'R1', status: 'met', files: ['src/guards.ts'] });
+      expect(refused.ok).toBe(false);
+      expect(refused.ok === false && refused.error).toMatch(/src\/guards\.ts is source code, and this project has a check that can run/);
+      run(tracker, 'npm test');
+      expect(tracker.mark({ id: 'R1', status: 'met', evidence: [{ command: 'npm test' }] }).ok).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('accepts a file alone for docs, and for source when the project has no check', async () => {
+    const withCheck = await project(true);
+    const bare = await project(false);
+    try {
+      const docs = await WorkTracker.open(withCheck, 'f1-docs', feature());
+      edit(docs, 'docs/guards.md');
+      expect(docs.mark({ id: 'R1', status: 'met', files: ['docs/guards.md'] }).ok).toBe(true);
+      const nochecks = await WorkTracker.open(bare, 'f1-bare', feature());
+      edit(nochecks, 'src/guards.ts');
+      expect(nochecks.mark({ id: 'R1', status: 'met', files: ['src/guards.ts'] }).ok).toBe(true);
+    } finally {
+      await rm(withCheck, { recursive: true, force: true });
+      await rm(bare, { recursive: true, force: true });
+    }
+  });
+
+  it('does not count a check that ran no tests as a pass', async () => {
+    const tracker = await WorkTracker.open(null, 'f3-no-tests', feature());
+    edit(tracker, 'src/guards.ts');
+    run(tracker, 'node --test', { content: 'ℹ tests 0\nℹ pass 0\nℹ fail 0\n', command: 'node --test', exitCode: 0 });
+    const marked = tracker.mark({ id: 'R1', status: 'met', evidence: [{ command: 'node --test' }] });
+    expect(marked.ok).toBe(false);
+    expect(marked.ok === false && marked.error).toMatch(/ran no tests/);
+  });
+});
+
+describe('WorkTracker: unchecked source edits end the run as blockers (F2)', () => {
+  it('lists source changed after the last check among the blockers until a check passes', async () => {
+    const tracker = await WorkTracker.open(null, 'f2-blockers', createImplementationContract('Add the guards', '## Acceptance\n- Guards reject bad input.'));
+    tracker.setUnchecked('source files changed after the last edit, and no test ran after it.');
+    expect(tracker.blockers()).toContain('Not checked: source files changed after the last edit, and no test ran after it.');
+    tracker.setUnchecked(null);
+    expect(tracker.blockers().some((line) => line.includes('no test ran'))).toBe(false);
+  });
+});

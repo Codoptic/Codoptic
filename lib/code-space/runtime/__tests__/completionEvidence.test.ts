@@ -33,12 +33,17 @@ describe('workspaceHasValidation', () => {
 });
 
 describe('CompletionEvidence', () => {
-  it('nudges once after an edit with no passing check, then lets the model finish', async () => {
+  it('sends a completion back twice after an unchecked edit, then lets it through and says what was not checked (F2)', async () => {
     await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
     const evidence = new CompletionEvidence();
     evidence.noteEdit();
     expect(await evidence.check(dir)).toMatch(/no test, typecheck, lint or build has passed/);
+    expect(evidence.uncheckedReason()).toBeNull();
+    expect(await evidence.check(dir)).toMatch(/no test, typecheck, lint or build has passed/);
     expect(await evidence.check(dir)).toBeNull();
+    expect(evidence.uncheckedReason()).toMatch(/no test, typecheck, lint or build has passed since/);
+    evidence.noteValidationPassed();
+    expect(evidence.uncheckedReason()).toBeNull();
   });
 
   it('accepts a completion once a check passed after the last edit, and again after a new edit', async () => {
