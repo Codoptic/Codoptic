@@ -9,6 +9,7 @@ import type { LucideIcon } from 'lucide-react';
 import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
+import { ContinueList } from '@/components/home/ContinueList';
 import { RunBoard } from '@/components/runs/RunBoard';
 import type { DiagramCanvasHandle } from '@/components/diagram/DiagramCanvas';
 import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
@@ -265,8 +266,8 @@ export default function Page() {
         </Link>
       </header>
 
-      <section className="mx-auto max-w-5xl px-4 pb-10 pt-12 sm:px-6 sm:pb-12 sm:pt-20">
-        <h1 className="max-w-3xl text-3xl font-semibold leading-tight text-ink-100 sm:text-4xl lg:text-5xl">
+      <section className="mx-auto max-w-5xl px-4 pb-8 pt-10 sm:px-6 sm:pt-14">
+        <h1 className="max-w-3xl text-3xl font-semibold leading-tight text-ink-100 sm:text-4xl">
           One workbench for diagrams, code and the runs that change it.
         </h1>
         <p className="mt-4 max-w-prose text-base leading-7 text-ink-300 sm:text-lg">
@@ -274,7 +275,7 @@ export default function Page() {
         </p>
       </section>
 
-      <nav aria-label="Places" className="mx-auto grid max-w-5xl gap-3 px-4 pb-20 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
+      <nav aria-label="Places" className="mx-auto grid max-w-5xl gap-3 px-4 pb-10 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
         {PLACES.map((place) => {
           const Icon = place.icon;
           return (
@@ -295,6 +296,7 @@ export default function Page() {
           );
         })}
       </nav>
+      <ContinueList />
     </main>
   );
 }

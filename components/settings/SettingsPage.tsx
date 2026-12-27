@@ -99,7 +99,7 @@ export function SettingsPage() {
       </div>
 
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto lg:grid-cols-[220px_minmax(0,1fr)]">
-        <nav className="hidden border-r border-accent/15 p-3 lg:sticky lg:top-0 lg:block lg:self-start" aria-label="Settings">
+        <nav className="hidden border-r border-ink-700 p-3 lg:sticky lg:top-0 lg:block lg:h-full" aria-label="Settings">
           {nav}
         </nav>
 

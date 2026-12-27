@@ -187,7 +187,7 @@ describe('what is worth an alert', () => {
     const call = { toolCallId: 'c1', runId: 'r1', name: 'run_command', input: { command: 'npm test -- --token=sk-abcdefghijklmnopqrstuvwxyz123456', timeoutMs: 600000, env: { A: '1' } }, createdAt: 0 };
     const { message } = await composeAlert({ event: 'needsYou', run: run({ state: 'waiting' }), call });
     expect(message.detail).toMatch(/^npm test/);
-    expect(message.detail).toContain('timeoutMs: 600000');
+    expect(message.detail).toContain('Stops after: 10 min');
     expect(message.detail).toContain('env: {"A":"1"}');
     expect(message.detail).not.toContain('sk-abcdef');
   });

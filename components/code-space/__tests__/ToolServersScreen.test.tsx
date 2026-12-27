@@ -45,6 +45,11 @@ async function render(rootPath: string | null = '/work/project') {
   return container;
 }
 
+const openPlugins = async (screen: HTMLElement) => {
+  const tab = Array.from(screen.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((item) => item.textContent?.startsWith('Plugins'));
+  await act(async () => tab!.click());
+};
+
 beforeEach(() => {
   calls = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => answer(String(input), init)));
@@ -119,6 +124,8 @@ describe('ToolServersScreen', () => {
 
   it('shows what a plugin adds, and approves it at the digest the person was shown', async () => {
     const screen = await render();
+    expect(screen.textContent).not.toContain('PostToolUse');
+    await openPlugins(screen);
     const section = screen.querySelector('#plugins')?.closest('section');
     expect(section?.textContent).toContain('tools');
     expect(section?.textContent).toContain('Not approved');
@@ -145,6 +152,7 @@ describe('ToolServersScreen', () => {
   it('says when the plugin list failed to load, instead of showing nothing', async () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (String(input).startsWith('/api/code-space/mcp/status') ? Response.json({ servers: ROWS, findings: [] }) : answer(String(input)))));
     const screen = await render();
+    await openPlugins(screen);
     const section = screen.querySelector('[aria-labelledby="plugins"]')?.closest('section');
     expect(section?.querySelector('[role="alert"]')?.textContent).toContain('plugins could not be read');
     expect(section?.textContent).not.toContain('No plugins in your plugin folder');

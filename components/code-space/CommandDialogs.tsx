@@ -197,6 +197,11 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
   const [offers, setOffers] = useState<ClaudeSkillOffer[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const wanted = query.trim().toLowerCase();
+  const matches = (name: string, about = '') => !wanted || `${name} ${about}`.toLowerCase().includes(wanted);
+  const shownOffers = offers?.filter((offer) => matches(offer.name, offer.description));
+  const shownSkills = skills.filter((skill) => matches(skill.name, skill.description));
   const load = useCallback(async () => {
     try {
       const response = await fetch('/api/code-space/claude-skills', { cache: 'no-store' });
@@ -226,17 +231,19 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
   return (
     <Dialog title="Skills" description="Instructions the agent reads when a job calls for them. Name one with / to be sure it is used." onClose={onClose} width={680}>
       {problem && <p role="alert" className="mb-3 text-danger">{problem}</p>}
+      <input data-autofocus type="search" aria-label="Find a skill" className={`${field} mb-4`} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Find a skill" />
       <section aria-label="Skills Claude has">
         <h3 className="font-medium text-ink-100">In Claude on this computer</h3>
         <p className="text-[13px] text-ink-400">Adding one makes a copy for every project here. What it says is sent to the model you use.</p>
         {!offers && !problem && <p className="py-2 text-ink-400">Looking…</p>}
         {offers?.length === 0 && <p className="py-2 text-ink-400">Claude has no skills on this computer.</p>}
+        {Boolean(offers?.length) && shownOffers?.length === 0 && <p className="py-2 text-ink-400">None of these match.</p>}
         <ul className="mt-1 divide-y divide-ink-700">
-          {offers?.map((offer) => (
+          {shownOffers?.map((offer) => (
             <li key={offer.id} className="flex items-center gap-3 py-2 text-[13px]">
               <div className="min-w-0 flex-1">
                 <p className="font-medium text-ink-100">{offer.name}{offer.kind === 'pack' && <span className="font-normal text-ink-400"> · {offer.skills} skill{offer.skills === 1 ? '' : 's'}</span>}</p>
-                <p className="line-clamp-2 text-ink-400">{offer.description}</p>
+                <p className="line-clamp-1 text-ink-400" title={offer.description}>{offer.description}</p>
               </div>
               {offer.added === 'same' && <span className="flex items-center gap-1 text-accent-cool"><Check size={16} aria-hidden />Added</span>}
               {offer.added === 'older' && <IconButton icon={RefreshCw} tone="go" label={`Update ${offer.name}`} tip="Update to Claude’s version" busy={busy === offer.id} onClick={() => void change('add', offer)} />}
@@ -247,7 +254,7 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
       </section>
       <section aria-label="Skills the agent has" className="mt-5 border-t border-ink-700 pt-4">
         <h3 className="mb-1 font-medium text-ink-100">The agent has {skills.length} here</h3>
-        <SkillGroups skills={skills} open={false} onPick={onPick} />
+        <SkillGroups key={wanted ? 'found' : 'all'} skills={shownSkills} open={Boolean(wanted)} onPick={onPick} />
       </section>
     </Dialog>
   );

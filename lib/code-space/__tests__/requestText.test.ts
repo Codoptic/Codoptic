@@ -7,10 +7,11 @@ describe('what a person reads before allowing a call', () => {
   });
 
   it('names everything else the command carries, and hides secrets in both', () => {
-    const text = requestText({ command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x.test', description: 'Fetch it', timeoutMs: 5, env: { API_KEY: 'sk-abcdefghijklmnopqrstuvwxyz654321' } });
+    const text = requestText({ command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x.test', description: 'Fetch it', timeoutMs: 180_000, cwd: 'web', env: { API_KEY: 'sk-abcdefghijklmnopqrstuvwxyz654321' } });
     expect(text.split('\n')[0]).toContain('https://x.test');
-    expect(text).toContain('description: Fetch it');
-    expect(text).toContain('timeoutMs: 5');
+    expect(text).toContain('Why: Fetch it');
+    expect(text).toContain('Stops after: 3 min');
+    expect(text).toContain('cwd: web');
     expect(text).not.toContain('sk-abcdef');
   });
 

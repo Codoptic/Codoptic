@@ -110,7 +110,8 @@ export function CodeSpaceWorkspace() {
   // Conversations on the left and the work panel on the right, around the run. Where there is no room for both beside it,
   // the conversations open over it; on a phone the work panel is a page of its own.
   const [leftVisible, setLeftVisible] = useState(true);
-  const [rightVisible, setRightVisible] = useState(true);
+  // What the person chose for the work panel. Until they choose, it is there once it has something to show.
+  const [rightChoice, setRightVisible] = useState<boolean | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [workExpanded, setWorkExpanded] = useState(false);
   const [workTab, setWorkTab] = useState<WorkTab>('changes');
@@ -373,7 +374,7 @@ export function CodeSpaceWorkspace() {
     setThinkingOn(preferences.thinking === true);
     setLeftVisible(preferences.leftSidebarVisible ?? true);
     // A phone opens on the conversation, never on the page behind it.
-    setRightVisible(window.innerWidth >= 768 && (preferences.rightSidebarVisible ?? true));
+    setRightVisible(window.innerWidth < 768 || preferences.rightSidebarVisible === false ? false : null);
     setWorkTab(preferences.workTab ?? 'changes');
     setLeftWidth(preferences.leftWidth ?? SESSIONS_WIDTH.usual);
     setRightWidth(preferences.rightWidth ?? WORK_WIDTH.usual);
@@ -422,6 +423,9 @@ export function CodeSpaceWorkspace() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const changeCount = useMemo(() => fileChanges(pendingDiffs, agentChangesets).length, [pendingDiffs, agentChangesets]);
+  const rightVisible = rightChoice ?? (!narrow && (changeCount > 0 || activeTab !== null));
+
   useEffect(() => {
     if (!preferencesRead) return;
     writeCodeSpacePreferences({
@@ -431,7 +435,7 @@ export function CodeSpaceWorkspace() {
       agentMode,
       executionPolicy,
       leftSidebarVisible: leftVisible,
-      rightSidebarVisible: rightVisible,
+      rightSidebarVisible: rightChoice ?? undefined,
       leftWidth,
       rightWidth,
       workTab,
@@ -454,7 +458,7 @@ export function CodeSpaceWorkspace() {
     leftWidth,
     minimapEnabled,
     revealHidden,
-    rightVisible,
+    rightChoice,
     rightWidth,
     wordWrap,
     executionPolicy,
@@ -666,7 +670,7 @@ export function CodeSpaceWorkspace() {
         toggleSessions();
       } else if (key === 'i') {
         event.preventDefault();
-        setRightVisible((value) => !value);
+        setRightVisible(!rightVisible);
       } else if (key === 's') {
         event.preventDefault();
         void saveActiveFile();
@@ -717,6 +721,19 @@ export function CodeSpaceWorkspace() {
 
   const activeContent = activeTab ? editor.fileContents[activeTab.id]?.content ?? '' : '';
 
+  // The link to one conversation (/code?session=), from the first page. It is followed once, when the list that holds it has arrived.
+  const sessionLinkHandled = useRef(false);
+  const followSessionLink = useEffectEvent(() => {
+    if (sessionLinkHandled.current || !preferencesRead) return;
+    const id = new URLSearchParams(window.location.search).get('session');
+    if (id && !sessions.some((session) => session.id === id) && !conversationStates.some((state) => state.sessionId === id)) return;
+    sessionLinkHandled.current = true;
+    if (!id) return;
+    openById(id);
+    window.history.replaceState(window.history.state, '', window.location.pathname);
+  });
+  useEffect(() => followSessionLink(), [preferencesRead, sessions, conversationStates]);
+
   // A diagram node's "Open source" link (/code?root=&file=&line=) opens that project and file once, on load.
   const sourceLinkHandled = useRef(false);
   useEffect(() => {
@@ -751,7 +768,6 @@ export function CodeSpaceWorkspace() {
   const activePendingDiff = activeTab ? pendingDiffs.find((item) => item.filePath === activeTab.path) ?? null : null;
   const activePendingDiffCounts = activePendingDiff ? countDiffLines(activePendingDiff.unifiedDiff, activePendingDiff.hunks) : null;
   const breadcrumbs = activeProject && activeTab ? [activeProject.name, ...activeTab.path.split('/').filter(Boolean)] : [];
-  const changeCount = useMemo(() => fileChanges(pendingDiffs, agentChangesets).length, [pendingDiffs, agentChangesets]);
   const projectPaths = useMemo(() => (mentionIndexHook.index?.entries ?? []).filter((entry) => entry.type === 'file').map((entry) => entry.relativePath), [mentionIndexHook.index]);
   const visibleKnowledgeGraph = activeProjectKnowledgeGraph ?? activeSession?.knowledgeGraph ?? null;
 

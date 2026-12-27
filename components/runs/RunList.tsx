@@ -103,9 +103,9 @@ function RunRow({ run, now, busy, act }: RowProps) {
       />
       <ConfirmDialog
         open={grant !== null}
-        title={grant?.site ? 'Allow this site for this run?' : 'Approve this action for this run?'}
+        title={grant?.site ? 'Allow this site for this run?' : 'Allow this action for this run?'}
         message={grant?.site ? 'It clicks and types on this site without asking until the run ends. Sending, buying, deleting and posting still ask.' : 'This exact action runs without asking until the run ends.'}
-        confirmLabel={grant?.site ? 'Allow the site' : 'Approve for this run'}
+        confirmLabel={grant?.site ? 'Allow the site' : 'Allow for this run'}
         tone="go"
         onCancel={() => setGrant(null)}
         onConfirm={() => {
@@ -128,7 +128,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             )}
             {approval.forRun !== 'no' && (
               <Button disabled={busy === approval.id} onClick={() => setGrant({ id: approval.id, site: approval.forRun === 'site' })}>
-                {approval.forRun === 'site' ? 'Allow this site for this run' : 'Approve for this run'}
+                {approval.forRun === 'site' ? 'Allow this site for this run' : 'Allow for this run'}
               </Button>
             )}
             <Button tone="stop" disabled={busy === approval.id} onClick={() => act(approval.id, () => refuseCall(approval.id), 'The refusal did not go through.')}>

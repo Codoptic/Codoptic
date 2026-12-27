@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { PluginReport } from '@/lib/code-space/runtime/mcp/plugins';
-import { Button, ErrorLine, IconButton } from '@/components/ui';
+import { Button, ErrorLine, IconButton, Segmented } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import {
   addToolServer,
@@ -304,6 +304,8 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [tab, setTab] = useState<'servers' | 'plugins'>('servers');
+  const [addingPlugin, setAddingPlugin] = useState(false);
   const [kind, setKind] = useState<'address' | 'command'>('address');
   const [name, setName] = useState('');
   const [value, setValue] = useState('');
@@ -427,7 +429,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
   return (
     <div className="space-y-4 text-sm text-ink-100">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-ink-400">Each row shows what a run gets from that server right now.</p>
+        <Segmented label="What to show" as="tabs" value={tab} onChange={setTab} options={[{ id: 'servers', label: 'Servers', count: servers.length }, { id: 'plugins', label: 'Plugins', count: plugins.length }]} />
         <IconButton icon={RefreshCw} label="Check" tip="Check each server now" tone="plain" busy={loading} onClick={() => void load(true)} />
       </div>
       {notice && <p role="status" className="rounded-md border border-ink-700 p-2 text-ink-100">{notice}</p>}
@@ -439,86 +441,94 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
         <p className="text-[13px] text-ink-400">Sign-ins are kept in a file only your user can read, because this computer has no Keychain.</p>
       )}
 
-      <section aria-labelledby="your-tool-servers">
-        <h3 id="your-tool-servers" className="mb-2 font-semibold text-ink-100">Your servers</h3>
-        {list === null && !error && <p className="text-ink-400">Loading your servers…</p>}
-        {list !== null && yours.length === 0 && <p className="text-ink-400">None yet. Add one below.</p>}
-        <ul className="space-y-2">
-          {yours.map((server) => (
-            <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={(serverName, off) => void run(serverName, () => setToolServerOff(serverName, off))} onRemove={(serverName) => void run(serverName, () => removeToolServer(serverName), `Removed ${serverName}.`)} />
-          ))}
-        </ul>
+      {tab === 'servers' && (
+        <>
+          {project.length > 0 && (
+            <section aria-labelledby="project-tool-servers">
+              <h3 id="project-tool-servers" className="mb-2 font-semibold text-ink-100">This project</h3>
+              <p className="mb-2 text-[13px] text-ink-400">Read from this project&apos;s mcp.json. Change them in that file.</p>
+              <ul className="space-y-2">
+                {project.map((server) => (
+                  <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={() => undefined} onRemove={() => undefined} />
+                ))}
+              </ul>
+            </section>
+          )}
 
-        {!adding ? (
-          <div className="mt-3">
-            <Button icon={Plus} tone="go" onClick={() => setAdding(true)}>
-              Add a server
-            </Button>
-          </div>
-        ) : (
-          <form className="mt-3 space-y-3 rounded-md border border-ink-700 p-3" onSubmit={add}>
-            <label className="block text-sm">
-              <span className="mb-1 block text-ink-400">Name (lowercase letters, digits and hyphens)</span>
-              <input className={field} value={name} maxLength={32} onChange={(event) => setName(event.target.value.toLowerCase())} />
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-ink-400">Kind</span>
-              <select className={field} value={kind} onChange={(event) => setKind(event.target.value as 'address' | 'command')}>
-                <option value="address">Address (https, or http on this computer)</option>
-                <option value="command">Command on this computer</option>
-              </select>
-            </label>
-            <label className="block text-sm">
-              <span className="mb-1 block text-ink-400">{kind === 'address' ? 'Address' : 'Program, as an absolute path or a plain name'}</span>
-              <input className={field} value={value} onChange={(event) => setValue(event.target.value)} placeholder={kind === 'address' ? 'https://example.com/mcp' : '/usr/local/bin/my-server'} />
-            </label>
-            {kind === 'address' && (
-              <label className="block text-sm">
-                <span className="mb-1 block text-ink-400">Access token (optional), kept as a secret</span>
-                <input className={field} type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
-              </label>
+          <section aria-labelledby="your-tool-servers">
+            <h3 id="your-tool-servers" className="mb-2 font-semibold text-ink-100">Your servers</h3>
+            {list === null && !error && <p className="text-ink-400">Loading your servers…</p>}
+            {list !== null && yours.length === 0 && <p className="text-ink-400">None yet. Add one below.</p>}
+            <ul className="space-y-2">
+              {yours.map((server) => (
+                <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={(serverName, off) => void run(serverName, () => setToolServerOff(serverName, off))} onRemove={(serverName) => void run(serverName, () => removeToolServer(serverName), `Removed ${serverName}.`)} />
+              ))}
+            </ul>
+
+            {!adding ? (
+              <div className="mt-3">
+                <Button icon={Plus} tone="go" onClick={() => setAdding(true)}>
+                  Add a server
+                </Button>
+              </div>
+            ) : (
+              <form className="mt-3 space-y-3 rounded-md border border-ink-700 p-3" onSubmit={add}>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-ink-400">Name (lowercase letters, digits and hyphens)</span>
+                  <input className={field} value={name} maxLength={32} onChange={(event) => setName(event.target.value.toLowerCase())} />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-ink-400">Kind</span>
+                  <select className={field} value={kind} onChange={(event) => setKind(event.target.value as 'address' | 'command')}>
+                    <option value="address">Address (https, or http on this computer)</option>
+                    <option value="command">Command on this computer</option>
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-ink-400">{kind === 'address' ? 'Address' : 'Program, as an absolute path or a plain name'}</span>
+                  <input className={field} value={value} onChange={(event) => setValue(event.target.value)} placeholder={kind === 'address' ? 'https://example.com/mcp' : '/usr/local/bin/my-server'} />
+                </label>
+                {kind === 'address' && (
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-ink-400">Access token (optional), kept as a secret</span>
+                    <input className={field} type="password" autoComplete="off" value={token} onChange={(event) => setToken(event.target.value)} />
+                  </label>
+                )}
+                {kind === 'command' && (
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-ink-400">Arguments, separated by spaces (optional)</span>
+                    <input className={field} value={args} onChange={(event) => setArgs(event.target.value)} />
+                  </label>
+                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" tone="go" busy={busyName === name.trim() && name.trim() !== ''} disabled={!name.trim() || !value.trim()}>
+                    Add
+                  </Button>
+                  <Button tone="plain" onClick={() => setAdding(false)}>
+                    Cancel
+                  </Button>
+                </div>
+                <p className="text-[13px] text-ink-400">Secrets are not stored here. A remote server signs in through its own sign-in page.</p>
+              </form>
             )}
-            {kind === 'command' && (
-              <label className="block text-sm">
-                <span className="mb-1 block text-ink-400">Arguments, separated by spaces (optional)</span>
-                <input className={field} value={args} onChange={(event) => setArgs(event.target.value)} />
-              </label>
-            )}
-            <div className="flex flex-wrap gap-2">
-              <Button type="submit" tone="go" busy={busyName === name.trim() && name.trim() !== ''} disabled={!name.trim() || !value.trim()}>
-                Add
-              </Button>
-              <Button tone="plain" onClick={() => setAdding(false)}>
-                Cancel
-              </Button>
-            </div>
-            <p className="text-[13px] text-ink-400">Secrets are not stored here. A remote server signs in through its own sign-in page.</p>
-          </form>
-        )}
-      </section>
+          </section>
+        </>
+      )}
 
-      <section aria-labelledby="plugins">
-        <h3 id="plugins" className="mb-2 font-semibold text-ink-100">Plugins</h3>
-        <p className="mb-2 text-[13px] text-ink-400">Nothing in a plugin is used until you approve it. If its files change, you are asked again.</p>
-        <ErrorLine message={pluginsError} onRetry={() => void load()} className="mb-2" />
-        {plugins.length === 0 && !pluginsError && <p className="text-ink-400">No plugins in your plugin folder or this project&apos;s.</p>}
-        <GitPluginAdd busy={busyName === 'plugin:git'} run={run} />
-        <ul className="space-y-2">
-          {plugins.map((plugin) => (
-            <PluginRow key={`${plugin.source}-${plugin.name}`} plugin={plugin} busy={busyName === `plugin:${plugin.name}`} run={run} onApprove={(approve) => void run(`plugin:${plugin.name}`, () => setPluginApproval(rootPath ?? '', plugin, approve), approve ? `Approved ${plugin.name}.` : `Turned off ${plugin.name}.`)} onSaveOptions={(values) => void run(`plugin:${plugin.name}`, () => setPluginOptions(rootPath ?? '', plugin.name, values), `Saved the settings for ${plugin.name}.`)} />
-          ))}
-        </ul>
-      </section>
-
-      {project.length > 0 && (
-        <section aria-labelledby="project-tool-servers">
-          <h3 id="project-tool-servers" className="mb-2 font-semibold text-ink-100">This project</h3>
-          <p className="mb-2 text-[13px] text-ink-400">Read from this project&apos;s mcp.json. Change them in that file.</p>
+      {tab === 'plugins' && (
+        <section aria-labelledby="plugins">
+          <h3 id="plugins" className="sr-only">Plugins</h3>
+          <p className="mb-2 text-[13px] text-ink-400">Nothing in a plugin is used until you approve it. If its files change, you are asked again.</p>
+          <ErrorLine message={pluginsError} onRetry={() => void load()} className="mb-2" />
+          {plugins.length === 0 && !pluginsError && <p className="text-ink-400">No plugins in your plugin folder or this project&apos;s.</p>}
           <ul className="space-y-2">
-            {project.map((server) => (
-              <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={() => undefined} onRemove={() => undefined} />
+            {plugins.map((plugin) => (
+              <PluginRow key={`${plugin.source}-${plugin.name}`} plugin={plugin} busy={busyName === `plugin:${plugin.name}`} run={run} onApprove={(approve) => void run(`plugin:${plugin.name}`, () => setPluginApproval(rootPath ?? '', plugin, approve), approve ? `Approved ${plugin.name}.` : `Turned off ${plugin.name}.`)} onSaveOptions={(values) => void run(`plugin:${plugin.name}`, () => setPluginOptions(rootPath ?? '', plugin.name, values), `Saved the settings for ${plugin.name}.`)} />
             ))}
           </ul>
+          <div className="mt-3">
+            {addingPlugin ? <GitPluginAdd busy={busyName === 'plugin:git'} run={run} /> : <Button icon={Plus} tone="go" onClick={() => setAddingPlugin(true)}>Add from git</Button>}
+          </div>
         </section>
       )}
     </div>

@@ -191,7 +191,7 @@ export function Menu({ label, items, trigger, side = 'bottom', align = 'end', wi
             aria-label={label}
             onKeyDown={onListKey}
             style={{ left: place?.left ?? 0, top: place?.top ?? 0, width: `min(${width}px, calc(100vw - 16px))`, visibility: place ? 'visible' : 'hidden' }}
-            className="fixed z-[80] max-h-[min(420px,calc(100dvh-16px))] overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 p-1 text-sm text-ink-200 shadow-xl"
+            className="fixed z-[80] max-h-[min(560px,calc(100dvh-16px))] overflow-y-auto rounded-lg border border-ink-700 bg-ink-900 p-1 text-sm text-ink-200 shadow-xl"
           >
             {search && (
               <input

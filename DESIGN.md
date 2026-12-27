@@ -14,7 +14,7 @@ Tokens live in `app/globals.css`; components name a role, never a colour.
 | Muted text | `ink-400` | #a3a9bd | #565b6b |
 | Text | `ink-100` | #eceef6 | #12141c |
 | Accent, planning | `accent` | #7d95ff | #1f3fe0 |
-| Editing | `accent-warm` | #ff8064 | #b32d14 |
+| Editing | `accent-warm` | #ff9e54 | #a04400 |
 | Passing, testing | `accent-cool` | #3fd0b8 | #08796a |
 | Failure | `danger` | #ff7070 | #ba2418 |
 | Caution | `warn` | #e8be5a | #805a00 |
