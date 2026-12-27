@@ -119,13 +119,10 @@ async function onSignal(signal: RunSignal): Promise<void> {
       const alert: Alert = { event: 'stillGoing', run };
       await Promise.all([sendToMac(alert, await readAlertSettings()), sendAway(alert)]);
     });
-  // The phone asked to hear when this conversation finishes: that is said once, here and on the phone, instead of the usual alert.
-  if (!toolCallId && (run.state === 'done' || run.state === 'failed') && !run.comparisonId && takeFinishWatch(run.sessionId)) {
-    const watched: Alert = { event: 'finished', run };
-    await Promise.allSettled([sendToMac(watched, settings), (await import('@/lib/remote/push')).pushAlert(watched)]);
-    return;
-  }
-  const alert = alertFor(signal, settings, toolCallId ? getParkedToolCall(toolCallId) : undefined);
+  const usual = alertFor(signal, settings, toolCallId ? getParkedToolCall(toolCallId) : undefined);
+  // The phone asked to hear when this conversation finishes: then it is said however short the run was.
+  const asked = !toolCallId && (run.state === 'done' || run.state === 'failed') && !run.comparisonId && takeFinishWatch(run.sessionId);
+  const alert = usual ?? (asked ? ({ event: 'finished', run } satisfies Alert) : null);
   if (!alert) return;
   const { event } = alert;
   const isCurrent = () => (toolCallId ? getParkedToolCall(toolCallId) !== undefined : state.latest.get(run.runId) === run.state);
