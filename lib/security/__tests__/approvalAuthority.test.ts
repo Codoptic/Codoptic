@@ -139,6 +139,12 @@ describe('proxy and the approval routes (audit API-H1)', () => {
     expect(res.status).toBe(403);
   });
 
+  it('does not hand the approval cookie to a client that sends no Fetch Metadata and only asks for HTML (a shell curl)', async () => {
+    // A command the agent runs can ask for a page with Accept: text/html. A browser always says what kind of request it is.
+    const shell = await proxy(request('http://localhost:3000/', { accept: 'text/html' }, 'GET'));
+    expect(shell.headers.getSetCookie().join('\n')).not.toContain(APPROVAL_COOKIE);
+  });
+
   it('gives a page load both cookies, and only to a same-origin document request', async () => {
     const page = await proxy(request('http://localhost:3000/', { 'sec-fetch-dest': 'document', 'sec-fetch-site': 'none' }, 'GET'));
     const cookies = page.headers.getSetCookie().join('\n');

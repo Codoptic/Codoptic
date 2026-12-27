@@ -5,6 +5,7 @@ import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
+import { webAddress } from '@/lib/security/webAddress';
 import { AlertTriangle, ExternalLink, FileText } from 'lucide-react';
 import {
   buildMarkdownAssetUrl,
@@ -188,7 +189,7 @@ export function MarkdownRenderer({
         return (
           <a
             className="inline-flex items-center gap-1 text-accent underline decoration-accent/40 underline-offset-4 hover:decoration-accent"
-            href={isExternal ? target.href : href}
+            href={isExternal ? webAddress(target.href) ?? undefined : href}
             onClick={handleClick}
             rel={isExternal ? 'noreferrer' : undefined}
             target={isExternal ? '_blank' : undefined}

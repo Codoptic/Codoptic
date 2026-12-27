@@ -3,7 +3,7 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadMcpServers, type HttpServerSpec, type McpServerSpec } from '../mcp/configFile';
 import { McpManager } from '../mcp/manager';
 import { McpSession } from '../mcp/session';
@@ -316,6 +316,17 @@ describe('servers that change their tool list (listChanged)', () => {
 });
 
 describe('status of each configured server', () => {
+  it('reading the status starts no server: an approved one is only "not checked" until a check or a run starts it', async () => {
+    const open = await fixture('open');
+    await writeFile(userFile, JSON.stringify({ mcpServers: { docs: { url: open.url, headers: {} } } }));
+    const { servers } = await loadMcpServers(root, userFile);
+    await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(servers[0]!));
+    const fetchFn = vi.fn(testingFetch());
+    const result = await serverStatuses(root, { userFile, store, fetchFn });
+    expect(fetchFn).not.toHaveBeenCalled();
+    expect(result.servers.find((row) => row.name === 'docs')).toMatchObject({ state: 'not_checked', tools: [] });
+  });
+
   it('reports what a run gets, per server, with no token or header value in the answer', async () => {
     const open = await fixture('open');
     const locked = await fixture('oauth');
@@ -334,7 +345,7 @@ describe('status of each configured server', () => {
     const byName = Object.fromEntries(servers.map((server) => [server.name, server]));
     await grantMcpServerApproval(root, 'docs', mcpServerFingerprint(byName.docs!));
     await grantMcpServerApproval(root, 'signin', mcpServerFingerprint(byName.signin!));
-    const result = await serverStatuses(root, { userFile, store, fetchFn: testingFetch() });
+    const result = await serverStatuses(root, { userFile, store, fetchFn: testingFetch(), start: true });
     const state = Object.fromEntries(result.servers.map((row) => [row.name, row.state]));
     expect(state).toEqual({ docs: 'connected', off: 'off', fresh: 'needs_approval', signin: 'needs_sign_in' });
     const docs = result.servers.find((row) => row.name === 'docs')!;

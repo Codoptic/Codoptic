@@ -91,7 +91,7 @@ describe('sources', () => {
     const { SourceBook, canonicalUrl } = await import('../book');
     const book = new SourceBook([]);
     book.register({ url: 'https://a.test/', title: 'A', date: null, snippet: '' }, 'L1');
-    const second = book.register({ url: 'https://b.test/', title: 'B', date: null, snippet: '' }, 'L1');
+    const second = book.register({ url: 'https://b.test/', title: 'B', date: null, snippet: '' }, 'L1')!;
     await book.ensureRead(second, async () => ({ title: 'B', text: 'Some text', date: null }), 'L1');
     const findings = [{ source: 2 }];
     book.renumber(findings);

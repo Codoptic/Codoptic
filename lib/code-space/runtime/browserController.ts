@@ -1,7 +1,10 @@
 import { checkOutboundModelTarget } from '@/lib/security/outboundUrl';
 import { isOwnServerUrl, ownServerBrowserArgs } from '@/lib/security/ownServer';
 import { promises as fs } from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
+import { lookup } from 'node:dns/promises';
+import { isPublicAddress } from '@/lib/code-space/runtime/mcp/ssrf';
 import { openRelay, type Relay } from '@/lib/browser-bridge/relay';
 import { pageTestDriver, usesBrowser } from '@/lib/browser-bridge/session';
 import { tabSource } from '@/lib/live-view/browserTab';
@@ -9,6 +12,44 @@ import { agentTurn, dropSource, sayDoing, showSource } from '@/lib/live-view/hub
 import { pageSource } from '@/lib/live-view/testPage';
 import { writeAgentArtifact, type AgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+
+/** The part of a browser request this guard reads: its address and the request it redirected from. */
+interface RequestHop {
+  url(): string;
+  redirectedFrom(): RequestHop | null;
+}
+
+/** A name that resolves only inside the computer or the home network. A name that does not resolve counts as local. */
+async function isLocalOrPrivate(url: URL): Promise<boolean> {
+  const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
+  if (net.isIP(host)) return !isPublicAddress(host);
+  if (!host.includes('.') || /\.(localhost|local|internal|lan|home|localdomain)$/.test(host)) return true;
+  const answers = await lookup(host, { all: true }).catch(() => []);
+  return answers.length === 0 || answers.some(({ address }) => !isPublicAddress(address));
+}
+
+/** The site part of an address, or '' when it has none. */
+function originOf(url: string): string {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * A request a public page started (a link, a subresource or a redirect from one) may not reach a local or private
+ * address. The agent's own local page may. A page that has not loaded yet is judged by where its request began.
+ */
+async function steeredFromPublicPage(request: RequestHop, pageUrl: string, target: URL, opened: ReadonlySet<string>): Promise<boolean> {
+  // A sign-in on another site comes back to the app under test, which the agent opened itself.
+  if (opened.has(target.origin)) return false;
+  let origin = request;
+  while (origin.redirectedFrom()) origin = origin.redirectedFrom()!;
+  const from = new URL(/^https?:/i.test(pageUrl) ? pageUrl : origin.url());
+  if (!/^https?:$/.test(from.protocol)) return false;
+  return !(await isLocalOrPrivate(from)) && (await isLocalOrPrivate(target));
+}
 
 export interface BrowserSessionSnapshot {
   sessionId: string;
@@ -173,11 +214,20 @@ export class BrowserController {
     });
     // Vet every request the page makes, not only the first URL: a redirect or a subresource can point at
     // file: or a cloud-metadata address. data:, blob: and about: carry no network or disk access.
+    const opened = new Set([originOf(input.url)].filter(Boolean));
     await page.route('**/*', async (route) => {
-      const target = route.request().url();
-      if (/^(data|blob|about):/i.test(target) || (!isOwnServerUrl(target) && (await checkOutboundModelTarget(target)).ok)) return route.continue();
-      session.networkErrors.push(`BLOCKED ${target}`);
-      return route.abort('blockedbyclient');
+      const request = route.request();
+      const target = request.url();
+      if (/^(data|blob|about):/i.test(target)) return route.continue();
+      if (isOwnServerUrl(target) || !(await checkOutboundModelTarget(target)).ok) {
+        session.networkErrors.push(`BLOCKED ${target}`);
+        return route.abort('blockedbyclient');
+      }
+      if (await steeredFromPublicPage(request, page.url(), new URL(target), opened)) {
+        session.networkErrors.push(`BLOCKED ${target}: a public page cannot reach a local or private address`);
+        return route.abort('blockedbyclient');
+      }
+      return route.continue();
     });
     this.sessions.set(id, session);
     this.show(session, input.url);

@@ -6,9 +6,10 @@ import { Button, IconButton } from '@/components/ui';
 import { fetchToolServers, type ToolServerList } from '@/lib/code-space/client/toolServersRequests';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { ProjectDetails, PullRequest } from '@/lib/code-space/runtime/projectDetails';
+import { webAddress } from '@/lib/security/webAddress';
 
 const SHOWN_SERVERS = 4;
-const SERVER_WORD: Record<ToolServerList['servers'][number]['state'], string> = { connected: 'Connected', off: 'Off', needs_approval: 'Needs your approval', untrusted_folder: 'Folder not trusted', needs_sign_in: 'Sign in', failed: 'Not working' };
+const SERVER_WORD: Record<ToolServerList['servers'][number]['state'], string> = { connected: 'Connected', off: 'Off', needs_approval: 'Needs your approval', untrusted_folder: 'Folder not trusted', needs_sign_in: 'Sign in', failed: 'Not working', not_checked: 'Not checked' };
 
 function Card({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -111,7 +112,7 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
           <>
             <Row icon={FileDiff} label={git.files ? `${git.files} file${git.files === 1 ? '' : 's'} not committed` : 'Everything is committed'} value={git.added || git.removed ? <><span className="text-accent-cool">+{git.added.toLocaleString()}</span> <span className="text-danger">−{git.removed.toLocaleString()}</span></> : undefined} onClick={changeCount ? onShowChanges : undefined} />
             {pull && (
-              <a href={pull.url} target="_blank" rel="noreferrer" title={pull.title} className="ui-row flex min-h-9 items-center gap-2 rounded-md px-1 text-[13px] text-ink-200 hover:bg-ink-800">
+              <a href={webAddress(pull.url) ?? undefined} target="_blank" rel="noreferrer" title={pull.title} className="ui-row flex min-h-9 items-center gap-2 rounded-md px-1 text-[13px] text-ink-200 hover:bg-ink-800">
                 <GitPullRequest size={16} aria-hidden className="shrink-0 text-accent" />
                 <span className="min-w-0 flex-1 truncate">#{pull.number} {pull.title}</span>
                 {check && <check.icon size={16} role="img" aria-label={check.word} className={`shrink-0 ${check.tone}`} />}

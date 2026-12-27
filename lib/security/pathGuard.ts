@@ -47,6 +47,16 @@ function isInside(parent: string, child: string): boolean {
   return child === parent || child.startsWith(parent.endsWith(path.sep) ? parent : parent + path.sep);
 }
 
+/** The form the default macOS and Windows file systems compare names in: case and Unicode composition do not matter. */
+function foldName(text: string): string {
+  return text.normalize('NFC').toLowerCase();
+}
+
+/** `isInside`, judged the way the file system judges it, so `~/library` is `~/Library`. */
+function isInsideFolded(parent: string, child: string): boolean {
+  return isInside(foldName(parent), foldName(child));
+}
+
 function realOrSelf(p: string): string {
   try {
     return realpathSync(p);
@@ -79,7 +89,7 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
     // Judge the real location too, so a symlink named "work" that points at ~/.ssh is refused.
     for (const candidate of new Set([resolved, realOrSelf(resolved)])) {
       for (const prefix of FORBIDDEN_PREFIXES) {
-        if (candidate === prefix || candidate.startsWith(prefix + path.sep)) {
+        if (isInsideFolded(prefix, candidate)) {
           return { ok: false, resolved, reason: `Path inside ${prefix} is blocked by default` };
         }
       }
@@ -92,7 +102,7 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
       }
       const segments = candidate.split(path.sep).filter(Boolean);
       for (const seg of segments) {
-        if (FORBIDDEN_NAMES.includes(seg)) {
+        if (FORBIDDEN_NAMES.includes(foldName(seg))) {
           return { ok: false, resolved, reason: `Path contains sensitive segment "${seg}"` };
         }
       }
@@ -104,7 +114,7 @@ export function guardPath(input: string, opts: { allowSensitive?: boolean; allow
     // iCloud Drive projects live under ~/Library/Mobile Documents and stay allowed.
     const libraryRoot = path.join(realOrSelf(os.homedir()), 'Library');
     const realCandidate = realOrSelf(resolved);
-    if (isInside(libraryRoot, realCandidate) && !isInside(path.join(libraryRoot, 'Mobile Documents'), realCandidate)) {
+    if (isInsideFolded(libraryRoot, realCandidate) && !isInsideFolded(path.join(libraryRoot, 'Mobile Documents'), realCandidate)) {
       return { ok: false, resolved, reason: 'Folders under ~/Library are blocked, except iCloud Drive projects.' };
     }
     if (!opts.allowBroad) {

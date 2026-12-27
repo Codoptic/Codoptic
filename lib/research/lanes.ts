@@ -104,7 +104,12 @@ async function searchAll(lane: Lane, queries: string[], ctx: RunCtx): Promise<Re
   const answers = await Promise.allSettled(queries.map((query) => ctx.deps.search(query, ctx.signal)));
   throwIfAborted(ctx.signal);
   answers.forEach((answer, i) => {
-    if (answer.status === 'fulfilled') for (const hit of answer.value) found.push(ctx.book.register(hit, lane.id));
+    if (answer.status === 'fulfilled') {
+      for (const hit of answer.value) {
+        const source = ctx.book.register(hit, lane.id);
+        if (source) found.push(source);
+      }
+    }
     else if (isAbort(answer.reason)) throw answer.reason;
     else failures.push(`"${short(queries[i]!, 60)}": ${describeError(answer.reason)}`);
   });

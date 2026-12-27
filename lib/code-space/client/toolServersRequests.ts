@@ -47,14 +47,22 @@ async function call<T>(fetcher: Fetcher, url: string, init: FetchWithTimeoutInit
 
 const json = (body: unknown): FetchWithTimeoutInit => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
+const readList = (payload: unknown): ToolServerList | null => {
+  const value = payload as Partial<ToolServerList> | null;
+  const storage = (payload as { tokenStorage?: unknown } | null)?.tokenStorage;
+  return value && Array.isArray(value.servers)
+    ? { servers: value.servers, findings: Array.isArray(value.findings) ? value.findings.map(String) : [], tokenStorage: storage === 'keychain' ? 'keychain' : 'file' }
+    : null;
+};
+
+/** Reads the list. Starts nothing: a server that is not running shows as not checked. */
 export function fetchToolServers(rootPath: string, fetcher: Fetcher = fetchWithTimeout): Promise<ToolServersOutcome<ToolServerList>> {
-  return call(fetcher, `${STATUS_URL}?rootPath=${encodeURIComponent(rootPath)}`, { method: 'GET' }, 'The tool servers could not be read', (payload) => {
-    const value = payload as Partial<ToolServerList> | null;
-    const storage = (payload as { tokenStorage?: unknown } | null)?.tokenStorage;
-    return value && Array.isArray(value.servers)
-      ? { servers: value.servers, findings: Array.isArray(value.findings) ? value.findings.map(String) : [], tokenStorage: storage === 'keychain' ? 'keychain' : 'file' }
-      : null;
-  });
+  return call(fetcher, `${STATUS_URL}?rootPath=${encodeURIComponent(rootPath)}`, { method: 'GET' }, 'The tool servers could not be read', readList);
+}
+
+/** Checks every server now, which starts the approved ones as a run would. */
+export function checkToolServers(rootPath: string, fetcher: Fetcher = fetchWithTimeout): Promise<ToolServersOutcome<ToolServerList>> {
+  return call(fetcher, STATUS_URL, json({ rootPath }), 'The tool servers could not be checked', readList);
 }
 
 export type NewServer = { name: string; url: string; token?: string } | { name: string; command: string; args: string[] };

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { webAddress } from '@/lib/security/webAddress';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -208,7 +209,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
         );
       }
       return (
-        <a href={href} target="_blank" rel="noreferrer noopener" className="break-words text-accent underline-offset-2 hover:underline">
+        <a href={webAddress(href) ?? undefined} target="_blank" rel="noreferrer noopener" className="break-words text-accent underline-offset-2 hover:underline">
           {children}
         </a>
       );
@@ -411,14 +412,19 @@ function Detail({
   const source = openSource !== null ? sourceOf(openSource) : undefined;
   if (!source) return null;
   const quotes = quotesFor((f) => f.source === source.n);
+  const web = webAddress(source.address);
   return (
     <section className="flex flex-col gap-2 border border-ink-700 p-3 text-sm" aria-label="Source">
       <p className="text-ink-100">
         <span className="font-mono text-xs text-accent">[{source.n}]</span> {source.title}
       </p>
-      <a href={source.address} target="_blank" rel="noreferrer noopener" className="break-all text-xs text-accent underline-offset-2 hover:underline">
-        {source.address}
-      </a>
+      {web ? (
+        <a href={web} target="_blank" rel="noreferrer noopener" className="break-all text-xs text-accent underline-offset-2 hover:underline">
+          {web}
+        </a>
+      ) : (
+        <p className="break-all text-xs text-ink-400">{source.address}</p>
+      )}
       <p className="text-xs text-ink-400">
         {source.date ?? 'No date'} · {sourceStatus(source)}
       </p>

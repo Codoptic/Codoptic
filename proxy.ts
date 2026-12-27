@@ -55,7 +55,8 @@ export function proxy(req: NextRequest) {
   // Page navigation: give a same-origin browser its token and its approval nonce. Cross-site loads and foreign hosts get nothing.
   const response = NextResponse.next();
   const dest = req.headers.get('sec-fetch-dest');
-  const isDocument = dest === 'document' || (!dest && (req.headers.get('accept') ?? '').includes('text/html'));
+  // Only a browser's document request counts. A client that sends no Fetch Metadata and asks for HTML is a command, and gets no cookie.
+  const isDocument = dest === 'document';
   // A page of this app that outlived a server restart asks for the new token (lib/client/renewAccess.ts). A reload would give it the same.
   const isRenewal = req.headers.get('x-codoptic-renew') === '1' && req.headers.get('sec-fetch-site') === 'same-origin' && dest === 'empty';
   if (guard.ok && (isDocument || isRenewal)) {

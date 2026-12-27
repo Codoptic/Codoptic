@@ -12,7 +12,7 @@ import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
  * failure. Nothing starts in a folder that is not trusted, and no token or header value is returned.
  */
 
-export type ServerState = 'off' | 'needs_approval' | 'untrusted_folder' | 'needs_sign_in' | 'connected' | 'failed';
+export type ServerState = 'off' | 'needs_approval' | 'untrusted_folder' | 'needs_sign_in' | 'connected' | 'failed' | 'not_checked';
 
 export interface ServerStatus {
   name: string;
@@ -29,6 +29,8 @@ export interface ServerStatus {
 }
 
 export interface ServerStatusOptions {
+  /** Start the approved servers now, as a check or a run does. Off by default. */
+  start?: boolean;
   userFile?: string;
   store?: TokenStore;
   fetchFn?: FetchLike;
@@ -41,18 +43,24 @@ export function displayTarget(spec: McpServerSpec): string {
   return spec.url.match(/^[a-z]+:\/\/[^/?#]*/i)?.[0] ?? 'remote server';
 }
 
+/**
+ * Lists what each server offers. Starting an approved server is a check that is asked for (`start`), or what a run does; a plain
+ * read starts nothing, so a GET cannot make a process run.
+ */
 export async function serverStatuses(root: string, options: ServerStatusOptions = {}): Promise<{ servers: ServerStatus[]; findings: string[] }> {
   const { servers, findings } = await loadMcpServers(root, options.userFile);
   // The same rule as a run: a folder with no instruction files has nothing to trust, so its servers may start.
   const trusted = mcpWorkspaceTrusted(await new InstructionLoader().loadProjectInstructions(root));
   const store = options.store ?? defaultTokenStore();
-  const run = await startRunMcp(root, trusted, options.userFile, {
-    servers,
-    tokenStore: store,
-    ...(options.fetchFn ? { fetch: options.fetchFn } : {}),
-  });
+  const run = options.start
+    ? await startRunMcp(root, trusted, options.userFile, {
+        servers,
+        tokenStore: store,
+        ...(options.fetchFn ? { fetch: options.fetchFn } : {}),
+      })
+    : null;
   try {
-    const failures = new Map(run.manager.startFailures().map((failure) => [failure.server, failure]));
+    const failures = new Map((run?.manager.startFailures() ?? []).map((failure) => [failure.server, failure]));
     const rows: ServerStatus[] = [];
     for (const spec of servers) {
       const base = { name: spec.name, scope: spec.scope, transport: spec.transport, target: displayTarget(spec), disabled: spec.disabled === true, tools: [] as string[] };
@@ -70,19 +78,23 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
         rows.push({ ...base, state: 'needs_approval', reason: 'Approve this server before it runs. A run asks for it.', ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }
+      if (!run && !entry?.askedScope) {
+        rows.push({ ...base, state: 'not_checked', reason: 'Not checked yet. A run starts it when it needs it.', ...(signedIn !== undefined ? { signedIn } : {}) });
+        continue;
+      }
       const failure = failures.get(spec.name);
       if (entry?.askedScope) {
-        rows.push({ ...base, state: 'needs_sign_in', reason: `Sign in again to allow the scope ${entry.askedScope}.`, signedIn, tools: run.manager.toolNamesOf(spec.name) });
+        rows.push({ ...base, state: 'needs_sign_in', reason: `Sign in again to allow the scope ${entry.askedScope}.`, signedIn, tools: run?.manager.toolNamesOf(spec.name) ?? [] });
       } else if (failure?.code === 'mcp_sign_in_required') {
         rows.push({ ...base, state: 'needs_sign_in', reason: 'Sign in to use this server.', signedIn });
       } else if (failure) {
         rows.push({ ...base, state: 'failed', reason: failure.reason, ...(signedIn !== undefined ? { signedIn } : {}) });
       } else {
-        rows.push({ ...base, state: 'connected', tools: run.manager.toolNamesOf(spec.name), ...(signedIn !== undefined ? { signedIn } : {}) });
+        rows.push({ ...base, state: 'connected', tools: run?.manager.toolNamesOf(spec.name) ?? [], ...(signedIn !== undefined ? { signedIn } : {}) });
       }
     }
     return { servers: rows, findings };
   } finally {
-    await run.manager.close();
+    await run?.manager.close();
   }
 }

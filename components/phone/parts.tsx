@@ -8,6 +8,7 @@ import type { RunView } from '@/lib/remote/types';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
 import type { Line } from './connection';
+import { webAddress } from '@/lib/security/webAddress';
 import { lineNumbers, type LineRef } from './brief';
 
 /** A number that changes, so "3 min ago" stays true. */
@@ -74,7 +75,7 @@ export function Words({ text }: { text: string }) {
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
         components={{
-          a: ({ href, children }) => (href && /^https?:/i.test(href) ? <a href={href} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a> : <span>{children}</span>),
+          a: ({ href, children }) => (webAddress(href) ? <a href={webAddress(href) ?? undefined} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a> : <span>{children}</span>),
           img: ({ alt }) => <span className="text-ink-400">[picture{alt ? `: ${alt}` : ''}]</span>,
           table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
         }}

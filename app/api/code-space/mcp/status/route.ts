@@ -9,15 +9,14 @@ import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 export const runtime = 'nodejs';
 
 /**
- * What each configured tool server offers this project right now. Approved, turned-on servers are started the way a run starts
- * them, so the answer is what the agent would get. Secrets and token values are never in the response.
+ * What each configured tool server offers this project. A read (GET) starts nothing. A check (POST) starts the approved, turned-on
+ * servers the way a run starts them, so the answer is what the agent would get. Secrets and token values are never in the response.
  */
-export async function GET(req: Request): Promise<Response> {
-  const rootPath = new URL(req.url).searchParams.get('rootPath') ?? '';
+async function answer(rootPath: string, start: boolean): Promise<Response> {
   const guarded = guardPath(rootPath);
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 });
   try {
-    const status = await serverStatuses(guarded.resolved);
+    const status = await serverStatuses(guarded.resolved, { start });
     // Plugins are read with the list, and their approval is set through the approval-protected plugins route.
     // A plugin added from a git address carries its address, branch and commit, so the screen can offer a check for updates.
     const plugins = await Promise.all(
@@ -31,4 +30,14 @@ export async function GET(req: Request): Promise<Response> {
   } catch (error) {
     return publicErrorResponse(error);
   }
+}
+
+export async function GET(req: Request): Promise<Response> {
+  return answer(new URL(req.url).searchParams.get('rootPath') ?? '', false);
+}
+
+/** Checks each server now. A write, so it needs the approval nonce like the other routes that change what runs. */
+export async function POST(req: Request): Promise<Response> {
+  const body = (await req.json().catch(() => null)) as { rootPath?: unknown } | null;
+  return answer(typeof body?.rootPath === 'string' ? body.rootPath : '', true);
 }

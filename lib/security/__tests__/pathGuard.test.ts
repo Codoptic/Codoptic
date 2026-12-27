@@ -20,6 +20,16 @@ describe('guardPath', () => {
     // A run's isolated copy lives under the state folder, and must still be usable.
     expect(guardPath(path.join(os.homedir(), '.codoptic', 'projects', 'app-1234', 'worktrees', 'w1')).ok).toBe(true);
   });
+  it('refuses credential folders and ~/Library whatever the capitals (macOS file systems ignore case)', () => {
+    expect(guardPath(path.join(os.homedir(), '.Aws')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), '.SSH')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), 'projects', 'app', '.Gnupg')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), 'library', 'Keychains')).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), 'LIBRARY', 'Keychains')).ok).toBe(false);
+    // Same name in a decomposed Unicode form still matches, as the file system sees it.
+    expect(guardPath(path.join(os.homedir(), 'projects', 'app', '.ssh'.normalize('NFD'))).ok).toBe(false);
+    expect(guardPath(path.join(os.homedir(), 'projects', 'app')).ok).toBe(true);
+  });
   it('accepts a reasonable user path', () => {
     const r = guardPath('/Users/test/projects/foo');
     expect(r.ok).toBe(true);

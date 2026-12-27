@@ -1,6 +1,7 @@
 import { MAX_PASSAGE_CHARS, MAX_SOURCE_CHARS } from './store';
 import { describeError, isAbort } from './text';
 import type { ResearchSource } from './types';
+import { webAddress } from '@/lib/security/webAddress';
 
 export interface SearchHit {
   url: string;
@@ -32,9 +33,11 @@ export class SourceBook {
     return this.sources.reduce((sum, s) => sum + s.passages.length, 0);
   }
 
-  /** The source for a search hit, adding it if it is new. */
-  register(hit: SearchHit, lane: string): ResearchSource {
-    const key = canonicalUrl(hit.url);
+  /** The source for a search hit, adding it if it is new. A hit that is not a web link is not a source. */
+  register(hit: SearchHit, lane: string): ResearchSource | null {
+    const address = webAddress(hit.url);
+    if (!address) return null;
+    const key = canonicalUrl(address);
     const existing = this.byKey.get(key);
     if (existing) {
       if (!existing.lanes.includes(lane)) existing.lanes.push(lane);

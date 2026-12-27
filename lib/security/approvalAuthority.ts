@@ -10,9 +10,10 @@
  * - an approval request must also say it came from the same origin (`Sec-Fetch-Site: same-origin`, which a
  *   browser sets on its own page's fetches and which the guard refuses from other sites).
  *
- * This is not a sandbox. A process running as the same user could forge the headers and fetch a page to get the
- * cookie. So nothing the agent runs may reach this server: the shell sandbox denies its port and the agent's browser
- * cannot resolve it (ownServer.ts), and the shell policy (lib/code-space/runtime/terminalPolicy.ts) refuses the request shape.
+ * This is not a sandbox. A process running as the same user can forge the headers and fetch a page to get the cookie, so
+ * the nonce is not secret from the agent's own shell. What stops it is the network: when the shell sandbox is on, it cannot
+ * connect to this port (sandboxRuntime.ts), and the agent's browser cannot resolve it (ownServer.ts). With the sandbox off
+ * nothing stops a command from doing this, so that case is a known gap, not a guarantee.
  */
 import { randomBytes } from 'node:crypto';
 import { safeEqual } from './apiToken';

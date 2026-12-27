@@ -8,6 +8,7 @@ import { field } from '@/components/ui/Field';
 import {
   addToolServer,
   fetchPlugins,
+  checkToolServers,
   fetchToolServers,
   removeToolServer,
   setPluginApproval,
@@ -40,6 +41,7 @@ const STATE_WORD: Record<ServerState, string> = {
   untrusted_folder: 'Folder not trusted',
   off: 'Off',
   failed: 'Failed',
+  not_checked: 'Not checked',
 };
 
 const SIGNOUT_NOTE: Record<string, string> = {
@@ -286,10 +288,11 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
   const [token, setToken] = useState('');
   const [plugins, setPlugins] = useState<PluginReport[]>([]);
 
-  const load = useCallback(async () => {
+  // A plain read starts nothing; the check button starts each approved server now.
+  const load = useCallback(async (check = false) => {
     if (!rootPath) return;
     setLoading(true);
-    const outcome = await fetchToolServers(rootPath);
+    const outcome = check ? await checkToolServers(rootPath) : await fetchToolServers(rootPath);
     const pluginOutcome = await fetchPlugins(rootPath);
     setLoading(false);
     if (pluginOutcome.ok) setPlugins(pluginOutcome.value);
@@ -392,7 +395,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     <div className="space-y-4 text-sm text-ink-100">
       <div className="flex items-center justify-between gap-2">
         <p className="text-ink-400">Each row shows what a run gets from that server right now.</p>
-        <IconButton icon={RefreshCw} label="Refresh" tip="Refresh the list" tone="plain" busy={loading} onClick={() => void load()} />
+        <IconButton icon={RefreshCw} label="Check" tip="Check each server now" tone="plain" busy={loading} onClick={() => void load(true)} />
       </div>
       {notice && <p role="status" className="rounded-md border border-ink-700 p-2 text-ink-100">{notice}</p>}
       {error && <p role="alert" className="rounded-md border border-danger p-2 text-danger">{error}</p>}

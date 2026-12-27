@@ -93,6 +93,13 @@ describe('ReportView', () => {
     expect(el.textContent).toContain('<img src=x onerror=alert(1)>Report');
   });
 
+  it('shows a source address that is not http or https as text, never as a link', () => {
+    const el = render(record({ sources: [{ n: 1, kind: 'web', title: 'Hostile', address: 'javascript:alert(document.cookie)', date: null, status: 'read', passages: 'Latency fell 40%.', lanes: ['L1'] }] }));
+    act(() => buttonNamed(el, 'Source 1')?.click());
+    expect(el.textContent).toContain('javascript:alert(document.cookie)');
+    expect(el.querySelectorAll('a[href^="javascript" i]')).toHaveLength(0);
+  });
+
   it('marks a removed claim under the sections, with its reason', () => {
     const removed = record({
       claims: [

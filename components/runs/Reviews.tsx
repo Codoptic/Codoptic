@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { ExternalLink, ListChecks, Square } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { webAddress } from '@/lib/security/webAddress';
 import { stopReview, type BoardReview, type Finding, type ProjectChoice } from './runsApi';
 import type { Act } from './RunList';
 import { ReviewForm } from './StartForms';
@@ -36,8 +37,8 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
             <StateLabel state={review.state} />
             <p className="min-w-0 text-sm text-ink-100">
-              {review.url ? (
-                <a href={review.url} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline underline-offset-4">
+              {webAddress(review.url) ? (
+                <a href={webAddress(review.url) ?? undefined} target="_blank" rel="noreferrer noopener" className="inline-flex items-center gap-1 underline underline-offset-4">
                   {review.title}
                   <ExternalLink size={12} aria-hidden />
                 </a>
