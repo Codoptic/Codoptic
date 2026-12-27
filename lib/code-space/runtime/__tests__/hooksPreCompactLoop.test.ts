@@ -12,7 +12,8 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { loadUserHooks } from '../userHooks';
-import { loadCarry } from '../loopJournal/store';
+import { recordEntry } from '../loopJournal/journal';
+import { changeJournal } from '../loopJournal/store';
 import { grantHookTrust } from '../workspaceTrust';
 
 // Parity build, hooks: a PreCompact hook runs before the thread is summarised, once per compaction, and a failing one only
@@ -120,12 +121,17 @@ describe('PreCompact hooks in the loop', () => {
     expect(compactions).toBeGreaterThanOrEqual(1);
   });
 
-  // Before a compaction the journal, open tasks and the person's messages are saved, and the summary carries them on.
-  it('saves what a compaction must keep before it summarises the thread', async () => {
+  // The person's messages and the task list are in the summary already; the journal is the one thing it lacked.
+  it('carries the loop journal\'s last rounds through every compaction, once', async () => {
+    const now = Date.now();
+    await changeJournal('sess-pc', (journal) => {
+      const out = recordEntry(journal, { stage: 'Investigate', summary: 'Read 4 files in src/lib' }, () => [], 'r', now);
+      if (out.ok) journal.rounds = out.value.journal.rounds;
+    });
     await scriptedReads(20);
     await run(await context(`node -e "1"`));
-    const carry = await loadCarry('sess-pc');
-    expect(carry).not.toBeNull();
-    expect(carry).toMatch(/word for word/);
+    expect(compactions).toBeGreaterThanOrEqual(2);
+    const last = JSON.stringify(mockedTurn.mock.calls.at(-1));
+    expect(last.split('Loop journal, 1 round').length - 1).toBe(1);
   });
 });

@@ -4,8 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appendJobOutput, completeJob, getBackgroundJob, resetBackgroundJobs, startBackgroundJob } from '../backgroundJobs';
 import { noteRunCommand, forgetRunCommands } from '../loopJournal/evidence';
-import { carryForCompaction } from '../loopJournal/carry';
-import { STAGES } from '../loopJournal/journal';
+import { STAGES, journalDigest } from '../loopJournal/journal';
 import { loopJournalTool } from '../loopJournal/tool';
 import { loadJournal } from '../loopJournal/store';
 import type { CodeAgentContext } from '../tools/context';
@@ -214,12 +213,9 @@ describe('a run over ten simulated days', () => {
     jobId = startBackgroundJob('npm run watch again', undefined, RUN).jobId;
     await startMonitor({ id: `mon-${jobId}`, sessionId: SESSION, runId: RUN, projectRoot: w.root, projectName: 'sim', reason: 'the dev watch again', source: { kind: 'job', jobId } }, monitorDeps(w));
     await advance(w, at(4));
-    // Compaction: the journal, the open tasks and the person's words are carried over word for word.
+    // Compaction: the journal's last rounds are what the summary gets.
     const journal = await loadJournal(SESSION);
-    const carry = await carryForCompaction(SESSION, '[ ] finish the audit', [{ role: 'user', content: 'Keep the audit log on.' }]);
-    expect(carry).toMatch(/Loop journal, \d+ round/);
-    expect(carry).toMatch(/Keep the audit log on\./);
-    expect(carry).toMatch(/\[ \] finish the audit/);
+    expect(journalDigest(journal)).toMatch(/Loop journal, \d+ round/);
     expect(journal.rounds.length).toBeGreaterThan(0);
     await advance(w, at(5));
     await burst(w, jobId);

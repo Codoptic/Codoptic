@@ -59,7 +59,8 @@ import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
-import { carryForCompaction } from './loopJournal/carry';
+import { journalDigest } from './loopJournal/journal';
+import { loadJournal } from './loopJournal/store';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -836,9 +837,9 @@ export class CodeAgentLoop {
           // Where it left off is what it was stuck on.
           workState: afresh ? { ...work, lastNote: '' } : work,
         });
-        // Saved before the summary is made: the loop journal, open tasks and the person's messages go on word for word (loopJournal/carry.ts).
-        const carried = ctx.isSubagent ? '' : await carryForCompaction(ctx.sessionId, ctx.todoBoard?.format() ?? '', this.messages).catch(() => '');
-        const kept = [carried, focus ? `The person asked to keep: ${focus}` : ''].filter(Boolean).join('\n\n');
+        // The person's messages and the task list are in the summary already: a second copy of them grew with every compaction.
+        const journal = ctx.isSubagent || !ctx.sessionId ? '' : journalDigest(await loadJournal(ctx.sessionId));
+        const kept = [journal, focus ? `The person asked to keep: ${focus}` : ''].filter(Boolean).join('\n\n');
         const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
           ...(afresh ? { keepTail: 1 } : {}),

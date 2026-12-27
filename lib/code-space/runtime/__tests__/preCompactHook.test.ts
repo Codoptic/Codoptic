@@ -4,9 +4,6 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { loadUserHooks, runPromptHooks } from '../userHooks';
 import { grantHookTrust } from '../workspaceTrust';
-import { carryForCompaction } from '../loopJournal/carry';
-import { emptyJournal, recordEntry } from '../loopJournal/journal';
-import { saveCarry, changeJournal, loadCarry } from '../loopJournal/store';
 
 let dir: string;
 const saved = { state: process.env.CODOPTIC_STATE_DIR, trust: process.env.CODOPTIC_TRUST_FILE };
@@ -51,35 +48,5 @@ describe('PreCompact answers', () => {
     const result = await runPromptHooks(config, 'PreCompact', { root, runId: 'r', source: 'auto' });
     expect(result.block).toBe(false);
     expect(result.notice).toMatch(/exited with code 4/);
-  });
-});
-
-describe('what a compaction carries', () => {
-  it('has the journal digest, the open tasks and the person\'s messages word for word, and saves them', async () => {
-    const sessionId = 'carry-s';
-    const now = Date.now();
-    await changeJournal(sessionId, (journal) => {
-      const out = recordEntry(emptyJournal(sessionId, now), { stage: 'Investigate', summary: 'Read 4 files in src/lib' }, () => [], 'r', now);
-      if (out.ok) { journal.rounds = out.value.journal.rounds; }
-    });
-    const messages = [
-      { role: 'user' as const, content: 'Keep the old API, do not rename it.' },
-      { role: 'user' as const, content: 'Reload note', harness: 'reload' as const },
-      { role: 'assistant' as const, content: 'Working on it.' },
-    ];
-    const text = await carryForCompaction(sessionId, '[ ] R1 write the migration', messages);
-    expect(text).toMatch(/Loop journal, 1 round/);
-    expect(text).toMatch(/Open tasks, as they stand:\n\[ \] R1 write the migration/);
-    expect(text).toMatch(/word for word:\nKeep the old API, do not rename it\./);
-    expect(text).not.toMatch(/Reload note/);
-    expect(await loadCarry(sessionId)).toBe(text);
-  });
-
-  it('with no journal and no tasks, saves nothing empty', async () => {
-    const text = await carryForCompaction('carry-empty', '', []);
-    expect(text).toBe('');
-    expect(await loadCarry('carry-empty')).toBeNull();
-    await saveCarry('carry-empty', 'kept');
-    expect(await loadCarry('carry-empty')).toBe('kept');
   });
 });
