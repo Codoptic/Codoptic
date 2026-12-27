@@ -1,0 +1,67 @@
+import type { ToolCall } from '@/lib/agent/providers';
+import type { CodeAgentContext, ToolExecutionResult } from '../tools/context';
+import { str } from '../tools/shared';
+import { commandsSince } from './evidence';
+import { decideRound, journalTable, nextAnswer, recordEntry, type Journal } from './journal';
+import { changeJournal, loadJournal } from './store';
+
+const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
+
+const numberOf = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
+
+/**
+ * `loop_journal`: the stage record of long work. The order and the evidence rules are enforced here, not in the model's
+ * wording: a stage out of turn, an empty summary, or a result with no command behind it is refused.
+ */
+export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const input = call.input;
+  if (ctx.isSubagent) return refuse('A helper does not keep the loop journal. Report its findings to the agent that started you.');
+  const sessionId = ctx.sessionId;
+  if (!sessionId) return refuse('This run has no conversation to keep a journal in.');
+  const action = str(input.do);
+  const now = Date.now();
+  if (action === 'next') {
+    const answer = nextAnswer(await loadJournal(sessionId, now), now);
+    return { content: answer.text };
+  }
+  if (action === 'show') {
+    const rows = journalTable(await loadJournal(sessionId, now));
+    if (!rows.length) return { content: 'The journal is empty. Start round 1 with Investigate.' };
+    const lines = ['| Round | Stage | Result | Evidence |', '| --- | --- | --- | --- |', ...rows.map((row) => `| ${row.round} | ${row.stage} | ${row.result} | ${row.evidence || '-'} |`)];
+    return { content: lines.join('\n') };
+  }
+  if (action === 'record') {
+    const outcome = await changeJournal(sessionId, async (journal: Journal) => {
+      const result = recordEntry(
+        journal,
+        { stage: str(input.stage), summary: str(input.summary), findings: numberOf(input.findings), acceptance: str(input.acceptance), open: numberOf(input.open), signature: str(input.signature) },
+        (since) => commandsSince(sessionId, since),
+        ctx.runId,
+        now,
+      );
+      if (!result.ok) return result;
+      journal.rounds = result.value.journal.rounds;
+      journal.updatedAt = now;
+      return result;
+    });
+    if (!outcome.ok) return refuse(outcome.reason);
+    const { entry, round } = outcome.value;
+    const shown = entry.evidence.length ? entry.evidence.map((item) => `${item.command} exited ${item.exitCode ?? 'with no status'}`).join('; ') : 'none needed';
+    const answer = nextAnswer(await loadJournal(sessionId, now), now);
+    return { content: `Recorded ${entry.stage} in round ${round}. Evidence attached from the run: ${shown}. ${answer.text}` };
+  }
+  if (action === 'decide') {
+    const outcome = await changeJournal(sessionId, async (journal: Journal) => {
+      const result = decideRound(journal, now);
+      if (!result.ok) return result;
+      journal.rounds = result.value.journal.rounds;
+      journal.updatedAt = now;
+      return result;
+    });
+    if (!outcome.ok) return refuse(outcome.reason);
+    const { decision, note } = outcome.value;
+    if (decision === 'complete') return { content: `Complete. ${note}` };
+    return { content: `${note} Continue the loop.` };
+  }
+  return refuse('Say what to do: do "next", "record" (with stage), "decide" or "show".');
+}

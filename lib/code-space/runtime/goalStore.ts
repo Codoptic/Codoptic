@@ -61,6 +61,10 @@ export interface GoalRecord {
   restartsWithoutProgress: number;
   /** The request that started it, without its key: what a restart runs again. */
   request: Omit<AgentRuntimeRequest, 'apiKey'>;
+  /** A key came with the request. It is not kept: a restart uses the server's stored key for the provider, or asks once. */
+  keyTyped?: boolean;
+  /** The person has been asked once for the key after a restart, so the same question is not sent again. */
+  keyAsked?: boolean;
 }
 
 const HOUR = 60 * 60_000;
@@ -91,6 +95,8 @@ const RecordSchema = z.object({
   points: z.array(z.object({ id: z.string(), requirement: z.string(), example: z.string(), expected: z.string(), asked: z.string().optional() })).optional(),
   restartsWithoutProgress: z.number(),
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),
+  keyTyped: z.boolean().optional(),
+  keyAsked: z.boolean().optional(),
 });
 
 export function goalDir(): string {
@@ -191,7 +197,7 @@ export async function createGoal(input: { condition: string; maxMs: number; root
   const now = Date.now();
   return write({
     version: 1, kind: 'goal', sessionId: request.sessionId, projectRoot: input.root, condition: input.condition, status: 'active', createdAt: now, updatedAt: now,
-    maxMs: input.maxMs, usedMs: 0, checks: [], checkCount: 0, restartsWithoutProgress: 0, request,
+    maxMs: input.maxMs, usedMs: 0, checks: [], checkCount: 0, restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }
 
@@ -205,7 +211,7 @@ export async function createRun(input: { runId: string; root: string; request: A
   const now = Date.now();
   return write({
     version: 1, kind: 'run', sessionId: request.sessionId, projectRoot: input.root, condition: '', status: 'active', createdAt: now, updatedAt: now,
-    maxMs: DEFAULT_GOAL_HOURS * HOUR, usedMs: 0, runId: input.runId, runStartedAt: now, checks: [], checkCount: 0, restartsWithoutProgress: 0, request,
+    maxMs: DEFAULT_GOAL_HOURS * HOUR, usedMs: 0, runId: input.runId, runStartedAt: now, checks: [], checkCount: 0, restartsWithoutProgress: 0, request, keyTyped: Boolean(input.request.apiKey),
   });
 }
 

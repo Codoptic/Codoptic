@@ -1,4 +1,8 @@
-import { waitFor } from './tools/waitTool';
+import { monitorTool, waitFor } from './tools/waitTool';
+import { loopJournalTool } from './loopJournal/tool';
+import { tellPersonTool } from './loopJournal/tellPerson';
+import { noteRunCommand } from './loopJournal/evidence';
+import { sleepHint } from './loopJournal/sleepHint';
 import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from './tools/runsTools';
 import { neverAsks } from './fullAccess';
 import { finishRequested } from './finishRequest';
@@ -255,6 +259,12 @@ export class ToolExecutor implements ToolHost {
       const run = () => withToolDeadline(call.name, () => this.executeCall(call, ctx), mayHandToWriters(call, ctx) || call.name === 'run_script' ? undefined : declared);
       // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
       const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
+      // A foreground command's exit status is the evidence a loop journal record is checked against (loopJournal/evidence.ts).
+      if (call.name === 'run_command' && result.command && !call.input?.background && ctx.sessionId && !ctx.isSubagent) noteRunCommand(ctx.sessionId, result.command, result.exitCode ?? null);
+      if (call.name === 'run_command' && !result.isError && !call.input?.background && !ctx.isSubagent) {
+        const hint = sleepHint(ctx.sessionId, str(call.input?.command));
+        if (hint) return { ...result, content: `${result.content}${hint}` };
+      }
       // Every error reads as a wrong path when the project itself has gone, so the real reason is said.
       if (result.isError && !existsSync(ctx.root)) return { ...result, recoverable: true, content: `The project folder ${ctx.root} is not there any more: it was moved, renamed, or its disk was disconnected. Nothing in it can be read or changed until it is back. Try once more; if it is still gone, finish and tell the person.` };
       return withFields(call, ctx, result);
@@ -420,6 +430,12 @@ export class ToolExecutor implements ToolHost {
           return await manageScheduleTool(this, call, ctx);
         case 'wait_for':
           return await waitFor(call, ctx);
+        case 'loop_journal':
+          return await loopJournalTool(call, ctx);
+        case 'tell_person':
+          return await tellPersonTool(call, ctx);
+        case 'monitor':
+          return await monitorTool(call, ctx, this, (host, inner, innerCtx) => runCommand(host as ToolHost, inner, innerCtx));
         case 'job_kill':
           return await jobKill(this, call, ctx);
         case 'run_command':

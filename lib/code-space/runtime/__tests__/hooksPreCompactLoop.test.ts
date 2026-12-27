@@ -12,6 +12,7 @@ import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 import { loadUserHooks } from '../userHooks';
+import { loadCarry } from '../loopJournal/store';
 import { grantHookTrust } from '../workspaceTrust';
 
 // Parity build, hooks: a PreCompact hook runs before the thread is summarised, once per compaction, and a failing one only
@@ -109,5 +110,22 @@ describe('PreCompact hooks in the loop', () => {
     expect(compactions).toBeGreaterThanOrEqual(2);
     expect(notices.length).toBeGreaterThanOrEqual(1);
     expect(notices[0]).toMatch(/PreCompact hook exited with code 4/);
+  });
+
+  // A hook that exits 2 holds the first automatic compaction: the thread goes on as it is, and the next compaction goes ahead.
+  it('a hook that exits 2 postpones the first automatic compaction once, and the next one goes ahead', async () => {
+    await scriptedReads(20);
+    await run(await context('exit 2'));
+    expect(notices.some((message) => /postponed this compaction once/.test(message))).toBe(true);
+    expect(compactions).toBeGreaterThanOrEqual(1);
+  });
+
+  // Before a compaction the journal, open tasks and the person's messages are saved, and the summary carries them on.
+  it('saves what a compaction must keep before it summarises the thread', async () => {
+    await scriptedReads(20);
+    await run(await context(`node -e "1"`));
+    const carry = await loadCarry('sess-pc');
+    expect(carry).not.toBeNull();
+    expect(carry).toMatch(/word for word/);
   });
 });

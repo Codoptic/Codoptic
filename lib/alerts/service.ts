@@ -32,6 +32,9 @@ export interface Alert {
   call?: ParkedToolCall;
   /** Stuck on the work itself, not on a model that does not answer. */
   noProgress?: boolean;
+  /** A note the agent or the server wrote for the person, in its own words: shown as it is. */
+  note?: string;
+  urgent?: boolean;
 }
 
 export interface AlertNotice {
@@ -186,6 +189,9 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
   const base = { project: run.projectName, task: (await givenName(run.sessionId)) ?? run.title };
   const signal = getRunAbortSignal(run.runId);
   const live = signal !== undefined && !signal.aborted;
+  if (alert.note !== undefined) {
+    return { message: { ...base, headline: alert.urgent ? 'Codoptic needs you' : 'A note from Codoptic', body: alert.note, choices: [], urgent: alert.urgent === true }, target: live ? { kind: 'run', runId: run.runId } : null };
+  }
   if (call?.yours) {
     return {
       message: {
@@ -278,6 +284,25 @@ export async function composeAlert(alert: Alert): Promise<{ message: AlertMessag
 }
 
 const minutes = (ms: number) => (ms < 90_000 ? 'about a minute' : ms < 5_400_000 ? `${Math.round(ms / 60_000)} minutes` : `${(ms / 3_600_000).toFixed(1)} hours`);
+
+/** What `tell_person` and the key prompt send: one note per text, so the same note is never sent twice for a run. */
+const toldBefore = processShared('alerts.toldBefore', () => new Map<string, Set<string>>());
+export type PersonNote = 'sent' | 'repeat' | 'missing';
+export async function alertPerson(runId: string, text: string, urgency: 'normal' | 'urgent' = 'normal'): Promise<PersonNote> {
+  const note = redactSecretText(text).replace(/\s+/g, ' ').trim().slice(0, 400);
+  if (!note) return 'missing';
+  const key = createHash('sha256').update(note).digest('hex').slice(0, 16);
+  const sent = toldBefore.get(runId) ?? new Set<string>();
+  if (sent.has(key)) return 'repeat';
+  const run = await readRunRecord(runId, (id) => getRunAbortSignal(id)?.aborted === false);
+  if (!run) return 'missing';
+  sent.add(key);
+  toldBefore.set(runId, sent);
+  const urgent = urgency === 'urgent';
+  const alert: Alert = { event: urgent ? 'needsYou' : 'finished', run, note, urgent };
+  await Promise.all([sendToMac(alert, await readAlertSettings()), import('@/lib/remote/push').then(({ pushAlert }) => pushAlert(alert)), sendAway(alert)]);
+  return 'sent';
+}
 
 /** Said once when work goes on without getting further. It is not stopped: the person asked for that. */
 export async function alertNoProgress(runId: string, note: string): Promise<void> {

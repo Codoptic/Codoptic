@@ -472,6 +472,36 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'monitor',
+      description: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'monitor')!.description,
+      inputSchema: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'monitor')!.inputSchema as ReturnType<typeof objectSchema>,
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 30_000,
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'tell_person',
+      description: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'tell_person')!.description,
+      inputSchema: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'tell_person')!.inputSchema as ReturnType<typeof objectSchema>,
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 30_000,
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'loop_journal',
+      description: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'loop_journal')!.description,
+      inputSchema: CODE_MODE_TOOL_SPECS.find((spec) => spec.name === 'loop_journal')!.inputSchema as ReturnType<typeof objectSchema>,
+      riskLevel: 'safe',
+      permission: 'auto',
+      timeoutMs: 30_000,
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'job_kill',
       description: 'Stop a background job started with run_command background:true.',
       inputSchema: objectSchema({ jobId: { type: 'string' } }, ['jobId']),

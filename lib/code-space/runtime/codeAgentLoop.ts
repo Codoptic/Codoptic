@@ -59,6 +59,7 @@ import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
+import { carryForCompaction } from './loopJournal/carry';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
 import { unifiedDiff } from '@/lib/code-space/lineDiff';
@@ -252,6 +253,8 @@ export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
+  /** A PreCompact hook has held one automatic compaction; the next one goes ahead whatever the hook says. */
+  private compactPostponed = false;
   /** The size below which another summary would free nothing (see continueUntilQuiescent). */
   private summaryFloor = 0;
   /** Turns spent after the mutation budget ran out (the model gets a couple to wrap up, then the loop ends). */
@@ -459,6 +462,28 @@ export class CodeAgentLoop {
         for (const rejection of work.rejections) if (!mission.rejections.includes(rejection)) mission.rejections.push(rejection);
       }
     });
+  }
+
+  /**
+   * Asks the PreCompact hooks before an automatic compaction. True when one held it: exit 2 or a block decision, once. Never
+   * when the person asked for the compaction, or when the thread must shrink to fit the model.
+   */
+  private async holdForPreCompact(ctx: CodeAgentContext, manual: boolean, needed: boolean): Promise<boolean> {
+    if (ctx.isSubagent || !ctx.userHooks?.hooks?.PreCompact?.length) return false;
+    // PreCompact hooks run for their effect (saving notes, a checkpoint); what they print is not added to the thread.
+    const ran = await runPromptHooks(ctx.userHooks, 'PreCompact', { root: ctx.root, runId: ctx.runId, source: 'auto' });
+    if (ran.notice) await ctx.emitRuntime('hook.notice', { event: 'PreCompact', message: ran.notice });
+    if (!ran.block) {
+      this.compactPostponed = false;
+      return false;
+    }
+    if (manual || needed || this.compactPostponed) {
+      this.compactPostponed = false;
+      return false;
+    }
+    this.compactPostponed = true;
+    await ctx.emitRuntime('hook.notice', { event: 'PreCompact', message: `A PreCompact hook postponed this compaction once${ran.reason ? `: ${ran.reason}` : ''}. The next one goes ahead.` });
+    return true;
   }
 
   /** Serialisable copy of the thread, used to resume after the user answers questions. */
@@ -790,13 +815,12 @@ export class CodeAgentLoop {
       this.fresh = false;
       // The person asked for it (/compact). A helper has a conversation of its own, which they did not mean.
       const focus = ctx.isSubagent || !ctx.sessionId ? undefined : takeCompactRequest(ctx.sessionId);
-      if (afresh || focus !== undefined || measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor)) {
+      const wanted = afresh || focus !== undefined || measuredThreadTokens(this.messages, this.reportedPromptTokens) > Math.max(threshold, this.summaryFloor);
+      // A PreCompact hook may hold one automatic compaction; a person's /compact, or one the model needs to fit, is never held.
+      const held = wanted && (await this.holdForPreCompact(ctx, focus !== undefined, measuredThreadTokens(this.messages, this.reportedPromptTokens) >= hardContextLimitTokens(opts.session.model)));
+      if (held && afresh) this.fresh = true;
+      if (wanted && !held) {
         await ctx.onBeforeCompact?.();
-        // PreCompact hooks run for their effect (saving notes, a checkpoint); a main run only, and what they print is not added to the thread.
-        if (!ctx.isSubagent && ctx.userHooks?.hooks?.PreCompact?.length) {
-          const ran = await runPromptHooks(ctx.userHooks, 'PreCompact', { root: ctx.root, runId: ctx.runId, source: 'auto' });
-          if (ran.notice) await ctx.emitRuntime('hook.notice', { event: 'PreCompact', message: ran.notice });
-        }
         // How far the provider's own count runs ahead of the estimate, so the floor set below is in the units it is compared in.
         const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
@@ -812,7 +836,10 @@ export class CodeAgentLoop {
           // Where it left off is what it was stuck on.
           workState: afresh ? { ...work, lastNote: '' } : work,
         });
-        const compacted = applyLayeredCompact(this.messages, focus ? `${summary}\nThe person asked to keep: ${focus}` : summary, undefined, {
+        // Saved before the summary is made: the loop journal, open tasks and the person's messages go on word for word (loopJournal/carry.ts).
+        const carried = ctx.isSubagent ? '' : await carryForCompaction(ctx.sessionId, ctx.todoBoard?.format() ?? '', this.messages).catch(() => '');
+        const kept = [carried, focus ? `The person asked to keep: ${focus}` : ''].filter(Boolean).join('\n\n');
+        const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
           ...(afresh ? { keepTail: 1 } : {}),
         });

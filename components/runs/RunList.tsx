@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import { BellOff, ChevronDown, Square, Sunrise } from 'lucide-react';
 import { whenIt } from '@/lib/code-space/wakeTime';
+import { LoopJournal } from '@/components/code-space/LoopJournal';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { Button, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -70,6 +71,7 @@ function RunRow({ run, now, busy, act }: RowProps) {
             <p className="tabular-nums">{more.join(' · ')}</p>
           </details>
           {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
+          {run.wake && <LoopJournal sessionId={run.wake.sessionId} />}
         </div>
         {run.wake && (
           <span className="flex shrink-0 gap-1">

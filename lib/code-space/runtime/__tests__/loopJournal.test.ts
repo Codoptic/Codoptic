@@ -1,0 +1,158 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { CodeAgentContext } from '../tools/context';
+import { commandsSince, forgetRunCommands, noteRunCommand } from '../loopJournal/evidence';
+import { decideRound, dueStage, emptyJournal, hasEvidence, journalDigest, nextAnswer, recordEntry, STAGES, type Journal } from '../loopJournal/journal';
+import { loopJournalTool } from '../loopJournal/tool';
+import { changeJournal, loadJournal } from '../loopJournal/store';
+
+const NOW = Date.parse('2026-12-27T09:00:00Z');
+const SESSION = 'loop-s1';
+let dir: string;
+const saved = process.env.CODOPTIC_STATE_DIR;
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(os.tmpdir(), 'loopjournal-'));
+  process.env.CODOPTIC_STATE_DIR = dir;
+  forgetRunCommands(SESSION);
+});
+afterEach(async () => {
+  if (saved === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = saved;
+  await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+});
+
+const ctx = (extra: Partial<CodeAgentContext> = {}) => ({ root: dir, runId: 'run-j', sessionId: SESSION, projectId: 'p', ...extra }) as CodeAgentContext;
+const call = (input: Record<string, unknown>, extra?: Partial<CodeAgentContext>) => loopJournalTool({ id: '1', name: 'loop_journal', input }, ctx(extra));
+const summary = (stage: string) => `${stage}: checked src/app.ts and 3 files, result recorded`;
+
+/** Runs one full round through the pure functions, with a command for each stage that needs one. */
+function fullRound(journal: Journal, at: number, revalidate: Partial<{ acceptance: string; open: number; signature: string }> = {}): Journal {
+  let j = journal;
+  for (const stage of STAGES) {
+    noteRunCommand(SESSION, 'npm test', 0, at);
+    const input = stage === 'Evaluate' || stage === 'Audit' ? { findings: 0 } : stage === 'Revalidate' ? { acceptance: revalidate.acceptance ?? 'pass', open: revalidate.open ?? 0, signature: revalidate.signature } : {};
+    const out = recordEntry(j, { stage, summary: summary(stage), ...input }, (since) => commandsSince(SESSION, since), 'run-j', at);
+    if (!out.ok) throw new Error(`${stage}: ${out.reason}`);
+    j = out.value.journal;
+  }
+  return j;
+}
+
+describe('stage order', () => {
+  it('starts at Investigate and refuses a stage out of turn', () => {
+    const j = emptyJournal(SESSION, NOW);
+    expect(nextAnswer(j, NOW).stage).toBe('Investigate');
+    const out = recordEntry(j, { stage: 'Test', summary: 'npm test ran 12 tests' }, () => [], 'r', NOW);
+    expect(out).toMatchObject({ ok: false });
+    expect((out as { reason: string }).reason).toMatch(/out of order: Investigate is next/);
+  });
+
+  it('walks all ten stages in order and closes the round on Revalidate', () => {
+    noteRunCommand(SESSION, 'npm test', 0, NOW);
+    const j = fullRound(emptyJournal(SESSION, NOW), NOW);
+    expect(j.rounds[0]!.entries.map((entry) => entry.stage)).toEqual([...STAGES]);
+    expect(dueStage(j.rounds[0]!)).toBeUndefined();
+    expect(nextAnswer(j, NOW).round).toBe(2);
+  });
+});
+
+describe('evidence', () => {
+  it('refuses an empty or evidence-free summary', () => {
+    const j = emptyJournal(SESSION, NOW);
+    expect(recordEntry(j, { stage: 'Investigate', summary: '   ' }, () => [], 'r', NOW).ok).toBe(false);
+    const vague = recordEntry(j, { stage: 'Investigate', summary: 'looks good to me' }, () => [], 'r', NOW);
+    expect(vague).toMatchObject({ ok: false });
+    expect(hasEvidence('looks good to me')).toBe(false);
+    expect(hasEvidence('Read src/app.ts: 4 handlers')).toBe(true);
+  });
+
+  it('refuses a test result that no command backs', () => {
+    let j = emptyJournal(SESSION, NOW);
+    j = (recordEntry(j, { stage: 'Investigate', summary: 'Read src/app.ts and 2 tests' }, () => [], 'r', NOW) as { ok: true; value: { journal: Journal } }).value.journal;
+    j = (recordEntry(j, { stage: 'Design', summary: 'Keep the handler, skip a rewrite (2 options)' }, () => [], 'r', NOW) as { ok: true; value: { journal: Journal } }).value.journal;
+    j = (recordEntry(j, { stage: 'Implement', summary: 'Edited src/app.ts, 12 lines' }, () => [], 'r', NOW) as { ok: true; value: { journal: Journal } }).value.journal;
+    const noCommand = recordEntry(j, { stage: 'Execute', summary: 'The server starts and answers 200 OK' }, () => [], 'r', NOW);
+    expect(noCommand.ok).toBe(false);
+    expect((noCommand as { reason: string }).reason).toMatch(/No command ran/);
+  });
+
+  it('attaches the run\'s own command and exit status to a stage that runs one, and ignores what the summary claims', () => {
+    noteRunCommand(SESSION, 'npx vitest run src/app', 1, NOW);
+    let j = emptyJournal(SESSION, NOW);
+    for (const stage of ['Investigate', 'Design', 'Implement'] as const) j = (recordEntry(j, { stage, summary: summary(stage) }, () => [], 'r', NOW) as { ok: true; value: { journal: Journal } }).value.journal;
+    // The summary says it passed; the run's record says it exited 1, and that is what is attached.
+    const out = recordEntry(j, { stage: 'Execute', summary: 'npx vitest run src/app passed with 0 failures (exit 0)' }, (since) => commandsSince(SESSION, since), 'r', NOW);
+    expect(out.ok).toBe(true);
+    const evidence = (out as { ok: true; value: { entry: { evidence: Array<{ command: string; exitCode: number | null }> } } }).value.entry.evidence;
+    expect(evidence).toEqual([expect.objectContaining({ command: 'npx vitest run src/app', exitCode: 1 })]);
+  });
+
+  it('refuses a pass whose command did not exit 0', () => {
+    let j = emptyJournal(SESSION, NOW);
+    noteRunCommand(SESSION, 'npm test', 1, NOW);
+    for (const stage of STAGES.slice(0, 9)) {
+      const input = stage === 'Evaluate' || stage === 'Audit' ? { findings: 0 } : {};
+      j = (recordEntry(j, { stage, summary: summary(stage), ...input }, (s) => commandsSince(SESSION, s), 'r', NOW) as { ok: true; value: { journal: Journal } }).value.journal;
+    }
+    const pass = recordEntry(j, { stage: 'Revalidate', summary: 'npm test: 12 passed in 3 s', acceptance: 'pass', open: 0 }, (s) => commandsSince(SESSION, s), 'r', NOW);
+    expect(pass).toMatchObject({ ok: false });
+    expect((pass as { reason: string }).reason).toMatch(/exited 0/);
+  });
+});
+
+describe('completion and repeated failures', () => {
+  it('completes only with a passing Revalidate in the same round', () => {
+    const noRound = decideRound(emptyJournal(SESSION, NOW), NOW);
+    expect(noRound.ok).toBe(false);
+    const failing = fullRound(emptyJournal(SESSION, NOW), NOW, { acceptance: 'fail', open: 2, signature: 'auth.test: token' });
+    expect(decideRound(failing, NOW)).toMatchObject({ ok: true, value: { decision: 'continue' } });
+    const passing = fullRound(emptyJournal(SESSION, NOW), NOW);
+    expect(decideRound(passing, NOW)).toMatchObject({ ok: true, value: { decision: 'complete' } });
+  });
+
+  it('asks for a different approach when the same signature fails in two rounds, and does not end the run', () => {
+    let j = fullRound(emptyJournal(SESSION, NOW), NOW, { acceptance: 'fail', open: 1, signature: 'auth.test: token expired' });
+    j = (decideRound(j, NOW) as { value: { journal: Journal } }).value.journal;
+    j = fullRound(j, NOW + 1000, { acceptance: 'fail', open: 1, signature: 'auth.test: token expired' });
+    const out = decideRound(j, NOW + 1000);
+    expect(out).toMatchObject({ ok: true, value: { decision: 'change_approach' } });
+    expect((out as { value: { note: string } }).value.note).toMatch(/different approach/);
+  });
+
+  it('refuses a pass that still has open findings', () => {
+    const j = emptyJournal(SESSION, NOW);
+    noteRunCommand(SESSION, 'npm test', 0, NOW);
+    const out = recordEntry(j, { stage: 'Revalidate', summary: 'npm test passed 12 of 12', acceptance: 'pass', open: 2 }, (s) => commandsSince(SESSION, s), 'r', NOW);
+    expect(out.ok).toBe(false);
+  });
+});
+
+describe('the tool, on disk', () => {
+  it('records through the tool, survives a reload, and folds into the compaction digest', async () => {
+    noteRunCommand(SESSION, 'npm test', 0, Date.now());
+    const first = await call({ do: 'record', stage: 'Investigate', summary: 'Read 3 files and the failing test output' });
+    expect(first.isError).toBeFalsy();
+    expect(first.content).toMatch(/Recorded Investigate in round 1/);
+    const refused = await call({ do: 'record', stage: 'Test', summary: 'Ran npm test: 12 passed' });
+    expect(refused.isError).toBe(true);
+    // A fresh read of the file: the state is on disk, not in memory.
+    const reloaded = await loadJournal(SESSION);
+    expect(reloaded.rounds[0]!.entries.map((entry) => entry.stage)).toEqual(['Investigate']);
+    expect(journalDigest(reloaded)).toMatch(/Round 1: Investigate/);
+    const shown = await call({ do: 'show' });
+    expect(shown.content).toMatch(/\| 1 \| Investigate \|/);
+  });
+
+  it('refuses a helper and an unknown action', async () => {
+    expect((await call({ do: 'next' }, { isSubagent: true })).isError).toBe(true);
+    expect((await call({ do: 'dance' })).isError).toBe(true);
+  });
+
+  it('decide through the tool refuses before a Revalidate', async () => {
+    const out = await call({ do: 'decide' });
+    expect(out.isError).toBe(true);
+    await changeJournal(SESSION, () => undefined);
+  });
+});

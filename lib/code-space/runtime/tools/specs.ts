@@ -411,6 +411,52 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     },
   },
   {
+    name: 'monitor',
+    description: 'Watch a background command, a file, or a command run at an interval, and wake this conversation with each batch of new lines, until you stop it. Use it instead of polling with sleep. Give exactly one of: jobId (a background job of this run, with an optional pattern regex), path (a file or folder in the project), or command with everyMinutes. A burst of lines wakes once. Stop it with stop (its id); list shows the monitors here. A monitor whose command ends when the server restarts tells you so.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reason: { type: 'string', description: 'What it watches for and what you will do with the lines.' },
+        jobId: { type: 'string' },
+        pattern: { type: 'string', description: 'With jobId: wake only for lines matching this regex.' },
+        path: { type: 'string' },
+        command: { type: 'string', description: 'A shell command to run at an interval; lines its last run did not print wake you.' },
+        everyMinutes: { type: 'number', description: 'With command: how often it runs, 1 minute or more.' },
+        stop: { type: 'string', description: 'The id of a monitor to stop.' },
+        list: { type: 'boolean', description: 'List the monitors in this conversation.' },
+      },
+    },
+  },
+  {
+    name: 'tell_person',
+    description: 'Send the person a short note through their alert channels (the Mac, the phone, email as they have set them). Use it for something they must know now: a decision only they can make, a finished long job, or a blocker. urgency "urgent" for what needs them soon. The same text is not sent twice for one run. Keep it to a sentence or two; secrets are removed before it is sent.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string', description: 'What the person needs to know, in plain words.' },
+        urgency: { type: 'string', enum: ['normal', 'urgent'] },
+      },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'loop_journal',
+    description: 'Keep the stage record of long work that spans rounds: Investigate, Design, Implement, Execute, Test, Evaluate, Audit, Repair, Refine, Revalidate, in that order, each round. Use it for work that will take many turns or days, not for a short task. do: "next" says the stage due; "record" adds one (stage, summary with evidence, findings for Evaluate and Audit, acceptance "pass" or "fail" plus open for Revalidate, optional signature); "decide" ends the round after Revalidate; "show" prints the rounds. A command you run is attached with its exit status by Codoptic, so a test result needs a command run in this conversation.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        do: { type: 'string', enum: ['next', 'record', 'decide', 'show'] },
+        stage: { type: 'string', enum: ['Investigate', 'Design', 'Implement', 'Execute', 'Test', 'Evaluate', 'Audit', 'Repair', 'Refine', 'Revalidate'] },
+        summary: { type: 'string', description: 'What the stage did and what it showed, with a count, a file or a command.' },
+        findings: { type: 'number', description: 'Evaluate and Audit: problems found (0 if none).' },
+        acceptance: { type: 'string', enum: ['pass', 'fail'], description: 'Revalidate: whether every acceptance check passed on a fresh run.' },
+        open: { type: 'number', description: 'Revalidate: findings still open (0 if none).' },
+        signature: { type: 'string', description: 'Revalidate, on a fail: a short name for the failure, such as the failing test names.' },
+      },
+      required: ['do'],
+    },
+  },
+  {
     name: 'terminal_start',
     description: 'Start an interactive PTY terminal session in the workspace.',
     inputSchema: {

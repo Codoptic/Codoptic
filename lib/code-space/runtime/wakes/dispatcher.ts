@@ -14,6 +14,8 @@ import { onHelperSignal } from '../helperBoard';
 import { stampOf } from '../tools/fileStamp';
 import { continueSession, latestContinuation } from '../sessionContinuation';
 import { enqueueSteer } from '../steerQueue';
+import { recipeBlock } from '../loopJournal/recipe';
+import { restoreMonitors } from './monitors';
 import { listWakes, loadWake, saveWake, takeWake, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
@@ -145,6 +147,8 @@ async function messageFor(wake: Wake, cause: WakeCause, now: number): Promise<{ 
   const waited = duration(now - wake.armedAt);
   const lines = [`${WAKE_HEADING} You ended your turn to wait: ${wake.reason}`];
   let notice = `Woke up after ${waited}: ${wake.reason}`;
+  // A timed wait with nothing else to wait for is told as "nothing new", so repeated quiet wakes fold into one line in the conversation.
+  if (cause === 'time' && !wake.jobId && !wake.path && !wake.forRunId) notice = `Nothing new after ${waited}: ${wake.reason}`;
   if (cause === 'time') lines.push(wake.jobId || wake.path || wake.forRunId ? `The time you allowed (${waited}) is up, and what you waited for has not happened.` : `${waited} have passed.`);
   if (cause === 'asked') {
     lines.push(`The person asked you to go on now, after ${waited}.`);
@@ -170,6 +174,10 @@ async function messageFor(wake: Wake, cause: WakeCause, now: number): Promise<{ 
     lines.push(job ? `Background job ${wake.jobId} ${job.lost ? 'was lost when the server restarted' : job.done ? 'has ended' : 'is still running'}: ${redactSecretText(job.command)}\n${tail ? `Its latest output:\n${tail}` : 'It has written nothing.'}` : `Background job ${wake.jobId} is no longer on record. Check what it did before you rely on it.`);
   }
   lines.push(wake.quiet >= QUIET_WAKES_TOLD ? `Your last ${wake.quiet} waits changed no file. Repeating the same check is unlikely to help: look for another way, or finish and say what is in the way.` : 'Carry on from where you were. Wait again if there is still something to wait for; finish when the work is done.');
+  // The time between checks is the agent's to choose, since the person may have asked for it: it is advised, never stretched here.
+  if (cause === 'time' && wake.quiet > 0) lines.push(`${wake.quiet} wait${wake.quiet === 1 ? '' : 's'} in a row changed no file. Keep the time between checks if the person asked for it; otherwise wait longer this time.`);
+  // A wake by the clock, a job, a file or a run is the conversation waking itself: it carries the project's standing recipe.
+  if (cause !== 'asked') lines.push(await recipeBlock(wake.projectRoot));
   return { message: lines.join('\n\n'), notice };
 }
 
@@ -249,6 +257,8 @@ export async function startWakes(deps: WakeDeps = defaultDeps): Promise<void> {
   if (state.started) return;
   state.started = true;
   for (const wake of await listWakes()) listen(wake, deps);
+  // Monitors go on from the same start; one whose command ended with the restart says so.
+  await restoreMonitors({ now: deps.now, wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice, deps) }).catch((error: unknown) => console.error('[monitor] not restored', error));
   // Pull requests Codoptic opened are watched from the same start, so a restart picks them up again.
   await import('../pullRequests/watcher').then((watcher) => watcher.startPullRequestWatch()).catch((error: unknown) => console.error('[pr] watch not started', error));
 }

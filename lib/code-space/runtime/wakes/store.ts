@@ -39,9 +39,9 @@ const WakeSchema = z.object({
 export type Wake = z.infer<typeof WakeSchema>;
 
 /** What a page or a phone is told about a wait. */
-export type WakeView = Pick<Wake, 'sessionId' | 'runId' | 'projectName' | 'reason' | 'armedAt' | 'dueAt' | 'jobId' | 'path' | 'forRunId' | 'count'>;
-export const wakeView = ({ sessionId, runId, projectName, reason, armedAt, dueAt, jobId, path: file, forRunId, count }: Wake): WakeView =>
-  ({ sessionId, runId, projectName, reason: redactSecretText(reason), armedAt, dueAt, jobId, path: file, forRunId, count });
+export type WakeView = Pick<Wake, 'sessionId' | 'runId' | 'projectName' | 'reason' | 'armedAt' | 'dueAt' | 'jobId' | 'path' | 'forRunId' | 'count' | 'quiet'>;
+export const wakeView = ({ sessionId, runId, projectName, reason, armedAt, dueAt, jobId, path: file, forRunId, count, quiet }: Wake): WakeView =>
+  ({ sessionId, runId, projectName, reason: redactSecretText(reason), armedAt, dueAt, jobId, path: file, forRunId, count, quiet });
 
 const folder = () => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_wakes');
 const fileFor = (sessionId: string) => path.join(folder(), `${createHash('sha256').update(sessionId).digest('hex').slice(0, 32)}.json`);

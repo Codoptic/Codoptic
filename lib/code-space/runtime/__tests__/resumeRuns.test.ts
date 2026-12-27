@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -158,3 +158,43 @@ describe('resuming Code-mode runs after a server stop', () => {
     expect((await loadGoal('s8'))?.status).toBe('active');
   });
 });
+
+// A key typed with the request is never written to disk. After a restart the server's stored key is used when there is one, and
+// said so; with none, the person is asked once, by an alert.
+describe('resuming a run whose key was typed with its request', () => {
+  it('resumes with the stored key and says so, and the typed key is not on disk', async () => {
+    keys.serverKey = true;
+    await createRun({ runId: 'run:k1', root: ROOT, request: request('k1', 'freerouter') });
+    const askForKey = vi.fn(async () => undefined);
+    expect(await resumeGoals(Date.now() + 60_000, runAgain, askForKey)).toEqual(['k1']);
+    expect(askForKey).not.toHaveBeenCalled();
+    const record = await loadRun('k1');
+    expect(record?.note).toMatch(/Resumed with the stored key for freerouter/);
+    expect(record?.keyTyped).toBe(true);
+    const onDisk = readdirOf(stateDir).map((name) => readFileOf(stateDir, name)).join('\n');
+    expect(onDisk).not.toContain('secret-key-value');
+  });
+
+  it('with no stored key it asks once, and a second restart does not ask again', async () => {
+    keys.serverKey = false;
+    await createRun({ runId: 'run:k2', root: ROOT, request: request('k2', 'freerouter') });
+    const askForKey = vi.fn(async () => undefined);
+    expect(await resumeGoals(Date.now() + 60_000, runAgain, askForKey)).toEqual([]);
+    expect(askForKey).toHaveBeenCalledTimes(1);
+    expect(await loadRun('k2')).toMatchObject({ status: 'waiting', keyAsked: true });
+    // The run is waiting now, so a further restart leaves it alone: the question is not repeated.
+    expect(await resumeGoals(Date.now() + 120_000, runAgain, askForKey)).toEqual([]);
+    expect(askForKey).toHaveBeenCalledTimes(1);
+  });
+});
+
+function readdirOf(dir: string): string[] {
+  return readdirSync(dir, { recursive: true }).map(String);
+}
+function readFileOf(dir: string, name: string): string {
+  try {
+    return readFileSync(path.join(dir, name), 'utf8');
+  } catch {
+    return '';
+  }
+}

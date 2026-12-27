@@ -10,6 +10,8 @@ import { takeFinishRequest } from '../finishRequest';
 import { waitWhilePaused } from '../pauseSwitch';
 import type { CodeAgentContext } from '../toolExecutor';
 import { ToolBudget } from '../toolBudget';
+import { backgroundJobsOfRun } from '../backgroundJobs';
+import { helpersForRun } from '../helperBoard';
 
 /** Checks in a row with nothing done in between before the goal waits and then tries another way. */
 export const MAX_IDLE_CHECKS = 3;
@@ -109,6 +111,63 @@ async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>
   }
 }
 
+/** Minutes of running work before a check-in, then every WORK_CHECK_EVERY_MIN minutes from the second one. */
+export const WORK_CHECK_INS_MIN = [30, 60];
+const WORK_CHECK_EVERY_MIN = 120;
+
+/** A command that has printed nothing for this long no longer holds the goal: it may be a server, which never ends. */
+const JOB_QUIET_MIN = 3;
+/** Nor does one that goes on printing past this. */
+const JOB_WAIT_MAX_MIN = 30;
+
+export interface RunningWork {
+  jobs: string[];
+  helpers: string[];
+  /** Characters the jobs have printed so far: when it stops growing, they are quiet. */
+  printed?: number;
+}
+
+/** The background commands and helpers of a run that are still at work. */
+export function runningWork(runId: string): RunningWork {
+  const running = backgroundJobsOfRun(runId).filter((job) => !job.done);
+  const jobs = running.map((job) => `command ${job.jobId}: ${job.command.slice(0, 80)}`);
+  const helpers = (helpersForRun(runId)?.views() ?? []).filter((view) => view.state === 'running').map((view) => `helper ${view.id}`);
+  return { jobs, helpers, printed: running.reduce((sum, job) => sum + (job.totalChars ?? job.output.length), 0) };
+}
+
+/**
+ * The goal is not judged while a background command or helper of its run is still at work: the judge would read a result that is
+ * not in yet. A helper is waited for until it ends. A command is waited for while it prints, up to a limit: a development server
+ * never ends. A check-in says so at 30 minutes, at an hour, then every two hours.
+ */
+export async function waitForRunningWork(ctx: CodeAgentContext, options: { signal?: AbortSignal; unitMs: number; work?: (runId: string) => RunningWork }): Promise<'clear' | 'aborted'> {
+  const work = options.work ?? runningWork;
+  const started = Date.now();
+  const poll = Math.max(1, Math.min(15_000, options.unitMs / 4));
+  let checkIns = 0;
+  let printed = -1;
+  let printedAt = started;
+  for (;;) {
+    const current = work(ctx.runId);
+    if ((current.printed ?? 0) !== printed) {
+      printed = current.printed ?? 0;
+      printedAt = Date.now();
+    }
+    const jobsHold = Date.now() - printedAt < JOB_QUIET_MIN * options.unitMs && Date.now() - started < JOB_WAIT_MAX_MIN * options.unitMs;
+    const items = [...(jobsHold ? current.jobs : []), ...current.helpers];
+    if (!items.length) return 'clear';
+    if (options.signal?.aborted) return 'aborted';
+    const minutes = (Date.now() - started) / options.unitMs;
+    const nextDue = checkIns === 0 ? WORK_CHECK_INS_MIN[0]! : checkIns === 1 ? WORK_CHECK_INS_MIN[1]! : WORK_CHECK_INS_MIN[1]! + WORK_CHECK_EVERY_MIN * (checkIns - 1);
+    if (minutes >= nextDue) {
+      checkIns += 1;
+      const title = `Still waiting for ${items.length} background ${items.length === 1 ? 'item' : 'items'} before judging the goal (${Math.round(minutes)} min): ${items.slice(0, 3).join('; ')}`;
+      await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:work`, title, phase: 'goal_check', status: 'running', createdAt: Date.now() } });
+    }
+    await abortableSleep(poll, options.signal ?? new AbortController().signal).catch(() => undefined);
+  }
+}
+
 /** What an agent that stopped short is told: the tests that fail, when a run of them says so. Its own words back to it moved nothing (mission 5). */
 function unfinished(loop: CodeAgentLoop, summary: string): string {
   const failing = loop.failingTests();
@@ -145,6 +204,8 @@ export async function driveToGoal(input: {
   tellStuck?: (runId: string, note: string) => Promise<void>;
   /** One minute, except in tests. */
   waitUnitMs?: number;
+  /** What is still at work in the run, except in tests. */
+  runningWork?: (runId: string) => RunningWork;
 }): Promise<CodeAgentLoopResult> {
   const { goal, loop, ctx, options, signal } = input;
   const judge = input.judge ?? judgeGoal;
@@ -176,6 +237,8 @@ export async function driveToGoal(input: {
       await settle(goal.sessionId, 'failed', result.summary, ctx.emitRuntime, ctx.runId);
       return result;
     }
+    // The judge waits for background commands and helpers of this run: it must read their results, not what came before them.
+    if ((await waitForRunningWork(ctx, { signal, unitMs: input.waitUnitMs ?? 60_000, work: input.runningWork })) === 'aborted') return { ...result, stopReason: 'aborted' };
     await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: 'Checking the goal', phase: 'goal_check', status: 'running', createdAt: Date.now() } });
     let verdict: GoalVerdict | null;
     try {

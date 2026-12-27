@@ -13,7 +13,7 @@
  *   - Stop, when the agent says it is done. Exit 2 or a block decision sends it back to work with the reason, at
  *     most MAX_STOP_BLOCKS times a run so a hook cannot hold a run forever. A hook that itself fails or times out
  *     does not trap the run.
- * PreCompact hooks are accepted in the file and reported as not run.
+ * PreCompact hooks run before an automatic compaction; exit 2 or a block decision postpones it once (codeAgentLoop.ts).
  *
  * The command gets the event as JSON on stdin, runs in the project root, and sees a scrubbed environment (no
  * caller variables such as tokens). Its output is shown to the model as data, capped in size.
@@ -570,6 +570,8 @@ export async function runPromptHooks(
       const decision = parseHookDecision(result.stdout);
       if (decision?.decision === 'block') {
         if (event === 'UserPromptSubmit') return { block: true, reason: decision.reason ?? 'A UserPromptSubmit hook stopped this prompt.' };
+        // A PreCompact block postpones the compaction once (codeAgentLoop.ts holds it); the caller decides.
+        if (event === 'PreCompact') return { block: true, reason: decision.reason ?? 'A PreCompact hook asked to wait.' };
         notices.push(`${event} hook answered "block", which a ${event} hook cannot do.`);
       } else if (decision || event === 'PreCompact') {
         // An "approve" decision carries no context, and a PreCompact hook runs for what it does (saving notes), not for what it prints.
@@ -580,6 +582,8 @@ export async function runPromptHooks(
       }
     } else if (result.code === 2 && event === 'UserPromptSubmit') {
       return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A UserPromptSubmit hook stopped this prompt.' };
+    } else if (result.code === 2 && event === 'PreCompact') {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A PreCompact hook asked to wait.' };
     } else if (result.code === 2) {
       notices.push(`${event} hook exited with code 2: ${cleanText(result.stderr || result.stdout) || 'no reason given'}.`);
     } else {

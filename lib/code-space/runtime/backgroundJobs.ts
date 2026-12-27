@@ -49,6 +49,14 @@ export function onJobEvent(jobId: string, listener: () => void): () => void {
   return () => void jobEvents.off(jobId, listener);
 }
 
+/** One job changes hands and the run's other jobs stay with it: a monitor keeps the command it watches when its run ends. */
+export function adoptJob(jobId: string, toRunId: string): void {
+  const job = jobs.get(jobId);
+  if (job) job.runId = toRunId;
+  const control = jobControllers.get(jobId);
+  if (control) control.runId = toRunId;
+}
+
 /** A conversation goes on in a new run: the jobs it left running are that run's now. */
 export function adoptJobs(fromRunId: string, toRunId: string): void {
   for (const job of jobs.values()) if (job.runId === fromRunId) job.runId = toRunId;

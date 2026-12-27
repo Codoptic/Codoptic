@@ -2,13 +2,14 @@ import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type { ToolCall } from '@/lib/agent/providers';
 import { processShared } from '@/lib/processShared';
-import { getBackgroundJob, waitForJob } from '../backgroundJobs';
+import { adoptJob, backgroundJobsOfRun, getBackgroundJob, stopJobsOf, waitForJob } from '../backgroundJobs';
 import { isInsideReal } from '../realPath';
 import { hasEnded, readRunRecord } from '../runIndex';
 import { getRunAbortSignal } from '../runAbortRegistry';
 import { onMessageArrival } from '../steerQueue';
 import { safeTest } from '../safeRegex';
-import { cancelWake, duration } from '../wakes/dispatcher';
+import { cancelWake, duration, wakeFromPullRequest } from '../wakes/dispatcher';
+import { monitorsOf, startMonitor, stopMonitor, type MonitorDeps } from '../wakes/monitors';
 import type { Wake } from '../wakes/store';
 import type { CodeAgentContext, ToolExecutionResult } from './context';
 import { stampOf } from './fileStamp';
@@ -109,3 +110,67 @@ async function here(input: { ms: number; jobId?: string; from?: number; pattern:
 }
 
 export const localTime = (at: number): string => new Date(at).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+/** The owner a monitor's job is handed to when its run ends, so the run ending does not stop the watch. */
+const monitorOwner = (id: string) => `monitor:${id}`;
+const monitorDeps: MonitorDeps = { now: () => Date.now(), wake: (sessionId, runId, message, notice) => wakeFromPullRequest(sessionId, runId, message, notice) };
+
+/**
+ * `monitor`: watches a background command's output, a file, or a command run at an interval, and wakes the conversation with each
+ * batch of new lines until it is stopped. The command at an interval goes through run_command, so approvals and policy apply.
+ */
+export async function monitorTool(call: ToolCall, ctx: CodeAgentContext, host: unknown, run: (host: unknown, call: ToolCall, ctx: CodeAgentContext) => Promise<ToolExecutionResult>): Promise<ToolExecutionResult> {
+  if (ctx.isSubagent) return refuse('A helper cannot start a monitor. Report what to watch, and the agent that started you will watch it.');
+  const input = call.input;
+  const stopId = str(input.stop).trim();
+  if (stopId) {
+    const stopped = await stopMonitor(ctx.sessionId, stopId);
+    if (!stopped) return refuse(`No monitor ${stopId} in this conversation. monitor {"list":true} shows them.`);
+    if (stopped.ownsJob && stopped.jobId) stopJobsOf(monitorOwner(stopped.id));
+    return { content: `Stopped monitor ${stopped.id}: ${stopped.reason}` };
+  }
+  if (input.list === true) {
+    const mine = await monitorsOf(ctx.sessionId);
+    if (!mine.length) return { content: 'No monitors are running in this conversation.' };
+    return { content: mine.map((monitor) => `${monitor.id}  ${monitor.kind === 'job' ? `job ${monitor.jobId}` : monitor.path}  ${monitor.reason}`).join('\n') };
+  }
+  const reason = str(input.reason).trim();
+  if (!reason) return refuse('Say in reason what the monitor watches for and what you will do with it.');
+  const jobId = str(input.jobId).trim();
+  const file = str(input.path).trim();
+  const command = str(input.command).trim();
+  const pattern = str(input.pattern).trim() || undefined;
+  const every = typeof input.everyMinutes === 'number' ? input.everyMinutes : 0;
+  const given = [jobId, file, command].filter(Boolean).length;
+  if (given !== 1) return refuse('Give exactly one of jobId (a background job of this run), path (a file or folder in the project) or command (with everyMinutes).');
+  if (pattern && !jobId) return refuse('A pattern goes with jobId: it picks which lines wake the conversation.');
+  if (pattern && !safeTest(pattern, 'm', '')) return refuse(`The pattern "${pattern}" is not a usable regular expression.`);
+  const base = { sessionId: ctx.sessionId, runId: ctx.runId, projectRoot: ctx.root, projectName: ctx.projectId, reason: reason.slice(0, 600) };
+  if (file) {
+    if (path.isAbsolute(file) || !isInsideReal(ctx.root, path.join(ctx.root, file))) return refuse('path has to be a file or folder in this project, from its root.');
+    const monitor = await startMonitor({ ...base, id: monitorId(), source: { kind: 'file', path: file } }, monitorDeps);
+    return { content: `Watching ${monitor.path} from now. Each change wakes this conversation. Stop it with monitor {"stop":"${monitor.id}"}.` };
+  }
+  if (jobId) {
+    const job = getBackgroundJob(jobId);
+    if (!job || job.runId !== ctx.runId) return refuse(`No background job "${jobId}" in this run. job_list shows them.`);
+    const id = monitorId();
+    adoptJob(jobId, monitorOwner(id));
+    const monitor = await startMonitor({ ...base, id, source: { kind: 'job', jobId, pattern } }, monitorDeps);
+    return { content: `Watching job ${jobId}${pattern ? ` for /${pattern}/` : ''}. New lines wake this conversation in batches. It stops when the job ends. Stop it sooner with monitor {"stop":"${monitor.id}"}.` };
+  }
+  if (!(every >= 1)) return refuse('A command needs everyMinutes (1 or more): how often it runs.');
+  const minutes = Math.min(1440, Math.round(every));
+  const id = monitorId();
+  // Each time, the lines its last run did not print: a check that goes from passing to failing and back is news both times.
+  const script = `: "codoptic monitor ${id}"; last=$(mktemp "\${TMPDIR:-/tmp}/codoptic-monitor.XXXXXX"); now=$(mktemp "\${TMPDIR:-/tmp}/codoptic-monitor.XXXXXX"); while :; do ( ${command}\n) > "$now" 2>&1; grep -vxFf "$last" "$now"; cp "$now" "$last"; sleep ${minutes * 60}; done`;
+  const started = await run(host, { id: `${call.id}-run`, name: 'run_command', input: { command: script, background: true, reason } }, ctx);
+  if (started.isError) return started;
+  const job = backgroundJobsOfRun(ctx.runId).filter((item) => item.command.includes(`codoptic monitor ${id}`)).at(-1);
+  if (!job) return refuse('The command started, but its job could not be found, so the monitor was not set.');
+  adoptJob(job.jobId, monitorOwner(id));
+  const monitor = await startMonitor({ ...base, id, source: { kind: 'job', jobId: job.jobId, ownsJob: true } }, monitorDeps);
+  return { content: `Running "${command.slice(0, 120)}" every ${minutes} min. Lines that its last run did not print wake this conversation. Stop it with monitor {"stop":"${monitor.id}"}.` };
+}
+
+const monitorId = (): string => `mon-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;

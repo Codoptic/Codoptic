@@ -6,6 +6,7 @@ import { IconButton } from '@/components/ui';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
 import { whenIt } from '@/lib/code-space/wakeTime';
 import type { WakeView } from '@/lib/code-space/runtime/wakes/store';
+import { LoopJournal } from './LoopJournal';
 
 const LOOK_MS = 15_000;
 
@@ -55,6 +56,7 @@ export function WakeStrip({ sessionId, running }: { sessionId?: string; running:
       <span className="min-w-0 flex-1">
         <span className="font-medium text-ink-200">{running ? 'Wakes' : 'Asleep, wakes'} {whenIt(wake)}</span>
         <span className="block truncate text-ink-400" title={wake.reason}>{wake.reason}</span>
+        <LoopJournal sessionId={wake.sessionId} />
         {error && <span role="alert" className="block text-danger">{error}</span>}
       </span>
       {!running && <IconButton icon={Sunrise} label="Wake now" tone="go" disabled={busy} onClick={() => void act('wake')} />}

@@ -25,7 +25,7 @@ const RESUME_MESSAGE =
  * with the old process, so nobody could answer it. A run a person stopped, or one that asked in words, is not started. Pause all
  * holds every restart until it is turned off. Returns the sessions it started.
  */
-export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void> = runGoalAgain): Promise<string[]> {
+export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord, unanswered: ParkedToolCall[]) => Promise<void> = runGoalAgain, askForKey: (goal: GoalRecord) => Promise<void> = askOnceForKey): Promise<string[]> {
   if (isPaused()) return [];
   const started: string[] = [];
   for (const goal of await listGoals()) {
@@ -63,7 +63,18 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
         record.status = 'waiting';
         record.note = 'The server stopped, and this run needs its API key again. The key was given only with the request and is not kept, so start it again from the page to go on.';
       }).catch(() => undefined);
+      // Asked once, with an alert: a second restart does not ask again.
+      if (!next.keyAsked) {
+        await updateOwnRecord(next, (record) => { record.keyAsked = true; }).catch(() => undefined);
+        await askForKey(next).catch((error: unknown) => console.error('[goal] key question not sent', error instanceof Error ? error.message : error));
+      }
       continue;
+    }
+    // The key typed with the request is gone, but the server holds one for this provider: the run goes on with it, and says so.
+    if (next.keyTyped && next.request.providerId !== 'local') {
+      await updateOwnRecord(next, (record) => {
+        record.note = `Resumed with the stored key for ${next.request.providerId}. The key typed with the request was not kept.`;
+      }).catch(() => undefined);
     }
     started.push(goal.sessionId);
     void run(next, unanswered).catch((error: unknown) => {
@@ -81,6 +92,13 @@ export async function resumeGoals(startedBefore: number, run: (goal: GoalRecord,
 function isRunLive(runId: string): boolean {
   const signal = getRunAbortSignal(runId);
   return signal !== undefined && !signal.aborted;
+}
+
+/** The one question after a restart that needs a key: an alert, through the usual channels. */
+async function askOnceForKey(goal: GoalRecord): Promise<void> {
+  if (!goal.runId) return;
+  const { alertPerson } = await import('@/lib/alerts/service');
+  await alertPerson(goal.runId, `Codoptic stopped, and this run needs its ${goal.request.providerId} API key again. The key was typed with the request and is not kept. Start the run from the page to go on.`, 'urgent');
 }
 
 /** Whether a run can reach its model without a key from the request: a server key, or a provider that needs none. */
