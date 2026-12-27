@@ -4,7 +4,7 @@ import { McpManager, type HeldMcpTool } from './manager';
 import { defaultTokenStore, issuerIdentity, LoopbackOAuthProvider, TokenStore, tokenKey } from './oauth';
 import { createPinnedFetch } from './ssrf';
 import { moveLiteralHeaders, USER_MCP_FILE } from './userServers';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
+import type { FetchLike } from '@modelcontextprotocol/client';
 
 /**
  * Where a login would send the browser. A run never starts a login (it has no one to ask); the address only has to be a valid

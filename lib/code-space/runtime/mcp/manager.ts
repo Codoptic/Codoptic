@@ -10,8 +10,8 @@ import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
 import { annotationPhrases, type McpToolAnnotations } from './annotations';
-import type { FetchLike } from '@modelcontextprotocol/sdk/shared/transport.js';
-import type { OAuthClientProvider } from '@modelcontextprotocol/sdk/client/auth.js';
+import type { FetchLike } from '@modelcontextprotocol/client';
+import type { OAuthClientProvider } from '@modelcontextprotocol/client';
 
 /**
  * Owns the MCP servers for one run (MCP audit F1, F3, F6, F15, F18, F21). A server starts only when the workspace is
