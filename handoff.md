@@ -1,6 +1,6 @@
 # Handoff: Codoptic (production quality, browser and Mac control)
 
-_Written: 26 December 2026. Replaces the 25 December handoff (in git history). Focus: general continuation._
+_Written: 27 December 2026. Replaces the 26 December handoff (in git history). Focus: general continuation._
 
 **Start here:** every feature the user asked for is built and proven live. The work left is speed and long runs: see the newest entries of `.goal-loop/production-journal.jsonl`, then section 6.
 
@@ -22,10 +22,21 @@ _Written: 26 December 2026. Replaces the 25 December handoff (in git history). F
 - Every code run is checked by an independent tester that sees the request, not the agent's tests (`lib/code-space/runtime/independentTests`).
 - A goal starts from its facts and a checklist. When it is stuck, it starts again from a summary and is told which tests fail (`run/goalDriver.ts`, `startAfresh` in `codeAgentLoop.ts`). Unit-tested only; no live goal has used it yet.
 
+### 27 December: the seven-part request
+- Phone (`components/phone`): sessions by their own names with search and archive, a new session that opens as a chat (folder explorer over the Mac, new project, branch, mode, model), slash commands, research reports. Live and checked on a simulated phone; not yet confirmed by the user.
+- Agent: worktrees and pull requests, deep research run by Codoptic with claims checked against sources, reverse engineering (`own readers`, then REA), helpers with lanes that report and ask, tool servers with sign-in and plugins, a live browser view, monitors, a loop journal and waits that survive a restart.
+- The person's own messages are kept in the app's state (`personMessageLog.ts`) and copied into `.agent/` only when a summary has no room for them. Removing a session from the phone deletes its history for good; archiving keeps it.
+- Tests: 6,390 passed, 2 skipped, type check and build clean at d76c6da.
+- FreeRouter's Vercel deployment and the live dls site answer 402 `DEPLOYMENT_DISABLED` (billing; only the user can fix it). Meanwhile FreeRouter runs on this Mac at 127.0.0.1:3400, set by `FREE_ROUTER_BASE_URL` in `.env.local`. Nothing starts it after a restart: `npx next start -H 127.0.0.1 -p 3400` in its folder.
+- Not finished: contradicting sources in research, conflict and rewind screens for git, two-step approval of a new tool server, prompts from tool servers in the slash menu, memoised checks, a headless mode, split view.
+- REA needs Node 24.22.1 or newer; this Mac has 24.11.1.
+
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
 - A goal or self-waking run ends when the work is done, not on a time or budget. Paid providers keep their dollar limits. Messages between runs are delivered at once and can approve nothing.
-- DuckDuckGo search is off until the user turns it on, and it currently refuses automated searches. Do not work around that.
+- Search: the user's own keys, FreeRouter, SearXNG in Docker (`codoptic-searxng`, this Mac only) and DuckDuckGo, which is on by the user's choice. On this network DuckDuckGo's hosts time out. Never work around a bot check. Measured: FreeRouter 20 of 20 questions (2.6 s), SearXNG 17 of 20 (0.4 s).
+- No spending cap on paid providers, and email or ntfy may approve critical actions: both asked again on 27 December, both kept as they are. Do not ask again.
+- A pull request Codoptic opened may be repaired by it (3 tries per problem). It never merges and never force-pushes to main.
 - Restart the user's Codoptic only between runs, and never run `next build` in this checkout while it is serving from `.next`.
 - An email reply may approve anything, critical commands included (user's choice). Only the newest mail stamp proves the sender.
 - Code on the command line (`node -e`) runs unasked in the sandbox with the network off. Approving it used to run it outside the sandbox. A secret file it names still asks. `lib/code-space/runtime/shell/policy.ts` (`offlineInstead`). The user confirmed this on 25 December 2026.
@@ -49,6 +60,16 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 
 - The 0 was four requests in a row that ran to FreeRouter's 278 s limit with nothing sent. The silence limit fired once in each of the four "after 2" runs, and each recovered.
 - Model replies are 91 to 95% of the time in "after 2" (58 to 85 turns), so the remaining gap is turn count and model speed.
+
+**27 December, build 48fd7bc** (Nemotron Super VL, 30-minute limit, two runs each; before the last merges):
+
+| Module | Codoptic | Claude Code (haiku) | Codex (gpt-luna-6) |
+|---|---|---|---|
+| writer-score | 15/15 in 846 and 507 s | 15/15 in 191 and 222 s | 15/15 in 107 and 136 s |
+| dls-optimize | 19/19 in 1,690 and 1,801 s | 19/19 in 333 and 346 s | 19/19 in 265 and 284 s |
+| fretboard-guards | 79 and 85/122, both cut off | 107 and 115/122 in 782 and 858 s | 60 and 73/122 in 334 and 428 s |
+
+Quality is level on the small modules and between Codex and Claude on the large one. Time is still 2 to 6 times Claude's.
 
 ## 5. Gotchas and open items
 - **A check of ours damaged a real project (26 December, `dls`).** The independent check listed "demands" read out of function names, and the agent changed `statValue` and pushed it. Undone with the user's approval (`dls` 8c62a9d; two players shown again). Since `d224eda` every point must quote the request (`saidIn`, checked in code) and a fault the code already had counts only when the request asks for that to change (`asBefore`). Replaying the same request finds nothing to check, twice. Still imperfect: on the MusicXML mission one of two faults it reported looked mistaken.
