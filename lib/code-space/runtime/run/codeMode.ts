@@ -54,7 +54,8 @@ import {
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
 } from '../codeAgentLoop';
-import { clipGoal, updateMission } from '../missionStore';
+import { clipGoal, updateMission, type MissionRecord } from '../missionStore';
+import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { stopRunJobs } from '../tools/terminalTools';
 import { isFallingAsleep } from '../tools/waitTool';
 import { formatConstitution } from '../contextAssembler';
@@ -208,6 +209,19 @@ export async function restorePendingChanges(
     if (!deleted && (now ?? '') === change.beforeContent) continue;
     ledger.set(change.path, { beforeContent: change.beforeContent, afterContent: now ?? '', deleted, existedBefore: change.existedBefore });
   }
+}
+
+/**
+ * What this message means for the mission. The first request is its goal and later ones are directions. The harness's own note after
+ * a restart is neither: taken for the goal, it told the agent for the rest of the run that its task was to carry on.
+ */
+export function noteMission(mission: Pick<MissionRecord, 'goal' | 'directions'>, prompt: string, resumed: boolean): void {
+  const at = resumed ? prompt.indexOf(RESTART_HEADING) : -1;
+  const said = (at >= 0 ? prompt.slice(0, at) : prompt).trim();
+  const fresh = !mission.goal || mission.goal.startsWith(RESTART_HEADING);
+  if (!said) return;
+  if (fresh) mission.goal = clipGoal(said);
+  else if (!resumed) mission.directions.push(clipGoal(said));
 }
 
 type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
@@ -566,7 +580,7 @@ async function runCode(
     // Same conversation: keep everything the model already read, said and did, refresh the system
     // contract (autonomy may have changed), and add the new message as the next user turn.
     loop.importThread(priorThread.messages);
-    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { mission.directions.push(clipGoal(prompt)); });
+    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => noteMission(mission, prompt, options.resumed === true));
     loop.replaceSystemPrompt(systemPromptWithMcp);
     // A run that paused to ask had already changed files; this run owns them now, so they are
     // reported and checked with its own changes (the before-state is the one from before the pause).
@@ -581,7 +595,7 @@ async function runCode(
       turns: priorThread.turns,
     });
   } else {
-    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => { if (!mission.goal) mission.goal = clipGoal(prompt); });
+    if (request.sessionId) await updateMission(root, request.sessionId, (mission) => noteMission(mission, prompt, options.resumed === true));
     loop.seed(
       systemPromptWithMcp,
       await buildCodeSeedMessage(

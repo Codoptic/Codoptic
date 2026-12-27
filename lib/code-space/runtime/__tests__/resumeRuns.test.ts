@@ -6,6 +6,7 @@ import { AgentRuntimeRequestSchema } from '../run/schemas';
 import { createGoal, createRun, loadGoal, loadRun, updateRun, type GoalRecord } from '../goalStore';
 import { closeRunRecord } from '../run/goalDriver';
 import { resumeGoals, restartMessage, MAX_RESTARTS_WITHOUT_PROGRESS } from '../goalResume';
+import { noteMission } from '../run/codeMode';
 import { saveSessionThread } from '../sessionThreadStore';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { resetPendingApprovals, restoreParkedApprovals } from '../pendingToolApproval';
@@ -83,6 +84,18 @@ describe('resuming Code-mode runs after a server stop', () => {
     expect(await restartMessage(goal, [])).toContain(asked);
     await saveSessionThread({ ...thread, messages: [{ role: 'system', content: 'rules' }, { role: 'user', content: 'Skill steps.\nHelp me clean this folder, ask some questions' }] });
     expect(await restartMessage(goal, ['One more thing.'])).toMatch(/^The server stopped[^]*One more thing\.$/);
+  });
+
+  it('never takes the restart note for the goal of the mission, and repairs one that was', () => {
+    const mission = { goal: '', directions: [] as string[] };
+    noteMission(mission, `${RESTART_HEADING} Carry on.`, true);
+    expect(mission).toEqual({ goal: '', directions: [] });
+    mission.goal = `${RESTART_HEADING} Carry on.`;
+    noteMission(mission, `Clean the folder\n\n${RESTART_HEADING} Carry on.`, true);
+    expect(mission).toEqual({ goal: 'Clean the folder', directions: [] });
+    noteMission(mission, 'Leave the photos', false);
+    noteMission(mission, `${RESTART_HEADING} Carry on.`, true);
+    expect(mission).toEqual({ goal: 'Clean the folder', directions: ['Leave the photos'] });
   });
 
   it('counts the time helpers worked, though the main agent took no turn meanwhile (goal-long2: 28 minutes counted as 27 seconds)', async () => {
