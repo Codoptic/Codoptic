@@ -3,6 +3,7 @@
 import { Check, Download, Minimize2, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { field } from '@/components/ui/Field';
 import type { SlashCommand } from '@/lib/code-space/client/commandRequests';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
@@ -26,7 +27,7 @@ async function contextRequest<T>(action: 'show' | 'compact', conversation: Conve
     body: JSON.stringify({ action, ...conversation, focus, providerId: provider.provider, model: resolveModel(provider), apiKey: resolveApiKey(provider), endpoint: provider.provider === 'local' ? (provider.localBaseUrl ?? undefined) : provider.endpoint || undefined }),
   });
   const body = (await response.json().catch(() => null)) as (T & { error?: string }) | null;
-  if (!response.ok || !body) throw new Error(body?.error ?? 'That did not work.');
+  if (!response.ok || !body) throw new Error(body?.error ?? 'Could not update the conversation. Try again.');
   return body;
 }
 
@@ -42,6 +43,8 @@ const PART_TONE = ['bg-accent', 'bg-accent-warm', 'bg-accent-cool', 'bg-ink-400'
 /** `/context` and `/usage`: how full the conversation is and what fills it, and what the last run has used. */
 export function UsageDialog({ conversation, run, onCompact, onClose }: { conversation: Conversation | null; run?: RunInfo; onCompact: () => void; onClose: () => void }) {
   const [use, setUse] = useState<ContextUse | null>(null);
+  // Shortening rewrites the older messages, so it asks first.
+  const [askShorten, setAskShorten] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { sessionId, projectRoot, runId } = conversation ?? {};
   useEffect(() => {
@@ -50,7 +53,19 @@ export function UsageDialog({ conversation, run, onCompact, onClose }: { convers
   }, [sessionId, projectRoot, runId]);
   const share = use ? Math.min(100, (use.tokens / use.window) * 100) : 0;
   return (
-    <Dialog title="Context and usage" onClose={onClose} width={520} actions={use && <Button icon={Minimize2} tone="go" onClick={onCompact}>Shorten it now</Button>}>
+    <Dialog title="Context and usage" onClose={onClose} width={520} actions={use && <Button icon={Minimize2} tone="go" onClick={() => setAskShorten(true)}>Shorten it now</Button>}>
+      <ConfirmDialog
+        open={askShorten}
+        title="Shorten this conversation?"
+        message="Older messages become a summary. The exact wording of those messages is lost."
+        confirmLabel="Shorten it"
+        tone="go"
+        onCancel={() => setAskShorten(false)}
+        onConfirm={() => {
+          setAskShorten(false);
+          onCompact();
+        }}
+      />
       <section aria-label="Room in the conversation">
         <h3 className="font-medium text-ink-100">Room in the conversation</h3>
         {problem && <p className="mt-1 text-ink-400">{problem}</p>}
@@ -198,7 +213,7 @@ export function SkillsDialog({ skills, onPick, onChanged, onClose }: { skills: r
     try {
       const response = await fetch('/api/code-space/claude-skills', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ action, id: offer.id }) });
       const said = (await response.json().catch(() => null)) as { error?: string; note?: string } | null;
-      if (!response.ok) throw new Error(said?.error ?? 'That did not work.');
+      if (!response.ok) throw new Error(said?.error ?? 'Could not change the skill. Try again.');
       if (said?.note) setProblem(said.note);
       onChanged();
     } catch (error) {

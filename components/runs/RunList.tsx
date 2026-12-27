@@ -7,9 +7,10 @@ import { whenIt } from '@/lib/code-space/wakeTime';
 import { codeSpaceSourceHref } from '@/lib/code-space/sourceLink';
 import { Button, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { needsStopAsk } from '@/components/shared/stopRule';
 import { approveCall, changeWake, refuseCall, stopRun, type BoardRun, type Outcome } from './runsApi';
 import { StateLabel } from './RunState';
-import { PAGE, clock, count, groupByDay, isWorking, needsYou, pageGroups, span } from './runsView';
+import { PAGE, ago, byConversation, clock, count, fileCount, groupByDay, isWorking, needsYou, pageGroups, shortModel, span } from './runsView';
 
 export type Act = (key: string, action: () => Promise<Outcome<unknown>>, failed: string) => void;
 export { isWorking, needsYou };
@@ -21,37 +22,53 @@ interface RowProps {
   act: Act;
 }
 
-/** One run: its state and title, the facts that explain it, and the decisions it is waiting for. The title opens the project in Code Space. */
+/** One run: the conversation's name and its state, the facts that explain it, and the decisions it is waiting for. The name opens the project in Code Space. */
 function RunRow({ run, now, busy, act }: RowProps) {
   /** A grant that lasts the rest of the run asks first, as it does in Code Space. */
   const [grant, setGrant] = useState<{ id: string; site: boolean } | null>(null);
+  /** A run that has worked for a while asks before it stops. */
+  const [askStop, setAskStop] = useState(false);
   const elapsed = (run.endedAt ?? now) - run.startedAt;
+  const name = run.name ?? run.title;
+  // The request's first line is the second line only when it says something the name does not.
+  const asked = run.title !== name ? run.title : null;
   const facts = [
     run.projectName,
-    run.model,
-    `started ${clock(run.startedAt)}`,
+    ago(run.startedAt, now),
     run.endedAt ? span(elapsed) : `${span(elapsed)} so far`,
+    run.filesChanged ? fileCount(run.filesChanged) + ' changed' : '',
+  ].filter(Boolean);
+  const more = [
+    run.model ? shortModel(run.model) : '',
+    `started ${clock(run.startedAt)}`,
     run.turns ? `${run.turns} turns` : '',
     run.tokens ? `${count(run.tokens)} tokens` : '',
-    run.filesChanged ? `${run.filesChanged} ${run.filesChanged === 1 ? 'file' : 'files'} changed` : '',
   ].filter(Boolean);
   const href = codeSpaceSourceHref({ root: run.projectRoot, file: '', line: null });
   return (
     <li className="border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <StateLabel state={run.approvals.length ? 'waiting' : run.state === 'done' && run.needsLook ? 'look' : run.state} />
+          {/* The name and the state share one row: the state always sits in the same place, whatever the length of the name. */}
+          <div className="flex min-w-0 items-center gap-3">
             <Link
               href={href}
-              title={run.title}
-              className="ui-row inline-block min-w-0 max-w-full truncate rounded py-1 text-sm leading-6 [@media(pointer:coarse)]:leading-9 text-ink-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+              title={name}
+              className="ui-row inline-block min-w-0 flex-1 truncate rounded py-1 text-sm leading-6 [@media(pointer:coarse)]:leading-9 text-ink-100 underline-offset-4 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
             >
-              {run.title}
+              {name}
               <span className="sr-only"> in {run.projectName}</span>
             </Link>
+            <span className="shrink-0">
+              <StateLabel state={run.approvals.length ? 'waiting' : run.state === 'done' && run.needsLook ? 'look' : run.state} />
+            </span>
           </div>
+          {asked && <p className="truncate text-[13px] text-ink-300" title={asked}>{asked}</p>}
           <p className="mt-0.5 text-[13px] text-ink-400 tabular-nums">{facts.join(' · ')}</p>
+          <details className="mt-0.5 text-[13px] text-ink-400">
+            <summary className="ui-row inline-flex cursor-pointer items-center gap-1 rounded py-1 hover:text-ink-200">Details</summary>
+            <p className="tabular-nums">{more.join(' · ')}</p>
+          </details>
           {(run.wentOn || run.note) && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-300">{run.wentOn ? 'The conversation carried on in a later run.' : run.wake ? `Wakes ${whenIt(run.wake)}: ${run.wake.reason}` : run.state === 'asleep' ? 'Its wait was called off.' : run.note}</p>}
         </div>
         {run.wake && (
@@ -64,13 +81,24 @@ function RunRow({ run, now, busy, act }: RowProps) {
           <IconButton
             icon={Square}
             label="Stop run"
-            tip={`Stop this run (${run.title})`}
+            tip={`Stop this run (${name})`}
             tone="stop"
             disabled={busy === run.runId}
-            onClick={() => act(run.runId, () => stopRun(run.runId), 'The run could not be stopped.')}
+            onClick={() => (needsStopAsk(run.startedAt, now) ? setAskStop(true) : act(run.runId, () => stopRun(run.runId), 'The run could not be stopped.'))}
           />
         )}
       </div>
+      <ConfirmDialog
+        open={askStop}
+        title="Stop this run?"
+        message={`${name} has worked for ${span(elapsed)}. Edits already made stay. You can send a message later to carry on.`}
+        confirmLabel="Stop the run"
+        onCancel={() => setAskStop(false)}
+        onConfirm={() => {
+          setAskStop(false);
+          act(run.runId, () => stopRun(run.runId), 'The run could not be stopped.');
+        }}
+      />
       <ConfirmDialog
         open={grant !== null}
         title={grant?.site ? 'Allow this site for this run?' : 'Approve this action for this run?'}
@@ -136,6 +164,31 @@ export function SectionHead({ title, count: total, open, onToggle, id }: { title
   );
 }
 
+/** The newest run of a conversation, with its older runs folded under it. */
+function ConversationRuns({ runs, now, busy, act }: { runs: BoardRun[]; now: number; busy: string | null; act: Act }) {
+  const [head, ...older] = runs;
+  if (!head) return null;
+  return (
+    <>
+      <RunRow run={head} now={now} busy={busy} act={act} />
+      {older.length > 0 && (
+        <li className="pb-3 pl-6">
+          <details>
+            <summary className="ui-row inline-flex cursor-pointer items-center gap-1 rounded py-1 text-[13px] text-ink-300 hover:text-ink-100">
+              {older.length} earlier {older.length === 1 ? 'run' : 'runs'} of this conversation
+            </summary>
+            <ul>
+              {older.map((run) => (
+                <RunRow key={run.runId} run={run} now={now} busy={busy} act={act} />
+              ))}
+            </ul>
+          </details>
+        </li>
+      )}
+    </>
+  );
+}
+
 /** A short list that is always open: what needs you, or what is working now. */
 export function RunGroup({ title, empty, runs, now, busy, act }: { title: string; empty?: string; runs: BoardRun[]; now: number; busy: string | null; act: Act }) {
   if (!runs.length && !empty) return null;
@@ -145,8 +198,8 @@ export function RunGroup({ title, empty, runs, now, busy, act }: { title: string
       <SectionHead id={id} title={title} count={runs.length} open />
       {runs.length ? (
         <ul>
-          {runs.map((run) => (
-            <RunRow key={run.runId} run={run} now={now} busy={busy} act={act} />
+          {byConversation(runs).map((group) => (
+            <ConversationRuns key={group[0]!.sessionId} runs={group} now={now} busy={busy} act={act} />
           ))}
         </ul>
       ) : (
@@ -172,8 +225,8 @@ export function FinishedRuns({ runs, now, busy, act }: { runs: BoardRun[]; now: 
             <div key={group.key} className="pt-2">
               <h3 className="text-[13px] font-medium text-ink-300">{group.label}</h3>
               <ul>
-                {group.runs.map((run) => (
-                  <RunRow key={run.runId} run={run} now={now} busy={busy} act={act} />
+                {byConversation(group.runs).map((conversation) => (
+                  <ConversationRuns key={conversation[0]!.sessionId} runs={conversation} now={now} busy={busy} act={act} />
                 ))}
               </ul>
             </div>

@@ -1,10 +1,10 @@
 'use client';
 
 import { useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { LayoutTemplate, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useDiagramStore } from '@/lib/state/store';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
-import { IconButton } from '@/components/ui';
+import { IconButton, Menu, Tooltip } from '@/components/ui';
 import codopticExample from '../../examples/codoptic-how-it-works.txt';
 import flowExample from '../../examples/flow.txt';
 import tinyExample from '../../examples/tiny-flow.txt';
@@ -158,24 +158,23 @@ export function ExampleLoader() {
 
       {generatedProjects.length > 0 && <span aria-hidden className="h-5 w-px shrink-0 bg-ink-700" />}
 
-      {DEFAULT_PROJECTS.map((proj) => {
-        const isActive = activeProjectId === proj.id;
-        return (
-          <button
-            key={proj.id}
-            type="button"
-            aria-pressed={isActive}
-            onClick={() => loadProject({ id: proj.id, dsl: proj.dsl })}
-            className={`surface-transition ui-target shrink-0 rounded-md border px-2.5 py-1.5 text-[13px] ${
-              isActive
-                ? 'border-accent/60 bg-accent/10 text-ink-100'
-                : 'border-ink-700 bg-ink-900 text-ink-200 hover:border-accent/50 hover:text-ink-100'
-            }`}
-          >
-            {proj.label}
-          </button>
-        );
-      })}
+      <Menu
+        label="Start from a template"
+        align="start"
+        items={DEFAULT_PROJECTS.map((proj) => ({
+          id: proj.id,
+          label: proj.label,
+          checked: activeProjectId === proj.id,
+          onSelect: () => loadProject({ id: proj.id, dsl: proj.dsl }),
+        }))}
+        trigger={(props) => (
+          <Tooltip text="Start from a template">
+            <button {...props} type="button" aria-label="Start from a template" className="ui-target inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-ink-700 bg-ink-900 text-ink-300 hover:bg-ink-800 hover:text-ink-100">
+              <LayoutTemplate size={16} strokeWidth={1.9} aria-hidden />
+            </button>
+          </Tooltip>
+        )}
+      />
 
       <ConfirmDialog
         open={pendingDeleteId !== null}

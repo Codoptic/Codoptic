@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { asListed, moveConversations, onConversationListChange, removeConversations, renameConversation } from '../conversationList';
 import type { RunIndexRecord } from '../runIndex';
 
@@ -50,4 +50,18 @@ it('tells who listens when the list changes', async () => {
   stop();
   await renameConversation('one', 'Another');
   expect(heard).toHaveBeenCalledTimes(1);
+});
+
+describe('conversationNames', () => {
+  it('names every run of a conversation alike: the given name, else what it was first asked', async () => {
+    const { conversationNames } = await import('../conversationList');
+    const runs = [
+      { sessionId: 'a', startedAt: 2, title: 'GAPS FILLING:' },
+      { sessionId: 'a', startedAt: 1, title: 'Fix the seed' },
+      { sessionId: 'b', startedAt: 3, title: 'Other' },
+    ];
+    expect(conversationNames(runs, {}).get('a')).toBe('Fix the seed');
+    expect(conversationNames(runs, { a: 'fb-gaps' }).get('a')).toBe('fb-gaps');
+    expect(conversationNames(runs, {}).get('b')).toBe('Other');
+  });
 });

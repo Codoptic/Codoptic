@@ -30,6 +30,11 @@ function findButton(label: string) {
   return Array.from(container?.querySelectorAll('button') ?? []).find((button) => button.getAttribute('aria-label') === label);
 }
 
+/** A run that has worked for a while asks before it stops: the person's yes is the confirm button. */
+function confirmStop() {
+  Array.from(document.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Stop the run')?.click();
+}
+
 afterEach(() => {
   if (root) act(() => root?.unmount());
   container?.remove();
@@ -64,6 +69,9 @@ describe('ActiveRunsNotice', () => {
     const stop = findButton('Stop run in Alpha');
     await act(async () => {
       stop?.click();
+    });
+    await act(async () => {
+      confirmStop();
     });
 
     const [cancelUrl, cancelInit] = fetchMock.mock.calls[1] ?? [];
@@ -178,6 +186,9 @@ describe('ActiveRunsNotice variant "always"', () => {
     await act(async () => {
       findButton('Stop run in Alpha')?.click();
     });
+    await act(async () => {
+      confirmStop();
+    });
 
     const [cancelUrl, cancelInit] = fetchMock.mock.calls[1] ?? [];
     expect(cancelUrl).toBe('/api/code-space/runs/run-alpha/cancel');
@@ -201,6 +212,9 @@ describe('ActiveRunsNotice variant "always"', () => {
     });
     await act(async () => {
       findButton('Stop run in Alpha')?.click();
+    });
+    await act(async () => {
+      confirmStop();
     });
 
     expect(rendered.querySelector('[role="alert"]')?.textContent).toContain('Run already finished');

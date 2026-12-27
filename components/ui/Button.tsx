@@ -58,9 +58,11 @@ interface IconButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 
 
 export function IconButton({ icon: Icon, label, tip, shortcut, tone = 'plain', filled = false, size = 'md', busy = false, pressed, side, className = '', disabled, type = 'button', ref, ...rest }: IconButtonProps) {
   const look = pressed ? 'bg-accent/15 text-accent' : filled ? FILLED[tone] : QUIET[tone];
+  // A disabled control with a tip keeps keyboard focus, so the tip can say why it is off. Without a tip it is disabled as usual.
+  const held = busy || (Boolean(disabled) && tip !== undefined);
   return (
     <Tooltip text={tip ?? label} shortcut={shortcut} side={side}>
-      <button {...rest} {...busyGuard(busy, rest.onClick)} ref={ref} type={type} aria-label={label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} className={`ui-target ${BASE} ${size === 'sm' ? 'h-8 w-8' : 'h-9 w-9'} ${look} ${className}`}>
+      <button {...rest} {...(held ? busyGuard(true, rest.onClick) : { onClick: rest.onClick })} ref={ref} type={type} aria-label={label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={held ? undefined : disabled} className={`ui-target ${BASE} ${size === 'sm' ? 'h-8 w-8' : 'h-9 w-9'} ${look} ${className}`}>
         {busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : <Icon size={size === 'sm' ? 16 : 18} strokeWidth={1.9} aria-hidden />}
       </button>
     </Tooltip>

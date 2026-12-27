@@ -1,6 +1,7 @@
 'use client';
 
 import { readableAnswers } from '@/lib/code-space/clarificationAnswers';
+import { CheckLine } from './CheckLine';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
@@ -24,6 +25,7 @@ import { APP_COMMANDS, INIT_REQUEST, parseAppCommand, loopRequest, simplifyReque
 import { RequirementChecklist } from './RequirementChecklist';
 import { Elapsed, RunHeader } from './RunHeader';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
@@ -79,6 +81,8 @@ const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, ...APP_COMMANDS]
 
 interface AgentPanelProps {
   session: CodeSpaceAgentSession | null;
+  /** The saved conversations are still being read: show that, not the welcome text. */
+  loading?: boolean;
   /** Tool calls parked for a human decision in the active run. */
   pendingApprovals?: PendingToolApproval[];
   onApprovalResolved?: (toolCallId: string) => void;
@@ -291,7 +295,6 @@ const COMPACT_MARKDOWN_COMPONENTS = {
 };
 
 const PATCH_WORD: Record<string, string> = { applied: 'Applied', pending: 'Waiting', failed: 'Not applied', rejected: 'Undone' };
-const CHECK_WORD: Record<string, string> = { passed: 'Passed', failed: 'Failed', skipped: 'Not run' };
 
 /** A long message is folded to a readable height, with a way to see all of it. */
 function LongText({ children }: { children: React.ReactNode }) {
@@ -313,8 +316,8 @@ function LongText({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** A run younger than this stops at once. */
-const ASK_BEFORE_STOP_MS = 120_000;
+/** The newest rows are always drawn in full; older ones may be skipped until they scroll near. */
+const RECENT_ROWS = 6;
 
 function getWorkingLabel(mode: CodeSpaceAgentMode) {
   if (mode === 'plan') return 'Planning…';
@@ -434,6 +437,7 @@ function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_de
 
 export function AgentPanel({
   session,
+  loading = false,
   pendingApprovals = [],
   onApprovalResolved,
   sessions,
@@ -510,7 +514,7 @@ export function AgentPanel({
     return () => clearTimeout(timer);
   }, [reattached, session?.id]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
-  const askStop = () => (Date.now() - (session?.runInfo?.startedAt ?? Date.now()) > ASK_BEFORE_STOP_MS ? setStopAsked(true) : onCancelRun());
+  const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
@@ -883,6 +887,7 @@ export function AgentPanel({
       window.setTimeout(() => setCopiedMessageId((current) => (current === message.id ? null : current)), 1400);
     } catch {
       setCopiedMessageId(null);
+      setReviewNotice({ text: 'Could not copy. Select the text and copy it yourself.' });
     }
   };
 
@@ -1031,15 +1036,7 @@ export function AgentPanel({
     if (item.kind === 'evidence') return null;
 
     if (item.kind === 'validation_summary') {
-      const tone = item.status === 'passed' ? 'text-accent-cool' : item.status === 'failed' ? 'text-danger' : 'text-warn';
-      return (
-        <div key={item.id} className="min-w-0 max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
-        <div className={`break-words text-[13px] leading-5 ${tone}`}>
-            {CHECK_WORD[item.status] ?? item.status} · <code className="font-mono">{item.command}</code>
-          </div>
-          {item.output ? <pre className="mt-1 max-h-28 max-w-full overflow-auto whitespace-pre-wrap break-words text-[13px] leading-5 text-ink-400">{item.output}</pre> : null}
-        </div>
-      );
+      return <CheckLine key={item.id} status={item.status} command={item.command} output={item.output} at={item.createdAt} />;
     }
 
     return (
@@ -1097,7 +1094,9 @@ export function AgentPanel({
         <div ref={chatRef} onScroll={noteScroll} className="min-h-0 flex-1 overflow-y-auto">
         <div ref={contentRef} className="mx-auto w-full max-w-[780px] px-3 py-5 sm:px-6">
           <MissionBoard runFeed={session?.runFeed} />
-          {agentTimeline.length === 0 ? (
+          {agentTimeline.length === 0 && loading ? (
+            <p role="status" className="py-10 text-ink-400">Loading the conversation…</p>
+          ) : agentTimeline.length === 0 ? (
             <div className="py-10">
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
@@ -1111,7 +1110,12 @@ export function AgentPanel({
                   onOpenOrigin={() => session.forkedFrom && onSelectSession(session.forkedFrom.sessionId)}
                 />
               )}
-              {agentTimeline.map(renderTimelineItem)}
+              {agentTimeline.map((item, index) => (
+                // Older rows are skipped by the browser until they scroll near, so a long conversation stays quick to draw.
+                <div key={item.id} className={index < agentTimeline.length - RECENT_ROWS ? 'conversation-settled' : undefined}>
+                  {renderTimelineItem(item)}
+                </div>
+              ))}
               <PlanLink
                 filePath={session?.planMarkdown?.filePath}
                 disabled={isRunning}
@@ -1260,7 +1264,7 @@ export function AgentPanel({
             </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {voice.state === 'idle' && <span className="ui-fit-extra flex"><TokenUsageSpinbar /></span>}
-              {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service through FreeRouter." shortcut="⌥V" onClick={voice.start} />}
+              {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />

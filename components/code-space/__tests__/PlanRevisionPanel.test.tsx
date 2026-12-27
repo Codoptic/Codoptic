@@ -126,7 +126,8 @@ describe('PlanRevisionPanel', () => {
   it('does not let a revision start while a run is going', async () => {
     render({ disabled: true });
     await flush();
-    expect(buttonWith('Request changes').disabled).toBe(true);
+    // A disabled button with a tip stays focusable and says so with aria-disabled.
+    expect(buttonWith('Request changes').getAttribute('aria-disabled') === 'true' || buttonWith('Request changes').disabled).toBe(true);
   });
 
   it('cancels a comment without sending it', async () => {

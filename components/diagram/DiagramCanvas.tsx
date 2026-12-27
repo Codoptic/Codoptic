@@ -21,7 +21,8 @@ import { runLayout } from '@/lib/layout/strategies';
 import { buildScene, type SceneResult } from '@/lib/render/svgScene';
 import { EvidenceBadges } from './EvidenceBadges';
 import { useNodeEvidence } from './useNodeEvidence';
-import { OverviewLabels, OVERVIEW_SCALE } from './OverviewLabels';
+import { LINE_LABEL_SCALE, OverviewLabels, OVERVIEW_SCALE } from './OverviewLabels';
+import { showLineLabels } from './lineLabels';
 import { TrustLine } from './TrustLine';
 import type { LayoutResult } from '@/lib/layout/elk';
 import type { Point } from '@/lib/ir/types';
@@ -923,6 +924,11 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
           role="img"
           aria-label={`Diagram: ${diagram.nodes.length} boxes, ${diagram.groups.length} groups, ${diagram.edges.length} links`}
           data-diagram-theme={theme}
+          /* Far out, the overview names replace the group titles in the picture; line labels too small to read show only when hovered. */
+          data-overview={viewport.scale < OVERVIEW_SCALE || undefined}
+          data-small-text={viewport.scale < LINE_LABEL_SCALE || undefined}
+          onPointerOver={(event) => showLineLabels(event.currentTarget, event.target instanceof Element ? event.target.closest('[data-id]')?.getAttribute('data-id') ?? null : null)}
+          onPointerLeave={(event) => showLineLabels(event.currentTarget, null)}
           className="absolute left-0 top-0 max-w-none overflow-visible"
           width={frame.width + PAD * 2}
           height={frame.height + PAD * 2}
@@ -947,7 +953,7 @@ export const DiagramCanvas = forwardRef<DiagramCanvasHandle>(function DiagramCan
         <TrustLine source={projectSource} boxes={diagram.nodes.length} links={diagram.edges.length} evidence={evidence} />
       )}
       {scene && diagram && viewport.scale < OVERVIEW_SCALE && (
-        <OverviewLabels groups={diagram.groups} boxOf={(id) => findRectFor(id, 'group') ?? null} viewport={viewport} />
+        <OverviewLabels groups={diagram.groups} boxOf={(id) => findRectFor(id, 'group') ?? null} viewport={viewport} boxes={diagram.nodes.flatMap((node) => findRectFor(node.id, 'node') ?? [])} />
       )}
       {scene && evidence && evidenceVisible && diagram && viewport.scale >= OVERVIEW_SCALE && (
         <EvidenceBadges evidence={evidence} nodes={diagram.nodes} boxes={scene.nodeBoxes} viewport={viewport} />

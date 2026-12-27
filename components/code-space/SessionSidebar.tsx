@@ -254,7 +254,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
         {groups.map(group)}
         {archived.length > 0 && (
           <section aria-label="Archived" className="mt-3">
-            <button type="button" aria-expanded={archiveOpen || Boolean(filter)} onClick={() => setArchiveOpen(!archiveOpen)} className="ui-row flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] font-medium text-ink-500 hover:bg-ink-800/60">
+            <button type="button" aria-expanded={archiveOpen || Boolean(filter)} onClick={() => setArchiveOpen(!archiveOpen)} className="ui-row flex min-h-8 w-full items-center gap-1.5 rounded-md px-1.5 text-left text-[13px] font-medium text-ink-400 hover:bg-ink-800/60 hover:text-ink-100">
               <ChevronRight size={14} aria-hidden className={`shrink-0 transition-transform duration-150 ${archiveOpen || filter ? 'rotate-90' : ''}`} />Archived<span className="tabular-nums">{archived.length}</span>
             </button>
             {(archiveOpen || filter) && <ul className="pl-2">{archived.map(row)}</ul>}

@@ -41,7 +41,7 @@ describe('PictureTray', () => {
   it('stops adding at five pictures', () => {
     const host = mount(<PictureButton count={5} busy={false} disabled={false} onAdd={vi.fn()} />);
     const add = host.querySelector('button[aria-label="Add picture"]') as HTMLButtonElement;
-    expect(add.disabled).toBe(true);
+    expect(add.disabled || add.getAttribute('aria-disabled') === 'true').toBe(true);
   });
 
   it('announces an error as an alert', () => {

@@ -946,6 +946,7 @@ export function CodeSpaceWorkspace() {
         {errorBanner}
         <AgentPanel
           session={activeSession}
+          loading={!sessionsHydrated}
           pendingApprovals={agentRun.pendingApprovals}
           onApprovalResolved={(toolCallId) => agentRun.setPendingApprovals((current) => current.filter((item) => item.toolCallId !== toolCallId))}
           sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}

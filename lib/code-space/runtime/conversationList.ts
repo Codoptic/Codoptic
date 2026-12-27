@@ -62,6 +62,21 @@ export function onConversationListChange(tell: () => void): () => void {
 /** The name the person gave a conversation, if they gave one. */
 export const givenName = async (sessionId: string): Promise<string | undefined> => (await read()).titles[sessionId];
 
+/** Every name the person gave a conversation, by its id. */
+export const givenNames = async (): Promise<Record<string, string>> => (await read()).titles;
+
+/**
+ * What each conversation among these runs is called: the name the person gave it, else what it was first asked (the first run's title).
+ * A run's own title is what it was asked; this is the name its conversation carries on every page.
+ */
+export function conversationNames(runs: ReadonlyArray<Pick<RunIndexRecord, 'sessionId' | 'startedAt' | 'title'>>, titles: Readonly<Record<string, string>>): Map<string, string> {
+  const first = new Map<string, { startedAt: number; title: string }>();
+  for (const run of runs) if (run.startedAt < (first.get(run.sessionId)?.startedAt ?? Infinity)) first.set(run.sessionId, run);
+  const names = new Map<string, string>();
+  for (const [sessionId, run] of first) names.set(sessionId, titles[sessionId] ?? run.title);
+  return names;
+}
+
 export const removeConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
   change((changes) => {
     for (const id of sessionIds) {

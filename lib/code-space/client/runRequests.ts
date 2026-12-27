@@ -129,6 +129,8 @@ export function runStreamUrl(runId: string): string {
 
 export interface ActiveRunSummary {
   runId: string;
+  /** The conversation's name, when the server gave one. */
+  name?: string;
   projectName: string;
   headless: boolean;
   startedAt: number;

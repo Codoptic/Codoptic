@@ -115,7 +115,7 @@ describe('SideQuestionPanel', () => {
     expect(sent.mode).toBe('queue');
     expect(sent.text).toContain('Question: Why?');
     expect(sent.text).toContain('Answer: Only the cookie.');
-    expect(buttonWith('Sent to the run').disabled).toBe(true);
+    expect(buttonWith('Sent to the run').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('shows the reason when the run is no longer active and the note cannot be sent', async () => {

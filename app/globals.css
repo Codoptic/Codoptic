@@ -652,3 +652,22 @@ input {
   from { opacity: 0.9; transform: scale(0.3); }
   to { opacity: 0; transform: scale(1.4); }
 }
+
+/* Far out, the overview names stand in for the group titles in the picture. */
+svg[data-overview] [data-group-title] {
+  display: none;
+}
+
+/* A line label under 11px on screen is hidden; hovering its line or box shows it (see components/diagram/lineLabels.ts). */
+svg[data-small-text] [data-kind='edge-label'] {
+  display: none;
+}
+svg [data-kind='edge-label'].is-shown {
+  display: inline;
+}
+
+/* Settled conversation rows are not laid out or painted until they reach the screen; find-in-page still reaches them. */
+.conversation-settled {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 160px;
+}

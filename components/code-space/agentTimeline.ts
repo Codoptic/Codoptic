@@ -3,7 +3,7 @@ import { compactDiff, diffLines } from '@/lib/text/diffLines';
 import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/core';
 import type { CodeSpacePendingDiff } from './diffHunks';
 import { countDiffLines } from './diffHunks';
-import { agentDisplayDedupeKey, agentMessageText, conciseValidationOutput, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
+import { agentDisplayDedupeKey, agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import type { RunEvidence } from '@/lib/code-space/agent/runEvidence';
 
@@ -215,7 +215,8 @@ export function buildAgentTimeline({ session, pendingDiffs, appliedDiffs }: Buil
       kind: 'validation_summary',
       command: result.command,
       status: result.status,
-      output: conciseValidationOutput(result.output),
+      // The whole output, so a check's card can open to it; CheckLine shows only the failing part when it failed.
+      output: sanitizeAgentDisplayText(result.output) || undefined,
       createdAt: session.updatedAt + 3,
     });
   }

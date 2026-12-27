@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import logo from '@/public/logo.png';
 import { usePaletteOpener } from '@/components/command-palette/CommandPaletteProvider';
 import { Menu, Tooltip } from '@/components/ui';
-import { useDiagramStore, type Mode } from '@/lib/state/store';
+import { followSystemTheme, useDiagramStore, type Mode } from '@/lib/state/store';
 
 /** Every page by name, for the command palette and links. The menu groups them into PLACES. */
 export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
@@ -58,6 +58,7 @@ export function ModeToggle() {
   useEffect(() => {
     if (/Mac|iPhone|iPad|iPod/.test(navigator.platform)) setSearchKey('⌘K');
   }, []);
+  useEffect(() => followSystemTheme(), []);
 
   const go = (id: Mode) => {
     setMode(id);

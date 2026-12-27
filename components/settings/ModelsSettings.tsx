@@ -118,7 +118,6 @@ export function ModelsSettings() {
                   <span className={`h-2 w-2 shrink-0 rounded-full ${DOT[s]}`} aria-hidden />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-ink-100">{p.label}</span>
-                    <span className="block break-all font-mono text-[13px] leading-5 text-ink-400">{p.envVar || 'Your own server'}</span>
                   </span>
                   <span className="shrink-0 text-[13px] text-ink-300">{STATUS_WORDS[s]}</span>
                 </button>
@@ -204,6 +203,11 @@ export function ModelsSettings() {
               />
             </div>
             <KeyNote status={status} checkedWhen={checkedWhen} error={check && !check.ok ? check.error : undefined} ok={check?.ok === true} />
+            {info.envVar && (
+              <p className={HELP}>
+                Variable: <span className="break-all font-mono text-ink-300">{info.envVar}</span>
+              </p>
+            )}
             <p className={HELP}>
               Typed keys stay in this tab&apos;s memory, not on disk or in browser storage. They go to the local server with each run. Keys in .env.local are read by the server and never shown.
             </p>

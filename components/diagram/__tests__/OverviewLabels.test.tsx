@@ -13,10 +13,16 @@ describe('overviewLabels', () => {
     { id: 'store', name: 'Store', label: 'Run history', depth: 0 },
     { id: 'app', name: 'App', depth: 0 },
   ];
-  it('names outer groups first and leaves out a name that would cover one', () => {
+  it('names outer groups first, in the top corner of each group, and leaves out a name that would cover another', () => {
     const labels = overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 });
-    expect(labels.map((label) => label.name)).toEqual(['App', 'Run history']);
-    expect(labels[0]!.left + labels[0]!.width / 2).toBeCloseTo(200);
+    expect(labels.map((label) => label.name)).toEqual(['App', 'Run history', 'Pages']);
+    expect(labels[0]!.left).toBeCloseTo(1);
+    expect(labels[0]!.top).toBeCloseTo(0.8);
+  });
+  it('leaves out a name that would sit on a box', () => {
+    const box = { x: 0, y: 0, width: 300, height: 100 };
+    const labels = overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [box]);
+    expect(labels.map((label) => label.name)).not.toContain('App');
   });
   it('skips a group that is not laid out yet', () => {
     expect(overviewLabels(groups, () => null, { x: 0, y: 0, scale: 0.1 })).toEqual([]);

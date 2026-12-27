@@ -8,6 +8,7 @@ const HOUR = 3_600_000;
 function run(patch: Partial<BoardRun>): BoardRun {
   return {
     runId: patch.runId ?? 'r',
+    sessionId: patch.sessionId ?? 'c-r',
     projectRoot: '/p',
     projectName: 'Demo',
     title: 'Fix the seed',

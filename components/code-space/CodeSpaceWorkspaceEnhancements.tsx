@@ -241,7 +241,8 @@ export function CodeSpaceWorkspaceEnhancements() {
     closeMenu();
     const accepted = await confirm({
       title: `Delete ${target.type === 'dir' ? 'folder' : 'file'}`,
-      message: `Delete ${target.path}? This cannot be undone here.`,
+      // A folder takes everything inside it with it, so the question says so.
+      message: target.type === 'dir' ? `Delete the folder ${target.path} and everything in it? This cannot be undone here.` : `Delete ${target.path}? This cannot be undone here.`,
       confirmLabel: 'Delete',
     });
     if (!accepted) return;

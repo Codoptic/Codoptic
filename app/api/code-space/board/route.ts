@@ -1,4 +1,5 @@
 import { listComparisons } from '@/lib/code-space/runtime/compareRuns';
+import { conversationNames, givenNames } from '@/lib/code-space/runtime/conversationList';
 import { listReviews } from '@/lib/code-space/runtime/codeReview';
 import { listParkedToolCalls } from '@/lib/code-space/runtime/pendingToolApproval';
 import { activeRunCount, maxActiveRuns } from '@/lib/code-space/runtime/runCapacity';
@@ -12,12 +13,15 @@ export const runtime = 'nodejs';
 /** Everything the run board shows: runs with what each waits for, comparisons and code reviews, newest first. */
 export async function GET() {
   const live = new Set(listActiveRuns().map((run) => run.runId));
-  const [runs, comparisons, reviews, wakes] = await Promise.all([listRunRecords((id) => live.has(id)), listComparisons(), listReviews(), listWakes()]);
+  const [runs, comparisons, reviews, wakes, titles] = await Promise.all([listRunRecords((id) => live.has(id)), listComparisons(), listReviews(), listWakes(), givenNames()]);
   const waits = new Map(wakes.map((wake) => [wake.sessionId, wakeView(wake)]));
   const carriedOn = wentOn(runs);
+  const names = conversationNames(runs, titles);
   return Response.json({
     runs: runs.map(({ pid: _pid, version: _version, request: _request, ...run }) => ({
       ...run,
+      // The conversation's name; the run's own title (its request's first line) stays as the second line.
+      name: names.get(run.sessionId) ?? run.title,
       live: live.has(run.runId),
       wentOn: carriedOn.has(run.runId),
       wake: run.state === 'asleep' && !carriedOn.has(run.runId) ? waits.get(run.sessionId) : undefined,

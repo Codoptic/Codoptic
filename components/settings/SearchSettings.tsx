@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import type { SearchSettingsView } from '@/lib/search/store';
 import { Check, CircleAlert, Download, FlaskConical, KeyRound, Play, Plus, Save, Send, Square, Trash2, X } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 
 type View = SearchSettingsView;
 type Provider = SearchSettingsView['providers'][number]['id'];
@@ -53,6 +54,8 @@ export function SearchSettings() {
   const [result, setResult] = useState<Partial<Record<Source, Result>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
   const [open, setOpen] = useState<Provider | null>(null);
+  /** The key waiting for the person's yes before it is removed. */
+  const [askRemove, setAskRemove] = useState<{ id: Provider; index: number } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -141,6 +144,18 @@ export function SearchSettings() {
       </p>
 
       <div>
+        <ConfirmDialog
+          open={askRemove !== null}
+          title={`Remove key ${askRemove ? askRemove.index + 1 : ''} for ${askRemove ? NAMES[askRemove.id] : ''}?`}
+          message="The key is removed from this Mac. It cannot be shown again, so you will need to type it again to use it."
+          confirmLabel="Remove key"
+          onCancel={() => setAskRemove(null)}
+          onConfirm={() => {
+            const target = askRemove!;
+            setAskRemove(null);
+            void removeKey(target.id, target.index);
+          }}
+        />
         {view.providers.map((row) => (
           <section key={row.id} aria-label={NAMES[row.id]} className="border-t border-ink-700 py-2 last:border-b">
             <div className="flex min-h-11 items-center gap-1">
@@ -155,7 +170,7 @@ export function SearchSettings() {
               <div key={index} className="flex min-h-11 items-center gap-2 pl-4 text-[13px] text-ink-300">
                 <KeyRound size={14} aria-hidden className="shrink-0 text-ink-500" />
                 <span className="flex-1">Key {index + 1}, added here</span>
-                <IconButton icon={Trash2} tone="stop" label={`Remove key ${index + 1}`} disabled={busy !== null} onClick={() => void removeKey(row.id, index)} />
+                <IconButton icon={Trash2} tone="stop" label={`Remove key ${index + 1}`} disabled={busy !== null} onClick={() => setAskRemove({ id: row.id, index })} />
               </div>
             ))}
             {open === row.id && (

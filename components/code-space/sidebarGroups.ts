@@ -71,7 +71,7 @@ export function markOf(row: SidebarRow, running: boolean, active: boolean): { ma
   if (state?.state === 'blocked') return { mark: 'needs', word: 'Its model is not answering' };
   if (state?.state === 'asleep') return { mark: 'asleep', word: 'Asleep, wakes by itself' };
   if (session?.runtimeStatus === 'failed' || state?.state === 'failed') return { mark: 'failed', word: 'Failed' };
-  if (session?.status === 'interrupted' || (!session && state?.state === 'interrupted')) return { mark: 'cut', word: 'Cut off' };
+  if (session?.status === 'interrupted' || (!session && state?.state === 'interrupted')) return { mark: 'cut', word: 'Stopped by a restart' };
   if (!active && (session ? Boolean(session.messages.length) && row.updatedAt > (session.seenAt ?? row.updatedAt) : Date.now() - row.updatedAt < 86_400_000)) return { mark: 'unread', word: 'Finished, not read yet' };
   return { mark: 'none', word: session?.messages.length || state ? 'Finished' : 'New' };
 }

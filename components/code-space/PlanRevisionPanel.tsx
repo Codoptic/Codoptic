@@ -49,6 +49,7 @@ export function PlanRevisionPanel({
   onRequestRevision,
 }: PlanRevisionPanelProps) {
   const [versions, setVersions] = useState<PlanVersionView[]>([]);
+  const [versionsError, setVersionsError] = useState<string | null>(null);
   const [showVersions, setShowVersions] = useState(false);
   const [composing, setComposing] = useState(false);
   const [comments, setComments] = useState('');
@@ -66,10 +67,18 @@ export function PlanRevisionPanel({
     })
       .then((response) => (response.ok ? (response.json() as Promise<{ versions: PlanVersionView[] }>) : null))
       .then((body) => {
+        if (cancelled) return;
         // Only a list is kept: any other answer leaves the list empty rather than breaking the panel.
-        if (!cancelled && body && Array.isArray(body.versions)) setVersions(body.versions);
+        if (body && Array.isArray(body.versions)) {
+          setVersions(body.versions);
+          setVersionsError(null);
+        } else {
+          setVersionsError('Could not load earlier versions. Try again.');
+        }
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!cancelled) setVersionsError('Could not load earlier versions. Try again.');
+      });
     return () => {
       cancelled = true;
     };
@@ -101,6 +110,7 @@ export function PlanRevisionPanel({
           <ChevronRight size={16} aria-hidden className={`transition-transform duration-150 ${showVersions ? 'rotate-90' : ''}`} />
           Versions{versions.length ? ` (${versions.length})` : ''}
         </button>
+        {showVersions && versionsError && <p role="alert" className="min-w-0 flex-1 text-right text-[13px] text-danger">{versionsError}</p>}
         {!composing && <IconButton icon={MessageSquarePlus} label="Request changes" tip={disabled ? 'Wait for the run to finish' : 'Ask for changes'} tone="change" disabled={disabled} onClick={() => setComposing(true)} />}
       </div>
 

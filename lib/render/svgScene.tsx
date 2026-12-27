@@ -157,7 +157,7 @@ export function buildScene(
           strokeWidth={isSelected ? 2 : 1}
           style={{ filter: `drop-shadow(0 0 12px ${pal.groupGlow})` }}
         />
-        <g transform={`translate(${rect.x + 10}, ${rect.y + 8})`}>
+        <g data-group-title transform={`translate(${rect.x + 10}, ${rect.y + 8})`}>
           <rect
             x={0}
             y={0}
@@ -288,7 +288,7 @@ export function buildScene(
     }
 
     return (
-      <g key={`e-${edge.id}`} data-id={edge.id} data-kind="edge">
+      <g key={`e-${edge.id}`} data-id={edge.id} data-kind="edge" data-source={edge.source} data-target={edge.target}>
         <path
           d={routed.path}
           fill="none"

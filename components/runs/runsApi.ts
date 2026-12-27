@@ -18,8 +18,12 @@ export interface Approval {
 
 export interface BoardRun {
   runId: string;
+  sessionId: string;
   projectRoot: string;
   projectName: string;
+  /** The conversation's name: the one the person gave it, else what it was first asked. */
+  name?: string;
+  /** What this run was asked: its request's first line. */
   title: string;
   mode: string;
   state: RunState;

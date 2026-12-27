@@ -37,12 +37,33 @@ export function matchesFilter(run: BoardRun, filter: RunFilter): boolean {
   }
 }
 
-/** Matches the words in the title, project, model or note. An empty search matches everything. */
+/** Matches the words in the name, the request, project, model or note. An empty search matches everything. */
 export function matchesQuery(run: BoardRun, query: string): boolean {
   const words = query.trim().toLowerCase();
   if (!words) return true;
-  return [run.title, run.projectName, run.model ?? '', run.note ?? ''].some((text) => text.toLowerCase().includes(words));
+  return [run.name ?? '', run.title, run.projectName, run.model ?? '', run.note ?? ''].some((text) => text.toLowerCase().includes(words));
 }
+
+/** The runs of each conversation, in the order they first appear, each group newest first. */
+export function byConversation<T extends { sessionId: string; startedAt: number }>(runs: T[]): T[][] {
+  const groups = new Map<string, T[]>();
+  for (const run of runs) groups.set(run.sessionId, [...(groups.get(run.sessionId) ?? []), run]);
+  return [...groups.values()].map((group) => group.sort((a, b) => b.startedAt - a.startedAt));
+}
+
+/** How long ago, in words: just now, 12 min ago, 3 h ago, 2 days ago. */
+export function ago(ms: number, now: number): string {
+  const minutes = Math.floor(Math.max(0, now - ms) / 60_000);
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  return `${days} ${days === 1 ? 'day' : 'days'} ago`;
+}
+
+/** The last part of a model name: "nvidia/nemotron-3.5-super-120b" shows as "nemotron-3.5-super-120b". */
+export const shortModel = (model: string): string => model.split('/').filter(Boolean).pop() ?? model;
 
 /** Work that is done, and needs no answer. */
 export function isFinished(run: BoardRun): boolean {

@@ -185,7 +185,8 @@ export function CodopticWorkbench({ routeMode }: { routeMode?: Mode }) {
   }, [draftHydrated, setDsl]);
 
   useEffect(() => {
-    document.documentElement.dataset.theme = theme;
+    // Read the store now: the preferences were applied by an effect above this one, so this is the saved or system theme, not the first render's default.
+    document.documentElement.dataset.theme = useDiagramStore.getState().theme;
   }, [theme]);
 
   // The palette reads this source when it opens. Diagram actions come from the diagram workspace, which owns the panels.

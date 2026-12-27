@@ -7,7 +7,7 @@ import type { LayoutResult, LayoutRect } from '../layout/elk';
 import type { LayoutStrategy } from '../layout/strategies';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import type { ProviderId } from '../agent/providers/types';
-import { readUiPreferences, writeUiPreference } from './uiPreferences';
+import { readUiPreference, readUiPreferences, systemTheme, writeUiPreference } from './uiPreferences';
 import { saveDraft, deleteDraft, loadDraft, writeDraftShadow } from '../cache/draftCache';
 import {
   type DiagramSource,
@@ -602,7 +602,8 @@ export const useDiagramStore = create<State>()(
           multiLayer: restoredMultiLayer,
           activeLayer: restoredActiveLayer,
           ...(preferences.mode ? { mode: preferences.mode } : {}),
-          ...(preferences.theme ? { theme: preferences.theme } : {}),
+          // Until the person picks a theme, it follows the system setting.
+          theme: preferences.theme ?? systemTheme(),
           ...(preferences.layoutStrategy ? { layoutStrategy: preferences.layoutStrategy } : {}),
           ...(preferences.diagramType ? { diagramType: preferences.diagramType } : {}),
           ...(preferences.focusPrompt !== undefined
@@ -828,4 +829,15 @@ export function storeHasFreshProject(): boolean {
       state.dslText &&
       state.generatedProjects.some((project) => project.id === state.activeProjectId),
   );
+}
+
+/** Follows the system light or dark setting while the person has not picked a theme. Returns how to stop. */
+export function followSystemTheme(): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return () => undefined;
+  const query = window.matchMedia('(prefers-color-scheme: light)');
+  const onChange = () => {
+    if (readUiPreference('theme') === undefined) useDiagramStore.setState({ theme: query.matches ? 'light' : 'dark' });
+  };
+  query.addEventListener('change', onChange);
+  return () => query.removeEventListener('change', onChange);
 }

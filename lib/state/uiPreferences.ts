@@ -152,6 +152,11 @@ export function readUiPreferences(): UiPreferences {
   }
 }
 
+/** The Mac's or browser's light or dark setting. Used until the person picks a theme themselves. */
+export function systemTheme(): PersistedTheme {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+}
+
 export function readUiPreference<K extends keyof UiPreferences>(key: K): UiPreferences[K] | undefined {
   return readUiPreferences()[key];
 }

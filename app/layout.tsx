@@ -17,7 +17,7 @@ export const metadata: Metadata = {
   },
 };
 
-const THEME_BEFORE_PAINT = `try{var t=JSON.parse(localStorage.getItem('codoptic:ui-preferences:v1')||'{}').theme;document.documentElement.dataset.theme=t==='light'?'light':'dark'}catch(e){document.documentElement.dataset.theme='dark'}`;
+const THEME_BEFORE_PAINT = `try{var t=JSON.parse(localStorage.getItem('codoptic:ui-preferences:v1')||'{}').theme;document.documentElement.dataset.theme=t==='light'||t==='dark'?t:matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'}catch(e){document.documentElement.dataset.theme='dark'}`;
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (

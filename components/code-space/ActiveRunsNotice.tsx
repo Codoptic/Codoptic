@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
+import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
+import { needsStopAsk } from '@/components/shared/stopRule';
 import { fetchActiveRuns, sendCancelRequest, type ActiveRunSummary } from '@/lib/code-space/client/runRequests';
 
 /** How the list is shown: 'limit' only when the server refused a run for lack of slots; 'always' as a compact panel summary. */
@@ -75,27 +77,44 @@ export function ActiveRunsNotice({ variant = 'limit', ownRunShown = false }: { v
 
   const now = Date.now();
   const count = runs?.length ?? 0;
+  // A run that has worked for a while asks first, as it does on the Runs page and in the conversation.
+  const [askFor, setAskFor] = useState<ActiveRunSummary | null>(null);
+  const askName = askFor ? (askFor.name ?? askFor.projectName) : '';
 
   const runList =
     runs !== null && count > 0 ? (
-      <ul className="flex flex-col gap-1">
-        {runs.map((run) => (
-          <li key={run.runId} className="flex min-w-0 items-center gap-2">
-            <span className="min-w-0 truncate text-ink-200">{run.projectName}</span>
-            <span className="shrink-0">{minutesSince(run.startedAt, now)}</span>
-            {run.attachedClients === 0 ? <span className="shrink-0 text-warn">no client attached</span> : null}
-            <button
-              type="button"
-              aria-label={`Stop run in ${run.projectName}`}
-              disabled={stoppingRunId !== null}
-              onClick={() => void stop(run.runId)}
-              className="ml-auto shrink-0 rounded-md border border-danger px-2 py-0.5 text-[13px] font-medium text-danger hover:bg-ink-850 disabled:opacity-40"
-            >
-              Stop
-            </button>
-          </li>
-        ))}
-      </ul>
+      <>
+        <ul className="flex flex-col gap-1">
+          {runs.map((run) => (
+            <li key={run.runId} className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 truncate text-ink-200">{run.name ?? run.projectName}</span>
+              <span className="shrink-0">{minutesSince(run.startedAt, now)}</span>
+              {run.attachedClients === 0 ? <span className="shrink-0 text-warn">no client attached</span> : null}
+              <button
+                type="button"
+                aria-label={`Stop run in ${run.name ?? run.projectName}`}
+                disabled={stoppingRunId !== null}
+                onClick={() => (needsStopAsk(run.startedAt, now) ? setAskFor(run) : void stop(run.runId))}
+                className="ml-auto shrink-0 rounded-md border border-danger px-2 py-0.5 text-[13px] font-medium text-danger hover:bg-ink-850 disabled:opacity-40"
+              >
+                Stop
+              </button>
+            </li>
+          ))}
+        </ul>
+        <ConfirmDialog
+          open={askFor !== null}
+          title="Stop this run?"
+          message={`${askName} has worked for ${minutesSince(askFor?.startedAt ?? now, now)}. Edits already made stay. You can send a message later to carry on.`}
+          confirmLabel="Stop the run"
+          onCancel={() => setAskFor(null)}
+          onConfirm={() => {
+            const id = askFor!.runId;
+            setAskFor(null);
+            void stop(id);
+          }}
+        />
+      </>
     ) : null;
 
   const errorLine = error ? (
