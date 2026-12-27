@@ -1,4 +1,5 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -30,6 +31,33 @@ describe('WorkTracker: requirements and evidence', () => {
     const marked = tracker.mark({ id: 'R2', status: 'met', evidence: [{ command: '  npm   test ' }] });
     expect(marked).toMatchObject({ ok: true });
     expect(tracker.contract.requirements[1]).toMatchObject({ status: 'met', evidence: [{ kind: 'command', command: 'npm test' }] });
+  });
+
+  it('is not met while a file it names does not exist, whatever else was changed', async () => {
+    const root = await mkdtemp(path.join(os.tmpdir(), 'named-file-'));
+    try {
+      const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.invalid', ...args], { cwd: root });
+      await mkdir(path.join(root, 'test'));
+      await mkdir(path.join(root, 'src'));
+      await writeFile(path.join(root, 'test/text.test.js'), 'x');
+      await writeFile(path.join(root, 'src/old.js'), 'x');
+      git('init', '-q');
+      git('add', '.');
+      git('commit', '-qm', 'start');
+      await rm(path.join(root, 'src/old.js'));
+      const plan = '## Acceptance\n- Add a test in test/title.test.js\n- Remove src/old.js\n- Follow https://example.com/docs/guide.html and docs/*.md';
+      const tracker = await WorkTracker.open(root, 'named', fresh(plan));
+      edit(tracker, 'test/text.test.js');
+      const mark = (id: string) => tracker.mark({ id, status: 'met', evidence: [{ file: 'test/text.test.js' }] });
+      const refused = mark('R1');
+      expect(refused.ok === false && refused.error).toMatch(/names test\/title\.test\.js, and there is no such file/);
+      expect(mark('R2').ok).toBe(true);
+      expect(mark('R3').ok).toBe(true);
+      await writeFile(path.join(root, 'test/title.test.js'), 'x');
+      expect(mark('R1').ok).toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('refuses a command whose latest run failed, and names the exit code', async () => {

@@ -1173,6 +1173,7 @@ export function isLoadableTool(name: string, mcpNames: ReadonlySet<string> = new
 const PULL_REQUEST_TOOL_NAMES = new Set(['create_pull_request', 'pull_request_status', 'check_logs', 'reply_to_review', 'merge_branch']);
 
 const CATALOG_GROUPS: Array<{ label: string; match: (name: string) => boolean }> = [
+  { label: 'Reverse engineering: how a shipped app, archive, package, web bundle or recorded traffic works, from the thing itself. They unpack and index it for you, with evidence for each fact, so load these instead of unpacking it in the shell; reverse_open comes first', match: (name) => name.startsWith('reverse_') },
   { label: 'Other runs on this Mac, in any project (see them, read them, write to them, start one), and schedules', match: (name) => /_runs?$/.test(name) || name === 'manage_schedule' },
   { label: 'Git and pull requests', match: (name) => name.startsWith('git_') || PULL_REQUEST_TOOL_NAMES.has(name) },
   { label: 'Test browser, for checking a page you are building', match: (name) => name.startsWith('browser_') },

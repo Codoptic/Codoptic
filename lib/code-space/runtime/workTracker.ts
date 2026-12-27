@@ -1,4 +1,6 @@
-import { promises as fs } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, promises as fs } from 'node:fs';
+import path from 'node:path';
 import type { ImplementationContract, RequirementEvidence, TaskKind } from '@/lib/code-space/core';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { declaredRequirement } from './implementationContract';
@@ -258,11 +260,30 @@ export class WorkTracker {
       else refused.push(result.refused);
     }
     if (refused.length) return { ok: false, error: `${id} is not marked met. ${[...new Set(refused)].join(' ')}` };
+    const absent = this.namedButAbsent(requirement.text);
+    if (absent.length) {
+      return { ok: false, error: `${id} is not marked met. It names ${absent.join(', ')}, and there is no such file. Do what it says at that path, even where another file would also do. If it cannot be done, mark ${id} unchecked with the reason, so the person is told.` };
+    }
     requirement.status = 'met';
     requirement.reason = undefined;
     requirement.evidence = proven;
     this.touch();
     return { ok: true, message: `${id} marked met, proven by: ${proven.map(describeEvidence).join('; ')}.` };
+  }
+
+  /**
+   * Files a requirement names that do not exist: work put in another file is not what was asked. One this run changed or
+   * the last commit held is left out, since the requirement may be to delete or rename it.
+   */
+  private namedButAbsent(text: string): string[] {
+    const root = this.root;
+    if (!root) return [];
+    const named = [...text.matchAll(/(?<![\w@.:/~*-])(?:\.\/)?((?:[\w@.-]+\/)+[\w@.-]*\.[A-Za-z]\w{0,7})(?![\w/*])/g)].map((match) => normalizePath(match[1]!));
+    const edited = Object.keys(this.state.editSeq);
+    return [...new Set(named)].filter((file) => {
+      if (existsSync(path.join(root, file)) || edited.some((one) => one === file || one.endsWith(`/${file}`))) return false;
+      return spawnSync('git', ['cat-file', '-e', `HEAD:./${file}`], { cwd: root }).status !== 0;
+    });
   }
 
   private cutoffFor(files: string[]): number {
