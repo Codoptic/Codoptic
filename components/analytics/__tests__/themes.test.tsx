@@ -41,8 +41,8 @@ function mount(node: React.ReactElement) {
 }
 
 describe('themes', () => {
-  it('has seven themes, Snake Crawl first and the default', () => {
-    expect(THEMES.map((t) => t.id)).toEqual(['snake', 'iso', 'garden', 'constellation', 'terrain', 'race', 'rocket']);
+  it('has eight themes, Basic first in the picker, and Snake Crawl stays the default', () => {
+    expect(THEMES.map((t) => t.id)).toEqual(['basic', 'snake', 'iso', 'garden', 'constellation', 'terrain', 'race', 'rocket']);
     expect(themeById(DEFAULT_THEME_ID).name).toBe('Snake Crawl');
     expect(themeById('nope').id).toBe('snake');
   });
@@ -103,9 +103,9 @@ describe('theme picker', () => {
     const onChange = vi.fn();
     const el = mount(<ThemePicker report={buildSampleReport({ days: 90 })} dark={false} value="snake" onChange={onChange} />);
     const radios = el.querySelectorAll('[role="radio"]');
-    expect(radios).toHaveLength(7);
-    expect(radios[0]!.getAttribute('aria-checked')).toBe('true');
-    act(() => (radios[2] as HTMLButtonElement).click());
+    expect(radios).toHaveLength(8);
+    expect(radios[1]!.getAttribute('aria-checked')).toBe('true');
+    act(() => (radios[3] as HTMLButtonElement).click());
     expect(onChange).toHaveBeenCalledWith('garden');
   });
 });
