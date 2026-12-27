@@ -18,7 +18,8 @@ const TIMES_USED = 2.5;
  * of the first copy; otherwise undefined. It compares lines with each other and knows no phrases.
  */
 export function withoutRepeats(text: string): string | undefined {
-  const lines = [...text.matchAll(/[^\n]*\S[^\n]*/g)].map((match) => ({ text: match[0].trim(), end: match.index + match[0].length }));
+  // Said over and over it can also run on in one line, with nothing between the copies: "Let me read the log.Let me read the log."
+  const lines = [...text.matchAll(/(?:(?![.!?:]\p{Lu})[^\n])*[^\n]?/gu)].filter((match) => match[0].trim()).map((match) => ({ text: match[0].trim(), end: match.index + match[0].length }));
   // The last line may still be arriving.
   if (!text.endsWith('\n')) lines.pop();
   for (let group = 1; group <= LONGEST_GROUP; group += 1) {

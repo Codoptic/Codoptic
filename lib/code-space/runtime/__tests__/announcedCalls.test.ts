@@ -3,6 +3,13 @@ import { withoutRepeats } from '../repeatedReply';
 
 // A run spent nine minutes writing "OK calling edit_file now:" and calling nothing; each such reply brought on the next.
 describe('a reply that only announces a call', () => {
+  it('sees the same sentence said over and over with no line break between', () => {
+    const loop = 'I will look at the log.\n' + 'Let me read /tmp/gsv.out head.'.repeat(30);
+    expect(withoutRepeats(loop)).toBe('I will look at the log.\nLet me read /tmp/gsv.out head.');
+    // Names with a dot before a capital are not sentences, and do not repeat.
+    expect(withoutRepeats(Array.from({ length: 40 }, (_, i) => `React.Fragment number ${i} holds item.Name${i} and more.`).join(' '))).toBeUndefined();
+  });
+
   it('is cut where the announcing starts, whatever order its wordings come in', () => {
     const start = 'Both belong in InstrumentFields.\n\nLet me make all three edits:\n';
     const said = ['OK calling edit_file now:', 'Calling edit_file:', 'OK calling edit_file:', 'Calling edit_file:'];
