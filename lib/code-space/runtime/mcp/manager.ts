@@ -294,7 +294,7 @@ export class McpManager {
     const [resources, prompts] = await Promise.all([session.listResources().catch(() => []), session.listPrompts().catch(() => [])]);
     const spec = this.specs.get(server);
     // What the server offers as prompts is kept for the `/` list, so it can be shown without starting the server.
-    if (spec) rememberServerPrompts(this.options.root, spec, prompts);
+    if (spec) rememberServerPrompts(this.options.root, spec, prompts, resources);
     const taken = new Set([...this.catalogue.values()].filter((entry) => entry.server === server).map((entry) => entry.tool));
     const add = (tool: string, description: string, inputSchema: Record<string, unknown>) => {
       if (taken.has(tool)) return;
@@ -312,6 +312,16 @@ export class McpManager {
     const listed = await session.listPrompts();
     if (!listed.some((item) => item.name === name)) return { text: 'The server does not list that prompt.', isError: true };
     const out = await session.getPrompt(name, args);
+    return { text: out.text, isError: false };
+  }
+
+  /** One resource of a running server, as text. The server must list the uri; the caller frames the text as data. */
+  async serveResource(server: string, uri: string): Promise<{ text: string; isError: boolean }> {
+    const session = this.sessions.get(server);
+    if (!session || session.state !== 'ready') return { text: `The MCP server ${server} is not running.`, isError: true };
+    const listed = await session.listResources();
+    if (!listed.some((item) => item.uri === uri)) return { text: 'The server does not list that resource.', isError: true };
+    const out = await session.readResource(uri);
     return { text: out.text, isError: false };
   }
 

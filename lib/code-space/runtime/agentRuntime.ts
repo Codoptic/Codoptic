@@ -62,7 +62,7 @@ import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommands, userCommandsRoot } from './customCommands';
-import { expandServerPrompt } from './mcp/serverPrompts';
+import { expandServerPrompt, expandServerResources } from './mcp/serverPrompts';
 import { resolveRunSkills } from './skillLoader';
 import { listSkillCatalog } from './skills';
 import { instructionHash } from './workspaceTrust';
@@ -294,7 +294,11 @@ export class AgentRuntime implements RuntimeHost {
         const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
         const typed = withoutGoal(latestUserMessage.content);
         // A prompt of a connected server is used only when no command or skill of that name exists.
-        return (await expandSlashCommands(typed, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills })) ?? (await expandServerPrompt(typed, root, projectTrusted));
+        return (
+          (await expandSlashCommands(typed, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills })) ??
+          (await expandServerPrompt(typed, root, projectTrusted)) ??
+          (await expandServerResources(typed, root, projectTrusted))
+        );
       } catch {
         return null;
       }

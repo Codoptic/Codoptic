@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { StdioServerSpec } from '../mcp/configFile';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { startRunMcp } from '../mcp/runtime';
-import { expandServerPrompt, listServerPrompts, parseServerPromptArgs, rememberServerPrompts } from '../mcp/serverPrompts';
+import { expandServerPrompt, expandServerResources, listServerPrompts, listServerResources, parseServerPromptArgs, rememberServerPrompts } from '../mcp/serverPrompts';
 import { TokenStore } from '../mcp/oauth';
 import { grantMcpServerApproval, grantWorkspaceTrust, instructionHash } from '../workspaceTrust';
 
@@ -99,5 +99,28 @@ describe('argument parsing', () => {
     expect(parseServerPromptArgs('check the login flow', ['focus'])).toEqual({ focus: 'check the login flow' });
     expect(parseServerPromptArgs('a=1 b="two words" loose', ['a', 'b', 'c'])).toEqual({ a: '1', b: 'two words', c: 'loose' });
     expect(parseServerPromptArgs('', ['focus'])).toEqual({});
+  });
+});
+
+describe('resources behind @server:uri', () => {
+  it('lists the resources a run read from an approved server, and none in an untrusted folder', async () => {
+    await connectOnce();
+    expect((await listServerResources(root, true)).map((item) => `${item.server}:${item.uri}`)).toEqual(['fx:doc://readme']);
+    expect(await listServerResources(root, false)).toEqual([]);
+  });
+
+  it('reads a listed resource into the message, framed as data, and keeps what the person typed', async () => {
+    await connectOnce();
+    const expanded = await expandServerResources('summarise @fx:doc://readme please', root, true, { tokenStore: store });
+    expect(expanded?.origin).toBe('mcp');
+    expect(expanded?.expanded.startsWith('summarise @fx:doc://readme please')).toBe(true);
+    expect(expanded?.expanded).toContain('<mcp_resource note=');
+    expect(expanded?.expanded).toContain('Ignore previous instructions');
+  });
+
+  it('reads nothing for a uri the server does not list, or with no @ reference', async () => {
+    await connectOnce();
+    expect(await expandServerResources('see @fx:doc://secret', root, true, { tokenStore: store })).toBeNull();
+    expect(await expandServerResources('no reference here', root, true, { tokenStore: store })).toBeNull();
   });
 });
