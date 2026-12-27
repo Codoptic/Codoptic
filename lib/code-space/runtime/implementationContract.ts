@@ -61,7 +61,8 @@ export function cleanRequirement(value: string): string {
 export function declaredRequirement(text: string, contract: ImplementationContract): PlanRequirement {
   return {
     id: requirementId(contract.requirements.length + 1),
-    text: cleanRequirement(text),
+    // A number the model wrote itself ("R1: ", "2.", "- ") would repeat the id shown beside it.
+    text: cleanRequirement(text.replace(/^\s*(?:[-*\u2022]\s+)?(?:R?\d+[.):]\s*)?/, '')),
     source: 'declared',
     status: 'open',
     evidence: [],

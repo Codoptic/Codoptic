@@ -19,10 +19,15 @@ describe('overviewLabels', () => {
     expect(labels[0]!.left).toBeCloseTo(1);
     expect(labels[0]!.top).toBeCloseTo(0.8);
   });
-  it('leaves out a name that would sit on a box', () => {
+  it('moves a name just above its group when a box is in the corner', () => {
     const box = { x: 0, y: 0, width: 300, height: 100 };
-    const labels = overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [box]);
-    expect(labels.map((label) => label.name)).not.toContain('App');
+    const app = overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 200, scale: 0.1 }, [box]).find((label) => label.name === 'App');
+    expect(app).toBeDefined();
+    expect(app!.top + 24).toBeLessThanOrEqual(200 + BOXES[app!.id]!.y * 0.1);
+  });
+  it('leaves out a name when a box covers every free spot', () => {
+    const wall = { x: -50_000, y: -50_000, width: 100_000, height: 100_000 };
+    expect(overviewLabels(groups, (id) => BOXES[id] ?? null, { x: 0, y: 0, scale: 0.1 }, [wall])).toEqual([]);
   });
   it('skips a group that is not laid out yet', () => {
     expect(overviewLabels(groups, () => null, { x: 0, y: 0, scale: 0.1 })).toEqual([]);

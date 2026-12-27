@@ -194,13 +194,13 @@ export class WorkTracker {
     if (typeof input.notReproducedBecause === 'string' && input.notReproducedBecause.trim()) s.notReproducedBecause = input.notReproducedBecause.trim();
 
     // Some models send the list as one text, a line each. It was dropped without a word, and every later mark failed.
-    const given = typeof input.requirements === 'string' ? input.requirements.split('\n').map((line) => line.replace(/^\s*(?:[-*\u2022]|R?\d+[.):])\s*/, '')) : input.requirements;
+    const given = typeof input.requirements === 'string' ? input.requirements.split('\n') : input.requirements;
     const texts = Array.isArray(given) ? given.filter((item): item is string => typeof item === 'string' && item.trim().length > 0) : [];
     if (texts.length && contract.requirements.some((item) => item.source === 'plan_acceptance')) {
       notes.push('The approved plan\'s Acceptance section already lists the requirements, so the requirements given here were not added.');
     } else {
       for (const text of texts) {
-        if (contract.requirements.some((item) => item.text.toLowerCase() === text.trim().toLowerCase())) continue;
+        if (contract.requirements.some((item) => item.text.toLowerCase() === declaredRequirement(text, contract).text.toLowerCase())) continue;
         contract.requirements.push(declaredRequirement(text, contract));
       }
     }

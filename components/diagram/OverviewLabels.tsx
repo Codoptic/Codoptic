@@ -17,7 +17,7 @@ export interface OverviewLabel {
   width: number;
 }
 
-/** Where each group's name goes on screen, largest group first, in the group's top corner where its own title would be. One that would cover another, or a box, is left out. */
+/** Where each group's name goes on screen, largest group first, in the group's top corner where its own title would be, else just outside it. One with no free spot is left out. */
 export function overviewLabels(groups: Array<{ id: string; name: string; label?: string | null; depth: number }>, boxOf: (id: string) => Box | null, view: View, boxes: Box[] = []): OverviewLabel[] {
   const placed: OverviewLabel[] = [];
   const onScreen = (b: Box) => ({ left: view.x + b.x * view.scale, top: view.y + b.y * view.scale, right: view.x + (b.x + b.width) * view.scale, bottom: view.y + (b.y + b.height) * view.scale });
@@ -28,14 +28,18 @@ export function overviewLabels(groups: Array<{ id: string; name: string; label?:
   for (const { group, box } of candidates) {
     const name = group.label || group.name;
     const width = Math.min(200, name.length * CHAR + 16);
-    const left = view.x + (box.x + 10) * view.scale;
-    const top = view.y + (box.y + 8) * view.scale;
-    const hitsBox = boxes.some((b) => {
-      const s = onScreen(b);
-      return left < s.right && s.left < left + width && top < s.bottom && s.top < top + HEIGHT;
+    const area = onScreen(box);
+    const inside = { left: view.x + (box.x + 10) * view.scale, top: view.y + (box.y + 8) * view.scale };
+    // Its own corner first; when a box is in the way, just above or below the group.
+    const spots = [inside, { left: area.left, top: area.top - HEIGHT - 2 }, { left: area.right - width, top: area.top - HEIGHT - 2 }, { left: area.left, top: area.bottom + 2 }];
+    const free = spots.find(({ left, top }) => {
+      const hitsBox = boxes.some((b) => {
+        const s = onScreen(b);
+        return left < s.right && s.left < left + width && top < s.bottom && s.top < top + HEIGHT;
+      });
+      return !hitsBox && !placed.some((other) => left < other.left + other.width + 4 && other.left < left + width + 4 && top < other.top + HEIGHT + 2 && other.top < top + HEIGHT + 2);
     });
-    const covers = hitsBox || placed.some((other) => left < other.left + other.width + 4 && other.left < left + width + 4 && top < other.top + HEIGHT + 2 && other.top < top + HEIGHT + 2);
-    if (!covers) placed.push({ id: group.id, name, left, top, width });
+    if (free) placed.push({ id: group.id, name, ...free, width });
   }
   return placed;
 }

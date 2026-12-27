@@ -116,6 +116,9 @@ describe('WorkTracker: declare_work', () => {
     expect(plain.contract.requirements.map((item) => [item.id, item.source])).toEqual([['R1', 'declared'], ['R2', 'declared']]);
 
     const planned = await WorkTracker.open(null, 's', fresh());
+    const numbered = await WorkTracker.open(null, 's', createImplementationContract('Rename it'));
+    numbered.declare({ kind: 'feature', requirements: ['R1: Adds the flag', '2. Documents the flag', '3 files stay as they are'] });
+    expect(numbered.contract.requirements.map((item) => item.text)).toEqual(['Adds the flag', 'Documents the flag', '3 files stay as they are']);
     const note = planned.declare({ requirements: ['Something else'] });
     expect(planned.contract.requirements).toHaveLength(2);
     expect(note).toMatch(/Acceptance section already lists the requirements/);
