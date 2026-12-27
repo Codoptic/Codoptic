@@ -8,10 +8,11 @@ import { clearContinuation, saveContinuation } from './sessionContinuation';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { modelAcceptsImages } from '@/lib/agent/providers/vision';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
+import { keepAwake } from '@/lib/power/keepAwake';
 import { closeGoalRun, closeRunRecord } from './run/goalDriver';
 import { isOutage } from './goalJudge';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
-import { createGoal, createRun, withoutGoal, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
+import { createGoal, createRun, DEFAULT_GOAL_HOURS, withoutGoal, goalFromRequest, goalView, loadGoal, loadRun, updateGoal, updateOwnRecord, updateRun, type GoalRecord } from './goalStore';
 import { requestMcpServerApproval, unapprovedMcpServers } from './mcp/approvalPrompt';
 import { guardPath } from '@/lib/security/pathGuard';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -422,6 +423,8 @@ export class AgentRuntime implements RuntimeHost {
     let goal: GoalRecord | null = null;
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
+    let heartbeat: (() => void) | undefined;
+    const mayRest = keepAwake(runId);
     const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined, homeRoot: sessionCopy?.mainRoot });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
@@ -440,6 +443,19 @@ export class AgentRuntime implements RuntimeHost {
       recorder.event(event);
       await emit({ type: 'structured_event', event });
     });
+    /** An ordinary run that turned out to be long work: from here on it is this goal's run, and it is kept, resumed and ended as one. */
+    const adoptGoal = async (condition: string): Promise<GoalRecord | null> => {
+      if (goal || mode !== 'code' || !request.sessionId) return null;
+      await createGoal({ condition, maxMs: DEFAULT_GOAL_HOURS * 60 * 60_000, root, request });
+      const started = await updateGoal(request.sessionId, (record) => Object.assign(record, { runId, runStartedAt: Date.now() }));
+      if (!started) return null;
+      if (runRecord) await closeRunRecord(runRecord.sessionId, runId, false);
+      runRecord = null;
+      goal = started;
+      heartbeat = goalHeartbeat(started);
+      await emitRuntime('goal.updated', goalView(started));
+      return started;
+    };
     const setPhase = async (phase: CodeSpaceRunPhase, payload: Record<string, unknown> = {}) => {
       state = transitionRunState(state, phase);
       await emitRuntime('plan.updated', { phase, state, ...payload });
@@ -467,6 +483,8 @@ export class AgentRuntime implements RuntimeHost {
         await cancelWake(request.sessionId, runId);
       }
       runRecord = goal ? null : await openRun(request, root, runId, mode, options.resumeGoal === true);
+      const kept = goal ?? runRecord;
+      heartbeat = kept ? goalHeartbeat(kept) : undefined;
       if (!goal && mode === 'code' && request.autonomy === 'suggest_only' && goalFromRequest(request)) {
         await emit({
           type: 'agent_status',
@@ -651,7 +669,7 @@ export class AgentRuntime implements RuntimeHost {
         sufficiency,
         memoryContext,
         combinedSignal,
-        { goal: goal ?? undefined, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: goal ? goalHeartbeat(goal) : runRecord ? goalHeartbeat(runRecord) : undefined },
+        { goal: goal ?? undefined, adoptGoal, resumed: options.resumeGoal === true, resumedFrom: options.resumedFrom, onTurn: () => heartbeat?.() },
       );
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -676,6 +694,7 @@ export class AgentRuntime implements RuntimeHost {
       }
       if (goal) await closeGoalRun(goal.sessionId, runId, combinedSignal, emitRuntime).catch(() => undefined);
       if (runRecord) await closeRunRecord(runRecord.sessionId, runId, combinedSignal?.aborted === true);
+      mayRest();
       releaseWorkspaceLock(root, runId);
       // The run's changes are saved on its branch, and the copy goes only when nothing unsaved is left in it.
       if (sessionCopy) {

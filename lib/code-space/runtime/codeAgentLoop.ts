@@ -111,6 +111,7 @@ export async function openProof(ctx: CodeAgentContext, task: string): Promise<Pr
 const NOT_ASKED = 'Not asked yet.';
 const NOT_IN_SCRIPTS = new Set(['wait_for', 'message_run', 'start_run', 'manage_schedule', 'run_script', 'attempt_completion', 'ask_clarifying_questions', 'write_plan_artifact', 'exit_plan_mode', 'spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'load_tools', 'tool_search', 'record_verdict', 'report_findings', 'rule_on_findings']);
 const scriptTools = (offered: Set<string>): string[] => [...offered].filter((name) => !NOT_IN_SCRIPTS.has(name));
+const COMMANDS_THAT_WRITE = new Set(['run_command', 'run_script', 'job_output', 'terminal_wait']);
 const PAUSE_TOOLS: Record<string, CodeAgentLoopResult['stopReason']> = {
   ask_clarifying_questions: 'awaiting_user',
   write_plan_artifact: 'plan_ready',
@@ -1912,6 +1913,8 @@ export class CodeAgentLoop {
         const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : call.name === 'run_command' ? await modelCopy({ line: String(call.input.command ?? '').trim(), content: result.content, isError: result.isError, artifactId: result.artifactId }) : result.content;
         toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
         ctx.goalEvidence?.note(call, { content: result.content, isError: result.isError }, ctx.ledger);
+        const putBack = ctx.mission && COMMANDS_THAT_WRITE.has(call.name) ? await ctx.mission.guard() : null;
+        if (putBack) toolResults.at(-1)!.content += `\n\n${putBack}`;
         // Root Cause vs Logic (H10): asking the user only returned advisory text, so the loop kept
         // calling the model. A successful pause tool now ends the loop, like attempt_completion.
         const pauseReason = PAUSE_TOOLS[call.name];

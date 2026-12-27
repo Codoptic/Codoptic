@@ -27,7 +27,7 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'create_fil
  */
 const ACTION_TOOLS: ReadonlySet<string> = new Set([
   'monitor', 'wait_for', 'tell_person', 'loop_journal', 'manage_schedule', 'message_run', 'start_run', 'spawn_subagent', 'message_subagent', 'user_browser', 'computer',
-  'git_commit', 'create_pull_request', 'reply_to_review', 'merge_branch', 'ask_clarifying_questions', 'propose_memory_update', 'record_decision', 'deep_research', 'web_search', 'fetch_url', 'reverse_open', 'reverse_spec',
+  'git_commit', 'create_pull_request', 'reply_to_review', 'merge_branch', 'ask_clarifying_questions', 'propose_memory_update', 'record_decision', 'mission', 'deep_research', 'web_search', 'fetch_url', 'reverse_open', 'reverse_spec',
 ]);
 const isAction = (name: string) => ACTION_TOOLS.has(name) || name.startsWith('mcp__');
 /** A completion held for open items is sent back this many times; after that the run finishes as needs review. */

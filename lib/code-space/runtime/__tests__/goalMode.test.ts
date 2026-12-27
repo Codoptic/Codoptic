@@ -7,7 +7,7 @@ import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime } from '../agentRuntime';
 import { goalEvidence, judgeGoal } from '../goalJudge';
 import { resumeGoals } from '../goalResume';
-import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, updateGoal } from '../goalStore';
+import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, loadRun, updateGoal } from '../goalStore';
 import { loadSessionThread } from '../sessionThreadStore';
 
 // Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.
@@ -102,11 +102,29 @@ describe('a run with a goal', () => {
     expect(seen.judge[0]![1]!.content).toMatch(/summary \(a claim\):\nBoth files are written\./);
     expect(seen.judge[0]![1]!.content).toMatch(/create_files \{.*a\.txt/);
     expect(JSON.stringify(seen.agent[2])).toMatch(/The goal is not met yet[\s\S]*b\.txt was never written/);
-    expect(goalEvents(events).map((goal) => goal.status)).toEqual(['active', 'active', 'met', 'met']);
-    expect(typesOf(events).lastIndexOf('goal.updated')).toBeLessThan(typesOf(events).indexOf('run.completed'));
     const goal = (await loadGoal('s-goal'))!;
-    expect(goal).toMatchObject({ status: 'met', checkCount: 2, condition: 'a.txt and b.txt both exist' });
+    expect(goalEvents(events).map((item) => item.status)).toEqual(['active', 'active', 'active', 'met', 'met']);
+    // Every point was shown: one last look before the end, and nothing changed in it, so the judge was not asked again.
+    expect(JSON.stringify(seen.agent.at(-1))).toContain('take one look at the whole result');
+    expect(await readFile(path.join(root, goal.mission!.file!), 'utf8')).toContain('Status: met');
+    expect(typesOf(events).lastIndexOf('goal.updated')).toBeLessThan(typesOf(events).indexOf('run.completed'));
+    expect(goal).toMatchObject({ status: 'met', checkCount: 3, condition: 'a.txt and b.txt both exist' });
     expect(goal.runStartedAt).toBeUndefined();
+  }, 20_000);
+
+  it('can begin as an ordinary run: the agent starts a mission, and the run goes on until it is met', async () => {
+    const seen = script(
+      [call('mission', { do: 'start', text: 'Keep improving a.txt until it is good', done_when: ['a.txt says good'] }), write('a.txt', 'bad\n'), done('Written.'), write('b.txt', 'good\n'), done('Good now.')],
+      [verdict(false, 'It says bad.'), verdict(true, 'It says good.')],
+    );
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run(request('keep improving a.txt for hours'), (event) => void events.push(event));
+    const goal = (await loadGoal('s-goal'))!;
+    expect(goal).toMatchObject({ kind: 'goal', status: 'met', checklist: ['the condition', 'a.txt says good'] });
+    expect(goal.runStartedAt).toBeUndefined();
+    expect(JSON.stringify(seen.agent[1])).toContain('.codoptic/missions/');
+    expect(seen.judge).toHaveLength(2);
+    expect(await loadRun('s-goal')).toMatchObject({ status: 'done' });
   }, 20_000);
 
   it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
@@ -192,7 +210,7 @@ describe('a goal whose server stopped', () => {
     const first = JSON.stringify(seen.agent[0]);
     expect(first).toContain('a.txt and b.txt both exist');
     expect(first).toContain('The server stopped part-way through');
-    expect(await loadGoal('s-goal')).toMatchObject({ checkCount: 1 });
+    expect(await loadGoal('s-goal')).toMatchObject({ checkCount: 2 });
     expect((await loadGoal('s-goal'))!.runId).not.toBe(before!.runId);
     // The page never saw the restart's message: its second message is still a continuation, not a rewind.
     await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root, 2))?.turns).toBe(2), { timeout: 5000 });
@@ -479,7 +497,7 @@ describe('goal requests and evidence', () => {
       .mockResolvedValueOnce(call('goal_verdict', { unmet: [2], reason: 'Only a.js is covered.' }));
     const result = await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'every module has tests', request: '', summary: 'All pass.', filesChanged: [], messages: [], projectFiles: ['a.js', 'b.js'] });
     // The checklist is returned once, so the goal keeps it; the unmet item is named by its id, R2.
-    expect(result).toEqual({ met: false, reason: 'Only a.js is covered.\nNot shown yet:\n- R2. b.js has tests', checklist: ['a.js has tests', 'b.js has tests'] });
+    expect(result).toEqual({ met: false, unmet: [2], reason: 'Only a.js is covered.\nNot shown yet:\n- R2. b.js has tests', checklist: ['a.js has tests', 'b.js has tests'] });
     const [list, judged] = mocked.mock.calls.map((args) => (args[1] as ChatMessage[])[1]!.content);
     expect(list).toContain('b.js');
     // The checklist is written before any evidence or claim is seen, so neither can shrink it.
@@ -489,7 +507,7 @@ describe('goal requests and evidence', () => {
 
   it('accepts a verdict sent as text', async () => {
     mocked.mockResolvedValue(turn({ text: 'Here: {"unmet": [], "reason": "tests pass"}', stopReason: 'end_turn' }));
-    expect(await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'c', request: '', summary: '', filesChanged: [], messages: [] })).toEqual({ met: true, reason: 'tests pass' });
+    expect(await judgeGoal({ id: 'openai', model: 'm', apiKey: '' }, { condition: 'c', request: '', summary: '', filesChanged: [], messages: [] })).toEqual({ met: true, reason: 'tests pass', unmet: [] });
   });
 
   it('counts the running time against the allowance', () => {

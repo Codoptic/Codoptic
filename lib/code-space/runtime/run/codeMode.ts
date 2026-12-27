@@ -49,7 +49,7 @@ import { ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { loadEnvironmentContract } from '../environmentContract';
 import {
-  CodeAgentLoop,
+  CodeAgentLoop, type CodeAgentLoopResult,
   buildCodeSystemPrompt,
   buildCodeSeedMessage,
   type CodeAgentLoopOptions,
@@ -89,7 +89,8 @@ import { driveToGoal, throughOutages } from './goalDriver';
 import { takeFinishRequest } from '../finishRequest';
 import { goalApprovalTimeoutMs } from '../pendingToolApproval';
 import { GoalEvidence } from '../goalEvidence';
-import { closeRunTime, updateGoal, updateRun, type GoalRecord } from '../goalStore';
+import { Mission } from '../mission/mission';
+import { closeRunTime, loadGoal, updateGoal, updateRun, type GoalRecord } from '../goalStore';
 import { prepareBrief } from '../independentTests/brief';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 
@@ -229,6 +230,8 @@ export function noteMission(mission: Pick<MissionRecord, 'goal' | 'directions'>,
 type CodeRunArgs = Parameters<typeof runCode> extends [unknown, ...infer Rest] ? Rest : never;
 export interface CodeRunOptions {
   goal?: GoalRecord;
+  /** Makes this run's request a goal, and the run that goal's. */
+  adoptGoal?: (condition: string) => Promise<GoalRecord | null>;
   /** The last message came from the harness (a restart after a server stop), not from the person's conversation. */
   resumed?: boolean;
   /** The run a stopped server left: its proposed changes are taken over. */
@@ -415,7 +418,7 @@ async function runCode(
 
   const newBudget = () => new ToolBudget(request.maxToolCalls);
   const budget = newBudget();
-  const goal = options.goal;
+  let goal = options.goal;
   // A question nobody answers is declined after the same time for a goal and for a scheduled run, so neither hangs forever.
   if (runIsUnattended({ goal: goal !== undefined, unattended: request.unattended })) ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
   const session: ProviderSession = {
@@ -628,6 +631,19 @@ async function runCode(
   // A goal starts from its facts: the documentation it depends on and the list its result is checked against. A goal that goes on
   // already has both in its conversation.
   if (goal) ctx.goalEvidence = await GoalEvidence.open(goal, ledger);
+  // Work that turns out to need many rounds becomes a goal while it runs. The driver takes over when the loop next stops.
+  if (!goal && request.sessionId && request.autonomy !== 'suggest_only' && !request.unattended && options.adoptGoal) {
+    ctx.startMission = async (condition, doneWhen) => {
+      const started = await options.adoptGoal!(condition);
+      if (!started) return 'A mission could not be started here. Do the work as it is.';
+      goal = started;
+      ctx.startMission = undefined;
+      ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
+      ctx.goalEvidence = await GoalEvidence.open(started, ledger);
+      ctx.mission = await Mission.open(ctx, started, { session, prompt, signal, doneWhen });
+      return `The mission has started and this run goes on until all of it is shown. Its document:\n\n${await ctx.mission.text()}`;
+    };
+  }
   if (goal?.points) ctx.agreedPoints = goal.points;
   else if (goal && !goal.usedMs && request.autonomy !== 'suggest_only' && !options.resumed) {
     const brief = await prepareBrief(ctx, { session, prompt, condition: goal.condition, signal });
@@ -638,9 +654,15 @@ async function runCode(
     }
   }
 
+  if (goal && request.autonomy !== 'suggest_only') {
+    const fresh = !goal.mission;
+    ctx.mission = await Mission.open(ctx, goal, { session, prompt, signal });
+    if (fresh) loop.appendNote(`The mission document of this goal, written before the work begins. Codoptic keeps it up to date and runs its checks after each round; add to it with the mission tool.\n\n${await ctx.mission.text()}`);
+  }
+
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
   // An ordinary or waking run waits out a provider that cannot answer, as a goal does, and says so once; a scheduled run has its own tries.
-  const waitOut = () => throughOutages(() => loop.run(ctx, loopOptions), () => loop.run(ctx, loopOptions), () => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, {
+  const waitOut = (): Promise<CodeAgentLoopResult> => throughOutages(() => loop.run(ctx, loopOptions), () => loop.run(ctx, loopOptions), (): CodeAgentLoopResult => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, {
     signal,
     onlyOutages: true,
     tellAfterMin: 0,
@@ -650,6 +672,11 @@ async function runCode(
   let loopResult = goal && request.autonomy !== 'suggest_only'
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
+  // Assigned by the mission tool while the loop ran, which the compiler does not see.
+  const adopted = goal as GoalRecord | undefined;
+  if (!options.goal && adopted) {
+    loopResult = await driveToGoal({ goal: (await loadGoal(adopted.sessionId)) ?? adopted, first: loopResult, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) });
+  }
   takeFinishRequest(runId);
   await ctx.goalEvidence?.saved();
   // A run that made all the changes its caller allowed is not finished: it waits for a message to go on.

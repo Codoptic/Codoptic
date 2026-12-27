@@ -12,6 +12,8 @@ export interface GoalVerdict {
   reason: string;
   /** Set only on the call that derived the checklist, so the caller can keep it for the goal's later checks. */
   checklist?: string[];
+  /** The numbers of the points the evidence does not show. */
+  unmet?: number[];
 }
 
 const CHECKLIST_TOOL: ToolSpec = {
@@ -117,10 +119,10 @@ function readVerdict(input: Record<string, unknown> | null, items: string[]): Go
   const unmet = readUnmet(input.unmet, items.length);
   if (!unmet) return null;
   const reason = input.reason.trim().slice(0, 1_500);
-  if (!unmet.length) return { met: true, reason };
+  if (!unmet.length) return { met: true, reason, unmet: [] };
   // Named, so the agent is told what is left and not only that something is.
   const named = unmet.map((number) => (items[number - 1] ? `R${number}. ${items[number - 1]}` : '')).filter(Boolean).slice(0, 25);
-  return { met: false, reason: named.length ? `${reason}\nNot shown yet:\n${named.map((item) => `- ${item}`).join('\n')}` : reason };
+  return { met: false, unmet, reason: named.length ? `${reason}\nNot shown yet:\n${named.map((item) => `- ${item}`).join('\n')}` : reason };
 }
 
 /** Refusals only the person can clear. A plain "quota exceeded" is not one: a free model's daily allowance comes back by itself. */
@@ -144,6 +146,37 @@ export function isOutage(error: unknown): boolean {
   return error instanceof TypeError && /fetch failed|network/i.test(error.message);
 }
 
+type Asked<T> = { value: T | null; outage?: unknown; permanent?: unknown };
+
+/** The main model reads long evidence better, so it answers first; the fast one is the backup when it cannot. */
+async function askModels<T>(session: ProviderSession, signal: AbortSignal | undefined, system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown> | null) => T | null): Promise<Asked<T>> {
+  const asked: Asked<T> = { value: null };
+  for (const model of new Set([session.model, getProviderFastModel(session.id, session.model)])) {
+    try {
+      const turn = await chatTurnWithTools({ ...session, model }, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 6_000 });
+      const value = read(readInput(turn, tool.name));
+      if (value !== null) return { ...asked, value };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (isOutage(error)) asked.outage = error;
+      else if (isPermanentQuota(error)) asked.permanent = error;
+    }
+  }
+  return asked;
+}
+
+const filesBlock = (projectFiles?: string[]) => (projectFiles?.length ? `Project files:\n${projectFiles.slice(0, MAX_LISTED_FILES).join('\n')}` : '');
+const requestBlock = (input: { condition: string; request: string }, heading: string) => (input.request.trim() && input.request.trim() !== input.condition ? `${heading}\n${clip(input.request, REQUEST_CHARS)}` : '');
+
+/** The condition taken apart into what must be true. Null when no model gave a list. */
+export async function goalChecklist(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<string[] | null> {
+  return (await deriveList(session, input, signal)).value;
+}
+
+function deriveList(session: ProviderSession, input: { condition: string; request: string; projectFiles?: string[] }, signal?: AbortSignal): Promise<Asked<string[]>> {
+  return askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+}
+
 /**
  * Null when no model gave a usable answer: the caller must not read that as met. When no model could be reached at all the
  * provider's error is thrown, so an unattended run can wait it out instead of stopping.
@@ -153,42 +186,26 @@ export async function judgeGoal(
   input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
   signal?: AbortSignal,
 ): Promise<GoalVerdict | null> {
-  const fast = getProviderFastModel(session.id, session.model);
-  // The main model reads long evidence better, so it judges first; the fast one is the backup when it cannot answer.
-  const models = Array.from(new Set([session.model, fast]));
-  let outage: unknown;
-  let permanent: unknown;
-  const ask = async <T>(system: string, content: string, tool: ToolSpec, read: (input: Record<string, unknown> | null) => T | null): Promise<T | null> => {
-    for (const model of models) {
-      try {
-        const turn = await chatTurnWithTools({ ...session, model }, [{ role: 'system', content: system }, { role: 'user', content }], [tool], { signal, toolChoice: 'required', maxTokens: 6_000 });
-        const value = read(readInput(turn, tool.name));
-        if (value !== null) return value;
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        if (isOutage(error)) outage = error;
-        else if (isPermanentQuota(error)) permanent = error;
-      }
-    }
-    return null;
-  };
-
-  const files = input.projectFiles?.length ? `Project files:\n${input.projectFiles.slice(0, MAX_LISTED_FILES).join('\n')}` : '';
+  const files = filesBlock(input.projectFiles);
   // Without a checklist the condition is judged whole, which is better than not judging it.
   // Derived once per goal and kept on its record (goalDriver.ts): later checks judge the same numbered items, R1, R2...
   const kept = input.checklist?.length ? input.checklist : null;
-  const derived = kept ? null : await ask(CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, input.request.trim() && input.request.trim() !== input.condition ? `The request it refers to:\n${clip(input.request, REQUEST_CHARS)}` : '', files].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
+  const list = kept ? null : await deriveList(session, input, signal);
+  const derived = list?.value ?? null;
   const items = kept ?? derived ?? [input.condition];
   const content = [
     `The goal's condition, set by the person:\n${input.condition}`,
-    input.request.trim() && input.request.trim() !== input.condition ? `What they asked for:\n${clip(input.request, REQUEST_CHARS)}` : '',
+    requestBlock(input, 'What they asked for:'),
     `Checklist:\n${items.map((item, index) => `R${index + 1}. ${item}`).join('\n')}`,
     files,
     `Files changed so far: ${input.filesChanged.slice(0, 200).join(', ') || 'none'}`,
     `The agent's summary (a claim):\n${clip(input.summary || '(none)', 3_000)}`,
     `Evidence, oldest first:\n${input.evidence ?? goalEvidence(input.messages)}`,
   ].filter(Boolean).join('\n\n');
-  const verdict = await ask(INSTRUCTIONS, content, VERDICT_TOOL, (value) => readVerdict(value, items));
+  const answer = await askModels(session, signal, INSTRUCTIONS, content, VERDICT_TOOL, (value) => readVerdict(value, items));
+  const verdict = answer.value;
+  const outage = answer.outage ?? list?.outage;
+  const permanent = answer.permanent ?? list?.permanent;
   if (verdict) return derived ? { ...verdict, checklist: derived } : verdict;
   // One model down and the other unusable is still an outage: the one that is down may well judge it later.
   if (outage) throw outage;

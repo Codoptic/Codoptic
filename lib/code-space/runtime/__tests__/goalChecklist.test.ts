@@ -30,7 +30,7 @@ describe('goal judge checklist', () => {
   it('reuses the kept checklist on a later check: no checklist call, the same items', async () => {
     mocked.mockResolvedValueOnce(call('goal_verdict', { unmet: [], reason: 'Both shown.' }));
     const later = await judgeGoal(session, { ...input, checklist: ['The parser handles empty input', 'The suite is green'] });
-    expect(later).toEqual({ met: true, reason: 'Both shown.' });
+    expect(later).toEqual({ met: true, reason: 'Both shown.', unmet: [] });
     expect(mocked).toHaveBeenCalledTimes(1);
     const content = String((mocked.mock.calls[0]?.[1] as ChatMessage[])[1]?.content);
     expect(content).toMatch(/R1\. The parser handles empty input\nR2\. The suite is green/);
