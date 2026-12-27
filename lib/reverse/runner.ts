@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { processShared } from '@/lib/processShared';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { DEFAULT_LIMITS, reverseDir, type ReadLimits } from './limits';
 import type { Scan } from './scan';
@@ -133,14 +134,28 @@ export interface ScanOutcome {
   ms: number;
 }
 
+const reading = processShared('reverse.reading', () => new Map<string, Promise<Scan>>());
+
 /** The target's scan: from the cache when the fingerprint still matches, otherwise read in the child and cached. */
 export async function scanTarget(record: TargetRecord, options: { signal?: AbortSignal } = {}): Promise<ScanOutcome> {
   const started = Date.now();
   const fp = fingerprint(record);
   const cached = readCache(record.id, fp);
   if (cached) return { scan: cached, fromCache: true, ms: Date.now() - started };
-  const scan = await runChild<Scan>({ task: 'scan', record, limits: DEFAULT_LIMITS }, options.signal);
-  writeCache(record.id, fp, scan);
+  // Two questions about one app often come together: the second waits for the first one's read. A stopped read is started again.
+  const key = `${record.id} ${fp}`;
+  const shared = reading.get(key);
+  let scan = shared ? await shared.catch(() => null) : null;
+  if (!scan) {
+    const own = runChild<Scan>({ task: 'scan', record, limits: DEFAULT_LIMITS }, options.signal);
+    reading.set(key, own);
+    try {
+      scan = await own;
+      writeCache(record.id, fp, scan);
+    } finally {
+      if (reading.get(key) === own) reading.delete(key);
+    }
+  }
   return { scan, fromCache: false, ms: Date.now() - started };
 }
 

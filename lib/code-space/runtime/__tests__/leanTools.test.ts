@@ -15,8 +15,20 @@ describe('lean core tools with on-demand loading', () => {
     const result = await new ToolExecutor().execute({ id: 'l1', name: 'load_tools', input: { names: ['browser_open', 'git_diff', 'nope'] } }, ctx);
     expect(result.content).toMatch(/Loaded browser_open, git_diff/);
     expect(result.content).toMatch(/Unknown: nope/);
+    const asText = await new ToolExecutor().execute({ id: 'l2', name: 'load_tools', input: { names: '["reverse_open", reverse_trace]' } }, ctx);
+    expect(asText.content).toMatch(/Loaded reverse_open, reverse_trace/);
     const next = codeModeToolSpecs(ctx.loadedTools).map((spec) => spec.name);
     expect(next).toEqual(expect.arrayContaining(['browser_open', 'git_diff']));
+  });
+
+  it('gives the fields of an on-demand tool called before it was loaded, and loads it', async () => {
+    const ctx = { root: process.cwd(), loadedTools: undefined, autonomy: 'full_access_local' } as unknown as CodeAgentContext;
+    const blind = await new ToolExecutor().execute({ id: 'b1', name: 'reverse_inspect', input: { task: 'overview' } }, ctx);
+    expect(blind.isError).toBe(true);
+    expect(blind.content).toMatch(/reverse_inspect takes these fields: .*"target"/);
+    expect(codeModeToolSpecs(ctx.loadedTools).map((spec) => spec.name)).toContain('reverse_inspect');
+    const again = await new ToolExecutor().execute({ id: 'b2', name: 'reverse_inspect', input: { task: 'overview' } }, ctx);
+    expect(again.content).not.toMatch(/takes these fields/);
   });
 
   it('lists every on-demand tool in the prompt, gives one identity, and offers the skill index once', () => {

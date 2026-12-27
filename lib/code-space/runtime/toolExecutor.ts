@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
 import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
-import { CODE_CORE_TOOL_NAMES, isLoadableTool } from './tools/specs';
+import { CODE_CORE_TOOL_NAMES, CODE_MODE_TOOL_SPECS, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
   executeResearchWeb,
@@ -163,12 +163,24 @@ const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', '
 const MAX_PATHS_PER_READ = 8;
 const MIN_SHARED_READ = 16_000;
 
+/**
+ * An on-demand tool called before it was loaded was called without its fields being known. When that fails, the answer gives
+ * the fields and the tool is loaded, rather than leaving the model to guess (a study run guessed eight times, live).
+ */
+function withFields(call: ToolCall, ctx: CodeAgentContext, result: ToolExecutionResult): ToolExecutionResult {
+  if (!result.isError || !result.recoverable || ctx.loadedTools?.has(call.name) || !isLoadableTool(call.name)) return result;
+  const spec = CODE_MODE_TOOL_SPECS.find((item) => item.name === call.name);
+  if (!spec) return result;
+  (ctx.loadedTools ??= new Set()).add(call.name);
+  return { ...result, content: `${result.content}\n\n${call.name} takes these fields: ${JSON.stringify(spec.inputSchema)}` };
+}
+
 /** Code mode: add on-demand tools' schemas to the following turns. */
 function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
   const names = (Array.isArray(call.input.names) ? call.input.names : [call.input.names])
     .filter((name): name is string => typeof name === 'string')
-    .map((name) => name.trim())
-    .filter(Boolean);
+    // Models also send the list as one string, half quoted: '["reverse_open", reverse_trace]' (live).
+    .flatMap((name) => name.match(/[\w.:-]+/g) ?? []);
   const mcpNames = ctx.mcp?.knownToolNames() ?? new Set<string>();
   const loaded = names.filter((name) => isLoadableTool(name, mcpNames));
   const unknown = names.filter((name) => !isLoadableTool(name, mcpNames) && !CODE_CORE_TOOL_NAMES.includes(name));
@@ -245,7 +257,7 @@ export class ToolExecutor implements ToolHost {
       const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
       // Every error reads as a wrong path when the project itself has gone, so the real reason is said.
       if (result.isError && !existsSync(ctx.root)) return { ...result, recoverable: true, content: `The project folder ${ctx.root} is not there any more: it was moved, renamed, or its disk was disconnected. Nothing in it can be read or changed until it is back. Try once more; if it is still gone, finish and tell the person.` };
-      return result;
+      return withFields(call, ctx, result);
     } catch (error) {
       if (error instanceof ToolDeadlineError) return { content: error.message, isError: true, recoverable: true };
       throw error;

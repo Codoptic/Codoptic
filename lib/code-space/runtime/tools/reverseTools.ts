@@ -95,6 +95,8 @@ export async function reverseInspect(call: ToolCall, ctx?: { signal?: AbortSigna
   const what = str(call.input.what) || 'overview';
   if (!WHAT.includes(what)) return refuse(`reverse_inspect: "what" must be one of ${WHAT.join(', ')}.`);
   const query = str(call.input.query).toLowerCase();
+  // "a|b" is how a model writes "either".
+  const terms = query.split('|').map((term) => term.trim()).filter(Boolean);
   if (what === 'find' && !query) return refuse('reverse_inspect with what "find" needs "query".');
   const page = Math.max(1, Math.floor(Number(call.input.page) || 1));
   let outcome;
@@ -108,7 +110,7 @@ export async function reverseInspect(call: ToolCall, ctx?: { signal?: AbortSigna
   const timing = `Read ${outcome.fromCache ? 'from the saved scan' : 'now'} in ${outcome.ms} ms.`;
   if (what === 'overview') return ok(overviewText(record, scan, timing));
   const kinds = what === 'find' ? null : new Set(WHAT_KINDS[what]);
-  const matches = scan.facts.filter((fact) => (kinds ? kinds.has(fact.kind) : true) && (!query || `${fact.where} ${fact.quote} ${fact.value ?? ''}`.toLowerCase().includes(query)));
+  const matches = scan.facts.filter((fact) => (kinds ? kinds.has(fact.kind) : true) && (!terms.length || terms.some((term) => `${fact.where} ${fact.quote} ${fact.value ?? ''}`.toLowerCase().includes(term))));
   const pageSize = DEFAULT_LIMITS.pageSize;
   const pages = Math.max(1, Math.ceil(matches.length / pageSize));
   const rows = matches.slice((page - 1) * pageSize, page * pageSize).map((fact) => line(record, fact).text);

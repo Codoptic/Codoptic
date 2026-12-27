@@ -970,7 +970,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
       properties: {
         target: { type: 'string', description: 'The target id from reverse_open.' },
         what: { type: 'string' },
-        query: { type: 'string', description: 'Filter by text in the fact.' },
+        query: { type: 'string', description: 'Filter by text in the fact. "a|b" finds either.' },
         page: { type: 'number' },
       },
       required: ['target'],

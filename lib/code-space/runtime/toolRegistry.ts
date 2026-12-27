@@ -102,6 +102,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       name: 'reverse_native',
       description: 'Run REA static checks on a compiled program. Approval gated.',
       inputSchema: objectSchema({ target: { type: 'string' }, command: { type: 'string' } }, ['target', 'command']),
+      timeoutMs: 16 * 60_000,
       riskLevel: 'medium',
       permission: 'approval_required',
     }),
@@ -114,6 +115,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
         inputSchema: objectSchema({}),
         riskLevel: 'safe',
         permission: 'auto',
+        // A large app's first read takes tens of seconds; the reader's own limit is 15 minutes.
+        timeoutMs: 16 * 60_000,
       }),
     );
   }
