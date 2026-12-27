@@ -150,7 +150,7 @@ export function independentSummary(result: IndependentResult): string {
 }
 
 export function faultsForAgent(result: IndependentResult): string {
-  return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. If it holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is about code the request does not mention, or is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
+  return `Someone who has not seen your code or your tests worked out what the request demands, called your code, and found this:\n\n${faultReport(result)}\n\nFor each: call the code the same way and look. The request, and any document it says to follow, decide and not this finding: where their words say what the code already does, leave it. If the finding holds, fix the cause in the code, also where the same mistake shows for other inputs, and correct any test of yours that expects the wrong result. Never change a test only to make it pass. If a finding is about code the request does not mention, or is mistaken, leave the code as it is and say why in your final summary: that is weighed. Then finish with attempt_completion. The same calls are made again.`;
 }
 
 /** Short lines for the person: what is still wrong. */

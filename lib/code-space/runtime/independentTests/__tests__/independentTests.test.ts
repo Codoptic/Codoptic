@@ -127,6 +127,12 @@ describe('a list of points sent as text', () => {
 });
 
 describe('what counts as asked for', () => {
+  it('may be several quotes in a list, of which one has to be there', () => {
+    expect(isAsked('Read SPEC.md and rebuild it.', '', '["Read SPEC.md", "made up words"]')).toBe(true);
+    expect(isAsked('Read SPEC.md and rebuild it.', '', '["made up words"]')).toBe(false);
+    expect(isAsked('Fix [draft] titles in the list.', '', '[draft] titles in')).toBe(true);
+  });
+
   it('is the request, and the comments when the request leaves it to them', () => {
     const request = 'Every module has a comment that says what it must do. Fix them.';
     expect(isAsked(request, '', 'Fix them')).toBe(true);
@@ -348,6 +354,29 @@ describe('the independent check, with node:test', () => {
       });
       const result = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
       expect(result).toMatchObject({ status, open: status === 'failed' ? [] : ['P1'], faults: status === 'failed' ? [{ point: { id: 'P1' } }] : [] });
+    }
+  }, 30_000);
+
+  it('holds nothing against the code for a call the document does not allow, and tells the reader no planned input', async () => {
+    await project('x * 3');
+    await writeFile(path.join(root, 'SPEC.md'), '# double\nDouble gives twice the number.\n');
+    for (const [fits, status] of [['no', 'unavailable'], ['not_said', 'failed']] as const) {
+      answer(true);
+      const plain = mocked.getMockImplementation()!;
+      mocked.mockImplementation(async (...args: unknown[]) => {
+        const tool = (args[2] as ToolSpec[])[0]?.name;
+        const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+        if (tool === 'documents_to_follow') return call(tool, { documents: ['SPEC.md'], words: 'Rebuild it from SPEC.md' });
+        if (tool === 'rule_applies') return call(tool, { arguments: [{ argument: '4', document_says: 'a number', fits }], conditions: [], applies: true });
+        if (tool === 'points_to_check') return call(tool, { points: content.includes('The part:') ? [{ asked: 'Double gives twice the number', requirement: 'It doubles.', example: 'a planned input', expected: '8', calls: 'double' }] : [] });
+        if (tool === 'read_result') {
+          expect(content).not.toContain('a planned input');
+          return call(tool, { correct: 'twice', correct_kind: 'number', found: '', verdict: 'wrong', wrong_part: '"result": 12', missing_part: '', why: 'Not twice.' });
+        }
+        return plain(...(args as Parameters<typeof chatTurnWithTools>));
+      });
+      const result = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
+      expect(result.status).toBe(status);
     }
   }, 30_000);
 

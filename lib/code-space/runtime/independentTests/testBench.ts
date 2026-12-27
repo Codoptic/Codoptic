@@ -112,23 +112,38 @@ const helperFile = (bench: TestBench) => path.posix.join(bench.folder, bench.kin
 export const showImport = (bench: TestBench) => (bench.kind === 'pytest' ? 'from codoptic_show import show' : `import { show } from './${/\.tsx?$/.test(bench.extension) && bench.kind !== 'node' ? 'codoptic-show' : path.posix.basename(helperFile(bench))}';`);
 
 // An error from the code under test is a result like any other. One in the probe itself fails before show is called.
+// Every call shown is kept, under the call as it was written. Only the last one was: a probe of 6.74 and 6.76 left "7", which was
+// read as the answer for 6.74, and a rebuild that was right was sent back for it (28 Dec 2026).
 const SHOW_SCRIPT = `import { writeFileSync } from 'node:fs';
 const text = (value) => typeof value === 'string' ? value : value instanceof Uint8Array ? 'bytes: ' + Array.from(value).join(' ') : JSON.stringify(value, (_key, item) => item instanceof Map ? { map: [...item] } : item instanceof Set ? { set: [...item] } : typeof item === 'bigint' ? String(item) + 'n' : typeof item === 'number' && !Number.isFinite(item) ? String(item) : item === undefined ? 'undefined' : item, 1) ?? String(value);
+const results = [];
+// How the call was written, without what a test runner makes of an imported name.
+const called = (run) => String(run).replace(/\\(0,\\s*([\\w$.]+)\\)/g, '$1').replace(/__vi_\\w+__\\./g, '').replace(/^\\s*(?:async\\s*)?\\(\\)\\s*=>\\s*/, '').replace(/\\s+/g, ' ').slice(0, 300);
 export async function show(run) {
+  const at = results.push(null) - 1;
   let out;
   try { out = text(await run()); } catch (error) { out = 'It threw an error: ' + (error && error.stack ? String(error.stack).split('\\n').slice(0, 4).join('\\n') : String(error)); }
-  writeFileSync(process.env.CODOPTIC_SHOW_FILE, out);
+  results[at] = { call: called(run), out };
+  const all = results.filter(Boolean);
+  writeFileSync(process.env.CODOPTIC_SHOW_FILE, all.length === 1 ? out : all.map((item, index) => 'Call ' + (index + 1) + ': ' + item.call + '\\n' + item.out).join('\\n\\n'));
 }
 `;
-const SHOW_PYTHON = `import json, os, traceback
+const SHOW_PYTHON = `import inspect, json, os, traceback
+results = []
+def called(run):
+    try:
+        return ' '.join(inspect.getsource(run).split())[:300]
+    except Exception:
+        return 'as written in the probe'
 def show(run):
     try:
         value = run()
         out = value if isinstance(value, str) else json.dumps(value, default=repr, indent=1)
     except Exception:
         out = 'It threw an error: ' + traceback.format_exc()[-1500:]
+    results.append((called(run), out))
     with open(os.environ['CODOPTIC_SHOW_FILE'], 'w') as file:
-        file.write(out)
+        file.write(out if len(results) == 1 else '\\n\\n'.join(f'Call {at + 1}: {call}\\n{given}' for at, (call, given) in enumerate(results)))
 `;
 
 /** Puts the helper beside the tests for as long as `work` takes, and removes it and anything a probe left. */

@@ -77,6 +77,21 @@ export function definitionOf(documents: NamedDocument[], name: string): string |
   return documents.flatMap((item) => item.text.split(/\n(?=#{1,6} )/)).find((section) => heading.test(section))?.trim().slice(0, PASSAGE_CHARS);
 }
 
+/** The most sections one point is given: it is about one call, or a few. */
+const DEFINITIONS_OF_A_POINT = 3;
+
+/** What the documents say about each thing a text names as code: every section headed by one of its words. */
+export function definitionsIn(documents: NamedDocument[], text: string): string | undefined {
+  const words = [...new Set(text.match(/[A-Za-z_$][\w$]{2,}/g) ?? [])];
+  // Headed "### `roundToHalf(value)`": the word stands as code there. "Rules" and "Scoring" are headings too, and define no call.
+  const isCode = (section: string, word: string) => new RegExp(`(?:\`[^\`\\n]*(?<![\\w$])${escaped(word)}(?![\\w$])|(?<![\\w$])${escaped(word)}\\s*\\()`).test(section.split('\n', 1)[0]!);
+  const found = words.flatMap((word) => {
+    const section = definitionOf(documents, word);
+    return section && isCode(section, word) ? [section] : [];
+  });
+  return [...new Set(found)].slice(0, DEFINITIONS_OF_A_POINT).join('\n\n') || undefined;
+}
+
 /** The part of the documents a demand was quoted from, for someone who has to judge that demand alone. */
 export function passageOf(spec: string, asked: string | undefined): string | undefined {
   const quote = letters(asked ?? '');

@@ -1,8 +1,9 @@
 import path from 'node:path';
-import { definitionOf, documentParts, namedDocuments, offeredNames, passageOf, type NamedDocument } from './spec';
+import { definitionOf, definitionsIn, documentParts, namedDocuments, offeredNames, passageOf, type NamedDocument } from './spec';
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
+import { knownCalls } from './knownCalls';
 import { COMMON_JS_NOTE, interfacesFor } from './publicInterface';
 import { soonest } from './soonest';
 import { mended, misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
@@ -112,8 +113,9 @@ const READ_TOOL: ToolSpec = {
       wrong_part: { type: 'string', description: 'When something in the output is wrong: that piece, copied exactly, at most 200 characters. Otherwise empty.' },
       missing_part: { type: 'string', description: 'When something is absent: the shortest exact text that any correct output would contain and this one does not, such as a tag or a field name. Otherwise empty.' },
       why: { type: 'string', description: 'What is wrong and what it should be, in one or two plain sentences.' },
+      stands: { type: 'boolean', description: 'Now that it is written down: false when saying why showed that the output is right after all, or that you cannot be sure.' },
     },
-    required: ['correct', 'correct_kind', 'found', 'verdict', 'wrong_part', 'missing_part', 'why'],
+    required: ['correct', 'correct_kind', 'found', 'verdict', 'wrong_part', 'missing_part', 'why', 'stands'],
   },
 };
 
@@ -180,7 +182,7 @@ const DOCUMENTS_TOOL: ToolSpec = {
   },
 };
 
-const DOCUMENTS_SYSTEM = `Someone asked for work on software, and their request names documents in the project. A document counts here only when the request says the code has to do what it describes, as in "rebuild the module from SPEC.md". It does not count when the request asks to write, fix, move or read it, or mentions it for background.
+const DOCUMENTS_SYSTEM = `Someone asked for work on software, and their request names documents in the project. A document counts here when it describes code the request wants made, restored or changed, so that whoever does the work has to go by it. The request need not say "follow it": "SPEC.md is the specification of what was deleted. Rebuild it" and "write tests for what SPEC.md describes" both say so. It does not count when the document itself is what is to be written, fixed or moved, or when it is mentioned for background.
 Say which ones count. Call documents_to_follow once.`;
 
 /** Points one part of a document may give, and all of them together. */
@@ -217,6 +219,7 @@ const PROBE_SYSTEM = `You write a short probe for software you have not seen: on
 - Give the call to show as a function: show(() => theCall(input)). In JavaScript and TypeScript, await it. Show the code's whole return value, or the few values the point is about. Several calls can be shown as one object.
 - Write no assertions and no judgement of your own.
 - Import only what the interface lists, by the same kind of path and the same kind of import the sample test uses.
+- Give ids, names and objects in the form the listed calls and the documents use. A title in a sentence, such as "the Essay task", is not the id the code takes. If none shows it, read it from the project's own data in the probe.
 - Choose an input to which the point applies, so that the code has to do what the point says. A stand-in such as '...' or an empty value shows nothing.
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
 - When a function gives back another function (its type says so), call that one too: a maker of a stream is not the stream.
@@ -279,6 +282,13 @@ const text = (value: unknown, max = 600) => (typeof value === 'string' ? value.t
 const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 /** Whether these are the person's own words. What they said earlier is background and asks for nothing now. */
 export function saidIn(request: string, words: string): boolean {
+  // Several quotes sent as a list are each a quote. Read as one, they were in no request, and SPEC.md was left out of 5 checks of 6.
+  if (/^\s*\[/.test(words)) {
+    try {
+      const list = JSON.parse(words) as unknown;
+      if (Array.isArray(list)) return list.some((item) => typeof item === 'string' && saidIn(request, item));
+    } catch { /* words that begin with a bracket */ }
+  }
   const quote = letters(words);
   return quote.length >= 6 && letters(request.replace(/<earlier>[\s\S]*?<\/earlier>/g, '')).includes(quote);
 }
@@ -344,13 +354,19 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
 }
 
 /** For who reads the result: the document's words alone where there are any. Whoever listed the point guesses the outcome, and "5 words" for a text of four was held against code that counted right. */
-const forReader = (point: Point) => (point.passage ? describe({ ...point, expected: 'Work it out from the document below.' }) : describe(point));
+/** The planned input is left out with it: "a draft of exactly 75 words" was believed over a call that passed 24, and right code was broken for it (28 Dec 2026). */
+const forReader = (point: Point) => (point.passage ? describe({ ...point, example: 'What the probe below really passes. Read it from the call, and take counts from the output.', expected: 'Work it out from the document below.' }) : describe(point));
 const describe = (point: Point) => `${point.requirement}\nInput: ${point.example}\nExpected: ${point.expected}${point.passage ? `\nWhat the document the request follows says about it, word for word:\n${point.passage}` : ''}`;
 /** A file sent inside a fence is still the file. */
 const unfenced = (reply: string) => (/^```[^\n]*\n([\s\S]*?)\n```/m.exec(reply)?.[1] ?? reply).trim();
 
+/** What each call gave, when a probe showed more than one. */
+const callsShown = (shown: string): string[] | null => (/^Call 1: /.test(shown) && /^Call 2: /m.test(shown) ? shown.split(/^Call \d+: .*\n/m).slice(1) : null);
+
 /** An error whose first line of code is the probe itself: nothing of the project had been called yet. */
 export function failedInProbe(shown: string, bench: TestBench, id: string): boolean {
+  const several = callsShown(shown);
+  if (several) return several.some((one) => failedInProbe(one, bench, id));
   if (!shown.startsWith('It threw an error: ')) return false;
   const probe = path.posix.basename(probeFile(bench, id));
   // Live: the probe asked for the module with require('@/…'), which only an import resolves here, and was read as "the file was deleted".
@@ -424,6 +440,7 @@ type Reading = { verdict: 'right' | 'wrong' | 'cannot_tell'; evidence: string; w
 
 /** The kind of value a probe showed. One value in a wrapper object is that value; several shown together have no one kind. */
 export function kindShown(shown: string): string | null {
+  if (callsShown(shown)) return null;
   let value: unknown;
   try {
     value = JSON.parse(shown);
@@ -465,6 +482,8 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
     if (verdict !== 'right' && verdict !== 'wrong' && verdict !== 'cannot_tell') return null;
     const why = text(row.why);
     if (verdict !== 'wrong') return { verdict, evidence: '', why };
+    // Live: "wrong", and then "the output shows 0, which is correct. Wait, let me re-read".
+    if (row.stands === false) return { verdict: 'cannot_tell', evidence: '', why };
     const evidence = proven(input.shown, text(row.wrong_part, 400), text(row.missing_part, 400));
     // Live: "wrong: 3.5; it should be 3.5". What it calls wrong is what it worked out as correct.
     if (letters(text(row.wrong_part, 400)) && letters(text(row.wrong_part, 400)) === letters(text(row.correct, 400))) return { verdict: 'cannot_tell', evidence: '', why };
@@ -484,6 +503,19 @@ const APPLIES_TOOL: ToolSpec = {
   inputSchema: {
     type: 'object',
     properties: {
+      arguments: {
+        type: 'array',
+        description: 'Every argument of the call, in order.',
+        items: {
+          type: 'object',
+          properties: {
+            argument: { type: 'string', description: 'The argument as the call writes it.' },
+            document_says: { type: 'string', description: 'What the document says this argument is: its form, its fields, or the ids and names it can be. Copied. Empty when it says nothing.' },
+            fits: { type: 'string', enum: ['yes', 'no', 'not_said'], description: 'no when it is an id or a name in a form that neither the document nor the known calls use for this argument (a title where they give a short id), or an object without a field they give it. An odd value the document itself describes, such as null or an unknown name, fits when the rule is about that.' },
+          },
+          required: ['argument', 'document_says', 'fits'],
+        },
+      },
       conditions: {
         type: 'array',
         items: {
@@ -498,11 +530,12 @@ const APPLIES_TOOL: ToolSpec = {
       },
       applies: { type: 'boolean', description: 'True only when the call meets every condition.' },
     },
-    required: ['conditions', 'applies'],
+    required: ['arguments', 'conditions', 'applies'],
   },
 };
 
 const APPLIES_SYSTEM = `A document says how code behaves in certain circumstances. You are given one of its rules, the document, and one call of the code. Say whether the rule applies to that call. How the code answered is not shown, and is not your concern.
+- First hold each argument against what the document says it is. A call with a made-up id, or with half of an object, says nothing about the rule.
 - Find every condition the document puts on the rule: words a text must contain, a level or setting that must be on, a value of another argument, something that must have happened before, another rule that comes first. It can stand elsewhere than the rule itself: in a heading, a table row, or a later section about the same thing.
 - Hold each condition against the call as it is written. A field the call leaves out has the value the document gives it when absent.
 - Do not suppose anything that is not in front of you. That an item, a name or a level is of the kind the rule is about is a condition too, and a name that sounds like it does not show it.
@@ -516,12 +549,14 @@ const MAX_DOCUMENT_READ = 240_000;
  * advanced players only, which the document says in a table elsewhere, and two readers who had the rule alone both called the code wrong.
  * `data` is what the project's own code said when it was asked about the conditions the call does not show.
  */
-export async function ruleApplies(asked: Ask, input: { rule: string; documents: string; probe: string; data?: string }): Promise<{ applies: boolean; notShown: string[] } | null> {
+export async function ruleApplies(asked: Ask, input: { rule: string; documents: string; probe: string; /** Calls known to be right. */ calls?: string; data?: string }): Promise<{ applies: boolean; notShown: string[] } | null> {
   const data = input.data ? `\n\nWhat the project's own code gave when asked about this input:\n${input.data.slice(0, READ_CHARS)}` : '';
-  return ask(asked, APPLIES_SYSTEM, `The document:\n${input.documents.slice(0, MAX_DOCUMENT_READ)}\n\nThe rule:\n${input.rule}\n\nThe call:\n${input.probe}${data}`, APPLIES_TOOL, (row) => {
+  return ask(asked, APPLIES_SYSTEM, `The document:\n${input.documents.slice(0, MAX_DOCUMENT_READ)}\n\nThe rule:\n${input.rule}${input.calls ? `\n\n${input.calls}` : ''}\n\nThe call:\n${input.probe}${data}`, APPLIES_TOOL, (row) => {
     if (typeof row.applies !== 'boolean') return null;
     const conditions = Array.isArray(row.conditions) ? (row.conditions as Array<Record<string, unknown>>) : [];
-    const no = conditions.some((item) => item?.met === 'no' || item?.met === false);
+    const given = Array.isArray(row.arguments) ? (row.arguments as Array<Record<string, unknown>>) : [];
+    // Live: { precision: 0 } for a scale that has a least and a most, and 'summarize' for a part called '1', each held against right code.
+    const no = given.some((item) => item?.fits === 'no') || conditions.some((item) => item?.met === 'no' || item?.met === false);
     const notShown = no ? [] : conditions.filter((item) => item?.met === 'not_shown').map((item) => `${text(item.words, 300)} (${text(item.in_input, 300)})`);
     return { applies: !no && !notShown.length && row.applies, notShown };
   });
@@ -556,7 +591,7 @@ export interface TesterInput extends Ask {
 const nothing = (status: IndependentResult['status'], note: string, points: Point[] = []): IndependentResult => ({ status, points, held: [], faults: [], open: points.map((point) => point.id), probes: {}, outputs: {}, note });
 
 /** The documents the request says the code must follow. None unless it names one and says so. */
-async function documentsFor(input: Ask & { root: string; request: string; projectFiles: string[]; written?: ReadonlySet<string>; before?: TesterInput['before']; previous?: IndependentResult }): Promise<NamedDocument[]> {
+export async function documentsFor(input: Ask & { root: string; request: string; projectFiles: string[]; written?: ReadonlySet<string>; before?: TesterInput['before']; previous?: IndependentResult }): Promise<NamedDocument[]> {
   const settled = input.previous?.documents;
   if (settled && !settled.length) return [];
   const named = await namedDocuments(input);
@@ -603,6 +638,16 @@ async function pointsOfDocuments(input: Ask, documents: NamedDocument[], names: 
   return turns.slice(0, POINTS_OF_DOCUMENTS);
 }
 
+/**
+ * A point listed from the request alone says what is expected before anyone has read the document the request follows, so that part is
+ * made up: "returns 6.0" for a call the document gives 0, and 6 of 8 false faults in five rebuilds (28 Dec 2026). What the document
+ * says about the call goes with it, and settles it.
+ */
+const settledByDocuments = (points: Point[], documents: NamedDocument[]): Point[] => points.map((point) => {
+  const passage = point.passage ?? (documents.length ? definitionsIn(documents, `${point.example}\n${point.requirement}`) : undefined);
+  return passage ? { ...point, passage } : point;
+});
+
 const numbered = (points: Point[]) => points.map((point, index) => ({ ...point, id: `P${index + 1}` }));
 
 /** A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off. */
@@ -618,7 +663,7 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
   const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments))) ?? [];
   const own = points.length ? await withLeftOut(input, points, comments) : [];
   // Nothing of what is to be built is there yet, so the documents are read whole.
-  return numbered([...own, ...(documents.length ? await pointsOfDocuments(input, documents, []) : [])]);
+  return numbered([...settledByDocuments(own, documents), ...(documents.length ? await pointsOfDocuments(input, documents, []) : [])]);
 }
 
 /** What is to be checked, and the first probes for it. The model makes both from the request and the names the code offers alone. */
@@ -627,6 +672,8 @@ export interface Prepared {
   names: string;
   follow: boolean;
   interfaces: string;
+  /** How the documents and the project call it. */
+  calls: string;
   own: Point[] | null;
   madeUp: boolean;
   points: Point[];
@@ -658,7 +705,8 @@ async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prep
     // Only what the work itself offers: a document about a whole project says much about code nobody touched.
     followed.length ? pointsOfDocuments(input, followed, names.split(' ').filter(Boolean), atOnce) : [],
   ]);
-  return { names, follow, interfaces, own, madeUp, points: numbered([...(own ?? []), ...ofDocuments]), followed, drafts: new Map() };
+  const calls = await knownCalls({ ...input, names: names.split(' '), documents: followed });
+  return { names, follow, interfaces, calls, own, madeUp, points: numbered([...settledByDocuments(own ?? [], followed), ...ofDocuments]), followed, drafts: new Map() };
 }
 
 /** How many questions are asked at once while the author is still at work: they share the provider. */
@@ -675,7 +723,7 @@ export async function prepareCheck(input: ToPrepare): Promise<Prepared | null> {
   const groups = Array.from({ length: Math.ceil(made.points.length / PROBES_A_REPLY) }, (_, index) => made.points.slice(index * PROBES_A_REPLY, (index + 1) * PROBES_A_REPLY));
   await eachAtOnce(groups, AT_ONCE_AHEAD, async (points) => {
     try {
-      const known = { request: input.request, interfaces: made.interfaces, bench };
+      const known = { request: input.request, interfaces: [made.interfaces, made.calls].filter(Boolean).join('\n\n'), bench };
       const written = points.length > 1 ? await writeProbes(input, { ...known, points }) : new Map([[points[0]!.id, await writeProbe(input, { ...known, point: points[0]! })]]);
       for (const [id, code] of written) made.drafts.set(id, code);
     } catch (error) {
@@ -695,13 +743,14 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   // The author may have changed what the calls take since: the interface shown is always the present one.
   const shown = agreed || ready ? await shownFor({ ...input, follow: ready?.follow }) : null;
   const listed = ready ?? (agreed ? null : await listPoints(input));
-  const interfaces = shown?.interfaces ?? listed!.interfaces;
   const follow = shown?.follow ?? listed!.follow;
   const followed = listed?.followed ?? [];
   const documents = agreed ? previous?.documents : followed.map((item) => item.path);
   let whole: Promise<NamedDocument[]> | undefined;
   const wholeDocuments = () => (whole ??= followed.length ? Promise.resolve(followed) : documentsFor(input));
   const points = agreed ?? listed!.points;
+  const calls = listed?.calls ?? await knownCalls({ ...input, names: (await namesOffered(root, input.changed)).split(' '), documents: await wholeDocuments() });
+  const interfaces = [shown?.interfaces ?? listed!.interfaces, calls].filter(Boolean).join('\n\n');
   if (!points.length && listed?.madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
   if (!points.length && !listed?.own) return nothing('unavailable', 'The model did not list anything to check.');
   if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
@@ -820,7 +869,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       // Both inputs have to be ones the rule is about, which the rest of the document may settle.
       const text = (await wholeDocuments()).map((item) => item.text).join('\n\n');
       const rule = `${point.asked ?? ''}\n${point.requirement}`;
-      const applies = await Promise.all((text ? [probe, other] : []).map(async (one) => ({ one, first: await ruleApplies(within, { rule, documents: text, probe: one }) })));
+      const applies = await Promise.all((text ? [probe, other] : []).map(async (one) => ({ one, first: await ruleApplies(within, { rule, documents: text, calls, probe: one }) })));
       for (const { one, first } of applies) {
         let about = first;
         // Live: a part was taken for one scored by its count, and another for one with 4 as its most. Neither was, and one look at
@@ -828,7 +877,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
         if (about?.notShown.length) {
           const look = await newProbe(point, { conditions: { probe: one, words: about.notShown } });
           const found = await runProbe(root, bench, point.id, look.probe, within.signal, input.terminal);
-          about = found.shown === null || failedInProbe(found.shown, bench, point.id) ? about : await ruleApplies(within, { rule, documents: text, probe: one, data: `${look.probe}\n\nIt gave:\n${found.shown}` });
+          about = found.shown === null || failedInProbe(found.shown, bench, point.id) ? about : await ruleApplies(within, { rule, documents: text, calls, probe: one, data: `${look.probe}\n\nIt gave:\n${found.shown}` });
         }
         if (about && !about.applies) return void delete probes[point.id];
       }
@@ -885,7 +934,7 @@ async function eachAtOnce<T>(items: T[], limit: number, work: (item: T) => Promi
   }));
 }
 
-/** What the agent is told: each demand, the input that shows it, what came out and what is wrong with it. */
+/** What the agent is told: each demand, the call that shows it, what came out and what is wrong with it. */
 export function faultReport(result: IndependentResult): string {
-  return result.faults.map(({ point, probe, shown, evidence, why }) => `${point.id}. ${point.requirement}\nWrong: ${why}\n${evidence}\nInput: ${point.example}\nThe call:\n${probe.slice(0, 1_500)}\nWhat it gave back:\n${shown.slice(0, 1_500)}${shown.length > 1_500 ? '\n[cut]' : ''}`).join('\n\n');
+  return result.faults.map(({ point, probe, shown, evidence, why }) => `${point.id}. ${point.requirement}\nWrong: ${why}\n${evidence}\nThe call:\n${probe.slice(0, 1_500)}\nWhat it gave back:\n${shown.slice(0, 1_500)}${shown.length > 1_500 ? '\n[cut]' : ''}`).join('\n\n');
 }
