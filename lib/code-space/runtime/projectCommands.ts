@@ -1,4 +1,5 @@
 import { listCommandsForRun, userCommandsRoot, type CommandListing } from './customCommands';
+import { listServerPrompts } from './mcp/serverPrompts';
 import { InstructionLoader } from './instructionLoader';
 import { resolveRunSkills } from './skillLoader';
 import { listSkillCatalog } from './skills';
@@ -8,5 +9,11 @@ export async function commandsForProject(root: string): Promise<{ commands: Comm
   const loaded = await new InstructionLoader().loadProjectInstructions(root);
   const projectTrusted = loaded.some((item) => item.trusted === true);
   const skills = listSkillCatalog('code', await resolveRunSkills(root, loaded)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
-  return { commands: await listCommandsForRun({ projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills }), projectTrusted };
+  const commands = await listCommandsForRun({ projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
+  // Prompts of approved servers that a run has already connected: `/server:prompt`. A name a command already uses is left to the command.
+  const taken = new Set(commands.map((command) => command.name));
+  const served = (await listServerPrompts(root, projectTrusted).catch(() => []))
+    .map((item) => ({ name: `${item.server}:${item.name}`, description: `${item.server} server: ${item.description || item.name}`, ...(item.arguments.length ? { argumentHint: item.arguments.map((argument) => `${argument}=…`).join(' ') } : {}), origin: 'mcp' as const }))
+    .filter((item) => !taken.has(item.name));
+  return { commands: [...commands, ...served], projectTrusted };
 }
