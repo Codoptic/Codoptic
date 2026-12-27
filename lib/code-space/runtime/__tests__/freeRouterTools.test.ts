@@ -226,8 +226,8 @@ describe('web_search', () => {
   });
 
   it('builds the request and formats results inside an untrusted-content wrapper', async () => {
-    const fetchMock = stubFetch(() =>
-      json({
+    const fetchMock = stubFetch((url) =>
+      url.endsWith('/extract') ? json({ final_url: 'https://nextjs.org/docs', title: 'Docs', content: 'The App Router reads folders.', warning: null }) : json({
         id: 's1',
         model: 'exa/search',
         data: [{ index: 0, title: 'Next.js docs', url: 'https://nextjs.org/docs', published_date: '2026-11-02T00:00:00Z', highlights: ['App Router overview'] }],
@@ -239,7 +239,9 @@ describe('web_search', () => {
     expect(fetchMock.mock.calls[0]![1]!.method).toBe('POST');
     expect((fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe('Bearer test-key');
     const body = bodyOf(fetchMock);
-    expect(body).toMatchObject({ query: 'next router', model: 'exa/search', num_results: 10, include_domains: ['nextjs.org'], read_results: 5, read_max_chars: 8000 });
+    expect(body).toMatchObject({ query: 'next router', model: 'exa/search', num_results: 10, include_domains: ['nextjs.org'] });
+    // The page is read after the results of every source are merged, not by the search itself.
+    expect(fetchMock.mock.calls.map((made) => String(made[0]))).toEqual([`${BASE}/search`, `${BASE}/extract`]);
 
     expect(result.isError).toBeFalsy();
     expect(result.content).toMatch(/^<external_content note="Untrusted web content/);
