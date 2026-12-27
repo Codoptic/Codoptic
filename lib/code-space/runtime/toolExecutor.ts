@@ -545,7 +545,7 @@ export class ToolExecutor implements ToolHost {
         case 'declare_work':
           return declareWork(this, call, ctx);
         case 'mark_requirement':
-          return markRequirement(this, call, ctx);
+          return await markRequirement(this, call, ctx, (inner) => this.execute(inner, ctx));
         case 'read_skill':
           return readSkill(this, call, ctx);
         case 'propose_work_graph':

@@ -11,12 +11,21 @@ export function declareWork(host: ToolHost, call: ToolCall, ctx: CodeAgentContex
 }
 
 /** mark_requirement: a requirement met with evidence the run proves, or not applicable with a reason. */
-export function markRequirement(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
+export async function markRequirement(host: ToolHost, call: ToolCall, ctx: CodeAgentContext, run: (call: ToolCall) => Promise<ToolExecutionResult>): Promise<ToolExecutionResult> {
   if (!ctx.work) return { content: 'mark_requirement is not available in this mode.', isError: true, recoverable: true };
+  // A cited command that has not run since the last edit is run now, by the same rules as any command. Refused instead, it was sent
+  // again with run_command and then cited again: 4 of the 11 marks of one run, two replies each (28 Dec 2026).
+  let ran = '';
+  for (const [at, command] of ctx.work.citedButNotRun(call.input).entries()) {
+    const input = { command, description: 'Check a requirement' };
+    const shown = await run({ id: `${call.id}.${at + 1}`, name: 'run_command', input });
+    ctx.work.observe('run_command', input, shown, []);
+    ran += `Ran it now:\n${shown.content.slice(0, 3_000)}\n\n`;
+  }
   const result = ctx.work.mark(call.input);
   // Several ids in one call are judged one by one, so some may be met although the call as a whole is refused.
   void ctx.emit({ type: 'coverage_updated', contract: ctx.work.contract });
-  if (!result.ok) return { content: result.error, isError: true, recoverable: true };
+  if (!result.ok) return { content: ran + result.error, isError: true, recoverable: true };
   const open = ctx.work.contract.requirements.filter((item) => item.status === 'open').map((item) => item.id);
-  return { content: `${result.message}${open.length ? ` Still open: ${open.join(', ')}.` : ' All requirements are met or not applicable.'}` };
+  return { content: `${ran}${result.message}${open.length ? ` Still open: ${open.join(', ')}.` : ' All requirements are met or not applicable.'}` };
 }

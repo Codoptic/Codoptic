@@ -244,6 +244,19 @@ export class WorkTracker {
     return lines.filter(Boolean).join('\n');
   }
 
+  /** Commands a claim cites that have not run since the files concerned were last edited. Two at most: a claim is no test run. */
+  citedButNotRun(input: MarkInput): string[] {
+    if (input.status !== 'met') return [];
+    const cited = Array.isArray(input.evidence) ? input.evidence : [input.evidence];
+    const files = Array.isArray(input.files) ? input.files.filter((file): file is string => typeof file === 'string').map(normalizePath) : [];
+    const cutoff = this.cutoffFor(files);
+    const commands = cited.flatMap((item) => (item && typeof item === 'object' && typeof (item as Record<string, unknown>).command === 'string' ? [String((item as Record<string, unknown>).command)] : []));
+    return [...new Set(commands)].filter((command) => {
+      const latest = commandResult(command, this.ran(), this.root);
+      return command.trim() && (latest.state === 'never' || latest.state === 'hidden' || latest.seq <= cutoff);
+    }).slice(0, 2);
+  }
+
   /** mark_requirement for one id or several ("R1, R3") with the same evidence. Each is judged on its own. */
   mark(input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
     const ids = (Array.isArray(input.id) ? input.id : [input.id]).filter((id): id is string => typeof id === 'string').flatMap((id) => id.split(/[\s,]+/)).filter(Boolean);

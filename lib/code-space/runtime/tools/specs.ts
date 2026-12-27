@@ -841,7 +841,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'mark_requirement',
     description:
-      'Mark requirements met: one id, or several that the same evidence proves, as "R1, R2, R3". Give evidence this run proves: {command} a command that exited 0 after your last edit (name files to count only edits to those), {file} a file you changed, {browser} a browser check you ran, or {tool} when the action itself was asked for (monitor, tell_person, git_commit). Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
+      'Mark requirements met: one id, or several that the same evidence proves, as "R1, R2, R3". Give evidence this run proves: {command} a command that exits 0 (one that has not run since your last edit is run now, so do not run it first; name files to count only edits to those), {file} a file you changed, {browser} a browser check you ran, or {tool} when the action itself was asked for (monitor, tell_person, git_commit). Or mark it not_applicable with a reason. Evidence that is not in this run is refused. Use unchecked, with a reason, when it applies but this run cannot run the check (Confirm mode, a missing tool). Use not_applicable only when the change does not need it at all.',
     inputSchema: {
       type: 'object',
       properties: {
