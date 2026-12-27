@@ -13,6 +13,10 @@ import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
 import { TodayTokens } from './TodayTokens';
 import { AccessPicker } from './AccessPicker';
+import { AgentPicker } from './AgentPicker';
+import { AgentModelPicker } from './AgentModelPicker';
+import { useAgentViews } from '@/components/agents/useAgentViews';
+import type { AgentChoice } from './agentChoice';
 import { ModelPicker, shortModelName } from './ModelPicker';
 import { ModePicker, ThinkingToggle } from './RunSettings';
 import { ReviewGateCard } from './ReviewGateCard';
@@ -112,6 +116,9 @@ interface AgentPanelProps {
   onAgentModeChange: (mode: CodeSpaceAgentMode) => void;
   onExecutionPolicyChange: (policy: CodeSpaceExecutionPolicy) => void;
   onThinkingChange?: (on: boolean) => void;
+  /** The other agent that does this conversation's work; undefined is Codoptic's own. */
+  agent?: AgentChoice;
+  onAgentChange?: (agent: AgentChoice | undefined) => void;
   canGenerateDiagram: boolean;
   onSelectSession: (sessionId: string | null) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
@@ -505,6 +512,8 @@ export function AgentPanel({
   onAgentModeChange,
   onExecutionPolicyChange,
   onThinkingChange = () => undefined,
+  agent,
+  onAgentChange = () => undefined,
   canGenerateDiagram,
   onSelectSession,
   onRenameSession,
@@ -553,6 +562,9 @@ export function AgentPanel({
   projectRootPath,
   projectBar,
 }: AgentPanelProps) {
+  // The other agents are asked only once the agent list is opened or one is chosen, so a plain conversation starts no program.
+  const [agentsWanted, setAgentsWanted] = useState(false);
+  const agents = useAgentViews(agentsWanted || Boolean(agent));
   const [prompt, setPrompt] = useState('');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
@@ -1138,7 +1150,7 @@ export function AgentPanel({
         )}
       </header>
 
-      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} /> : null}
+      {session?.runInfo ? <RunHeader info={session.runInfo} running={isRunning} agent={agent?.id} /> : null}
       <RequirementChecklist contract={session?.coverageLedger} />
 
       <div className="relative flex min-h-0 flex-1 flex-col">
@@ -1331,9 +1343,12 @@ export function AgentPanel({
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
-            <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
-              <ThinkingToggle value={thinking} disabled={isRunning} onChange={onThinkingChange} />
-            </span>
+            {/* Another agent sets its own thinking, so Codoptic's toggle is hidden then. */}
+            {!agent && (
+              <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
+                <ThinkingToggle value={thinking} disabled={isRunning} onChange={onThinkingChange} />
+              </span>
+            )}
             </>}
             <span className="ml-auto flex shrink-0 items-center gap-1">
               {voice.state === 'idle' && <span className="ui-fit-extra flex"><TodayTokens /></span>}
@@ -1351,7 +1366,22 @@ export function AgentPanel({
         <div className="flex min-w-0 items-start justify-between gap-2 px-1">
           {projectBar ? <ProjectBar {...projectBar} locked={isRunning} /> : <span />}
           <span className="flex min-w-0 shrink-0 items-center gap-1">
-            <ModelPicker locked={isRunning} onMore={onOpenModelConfig} />
+            <AgentPicker
+              agent={agent}
+              mode={agentMode}
+              views={agents.views}
+              checking={agents.checking}
+              failed={agents.failed}
+              locked={isRunning}
+              onChoose={onAgentChange}
+              onOpenSettings={() => onNavigate?.('/settings#agents')}
+              onOpen={() => setAgentsWanted(true)}
+            />
+            {agent ? (
+              <AgentModelPicker agent={agent} view={agents.views?.find((item) => item.id === agent.id)} locked={isRunning} onChange={onAgentChange} onOpenSettings={() => onNavigate?.('/settings#agents')} />
+            ) : (
+              <ModelPicker locked={isRunning} onMore={onOpenModelConfig} />
+            )}
             <AccessPicker policy={executionPolicy} locked={isRunning} onPolicy={onExecutionPolicyChange} />
           </span>
         </div>

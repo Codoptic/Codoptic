@@ -23,6 +23,7 @@ import { applyRunInterrupted } from './agentEvents';
 import { latestRunId, selectAwayRuns, selectLostGoalSessions, selectOrphanedInFlightSessions, selectReattachCandidates, withAwayRun } from './reattach';
 import { fromSessionPendingDiff, nowId, readAgentErrorResponse, toSessionPendingDiff } from './helpers';
 import { createRunLifecycle, type RunLifecycle } from './runLifecycle';
+import { agentRequestField } from '../agentChoice';
 import type { SessionStore } from './useSessionStore';
 import type { WorkspaceRequest } from './useRequestScope';
 import type { AgentChangeset, DiffConfirmationState, KnowledgeGraphSummary } from './types';
@@ -402,6 +403,8 @@ export function useAgentRun(params: UseAgentRunParams) {
               localContextWindow: provider.provider === 'local' ? provider.localContextWindow : undefined,
               openTabs,
               mode: requestedMode,
+              // Another agent does the work in Code mode only; Ask and Plan go to Codoptic.
+              ...agentRequestField(requestedMode, session.agent),
               thinking: p.thinking,
               // Confirm mode must always surface the accept/reject diff panel and never write to disk on
               // its own, so it runs the loop in suggest_only autonomy (edits become pending diff_proposed
