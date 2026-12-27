@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OutsideAgent, OutsideOpen, OutsideSession, OutsideTurn } from '@/lib/agents/outside/types';
 import { asOwnCall, missedWords, OutsideLoop } from '../run/outsideLoop';
 import { enqueueSteer } from '../steerQueue';
+import { TodoBoard } from '../todoBoard';
 import { ToolExecutor } from '../toolExecutor';
 import type { CodeAgentContext } from '../tools/context';
 
@@ -79,6 +80,34 @@ describe('a run another agent does', () => {
     expect(sent[0]).not.toContain('evidence and all');
     expect(kept.at(-1)).toBe('conversation-1');
     expect(opened[0]).toMatchObject({ cwd: root, access: 'guarded' });
+  });
+
+  it('puts its plan on the run’s task list as Codoptic’s own list is, hides a to-do step, and keeps the last whole list when one is malformed', async () => {
+    turns.push(async (open) => {
+      open.onSignal({ type: 'todos', items: [{ text: 'Read it', state: 'in_progress' }, { text: 'Fix it', state: 'pending' }] });
+      open.onSignal({ type: 'tool_start', id: 'w1', tool: 'todo_write', input: { todos: [] } });
+      open.onSignal({ type: 'tool_end', id: 'w1', output: 'ok', failed: false });
+      open.onSignal({ type: 'todos', items: [{ text: 'Read it', state: 'done' }, { text: 'Fix it', state: 'done' }] });
+      open.onSignal({ type: 'todos', items: [{ text: 'Read it', state: 'done' }, { text: '', state: 'done' }] });
+      return done('Done.');
+    });
+    const board = new TodoBoard('run-1');
+    const work = loop();
+    work.seed('', 'x', 'Fix it');
+    expect(await work.run(context({ todoBoard: board }), {} as never)).toMatchObject({ completed: true, success: true });
+    expect(board.list().map((item) => [item.text, item.done])).toEqual([['Read it', true], ['Fix it', true]]);
+    expect(events.filter((event) => event.type === 'todo_created').map((event) => event.todo)).toEqual([
+      { id: 'todo:run-1:1', text: 'Read it', done: false },
+      { id: 'todo:run-1:2', text: 'Fix it', done: false },
+      { id: 'todo:run-1:1', text: 'Read it', done: true },
+      { id: 'todo:run-1:2', text: 'Fix it', done: true },
+    ]);
+    expect(events.filter((event) => event.type === 'todo_updated')).toEqual([
+      { type: 'todo_updated', todoId: 'todo:run-1:1', done: true },
+      { type: 'todo_updated', todoId: 'todo:run-1:2', done: true },
+    ]);
+    expect(events.filter((event) => event.type === 'tool_start')).toEqual([]);
+    expect(events.filter((event) => event.type === 'tool_result')).toEqual([]);
   });
 
   it('gives a message to the agent while it works, or as its next one when it cannot read it then', async () => {

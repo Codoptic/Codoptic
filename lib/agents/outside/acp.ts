@@ -3,7 +3,7 @@ import path from 'node:path';
 import { projectStateBase } from '@/lib/code-space/projectStateDir';
 import type { AcpProgram } from './acpPrograms';
 import { AgentProcess, askProgram, findProgram } from './process';
-import type { Allowance, OutsideAgent, OutsideAgentId, OutsideAsk, OutsideOpen, OutsideSession, OutsideStatus, OutsideTurn } from './types';
+import { todoList, type Allowance, type OutsideAgent, type OutsideAgentId, type OutsideAsk, type OutsideOpen, type OutsideSession, type OutsideStatus, type OutsideTurn } from './types';
 
 /**
  * One adapter for every agent that speaks the Agent Client Protocol: JSON-RPC 2.0, one message a line, over the program's own input
@@ -25,6 +25,8 @@ type Json = Record<string, unknown>;
 const isObj = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const list = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isObj) : []);
 const str = (value: unknown): string => (typeof value === 'string' ? value : '');
+/** The protocol's plan statuses, as Codoptic's to-do list names them. */
+const PLAN_STATES = new Map<string, 'pending' | 'in_progress' | 'done'>([['pending', 'pending'], ['in_progress', 'in_progress'], ['completed', 'done']]);
 const num = (value: unknown): number | undefined => (typeof value === 'number' && Number.isFinite(value) ? value : undefined);
 
 class AcpError extends Error {
@@ -305,7 +307,15 @@ class AcpSession implements OutsideSession {
       Object.assign(turn, { begun: true, message, text: newMessage ? text : turn.text + text });
       onSignal({ type: 'text', text, ...(newMessage ? { newMessage } : {}) });
     } else if (kind === 'tool_call' || kind === 'tool_call_update') this.tool(update);
+    else if (kind === 'plan') this.plan(update);
     else if (kind === 'usage_update' && isObj(update.cumulativeUsage)) this.spent = update.cumulativeUsage;
+  }
+
+  /** The protocol sends the whole plan each time. An entry that is not read, or a status not named, sends nothing: the last whole plan stays. */
+  private plan(update: Json): void {
+    if (!Array.isArray(update.entries)) return;
+    const items = todoList(update.entries.map((entry: unknown) => (isObj(entry) ? { text: str(entry.content), state: PLAN_STATES.get(str(entry.status)) } : null)));
+    if (items) this.input.onSignal({ type: 'todos', items });
   }
 
   private tool(update: Json): void {

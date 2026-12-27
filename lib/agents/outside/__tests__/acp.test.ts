@@ -42,6 +42,8 @@ const does = {
     says('Done.');
     end('end_turn', { usage: { totalTokens: 30, inputTokens: 20, outputTokens: 8, thoughtTokens: 2, cachedReadTokens: 5 } });
   },
+  plan() { update({ sessionUpdate: 'plan', entries: [{ content: 'Read it', priority: 'high', status: 'completed' }, { content: 'Fix it', priority: 'medium', status: 'in_progress' }, { content: 'Test it', priority: 'low', status: 'pending' }] }); end(); },
+  badplan() { update({ sessionUpdate: 'plan', entries: [{ content: 'Read it', priority: 'high', status: 'completed' }, { content: 'Fix it', priority: 'medium', status: 'waiting' }] }); update({ sessionUpdate: 'plan', entries: 'none' }); end(); },
   total() { update({ sessionUpdate: 'usage_update', used: 1, size: 9, cumulativeUsage: { totalTokens: 30, inputTokens: 20, outputTokens: 10 } }); end(); },
   more() { update({ sessionUpdate: 'usage_update', used: 1, size: 9, cumulativeUsage: { totalTokens: 45, inputTokens: 30, outputTokens: 15 } }); end(); },
   async allow() {
@@ -109,6 +111,15 @@ async function open(more: Partial<OutsideOpen> = {}) {
 const until = async (test: () => boolean) => vi.waitFor(() => expect(test()).toBe(true), { timeout: 4_000 });
 
 describe('an agent that speaks the Agent Client Protocol', () => {
+  it('shows its plan as a whole list each time, with done and open items; a list with an item it does not read is not shown', async () => {
+    const { session, of } = await open();
+    expect(await session.send('plan')).toEqual({ end: 'done', text: '' });
+    expect(of('todos')).toEqual([{ type: 'todos', items: [{ text: 'Read it', state: 'done' }, { text: 'Fix it', state: 'in_progress' }, { text: 'Test it', state: 'pending' }] }]);
+    expect(await session.send('badplan')).toEqual({ end: 'done', text: '' });
+    expect(of('todos')).toHaveLength(1);
+    expect(of('tool_start')).toEqual([]);
+  });
+
   it('starts, signs in with what it holds, and works a turn: words, thoughts, a step and what it used', async () => {
     const { session, of } = await open();
     expect(await session.send('basic')).toEqual({ end: 'done', text: 'Done.' });

@@ -8,7 +8,7 @@ import { recordUsage } from '@/lib/analytics/ledger';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget, scheduleBudgetCheck } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
 import type { BudgetUse } from '@/lib/analytics/types';
-import type { OutsideAgent, OutsideAsk, OutsideSession, OutsideSignal, OutsideTurn } from '@/lib/agents/outside/types';
+import { todoList, type OutsideAgent, type OutsideAsk, type OutsideSession, type OutsideSignal, type OutsideTurn } from '@/lib/agents/outside/types';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import { takeFinishRequest } from '../finishRequest';
@@ -261,8 +261,12 @@ export class OutsideLoop extends CodeAgentLoop {
         if (delta) begins = false;
       } else if (event.type === 'reasoning') {
         later(async () => void (await ctx.emit({ type: 'agent_reasoning_delta', delta: event.text })));
+      } else if (event.type === 'todos') {
+        later(() => this.plan(ctx, event.items));
       } else if (event.type === 'tool_start') {
         const call = asOwnCall(event.tool, event.input, ctx.root);
+        // A step that only writes the task list is shown by the list itself, not as a step of its own.
+        if (call.name === 'todo_write') return;
         open.set(event.id, { ...call, at: Date.now(), words });
         words = '';
         calls.push(call.name);
@@ -361,6 +365,19 @@ export class OutsideLoop extends CodeAgentLoop {
       parts.push(`The person attached ${files.length === 1 ? 'a picture' : 'pictures'} to this message. Look at ${files.length === 1 ? 'it' : 'them'}: ${files.join(', ')}`);
     }
     return parts.join('\n\n');
+  }
+
+  /** The whole list as Codoptic's own todo_write leaves it: the board keeps it, and the page and the phone get the same events. */
+  private async plan(ctx: CodeAgentContext, raw: unknown): Promise<void> {
+    const items = todoList(raw);
+    // A list with an item that does not read is ignored, and the run goes on with the last whole one.
+    if (!items || !ctx.todoBoard) return;
+    const board = ctx.todoBoard;
+    const before = new Map(board.list().map((item) => [item.id, item.done]));
+    const written = board.write(items.map((item) => ({ text: item.text, done: item.state === 'done' })));
+    // The page ignores a todo_created for an id it already has, so a changed done state is sent on its own too.
+    for (const todo of written) await ctx.emit({ type: 'todo_created', todo: { id: todo.id, text: todo.text, done: todo.done } });
+    for (const todo of written) if (before.has(todo.id) && before.get(todo.id) !== todo.done) await ctx.emit({ type: 'todo_updated', todoId: todo.id, done: todo.done });
   }
 
   /** What Codoptic keeps of a finished call: the line, the proof for a goal, and whether a check passed. */
