@@ -5,10 +5,10 @@ import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { activeProjectRoots } from '../worktreeCleanup';
 import { describeExcluded, planCommit } from '../commitSafety';
 import { clipHeadTail } from '../outputClip';
-import { mergeBranch, type ConflictFile, type MergeOutcome } from '../branchMerge';
+import { abortMerge, continueMerge, mergeBranch, mergeStatus, mergeTouchedPaths, type ConflictFile, type MergeOutcome } from '../branchMerge';
 import { asExternalData, failedRunLog, FAILING_CONCLUSIONS, parsePullRequestUrl, pullRequestUrlFrom, readSnapshot, replyToThread, runIdFromUrl, type PullRequestSnapshot } from '../pullRequests/github';
 import { openPullRequestRecord } from '../pullRequests/watcher';
-import { git } from './readTools';
+import { git, runValidationMatrix } from './readTools';
 import { CodeAgentContext, ToolExecutionResult } from './context';
 import { str } from './shared';
 import type { ToolHost } from './host';
@@ -238,7 +238,7 @@ export async function replyToReview(host: ToolHost, call: ToolCall, ctx: CodeAge
 function conflictText(files: ConflictFile[]): string {
   return files
     .map((file) => {
-      const blocks = file.blocks.map((block, index) => `Block ${index + 1}, the current branch:\n${block.current}\nBlock ${index + 1}, the incoming branch:\n${block.incoming}`);
+      const blocks = file.blocks.map((block, index) => `Block ${index + 1}, the current branch:\n${block.current}\nBlock ${index + 1}, the common ancestor:\n${block.base}\nBlock ${index + 1}, the incoming branch:\n${block.incoming}`);
       const more = file.blockCount > file.blocks.length ? `\n(${file.blockCount - file.blocks.length} more conflicts in this file)` : '';
       return `- ${file.path}\n${blocks.join('\n')}${more}`;
     })
@@ -258,7 +258,7 @@ function formatMerge(outcome: MergeOutcome, branch: string): { content: string; 
     case 'conflict':
       if (outcome.kept)
         return {
-          content: `Merging ${branch} has conflicts in ${outcome.files.map((file) => file.path).join(', ')}. The merge is still open. Edit each file to settle its conflict markers, then call git_commit with a message to finish the merge.\n${conflictText(outcome.files)}`,
+          content: `Merging ${branch} has conflicts in ${outcome.files.map((file) => file.path).join(', ')}. The merge is still open. Edit each file to settle its conflict markers, then call merge_state with action continue to finish the merge.\n${conflictText(outcome.files)}`,
           isError: false,
         };
       return {
@@ -266,6 +266,32 @@ function formatMerge(outcome: MergeOutcome, branch: string): { content: string; 
         isError: true,
       };
   }
+}
+
+/**
+ * merge_state: works on an open merge. status lists each conflict; continue commits once the files are settled and the
+ * checks pass; abort puts the branch back as it was. Continue and abort ask the same approval as merge_branch.
+ */
+export async function mergeStateTool(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const action = str(call.input.action).trim();
+  if (action === 'status') {
+    const status = mergeStatus(ctx.root);
+    if (!status.open) return { content: 'No merge is open in this project.' };
+    return { content: `A merge is open with conflicts in ${status.files.map((file) => file.path).join(', ') || 'no files'}. Edit each file to settle it, then call merge_state with action continue, or abort.\n${conflictText(status.files)}` };
+  }
+  if (action !== 'continue' && action !== 'abort') return { content: 'merge_state requires action: status, continue or abort.', isError: true };
+  const parked = await gateWrite(host, call, ctx, action === 'continue' ? 'Commit the open merge.' : 'Abort the open merge and restore the branch.', 'merge_branch');
+  if (parked) return parked;
+  if (action === 'abort') {
+    const aborted = abortMerge(ctx.root);
+    return aborted.ok ? { content: 'Aborted the merge. The branch is back as it was before the merge.' } : { content: aborted.reason, isError: true, recoverable: true };
+  }
+  // The project's own checks run on the merged files before anything is committed.
+  const outcome = await continueMerge(ctx.root, async () => {
+    const result = await runValidationMatrix(host, { ...call, input: { changedPaths: mergeTouchedPaths(ctx.root) } }, ctx);
+    return { ok: !result.isError && !result.refused, output: result.content };
+  });
+  return outcome.ok ? { content: `Committed the merge as ${outcome.commit}. The checks pass.` } : { content: outcome.reason, isError: true, recoverable: true };
 }
 
 /** merge_branch: brings a helper's or run copy's branch into the checked-out branch. Refuses on a dirty tree. */
