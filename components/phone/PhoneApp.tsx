@@ -140,7 +140,7 @@ export function PhoneApp() {
       )}
       {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} />}
       {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} />}
-      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[max(12px,env(safe-area-inset-top))] z-50 flex justify-center px-5">
+      <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+8.5rem)] z-50 flex justify-center px-5">
         {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}
       </div>
     </>
@@ -332,7 +332,7 @@ function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onSta
       )}
       {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">When should it stop?</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '0', label: 'When done' }, { id: '4', label: '4 h' }, { id: '24', label: '1 day' }, { id: '168', label: '1 week' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
       {error && <p role="alert" className="text-danger">{error}</p>}
-      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim() || (branch === '__new__' && !newBranch.trim())}>{live ? 'Start the run' : 'Waiting for your Mac'}</Button>
+      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim() || (branch === '__new__' && !newBranch.trim())}>{live ? 'Start' : 'Waiting for your Mac'}</Button>
     </form>
   );
 }

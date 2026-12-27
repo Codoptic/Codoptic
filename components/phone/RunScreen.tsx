@@ -247,17 +247,20 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, onRetry, onBa
         {run?.canSay && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
         {run?.canSay && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
-          <form className="flex items-end gap-2" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
-            <button type="button" aria-label="Commands" title="Commands" disabled={!live || busy} onClick={() => setCommanding(true)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-lg font-semibold text-ink-200 active:bg-ink-800 disabled:opacity-40">/</button>
-            <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />
-            <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />
-            <label className="min-w-0 flex-1">
+          <form className="rounded-[22px] border border-ink-600 bg-ink-950 focus-within:border-accent" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
+            <label className="block">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block min-h-11 w-full resize-none rounded-[22px] border border-ink-600 bg-ink-950 px-4 py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-500" />
+              <textarea ref={writing} value={text} onChange={(event) => setText(event.target.value)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 outline-none [field-sizing:content] placeholder:text-ink-500" />
             </label>
-            {/* One place for the thumb: speak while the box is empty, send once it has words. */}
-            {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
-            <button type="submit" aria-label={live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
+            <div className="flex items-center px-1 pb-1">
+              <button type="button" aria-label="Commands" title="Commands" disabled={!live || busy} onClick={() => setCommanding(true)} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-ink-200 active:bg-ink-800 disabled:opacity-40">/</button>
+              <PictureButton touch busy={pictures.busy} disabled={!live} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />
+              <FileButton touch busy={attached.busy} disabled={!live} count={attached.items.length} onAdd={(picked) => void attached.add(picked)} />
+              <span className="flex-1" />
+              {/* One place for the thumb: speak while the box is empty, send once it has words. */}
+              {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
+              <button type="submit" aria-label={live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
+            </div>
           </form>
         ) : <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}
       </footer>
