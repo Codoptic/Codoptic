@@ -27,7 +27,8 @@ import { beginWrite } from '../toolDeadline';
 import { formatImporterTypeIssues, formatTypeIssues, newTypeErrors, newTypeErrorsInImporters } from '@/lib/code-space/agent/typeDiagnostics';
 import { publicInterface } from '../independentTests/publicInterface';
 import { loadKnowledgeGraph } from '../knowledgeGraph';
-import { findOmittedCodeLine } from '@/lib/code-space/agent/omittedCode';
+import { findStandInEdit, type StandInEdit } from '@/lib/code-space/agent/omittedCode';
+import { overlapLines, partRefusal } from '../cutOffWrite';
 import { lspNoteForEdit } from '../lsp/postEdit';
 import { formatForProject, lintNoteForEdit } from '../projectTooling';
 import path from 'node:path';
@@ -224,6 +225,30 @@ export function writeThisMode(applyToDisk: boolean, filePath: string): PatchHist
 }
 
 /** The refusal for a file a background helper is still writing: the main agent waits for it or stops it, then edits. */
+/** Stand-in changes refused in this process. The same change sent again, after its lost lines were shown, is applied. */
+const standInRefused = new Map<string, true>();
+const STAND_IN_MEMORY = 200;
+const SHOWN_LOST_LINES = 40;
+
+function standInRefusal(filePath: string, standIn: StandInEdit, after: string, runId: string): ToolExecutionResult | null {
+  const key = `${runId}\n${filePath}\n${hashContent(after)}`;
+  if (standInRefused.has(key)) return null;
+  standInRefused.set(key, true);
+  if (standInRefused.size > STAND_IN_MEMORY) standInRefused.delete(standInRefused.keys().next().value!);
+  const shown = standIn.lost.slice(0, SHOWN_LOST_LINES);
+  const more = standIn.lost.length - shown.length;
+  return {
+    content: [
+      `edit_file refused: line ${standIn.line} of ${filePath} is a comment (${standIn.comment}) in place of ${standIn.lost.length} lines that this change removes. Nothing was written. These are the lines it would lose:`,
+      ...shown,
+      ...(more > 0 ? [`... and ${more} more`] : []),
+      'If they belong in the file, write them back around the comment and send the change again. If they are meant to go, send this same change again and it is applied.',
+    ].join('\n'),
+    isError: true,
+    recoverable: true,
+  };
+}
+
 function heldRefusal(filePath: string, holder: string): ToolExecutionResult {
   return {
     content: `${filePath} is being written by ${holder}, so your edit is refused. Collect it with wait_subagents, or stop it with stop_subagent, then edit the file.`,
@@ -466,17 +491,13 @@ export async function editFile(
     }
   }
 
-  // A placeholder that stands for code the model left out (// ... rest unchanged) is refused before anything is written: it
-  // parses, so the syntax check below would pass it, and the code it stands for would be gone from disk.
+  // A comment that takes the place of lines the change removes is refused before anything is written: it parses, so the syntax
+  // check below would pass it, and the code it stands for would be gone from disk. The same change sent again goes through.
   for (const preview of grouped.previews) {
-    const omitted = findOmittedCodeLine(normalizeContextPath(preview.path), preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent);
-    if (omitted) {
-      return {
-        content: `edit_file refused: line ${omitted.line} of ${normalizeContextPath(preview.path)} is a placeholder for code that is not in the change (${omitted.text}). Nothing was written. Write out the lines it stands for in that place, then send the change again.`,
-        isError: true,
-        recoverable: true,
-      };
-    }
+    const filePath = normalizeContextPath(preview.path);
+    const standIn = findStandInEdit(filePath, preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent);
+    const refusal = standIn ? standInRefusal(filePath, standIn, preview.afterContent, ctx.runId) : null;
+    if (refusal) return refusal;
   }
 
   // Root Cause vs Logic: suggest_only used to emit diff_proposed without the same syntax gate as
@@ -1107,10 +1128,24 @@ export async function createFiles(
     if (existing == null) continue;
     // An empty file holds nothing a rewrite could lose, so it needs no read first.
     if (!existing.length) ctx.readFiles.add(file.path);
+    // A part that repeats the end of the file exactly is joined: the lines it shares with the end are not written again.
+    if (file.append && !file.textFollows && existing.length) {
+      const repeated = overlapLines(existing, file.content);
+      // Sending the end of the file shows the model knows it, so the join does not wait for a read.
+      if (repeated) {
+        file.content = file.content.split('\n').slice(repeated).join('\n');
+        ctx.readFiles.add(file.path);
+      }
+    }
     // Replacing a file the run has read (or written) is a full rewrite, as Claude Code's Write allows. Refusing it sent
     // models to `cat > file <<EOF` through the shell (re-bench round 2), which skipped the ledger, the checkpoint and
     // the review. A file the run has not read is still refused: the rewrite would rest on a guess.
     if (!ctx.readFiles.has(file.path) && !ctx.ledger.has(file.path) && !ctx.proposedLedger.has(file.path)) {
+      // A part only adds to the end, so nothing is at risk: the refusal gives where the file ends, and the rest goes through next.
+      if (file.append && !file.textFollows) {
+        ctx.readFiles.add(file.path);
+        return { content: partRefusal(file.path, existing), isError: true, recoverable: true };
+      }
       return {
         content: `create_files will not replace ${file.path}: this run has not read it. Read it with read_file first; then change part of it with edit_file, or send its full new content with create_files to replace it.`,
         isError: true,

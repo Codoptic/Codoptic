@@ -1,62 +1,82 @@
 /**
- * Placeholder lines a model writes in place of code it did not write out: a comment that is only an ellipsis and a
- * phrase such as "rest of the code unchanged". The file then loses the code the comment stands for, and the syntax check
- * passes it, so the detector looks for the shape instead: a comment-only line whose text is an ellipsis and filler words,
- * that the original file did not have.
+ * A comment that stands in for code the model left out. The edit deletes the code, the comment takes its place, and the
+ * syntax check still passes, so the shape of the change is what is checked: a run of lines is replaced, the new text is
+ * far shorter, and it has a comment line that the old text did not have, where those lines were. The words of the comment
+ * are not read, so an honest comment with the same shape is refused too, until the same change is sent again.
  */
+import { diffLines } from '@/lib/text/diffLines';
 
-/** Code files that have comments of a known shape. Data, prose and config formats are left out. */
-const CODE_EXTENSIONS = new Set([
-  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'java', 'kt', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'swift', 'php',
-  'py', 'rb', 'sh', 'bash', 'zsh', 'ps1', 'sql', 'lua', 'html', 'htm', 'css', 'scss', 'vue', 'svelte', 'yaml', 'yml', 'toml',
-]);
+/** Comment openers by language. A line that starts with one of them is a comment; in other languages it is code. */
+const LINE_COMMENT_BY_EXTENSION: Record<string, string[]> = {
+  ts: ['//'], tsx: ['//'], js: ['//'], jsx: ['//'], mjs: ['//'], cjs: ['//'], java: ['//'], kt: ['//'], go: ['//'], rs: ['//'],
+  c: ['//'], h: ['//'], cc: ['//'], cpp: ['//'], hpp: ['//'], cs: ['//'], swift: ['//'], php: ['//', '#'],
+  py: ['#'], rb: ['#'], sh: ['#'], bash: ['#'], zsh: ['#'], ps1: ['#'], yaml: ['#'], yml: ['#'], toml: ['#'],
+  sql: ['--'], lua: ['--'],
+  html: ['<!--'], htm: ['<!--'], vue: ['<!--'], svelte: ['<!--'],
+};
 
-/** A comment line: its marker, then its text, with a closing marker of a block or HTML comment taken off. */
-const COMMENT_LINE = /^\s*(?:\/\/|#|\/\*+|\*(?!\/)|<!--|--)\s?(.*?)\s*(?:\*+\/|-->)?\s*$/;
+/** Languages whose block comments open with a slash and star, and whose continuation lines start with a star. */
+// CSS is left out: a selector such as `* {` reads like a block-comment line there.
+const BLOCK_COMMENT_EXTENSIONS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'java', 'kt', 'go', 'rs', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'swift', 'php']);
 
-/** Words that can follow the ellipsis of a placeholder. Any other word means the comment says something real. */
-const FILLER = new Set([
-  'existing', 'rest', 'remaining', 'unchanged', 'same', 'other', 'others', 'previous', 'omitted', 'more', 'code', 'content',
-  'contents', 'implementation', 'logic', 'body', 'as', 'before', 'of', 'the', 'file', 'function', 'functions', 'method',
-  'methods', 'lines', 'is', 'here', 'below', 'above', 'continues', 'continue', 'etc', 'and', 'to', 'for', 'in', 'this',
-  'that', 'your', 'original', 'prior', 'unmodified', 'no', 'changes', 'change', 'further', 'remains', 'skipped', 'truncated',
-  'elided', 'snipped', 'ellipsis',
-]);
+/** A removed run must be at least this long, and this many times the length of what replaces it, to be a stand-in. */
+const MIN_LOST_LINES = 5;
+const LOST_PER_ADDED_LINE = 3;
 
-function isCodePath(filePath: string): boolean {
-  const ext = filePath.split('.').pop()?.toLowerCase() ?? '';
-  return CODE_EXTENSIONS.has(ext);
+export interface StandInEdit {
+  /** 1-based line of the comment in the new text. */
+  line: number;
+  comment: string;
+  /** The lines the change removes at that place: what the comment would stand for. */
+  lost: string[];
 }
 
-/** Whether one line is a placeholder comment: an ellipsis, then nothing or filler words only. */
-export function isPlaceholderLine(line: string): boolean {
-  const match = COMMENT_LINE.exec(line);
-  if (!match) return false;
-  const body = (match[1] ?? '').trim();
-  const ellipsis = /^(?:\.{3,}|…)[\s.:!…-]*(.*)$/.exec(body);
-  if (!ellipsis) return false;
-  const words = (ellipsis[1] ?? '').toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  return words.every((word) => FILLER.has(word));
+function extensionOf(filePath: string): string {
+  return filePath.split('.').pop()?.toLowerCase() ?? '';
+}
+
+/** Whether one line is a comment in this file's language (by its opener, not by what it says). */
+function isCommentLine(line: string, extension: string): boolean {
+  const text = line.trim();
+  if (!text) return false;
+  if ((LINE_COMMENT_BY_EXTENSION[extension] ?? []).some((opener) => text.startsWith(opener))) return true;
+  if (!BLOCK_COMMENT_EXTENSIONS.has(extension)) return false;
+  // A block comment opens with slash-star; its middle lines start with a star and a space, or are just a star.
+  return text.startsWith('/*') || text === '*' || (text.startsWith('* ') && !text.startsWith('*/'));
 }
 
 /**
- * The first placeholder line the change introduces, with its 1-based line number, or undefined. A placeholder counts
- * only when the file also lost lines that the new text does not have (the code it stands for): a new file, which has no
- * original, has nothing to lose, so any placeholder in it counts.
+ * The first place where the change replaces a run of lines with a comment line, or undefined. A new file has nothing to lose,
+ * and a file in a language with no known comment syntax is not read this way.
  */
-export function findOmittedCodeLine(filePath: string, after: string, before?: string): { line: number; text: string } | undefined {
-  if (!isCodePath(filePath)) return undefined;
-  const afterLines = after.split('\n');
-  const original = before === undefined ? undefined : new Set(before.split('\n'));
-  if (original) {
-    const kept = new Set(afterLines);
-    const lost = before!.split('\n').some((line) => line.trim() !== '' && !kept.has(line));
-    if (!lost) return undefined;
-  }
-  for (let index = 0; index < afterLines.length; index += 1) {
-    const text = afterLines[index]!;
-    if (original?.has(text)) continue;
-    if (isPlaceholderLine(text)) return { line: index + 1, text: text.trim() };
+export function findStandInEdit(filePath: string, after: string, before?: string): StandInEdit | undefined {
+  if (before === undefined) return undefined;
+  const extension = extensionOf(filePath);
+  if (!LINE_COMMENT_BY_EXTENSION[extension] && !BLOCK_COMMENT_EXTENSIONS.has(extension)) return undefined;
+  const oldLines = new Set(before.split('\n'));
+  const steps = diffLines(before, after);
+  let afterLine = 0;
+  for (let at = 0; at < steps.length; ) {
+    if (steps[at]!.kind === 'same') {
+      afterLine += 1;
+      at += 1;
+      continue;
+    }
+    // One place where the text changes: its removed lines and its added lines, in order.
+    const lost: string[] = [];
+    const added: Array<{ text: string; line: number }> = [];
+    while (at < steps.length && steps[at]!.kind !== 'same') {
+      const step = steps[at]!;
+      if (step.kind === 'removed') lost.push(step.text);
+      else {
+        afterLine += 1;
+        added.push({ text: step.text, line: afterLine });
+      }
+      at += 1;
+    }
+    if (lost.length < MIN_LOST_LINES || lost.length < LOST_PER_ADDED_LINE * added.length) continue;
+    const comment = added.find((item) => isCommentLine(item.text, extension) && !oldLines.has(item.text));
+    if (comment) return { line: comment.line, comment: comment.text.trim(), lost };
   }
   return undefined;
 }
