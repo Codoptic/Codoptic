@@ -113,13 +113,12 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
   const exportQuery = filters.toString();
 
   return (
-    <div className={`flex min-h-0 flex-col gap-5 overflow-y-auto p-4 md:p-6 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px]'}`}>
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className={`flex min-h-0 flex-col gap-5 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px] overflow-y-auto p-4 md:p-6'}`}>
+      {!phone && <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-ink-100">Analytics</h1>
           <p className="text-sm text-ink-300">How much you and your agents used, by day, model and kind.</p>
         </div>
-        {!phone ? (
           <div className="flex items-center gap-2">
             <a href={`/api/analytics/usage/export?format=csv&${exportQuery}`} download className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md border border-ink-600 px-3 text-[13px] text-ink-200 hover:bg-ink-800">
               <Download size={16} aria-hidden /> CSV
@@ -128,8 +127,7 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
               <Download size={16} aria-hidden /> JSON
             </a>
           </div>
-        ) : null}
-      </header>
+      </header>}
 
       <div className="flex flex-wrap items-end gap-3">
         <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />

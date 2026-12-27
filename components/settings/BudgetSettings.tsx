@@ -96,6 +96,8 @@ export function BudgetSettings() {
   const [draft, setDraft] = useState<BudgetSettings | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  /** The part of the page the last word belongs to, so it is said beside the button that was pressed. */
+  const [about, setAbout] = useState<'limits' | 'prices' | 'forget'>('limits');
   const [newModel, setNewModel] = useState('');
   const [newAgent, setNewAgent] = useState('codoptic');
   const [forgetDay, setForgetDay] = useState('');
@@ -176,6 +178,7 @@ export function BudgetSettings() {
 
   const save = async () => {
     if (!draft) return;
+    setAbout('limits');
     setProblem(null);
     const result = await request<View>('/api/analytics/budgets', { method: 'POST', body: JSON.stringify({ settings: draft }) });
     if (result.ok) {
@@ -189,10 +192,12 @@ export function BudgetSettings() {
     const body = price.input === undefined || price.output === undefined
       ? { price: { provider: price.provider, model: price.model, clear: true } }
       : { price: { provider: price.provider, model: price.model, input: price.input, output: price.output } };
+    setAbout('prices');
     setProblem(null);
     const result = await request<View>('/api/analytics/budgets', { method: 'POST', body: JSON.stringify(body) });
     if (result.ok) {
-      accept(result.value);
+      // Limits being changed above stay as they are.
+      setView(result.value);
       setSaved(price.input === undefined ? 'Price removed.' : 'Price saved.');
     } else setProblem(result.error);
   };
@@ -210,6 +215,8 @@ export function BudgetSettings() {
 
   const forget = async () => {
     setConfirmForget(false);
+    setAbout('forget');
+    setProblem(null);
     const result = await request<{ removed: number }>('/api/analytics/usage/forget', { method: 'POST', body: JSON.stringify({ before: forgetDay }) });
     if (result.ok) setSaved(`Removed ${result.value.removed} records from before ${forgetDay}.`);
     else setProblem(result.error);
@@ -240,6 +247,10 @@ export function BudgetSettings() {
       </div>
     </fieldset>
   );
+
+  const said = (part: typeof about) => about !== part ? null : problem
+    ? <p role="alert" className="text-[13px] text-danger">{problem}</p>
+    : saved ? <p role="status" className="text-[13px] text-accent-cool">{saved}</p> : null;
 
   return (
     <div className="space-y-6">
@@ -282,6 +293,8 @@ export function BudgetSettings() {
             <IconButton icon={Plus} label="Add an agent limit" tip="Add a limit for this agent" tone="good" onClick={() => addRow({ about: 'agent', of: newAgent })} />
           </div>
         )}
+        {JSON.stringify(draft) !== JSON.stringify(view.settings) && <Button icon={Save} tone="good" filled onClick={() => void save()}>Save limits</Button>}
+        {said('limits')}
       </section>
 
       <section className="space-y-3 border-t border-ink-700 pt-4" aria-label="Prices">
@@ -323,6 +336,7 @@ export function BudgetSettings() {
           </label>
           <Button onClick={() => void savePrice()}>Save price</Button>
         </div>
+        {said('prices')}
       </section>
 
       <section className="space-y-3 border-t border-ink-700 pt-4" aria-label="Forget usage">
@@ -335,13 +349,8 @@ export function BudgetSettings() {
           </label>
           <Button icon={History} tone="stop" disabled={!forgetDay} onClick={() => setConfirmForget(true)}>Forget usage before…</Button>
         </div>
+        {said('forget')}
       </section>
-
-      <div className="flex flex-wrap items-center gap-3 border-t border-ink-700 pt-4">
-        <Button icon={Save} tone="good" filled onClick={() => void save()}>Save limits</Button>
-        {saved && <p role="status" className="text-[13px] text-accent-cool">{saved}</p>}
-        {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
-      </div>
 
       <ConfirmDialog
         open={confirmForget}

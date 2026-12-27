@@ -1,8 +1,7 @@
 'use client';
 
 import { useHeld } from './useHeld';
-import { Bell, BellOff, ChartNoAxesColumn, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
-import { AnalyticsView } from '@/components/analytics/AnalyticsView';
+import { Bell, BellOff, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -257,18 +256,6 @@ function Alerts({ live, able }: { live: boolean; able: Notify['able'] }) {
   );
 }
 
-/** The Analytics row under More: it opens the same page in its phone layout, fed by the phone's own usage route. */
-function Analytics() {
-  const [open, setOpen] = useState(false);
-  return (
-    <section aria-labelledby="analytics" className="space-y-3">
-      <h2 id="analytics" className="text-base font-semibold text-ink-100">Analytics</h2>
-      <Button icon={ChartNoAxesColumn} className="min-h-12 w-full !text-base" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Hide analytics' : 'Show analytics'}</Button>
-      {open && <AnalyticsView endpoint="/api/phone/analytics/usage" phone />}
-    </section>
-  );
-}
-
 function More({ notify: { push, able, busy, error, toggle }, access, live, onSaid, onSettings, onProject }: { notify: Notify; access: HomeView['access'] | undefined; live: boolean; onSaid: (result: ActResult) => void; onSettings: (page: SettingsPage) => void; onProject: (project: { id: string; name: string }) => void }) {
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
   useEffect(() => {
@@ -290,7 +277,6 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
         <SettingsLinks onOpen={onSettings} />
       </section>
       <Diagrams />
-      <Analytics />
       <section aria-labelledby="notify" className="space-y-3">
         <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>
         <p className="text-sm leading-5 text-ink-300">Hear when a session needs you, finishes or gets stuck. The text is encrypted for this phone.</p>

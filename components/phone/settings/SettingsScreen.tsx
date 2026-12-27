@@ -1,6 +1,7 @@
 'use client';
 
-import { BellRing, Blocks, CalendarClock, ChevronLeft, ChevronRight, Cpu, Gauge, HeartPulse, KeyRound, Sparkles } from 'lucide-react';
+import { BellRing, Blocks, CalendarClock, ChartNoAxesColumn, ChevronLeft, ChevronRight, Cpu, Gauge, HeartPulse, KeyRound, Sparkles } from 'lucide-react';
+import { AnalyticsView } from '@/components/analytics/AnalyticsView';
 import type { ActResult } from '@/lib/remote/types';
 import type { Line } from '../connection';
 import { LineState } from '../parts';
@@ -17,9 +18,12 @@ import { ToolsPage } from './ToolsPage';
 
 export interface PageProps { live: boolean; onSaid: (result: ActResult) => void }
 
+const UsagePage = () => <AnalyticsView endpoint="/api/phone/analytics/usage" phone />;
+
 const PAGES = [
   { id: 'models', label: 'Models', hint: 'Default model and thinking', icon: Cpu, page: ModelsPage },
   { id: 'agents', label: 'Agents', hint: 'Other coding agents and their plans', icon: Sparkles, page: AgentsPage },
+  { id: 'analytics', label: 'Analytics', hint: 'What you and your agents used', icon: ChartNoAxesColumn, page: UsagePage },
   { id: 'keys', label: 'API keys', hint: 'Providers and search', icon: KeyRound, page: KeysPage },
   { id: 'budgets', label: 'Budgets', hint: 'Token limits per day, week and month', icon: Gauge, page: BudgetsPage },
   { id: 'alerts', label: 'Alerts', hint: 'Email and ntfy', icon: BellRing, page: AlertsPage },
