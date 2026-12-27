@@ -38,7 +38,7 @@ export function overviewLabels(groups: Array<{ id: string; name: string; label?:
     const area = onScreen(box);
     const inside = { left: view.x + (box.x + 10) * view.scale, top: view.y + (box.y + 8) * view.scale };
     // Its own corner first; when a box is in the way, just above or below the group.
-    const spots = [inside, { left: area.left, top: area.top - HEIGHT - 2 }, { left: area.right - width, top: area.top - HEIGHT - 2 }, { left: area.left, top: area.bottom + 2 }];
+    const spots = [inside, { left: area.left, top: area.top - HEIGHT - 2 }, { left: area.right - width, top: area.top - HEIGHT - 2 }, { left: area.left, top: area.bottom + 2 }, { left: area.right - width - 4, top: inside.top }, { left: (area.left + area.right - width) / 2, top: area.top - HEIGHT - 2 }, { left: area.right - width, top: area.bottom + 2 }];
     // A group that reaches past the edge of the canvas is still named in full, as long as some of it is in view.
     const inView = Number.isFinite(canvasWidth) && area.right > INSET && area.left < canvasWidth - INSET && area.bottom > INSET && area.top < canvasHeight - INSET;
     const free = spots.map((spot) => (inView ? { ...spot, left: Math.max(INSET, Math.min(spot.left, canvasWidth - width - INSET)), top: Math.max(INSET, Math.min(spot.top, canvasHeight - HEIGHT - INSET)) } : spot)).find(({ left, top }) => {
