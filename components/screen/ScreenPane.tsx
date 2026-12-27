@@ -2,7 +2,7 @@
 
 import { AppWindow, Bot, Check, ChevronDown, ExternalLink, FlaskConical, Globe, Hand, Keyboard, Loader2, MonitorPlay, Users, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { Button, IconButton, Menu, Segmented } from '@/components/ui';
+import { Button, ErrorLine, IconButton, Menu, Segmented } from '@/components/ui';
 import type { ControlMode, PageBox, PersonInput } from '@/lib/live-view/types';
 import { useScreen } from './useScreen';
 
@@ -16,7 +16,7 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
   const picture = useRef<HTMLImageElement>(null);
   const latest = useRef('');
   const paint = () => { if (picture.current && latest.current) picture.current.src = latest.current; };
-  const { state, size, over, lost, problem, setMode, pick, reveal, skip, input } = useScreen(address, (frame) => {
+  const { state, size, over, lost, stopped, retry, problem, setMode, pick, reveal, skip, input } = useScreen(address, (frame) => {
     latest.current = `data:image/jpeg;base64,${frame.data}`;
     paint();
   });
@@ -200,6 +200,7 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
       </div>
 
       <div className="shrink-0 space-y-2 border-t border-ink-700 px-3 py-2">
+        <ErrorLine message={stopped ? 'The live screen has stopped.' : null} onRetry={retry} />
         <p aria-live="polite" title={state.need} className={`text-[13px] leading-5 text-ink-300 ${state.need ? 'line-clamp-2' : 'truncate'}`}>
           {problem ? <span role="alert" className="text-danger">{problem}</span>
             : state.need && !(touch && typing) ? <span className="font-medium text-accent-warm">Your turn: {state.need}</span>

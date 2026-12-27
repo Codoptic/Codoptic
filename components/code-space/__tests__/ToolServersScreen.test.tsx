@@ -70,9 +70,9 @@ describe('ToolServersScreen', () => {
 
   it('shows Sign in for a remote server that needs it, and Sign out for one that is signed in', async () => {
     const screen = await render();
-    const buttons = Array.from(screen.querySelectorAll('button')).map((button) => button.textContent?.trim());
+    const buttons = Array.from(screen.querySelectorAll('button')).map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim());
     expect(buttons).toContain('Sign in');
-    expect(buttons).toContain('Sign out');
+    expect(buttons).toContain('Sign out of docs');
   });
 
   it('opens the provider\'s page only when Sign in is clicked, and names its host first', async () => {
@@ -115,5 +115,22 @@ describe('ToolServersScreen', () => {
     });
     const post = calls.find((call) => call.url === '/api/code-space/mcp/plugins' && call.method === 'POST');
     expect(post).toBeTruthy();
+  });
+
+  it('does not say "None yet" when the server list failed to load, and offers Try again', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'The tool servers could not be read' }, { status: 500 })));
+    const screen = await render();
+    expect(screen.textContent).not.toContain('None yet');
+    const alert = screen.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('could not be read');
+    expect(Array.from(screen.querySelectorAll('button')).some((button) => button.textContent?.includes('Try again'))).toBe(true);
+  });
+
+  it('says when the plugin list failed to load, instead of showing nothing', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (String(input).startsWith('/api/code-space/mcp/status') ? Response.json({ servers: ROWS, findings: [] }) : answer(String(input)))));
+    const screen = await render();
+    const section = screen.querySelector('[aria-labelledby="plugins"]')?.closest('section');
+    expect(section?.querySelector('[role="alert"]')?.textContent).toContain('plugins could not be read');
+    expect(section?.textContent).not.toContain('No plugins in your plugin folder');
   });
 });

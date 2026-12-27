@@ -187,4 +187,14 @@ describe('SideQuestionPanel', () => {
     expect(container!.textContent).toContain('Two files changed.');
     expect(buttonWith('Start a new session from this').disabled).toBe(false);
   });
+
+  it('keeps every side question on screen, not just the last few', async () => {
+    for (let index = 1; index <= 7; index++) {
+      vi.mocked(fetch).mockResolvedValueOnce(streamResponse(frames({ type: 'source', source: 'live', omittedMessages: 0 }, { type: 'delta', delta: `Answer ${index}.` }, { type: 'done' })));
+    }
+    render();
+    act(() => buttonWith('Ask about this run').click());
+    for (let index = 1; index <= 7; index++) await ask(`Question ${index}?`);
+    for (let index = 1; index <= 7; index++) expect(container!.textContent).toContain(`Question ${index}?`);
+  });
 });

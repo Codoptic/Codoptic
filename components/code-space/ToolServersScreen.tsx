@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
 import type { PluginReport } from '@/lib/code-space/runtime/mcp/plugins';
-import { Button, IconButton } from '@/components/ui';
+import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import {
   addToolServer,
@@ -98,15 +98,11 @@ function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
           </Button>
         )}
         {remote && server.signedIn === true && (
-          <Button icon={LogOut} tone="plain" busy={busy} onClick={() => onSignOut(server.name)}>
-            Sign out
-          </Button>
+          <IconButton icon={LogOut} label={`Sign out of ${server.name}`} tip="Sign out" tone="plain" busy={busy} onClick={() => onSignOut(server.name)} />
         )}
         {yours && (
           <>
-            <Button icon={server.disabled ? Power : PowerOff} tone="warn" disabled={busy} onClick={() => onToggle(server.name, !server.disabled)}>
-              {server.disabled ? 'Turn on' : 'Turn off'}
-            </Button>
+            <IconButton icon={server.disabled ? Power : PowerOff} label={`${server.disabled ? 'Turn on' : 'Turn off'} ${server.name}`} tip={server.disabled ? 'Turn on' : 'Turn off'} tone="warn" disabled={busy} onClick={() => onToggle(server.name, !server.disabled)} />
             <IconButton icon={Trash2} label={`Remove ${server.name}`} tip="Remove" tone="stop" disabled={busy} onClick={() => onRemove(server.name)} />
           </>
         )}
@@ -146,7 +142,7 @@ function PluginSettings({ plugin, busy, onSave }: { plugin: PluginReport; busy: 
 type RunAction = (name: string | null, action: () => Promise<{ ok: true } | { ok: false; error: string }>, done?: string) => Promise<boolean>;
 
 function warningList(warnings: string[]) {
-  return warnings.length ? <ul className="mt-2 list-disc pl-5 text-[13px] text-warn-300">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null;
+  return warnings.length ? <ul className="mt-2 list-disc pl-5 text-[13px] text-warn">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul> : null;
 }
 
 /** Add a plugin from a git address: look the address and optional branch or tag up, show the commit and contents, then install that commit. */
@@ -188,10 +184,10 @@ function GitPluginAdd({ busy, run }: { busy: boolean; run: RunAction }) {
         <Button tone="go" busy={busy} disabled={!url.trim()} onClick={() => void look()}>Look up</Button>
         <Button tone="plain" busy={busy} disabled={!url.trim()} onClick={() => void list()}>List a marketplace</Button>
       </div>
-      {lookupError && <p className="text-[13px] text-warn-300">{lookupError}</p>}
+      {lookupError && <p className="text-[13px] text-warn">{lookupError}</p>}
       {found && (
         <div className="rounded-md border border-ink-700 p-3 text-sm">
-          <p className="font-medium text-ink-100">{found.preview.name} <span className="font-mono text-[12px] text-ink-400">{found.commit.slice(0, 12)}</span></p>
+          <p className="font-medium text-ink-100">{found.preview.name} <span className="font-mono text-[13px] text-ink-400">{found.commit.slice(0, 12)}</span></p>
           <p className="mt-1 text-ink-300">{[...found.preview.skills.map((item) => `skill ${item}`), ...found.preview.commands.map((item) => `command ${item}`), ...found.preview.agents.map((item) => `agent ${item}`)].join('; ') || 'Adds no skills, commands or agents.'}</p>
           {warningList(found.preview.warnings)}
           <div className="mt-2">
@@ -231,11 +227,11 @@ function GitPluginUpdate({ plugin, run }: { plugin: PluginReport; run: RunAction
   return (
     <div className="mt-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-mono text-[12px] text-ink-400">{plugin.gitSource?.commit.slice(0, 12)}</span>
+        <span className="font-mono text-[13px] text-ink-400">{plugin.gitSource?.commit.slice(0, 12)}</span>
         <Button tone="plain" onClick={() => void check()}>Check for update</Button>
         {checked && checked.diff.digestChanged && <Button tone="go" onClick={() => void run(`plugin:${plugin.name}`, () => applyPluginUpdate(plugin.name, checked.commit), `Updated ${plugin.name}. It needs approving again.`).then((ok) => { if (ok) setChecked(null); })}>Update</Button>}
       </div>
-      {checkError && <p className="mt-1 text-[13px] text-warn-300">{checkError}</p>}
+      {checkError && <p className="mt-1 text-[13px] text-warn">{checkError}</p>}
       {checked && (
         <div className="mt-2">
           <p className="text-ink-300">{checked.diff.digestChanged ? 'The new commit changes the plugin.' : 'The new commit changes nothing this build reads.'}</p>
@@ -267,7 +263,7 @@ function PluginRow({ plugin, busy, run, onApprove, onSaveOptions }: { plugin: Pl
         </Button>
       </div>
       <p className="mt-2 text-sm text-ink-300">{adds.length ? `Adds ${adds.join('; ')}.` : 'Adds nothing this build runs.'}</p>
-      {plugin.problems.length > 0 && <ul className="mt-2 list-disc pl-5 text-[13px] text-warn-300">{plugin.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
+      {plugin.problems.length > 0 && <ul className="mt-2 list-disc pl-5 text-[13px] text-warn">{plugin.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
       {(plugin.userConfig ?? []).length > 0 && <PluginSettings plugin={plugin} busy={busy} onSave={onSaveOptions} />}
       {plugin.gitSource && <GitPluginUpdate plugin={plugin} run={run} />}
     </li>
@@ -287,6 +283,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
   const [args, setArgs] = useState('');
   const [token, setToken] = useState('');
   const [plugins, setPlugins] = useState<PluginReport[]>([]);
+  const [pluginsError, setPluginsError] = useState<string | null>(null);
 
   // A plain read starts nothing; the check button starts each approved server now.
   const load = useCallback(async (check = false) => {
@@ -295,7 +292,12 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     const outcome = check ? await checkToolServers(rootPath) : await fetchToolServers(rootPath);
     const pluginOutcome = await fetchPlugins(rootPath);
     setLoading(false);
-    if (pluginOutcome.ok) setPlugins(pluginOutcome.value);
+    if (pluginOutcome.ok) {
+      setPlugins(pluginOutcome.value);
+      setPluginsError(null);
+    } else {
+      setPluginsError(pluginOutcome.error);
+    }
     if (outcome.ok) {
       setList(outcome.value);
       setError(null);
@@ -398,7 +400,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
         <IconButton icon={RefreshCw} label="Check" tip="Check each server now" tone="plain" busy={loading} onClick={() => void load(true)} />
       </div>
       {notice && <p role="status" className="rounded-md border border-ink-700 p-2 text-ink-100">{notice}</p>}
-      {error && <p role="alert" className="rounded-md border border-danger p-2 text-danger">{error}</p>}
+      <ErrorLine message={error} onRetry={list === null ? () => void load() : undefined} className="rounded-md border border-danger p-2" />
       {list?.findings.map((finding) => (
         <p key={finding} className="text-[13px] text-warn">{finding}</p>
       ))}
@@ -408,7 +410,8 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
 
       <section aria-labelledby="your-tool-servers">
         <h3 id="your-tool-servers" className="mb-2 font-semibold text-ink-100">Your servers</h3>
-        {yours.length === 0 && <p className="text-ink-400">None yet. Add one below.</p>}
+        {list === null && !error && <p className="text-ink-400">Loading your servers…</p>}
+        {list !== null && yours.length === 0 && <p className="text-ink-400">None yet. Add one below.</p>}
         <ul className="space-y-2">
           {yours.map((server) => (
             <ServerRow key={server.name} server={server} busy={busyName === server.name} onSignIn={signIn} onSignOut={signOut} onToggle={(serverName, off) => void run(serverName, () => setToolServerOff(serverName, off))} onRemove={(serverName) => void run(serverName, () => removeToolServer(serverName), `Removed ${serverName}.`)} />
@@ -466,7 +469,8 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
       <section aria-labelledby="plugins">
         <h3 id="plugins" className="mb-2 font-semibold text-ink-100">Plugins</h3>
         <p className="mb-2 text-[13px] text-ink-400">Nothing in a plugin is used until you approve it. If its files change, you are asked again.</p>
-        {plugins.length === 0 && <p className="text-ink-400">No plugins in your plugin folder or this project&apos;s.</p>}
+        <ErrorLine message={pluginsError} onRetry={() => void load()} className="mb-2" />
+        {plugins.length === 0 && !pluginsError && <p className="text-ink-400">No plugins in your plugin folder or this project&apos;s.</p>}
         <GitPluginAdd busy={busyName === 'plugin:git'} run={run} />
         <ul className="space-y-2">
           {plugins.map((plugin) => (

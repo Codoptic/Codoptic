@@ -2,6 +2,8 @@
 
 import { FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { IconButton } from '@/components/ui';
+import { Tooltip } from '@/components/ui/Tooltip';
 
 interface CopyStatus {
   branch: string;
@@ -43,12 +45,13 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
     return (await response.json().catch(() => ({ error: 'The copy could not be read.' }))) as CopyCall;
   };
 
-  const run = async (work: () => Promise<void>) => {
+  // A lost reply can hide a merge that went through, so a merge reads the branch again rather than claim nothing changed.
+  const run = async (work: () => Promise<void>, lost: () => Promise<string> = async () => 'The copy could not be reached. Nothing was changed.') => {
     setBusy(true);
     try {
       await work();
     } catch {
-      setNote('The copy could not be reached. Nothing was changed.');
+      setNote(await lost().catch(() => 'The copy could not be reached. Check the branch before you try again.'));
     } finally {
       setBusy(false);
     }
@@ -63,12 +66,22 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   const merge = () => run(async () => {
     const answer = await call('merge');
     setUnsaved(null);
+    // A reply with no outcome in it is not a result: read the branch instead.
+    if (!answer.ok && !answer.reason) throw new Error('The merge reply had no outcome.');
     if (answer.ok) {
       setNote(`Merged into ${answer.into ?? 'the branch it started from'}.`);
       return;
     }
     const conflicts = answer.conflicts?.length ? ` Conflicting files: ${answer.conflicts.join(', ')}.` : '';
     setNote(`${answer.reason ?? 'The merge did not happen.'}${conflicts}`);
+  }, async () => {
+    const answer = await call('status');
+    setStatus(answer.status ?? null);
+    if (!answer.status) return 'The result of the merge is not known. Check the branch, then see the changes.';
+    const waiting = answer.status.changes.length;
+    return waiting === 0
+      ? 'The result of the merge is not known. The branch has no changes waiting, so the merge may have gone through.'
+      : `The result of the merge is not known. ${waiting} changed ${waiting === 1 ? 'file is' : 'files are'} still waiting on the branch.`;
   });
 
   const remove = (force: boolean) => run(async () => {
@@ -90,8 +103,10 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       {removed && <p className="mt-1 text-ink-400">The copy folder was removed. The branch keeps the work.</p>}
       {problem && <p role="status" className="mt-1 text-warn">{problem}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button type="button" disabled={busy} onClick={() => void seeChanges()} className={BUTTON}><FileDiff size={16} aria-hidden />See the changes</button>
-        <button type="button" disabled={busy} onClick={() => void merge()} className={BUTTON}><GitMerge size={16} aria-hidden />Merge into {status?.from ?? 'the branch it started from'}</button>
+        <IconButton icon={FileDiff} label="See the changes" tone="plain" busy={busy} onClick={() => void seeChanges()} />
+        <Tooltip text={`Merges ${branch} into ${status?.from ?? 'the branch it started from'} in your folder. A conflict stops it and changes nothing.`} side="bottom">
+          <button type="button" disabled={busy} onClick={() => void merge()} className={BUTTON}><GitMerge size={16} aria-hidden />Merge into {status?.from ?? 'the branch it started from'}</button>
+        </Tooltip>
         <button type="button" disabled={busy} onClick={() => void remove(false)} className={BUTTON}><Trash2 size={16} aria-hidden />Delete the copy</button>
       </div>
       {status && (

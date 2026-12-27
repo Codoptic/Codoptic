@@ -26,7 +26,7 @@ const mine = { ...createSession('p', 'src/index.ts'), id: 'mine' };
 const far: ConversationState = { sessionId: 'far', runId: 'r', projectRoot: '/gone/e2e', projectName: 'e2e', title: 'From the phone', request: 'x', mode: 'code', state: 'done', startedAt: 1, updatedAt: 2 };
 
 function show(change: Partial<SessionSidebarProps> = {}) {
-  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onChangeSession', 'onDeleteSession', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onForkSession', 'onMoveConversation', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
+  const on = Object.fromEntries(['onSelectProject', 'onOpenFolder', 'onCloneRepository', 'onFreshStart', 'onRenameProject', 'onRemoveProject', 'onNewSession', 'onSelectSession', 'onOpenState', 'onRenameSession', 'onFinishRename', 'onChangeSession', 'onDeleteSession', 'onRenameState', 'onRemoveStates', 'onRenameFolder', 'onForkSession', 'onMoveConversation', 'onClose'].map((name) => [name, vi.fn()])) as unknown as Record<string, ReturnType<typeof vi.fn>>;
   root = createRoot(document.body.appendChild(document.createElement('div')));
   act(() => root!.render(createElement(SessionSidebar, { ...(on as unknown as SessionSidebarProps), width: 300, projects: [project], activeProject: project, sessions: [mine], states: [far], activeSessionId: 'mine', runningSessionIds: new Set<string>(), ...change })));
   return on;
@@ -134,4 +134,22 @@ it('shows the branch of a conversation that works in its own copy, as a named ic
   cleanup();
   show({ sessions: [mine] });
   expect(document.querySelector('[role="img"][aria-label^="Works in its own copy"]')).toBeNull();
+});
+
+it('renames a conversation on its row by double-click or F2, with no dialog', () => {
+  const on = show();
+  const row = one('button[title="' + mine.title + '"]');
+  act(() => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(on.onRenameSession).toHaveBeenCalledWith(mine);
+  act(() => row.closest('li')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'F2', bubbles: true })));
+  expect(on.onRenameSession).toHaveBeenCalledTimes(2);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+
+it('shows the name field in place of the row while it is being renamed', () => {
+  const on = show({ renamingId: mine.id });
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Conversation name"]');
+  expect(field?.value).toBe(mine.title);
+  act(() => field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+  expect(on.onFinishRename).toHaveBeenCalledWith(mine, mine.title);
 });

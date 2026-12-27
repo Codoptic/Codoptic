@@ -7,7 +7,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
-import { Button, IconButton } from '@/components/ui';
+import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { useModelSettings } from '@/components/runs/StartForms';
 import { PlanEditor } from './PlanEditor';
 import type { Claim, ClaimStatus, Lane, LaneState, ReportStage, ReportStatus, ResearchRecord, ResearchSource } from '@/lib/research/types';
@@ -82,6 +82,8 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   const [mode, setMode] = useState<'question' | 'followup' | null>(null);
   const [draft, setDraft] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  // A failure is an error, not a status note: it keeps the danger tone and stays until the next action.
+  const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -101,16 +103,17 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   async function act(body: Record<string, unknown>): Promise<{ id?: string } | null> {
     setBusy(true);
     setMessage(null);
+    setFailure(null);
     try {
       const res = await fetch(`/api/research/${record.id}/action`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const json = (await res.json().catch(() => ({}))) as { error?: string; id?: string };
       if (!res.ok) {
-        setMessage(json.error ?? 'That did not work.');
+        setFailure(json.error ?? 'That did not work. Try again.');
         return null;
       }
       return json;
     } catch {
-      setMessage('Could not reach Codoptic. Check that it is running.');
+      setFailure('Could not reach Codoptic. Check that it is running, then try again.');
       return null;
     } finally {
       setBusy(false);
@@ -142,12 +145,12 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
     try {
       const res = await fetch(`/api/research/${record.id}`, { method: 'DELETE' });
       if (!res.ok) {
-        setMessage('That did not work. The report is still there.');
+        setFailure('That did not work. The report is still there.');
         return;
       }
       router.push('/research');
     } catch {
-      setMessage('Could not reach Codoptic. Check that it is running.');
+      setFailure('Could not reach Codoptic. Check that it is running, then try again.');
     } finally {
       setBusy(false);
     }
@@ -163,9 +166,10 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   async function copy() {
     try {
       await navigator.clipboard.writeText(record.markdown);
+      setFailure(null);
       setMessage('Copied.');
     } catch {
-      setMessage('Could not copy. Select the text instead.');
+      setFailure('Could not copy. Select the text instead.');
     }
   }
 
@@ -257,7 +261,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               {checkLine(record.check)}
             </p>
           ) : null}
-          {record.error ? <p className="text-sm text-ink-400">{record.error}</p> : null}
+          <ErrorLine message={record.error ?? failure} />
           <div className="flex flex-wrap items-center gap-1 print:hidden" role="toolbar" aria-label="Report actions">
             <IconButton icon={Copy} label="Copy Markdown" tip="Copy Markdown" onClick={() => void copy()} disabled={!record.markdown} />
             <IconButton icon={Download} label="Download Markdown" tip="Download .md" onClick={download} disabled={!record.markdown} />

@@ -130,7 +130,7 @@ export function ExampleLoader() {
                   if (e.key === 'Enter') commitRename();
                   if (e.key === 'Escape') setEditingId(null);
                 }}
-                className="ui-target w-28 min-w-0 bg-transparent px-2.5 py-1.5 text-[13px] text-ink-100 outline-none"
+                className="ui-target w-28 min-w-0 bg-transparent px-2.5 py-1.5 text-[13px] text-ink-100 outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
               />
             ) : (
               <button

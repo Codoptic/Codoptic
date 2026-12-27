@@ -103,6 +103,7 @@ export function CommandPaletteDialog({ onClose }: { onClose: () => void }) {
                 key={command.id}
                 id={optionId(index)}
                 role="option"
+                tabIndex={-1}
                 aria-selected={isActive}
                 aria-disabled={disabled || undefined}
                 onMouseMove={() => setActive(index)}

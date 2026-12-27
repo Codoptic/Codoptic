@@ -113,6 +113,27 @@ describe('ReportView', () => {
     expect(el.textContent).toContain('Could not confirm');
     expect(el.textContent).toContain('The figure 45 is not in the cited passage.');
   });
+
+  it('shows a failed follow-up as an alert in the danger tone, not as a grey status note', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'Stopped: the research server is not running.' }, { status: 500 })));
+    const el = render(record());
+    const ask = buttonNamed(el, 'Ask a follow-up');
+    act(() => ask?.click());
+    const input = el.querySelector<HTMLInputElement>('#research-draft')!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, 'Why did it fall?');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => {
+      el.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    const alert = el.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('the research server is not running');
+    expect(alert?.className).toContain('text-danger');
+    vi.unstubAllGlobals();
+  });
 });
 
 describe('check line', () => {

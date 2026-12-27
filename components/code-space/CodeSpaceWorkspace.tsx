@@ -29,7 +29,6 @@ import { registerDslLanguage } from '@/components/editor/dslLanguage';
 import { AgentPanel } from '@/components/code-space/AgentPanel';
 import { CodeSpaceWorkspaceEnhancements } from '@/components/code-space/CodeSpaceWorkspaceEnhancements';
 import { countDiffLines } from '@/components/code-space/diffHunks';
-import { SessionRenameDialog } from '@/components/shared/SessionRenameDialog';
 import { useAppDialogs } from '@/components/shared/useAppDialogs';
 import { useMentionIndex } from '@/lib/code-space/mentions/useMentionIndex';
 import { createCodeSpaceProject, type CodeSpaceAgentSession, type CodeSpaceTreeNode } from '@/lib/code-space/core';
@@ -134,8 +133,8 @@ export function CodeSpaceWorkspace() {
   const [knowledgeGraphModalOpen, setKnowledgeGraphModalOpen] = useState(false);
   const [codeSpaceInstruction, setCodeSpaceInstruction] = useState(() => readCodeSpacePreferences().instruction ?? '');
   const [error, setError] = useState<string | null>(null);
-  const [sessionRenameTarget, setSessionRenameTarget] = useState<CodeSpaceAgentSession | null>(null);
-  const [sessionRenameInput, setSessionRenameInput] = useState('');
+  /** The conversation being renamed in place, on its row or in the header. */
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [executionPolicy, setExecutionPolicy] = useState<CodeSpaceExecutionPolicy>(DEFAULT_CODE_SPACE_EXECUTION_POLICY);
   const [thinkingOn, setThinkingOn] = useState(false);
   // A local model's own setting is the same one, kept with the model.
@@ -473,34 +472,17 @@ export function CodeSpaceWorkspace() {
     [activeSession, patchSession],
   );
 
-  // Motivation vs Logic: Keep renaming in the session sidebar, but route the actual edit through a modal so the flow is visible, recoverable, and keyboard-friendly.
-  const renameSession = useCallback((session: CodeSpaceAgentSession) => {
-    setSessionRenameTarget(session);
-    setSessionRenameInput(session.title);
-  }, []);
+  // Renames in place (double-click, F2, or the menu on the row or header). Enter or leaving the field saves; Escape cancels.
+  const renameSession = useCallback((session: CodeSpaceAgentSession) => setRenamingId(session.id), []);
 
-  const closeSessionRenameDialog = useCallback(() => {
-    setSessionRenameTarget(null);
-    setSessionRenameInput('');
-  }, []);
-
-  useEffect(() => {
-    if (!sessionRenameTarget) return;
-    if (!sessions.some((session) => session.id === sessionRenameTarget.id)) closeSessionRenameDialog();
-  }, [closeSessionRenameDialog, sessionRenameTarget, sessions]);
-
-  const handleSessionRenameSave = useCallback(() => {
-    if (!sessionRenameTarget) return;
-    const nextTitle = sessionRenameInput.trim();
-    if (!nextTitle || nextTitle === sessionRenameTarget.title) {
-      closeSessionRenameDialog();
-      return;
-    }
-    // Only the title: the conversation may have gone on while the dialog was open.
-    patchSession(sessionRenameTarget.id, (current) => ({ ...current, title: nextTitle }));
-    void changeConversationList({ action: 'rename', sessionId: sessionRenameTarget.id, title: nextTitle }).then(lookAgain, (err: Error) => setError(err.message));
-    closeSessionRenameDialog();
-  }, [closeSessionRenameDialog, lookAgain, patchSession, sessionRenameInput, sessionRenameTarget]);
+  const finishRename = useCallback((session: CodeSpaceAgentSession, title: string | null) => {
+    setRenamingId(null);
+    const nextTitle = title?.trim() ?? '';
+    if (!nextTitle || nextTitle === session.title) return;
+    // Only the title: the conversation may have gone on while the field was open.
+    patchSession(session.id, (current) => ({ ...current, title: nextTitle }));
+    void changeConversationList({ action: 'rename', sessionId: session.id, title: nextTitle }).then(lookAgain, (err: Error) => setError(err.message));
+  }, [lookAgain, patchSession]);
 
   /** Takes conversations off the server's list. The page's own copies follow only when that worked, or they would come back with the next look. */
   const removeFromList = useCallback(
@@ -921,6 +903,8 @@ export function CodeSpaceWorkspace() {
       onForkSession={forkSession}
       onMoveConversation={(sessionId, project) => void moveConversation(sessionId, project)}
       onRenameSession={renameSession}
+      renamingId={renamingId}
+      onFinishRename={finishRename}
       onDeleteSession={removeSessionRecord}
       onRenameState={(state) => void renameState(state)}
       onRemoveStates={(ids) => void removeFromList(ids)}
@@ -996,6 +980,8 @@ export function CodeSpaceWorkspace() {
           onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
           onSelectSession={(sessionId) => setActiveSessionId(sessionId)}
           onRenameSession={renameSession}
+          renamingId={renamingId}
+          onFinishRename={finishRename}
           onSubmitPrompt={agentRun.handleRunAgent}
           onSteer={agentRun.handleSteer}
           onEditQueued={agentRun.handleEditQueued}
@@ -1171,13 +1157,6 @@ export function CodeSpaceWorkspace() {
         />
       )}
       <CodeSpaceWorkspaceEnhancements />
-      <SessionRenameDialog
-        open={!!sessionRenameTarget}
-        currentName={sessionRenameInput}
-        onChange={setSessionRenameInput}
-        onSave={handleSessionRenameSave}
-        onCancel={closeSessionRenameDialog}
-      />
       {appDialogs}
       {providerConfigOpen && (
         <ProviderConfigDialog

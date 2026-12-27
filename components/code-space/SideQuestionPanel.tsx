@@ -24,7 +24,8 @@ interface SideItem {
 }
 
 /** The thread is short on purpose: older questions drop off, and only the last few go back to the model. */
-const MAX_ITEMS = 5;
+/** How many finished answers the model sees as the side thread. This limits what it reads, not the questions kept on screen. */
+const HISTORY_TURNS = 4;
 
 interface SideQuestionPanelProps {
   runId: string;
@@ -85,9 +86,9 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
     // The last few finished answers are the side thread the model sees; a failed or running one is not.
     const history = items
       .filter((item) => item.status === 'done')
-      .slice(-MAX_ITEMS + 1)
+      .slice(-HISTORY_TURNS)
       .map((item) => ({ question: item.question, answer: item.answer }));
-    setItems((current) => [...current, { id, question, answer: '', status: 'streaming' as const }].slice(-MAX_ITEMS));
+    setItems((current) => [...current, { id, question, answer: '', status: 'streaming' as const }]);
     const controller = new AbortController();
     controllers.current.set(id, controller);
     // The provider is read now, so a settings change applies to the next question.

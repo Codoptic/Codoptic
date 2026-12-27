@@ -22,7 +22,7 @@ export async function actOnWake(sessionId: string, action: 'wake' | 'cancel'): P
 }
 
 /** Shown above the message box while this conversation sleeps: why, until when, and the two things to do about it. */
-export function WakeStrip({ sessionId, running }: { sessionId?: string; running: boolean }) {
+export function WakeStrip({ sessionId, running, liveKey }: { sessionId?: string; running: boolean; liveKey?: string }) {
   const [wake, setWake] = useState<WakeView | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,7 +56,7 @@ export function WakeStrip({ sessionId, running }: { sessionId?: string; running:
       <span className="min-w-0 flex-1">
         <span className="font-medium text-ink-200">{running ? 'Wakes' : 'Asleep, wakes'} {whenIt(wake)}</span>
         <span className="block truncate text-ink-400" title={wake.reason}>{wake.reason}</span>
-        <LoopJournal sessionId={wake.sessionId} />
+        <LoopJournal sessionId={wake.sessionId} liveKey={liveKey} />
         {error && <span role="alert" className="block text-danger">{error}</span>}
       </span>
       {!running && <IconButton icon={Sunrise} label="Wake now" tone="go" disabled={busy} onClick={() => void act('wake')} />}

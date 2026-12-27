@@ -52,6 +52,7 @@ import { OwnCopyCard } from './OwnCopyCard';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { WakeStrip } from './WakeStrip';
+import { RenameField } from './RenameField';
 import { ActiveRunsNotice } from './ActiveRunsNotice';
 import { PendingSkills } from './PendingSkills';
 import { QueuedMessages } from './QueuedMessages';
@@ -112,6 +113,9 @@ interface AgentPanelProps {
   canGenerateDiagram: boolean;
   onSelectSession: (sessionId: string | null) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
+  /** The conversation whose name is being edited in the header. */
+  renamingId?: string | null;
+  onFinishRename?: (session: CodeSpaceAgentSession, title: string | null) => void;
   /** The finished run's changes, waiting to be kept or undone. */
   diffConfirmation?: DiffConfirmationState | null;
   onDiffDecision?: (decision: 'confirm' | 'cancel') => void;
@@ -386,7 +390,7 @@ function ToolGroup({
                     aria-expanded={expanded}
                     onClick={() => setOpenCall(expanded ? null : call.id)}
                     disabled={!call.detail}
-                    className={`min-w-0 truncate rounded px-1 text-left hover:bg-ink-850 hover:text-ink-200 disabled:hover:bg-transparent ${statusTone}`}
+                    className={`ui-target min-w-0 truncate rounded px-1 text-left hover:bg-ink-850 hover:text-ink-200 disabled:hover:bg-transparent ${statusTone}`}
                     title={call.label}
                   >
                     {call.label}
@@ -467,6 +471,8 @@ export function AgentPanel({
   canGenerateDiagram,
   onSelectSession,
   onRenameSession,
+  renamingId,
+  onFinishRename,
   diffConfirmation = null,
   onDiffDecision,
   onShowSessions,
@@ -526,7 +532,7 @@ export function AgentPanel({
   const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
-  const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean } | null>(null);
+  const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
   const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
@@ -896,7 +902,7 @@ export function AgentPanel({
       window.setTimeout(() => setCopiedMessageId((current) => (current === message.id ? null : current)), 1400);
     } catch {
       setCopiedMessageId(null);
-      setReviewNotice({ text: 'Could not copy. Select the text and copy it yourself.' });
+      setReviewNotice({ text: 'Could not copy. Select the text and copy it yourself.', failed: true });
     }
   };
 
@@ -1070,9 +1076,11 @@ export function AgentPanel({
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
         <h1 className="flex min-w-0 flex-1 text-sm font-semibold text-ink-100">
-          {session && onRenameSession ? (
-            <button type="button" title={`${session.title}. Click to rename`} onClick={() => onRenameSession(session)} className="ui-row min-h-8 min-w-0 truncate rounded-md px-1.5 text-left hover:bg-ink-800">{session.title}</button>
-          ) : <span className="truncate px-1.5">{activeProjectName ?? 'Code'}</span>}
+          {session && renamingId === session.id && onFinishRename ? (
+            <RenameField label="Conversation name" value={session.title} className="max-w-xs" onDone={(title) => onFinishRename(session, title)} />
+          ) : session && onRenameSession ? (
+            <button type="button" title={`${session.title}. Double-click or F2 to rename`} onClick={() => onRenameSession(session)} className="ui-row min-h-8 min-w-0 truncate rounded-md px-1.5 text-left hover:bg-ink-800">{session.title}</button>
+          ) :  <span className="truncate px-1.5">{activeProjectName ?? 'Code'}</span>}
           {session?.copyBranch && <span title={`Own copy on branch ${session.copyBranch}`} className="ml-1 inline-flex min-w-0 shrink items-center gap-1 text-[13px] font-normal text-ink-400"><GitBranch size={16} aria-hidden className="shrink-0 text-accent-cool" /><span className="truncate">{session.copyBranch}</span></span>}
         </h1>
         <Menu
@@ -1233,11 +1241,11 @@ export function AgentPanel({
       {isRunning && onEditQueued && onRemoveQueued ? (
         <QueuedMessages messages={session?.queuedMessages ?? []} onEdit={onEditQueued} onRemove={onRemoveQueued} />
       ) : null}
-      <WakeStrip sessionId={session?.id} running={isRunning} />
+      <WakeStrip sessionId={session?.id} running={isRunning} liveKey={`${session?.messages.length ?? 0}:${isRunning}`} />
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" ownRunShown={isRunning} />
       {reviewNotice && (
-        <p role="status" className="flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] text-ink-200">
+        <p role={reviewNotice.failed ? 'alert' : 'status'} className={`flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] ${reviewNotice.failed ? 'text-danger' : 'text-ink-200'}`}>
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
           {reviewNotice.done && <Link href="/runs" className="text-accent underline underline-offset-4">Open Runs</Link>}
           <IconButton

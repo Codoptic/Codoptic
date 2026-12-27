@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Send, X } from 'lucide-react';
 import { Button } from '@/components/ui';
 import type { QuestionField } from '@/lib/code-space/runtime/mcp/serverQuestion';
@@ -14,12 +14,13 @@ const FIELD = 'min-h-11 w-full rounded-lg border border-ink-600 bg-ink-950 px-3 
 export function ServerQuestionForm({ question, disabled, onSend, onDecline }: { question: { server: string; message: string; fields: unknown[] }; disabled: boolean; onSend: (values: Record<string, unknown>) => void; onDecline: () => void }) {
   const fields = question.fields as QuestionField[];
   const [values, setValues] = useState<Record<string, string>>({});
-  const [problem, setProblem] = useState<string | null>(null);
+  const [missing, setMissing] = useState<QuestionField | null>(null);
+  const problemId = useId();
   const send = (event: React.FormEvent) => {
     event.preventDefault();
-    const missing = fields.find((field) => field.required && !values[field.name]);
-    setProblem(missing ? `${missing.title} is needed.` : null);
-    if (missing) return;
+    const empty = fields.find((field) => field.required && !values[field.name]) ?? null;
+    setMissing(empty);
+    if (empty) return;
     onSend(Object.fromEntries(fields.filter((field) => values[field.name]).map((field) => {
       const raw = values[field.name]!;
       return [field.name, field.kind === 'number' ? Number(raw) : field.kind === 'yesno' ? raw === 'yes' : raw];
@@ -29,7 +30,8 @@ export function ServerQuestionForm({ question, disabled, onSend, onDecline }: { 
     <form onSubmit={send} noValidate className="grid gap-3" aria-label={`Question from ${question.server}`}>
       {question.message && <p className="whitespace-pre-line break-words text-ink-100">{question.message}</p>}
       {fields.map((field) => {
-        const shared = { value: values[field.name] ?? '', disabled, className: FIELD, onChange: (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field.name]: event.target.value })) };
+        const flagged = missing?.name === field.name;
+        const shared = { value: values[field.name] ?? '', disabled, className: FIELD, 'aria-invalid': flagged || undefined, 'aria-describedby': flagged ? problemId : undefined, onChange: (event: { target: { value: string } }) => setValues((current) => ({ ...current, [field.name]: event.target.value })) };
         const options = field.kind === 'choice' ? field.options.map((option) => [option, option]) : field.kind === 'yesno' ? [['yes', 'Yes'], ['no', 'No']] : null;
         return (
           <label key={field.name} className="grid gap-1">
@@ -45,7 +47,8 @@ export function ServerQuestionForm({ question, disabled, onSend, onDecline }: { 
           </label>
         );
       })}
-      {problem && <p role="alert" className="text-danger">{problem}</p>}
+      {missing && <p id={problemId} role="alert" className="text-[13px] text-danger">{missing.title} is needed.</p>}
+      {disabled && <p role="status" className="text-sm text-ink-400">Answer after the request in progress finishes.</p>}
       <div className="flex gap-2">
         <Button icon={X} disabled={disabled} onClick={onDecline}>Decline</Button>
         <Button type="submit" icon={Send} tone="go" filled disabled={disabled}>Send answer</Button>

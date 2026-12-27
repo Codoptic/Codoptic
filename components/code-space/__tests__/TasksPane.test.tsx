@@ -93,4 +93,21 @@ describe('TasksPane', () => {
   it('writes times short', () => {
     expect([clock(4_000), clock(65_000), clock(3_720_000)]).toEqual(['4s', '1m 5s', '1h 2m']);
   });
+
+  it('shows a note that could not be sent as an alert in the danger tone, and a sent note as a status', async () => {
+    const message = vi.fn().mockRejectedValueOnce(new Error('The helper has stopped.')).mockResolvedValueOnce('Sent.');
+    await show(board({ running: [row({ id: 'helper:2', kind: 'helper', title: 'Check links', canMessage: true })], message }));
+    await press('Check links');
+    const input = container.querySelector<HTMLInputElement>('input[aria-label="Note for this task"]')!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    act(() => { setter.call(input, 'Look at the README'); input.dispatchEvent(new Event('input', { bubbles: true })); });
+    await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise((done) => setTimeout(done, 0)); });
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain('The helper has stopped.');
+    expect(alert?.className).toContain('text-danger');
+    expect(container.querySelector('[role="status"]')).toBeNull();
+    await act(async () => { input.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); await new Promise((done) => setTimeout(done, 0)); });
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.querySelector('[role="status"]')?.textContent).toBe('Sent.');
+  });
 });

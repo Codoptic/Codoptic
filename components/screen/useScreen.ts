@@ -6,6 +6,10 @@ import type { ControlMode, Frame, PersonInput, ScreenMessage, ScreenState } from
 const NOTHING: ScreenState = { sources: [], current: null, mode: 'agent', doing: null, waiting: false };
 /** Moves are sent this often at most, one request at a time, so clicks keep their order. */
 const SEND_MS = 40;
+/** How long the line may stay down before the page says it has stopped, rather than retrying quietly. */
+const STOP_MS = 8_000;
+/** An event source's readyState once the browser has given up on it (EventSource.CLOSED). */
+const CLOSED = 2;
 
 export interface Screen {
   state: ScreenState;
@@ -13,6 +17,9 @@ export interface Screen {
   size: { width: number; height: number } | null;
   over: boolean;
   lost: boolean;
+  /** The line has been down too long to be retried quietly: the page says so and offers `retry`. */
+  stopped: boolean;
+  retry: () => void;
   problem: string | null;
   setMode: (mode: ControlMode) => void;
   pick: (source: string) => void;
@@ -27,6 +34,8 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
   const [size, setSize] = useState<Screen['size']>(null);
   const [over, setOver] = useState(false);
   const [lost, setLost] = useState(false);
+  const [stopped, setStopped] = useState(false);
+  const reopen = useRef<() => void>(() => undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const draw = useRef(paint);
   draw.current = paint;
@@ -37,15 +46,28 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
     setSize(null);
     shown.current = null;
     setOver(false);
+    setStopped(false);
     if (!address) return;
     let source: EventSource | null = null;
+    let stopTimer: ReturnType<typeof setTimeout> | undefined;
     const open = () => {
       source?.close();
       source = null;
       if (document.hidden) return;
       source = new EventSource(address);
-      source.onopen = () => setLost(false);
-      source.onerror = () => setLost(true);
+      source.onopen = () => {
+        clearTimeout(stopTimer);
+        stopTimer = undefined;
+        setLost(false);
+        setStopped(false);
+      };
+      source.onerror = () => {
+        setLost(true);
+        // A closed line is not retried by the browser at all, so it is stopped at once. The browser reports every try that
+        // fails, so the time counts from the first one.
+        if (source?.readyState === CLOSED) setStopped(true);
+        else stopTimer ??= setTimeout(() => setStopped(true), STOP_MS);
+      };
       source.onmessage = (event: MessageEvent<string>) => {
         const message = JSON.parse(event.data) as ScreenMessage;
         if (message.type === 'state') {
@@ -67,9 +89,11 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
       };
     };
     open();
+    reopen.current = open;
     // Nobody is looking at a hidden page, so it asks for no pictures.
     document.addEventListener('visibilitychange', open);
     return () => {
+      clearTimeout(stopTimer);
       document.removeEventListener('visibilitychange', open);
       source?.close();
     };
@@ -102,8 +126,14 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
     })();
   }, [post]);
 
+  const retry = useCallback(() => {
+    setStopped(false);
+    setLost(false);
+    reopen.current();
+  }, []);
+
   return {
-    state, size, over, lost, problem, input,
+    state, size, over, lost, stopped, retry, problem, input,
     setMode: useCallback((mode) => void post({ do: 'mode', mode }), [post]),
     pick: useCallback((source) => void post({ do: 'pick', source }), [post]),
     reveal: useCallback(() => void post({ do: 'reveal' }), [post]),

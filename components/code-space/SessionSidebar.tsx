@@ -7,6 +7,7 @@ import { Button, IconButton, Menu, type MenuItem } from '@/components/ui';
 import type { ConversationState } from '@/lib/code-space/client/conversationStates';
 import type { CodeSpaceAgentSession, CodeSpaceProject } from '@/lib/code-space/core';
 import { groupConversations, markOf, type RowMark, type SidebarGroup, type SidebarRow } from './sidebarGroups';
+import { RenameField } from './RenameField';
 
 const DAY = 86_400_000;
 /** Conversations shown per project before "Show more". */
@@ -43,6 +44,10 @@ export interface SessionSidebarProps {
   /** Opens a conversation that was started elsewhere. */
   onOpenState: (state: ConversationState) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
+  /** The conversation whose name is being edited on its row. */
+  renamingId?: string | null;
+  /** Gives back the typed name, or null when the edit was cancelled. */
+  onFinishRename: (session: CodeSpaceAgentSession, title: string | null) => void;
   onChangeSession: (session: CodeSpaceAgentSession, change: Pick<Partial<CodeSpaceAgentSession>, 'archived' | 'pinned' | 'seenAt'>) => void;
   /** A copy of the conversation up to its last finished reply, to go another way with. */
   onForkSession: (session: CodeSpaceAgentSession) => void;
@@ -129,13 +134,20 @@ export function SessionSidebar(props: SessionSidebarProps) {
       { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', shortcut: 'Backspace', separated: !kept || working, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
     ];
     return (
-      <li key={item.id} onContextMenu={openRowMenu} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
-        <button type="button" onClick={() => (session ? props.onSelectSession(session) : state && props.onOpenState(state))} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
+      <li key={item.id} onContextMenu={openRowMenu} onKeyDown={(event) => { if (event.key === 'F2' && session && item.id !== props.renamingId) { event.preventDefault(); props.onRenameSession(session); } }} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
+        {session && props.renamingId === session.id ? (
+          <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 pl-2 pr-2">
+            <Mark {...look} />
+            <RenameField label="Conversation name" value={session.title} onDone={(title) => props.onFinishRename(session, title)} />
+          </div>
+        ) : (
+        <button type="button" onClick={() => (session ? props.onSelectSession(session) : state && props.onOpenState(state))} onDoubleClick={() => session && props.onRenameSession(session)} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
           {session?.copyBranch && <span role="img" aria-label={`Works in its own copy, on branch ${session.copyBranch}`} title={`Own copy on branch ${session.copyBranch}`} className="shrink-0 text-accent-cool"><GitBranch size={16} aria-hidden /></span>}
           <time dateTime={new Date(item.updatedAt).toISOString()} className={`shrink-0 text-[13px] tabular-nums text-ink-400 group-focus-within/row:invisible group-hover/row:invisible [@media(pointer:coarse)]:hidden`}>{whenText(item.updatedAt, now)}</time>
         </button>
+        )}
           <span className="absolute right-0 flex opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 [@media(pointer:coarse)]:static [@media(pointer:coarse)]:opacity-100">
             <Menu
               label={`Actions for ${item.title}`}

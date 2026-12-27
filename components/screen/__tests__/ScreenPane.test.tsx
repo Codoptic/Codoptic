@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ScreenMessage, ScreenState } from '@/lib/live-view/types';
 import { ScreenPane } from '../ScreenPane';
 
-class Line { static all: Line[] = []; onmessage: ((event: { data: string }) => void) | null = null; onopen = null; onerror = null; closed = false; constructor(readonly url: string) { Line.all.push(this); } close() { this.closed = true; } }
+class Line { static all: Line[] = []; onmessage: ((event: { data: string }) => void) | null = null; onopen: ((event: Event) => void) | null = null; onerror: ((event: Event) => void) | null = null; readyState = 0; closed = false; constructor(readonly url: string) { Line.all.push(this); } close() { this.closed = true; } }
 let box: HTMLDivElement;
 let root: Root;
 const posts: Array<Record<string, unknown>> = [];
@@ -105,5 +105,20 @@ describe('ScreenPane', () => {
     expect(box.querySelector('img')).not.toBeNull();
     expect(box.textContent).toContain('The run is over');
     expect(Line.all.at(-1)!.closed).toBe(true);
+  });
+
+  it('says the live screen has stopped when the line stays down, and Try again opens it again', () => {
+    tell({ type: 'state', state: state() });
+    frame();
+    const before = Line.all.length;
+    act(() => Line.all.at(-1)!.onerror!(new Event('error')));
+    expect(box.querySelector('[role="alert"]')).toBeNull();
+    // The browser tries again every few seconds, and says so each time.
+    for (let tries = 0; tries < 3; tries++) act(() => { vi.advanceTimersByTime(3_000); Line.all.at(-1)!.onerror!(new Event('error')); });
+    expect(box.querySelector('[role="alert"]')?.textContent).toContain('The live screen has stopped.');
+    act(() => button('Try again').click());
+    expect(Line.all.length).toBeGreaterThan(before);
+    act(() => Line.all.at(-1)!.onopen!(new Event('open')));
+    expect(box.querySelector('[role="alert"]')).toBeNull();
   });
 });

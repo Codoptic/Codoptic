@@ -2,7 +2,7 @@
 
 import { ListChecks } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { IconButton } from '@/components/ui';
+import { ErrorLine, IconButton } from '@/components/ui';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
 
 export interface JournalRow {
@@ -30,25 +30,35 @@ export async function fetchJournal(sessionId: string): Promise<JournalView> {
   }
 }
 
-/** Opens the rounds as a short table: stage, result and the commands folded into each round. Read when opened. */
-export function LoopJournal({ sessionId }: { sessionId: string }) {
+/**
+ * Opens the rounds as a short table: stage, result and the commands folded into each round. Read when opened, and again whenever
+ * `liveKey` changes while it is open (the conversation passes a key that moves as its events arrive), so the rows keep up with the work.
+ */
+export function LoopJournal({ sessionId, liveKey }: { sessionId: string; liveKey?: string }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<JournalView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    fetchJournal(sessionId).then((next) => alive && setView(next)).catch((failure: unknown) => alive && setError(failure instanceof Error ? failure.message : 'The journal could not be read.'));
+    fetchJournal(sessionId)
+      .then((next) => {
+        if (!alive) return;
+        setView(next);
+        setError(null);
+      })
+      .catch((failure: unknown) => alive && setError(failure instanceof Error ? failure.message : 'The journal could not be read.'));
     return () => {
       alive = false;
     };
-  }, [open, sessionId]);
+  }, [open, sessionId, liveKey, attempt]);
   return (
     <div className="mt-1">
       <IconButton icon={ListChecks} label="Journal" tip="Rounds of this work and their evidence" pressed={open} onClick={() => setOpen((value) => !value)} />
       {open && (
         <div className="mt-1 text-[13px] text-ink-300">
-          {error && <p role="alert" className="text-danger">{error}</p>}
+          <ErrorLine message={error} onRetry={() => setAttempt((count) => count + 1)} />
           {!error && !view && <p className="text-ink-400">Reading the journal…</p>}
           {view && view.monitors.length > 0 && (
             <ul className="mb-1 list-none space-y-0.5">

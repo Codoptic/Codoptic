@@ -30,7 +30,7 @@ async function show(extra: Partial<React.ComponentProps<typeof OwnCopyCard>> = {
     root.render(<OwnCopyCard projectRoot="/work/demo" sessionId="sess-1" branch="codoptic/session-sess-1-abc" {...extra} />);
   });
 }
-const button = (name: string) => Array.from(document.querySelectorAll('button')).find((node) => node.textContent?.trim() === name) as HTMLButtonElement | undefined;
+const button = (name: string) => Array.from(document.querySelectorAll('button')).find((node) => (node.getAttribute('aria-label') ?? node.textContent)?.trim() === name) as HTMLButtonElement | undefined;
 const press = (name: string) => act(async () => {
   button(name)?.click();
   await new Promise((done) => setTimeout(done, 0));
@@ -77,4 +77,19 @@ it('deleting a copy that holds unsaved work asks first, and only "Delete anyway"
 it('names a problem the run reported, and says when the folder was removed', async () => {
   await show({ problem: 'The copy has changes that are not saved, so it is kept at /work/demo/.codoptic/copies/x.', removed: false });
   expect(document.body.textContent).toContain('The copy has changes that are not saved');
+});
+
+it('after a merge whose reply was lost, it reads the branch again and does not claim nothing changed', async () => {
+  answers.push({ status: { branch: 'codoptic/session-sess-1-abc', from: 'main', folderKept: false, changes: [] } });
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init?: RequestInit) => {
+    calls.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    if (calls.length === 1) throw new TypeError('network connection lost');
+    return new Response(JSON.stringify(answers.shift() ?? {}), { status: 200 });
+  }));
+  await show();
+  await press('Merge into the branch it started from');
+  expect(calls.map((call) => call.action)).toEqual(['merge', 'status']);
+  const note = document.querySelector('[role="status"]')?.textContent ?? '';
+  expect(note).not.toContain('Nothing was changed');
+  expect(note).toContain('not known');
 });

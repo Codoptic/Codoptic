@@ -72,6 +72,8 @@ export function SlashCommandPicker({ commands, query, onPick, onDismiss, leading
         <div
           key={`${command.origin}:${command.name}`}
           role="option"
+          // The field keeps the keyboard: arrows and Enter pick from it, so the option itself is not a tab stop.
+          tabIndex={-1}
           aria-selected={position === index}
           onMouseDown={(event) => event.preventDefault()}
           onMouseEnter={() => setHighlight(position)}

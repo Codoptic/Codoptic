@@ -2,7 +2,7 @@
 
 import { ArrowUp, Bot, ChevronRight, CircleCheck, CircleSlash, CircleX, ListTodo, LoaderCircle, MessageSquare, SquareTerminal, Square, Unplug, Workflow, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, IconButton } from '@/components/ui';
+import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { TaskDetail, TaskRow, TaskState } from '@/lib/code-space/runtime/taskBoard';
@@ -20,7 +20,7 @@ const STATE: Record<TaskState, { icon: LucideIcon; tone: string; word: string }>
   done: { icon: CircleCheck, tone: 'text-accent-cool', word: 'Done' },
   failed: { icon: CircleX, tone: 'text-danger', word: 'Failed' },
   stopped: { icon: CircleSlash, tone: 'text-ink-400', word: 'Stopped' },
-  lost: { icon: Unplug, tone: 'text-warn', word: 'Cut off' },
+  lost: { icon: Unplug, tone: 'text-warn', word: 'Stopped by a restart' },
 };
 
 /** `47m 29s`, as short as it can be said and still move while it is watched. */
@@ -36,6 +36,7 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
   const [problem, setProblem] = useState<string | null>(null);
   const [note, setNote] = useState('');
   const [sent, setSent] = useState<string | null>(null);
+  const [sentError, setSentError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
   const { read } = tasks;
@@ -56,7 +57,7 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
 
   return (
     <div className="space-y-2 px-3 pb-3 pl-9">
-      {problem && <p role="alert" className="text-danger">{problem}</p>}
+      <ErrorLine message={problem} />
       {!detail && !problem && <p className="text-ink-400">Looking…</p>}
       {detail && (
         <div ref={box} tabIndex={0} role="region" aria-label={`What ${task.title} did`} onScroll={(event) => { const at = event.currentTarget; follow.current = at.scrollHeight - at.scrollTop - at.clientHeight < 40; }} className="max-h-[50dvh] overflow-auto rounded-md bg-ink-950 p-3">
@@ -91,15 +92,17 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
           className="flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 pl-3 pr-1 focus-within:border-accent"
           onSubmit={(event) => {
             event.preventDefault();
-            void tasks.message(task.id, note).then((text) => { setNote(''); setSent(text); }, (error: Error) => setSent(error.message));
+            setSentError(null);
+            void tasks.message(task.id, note).then((text) => { setNote(''); setSent(text); }, (error: Error) => { setSent(null); setSentError(error.message); });
           }}
         >
           <MessageSquare size={16} aria-hidden className="shrink-0 text-accent-warm" />
-          <input aria-label="Note for this helper" value={note} maxLength={4000} onChange={(event) => setNote(event.target.value)} placeholder="Tell it something. It reads this at its next step" className="h-10 min-w-0 flex-1 bg-transparent px-1 text-ink-100 placeholder:text-ink-500 focus:outline-none" />
+          <input aria-label="Note for this task" value={note} maxLength={4000} onChange={(event) => setNote(event.target.value)} placeholder="Tell it something. It reads this at its next step" className="h-10 min-w-0 flex-1 bg-transparent px-1 text-ink-100 placeholder:text-ink-500 focus:outline-none" />
           <IconButton icon={ArrowUp} type="submit" tone="go" size="sm" label="Send the note" disabled={!note.trim()} />
         </form>
       )}
       {sent && <p role="status" className="text-ink-400">{sent}</p>}
+      <ErrorLine message={sentError} />
     </div>
   );
 }
@@ -152,7 +155,7 @@ export function TasksPane({ tasks, onOpenConversation }: { tasks: Tasks; onOpenC
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto text-[13px] leading-5 text-ink-200">
-      {error && <p role="alert" className="px-4 pt-3 text-danger">{error}</p>}
+      {error && <div className="px-4 pt-3"><ErrorLine message={error} /></div>}
       {!running.length && !finished.length && !error && (
         <div className="px-6 py-10 text-center text-ink-400">
           <p className="font-medium text-ink-100">Nothing in the background</p>
