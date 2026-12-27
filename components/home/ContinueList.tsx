@@ -7,10 +7,11 @@ import { useConversationStates, type ConversationState } from '@/lib/code-space/
 const SHOWN = 6;
 
 /** What a person has to know at a glance. Each state is a word and an icon, never a colour alone. */
-function standing(state: ConversationState['state']): { word: string; icon: LucideIcon; tone: string; spin?: boolean } {
+export function standing(state: ConversationState['state'], needsLook?: boolean): { word: string; icon: LucideIcon; tone: string; spin?: boolean } {
   if (state === 'waiting') return { word: 'Needs you', icon: CircleAlert, tone: 'text-warn' };
   if (state === 'working' || state === 'queued') return { word: 'Working', icon: LoaderCircle, tone: 'text-accent', spin: true };
   if (state === 'asleep') return { word: 'Asleep', icon: Moon, tone: 'text-ink-400' };
+  if (state === 'done' && needsLook) return { word: 'Check result', icon: CircleAlert, tone: 'text-warn' };
   if (state === 'done') return { word: 'Done', icon: CircleCheck, tone: 'text-accent-cool' };
   if (state === 'stopped') return { word: 'Stopped', icon: CircleX, tone: 'text-ink-400' };
   return { word: state === 'blocked' ? 'Blocked' : state === 'failed' ? 'Failed' : 'Cut off', icon: CircleX, tone: 'text-danger' };
@@ -34,7 +35,7 @@ export function ContinueList() {
       <h2 id="continue" className="mb-2 text-base font-semibold text-ink-100">Pick up where you left off</h2>
       <ul className="divide-y divide-ink-700 border-y border-ink-700">
         {rows.map((item) => {
-          const { word, icon: Icon, tone, spin } = standing(item.state);
+          const { word, icon: Icon, tone, spin } = standing(item.state, item.needsLook);
           return (
             <li key={item.sessionId}>
               <Link href={`/code?session=${encodeURIComponent(item.sessionId)}`} className="flex min-h-12 items-center gap-3 rounded-md px-2 py-2 hover:bg-ink-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">

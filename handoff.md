@@ -60,7 +60,7 @@ _Written: 27 December 2026. Replaces the 26 December handoff (in git history). F
 - A server killed while ten helpers worked: the run carried on by itself and finished; helpers that had not reported were started again.
 - A clean JavaScript or TypeScript edit was followed by an 8 s wait for the language server; now it is asked directly (`lsp/client.ts`).
 - Reviewers get each check's result and end once their verdict is recorded. An edit that drops an export says so once (`exportedByFile.ts`).
-- The independent check reads a comment as it was before the run when the request says to follow the comments, leaves out demands no call can show, and drops a claim that a function owes another kind of value than it always gave. On ten small modules, right copies passed all of the last 9 checks with at most one point open; a copy with three faults was caught 3 times in 4, so a miss is still possible (`scripts/live/independent-tester.mts`).
+- The independent check (`runtime/independentTests/tester.ts`): comments are demands only when the request leaves the work to them, and then as they were before the run; demands no call can show are left out; a list of points that arrives cut off keeps its whole points. A fault now needs two readers who each read the output afresh. Asked to refute a complaint, the model dismissed 7 of 12 true ones; afresh it found 12 of 16 and raised none of 16 false ones. Live on ten small modules: a copy with three faults was caught 3 times in 3, right copies passed. Measure it with `scripts/live/independent-tester.mts`.
 
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.

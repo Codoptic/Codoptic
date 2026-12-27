@@ -1,4 +1,5 @@
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
+import { closePartialJson } from '@/lib/agent/providers/partialJson';
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
 import { interfacesFor } from './publicInterface';
@@ -55,7 +56,6 @@ const POINTS_TOOL: ToolSpec = {
   inputSchema: {
     type: 'object',
     properties: {
-      follow_comments: { type: 'string', description: 'The words of the request that say the code must do what its comments say, copied exactly, 3 to 25 of them. Empty when the request does not refer to comments.' },
       points: {
         type: 'array',
         items: {
@@ -71,7 +71,7 @@ const POINTS_TOOL: ToolSpec = {
         },
       },
     },
-    required: ['follow_comments', 'points'],
+    required: ['points'],
   },
 };
 
@@ -127,13 +127,32 @@ const ASKED_SYSTEM = `Software was changed for a request. Afterwards a reviewer 
 Decide whether the request asks for this behaviour itself to change: it reports it as a fault, or describes how it should be from now on. That the request is about the same project, file or subject is not enough, and neither is a name or a type that suggests something else.
 Call asked_to_change once.`;
 
+const COMMENTS_TOOL: ToolSpec = {
+  name: 'where_demands_are',
+  description: 'Whether the request leaves what the code must do to the comments in it.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      in_comments: { type: 'boolean', description: 'True only when the request says that comments in the code state what it must do. False for any other request, also one that asks to write, fix or translate comments.' },
+      words: { type: 'string', description: 'The words of the request that say so, copied exactly, 3 to 25 of them. Otherwise empty.' },
+    },
+    required: ['in_comments', 'words'],
+  },
+};
+
+const COMMENTS_SYSTEM = `Someone asked for work on software. Usually the request says itself what must be true afterwards. Sometimes it leaves that to comments that are already in the code, as in "make each function do what its comment says".
+Say which it is. Call where_demands_are once.`;
+
+/** Added when the comments are shown. */
+const FOLLOW_COMMENTS = `
+- The request leaves what the code must do to the comments above it, which the interface shows as they were before the work. What each comment says is a demand: one point for each function it describes, with "asked" copied from the comment.`;
+
 const POINTS_SYSTEM = `You plan how a piece of software will be checked, before anyone looks at how it was built.
 From the request, list every separate thing that must be true of the result and can be seen by calling its public functions.
 - The interface shows what can be called. It is not a list of demands: code that is there for something else, which the request does not mention, gets no point.
 - One point for each demand, with the words that ask for it. Where the request lists cases (sizes, kinds, inputs), give each case that could go wrong its own point.
 - When the request names a file format, protocol or standard, add points for what makes output valid in it: required parts, their order, their allowed values. Copy the form of anything expected from the reference when one is given.
 - Choose examples where a careless version goes wrong: two things at once, a boundary, an uneven length, the less common case, something beside the main case that must not be lost. Keep each example small enough to read.
-- A comment in the interface says what that part was meant to do before the work began. Where the request refers to such comments, what each one says is a demand: one point for each function it describes. Its "asked" is then copied from the comment, and "follow_comments" holds the request's words that send you there. Without such words in the request, a comment is no demand.
 - Leave out what only a person or a browser can see, what documents say, and how the code is written or tested.
 - Return an empty list when the request changes nothing that can be seen this way.
 Call points_to_check once, most important first, at most ${MAX_POINTS}.`;
@@ -157,7 +176,6 @@ First work out what a correct result has for this input, from the request, a com
 Call read_result once.`;
 
 const REFUTE_SYSTEM = `A reviewer claims that software is at fault, from one probe and what came out. Such claims are often wrong, and acting on a wrong one breaks good code. Try to refute it.
-- show() prints the whole value the call returned and changes nothing: ["a"] is a list with one item, and what is not printed was not returned. It is never the reason for a wrong result.
 - Look at the input first. A probe that leaves out a part the interface requires, or refers to something it did not define, shows nothing about the software.
 - Work out every number again yourself. Convert units explicitly: which note, unit or size does one step stand for here?
 - Ask what else the output could mean. If the request or the standard allows this form, or the thing said to be missing is written another way, the claim fails.
@@ -208,13 +226,13 @@ export function saidIn(request: string, words: string): boolean {
 const commentsOf = (interfaces: string) => interfaces.split('\n').filter((line) => /^\s*(?:\/\/|\/\*|\*)/.test(line)).join('\n');
 
 /** A point is a demand when the request says it, or when the request says to follow a comment and the comment says it. */
-export function isAsked(request: string, interfaces: string, asked: string, follow = ''): boolean {
-  return saidIn(request, asked) || (saidIn(request, follow) && saidIn(commentsOf(interfaces), asked));
+export function isAsked(request: string, comments: string, asked: string): boolean {
+  return saidIn(request, asked) || saidIn(comments, asked);
 }
 
-const pointsFor = (request: string, interfaces: string) => (input: Record<string, unknown>): Point[] | null => {
+const pointsFor = (request: string, comments: string) => (input: Record<string, unknown>): Point[] | null => {
   const listed = pointsIn(input);
-  const asked = listed?.filter((point) => isAsked(request, interfaces, point.asked ?? '', text(input.follow_comments))) ?? null;
+  const asked = listed?.filter((point) => isAsked(request, comments, point.asked ?? '')) ?? null;
   // A list in which nothing is asked for was made up: it is made again.
   return listed?.length && !asked?.length ? null : asked && asked.map((point, index) => ({ ...point, id: `P${index + 1}` }));
 };
@@ -226,7 +244,9 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
     try {
       rows = JSON.parse(rows) as unknown;
     } catch {
-      return null;
+      // Cut off: the points that are whole are kept. Thrown away, it was asked for twice more, and a real request spent 228 s for no check.
+      const kept = closePartialJson(String(rows))?.value;
+      rows = Array.isArray(kept) ? kept.slice(0, -1) : null;
     }
   }
   if (!Array.isArray(rows)) return null;
@@ -313,8 +333,9 @@ async function readResult(asked: Ask, input: Shown): Promise<Reading | null> {
 }
 
 /** Someone else tries to show the claim is mistaken. Asked to agree, a second reader repeats the first one's slip. */
-async function survives(asked: Ask, input: Shown, claim: Reading, answer?: string): Promise<{ holds: boolean; inputValid: boolean } | null> {
-  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}${answer ? `\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}` : ''}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null), true);
+/** Whether a fault still stands after what its author answered. */
+async function survives(asked: Ask, input: Shown, claim: Reading, answer: string): Promise<{ holds: boolean; inputValid: boolean } | null> {
+  return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null), true);
 }
 
 export interface TesterInput extends Ask {
@@ -341,28 +362,37 @@ export interface TesterInput extends Ask {
 
 const nothing = (status: IndependentResult['status'], note: string, points: Point[] = []): IndependentResult => ({ status, points, held: [], faults: [], open: points.map((point) => point.id), probes: {}, outputs: {}, note });
 
+/** What the author of the checks is shown, and the comments in it that count as demands: none, unless the request says to follow them. */
+async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before'] }) {
+  const said = await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
+  const follow = said?.follow ?? false;
+  const interfaces = await interfacesFor({ root: input.root, changed: input.changed, projectFiles: input.projectFiles, request: input.request, before: input.before, comments: follow });
+  return { interfaces, comments: follow ? commentsOf(interfaces) : '', system: follow ? POINTS_SYSTEM + FOLLOW_COMMENTS : POINTS_SYSTEM };
+}
+
 /**
  * What the finished work will be checked for, worked out before any code is written. The agent is given the list as its
  * specification: told only at the end, it had built 75 minutes on a wrong idea of the format (26 Dec 2026: 5 of 21 outside checks).
  */
 export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
-  const interfaces = await interfacesFor({ root: input.root, changed: [], projectFiles: input.projectFiles, request: input.request });
+  const { interfaces, comments, system } = await shownFor({ ...input, changed: [] });
   const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  const points = (await ask(input, POINTS_SYSTEM, known, POINTS_TOOL, pointsFor(input.request, interfaces), true)) ?? [];
+  const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments), true)) ?? [];
   if (!points.length) return [];
   // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
-  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, interfaces));
+  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, comments));
   return [...points, ...(left ?? [])].slice(0, MAX_POINTS).map((point, index) => ({ ...point, id: `P${index + 1}` }));
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
   const { root, request, signal, previous } = input;
-  const interfaces = await interfacesFor({ root, changed: input.changed, projectFiles: input.projectFiles, request, before: input.before });
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
+  // Later rounds check the same points, so what they were drawn from is not needed for the list again.
+  const { interfaces, comments, system } = await shownFor(input);
   let madeUp = false;
-  const read = pointsFor(request, interfaces);
-  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, POINTS_SYSTEM, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
+  const read = pointsFor(request, comments);
+  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
     const asked = read(row);
     madeUp = !asked && Boolean(pointsIn(row)?.length);
     return asked;
@@ -402,10 +432,15 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     if (reading?.verdict === 'right') held.push(point.id);
     if (reading?.verdict !== 'wrong') return;
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
-    const second = await survives(input, what, reading);
-    if (second?.holds) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
-    // A probe with a bad input is written anew next time.
-    if (second?.inputValid === false) delete probes[point.id];
+    // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
+    // complaint, a model found an excuse for 7 of 12 true ones; read afresh, 12 of 16 true ones and none of 16 false ones were called wrong.
+    const second = await readResult(input, what);
+    const third = second?.verdict === 'wrong' ? null : await readResult(input, what);
+    const others = [second?.verdict, third?.verdict];
+    if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
+    else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
+    // A probe that shows neither is written anew next time.
+    else if (others.every((verdict) => verdict === 'cannot_tell')) delete probes[point.id];
   }));
   signal?.throwIfAborted();
   // What was like this before the run is a fault only when the person asked for it to change.
@@ -424,7 +459,9 @@ export async function testIndependently(input: TesterInput): Promise<Independent
         if (kind && wanted && kind === kindShown(fault.shown) && wanted !== kind) faults.splice(faults.indexOf(fault), 1);
         return;
       }
-      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}${fault.point.asked && !saidIn(request, fault.point.asked) ? `\nIt is what the comment above this code said before the work: ${fault.point.asked}` : ''}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && (saidIn(request, text(row.words)) || saidIn(fault.point.asked ?? '', text(row.words))) } : null), true);
+      // The request leaves this demand to a comment, so it does ask for it.
+      if (fault.point.asked && !saidIn(request, fault.point.asked)) return;
+      const asked = await ask(input, ASKED_SYSTEM, `The request:\n${request}\n\nThe demand being checked:\n${fault.point.requirement}\n\nWhat was called:\n${fault.probe}\n\nWhat it gives, now and before the work:\n${fault.shown.slice(0, 4_000)}\n\nWhat the reviewer says is wrong:\n${fault.why}`, ASKED_TOOL, (row) => (typeof row.asked === 'boolean' ? { asked: row.asked && saidIn(request, text(row.words)) } : null), true);
       if (!asked?.asked) faults.splice(faults.indexOf(fault), 1);
     });
   }

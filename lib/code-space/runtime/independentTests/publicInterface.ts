@@ -92,10 +92,12 @@ export interface InterfaceInput {
   maxChars?: number;
   /** A changed file's text when the run began; null for a file the run made, undefined for one it left alone. */
   before?: (file: string) => string | null | undefined;
+  /** Show the comment above each part. */
+  comments?: boolean;
 }
 
 /** The interfaces a test author needs: the changed files first, then what they import, then files whose exports the request names. */
-export async function interfacesFor({ root, changed, projectFiles, request, maxChars = 40_000, before }: InterfaceInput): Promise<string> {
+export async function interfacesFor({ root, changed, projectFiles, request, maxChars = 40_000, before, comments }: InterfaceInput): Promise<string> {
   const known = new Set(projectFiles);
   const read = (file: string) => readFile(path.join(root, file), 'utf8').catch(() => '');
   const order: string[] = [];
@@ -117,7 +119,7 @@ export async function interfacesFor({ root, changed, projectFiles, request, maxC
     // A comment can be the demand ("make each function do what its comment says"). Taken as it was before the work, so that
     // the author cannot settle it by rewording the comment; a comment on new code is the author's own claim, and is left out.
     const was = before ? before(file) : undefined;
-    const shown = publicInterface(file, now, was === null || !SCRIPT.test(file) ? undefined : commentsIn(file, was ?? now)).trim();
+    const shown = publicInterface(file, now, !comments || was === null || !SCRIPT.test(file) ? undefined : commentsIn(file, was ?? now)).trim();
     if (!shown || size + shown.length > maxChars) continue;
     parts.push(`--- ${file}\n${shown}`);
     size += shown.length;
