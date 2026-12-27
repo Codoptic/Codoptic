@@ -78,6 +78,15 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - A conversation started on the phone with another agent kept its name on the Mac but went on with Codoptic. Fixed (`sessionFromElsewhere`).
 - Live: `01ea892`, 7,309 tests passed, 3 skipped.
 
+### 28 December, late morning: speed, the check and loop guards
+- Live and on `origin/main`: `1c0997aa`. 7,362 tests passed, 3 skipped; type check and build clean.
+- NVIDIA refused about 80% of requests to Nemotron 3.5 Super VL that morning. Qwen4 35B (same keys) answered every one. The model order is unchanged: one benchmark with Qwen first was not clearly better. `FREE_ROUTER_MODEL_LADDER` sets it for a test server.
+- The independent check: probes use real example calls from the spec and project (`knownCalls.ts`), and points from the request carry the spec's own section. False findings on six saved rebuilds went from 8 of 15 to 2 of 5. Trial: `codoptic-agent-bench/tools/spec-tester/trial.sh <label> <model>`.
+- A command repeated with the same result is now blocked (`repeatGuard.ts`); one had run about 90 times in a dls rebuild.
+- A mission check that was not run no longer counts as passed.
+- Committed after going live, so not live yet: `26165a25` (Lap Race standings names).
+- Gap audits are in `research_notes/Gap round 5/`. Checked and still open: an outside agent's process survives a Codoptic crash; an outside agent that reports no usage looks unused; a changed test expectation only reminds the agent.
+
 ## 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
 - A goal or self-waking run ends when the work is done, not on a time or budget. Paid providers keep their dollar limits. Messages between runs are delivered at once and can approve nothing.
