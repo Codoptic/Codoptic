@@ -103,11 +103,19 @@ describe('choosing a server prompt', () => {
     expect(body.match(/<\/mcp_prompt>/g)).toHaveLength(1);
   });
 
-  it('returns null for a message that names no listed server prompt', async () => {
+  it('says why a prompt of a server here cannot be used, instead of sending it on as typed', async () => {
+    const said = async (text: string, trusted = true, seams = here()) => (await expandServerPrompt(text, root, trusted, seams))?.expanded;
     await connectOnce();
-    expect(await expandServerPrompt('/fx:missing hello', root, true, here())).toBeNull();
+    expect(await said('/fx:missing hello')).toContain('has not offered a prompt of that name');
+    expect(await said('/fx:review hello', false)).toContain('not trusted yet');
+    const changed = { ...server(), args: [FIXTURE, 'other'] };
+    expect(await said('/fx:review hello', true, { servers: [changed], tokenStore: store })).toContain('not approved for this folder yet');
+  });
+
+  it('returns null for a message that names no server prompt', async () => {
+    await connectOnce();
+    expect(await expandServerPrompt('/other:review hello', root, true, here())).toBeNull();
     expect(await expandServerPrompt('fx:review hello', root, true, here())).toBeNull();
-    expect(await expandServerPrompt('/fx:review hello', root, false, here())).toBeNull();
   });
 });
 

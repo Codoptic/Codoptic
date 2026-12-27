@@ -62,6 +62,7 @@ import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
 import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommands, userCommandsRoot } from './customCommands';
+import { mcpWorkspaceTrusted } from './mcp/runtime';
 import { expandServerPrompt, expandServerResources } from './mcp/serverPrompts';
 import { resolveRunSkills } from './skillLoader';
 import { listSkillCatalog } from './skills';
@@ -296,8 +297,8 @@ export class AgentRuntime implements RuntimeHost {
         // A prompt of a connected server is used only when no command or skill of that name exists.
         return (
           (await expandSlashCommands(typed, { projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills })) ??
-          (await expandServerPrompt(typed, root, projectTrusted)) ??
-          (await expandServerResources(typed, root, projectTrusted))
+          (await expandServerPrompt(typed, root, mcpWorkspaceTrusted(loadedForSlash))) ??
+          (await expandServerResources(typed, root, mcpWorkspaceTrusted(loadedForSlash)))
         );
       } catch {
         return null;

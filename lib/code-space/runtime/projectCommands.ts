@@ -1,4 +1,5 @@
 import { listCommandsForRun, userCommandsRoot, type CommandListing } from './customCommands';
+import { mcpWorkspaceTrusted } from './mcp/runtime';
 import { listServerPrompts } from './mcp/serverPrompts';
 import { InstructionLoader } from './instructionLoader';
 import { resolveRunSkills } from './skillLoader';
@@ -12,7 +13,7 @@ export async function commandsForProject(root: string): Promise<{ commands: Comm
   const commands = await listCommandsForRun({ projectRoot: root, projectTrusted, userRoot: userCommandsRoot(), skills });
   // Prompts of approved servers that a run has already connected: `/server:prompt`. A name a command already uses is left to the command.
   const taken = new Set(commands.map((command) => command.name));
-  const served = (await listServerPrompts(root, projectTrusted).catch(() => []))
+  const served = (await listServerPrompts(root, mcpWorkspaceTrusted(loaded)).catch(() => []))
     .map((item) => ({ name: `${item.server}:${item.name}`, description: `${item.server} server: ${item.description || item.name}`, ...(item.arguments.length ? { argumentHint: item.arguments.map((argument) => `${argument}=…`).join(' ') } : {}), origin: 'mcp' as const }))
     .filter((item) => !taken.has(item.name));
   return { commands: [...commands, ...served], projectTrusted };
