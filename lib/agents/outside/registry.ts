@@ -1,4 +1,4 @@
-import type { AgentId, OutsideAgent, OutsideAgentId } from './types';
+import type { OutsideAgent, OutsideAgentId } from './types';
 
 /** The other agents, each loaded when it is first used. */
 export async function outsideAgent(id: OutsideAgentId): Promise<OutsideAgent> {
@@ -9,5 +9,3 @@ export async function outsideAgent(id: OutsideAgentId): Promise<OutsideAgent> {
     case 'opencode': return (await import('./opencode')).opencode;
   }
 }
-
-export const AGENT_NAMES: Record<AgentId, string> = { codoptic: 'Codoptic', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };

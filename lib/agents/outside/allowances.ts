@@ -3,8 +3,7 @@ import path from 'node:path';
 import { projectStateBase } from '@/lib/code-space/projectStateDir';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { processShared } from '@/lib/processShared';
-import { AGENT_NAMES } from './registry';
-import { OUTSIDE_AGENTS, type Allowance, type OutsideAgentId } from './types';
+import { AGENT_NAMES, OUTSIDE_AGENTS, type Allowance, type OutsideAgentId } from './types';
 
 /**
  * The newest allowance each agent has reported, kept across restarts because Claude Code tells it only while it works. At 80% and

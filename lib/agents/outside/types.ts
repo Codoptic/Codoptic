@@ -10,6 +10,7 @@ export const OUTSIDE_AGENTS = ['claude-code', 'codex', 'antigravity', 'opencode'
 export type OutsideAgentId = (typeof OUTSIDE_AGENTS)[number];
 /** Who did a piece of work: Codoptic's own agent or one of the others. */
 export type AgentId = 'codoptic' | OutsideAgentId;
+export const AGENT_NAMES: Record<AgentId, string> = { codoptic: 'Codoptic', 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', opencode: 'OpenCode' };
 
 /** `full`: the program's own no-questions mode. `guarded`: its own sandboxed or automatic mode; what goes beyond that is asked. */
 export type OutsideAccess = 'full' | 'guarded';
