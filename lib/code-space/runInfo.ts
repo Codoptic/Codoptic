@@ -1,4 +1,5 @@
 import type { AgentEvent } from './runtime/events';
+import type { MissionView } from './runtime/goalStore';
 
 /**
  * What the run header, the run line and the run log show, worked out from the run's own events. Everything here comes from
@@ -44,6 +45,8 @@ export interface RunGoal {
   checkCount: number;
   lastCheck?: { at: number; met: boolean; reason: string };
   runId?: string;
+  /** The mission document's facts, when the goal has one (goalStore goalView). */
+  mission?: MissionView;
 }
 
 export interface RunInfo {
