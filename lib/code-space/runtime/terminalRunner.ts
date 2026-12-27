@@ -28,6 +28,11 @@ export interface TerminalChunk {
 export const DEFAULT_COMMAND_TIMEOUT_MS = 120_000;
 export const MAX_COMMAND_TIMEOUT_MS = 600_000;
 const KILL_GRACE_MS = 3_000;
+/**
+ * Defaults for a command that has no terminal: an editor or pager has nothing to drive it, so it waits forever (vi without a
+ * terminal hangs). They are fallbacks only: anything the host environment or the command itself sets wins.
+ */
+const NON_INTERACTIVE_DEFAULTS: Record<string, string> = { GIT_EDITOR: 'false', EDITOR: 'false', VISUAL: 'false', GIT_PAGER: 'cat', PAGER: 'cat', TERM: 'dumb', NO_COLOR: '1' };
 
 export function clampCommandTimeout(value?: number, max: number = MAX_COMMAND_TIMEOUT_MS): number {
   if (!Number.isFinite(value) || !value || value <= 0) return DEFAULT_COMMAND_TIMEOUT_MS;
@@ -205,7 +210,7 @@ export class TerminalRunner {
       const child = spawn(sandboxed.command, sandboxed.args, {
         cwd,
         // The run's own temp folder is where this command's tools put temporary files (QA pass 3 X7).
-        env: scrubbedChildEnv(process.env, { ...(isGit ? HARDENED_GIT_ENV : {}), ...(options.tempDir ? { TMPDIR: options.tempDir } : {}) }),
+        env: scrubbedChildEnv({ ...NON_INTERACTIVE_DEFAULTS, ...process.env }, { ...(isGit ? HARDENED_GIT_ENV : {}), ...(options.tempDir ? { TMPDIR: options.tempDir } : {}) }),
         // Nothing is ever written to a command's stdin; an open pipe made prompts (npm init, cat) hang to the timeout.
         stdio: ['ignore', 'pipe', 'pipe'],
         // Own process group so timeout/Stop can signal every descendant at once.

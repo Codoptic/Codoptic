@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -94,5 +95,29 @@ describe('TerminalRunner from the terminal audit', () => {
     const result = await new TerminalRunner().run(sh('sleep 30'), tmpDir, controller.signal, { allowRisky: true });
     expect(result.status).toBe('skipped');
     expect(result.output).toMatch(/cancelled/);
+  });
+
+  it('does not wait on an editor that cannot open: a commit without a message ends at once', async () => {
+    const saved = { EDITOR: process.env.EDITOR, VISUAL: process.env.VISUAL, GIT_EDITOR: process.env.GIT_EDITOR };
+    const identity = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@example.com', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@example.com' };
+    Object.assign(process.env, identity, { EDITOR: 'vi', VISUAL: 'vi' });
+    delete process.env.GIT_EDITOR;
+    try {
+      execFileSync('git', ['init', '-q', tmpDir]);
+      const startedAt = Date.now();
+      const result = await new TerminalRunner().run(
+        { kind: 'shell', command: 'git', args: ['-C', tmpDir, 'commit', '--allow-empty'], cwd: tmpDir, reason: 'editor test', timeoutMs: 4_000 },
+        tmpDir,
+      );
+      expect(result.timedOut).toBeFalsy();
+      expect(Date.now() - startedAt).toBeLessThan(3_500);
+      expect(result.exitCode).not.toBe(0);
+    } finally {
+      for (const name of Object.keys(identity)) delete process.env[name];
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
   });
 });
