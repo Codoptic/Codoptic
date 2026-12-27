@@ -68,6 +68,8 @@ export interface OutagePolicy {
   tellAfterMin?: number;
   /** From this many minutes of one outage on, the wait is `LONG_OUTAGE_WAIT_MIN` (a goal). Never for an ordinary run. */
   longAfterMin?: number;
+  /** Any failure that is not an outage ends the run at once: the person is there to see it (an ordinary run). */
+  onlyOutages?: boolean;
   refused?: () => void;
 }
 
@@ -77,7 +79,7 @@ export interface OutagePolicy {
  * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
 export async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, policy: OutagePolicy = {}): Promise<T> {
-  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, refused } = policy;
+  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, refused } = policy;
   let failures = 0;
   let others = 0;
   let told = false;
@@ -98,7 +100,7 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
       }
       if (!comesBack(error)) {
         const status = (error as { status?: number } | null)?.status;
-        if (status === 401 || status === 402 || status === 403 || (others += 1) > MAX_OTHER_FAILURES) throw error;
+        if (onlyOutages || status === 401 || status === 402 || status === 403 || (others += 1) > MAX_OTHER_FAILURES) throw error;
         if (status === 400 || status === 413 || status === 422) refused?.();
         await ctx.emitRuntime('turn.retried', { attempt: others, waitMs: waitUnitMs, reason: shortFailure(error) });
         await abortableSleep(waitUnitMs, signal ?? new AbortController().signal).catch(() => undefined);
@@ -109,7 +111,7 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
       const long = waited >= longAfterMin;
       if (waited >= tellAfterMin && !told) {
         told = true;
-        await tellLong?.(`The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The run tries again every hour.`).catch(() => undefined);
+        await tellLong?.(waited < 60 ? `The model provider cannot answer (${shortFailure(error)}). The work goes on by itself when it can.` : `The model provider has not answered for ${Math.round(waited / 60)} hours (${shortFailure(error)}). The work goes on by itself when it can.`).catch(() => undefined);
       }
       const minutes = long ? LONG_OUTAGE_WAIT_MIN : OUTAGE_WAITS_MIN[Math.min(failures, OUTAGE_WAITS_MIN.length - 1)]!;
       failures += 1;

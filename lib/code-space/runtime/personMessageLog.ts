@@ -1,13 +1,15 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { CONSTITUTION_HEADER } from './compactionEngine';
 
 /**
- * The person's own messages, kept in full in a file in the project's `.agent/` folder, one JSON line each, oldest first. A
- * compaction shortens the thread, so a message dropped from the middle would be gone for good; the file keeps it, and the
- * summary points to it. A message is kept once: each one is keyed by its text and its place among identical texts.
+ * The person's own messages, kept in full with the app's own state, one JSON line each, oldest first. A compaction shortens
+ * the thread, so a message dropped from the middle would be gone for good; the file keeps it. Only when the summary has no room
+ * for all of them is a copy put in the project's `.agent/` folder, where the agent can read it: a run that only reads leaves
+ * nothing in the project. A message is kept once: each one is keyed by its text and its place among identical texts.
  */
 
 /** The summary's room for the person's messages, in characters: the newest go in full within it. */
@@ -16,7 +18,7 @@ const FOLDER = path.join('.agent', 'person-messages');
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 export const personMessageFileName = (sessionId: string): string => `${digest(sessionId).slice(0, 24)}.jsonl`;
-const fileFor = (root: string, sessionId: string) => path.join(root, FOLDER, personMessageFileName(sessionId));
+const fileFor = (sessionId: string) => path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic', 'projects'), '_person-messages', personMessageFileName(sessionId));
 
 interface Line { k: string; t: string }
 
@@ -41,8 +43,8 @@ async function readLines(file: string): Promise<Line[]> {
 }
 
 /** Adds the messages the file does not have yet, in order. Returns how many were added. */
-export async function recordPersonMessages(root: string, sessionId: string, messages: string[]): Promise<number> {
-  const file = fileFor(root, sessionId);
+export async function recordPersonMessages(sessionId: string, messages: string[]): Promise<number> {
+  const file = fileFor(sessionId);
   const have = new Set((await readLines(file)).map((line) => line.k));
   const seen = new Map<string, number>();
   const fresh: string[] = [];
@@ -56,16 +58,30 @@ export async function recordPersonMessages(root: string, sessionId: string, mess
     fresh.push(JSON.stringify({ k, t: text }));
   }
   if (!fresh.length) return 0;
-  await fs.mkdir(path.dirname(file), { recursive: true });
-  // The person's words never go into a commit: the folder ignores itself, whatever project this is.
-  await fs.writeFile(path.join(path.dirname(file), '.gitignore'), '*\n', { flag: 'wx' }).catch(() => undefined);
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   await fs.appendFile(file, `${fresh.join('\n')}\n`, { mode: 0o600 });
   return fresh.length;
 }
 
 /** Every message kept for the conversation, oldest first. */
-export async function readPersonMessages(root: string, sessionId: string): Promise<string[]> {
-  return (await readLines(fileFor(root, sessionId))).map((line) => line.t);
+export async function readPersonMessages(sessionId: string): Promise<string[]> {
+  return (await readLines(fileFor(sessionId))).map((line) => line.t);
+}
+
+/** Deletes what is kept for a conversation, when its history is deleted. */
+export const forgetPersonMessages = (sessionId: string): Promise<void> => fs.rm(fileFor(sessionId), { force: true });
+
+/** Puts the copy the agent reads in the project. The folder ignores itself, so the person's words never go into a commit. */
+async function copyIntoProject(root: string, sessionId: string): Promise<boolean> {
+  const folder = path.join(root, FOLDER);
+  try {
+    await fs.mkdir(folder, { recursive: true });
+    await fs.writeFile(path.join(folder, '.gitignore'), '*\n');
+    await fs.copyFile(fileFor(sessionId), path.join(folder, personMessageFileName(sessionId)));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -73,7 +89,7 @@ export async function readPersonMessages(root: string, sessionId: string): Promi
  * file for the rest. `file` is the project-relative path the agent reads.
  */
 export async function summaryPersonMessages(root: string, sessionId: string, budget = SUMMARY_PERSON_CHARS): Promise<{ summary: string[]; file: string }> {
-  const all = await readPersonMessages(root, sessionId);
+  const all = await readPersonMessages(sessionId);
   const file = path.join(FOLDER, personMessageFileName(sessionId));
   const chosen: string[] = [];
   let used = 0;
@@ -84,7 +100,7 @@ export async function summaryPersonMessages(root: string, sessionId: string, bud
     used += text.length;
   }
   const omitted = all.length - chosen.length;
-  const pointer = omitted > 0 ? [`[${omitted} earlier message${omitted === 1 ? '' : 's'} from the person ${omitted === 1 ? 'is' : 'are'} kept in full in ${file}, one JSON line each, oldest first. Read it when they matter.]`] : [];
+  const pointer = omitted > 0 && (await copyIntoProject(root, sessionId)) ? [`[${omitted} earlier message${omitted === 1 ? '' : 's'} from the person ${omitted === 1 ? 'is' : 'are'} kept in full in ${file}, one JSON line each, oldest first. Read it when they matter.]`] : [];
   return { summary: [...pointer, ...chosen], file };
 }
 
@@ -97,7 +113,7 @@ export async function carryPersonMessages(root: string, sessionId: string, messa
   const said = messages
     .filter((message) => message.role === 'user' && !message.harness && typeof message.content === 'string' && message.content.trim() && !message.content.startsWith(CONSTITUTION_HEADER))
     .map((message) => message.content as string);
-  await recordPersonMessages(root, sessionId, said);
+  await recordPersonMessages(sessionId, said);
   const { summary, file } = await summaryPersonMessages(root, sessionId);
   const brief = said[0];
   return { summary: summary.filter((line) => line !== brief), file };

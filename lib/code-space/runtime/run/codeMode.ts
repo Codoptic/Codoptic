@@ -616,6 +616,7 @@ async function runCode(
   // An ordinary or waking run waits out a provider that cannot answer, as a goal does, and says so once; a scheduled run has its own tries.
   const waitOut = () => throughOutages(() => loop.run(ctx, loopOptions), () => loop.run(ctx, loopOptions), () => ({ completed: false, success: false, summary: 'Run stopped.', stopReason: 'aborted' }), ctx, {
     signal,
+    onlyOutages: true,
     tellAfterMin: 0,
     longAfterMin: Number.POSITIVE_INFINITY,
     tellLong: async (note) => void (await (await import('@/lib/alerts/service')).alertPerson(runId, note)),
