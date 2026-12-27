@@ -4,8 +4,6 @@ import path from 'node:path';
 /** Documents a request names ("rebuild this from SPEC.md"), read so that what they demand can be checked too. */
 
 const PROSE = /\.(?:md|mdx|markdown|txt|rst|adoc)$/i;
-/** The most of the named documents one question carries. */
-export const SPEC_CHARS = 200_000;
 /** The most of a document shown beside one point. */
 const PASSAGE_CHARS = 3_000;
 
@@ -28,20 +26,47 @@ export async function namedDocuments(input: { root: string; request: string; pro
   return read.filter((item): item is NamedDocument => item !== null);
 }
 
-/** The documents as one text. Too long, it keeps the parts that name what the code offers, in their order. */
-export function specText(documents: NamedDocument[], interfaces: string, max = SPEC_CHARS): string {
-  const whole = documents.map((item) => `<document path="${item.path}">\n${item.text}\n</document>`).join('\n\n');
-  if (whole.length <= max) return whole;
-  const names = new Set(interfaces.match(/[A-Za-z_$][\w$]{3,}/g) ?? []);
-  const parts = documents.flatMap((item) => item.text.split(/\n(?=#{1,4} )/)).map((text, index) => ({ text, index, hits: new Set((text.match(/[A-Za-z_$][\w$]{3,}/g) ?? []).filter((word) => names.has(word))).size }));
-  const kept: typeof parts = [];
-  let size = 0;
-  for (const part of [...parts].sort((a, b) => b.hits - a.hits || a.index - b.index)) {
-    if (size + part.text.length > max) continue;
-    kept.push(part);
-    size += part.text.length;
+/** One question reads about this much of a document. Given 139,000 characters at once, a model listed the constants and stopped. */
+const PART_CHARS = 9_000;
+const MOST_PARTS = 14;
+
+/** The names the code offers, from its interface. */
+export function offeredNames(interfaces: string): string[] {
+  return Array.from(new Set(Array.from(interfaces.matchAll(/\b(?:export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|var|class|interface|type|enum)|def|class)\s+([A-Za-z_$][\w$]*)/g), (match) => match[1]!)));
+}
+
+/**
+ * The documents in parts, each read on its own. Only sections that name something the code offers, when that is known: the ones that
+ * name the most come first when there are too many, and the parts keep their order.
+ */
+export function documentParts(documents: NamedDocument[], names: string[]): string[] {
+  const known = names.filter((name) => name.length > 2).map((name) => new RegExp(`(?<![\\w$])${escaped(name)}(?![\\w$])`));
+  const sections = documents.flatMap((item) => item.text.split(/\n(?=#{1,6} )/)).flatMap((section) => {
+    if (section.length <= PART_CHARS) return [section];
+    // A long section is cut between lines, and each piece keeps its heading.
+    const [heading = '', ...lines] = section.split('\n');
+    const pieces: string[] = [];
+    let piece = heading;
+    for (const line of lines) {
+      if (piece.length + line.length > PART_CHARS && piece !== heading) {
+        pieces.push(piece);
+        piece = heading;
+      }
+      piece += `\n${line}`;
+    }
+    return [...pieces, piece];
+  });
+  const kept = sections.map((text) => ({ text, hits: known.filter((name) => name.test(text)).length })).filter((item) => item.text.trim() && (!known.length || item.hits));
+  const parts: Array<{ text: string; hits: number }> = [];
+  for (const item of kept) {
+    const last = parts.at(-1);
+    if (last && last.text.length + item.text.length <= PART_CHARS) {
+      last.text += `\n${item.text}`;
+      last.hits += item.hits;
+    } else parts.push({ ...item });
   }
-  return kept.sort((a, b) => a.index - b.index).map((part) => part.text).join('\n');
+  const chosen = new Set([...parts].sort((a, b) => b.hits - a.hits).slice(0, MOST_PARTS));
+  return parts.filter((part) => chosen.has(part)).map((part) => part.text);
 }
 
 const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -50,7 +75,7 @@ const letters = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/g
 export function passageOf(spec: string, asked: string | undefined): string | undefined {
   const quote = letters(asked ?? '');
   if (!spec || quote.length < 6) return undefined;
-  const part = spec.replace(/^<\/?document\b.*>$/gm, '').split(/\n(?=#{1,4} )/).find((text) => letters(text).includes(quote));
+  const part = spec.split(/\n(?=#{1,6} )/).find((text) => letters(text).includes(quote));
   if (!part || part.length <= PASSAGE_CHARS) return part?.trim();
   // The lines around the quote: the longest run of its own words found in one line marks the place.
   const lines = part.split('\n');

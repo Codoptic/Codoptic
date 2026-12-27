@@ -5,9 +5,9 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
 import { importedFiles, publicInterface, interfacesFor } from '../publicInterface';
-import { namedDocuments, passageOf, specText } from '../spec';
+import { documentParts, namedDocuments, offeredNames, passageOf } from '../spec';
 import { checkableFiles, independentRound, requestText } from '../round';
-import { isAsked, kindShown, proven, saidIn, testIndependently, type IndependentResult } from '../tester';
+import { isAsked, kindShown, proven, saidIn, testIndependently, wholeObjects, type IndependentResult } from '../tester';
 
 vi.mock('@/lib/agent/providers', () => ({ chatTurnWithTools: vi.fn() }));
 const mocked = vi.mocked(chatTurnWithTools);
@@ -58,6 +58,14 @@ describe('the kind of value a probe showed', () => {
   });
 });
 
+describe('a list of points sent as text', () => {
+  it('keeps every whole point beside one that is not JSON, and beside one cut short', () => {
+    const point = (name: string) => `{"asked": "say \\"${name}\\" {now}", "at": {"n": 1}}`;
+    expect(wholeObjects(`[${point('a')}, {"asked": "b", "expected": undefined}, ${point('c')}, {"asked": "d`).map((item) => item.asked)).toEqual(['say "a" {now}', 'say "c" {now}']);
+    expect(wholeObjects('none')).toEqual([]);
+  });
+});
+
 describe('what counts as asked for', () => {
   it('is the request, and the comments when the request leaves it to them', () => {
     const request = 'Every module has a comment that says what it must do. Fix them.';
@@ -82,10 +90,18 @@ describe('the documents a request follows', () => {
     expect(await find('Follow SPEC.md', { written: new Set(['SPEC.md']), before: () => '# Then\n' })).toEqual([{ path: 'SPEC.md', text: '# Then\n' }]);
   });
 
-  it('keep the parts about the code when they are too long, and give a point the part it was quoted from', () => {
+  it('are read in parts that name what the code offers, each beside its heading', () => {
+    const names = offeredNames('export function doubleUp(n: number): number;\nexport const LIMIT: number;\nexport interface Row { id: number }\ninterface Hidden {}');
+    expect(names).toEqual(['doubleUp', 'LIMIT', 'Row']);
     const text = `# Intro\nWelcome.\n## Colours\n${'Blue. '.repeat(60)}\n## doubleUp\ndoubleUp never returns more than 100.\n`;
-    expect(specText([{ path: 'S.md', text }], 'export function doubleUp(n: number)', 120)).toContain('never returns more than 100');
-    expect(specText([{ path: 'S.md', text }], 'export function doubleUp(n: number)', 120)).not.toContain('Blue.');
+    expect(documentParts([{ path: 'S.md', text }], names)).toEqual(['## doubleUp\ndoubleUp never returns more than 100.\n']);
+    // Before anything is built there are no names to go by.
+    expect(documentParts([{ path: 'S.md', text }], []).join('\n')).toContain('Blue.');
+    const table = `## LIMIT\n${Array.from({ length: 900 }, (_, index) => `| ${index} | a rule about row ${index} |`).join('\n')}`;
+    const parts = documentParts([{ path: 'S.md', text: table }], names);
+    expect(parts.length).toBeGreaterThan(2);
+    expect(parts.every((part) => part.startsWith('## LIMIT\n|') && part.length < 9_100)).toBe(true);
+    expect(parts.join('\n')).toContain('| 899 |');
     expect(passageOf(text, 'never returns more than 100')).toBe('## doubleUp\ndoubleUp never returns more than 100.');
     expect(passageOf(text, 'nobody wrote this')).toBeUndefined();
     const long = `## Rules\n${Array.from({ length: 400 }, (_, index) => `Rule ${index} is about number ${index}.`).join('\n')}`;
@@ -213,7 +229,9 @@ describe('the independent check, with node:test', () => {
       if (tool === 'points_to_check') {
         const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
         seen.push({ tool, content });
-        return call(tool, { points: content.includes('The list:') ? [] : [{ asked: 'The result is never above ninety nine', requirement: 'It stops at 99.', example: '60', expected: '99' }] });
+        // The code's own declarations are not shown beside a document: they were quoted in its place.
+        if (content.includes('The part:')) expect(content).not.toContain('function double');
+        return call(tool, { points: [{ asked: 'The result is never above ninety nine', requirement: 'It stops at 99.', example: '60', expected: '99' }] });
       }
       return plain(...(args as Parameters<typeof chatTurnWithTools>));
     });
@@ -223,6 +241,8 @@ describe('the independent check, with node:test', () => {
     // Whoever reads the result is given the document's own words for that point.
     expect(seen.some((item) => item.tool === 'read_result' && item.content.includes('word for word:\n# double'))).toBe(true);
     // Named, but not to be followed: its sentences are nobody's demand.
+    const lists = seen.filter((item) => item.tool === 'points_to_check').length;
+    expect(lists).toBeGreaterThanOrEqual(2);
     followed = [];
     quoted = '';
     expect(await check('Fix a typo in SPEC.md and double.')).toMatchObject({ status: 'nothing_to_check', points: [] });
@@ -231,6 +251,28 @@ describe('the independent check, with node:test', () => {
     quoted = 'the document must be obeyed';
     expect(await check('Fix a typo in SPEC.md and double.')).toMatchObject({ status: 'nothing_to_check', points: [] });
   });
+
+  it('writes a probe again when it failed before it reached the code', async () => {
+    await writeFile(path.join(root, 'package.json'), '{}');
+    await mkdir(path.join(root, 'tests'), { recursive: true });
+    // Names put on the export one by one are not seen by an ES module import.
+    await writeFile(path.join(root, 'double.js'), 'function all() {}\nall.double = (x) => x * 2;\nmodule.exports = all;\n');
+    answer(true);
+    const plain = mocked.getMockImplementation()!;
+    const told: string[] = [];
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      if ((args[2] as ToolSpec[]).length) return plain(...(args as Parameters<typeof chatTurnWithTools>));
+      const said = (args[1] as ChatMessage[]).at(-1)!.content;
+      const again = said.includes('before any of the project');
+      if (again) told.push(said);
+      const load = again ? "import { createRequire } from 'node:module';\nconst mod = createRequire(import.meta.url)('../double.js');" : "const mod = await import('../double.js');";
+      return turn({ text: `import { show } from './codoptic-show.mjs';\nimport { it } from 'node:test';\n${load}\nit('probe', async () => { await show(() => ({ result: mod.double(4) })); });`, stopReason: 'end_turn' });
+    });
+    const result = await testIndependently(input(undefined, { changed: ['double.js'], written: new Set(['double.js']), projectFiles: ['package.json', 'double.js'] }));
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain('is not a function');
+    expect(result).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
+  }, 30_000);
 
   it('keeps what it has settled when its time is up, and leaves the rest open', async () => {
     await project('x * 2');
