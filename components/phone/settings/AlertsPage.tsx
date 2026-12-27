@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { Button, Field, field, Switch } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
+import { confirmWithPasskey } from '../connection';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
 import type { PageProps } from './SettingsScreen';
 
@@ -49,7 +50,12 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
     onLocal(next);
     setBusy(true);
     setSaid(null);
-    const result = await changePage('alerts', { do: 'save', settings: next, ...secrets });
+    let result = await changePage('alerts', { do: 'save', settings: next, ...secrets });
+    // Where alerts go decides who can answer them, so the Mac asks for the passkey first.
+    if (!result.ok && result.code === 'confirm') {
+      const refused = await confirmWithPasskey('alert-address');
+      result = refused ? { ok: false, code: 'confirm', said: refused } : await changePage('alerts', { do: 'save', toolCallId: 'alert-address', settings: next, ...secrets });
+    }
     setBusy(false);
     if (result.ok) {
       onSaid(result);

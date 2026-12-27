@@ -74,6 +74,11 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
   }, [load]);
   // Back on line after the first try failed: no need to ask for it.
   useEffect(() => { if (live && !projects) load(); }, [live, projects, load]);
+  // Nothing chosen on this phone yet: start from the defaults kept in Settings.
+  useEffect(() => {
+    if (keptAt<Setup>('setup')) return;
+    fetch('/api/phone/settings/models').then((answer) => (answer.ok ? answer.json() : null)).then((value: { defaults?: { model: string; thinking: boolean } } | null) => { if (value?.defaults && !keptAt<Setup>('setup')) setSetup((now) => ({ ...now, ...value.defaults })); }, () => undefined);
+  }, []);
   const change = (next: Partial<Setup>) => setSetup((now) => { const value = { ...now, ...next }; keep('setup', value); return value; });
 
   const id = project?.id;

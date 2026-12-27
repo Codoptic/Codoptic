@@ -2,7 +2,7 @@ import { getEventStore } from '@/lib/code-space/runtime';
 import { takenBackRuns } from '@/lib/code-space/runtime/conversationList';
 import { listRunRecords } from '@/lib/code-space/runtime/runIndex';
 import { redactSecretsDeep } from '@/lib/security/secrets';
-import { RunFeed } from './feed';
+import { openingOf, RunFeed } from './feed';
 import { isLive } from './inbox';
 import type { EarlierView } from './types';
 
@@ -15,7 +15,7 @@ export async function runBefore(runId: string): Promise<EarlierView | null> {
   const gone = await takenBackRuns();
   const [before, another] = records.filter((run) => !gone.has(run.runId) && run.sessionId === from.sessionId && !run.comparisonId && run.startedAt < from.startedAt);
   if (!before) return null;
-  const feed = new RunFeed(before.request ? { text: before.request, at: before.startedAt } : undefined);
+  const feed = new RunFeed(openingOf(before));
   for (const event of await getEventStore().list(before.runId)) feed.add(event);
   return redactSecretsDeep({ runId: before.runId, items: feed.items, more: Boolean(another) }) as EarlierView;
 }

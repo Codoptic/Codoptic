@@ -1,3 +1,4 @@
+import { withToday } from './today';
 import { isFallingAsleep } from './tools/waitTool';
 import { pageHeld } from '@/lib/browser-bridge/session';
 import { loadWake } from './wakes/store';
@@ -303,7 +304,7 @@ export class CodeAgentLoop {
     this.noEditCompletionQuestioned = false;
     this.constitutionSeeded = false;
     this.replyLimitNoted = false;
-    this.messages.push({ role: 'system', content: systemPrompt });
+    this.messages.push({ role: 'system', content: withToday(systemPrompt) });
     this.messages.push({ role: 'user', content: userPrompt });
   }
 
@@ -709,8 +710,8 @@ export class CodeAgentLoop {
   /** Swap the system contract of an imported thread for the current one. */
   replaceSystemPrompt(systemPrompt: string): void {
     const first = this.messages[0];
-    if (first?.role === 'system') first.content = systemPrompt;
-    else this.messages.unshift({ role: 'system', content: systemPrompt });
+    if (first?.role === 'system') first.content = withToday(systemPrompt);
+    else this.messages.unshift({ role: 'system', content: withToday(systemPrompt) });
   }
 
   /** Add the next user turn to the thread without running it (run() continues from here). */

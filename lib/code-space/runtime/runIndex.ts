@@ -39,6 +39,8 @@ const RecordSchema = z.object({
   title: z.string(),
   /** What it was asked, for search_sessions. Secrets are removed and it is cut; absent in a record written before this existed. */
   request: z.string().optional(),
+  /** The answers this run began with, when it went on from the agent's questions. A page shows these and not the request again. */
+  said: z.string().optional(),
   mode: z.string(),
   state: z.enum(['working', 'waiting', 'queued', 'blocked', 'done', 'failed', 'stopped', 'interrupted', 'asleep']),
   /** What it is waiting for, why it is blocked, or how it ended, in words for the person. */
@@ -154,8 +156,8 @@ export class RunRecorder {
   private writing: Promise<void> = Promise.resolve();
   readonly record: RunIndexRecord;
 
-  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean }) {
-    const { request: asked, ownCopy, ...known } = start;
+  constructor(start: Pick<RunIndexRecord, 'runId' | 'sessionId' | 'projectRoot' | 'projectName' | 'mode'> & { request: string; said?: string; comparisonId?: string; startedBy?: string; ownCopy?: boolean }) {
+    const { request: asked, said, ownCopy, ...known } = start;
     const request = redactSecretText(asked);
     const { text: asText, lines } = splitAttached(request);
     const now = Date.now();
@@ -164,6 +166,7 @@ export class RunRecorder {
       title: titleOf(request),
       // The list of attached files stays whole: a page shows them from it.
       request: withAttached(asText.slice(0, REQUEST_CHARS), lines),
+      ...(said ? { said: redactSecretText(said).slice(0, REQUEST_CHARS) } : {}),
       state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,
     };
   }

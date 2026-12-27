@@ -1,5 +1,5 @@
 import { runBefore } from './earlier';
-import { RunFeed } from './feed';
+import { openingOf, RunFeed } from './feed';
 import { isLive } from './inbox';
 import type { FeedItem } from './types';
 import { getEventStore } from '@/lib/code-space/runtime';
@@ -12,7 +12,7 @@ import { redactSecretsDeep } from '@/lib/security/secrets';
 export async function transcript(runId: string): Promise<{ name: string; text: string } | null> {
   const run = await readRunRecord(runId, isLive);
   if (!run) return null;
-  const feed = new RunFeed(run.request ? { text: run.request, at: run.startedAt } : undefined);
+  const feed = new RunFeed(openingOf(run));
   for (const event of await getEventStore().list(runId)) feed.add(event);
   const parts: FeedItem[][] = [feed.items];
   for (let at = runId, more = true; more;) {

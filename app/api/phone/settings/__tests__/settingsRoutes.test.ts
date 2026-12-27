@@ -134,9 +134,23 @@ describe('alerts', () => {
   it('refuses a secret with a line break, and an email alert with no address', async () => {
     expect((await alertsPost(fromPhone('/api/phone/settings/alerts', { requestId: id(12), do: 'save', settings: {}, smtpPassword: 'line\nbreak' }))).status).toBe(400);
     const emailOn = { delaySeconds: 60, minRunMinutes: 2, email: { enabled: true, to: '' }, ntfy: { enabled: false } };
-    const response = await alertsPost(fromPhone('/api/phone/settings/alerts', { requestId: id(13), do: 'save', settings: emailOn }));
+    const response = await alertsPost(fromPhone('/api/phone/settings/alerts', { requestId: id(13), do: 'save', settings: emailOn }, 'alert-address'));
     expect(response.status).toBe(409);
     expect(((await response.json()) as { said: string }).said).toMatch(/address/);
+  });
+
+  it('needs the passkey to change where alerts go or who may answer, and not for which events', async () => {
+    const save = async (n: number, settings: object, more: object = {}, confirmed?: string) => (await alertsPost(fromPhone('/api/phone/settings/alerts', { requestId: id(n), do: 'save', settings, ...more }, confirmed))).status;
+    const mine = { email: { enabled: true, to: 'me@example.com', replies: false } };
+    expect(await save(30, mine)).toBe(403);
+    expect(await save(31, mine, {}, 'api-key')).toBe(403);
+    expect(await save(32, mine, {}, 'alert-address')).toBe(200);
+    expect(await save(33, { email: { ...mine.email, events: { finished: false } } })).toBe(200);
+    expect(await save(34, { email: { ...mine.email, to: 'other@example.com' } })).toBe(403);
+    expect(await save(35, { email: { ...mine.email, replies: true } })).toBe(403);
+    expect(await save(36, { ...mine, ntfy: { topic: 'a'.repeat(30) } })).toBe(403);
+    expect(await save(37, mine, { smtpPassword: 'pw' })).toBe(403);
+    expect(await save(38, { email: { ...mine.email, enabled: false } })).toBe(200);
   });
 
   it('shows whether a secret is set, never the secret', async () => {

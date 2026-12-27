@@ -5,7 +5,7 @@ import { onConversationListChange } from '@/lib/code-space/runtime/conversationL
 import { onPauseChange } from '@/lib/code-space/runtime/pauseSwitch';
 import { onRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
-import { RunFeed } from '@/lib/remote/feed';
+import { openingOf, RunFeed } from '@/lib/remote/feed';
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
 import { home, isLive } from '@/lib/remote/inbox';
 import type { FeedUpdate } from '@/lib/remote/types';
@@ -71,7 +71,7 @@ export async function GET(req: Request) {
       // The list sent above can have been read before this run was in it, and nothing else would send it again until the run ends.
       if (!listed) sendHome();
       const store = getEventStore();
-      const feed = new RunFeed(record.request ? { text: record.request, at: record.startedAt } : undefined);
+      const feed = new RunFeed(openingOf(record));
       let feedTimer: ReturnType<typeof setTimeout> | undefined;
       let loading = true;
       const early: StoredAgentEvent[] = [];

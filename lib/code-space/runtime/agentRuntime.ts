@@ -20,7 +20,7 @@ import { describeActiveRuns } from './runClients';
 import { RUN_LIMIT_MESSAGE_PREFIX } from '@/lib/code-space/runLimitMessage';
 import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './runState';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
-import { askedFor } from '@/lib/code-space/clarificationAnswers';
+import { answersSaid, askedFor } from '@/lib/code-space/clarificationAnswers';
 import { splitAttached } from '@/lib/remote/attachmentLimits';
 import { storePictures, withFiles } from '@/lib/remote/attachments';
 import { PageEventLog } from './pageEvents';
@@ -413,7 +413,7 @@ export class AgentRuntime implements RuntimeHost {
     let goal: GoalRecord | null = null;
     // The ordinary run's own record, when it is kept (see openRun). Closed when the run ends.
     let runRecord: GoalRecord | null = null;
-    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined });
+    const recorder = new RunRecorder({ runId, sessionId: request.sessionId, projectRoot: root, projectName: request.projectName, mode, request: askedFor(request.messages), said: answersSaid(request.messages), comparisonId: options.comparisonId, startedBy: request.startedBy, ownCopy: sessionCopy !== undefined });
     const emitRuntime = reportUndeliveredSteerBeforeEnd(runId, async (type: AgentEventType, payload: unknown): Promise<void> => {
       // The goal's outcome comes before the run's last event: a page stops reading there.
       if (goal && RUN_END_EVENTS.has(type)) {

@@ -29,6 +29,13 @@ export function askedFor(messages: ReadonlyArray<{ role: string; content: string
   return note > 0 ? asked.slice(0, note) : asked;
 }
 
+/** What the person said to start a run, when that was answers to the agent's questions and not a request. For lists that show plain text. */
+export function answersSaid(messages: ReadonlyArray<{ role: string; content: string }>): string | undefined {
+  const last = messages.findLast((message) => message.role === 'user')?.content;
+  if (!last?.startsWith(HEADING)) return undefined;
+  return readableAnswers(last).replaceAll(LEFT_TO_AGENT, 'You decide').replace(/\n\n\*\*([\s\S]*?)\*\*/g, '\n$1');
+}
+
 /** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */
 export function readableAnswers(text: string): string {
   if (!text.startsWith(HEADING)) return text;

@@ -11,10 +11,10 @@ export function Queued({ items, disabled, onAct }: { items: NonNullable<RunView[
   return (
     <ul aria-label="Waiting for the agent’s next step" className="space-y-1">
       {items.map((item) => (
-        <li key={item.id} className="flex items-center gap-1 rounded-xl border border-ink-700 pl-3">
+        <li key={item.id} className="flex items-center gap-1 rounded-xl border border-ink-700 pl-3 focus-within:border-accent">
           {editing?.id === item.id ? (
             <>
-              <input autoFocus value={editing.text} maxLength={8_000} aria-label="Change your message" onChange={(event) => setEditing({ id: item.id, text: event.target.value })} className="h-11 min-w-0 flex-1 bg-transparent text-base text-ink-100" />
+              <input autoFocus value={editing.text} maxLength={8_000} aria-label="Change your message" onChange={(event) => setEditing({ id: item.id, text: event.target.value })} className="h-11 min-w-0 flex-1 bg-transparent text-base text-ink-100 !outline-none" />
               <IconButton icon={Check} label="Save" tone="go" className="!h-11 !w-11" disabled={disabled || !editing.text.trim()} onClick={() => void onAct({ id: item.id, to: 'edit', text: editing.text.trim() }).then((ok) => ok && setEditing(null))} />
               <IconButton icon={X} label="Leave it as it was" className="!h-11 !w-11" onClick={() => setEditing(null)} />
             </>

@@ -27,6 +27,12 @@ const BOOKKEEPING = new Set(['declare_work', 'mark_requirement', 'tool_search', 
 
 type Event = Pick<AgentEvent, 'type' | 'payload' | 'createdAt'> & { sequence?: number };
 
+/** What the person said to begin a run: their answers when it went on from questions, and otherwise their request. */
+export function openingOf(run: { request?: string; said?: string; startedAt: number }): { text: string; at: number } | undefined {
+  const text = run.said ?? run.request;
+  return text ? { text, at: run.startedAt } : undefined;
+}
+
 export class RunFeed {
   readonly items: FeedItem[] = [];
   readonly plan: PlanStep[] = [];

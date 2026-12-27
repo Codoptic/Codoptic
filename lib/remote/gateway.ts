@@ -185,9 +185,11 @@ function readRequest(req: http.IncomingMessage, pathname: string): Promise<Buffe
   return MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000);
 }
 
+const CONFIRMABLE = new Set(['/api/phone/act', '/api/phone/settings/keys', '/api/phone/settings/alerts']);
+
 /** A passkey confirmation counts for the one request it was made for, once. */
 function confirmedFor(pathname: string, body: Buffer | undefined, token: string): Record<string, string> {
-  if ((pathname !== '/api/phone/act' && pathname !== '/api/phone/settings/keys') || !body) return {};
+  if (!CONFIRMABLE.has(pathname) || !body) return {};
   try {
     const request: unknown = JSON.parse(body.toString('utf8')).toolCallId;
     return typeof request === 'string' && takeConfirmed(token, request) ? { [CONFIRMED_HEADER]: encodeURIComponent(request) } : {};

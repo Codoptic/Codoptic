@@ -86,6 +86,7 @@ export function normaliseText(raw: string, env: NodeJS.ProcessEnv = process.env)
     if (root.length > 1) text = text.split(root).join('<path>');
   }
   return text
+    .replace(/^Today is .*$/gm, 'Today is <date>')
     .replace(UUID_RE, '<uuid>')
     .replace(ISO_TIME_RE, '<time>')
     .replace(DURATION_RE, '<duration>')

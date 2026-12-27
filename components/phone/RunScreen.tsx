@@ -317,7 +317,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
           <form className="rounded-[22px] border border-ink-600 bg-ink-950 focus-within:border-accent" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
             <label className="block">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 outline-none [field-sizing:content] placeholder:text-ink-500" />
+              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 !outline-none [field-sizing:content] placeholder:text-ink-500" />
             </label>
             <div className="flex items-center px-1 pb-1">
               <button type="button" aria-label="Commands and skills" title="Commands and skills" disabled={busy} onClick={() => suggest.open('/')} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-ink-200 active:bg-ink-800 disabled:opacity-40">/</button>
@@ -330,7 +330,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
               <button type="submit" aria-label={live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
             </div>
           </form>
-        ) : <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}
+        ) : !needs.length && <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}
       </footer>
 
       {screen && (

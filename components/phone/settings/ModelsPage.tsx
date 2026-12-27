@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Field, field, Switch } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import type { PhoneDefaults } from '@/lib/remote/settingsModels';
+import { keep, keptAt } from '../kept';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
 import type { PageProps } from './SettingsScreen';
 
@@ -25,6 +26,9 @@ export function ModelsPage({ live, onSaid }: PageProps) {
     setBusy(false);
     if (result.ok) {
       setSaid(null);
+      // What was last chosen in New session gives way to a default chosen since.
+      const last = keptAt<Record<string, unknown>>('setup');
+      if (last) keep('setup', { ...last, ...next });
       onSaid(result);
     } else {
       setSaid(`Not saved. ${result.said}`);
