@@ -355,7 +355,7 @@ function probeShape(bench: TestBench): string {
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
 
-async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
   const content = [
     `The request, for context:\n${input.request}`,
@@ -363,6 +363,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
     `The public interface:\n${input.interfaces}`,
     bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
     input.other ? `Someone else probed this point like this, and it is not certain that their input was right:\n${input.other}\n\nShow the point another way: a different and simpler input, built from the document's own words. Where a count or a size matters, build it in code, such as Array(20).fill('word').join(' '), instead of writing it out.` : '',
+    input.conditions ? `Do not probe the point itself now. This file probed it:\n${input.conditions.probe}\n\nWhether the point is about that input depends on these conditions, which nobody has looked up:\n${input.conditions.words.map((item) => `- ${item}`).join('\n')}\n\nWrite a file that shows, for exactly the same input, what the project's own code or data says about each condition: the setting, the kind or the record it depends on. Read it from the project; do not write it in yourself.` : '',
     `Write ${probeFile(bench, point.id)} with ${FRAMEWORK[bench.kind]}, in this shape:\n${probeShape(bench)}`,
   ].filter(Boolean).join('\n\n');
   const again = broken
@@ -474,7 +475,7 @@ const APPLIES_TOOL: ToolSpec = {
           properties: {
             words: { type: 'string', description: 'The words that put this condition, copied from the document.' },
             in_input: { type: 'string', description: 'What in the call meets it, copied from the call, or what is missing.' },
-            met: { type: 'boolean' },
+            met: { type: 'string', enum: ['yes', 'no', 'not_shown'], description: 'not_shown when it depends on data or a setting of the project that neither the call nor what the project gave shows, such as which kind an item is.' },
           },
           required: ['words', 'in_input', 'met'],
         },
@@ -488,7 +489,7 @@ const APPLIES_TOOL: ToolSpec = {
 const APPLIES_SYSTEM = `A document says how code behaves in certain circumstances. You are given one of its rules, the document, and one call of the code. Say whether the rule applies to that call. How the code answered is not shown, and is not your concern.
 - Find every condition the document puts on the rule: words a text must contain, a level or setting that must be on, a value of another argument, something that must have happened before, another rule that comes first. It can stand elsewhere than the rule itself: in a heading, a table row, or a later section about the same thing.
 - Hold each condition against the call as it is written. A field the call leaves out has the value the document gives it when absent.
-- Do not suppose anything the call does not say.
+- Do not suppose anything that is not in front of you. That an item, a name or a level is of the kind the rule is about is a condition too, and a name that sounds like it does not show it.
 Call rule_applies once.`;
 
 /** The most of a document that is read again for one claim. */
@@ -497,12 +498,16 @@ const MAX_DOCUMENT_READ = 240_000;
 /**
  * Whether a probe's input meets the conditions of the rule it is meant to show. Live: "a fret number no tool gave" is reported to
  * advanced players only, which the document says in a table elsewhere, and two readers who had the rule alone both called the code wrong.
+ * `data` is what the project's own code said when it was asked about the conditions the call does not show.
  */
-export async function ruleApplies(asked: Ask, input: { rule: string; documents: string; probe: string }): Promise<{ applies: boolean; missing: string[] } | null> {
-  return ask(asked, APPLIES_SYSTEM, `The document:\n${input.documents.slice(0, MAX_DOCUMENT_READ)}\n\nThe rule:\n${input.rule}\n\nThe call:\n${input.probe}`, APPLIES_TOOL, (row) => {
+export async function ruleApplies(asked: Ask, input: { rule: string; documents: string; probe: string; data?: string }): Promise<{ applies: boolean; notShown: string[] } | null> {
+  const data = input.data ? `\n\nWhat the project's own code gave when asked about this input:\n${input.data.slice(0, READ_CHARS)}` : '';
+  return ask(asked, APPLIES_SYSTEM, `The document:\n${input.documents.slice(0, MAX_DOCUMENT_READ)}\n\nThe rule:\n${input.rule}\n\nThe call:\n${input.probe}${data}`, APPLIES_TOOL, (row) => {
     if (typeof row.applies !== 'boolean') return null;
-    const missing = (Array.isArray(row.conditions) ? (row.conditions as Array<Record<string, unknown>>) : []).filter((item) => item?.met === false).map((item) => `${text(item.words, 200)}: ${text(item.in_input, 200)}`);
-    return { applies: row.applies && !missing.length, missing };
+    const conditions = Array.isArray(row.conditions) ? (row.conditions as Array<Record<string, unknown>>) : [];
+    const no = conditions.some((item) => item?.met === 'no' || item?.met === false);
+    const notShown = no ? [] : conditions.filter((item) => item?.met === 'not_shown').map((item) => `${text(item.words, 300)} (${text(item.in_input, 300)})`);
+    return { applies: !no && !notShown.length && row.applies, notShown };
   });
 }
 
@@ -702,8 +707,17 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       // Both inputs have to be ones the rule is about, which the rest of the document may settle.
       const text = (await wholeDocuments()).map((item) => item.text).join('\n\n');
       const rule = `${point.asked ?? ''}\n${point.requirement}`;
-      const about = text ? await Promise.all([probe, other].map((one) => ruleApplies(within, { rule, documents: text, probe: one }))) : [];
-      if (about.some((item) => item?.applies === false)) return void delete probes[point.id];
+      for (const one of text ? [probe, other] : []) {
+        let about = await ruleApplies(within, { rule, documents: text, probe: one });
+        // Live: a part was taken for one scored by its count, and another for one with 4 as its most. Neither was, and one look at
+        // the project's own table would have said so. What still nobody can show is not held against the code.
+        if (about?.notShown.length) {
+          const look = await newProbe(point, { conditions: { probe: one, words: about.notShown } });
+          const found = await runProbe(root, bench, point.id, look.probe, within.signal, input.terminal);
+          about = found.shown === null || failedInProbe(found.shown, bench, point.id) ? about : await ruleApplies(within, { rule, documents: text, probe: one, data: `${look.probe}\n\nIt gave:\n${found.shown}` });
+        }
+        if (about && !about.applies) return void delete probes[point.id];
+      }
     }
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
