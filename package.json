@@ -37,6 +37,7 @@
     "@hpcc-js/wasm-graphviz": "^1.21.7",
     "@jitl/quickjs-wasmfile-release-asyncify": "0.32.0",
     "@lydell/node-pty": "^1.1.0",
+    "@modelcontextprotocol/client": "2.6.0",
     "@modelcontextprotocol/sdk": "1.32.3",
     "@monaco-editor/react": "^4.6.0",
     "@simplewebauthn/browser": "14.2.0",
