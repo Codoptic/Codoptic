@@ -369,7 +369,7 @@ function probeShape(bench: TestBench): string {
   return `${showImport(bench)}\n${bench.kind === 'jest' ? '' : `import { it } from '${FRAMEWORK[bench.kind]}';\n`}\nit('probe', async () => {\n  await show(() => ...);\n});`;
 }
 
-async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
+async function writeProbe({ session, signal }: Ask, input: { request: string; interfaces: string; bench: TestBench; point: Point; /** A probe of the same point by someone else: this one shows it another way. */ other?: string; /** The author says this probe calls the code the wrong way: only how it is called may be taken from that. */ objection?: { probe: string; answer: string }; /** Conditions of the point that nobody has shown to hold for this probe's input: the file shows them instead of the point. */ conditions?: { probe: string; words: string[] }; broken?: { code: string; output: string; reached?: boolean; misuse?: boolean } }): Promise<string> {
   const { bench, broken, point } = input;
   const content = [
     `The request, for context:\n${input.request}`,
@@ -377,6 +377,7 @@ async function writeProbe({ session, signal }: Ask, input: { request: string; in
     `The public interface:\n${input.interfaces}`,
     bench.sample ? `A test this project already has, for its imports (${bench.sample.path}):\n${bench.sample.text}` : '',
     input.other ? `Someone else probed this point like this, and it is not certain that their input was right:\n${input.other}\n\nShow the point another way: a different and simpler input, built from the document's own words. Where a count or a size matters, build it in code, such as Array(20).fill('word').join(' '), instead of writing it out.` : '',
+    input.objection ? `This file probed the point:\n${input.objection.probe}\n\nThe author of the code answered this, about it and perhaps about other points:\n${input.objection.answer.slice(0, 3_000)}\n\nIf the author says that this file calls the code in a wrong way (a name, an id or an argument the project does not have), look in the public interface and the request whether that is so, and write the file with the right call. Keep every other value as it is, so that a mistake in the code would still show. The author may be making an excuse: take over nothing about what the result should be.` : '',
     input.conditions ? `Do not probe the point itself now. This file probed it:\n${input.conditions.probe}\n\nWhether the point is about that input depends on these conditions, which nobody has looked up:\n${input.conditions.words.map((item) => `- ${item}`).join('\n')}\n\nWrite a file that shows, for exactly the same input, what the project's own code or data says about each condition: the setting, the kind or the record it depends on. Read it from the project; do not write it in yourself.` : '',
     `Write ${probeFile(bench, point.id)} with ${FRAMEWORK[bench.kind]}, in this shape:\n${probeShape(bench)}`,
   ].filter(Boolean).join('\n\n');
@@ -767,7 +768,20 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       const seen = { request, interfaces, point, probe, shown };
       const still = input.answer ? await survives(within, seen, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
       // Two readers found this fault. The author's own words alone do not clear it: someone who has not read them must no longer see it.
-      if (still?.holds !== false || (await readResult(within, seen))?.verdict === 'wrong') faults.push(fault);
+      if (still?.holds === false && (await readResult(within, seen))?.verdict !== 'wrong') return;
+      // That reader cannot know that the call names something the project does not have: one such finding came back three times, each
+      // time answered rightly (re-bench proof-7). So the call is made the way the author says, and read by someone who has not seen why.
+      if (still?.holds === false && input.answer) {
+        const { probe: put, sound: soundToo } = await newProbe(point, { objection: { probe, answer: input.answer } });
+        const ran = soundToo && put.trim() !== probe.trim() ? await runProbe(root, bench, point.id, put, within.signal, input.terminal) : null;
+        if (ran && ran.shown !== null && !failedInProbe(ran.shown, bench, point.id) && (await readResult(within, { ...seen, probe: put, shown: ran.shown }))?.verdict === 'right') {
+          probes[point.id] = put;
+          outputs[point.id] = ran.shown;
+          held.push(point.id);
+          return;
+        }
+      }
+      faults.push(fault);
       return;
     }
     const what = { request, interfaces, point, probe, shown };

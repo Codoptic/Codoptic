@@ -233,6 +233,33 @@ describe('the independent check, with node:test', () => {
     expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(0);
   }, 30_000);
 
+  it('makes a call again the way the author says it is made, and drops the claim only when that shows the point', async () => {
+    const said = "'four' is no number here: call it with 4.";
+    const callsRight = (content: string) => content.includes('calls the code in a wrong way');
+    const setUp = async (body: string) => {
+      await project(body);
+      answer((content) => !content.includes(said));
+      const reply = mocked.getMockImplementation()!;
+      mocked.mockImplementation(async (...args) => {
+        const made = await reply(...args);
+        const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+        return (args[2] as ToolSpec[])[0] || callsRight(content) ? made : { ...made, text: made.text.replace('double(4)', "double('four')") };
+      });
+    };
+    await setUp("x === 'four' ? 6 : x * 2");
+    const first = await testIndependently(input());
+    expect(first.faults).toHaveLength(1);
+    const second = await testIndependently(input(first, { answer: said }));
+    expect(second).toMatchObject({ status: 'passed', held: ['P1'], faults: [] });
+    // Whoever reads the result has not been told what the author said.
+    expect(seen.filter((item) => item.tool === 'read_result' && item.content.includes(said))).toEqual([]);
+    // It is kept: the next round does not find the same thing again.
+    expect(second.probes.P1).toContain('double(4)');
+    // A real mistake shows whichever way it is called.
+    await setUp("x === 'four' ? 6 : x + 2");
+    expect((await testIndependently(input(await testIndependently(input()), { answer: said }))).faults).toHaveLength(1);
+  }, 30_000);
+
   it('drops a claim that the result must be another kind of value than it has always been', async () => {
     await project('x + 2');
     answer(true);
