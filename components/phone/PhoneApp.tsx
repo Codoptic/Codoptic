@@ -1,6 +1,6 @@
 'use client';
 
-import { Bell, BellOff, CalendarClock, ChevronRight, CircleAlert, CircleHelp, FileDiff, Inbox, KeyRound, ListTree, Loader2, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2, ShieldAlert } from 'lucide-react';
+import { Bell, BellOff, CalendarClock, ChevronRight, KeyRound, Loader2, MessagesSquare, Lock, Mic, Pause, Play, Plus, RefreshCw, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -9,21 +9,21 @@ import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { PHONE_MODELS } from '@/lib/remote/options';
-import type { ActResult, HomeView, NeedView, PhoneSchedule, RunView } from '@/lib/remote/types';
+import type { ActResult, HomeView, NeedView, PhoneSchedule } from '@/lib/remote/types';
 import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine, type Line } from './connection';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
-import { ago, money, StateWord, tokens, until, useNow } from './parts';
+import { ago, money, tokens, until, useNow } from './parts';
 import { ChangesSheet } from './ChangesSheet';
 import { addWords, RunScreen } from './RunScreen';
 import { Away, useAway } from './Away';
+import { Sessions } from './Sessions';
 
-type Tab = 'needs' | 'runs' | 'new' | 'more';
+type Tab = 'sessions' | 'new' | 'more';
 const TABS = [
-  { id: 'needs', label: 'Needs you', icon: Inbox },
-  { id: 'runs', label: 'Runs', icon: ListTree },
-  { id: 'new', label: 'New run', icon: Plus },
+  { id: 'sessions', label: 'Sessions', icon: MessagesSquare },
+  { id: 'new', label: 'New session', icon: Plus },
   { id: 'more', label: 'More', icon: Settings2 },
 ] as const;
 
@@ -31,9 +31,9 @@ interface Place { tab: Tab; run: string | null }
 const readPlace = (): Place => {
   const query = new URLSearchParams(location.search);
   const tab = query.get('tab');
-  return { tab: TABS.some((item) => item.id === tab) ? (tab as Tab) : 'needs', run: query.get('run') };
+  return { tab: TABS.some((item) => item.id === tab) ? (tab as Tab) : 'sessions', run: query.get('run') };
 };
-const addressOf = ({ tab, run }: Place) => (run ? `/phone?run=${encodeURIComponent(run)}` : tab === 'needs' ? '/phone' : `/phone?tab=${tab}`);
+const addressOf = ({ tab, run }: Place) => (run ? `/phone?run=${encodeURIComponent(run)}` : tab === 'sessions' ? '/phone' : `/phone?tab=${tab}`);
 
 export function PhoneApp() {
   const [place, setPlace] = useState<Place | null>(null);
@@ -75,6 +75,13 @@ export function PhoneApp() {
     }
   }, [need, home, waiting]);
 
+  // The conversation went on in a later run, started on the Mac or by itself: the screen goes with it.
+  const at = place?.run ? home?.runs.find((item) => item.runId === place.run) : undefined;
+  const newest = at && home?.sessions.find((session) => session.sessionId === at.sessionId)?.runId;
+  useEffect(() => {
+    if (place && newest && newest !== place.run) go({ ...place, run: newest }, true);
+  }, [place, newest, go]);
+
   const done = (result: ActResult) => {
     setSaid(result.said);
     if (need && result.ok) setAnswered((ids) => [...ids, need.id].slice(-50));
@@ -88,7 +95,7 @@ export function PhoneApp() {
   return (
     <>
       {place.run && feed ? (
-        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'needs', run: null }))} onNeed={setNeed} onSaid={done} />
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
       ) : (
         <div className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
           <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
@@ -96,20 +103,26 @@ export function PhoneApp() {
             <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
           </header>
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
-            {place.tab === 'needs' && <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'needs', run: id })} />}
-            {place.tab === 'needs' && <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />}
-            {place.tab === 'needs' && <Needs home={home} live={live} onSaid={done} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onRun={(id) => go({ ...place, run: id })} onNew={() => go({ tab: 'new', run: null })} />}
-            {place.tab === 'runs' && <Runs home={home} live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />}
-            {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'runs', run: null }, true); go({ tab: 'runs', run: id }); }} />}
+            {place.tab === 'sessions' && <>
+              <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'sessions', run: id })} />
+              <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />
+              {home ? <div className="space-y-6">
+                {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={done} />}
+                <Sessions home={home} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
+                <Schedules live={live} onSaid={done} onRun={(id) => go({ ...place, run: id })} />
+                <Today home={home} />
+              </div> : <Skeleton />}
+            </>}
+            {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
           </main>
-          <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+          <nav aria-label="Main" className="grid shrink-0 grid-cols-3 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
             {TABS.map(({ id, label, icon: Icon }) => {
               const on = id === place.tab;
-              const count = id === 'needs' ? (home?.needs.length ?? 0) : 0;
+              const count = id === 'sessions' ? (home?.needs.length ?? 0) : 0;
               return (
                 <button key={id} type="button" aria-current={on ? 'page' : undefined} onClick={() => go({ tab: id, run: null })} className={`flex min-h-14 flex-col items-center justify-center gap-0.5 text-[13px] leading-4 ${on ? 'font-semibold text-accent' : 'text-ink-400'}`}>
-                  <span className="relative"><Icon size={22} strokeWidth={on ? 2.2 : 1.8} aria-hidden />{count > 0 && <span className="absolute -right-3 -top-1.5 min-w-[18px] rounded-full bg-warn px-1 text-center text-[13px] font-bold leading-[18px] text-on-accent">{count}</span>}</span>
+                  <span className="relative"><Icon size={22} strokeWidth={on ? 2.2 : 1.8} aria-hidden />{count > 0 && <span aria-label={`${count} waiting for you`} className="absolute -right-3 -top-1.5 min-w-[18px] rounded-full bg-warn px-1 text-center text-[13px] font-bold leading-[18px] text-on-accent">{count}</span>}</span>
                   {label}
                 </button>
               );
@@ -133,57 +146,9 @@ function LineState({ line, heardAt, onRetry }: { line: Line; heardAt: number | n
   return <button type="button" onClick={onRetry} className="flex min-h-11 items-center gap-1.5 text-right text-[13px] leading-4 text-warn"><RefreshCw size={14} aria-hidden />{heardAt ? `Offline, updated ${ago(heardAt, now)}` : 'Your Mac is not answering'}</button>;
 }
 
-const NEED_ICON = { approval: ShieldAlert, question: CircleHelp, review: FileDiff, plan: FileDiff, interrupted: CircleAlert } as const;
-
-function Needs({ home, live, onSaid, onNeed, onRun, onNew }: { home: HomeView | null; live: boolean; onSaid: (result: ActResult) => void; onNeed: (need: NeedView) => void; onRun: (id: string) => void; onNew: () => void }) {
-  const now = useNow();
-  if (!home) return <Skeleton />;
-  const working = home.runs.filter((run) => run.live && !home.needs.some((need) => need.runId === run.runId));
-  const recent = home.runs.filter((run) => !run.live && !home.needs.some((need) => need.runId === run.runId)).slice(0, 5);
-  return (
-    <div className="space-y-7">
-      {home.paused && <PauseAll paused live={live} onSaid={onSaid} />}
-      {home.needs.length ? (
-        <ul className="space-y-3">
-          {home.needs.map((need) => {
-            const Icon = NEED_ICON[need.kind];
-            return (
-              <li key={need.id}>
-                <button type="button" onClick={() => onNeed(need)} className={`flex w-full gap-3 rounded-2xl border bg-ink-900 p-4 text-left active:bg-ink-800 ${need.critical ? 'border-danger/60' : 'border-ink-600'}`}>
-                  <Icon size={22} aria-hidden className={`mt-0.5 shrink-0 ${need.critical ? 'text-danger' : 'text-warn'}`} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex items-baseline justify-between gap-2"><span className="text-base font-semibold leading-6 text-ink-100">{need.message.headline}</span><span className="shrink-0 text-[13px] text-ink-400">{ago(need.since, now)}</span></span>
-                    {(need.message.detail ?? need.message.body) && <span className={`mt-1 line-clamp-3 break-words text-ink-200 ${need.message.detail ? 'font-mono text-[13px] leading-5' : 'text-[15px] leading-[22px]'}`}>{need.message.detail ?? need.message.body}</span>}
-                    <span className="mt-1.5 block truncate text-sm text-ink-400">{need.critical && <span className="font-medium text-danger">Critical. </span>}{need.project}: {need.task}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <div className="space-y-4 pt-2">
-          <p className="text-base leading-6 text-ink-300">Nothing needs you. {working.length ? '' : 'No agent is working right now.'}</p>
-          {!working.length && <Button icon={Plus} tone="go" filled className="min-h-12 w-full !text-base" onClick={onNew}>Start a run</Button>}
-        </div>
-      )}
-      {working.length > 0 && <section aria-labelledby="working"><h2 id="working" className="mb-1 text-sm font-semibold text-ink-300">Working now</h2><RunRows runs={working} onRun={onRun} /></section>}
-      {recent.length > 0 && <section aria-labelledby="recent"><h2 id="recent" className="mb-1 text-sm font-semibold text-ink-300">Recent</h2><RunRows runs={recent} onRun={onRun} /></section>}
-    </div>
-  );
-}
-
-function Runs({ home, live, onSaid, onRun }: { home: HomeView | null; live: boolean; onSaid: (result: ActResult) => void; onRun: (id: string) => void }) {
-  if (!home) return <Skeleton />;
-  const { today } = home;
-  return (
-    <div className="space-y-5">
-      {today.runs > 0 && <p className="text-sm leading-5 text-ink-300"><span className="font-medium text-ink-200">Today:</span> {today.runs} {today.runs === 1 ? 'run' : 'runs'}, {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens{today.usd > 0 ? `, about ${money(today.usd)} (estimate)` : ''}.</p>}
-      {(home.paused || home.runs.some((run) => run.live)) && <PauseAll paused={home.paused} live={live} onSaid={onSaid} />}
-      <Schedules live={live} onSaid={onSaid} onRun={onRun} />
-      {home.runs.length ? <RunRows runs={home.runs} onRun={onRun} /> : <p className="text-base text-ink-300">No runs yet. Start one with New run.</p>}
-    </div>
-  );
+function Today({ home: { today } }: { home: HomeView }) {
+  if (!today.runs) return null;
+  return <p className="text-[13px] leading-5 text-ink-400">Today: {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens{today.usd > 0 ? `, about ${money(today.usd)} (estimate)` : ''}.</p>;
 }
 
 /** One switch for every run and schedule. Shown while something runs, and for as long as everything is held. */
@@ -196,7 +161,7 @@ function PauseAll({ paused, live, onSaid }: { paused: boolean; live: boolean; on
   };
   return (
     <div className={`flex items-center gap-3 ${paused ? 'rounded-2xl border border-warn/60 bg-warn/10 py-2 pl-4 pr-2' : ''}`}>
-      {paused && <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every run and schedule is paused.</p>}
+      {paused && <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Every session and schedule is paused.</p>}
       <Button icon={paused ? Play : Pause} tone={paused ? 'go' : 'plain'} filled={paused} className={`min-h-11 ${paused ? '' : 'w-full'}`} busy={busy} disabled={!live} onClick={() => void press()}>{paused ? 'Carry on' : 'Pause everything'}</Button>
     </div>
   );
@@ -239,25 +204,6 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
         ))}
       </ul>
     </details>
-  );
-}
-
-function RunRows({ runs, onRun }: { runs: RunView[]; onRun: (id: string) => void }) {
-  const now = useNow();
-  return (
-    <ul className="divide-y divide-ink-700">
-      {runs.map((run) => (
-        <li key={run.runId}>
-          <button type="button" onClick={() => onRun(run.runId)} className="flex min-h-16 w-full items-center gap-3 py-3 text-left active:bg-ink-900">
-            <span className="min-w-0 flex-1">
-              <span className="line-clamp-2 break-words text-base leading-[22px] text-ink-100">{run.title}</span>
-              <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-ink-400"><StateWord state={run.state} needsLook={run.needsLook} /><span>{run.project}</span><span>{ago(run.live ? run.startedAt : run.updatedAt, now)}</span></span>
-            </span>
-            <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" />
-          </button>
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -393,7 +339,7 @@ function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { n
   };
   return (
     <section aria-label="Notifications" className="mb-6 space-y-3 border-b border-ink-700 pb-5">
-      <p className="flex gap-3 text-[15px] leading-[22px] text-ink-200"><Bell size={20} aria-hidden className="mt-0.5 shrink-0 text-accent" />Notifications are off, so this phone stays quiet when a run needs you.</p>
+      <p className="flex gap-3 text-[15px] leading-[22px] text-ink-200"><Bell size={20} aria-hidden className="mt-0.5 shrink-0 text-accent" />Notifications are off, so this phone stays quiet when a session needs you.</p>
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <div className="flex gap-3">
         <Button tone="go" filled className="min-h-11 flex-1" busy={busy} onClick={able === 'yes' ? toggle : onHow}>{able === 'yes' ? 'Turn on' : 'Show me how'}</Button>
@@ -471,7 +417,7 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
       <Diagrams />
       <section aria-labelledby="notify" className="space-y-3">
         <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>
-        <p className="text-sm leading-5 text-ink-300">Hear when a run needs you, finishes or gets stuck. The text is encrypted for this phone.</p>
+        <p className="text-sm leading-5 text-ink-300">Hear when a session needs you, finishes or gets stuck. The text is encrypted for this phone.</p>
         {able === 'install' && <p className="text-sm leading-5 text-ink-200">On an iPhone, first add Codoptic to your home screen: tap Share, then Add to Home Screen. Open it from there and come back here.</p>}
         {able === 'no' && <p className="text-sm leading-5 text-ink-200">This browser cannot show them. Use Chrome or Safari, or the ntfy and email alerts.</p>}
         {able === 'yes' && <Button icon={push?.on ? BellOff : Bell} tone={push?.on ? 'plain' : 'go'} filled className="min-h-12 w-full !text-base" busy={busy} disabled={!push} onClick={toggle}>{push?.on ? 'Turn notifications off' : 'Turn notifications on'}</Button>}

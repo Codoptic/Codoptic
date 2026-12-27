@@ -4,7 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { processShared } from '@/lib/processShared';
 import { writeFileAtomic } from './atomicWrite';
-import type { RunIndexRecord } from './runIndex';
+import { titleOf, type RunIndexRecord } from './runIndex';
 
 /**
  * What the person changed about the list of conversations: removed ones, new titles, moves to another project, and folders that were renamed.
@@ -49,8 +49,18 @@ function change(edit: (changes: Changes) => void): Promise<void> {
     await writeFileAtomic(file(), JSON.stringify(changes), 0o600);
   });
   line.last = mine.catch(() => undefined);
-  return mine;
+  return mine.then(() => { for (const tell of [...listeners]) tell(); });
 }
+
+const listeners = processShared('conversationList.listeners', () => new Set<() => void>());
+/** Called after each change, whichever page made it. Returns how to stop. */
+export function onConversationListChange(tell: () => void): () => void {
+  listeners.add(tell);
+  return () => void listeners.delete(tell);
+}
+
+/** The name the person gave a conversation, if they gave one. */
+export const givenName = async (sessionId: string): Promise<string | undefined> => (await read()).titles[sessionId];
 
 export const removeConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
   change((changes) => {
@@ -79,14 +89,17 @@ export const placeConversation = (sessionId: string, root: string): Promise<void
 
 const AT_WORK: ReadonlySet<RunIndexRecord['state']> = new Set(['working', 'queued', 'blocked']);
 
-/** The runs as the list shows them. A removed conversation is back once it works again: nothing runs on this Mac out of sight. */
+/** The runs as the list shows them: each under its conversation's name, which is the one the person gave it or else what it was first asked. A removed conversation is back once it works again: nothing runs on this Mac out of sight. */
 export async function asListed(runs: readonly RunIndexRecord[]): Promise<RunIndexRecord[]> {
   const { removed, titles, moved, placed } = await read();
+  const first = new Map<string, RunIndexRecord>();
+  for (const run of runs) if (run.startedAt < (first.get(run.sessionId)?.startedAt ?? Infinity)) first.set(run.sessionId, run);
   return runs
     .filter((run) => AT_WORK.has(run.state) || !(run.startedAt <= (removed[run.sessionId] ?? 0)))
     .map((run) => {
       const root = placed[run.sessionId] ?? moved[bare(run.projectRoot)];
-      const title = titles[run.sessionId];
-      return { ...run, ...(title ? { title } : {}), ...(root ? { projectRoot: root, projectName: path.basename(root) } : {}) };
+      const opened = first.get(run.sessionId)!;
+      const title = titles[run.sessionId] ?? titleOf(opened.request ?? opened.title);
+      return { ...run, title, ...(root ? { projectRoot: root, projectName: path.basename(root) } : {}) };
     });
 }

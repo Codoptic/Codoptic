@@ -13,7 +13,7 @@ describe('the phone’s message box', () => {
   let host: HTMLDivElement;
   beforeEach(() => { host = document.body.appendChild(document.createElement('div')); root = createRoot(host); });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
-  const show = (live: boolean, goal?: object) => act(() => root.render(<RunScreen run={run(live)} feed={{ runId: 'r', items: [], plan: [], loaded: true, goal: goal as never }} needs={[]} live onBack={() => {}} onNeed={() => {}} onSaid={() => {}} />));
+  const show = (live: boolean, goal?: object) => act(() => root.render(<RunScreen run={run(live)} feed={{ runId: 'r', items: [], plan: [], loaded: true, goal: goal as never }} needs={[]} live onBack={() => {}} onGone={() => {}} onNeed={() => {}} onSaid={() => {}} />));
   const button = (label: string) => host.querySelector(`button[aria-label="${label}"]`);
 
   it('offers the microphone until there are words, then Send', () => {

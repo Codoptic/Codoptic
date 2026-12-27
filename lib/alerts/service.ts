@@ -1,3 +1,4 @@
+import { givenName } from '@/lib/code-space/runtime/conversationList';
 import { createHash, randomBytes } from 'node:crypto';
 import { countChanges, unifiedDiff } from '@/lib/code-space/lineDiff';
 import { loadPendingValidation } from '@/lib/code-space/runtime/pendingValidation';
@@ -178,7 +179,7 @@ const sequenceFor = (runId: string, toolCallId?: string) => `codoptic-${createHa
 /** The message for an alert, and what an answer to it would act on. Null target: it can only be read. */
 export async function composeAlert(alert: Alert): Promise<{ message: AlertMessage; target: Omit<ReplyTarget, 'expiresAt'> | null }> {
   const { run, call, event } = alert;
-  const base = { project: run.projectName, task: run.title };
+  const base = { project: run.projectName, task: (await givenName(run.sessionId)) ?? run.title };
   const signal = getRunAbortSignal(run.runId);
   const live = signal !== undefined && !signal.aborted;
   if (call?.yours) {

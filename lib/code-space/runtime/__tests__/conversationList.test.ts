@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { asListed, moveConversations, removeConversations, renameConversation } from '../conversationList';
+import { asListed, moveConversations, onConversationListChange, removeConversations, renameConversation } from '../conversationList';
 import type { RunIndexRecord } from '../runIndex';
 
 let dir: string;
@@ -34,4 +34,20 @@ it('follows a folder that was renamed more than once, also back to its first nam
   expect((await asListed([run('one'), run('two', { projectRoot: '/w/b' })])).map((item) => [item.projectRoot, item.projectName])).toEqual([['/w/c', 'c'], ['/w/c', 'c']]);
   await moveConversations('/w/c', '/w/a');
   expect((await asListed([run('one'), run('two', { projectRoot: '/w/b' })])).map((item) => item.projectRoot)).toEqual(['/w/a', '/w/a']);
+});
+
+it('gives every run of a conversation one name: the given one, or else what it was first asked', async () => {
+  const runs = [run('one', { startedAt: 30, request: 'Now fix the tests' }), run('one', { startedAt: 10, request: 'GAPS:\n\n1. Find what is missing' }), run('two', { startedAt: 20, request: 'Add a theme switch' })];
+  expect((await asListed(runs)).map((item) => item.title)).toEqual(['GAPS: Find what is missing', 'GAPS: Find what is missing', 'Add a theme switch']);
+  await renameConversation('one', 'fb-gaps');
+  expect((await asListed(runs)).map((item) => item.title)).toEqual(['fb-gaps', 'fb-gaps', 'Add a theme switch']);
+});
+
+it('tells who listens when the list changes', async () => {
+  const heard = vi.fn();
+  const stop = onConversationListChange(heard);
+  await renameConversation('one', 'Name');
+  stop();
+  await renameConversation('one', 'Another');
+  expect(heard).toHaveBeenCalledTimes(1);
 });

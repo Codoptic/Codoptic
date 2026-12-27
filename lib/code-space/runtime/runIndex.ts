@@ -133,6 +133,13 @@ function stateAfter(record: RunIndexRecord, type: AgentEvent['type'], payload: R
   }
 }
 
+/** What a request is called in a list: its first line. A heading such as "Fix these:" says nothing alone, so the line under it goes with it. */
+export function titleOf(request: string): string {
+  const [first = 'Untitled run', second] = splitAttached(request).text.split('\n').map((line) => line.trim()).filter(Boolean);
+  const under = first.endsWith(':') && first.length < 40 ? second?.replace(/^(?:[-*•]|\d+[.)/])\s*/, '') : undefined;
+  return (under ? `${first} ${under}` : first).slice(0, TITLE_CHARS);
+}
+
 /** Keeps one run's record up to date as its events happen. Never throws: a board that cannot be written stops no run. */
 export class RunRecorder {
   private info: RunInfo | undefined;
@@ -147,7 +154,7 @@ export class RunRecorder {
     const now = Date.now();
     this.record = {
       version: 1, ...known,
-      title: (asText.trim().split('\n').find((line) => line.trim()) ?? 'Untitled run').trim().slice(0, TITLE_CHARS),
+      title: titleOf(request),
       // The list of attached files stays whole: a page shows them from it.
       request: withAttached(asText.slice(0, REQUEST_CHARS), lines),
       state: 'working', startedAt: now, updatedAt: now, tokens: 0, turns: 0, pid: process.pid,

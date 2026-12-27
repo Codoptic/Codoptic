@@ -1,7 +1,7 @@
 'use client';
 
 import { whenIt } from '@/lib/code-space/wakeTime';
-import { ArrowDown, BellOff, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, FileDiff, Loader2, Mic, Moon, Send, Square, Sunrise, Target, Wrench } from 'lucide-react';
+import { ArrowDown, BellOff, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, Loader2, Mic, Moon, Send, Square, Sunrise, Target, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -16,11 +16,15 @@ import { phoneTranscribe, send, type RunFeedState } from './connection';
 import { RunRecapCard, markSeen, seenUntil } from './RunRecap';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
+import { SessionMenu } from './SessionMenu';
 import { SideQuestion } from './SideQuestion';
+import { useEarlier } from './useEarlier';
 import { ScreenPane, ScreenPeek } from '@/components/screen/ScreenPane';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
 const NEAR = 96;
+/** This close to the top, the run before is read. */
+const EARLIER_AT = 240;
 const ALL_STEPS = 'codoptic:phone-all-steps';
 
 /** One tap, one message. The words the agent gets are fuller than the button. */
@@ -33,7 +37,7 @@ const WHEN_ENDED = [
   { label: 'Run the tests', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
 ] as const;
 
-export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; onBack: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
+export function RunScreen({ run, feed, needs, live, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
   const now = useNow(1_000);
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -41,6 +45,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
   const [stopping, setStopping] = useState(false);
   const [changes, setChanges] = useState(false);
   const [asking, setAsking] = useState(false);
+  const [menu, setMenu] = useState(false);
   const [screen, setScreen] = useState(false);
   const turn = needs.find((need) => need.yours)?.id;
   // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
@@ -64,6 +69,15 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
     if (newest) markSeen(feed.runId, newest);
   }, [feed.loaded, feed.missing, feed.runId, feed.items]);
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
+  const earlier = useEarlier(feed.runId, box);
+  const readMore = useRef(earlier.read);
+  useEffect(() => { readMore.current = earlier.read; });
+  const hasEarlier = Boolean(run?.earlier) && feed.loaded && earlier.more;
+  // A short run leaves room above it: what came before fills it without being asked for.
+  useEffect(() => {
+    const el = box.current;
+    if (el && hasEarlier && earlier.state === 'idle' && el.scrollHeight <= el.clientHeight + EARLIER_AT) void readMore.current();
+  }, [hasEarlier, earlier.state, items]);
   const writing = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -120,22 +134,34 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         <div className="flex items-center gap-1">
           <button type="button" aria-label="Back" onClick={onBack} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300 active:bg-ink-800"><ChevronLeft size={24} aria-hidden /></button>
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-base font-semibold leading-5 text-ink-100">{run?.title ?? 'Run'}</h1>
+            <h1 className="truncate text-base font-semibold leading-5 text-ink-100">{run?.title ?? 'Session'}</h1>
             <p className="flex items-center gap-2 text-[13px] leading-5 text-ink-400">
               {run && <StateWord state={run.state} needsLook={run.needsLook} />}
               <span className="truncate">{run ? `${run.project}, ${lasted((run.endedAt ?? now) - run.startedAt)}` : ''}</span>
             </p>
           </div>
-          <IconButton icon={CircleHelp} label="Side question" tip="Ask about this run" tone="plain" className="!h-11 !w-11" onClick={() => setAsking(true)} />
           {files && <IconButton icon={FileDiff} label="Changed files" tone="change" className="!h-11 !w-11" onClick={() => setChanges(true)} />}
           {run?.live && <IconButton icon={Square} label="Stop the run" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setStopping(true)} />}
+          {run && <IconButton icon={Ellipsis} label="More" className="!h-11 !w-11" onClick={() => setMenu(true)} />}
         </div>
         {feed.loaded && !feed.missing && <Progress goal={feed.goal} live={run?.live ?? false} plan={feed.plan} now={run?.state === 'working' ? doing(feed.items) : null} usage={run ? <Usage run={run} now={now} /> : null} all={all} onAll={() => { localStorage.setItem(ALL_STEPS, all ? '0' : '1'); setAll(!all); }} />}
       </header>
 
-      <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
-        {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading the run…</p>}
-        {feed.missing && <p className="text-ink-300">This run is no longer in the list.</p>}
+      <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); if (hasEarlier && earlier.state === 'idle' && el.scrollTop < EARLIER_AT) void earlier.read(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
+        {!feed.loaded && <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Loading…</p>}
+        {feed.missing && <p className="text-ink-300">This session is no longer on your Mac.</p>}
+        {hasEarlier && (
+          <div className="flex min-h-11 items-center justify-center pb-2 text-sm text-ink-400" role="status">
+            {earlier.state === 'reading' ? <><Loader2 size={16} aria-hidden className="mr-2 motion-safe:animate-spin" />Earlier messages…</> : <button type="button" onClick={() => void earlier.read()} className="min-h-11 px-3 font-medium text-accent">{earlier.state === 'failed' ? 'Not loaded. Try again' : 'Earlier messages'}</button>}
+          </div>
+        )}
+        {earlier.parts.map((part) => part.items.length > 0 && (
+          <section key={part.runId} aria-label="Earlier">
+            <When at={part.items[0]!.at} />
+            <ol className="space-y-4">{(all ? part.items : brief(part.items)).map((item) => <Item key={item.id} item={item} short />)}</ol>
+          </section>
+        ))}
+        {earlier.parts.some((part) => part.items.length) && items[0] && <When at={items[0].at} />}
         {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
           {items.map((item, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} />)}
@@ -189,7 +215,7 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
             {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-ink-600 text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
             <button type="submit" aria-label="Send" disabled={!live || busy || !ready} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
           </form>
-        ) : <p className="px-1 text-sm text-ink-400">This conversation has moved on in a later run.</p>)}
+        ) : <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}
       </footer>
 
       {screen && (
@@ -204,12 +230,17 @@ export function RunScreen({ run, feed, needs, live, onBack, onNeed, onSaid }: { 
         </Dialog>
       )}
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
+      {menu && run && <SessionMenu run={run} live={live} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
     </div>
   );
 }
 
-/** What this run has cost so far: time, turns and tokens, with the cost as an estimate. */
+/** When a part of the conversation began. */
+function When({ at }: { at: number }) {
+  return <p className="py-4 text-center text-[13px] text-ink-400">{new Date(at).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>;
+}
+
 /** One line: time, turns and tokens. The cost is shown only when it is not zero, and always as an estimate. */
 export function usageText(run: Pick<RunView, 'startedAt' | 'endedAt' | 'turns' | 'tokens' | 'usd'>, now: number): string {
   const cost = run.usd && run.usd > 0 ? `, about ${money(run.usd)} (estimate)` : '';

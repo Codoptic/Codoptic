@@ -58,7 +58,7 @@ export const STATE: Record<RunView['state'], { word: string; dot: string; text: 
 export function StateWord({ state, needsLook }: { state: RunView['state']; needsLook?: boolean }) {
   const { word, dot, text } = state === 'done' && needsLook ? { word: 'Check the result', dot: 'bg-warn', text: 'text-warn' } : STATE[state];
   return (
-    <span className={`inline-flex items-center gap-1.5 text-[13px] font-medium ${text}`}>
+    <span className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-medium ${text}`}>
       <span aria-hidden className={`h-2 w-2 rounded-full ${dot} ${state === 'working' ? 'motion-safe:animate-pulse' : ''}`} />
       {word}
     </span>

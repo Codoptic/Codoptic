@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { z } from 'zod';
+import { removeConversations, renameConversation } from '@/lib/code-space/runtime/conversationList';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
@@ -55,6 +56,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
   z.strictObject({ do: z.literal('wake'), requestId, runId: id, on: z.boolean() }),
+  z.strictObject({ do: z.literal('rename'), requestId, sessionId: id, title: z.string().trim().min(1).max(200) }),
+  z.strictObject({ do: z.literal('remove'), requestId, sessionId: id }),
   z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
 ]);
 export type Act = z.infer<typeof ActSchema>;
@@ -165,6 +168,15 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (!action.on) return (await cancelWake(run.sessionId)) ? yes('It stays asleep. Write a message to go on.') : no('gone', 'It was no longer waiting.');
       if (!(await wakeNow(run.sessionId))) return no('gone', 'It was no longer waiting.');
       return (await loadWake(run.sessionId)) ? no('busy', 'Another run is working in this project. It tries again by itself.') : yes('It is awake.');
+    }
+    case 'rename':
+      await renameConversation(action.sessionId, action.title);
+      return yes('Renamed, on your Mac too.');
+    case 'remove': {
+      const runs = (await listRunRecords(isLive, Number.POSITIVE_INFINITY)).filter((run) => run.sessionId === action.sessionId);
+      if (runs.some((run) => isLive(run.runId) || run.state === 'asleep')) return no('busy', 'It is still working. Stop it first.');
+      await removeConversations([action.sessionId]);
+      return yes('Removed from the list.');
     }
     case 'side': return askAside(action.runId, action.text);
     case 'stop':

@@ -1,6 +1,7 @@
 import { getEventStore } from '@/lib/code-space/runtime';
 import type { StoredAgentEvent } from '@/lib/code-space/domain';
 import { onAccessChange } from '@/lib/code-space/runtime/fullAccess';
+import { onConversationListChange } from '@/lib/code-space/runtime/conversationList';
 import { onPauseChange } from '@/lib/code-space/runtime/pauseSwitch';
 import { onRunSignal } from '@/lib/code-space/runtime/runSignals';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
@@ -51,7 +52,7 @@ export async function GET(req: Request) {
       const sendHome = () => {
         homeTimer ??= setTimeout(() => void ((homeTimer = undefined), home()).then((view) => send('home', view)).catch((error: unknown) => console.error('[phone] the list was not read', error)), HOME_AFTER_MS);
       };
-      stops.push(onRunSignal(sendHome), onPauseChange(sendHome), onAccessChange(sendHome), () => clearTimeout(homeTimer));
+      stops.push(onRunSignal(sendHome), onPauseChange(sendHome), onAccessChange(sendHome), onConversationListChange(sendHome), () => clearTimeout(homeTimer));
       const ping = setInterval(() => send('ping', Date.now()), PING_MS);
       stops.push(() => clearInterval(ping));
       send('ping', Date.now());
