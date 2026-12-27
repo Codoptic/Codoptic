@@ -400,7 +400,14 @@ export async function editFile(
       // run's own formatter or script). Sent back, it cost a read and the same edit again; that was half of all refused calls.
       // A whole file written anew names all it holds, and would take the change out: that one is refused.
       const wanted = edits.filter((edit) => normalizeContextPath(edit.path) === filePath);
-      if (disk != null && wanted.every((edit) => edit.search && edit.search.trim() !== disk.trim() && disk.split(edit.search).length === 2)) {
+      // Each is looked for in what the ones before it leave.
+      let text = disk ?? '';
+      const clear = wanted.every((edit) => {
+        if (!edit.search || edit.search.trim() === text.trim() || text.split(edit.search).length !== 2) return false;
+        text = text.split(edit.search).join(edit.replace);
+        return true;
+      });
+      if (disk != null && clear) {
         changedSinceRead.push(filePath);
         continue;
       }

@@ -42,9 +42,13 @@ export interface IndependentResult {
   /** What each probe showed. An output that did not change keeps its earlier verdict, so a second reading cannot start a new dispute. */
   outputs: Record<string, string>;
   bench?: TestBench;
+  /** Whether the request leaves its demands to comments. Settled once. */
+  follow?: boolean;
 }
 
 const MAX_POINTS = 24;
+/** Room kept for demands the first list left out: a full list would push them off again. */
+const MAX_LEFT_OUT = 6;
 const AT_ONCE = 5;
 const PROBE_ATTEMPTS = 3;
 /** The most output one reader is given. */
@@ -246,7 +250,8 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
     } catch {
       // Cut off: the points that are whole are kept. Thrown away, it was asked for twice more, and a real request spent 228 s for no check.
       const kept = closePartialJson(String(rows))?.value;
-      rows = Array.isArray(kept) ? kept.slice(0, -1) : null;
+      // The last one is whole when the text stops right after it.
+      rows = Array.isArray(kept) ? (/\}\s*,?\s*$/.test(input.points as string) ? kept : kept.slice(0, -1)) : null;
     }
   }
   if (!Array.isArray(rows)) return null;
@@ -363,11 +368,11 @@ export interface TesterInput extends Ask {
 const nothing = (status: IndependentResult['status'], note: string, points: Point[] = []): IndependentResult => ({ status, points, held: [], faults: [], open: points.map((point) => point.id), probes: {}, outputs: {}, note });
 
 /** What the author of the checks is shown, and the comments in it that count as demands: none, unless the request says to follow them. */
-async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before'] }) {
-  const said = await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
+async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before']; previous?: IndependentResult }) {
+  const said = input.previous?.follow !== undefined ? { follow: input.previous.follow } : await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
   const follow = said?.follow ?? false;
   const interfaces = await interfacesFor({ root: input.root, changed: input.changed, projectFiles: input.projectFiles, request: input.request, before: input.before, comments: follow });
-  return { interfaces, comments: follow ? commentsOf(interfaces) : '', system: follow ? POINTS_SYSTEM + FOLLOW_COMMENTS : POINTS_SYSTEM };
+  return { follow, interfaces, comments: follow ? commentsOf(interfaces) : '', system: follow ? POINTS_SYSTEM + FOLLOW_COMMENTS : POINTS_SYSTEM };
 }
 
 /**
@@ -381,15 +386,14 @@ export async function agreePoints(input: Ask & { root: string; request: string; 
   if (!points.length) return [];
   // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
   const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, comments));
-  return [...points, ...(left ?? [])].slice(0, MAX_POINTS).map((point, index) => ({ ...point, id: `P${index + 1}` }));
+  return [...points, ...(left ?? []).slice(0, MAX_LEFT_OUT)].map((point, index) => ({ ...point, id: `P${index + 1}` }));
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
   const { root, request, signal, previous } = input;
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
-  // Later rounds check the same points, so what they were drawn from is not needed for the list again.
-  const { interfaces, comments, system } = await shownFor(input);
+  const { follow, interfaces, comments, system } = await shownFor(input);
   let madeUp = false;
   const read = pointsFor(request, comments);
   const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
@@ -423,13 +427,17 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       if (previous.held.includes(point.id)) held.push(point.id);
       const fault = previous.faults.find((item) => item.point.id === point.id);
       if (!fault) return;
-      const still = input.answer ? await survives(input, { request, interfaces, point, probe, shown }, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
-      if (still?.holds !== false) faults.push(fault);
+      const seen = { request, interfaces, point, probe, shown };
+      const still = input.answer ? await survives(input, seen, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
+      // Two readers found this fault. The author's own words alone do not clear it: someone who has not read them must no longer see it.
+      if (still?.holds !== false || (await readResult(input, seen))?.verdict === 'wrong') faults.push(fault);
       return;
     }
     const what = { request, interfaces, point, probe, shown };
     const reading = await readResult(input, what);
     if (reading?.verdict === 'right') held.push(point.id);
+    // A probe that does not show its point is written anew next time.
+    if (reading?.verdict === 'cannot_tell') delete probes[point.id];
     if (reading?.verdict !== 'wrong') return;
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
@@ -439,7 +447,6 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const others = [second?.verdict, third?.verdict];
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
-    // A probe that shows neither is written anew next time.
     else if (others.every((verdict) => verdict === 'cannot_tell')) delete probes[point.id];
   }));
   signal?.throwIfAborted();
@@ -471,7 +478,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   // Most must be settled. What is left open is named beside the result, never counted as held.
   const status = faults.length ? 'failed' : held.length > open.length ? 'passed' : 'unavailable';
   const order = (id: string) => Number(id.slice(1));
-  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, ...(problem && open.length ? { note: problem } : {}) };
+  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, follow, ...(problem && open.length ? { note: problem } : {}) };
 }
 
 async function eachAtOnce<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {

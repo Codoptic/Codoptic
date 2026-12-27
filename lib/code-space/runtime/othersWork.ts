@@ -27,7 +27,13 @@ const MIN_LINE_CHARS = 6;
 const shares = processShared('othersWork.shares', () => new Map<string, Map<string, Share>>());
 
 const linesOf = (text: string) => new Set(text.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.length >= MIN_LINE_CHARS));
-const wordsOf = (text: string) => text.match(/[\p{L}\p{N}_$]+/gu) ?? [];
+/** Words and operators. Brackets, commas and semicolons come and go when a line is only laid out anew. */
+const wordsOf = (text: string) => text.match(/[\p{L}\p{N}_$]+|[^\s\p{L}\p{N}_$;,(){}]+/gu) ?? [];
+const inOrder = (words: string[], all: string[]) => {
+  let at = 0;
+  for (const word of all) if (word === words[at]) at += 1;
+  return at === words.length;
+};
 const missingFrom = (from: Set<string>, other: Set<string>) => [...from].filter((line) => !other.has(line));
 
 /** Records what this session's write added to a file, and forgets lines it took out. */
@@ -44,7 +50,7 @@ export function noteWork(ctx: CodeAgentContext, file: string, before: string, af
   const gone = missingFrom(was, is);
   for (const [session, share] of bySession) {
     for (const line of gone) share.lines.delete(line);
-    if (!share.lines.size) bySession.delete(session);
+    if (!share.lines.size || Date.now() - share.at >= REMEMBERED_MS) bySession.delete(session);
   }
   // Newest last, so the oldest file is the one forgotten.
   shares.delete(key);
@@ -64,8 +70,8 @@ export interface TakenOut {
 }
 
 /**
- * Another session's lines that a change takes out of a file. A line that was only extended is not taken out: every word of it
- * is still in the lines the change adds (an import with one more name, a reformatted call).
+ * Another session's lines that a change takes out of a file. A line that was only extended is not taken out: its words
+ * and operators are all still in the lines the change adds, in the same order (an import with one more name, a reformatted call).
  */
 export function takesOut(ctx: CodeAgentContext, file: string, before: string, after: string): TakenOut[] {
   const others = othersIn(ctx, file);
@@ -74,9 +80,9 @@ export function takesOut(ctx: CodeAgentContext, file: string, before: string, af
   const is = linesOf(after);
   const gone = new Set(missingFrom(was, is));
   if (!gone.size) return [];
-  const words = new Set(missingFrom(is, was).flatMap(wordsOf));
+  const added = missingFrom(is, was).flatMap(wordsOf);
   return others.flatMap(([session, share]) => {
-    const lines = [...share.lines].filter((line) => gone.has(line) && !wordsOf(line).every((word) => words.has(word)));
+    const lines = [...share.lines].filter((line) => gone.has(line) && !inOrder(wordsOf(line), added));
     return lines.length ? [{ file, session, request: share.request, lines }] : [];
   });
 }
@@ -84,8 +90,10 @@ export function takesOut(ctx: CodeAgentContext, file: string, before: string, af
 /** Leaves out what this run was already told about once: sent again, the change is meant. */
 export function notYetTold(ctx: CodeAgentContext, found: TakenOut[]): TakenOut[] {
   const told = (ctx.toldOfOthers ??= new Set());
-  const fresh = found.filter((item) => !told.has(`out:${item.file}:${item.session}`));
-  for (const item of fresh) told.add(`out:${item.file}:${item.session}`);
+  const key = (item: TakenOut, line: string) => `out:${item.file}:${item.session}:${line}`;
+  // Line by line: leave to take out one function is not leave to take out the next.
+  const fresh = found.map((item) => ({ ...item, lines: item.lines.filter((line) => !told.has(key(item, line))) })).filter((item) => item.lines.length);
+  for (const item of fresh) for (const line of item.lines) told.add(key(item, line));
   return fresh;
 }
 

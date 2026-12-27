@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ToolExecutor, type CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
+import { notYetTold } from '../othersWork';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
 
@@ -61,6 +62,22 @@ describe('two conversations in one folder', () => {
     expect(await file()).toContain(MUL);
     expect((await edit(mine, `${MUL}\n\n`, 'export const sub = (a, b) => a - b;\n\n')).isError).toBeFalsy();
     expect(await file()).not.toContain(MUL);
+  });
+
+  it('holds a change of only their operator, once', async () => {
+    const mine = await mulAddedByOther();
+    await call(mine, 'read_file', { path: 'util.mjs' });
+    expect((await edit(mine, 'a * b', 'a / b')).content).toContain('Held once');
+    expect(await file()).toContain(MUL);
+    expect((await edit(mine, 'a * b', 'a / b')).isError).toBeFalsy();
+  });
+
+  it('holds each line of theirs on its own: leave for one is not leave for the next', () => {
+    const mine = session('mine', 'x');
+    const found = (lines: string[]) => [{ file: 'util.mjs', session: 'other', request: '', lines }];
+    expect(notYetTold(mine, found(['export const one = 1;']))).toHaveLength(1);
+    expect(notYetTold(mine, found(['export const one = 1;']))).toHaveLength(0);
+    expect(notYetTold(mine, found(['export const one = 1;', 'export const two = 2;']))[0]!.lines).toEqual(['export const two = 2;']);
   });
 
   it('does not hold an edit beside them, or one that only extends their line', async () => {

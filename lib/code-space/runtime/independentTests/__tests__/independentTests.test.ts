@@ -94,7 +94,8 @@ describe('the independent check, with node:test', () => {
   let ASKED = 'Double a number';
   let words = '';
   let kind = 'number';
-  beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number')));
+  let clean = false;
+  beforeEach(() => void ((ASKED = 'Double a number'), (words = ''), (kind = 'number'), (clean = false)));
   const answer = (holds: boolean | ((content: string) => boolean)) => {
     seen.length = 0;
     let readings = 0;
@@ -109,7 +110,7 @@ describe('the independent check, with node:test', () => {
       const good = /"result": 8/.test(content);
       readings += tool === 'read_result' ? 1 : 0;
       // Without an answer from the author, the later readings decide whether the first one stands.
-      const agrees = readings === 1 || (typeof holds === 'function' ? holds('') : holds);
+      const agrees = !clean && (readings === 1 || (typeof holds === 'function' ? holds('') : holds));
       if (tool === 'read_result') return call(tool, { correct: '8', correct_kind: kind, found: '', verdict: good || !agrees ? 'right' : 'wrong', wrong_part: '"result": 6', missing_part: '', why: '4 doubled is 8.' });
       return call(tool, { working: '', input_valid: true, evidence_exact: true, claim_holds: typeof holds === 'function' ? holds(content) : holds, why: '' });
     });
@@ -136,6 +137,9 @@ describe('the independent check, with node:test', () => {
     const first = await testIndependently(input());
     expect(first.faults).toHaveLength(1);
     expect((await testIndependently(input(first, { answer: 'It is fine.' }))).faults).toHaveLength(1);
+    // The author's words clear it only when a reader who has not seen them no longer finds it either.
+    expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(1);
+    clean = true;
     expect((await testIndependently(input(first, { answer: 'It adds two on purpose.' }))).faults).toHaveLength(0);
   }, 30_000);
 
@@ -165,6 +169,18 @@ describe('the independent check, with node:test', () => {
     });
     expect(await testIndependently(input())).toMatchObject({ status: 'passed', held: ['P1'], open: [] });
     expect(lists).toBe(1);
+  }, 30_000);
+
+  it('keeps the last point of a cut-off list when it arrived whole, and asks about comments once', async () => {
+    await project('x + 2');
+    answer(true);
+    const reply = mocked.getMockImplementation()!;
+    const whole = JSON.stringify({ asked: ASKED, requirement: 'It doubles a number.', example: '4', expected: '8' });
+    mocked.mockImplementation(async (...args) => ((args[2] as ToolSpec[])[0]?.name === 'points_to_check' ? call('points_to_check', { points: `[${whole},${whole}` }) : reply(...args)));
+    const first = await testIndependently(input());
+    expect(first.points).toHaveLength(2);
+    await testIndependently(input(first));
+    expect(seen.filter((item) => item.tool === 'where_demands_are')).toHaveLength(1);
   }, 30_000);
 
   it('lists no demand the person did not make', async () => {

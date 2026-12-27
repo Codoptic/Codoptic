@@ -2196,12 +2196,14 @@ export class CodeAgentLoop {
     // A PreToolUse hook decides about a call before it runs, so a tool one covers waits its turn. The test is the hook, not the
     // setting: every run has the setting, mostly empty, and while its presence was the test no run ever did two things at once.
     const hooked = (tool: string) => (ctx.userHooks?.hooks?.PreToolUse ?? []).some((entry) => matcherCovers(entry.matcher, tool));
-    const eligible = turn.toolCalls
+    const lead = turn.toolCalls;
+    // From the first call that can change something on, each call waits for the ones before it: a read sent after an edit has to
+    // see that edit, and started early it showed the file as it was.
+    const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !PARALLEL_SAFE_TOOLS.has(call.name));
+    const eligible = (stop === -1 ? lead : lead.slice(0, stop))
       .filter((call) => PARALLEL_SAFE_TOOLS.has(call.name) && !hooked(call.name) && tools.some((tool) => tool.name === call.name));
     // Helpers asked for in one turn work at the same time, which spawn_subagent promises the model. Only those with nothing
     // but reads and other helpers before them: a helper sent after an edit must see that edit. A read after a helper waits.
-    const lead = turn.toolCalls;
-    const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !PARALLEL_SAFE_TOOLS.has(call.name));
     const helpers = (stop === -1 ? lead : lead.slice(0, stop)).filter((call) => call.name === 'spawn_subagent' && !hooked(call.name) && tools.some((tool) => tool.name === call.name));
     const firstHelper = helpers.length ? turn.toolCalls.indexOf(helpers[0]!) : Infinity;
     const reads = eligible.filter((call) => turn.toolCalls.indexOf(call) < firstHelper);

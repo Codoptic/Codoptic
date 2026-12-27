@@ -116,7 +116,8 @@ export async function recordShellChanges(ctx: CodeAgentContext, before: ShellSna
     // The command wiped another conversation's uncommitted work (a checkout, a stash, an rm). The text is put back, once.
     if (wasDirty && previous !== null) {
       const taken = notYetTold(ctx, takesOut(ctx, file, previous, now ?? ''));
-      if (taken.length) {
+      // Written again since it was looked at: that is someone at work, and is left alone.
+      if (taken.length && (await safeReadTextFile(ctx.root, file)) === now) {
         await fs.mkdir(path.dirname(path.join(ctx.root, file)), { recursive: true });
         await fs.writeFile(path.join(ctx.root, file), previous, 'utf8');
         keptForOthers.push(...taken);
