@@ -249,7 +249,8 @@ function paintBackdrop(ctx: CanvasRenderingContext2D, w: number, h: number, dark
 }
 
 function ConstellationStage({ report, dark, reduced, phone, preview, picked, onPick, replayToken }: StageProps) {
-  const days = report.days;
+  // The picker's small picture holds a few figures, not a year of them.
+  const days = useMemo(() => (preview ? report.days.slice(-20) : report.days), [preview, report.days]);
   const memo = useRef<{ days: UsageDay[]; key: string; sky: SkyLayout } | null>(null);
   const backdrop = useRef<{ key: string; canvas: HTMLCanvasElement | null } | null>(null);
 

@@ -53,6 +53,24 @@ function sampleLevel(layout: TerrainLayout, u: number, v: number): number {
   return top * (1 - tv) + bottom * tv;
 }
 
+/** How far the flat land goes on beside the days, and before and after them, in cells. */
+const SIDE = 60;
+const BEYOND = 60;
+
+/** Grid lines across one direction: fine over the days, one a cell outside them, and wide apart far out. */
+function groundLine(cells: number, sub: number, past: number): number[] {
+  const out: number[] = [];
+  for (let at = 1; at <= past; at += at < 14 ? 1 : 4) out.push(at);
+  return [...out.map((at) => -at).reverse(), ...Array.from({ length: cells * sub + 1 }, (_, i) => i / sub), ...out.map((at) => cells + at)];
+}
+
+/** The height of the land: the days' ridges, and slopes that run out to flat ground around them. */
+function landLevel(layout: TerrainLayout, u: number, v: number): number {
+  const past = Math.max(0, -u, u - TERRAIN_COLS) + Math.max(0, -v, v - layout.rows);
+  const inside = sampleLevel(layout, Math.min(TERRAIN_COLS, Math.max(0, u)), Math.min(layout.rows, Math.max(0, v)));
+  return past >= 2 ? 0 : inside * smooth(1 - past / 2);
+}
+
 function canvasTexture(width: number, height: number, paint: (ctx: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -99,8 +117,11 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
   const SUB = phone ? 3 : 4;
   const cols = TERRAIN_COLS;
   const rows = layout.rows;
-  const nx = cols * SUB + 1;
-  const nz = rows * SUB + 1;
+  // Flat land runs on past the days on every side, so the ground has no edge. It carries no ridge: only a day may rise.
+  const us = groundLine(cols, SUB, SIDE);
+  const vs = groundLine(rows, SUB, BEYOND);
+  const nx = us.length;
+  const nz = vs.length;
   const vertexCount = nx * nz;
   const positions = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3);
   const surfaceColours = new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3);
@@ -130,12 +151,13 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
   const tint = new THREE.Color();
   for (let iz = 0; iz < nz; iz++) {
     for (let ix = 0; ix < nx; ix++) {
-      const u = ix / SUB;
-      const v = iz / SUB;
-      const level = sampleLevel(layout, u, v);
-      const cc = Math.min(cols - 1, Math.floor(u));
-      const rr = Math.min(rows - 1, Math.floor(v));
-      hue.set(kindHue(layout.kind[rr * cols + cc] ?? 'other', dark));
+      const u = us[ix]!;
+      const v = vs[iz]!;
+      const level = landLevel(layout, u, v);
+      const cc = Math.min(cols - 1, Math.max(0, Math.floor(u)));
+      const rr = Math.min(rows - 1, Math.max(0, Math.floor(v)));
+      const outside = u < 0 || u > cols || v < 0 || v > rows;
+      hue.set(outside ? (dark ? '#5b2a86' : '#c98bb4') : kindHue(layout.kind[rr * cols + cc] ?? 'other', dark));
       const t = smooth(level);
       // Surface: the ground, lit a little by its height.
       tint.copy(low).lerp(hue, dark ? 0.02 + 0.1 * t * t : 0.04 + 0.16 * t * t);
@@ -172,11 +194,11 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     const arr = positions.array as Float32Array;
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
-        const u = ix / SUB;
-        const v = iz / SUB;
+        const u = us[ix]!;
+        const v = vs[iz]!;
         const k = at(ix, iz) * 3;
         arr[k] = u - cols / 2;
-        arr[k + 1] = RIDGE * Math.pow(sampleLevel(layout, u, v), 1.05) * grow;
+        arr[k + 1] = RIDGE * Math.pow(landLevel(layout, u, v), 1.05) * grow;
         arr[k + 2] = -v;
       }
     }
@@ -361,7 +383,8 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
       ndc.set(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const hit = raycaster.intersectObject(surface)[0];
-      if (!hit) return null;
+      // The flat land around the days is no day.
+      if (!hit || Math.abs(hit.point.x) > cols / 2 || hit.point.z > 0 || -hit.point.z > rows) return null;
       const col = Math.min(cols - 1, Math.max(0, Math.floor(hit.point.x + cols / 2)));
       const row = Math.min(rows - 1, Math.max(0, Math.floor(-hit.point.z)));
       const day = layout.dayAt[row * cols + col] ?? -1;
