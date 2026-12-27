@@ -19,7 +19,10 @@ import { ago, money, tokens, until, useNow } from './parts';
 import { ChangesSheet } from './ChangesSheet';
 import { addWords, RunScreen } from './RunScreen';
 import { Away, useAway } from './Away';
-import { addressOf, placeFrom, type Place, type Tab } from './place';
+import { addressOf, placeFrom, type Place, type SettingsPage, type Tab } from './place';
+import { Projects } from './project/Projects';
+import { ProjectScreen } from './project/ProjectScreen';
+import { SettingsLinks, SettingsScreen } from './settings/SettingsScreen';
 import { useDraft } from './useDraft';
 import { useVisibleView, visibleStyle } from './viewport';
 import { LineState, Waiting } from './parts';
@@ -109,7 +112,11 @@ export function PhoneApp() {
   return (
     <>
       {place.run && feed ? (
-        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
+        <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} held={queue.held} onHold={queue.hold} onDiscard={queue.discard} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} onProject={(view) => run?.projectId && go({ tab: 'sessions', run: null, project: { id: run.projectId, name: run.project, view } })} />
+      ) : place.project ? (
+        <ProjectScreen project={place.project} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onView={(view) => go({ ...place, project: { ...place.project!, view } }, true)} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} />
+      ) : place.settings ? (
+        <SettingsScreen page={place.settings} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'more', run: null }))} />
       ) : place.tab === 'new' ? (
         <NewSession live={live} full={Boolean(home?.access?.full)} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />
       ) : (
@@ -129,7 +136,7 @@ export function PhoneApp() {
                 <Today home={home} />
               </div> : <Waiting onRetry={reconnect} />}
             </>}
-            {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
+            {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} onSettings={(settings) => go({ tab: 'more', run: null, settings })} onProject={(project) => go({ tab: 'sessions', run: null, project: { ...project, view: 'files' } })} />}
           </main>
           <nav aria-label="Main" className="grid shrink-0 grid-cols-3 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
             {TABS.map(({ id, label, icon: Icon }) => {
@@ -292,7 +299,7 @@ function Alerts({ live, able }: { live: boolean; able: Notify['able'] }) {
   );
 }
 
-function More({ notify: { push, able, busy, error, toggle }, access, live, onSaid }: { notify: Notify; access: HomeView['access'] | undefined; live: boolean; onSaid: (result: ActResult) => void }) {
+function More({ notify: { push, able, busy, error, toggle }, access, live, onSaid, onSettings, onProject }: { notify: Notify; access: HomeView['access'] | undefined; live: boolean; onSaid: (result: ActResult) => void; onSettings: (page: SettingsPage) => void; onProject: (project: { id: string; name: string }) => void }) {
   const [theme, setTheme] = useState<'system' | 'light' | 'dark'>('system');
   useEffect(() => {
     const saved = localStorage.getItem('codoptic:phone-theme');
@@ -307,6 +314,11 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
   return (
     <div className="space-y-8 pt-1">
       {access?.possible && <Access full={access.full} live={live} onSaid={onSaid} />}
+      <Projects onOpen={onProject} />
+      <section aria-labelledby="settings" className="space-y-3">
+        <h2 id="settings" className="text-base font-semibold text-ink-100">Settings</h2>
+        <SettingsLinks onOpen={onSettings} />
+      </section>
       <Diagrams />
       <section aria-labelledby="notify" className="space-y-3">
         <h2 id="notify" className="text-base font-semibold text-ink-100">Notifications</h2>
@@ -323,7 +335,7 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
       </section>
       <section aria-labelledby="access" className="space-y-3">
         <h2 id="access" className="text-base font-semibold text-ink-100">This phone</h2>
-        <p className="text-sm leading-5 text-ink-300">Paired as {push?.name ?? 'a phone'}. It locks after 30 minutes without use. Remove it on your Mac under Settings, then Phone. The typed terminal, API keys and settings stay on your Mac.</p>
+        <p className="text-sm leading-5 text-ink-300">Paired as {push?.name ?? 'a phone'}. It locks after 30 minutes without use. Remove it on your Mac under Settings, then Phone. Browser and Mac app settings stay on your Mac.</p>
         <Button icon={Lock} className="min-h-12 w-full !text-base" onClick={() => void lock()}>Lock now</Button>
       </section>
     </div>

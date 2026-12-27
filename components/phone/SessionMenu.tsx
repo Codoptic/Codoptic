@@ -1,15 +1,18 @@
 'use client';
 
-import { Archive, ArchiveRestore, Bell, BellOff, CircleHelp, Pencil, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Bell, BellOff, CircleHelp, Folder, GitBranch, Pencil, SquareTerminal, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Dialog } from '@/components/ui';
 import type { ActResult, RunView } from '@/lib/remote/types';
 import { send } from './connection';
+import type { ProjectView } from './place';
 
 const ROW = 'flex min-h-14 w-full items-center gap-3.5 rounded-xl px-3 text-left text-base text-ink-100 active:bg-ink-800 disabled:opacity-50';
 
+const PROJECT = [{ view: 'files', label: 'Files', icon: Folder }, { view: 'git', label: 'Git', icon: GitBranch }, { view: 'terminal', label: 'Terminal', icon: SquareTerminal }] as const;
+
 /** What can be done with the conversation itself. Its name and its place in the list are the same on the Mac. */
-export function SessionMenu({ run, live, onAside, onClose, onSaid, onGone }: { run: RunView; live: boolean; onAside: () => void; onClose: () => void; onSaid: (result: ActResult) => void; onGone: () => void }) {
+export function SessionMenu({ run, live, onProject, onAside, onClose, onSaid, onGone }: { run: RunView; live: boolean; onProject: (view: ProjectView) => void; onAside: () => void; onClose: () => void; onSaid: (result: ActResult) => void; onGone: () => void }) {
   const [step, setStep] = useState<'menu' | 'rename' | 'remove'>('menu');
   const [title, setTitle] = useState(run.title);
   const [busy, setBusy] = useState(false);
@@ -42,6 +45,11 @@ export function SessionMenu({ run, live, onAside, onClose, onSaid, onGone }: { r
   return (
     <Dialog key="menu" title={run.title} description={run.project} onClose={onClose}>
       <div className="-mx-3 -my-1">
+        {run.projectId && (
+          <div className="mb-1 grid grid-cols-3 gap-2 px-3 pb-2">
+            {PROJECT.map(({ view, label, icon: Icon }) => <button key={view} type="button" onClick={() => { onClose(); onProject(view); }} className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl bg-ink-850 text-sm text-ink-100 active:bg-ink-800"><Icon size={20} aria-hidden className="text-accent" />{label}</button>)}
+          </div>
+        )}
         <button type="button" className={ROW} onClick={() => { onClose(); onAside(); }}><CircleHelp size={20} aria-hidden className="text-accent" />Ask on the side</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => void act({ do: 'watch', on: !run.watching })}>{run.watching ? <BellOff size={20} aria-hidden className="text-ink-400" /> : <Bell size={20} aria-hidden className="text-ink-400" />}{run.watching ? 'Stop telling me when it finishes' : 'Tell me when this finishes'}</button>
         <button type="button" className={ROW} disabled={!live} onClick={() => setStep('rename')}><Pencil size={20} aria-hidden className="text-ink-400" />Rename</button>

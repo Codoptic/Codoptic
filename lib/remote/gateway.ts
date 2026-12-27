@@ -25,6 +25,9 @@ const MEDIA_BODY = 15 * 1024 * 1024;
 const MEDIA = /^\/api\/phone\/transcribe$/;
 /** A message may carry five pictures and five files of up to 10 MB each, as base64 inside JSON. Only start and act take this. */
 const MESSAGE_BODY = 90 * 1024 * 1024;
+/** A file edited on the phone, sent whole. */
+const FILE_BODY = 3 * 1024 * 1024;
+const FILES = /^\/api\/phone\/projects\/[a-f0-9]{16}\/files$/;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
@@ -38,9 +41,17 @@ const APP_GET = [
   /^\/api\/phone\/research\/[^/]{1,200}$/,
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
+  // A project on this Mac, by its id: its files, its git state and its pull request. Paths travel in the query.
+  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|find|git|diff|pull)$/,
+  /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/stream)?$/,
+  /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/];
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
+  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git)$/,
+  /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
+  /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
+];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
 
@@ -170,12 +181,13 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse, optio
 
 function readRequest(req: http.IncomingMessage, pathname: string): Promise<Buffer> {
   if (MESSAGE.test(pathname)) return readBody(req, MESSAGE_BODY, 120_000);
+  if (FILES.test(pathname)) return readBody(req, FILE_BODY, 60_000);
   return MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000);
 }
 
 /** A passkey confirmation counts for the one request it was made for, once. */
 function confirmedFor(pathname: string, body: Buffer | undefined, token: string): Record<string, string> {
-  if (pathname !== '/api/phone/act' || !body) return {};
+  if ((pathname !== '/api/phone/act' && pathname !== '/api/phone/settings/keys') || !body) return {};
   try {
     const request: unknown = JSON.parse(body.toString('utf8')).toolCallId;
     return typeof request === 'string' && takeConfirmed(token, request) ? { [CONFIRMED_HEADER]: encodeURIComponent(request) } : {};

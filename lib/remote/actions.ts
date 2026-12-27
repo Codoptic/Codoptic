@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { projectIdOf } from './projectId';
 import path from 'node:path';
 import { z } from 'zod';
 import { archiveConversations, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
@@ -262,12 +262,11 @@ async function answerFor(action: Extract<Act, { do: 'answer' }>): Promise<ActRes
   return result.ok ? yes('Answered. The agent is carrying on.', result.runId) : no(result.reason, `Your answer is saved, but the run did not start. ${result.message}`);
 }
 
-const projectId = (root: string) => createHash('sha256').update(root).digest('hex').slice(0, 16);
 /** Where tests and tools put throwaway folders. They are work of the moment, not projects to choose. */
 const THROWAWAY = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
 const throwaway = (root: string) => THROWAWAY.some((folder) => root.startsWith(`${folder}/`));
 
-const asProject = (root: string): PhoneProject & { root: string } => ({ id: projectId(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root });
+const asProject = (root: string): PhoneProject & { root: string } => ({ id: projectIdOf(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root });
 
 /** The folders a phone may start work in, last used first: those used on this Mac, and those chosen or made from the phone. */
 export async function phoneProjects(): Promise<Array<PhoneProject & { root: string }>> {
@@ -279,6 +278,9 @@ export async function phoneProjects(): Promise<Array<PhoneProject & { root: stri
   const there = await Promise.all(roots.map((root) => stat(root).then((info) => info.isDirectory(), () => false)));
   return roots.filter((_, index) => there[index]).map(asProject);
 }
+
+/** The project a phone names. It never sends a path to a folder, only an id this list gave it. */
+export const projectOf = async (id: string): Promise<(PhoneProject & { root: string }) | null> => (await phoneProjects()).find((item) => item.id === id) ?? null;
 
 /** A folder chosen on the phone, or a new one, becomes a project of this Mac. */
 export async function openProject(action: z.infer<typeof FolderAction>): Promise<ActResult> {

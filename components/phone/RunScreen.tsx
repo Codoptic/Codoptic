@@ -8,6 +8,7 @@ import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import type { ProjectView } from './place';
 import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
 import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
 import { brief, doing } from './brief';
@@ -45,7 +46,7 @@ const WHEN_ENDED = [
 ] as const;
 
 /** `held` is the app's queue of messages waiting for the line: this screen shows its own and sends new ones into it. */
-export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold, onDiscard, onRetry, onBack, onGone, onNeed, onSaid }: { run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; line: Line; heardAt: number | null; held: Held[]; onHold: (runId: string, sessionId: string, text: string) => void; onDiscard: (sessionId: string) => void; onRetry: () => void; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
+export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold, onDiscard, onRetry, onBack, onGone, onNeed, onSaid, onProject = () => undefined }: { onProject?: (view: ProjectView) => void; run: RunView | null; feed: RunFeedState; needs: NeedView[]; live: boolean; line: Line; heardAt: number | null; held: Held[]; onHold: (runId: string, sessionId: string, text: string) => void; onDiscard: (sessionId: string) => void; onRetry: () => void; onBack: () => void; onGone: () => void; onNeed: (need: NeedView) => void; onSaid: (result: ActResult) => void }) {
   const now = useNow(1_000);
   const view = useVisibleView();
   const box = useRef<HTMLDivElement>(null);
@@ -270,7 +271,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       )}
       {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
       {journal && <JournalSheet rounds={rounds} onClose={() => setJournal(false)} />}
-      {menu && run && <SessionMenu run={run} live={live} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
+      {menu && run && <SessionMenu run={run} live={live} onProject={onProject} onAside={() => setAsking(true)} onClose={() => setMenu(false)} onSaid={onSaid} onGone={onGone} />}
       {asking && <SideQuestion runId={feed.runId} live={live} onClose={() => setAsking(false)} />}
       {commanding && run && <CommandSheet run={run} live={live} usage={usageText(run, now)} onClose={() => setCommanding(false)} onChanges={() => setChanges(true)} onSaid={onSaid} />}
       {working && <TasksSheet runId={feed.runId} tasks={tasks.running} live={live} onClose={() => setWorking(false)} onSaid={onSaid} reload={tasks.reload} />}

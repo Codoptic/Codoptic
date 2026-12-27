@@ -47,6 +47,8 @@ export interface RunView {
   runId: string;
   sessionId: string;
   project: string;
+  /** Names the project for its files, git and terminal. */
+  projectId?: string;
   /** It works in its conversation's own copy of the project. */
   ownCopy?: boolean;
   /** Its conversation is put away under Archived. */
