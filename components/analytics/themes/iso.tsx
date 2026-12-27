@@ -144,7 +144,7 @@ function carsFor(L: IsoLayout, dark: boolean): Car[] {
     add('v', L.perD + AVENUE / 2 - 0.5, L.V, 5);
     add('u', 7 + AVENUE / 2 - 0.5, L.U, 6);
   } else {
-    for (const lane of [1, 3, 5]) add('u', lane - 0.5, L.U, Math.max(2, Math.round(L.U / 8)));
+    for (const lane of [1, 3, 5]) add('u', lane - 0.5, L.U, Math.max(1, Math.round(L.U / 6)));
   }
   return out;
 }
@@ -287,11 +287,12 @@ function drawTree(ctx: CanvasRenderingContext2D, L: IsoLayout, x: number, y: num
 
 function drawCar(ctx: CanvasRenderingContext2D, L: IsoLayout, car: Car, x: number, y: number, dark: boolean) {
   const angle = car.axis === 'u' ? Math.atan2(L.th / 2, L.tw / 2) : Math.atan2(-L.th / 2, L.tw / 2);
-  const cw = L.tw * 0.5;
-  const chh = L.tw * 0.22;
+  // A few days make large tiles, and a car half a tile long would be as big as a tower's roof.
+  const cw = Math.min(L.tw * 0.42, 17);
+  const chh = cw * 0.44;
   ctx.save();
   ctx.translate(x, y);
-  ctx.rotate(angle * car.dir);
+  ctx.rotate(car.dir > 0 ? angle : angle + Math.PI);
   ctx.fillStyle = dark ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.18)';
   ctx.beginPath();
   ctx.roundRect(-cw / 2 + 1, -chh / 2 + 2, cw, chh, chh * 0.4);
