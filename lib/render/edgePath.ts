@@ -28,8 +28,8 @@ const MAX_EDGE_LANE_OFFSET = 42;
 const EDGE_CLEARANCE = 18;
 const OBSTACLE_PADDING = 8;
 const TURN_PENALTY = 36;
-const LOCAL_OBSTACLE_MARGIN = 180;
-const ROUTING_OBSTACLE_CAP = 24;
+const LOCAL_OBSTACLE_MARGIN = 400;
+const ROUTING_OBSTACLE_CAP = 60;
 const GRID_ROUTE_STATE_LIMIT = 4_000;
 
 interface Bounds {
@@ -415,10 +415,6 @@ function sideNormal(side: Side): Point {
   }
 }
 
-function sideAxis(side: Side): Axis {
-  return side === 'left' || side === 'right' ? 'horizontal' : 'vertical';
-}
-
 function sideAnchor(rect: LayoutRect, side: Side, reference: Point): Point {
   const inset = Math.min(10, rect.width / 3, rect.height / 3);
   if (side === 'left' || side === 'right') {
@@ -711,29 +707,22 @@ function orthogonalizePolyline(points: Point[], preserveCollinear = false): Poin
   return preserveCollinear ? compactPoints(out) : removeCollinear(out);
 }
 
-function applyLane(points: Point[], laneOffset: number): Point[] {
-  if (Math.abs(laneOffset) < EPSILON || points.length < 2) return points;
-  const start = points[0]!;
-  const end = points[points.length - 1]!;
-  const axis = directAxis(start, end);
-  if (axis === 'vertical') {
-    const laneX = start.x + laneOffset;
-    return removeCollinear([
-      start,
-      { x: laneX, y: start.y },
-      ...points.slice(1, -1).map((point) => ({ ...point, x: point.x + laneOffset })),
-      { x: laneX, y: end.y },
-      end,
-    ]);
-  }
-  const laneY = start.y + laneOffset;
-  return removeCollinear([
-    start,
-    { x: start.x, y: laneY },
-    ...points.slice(1, -1).map((point) => ({ ...point, y: point.y + laneOffset })),
-    { x: end.x, y: laneY },
-    end,
-  ]);
+/** Moves the point where a line meets a box along that side, so lines that share the side do not share the point. */
+function alongSide(point: Point, rect: LayoutRect, side: Side, offset: number): Point {
+  const inset = Math.min(10, rect.width / 3, rect.height / 3);
+  return side === 'left' || side === 'right'
+    ? { x: point.x, y: clamp(point.y + offset, rect.y + inset, rect.y + rect.height - inset) }
+    : { x: clamp(point.x + offset, rect.x + inset, rect.x + rect.width - inset), y: point.y };
+}
+
+/** Moves the long middle run of a line into its own lane, unless that takes it through a box. */
+function inLane(points: Point[], offset: number, obstacles: Obstacle[]): Point[] {
+  if (Math.abs(offset) < EPSILON || points.length !== 4) return points;
+  const [a, b, c, d] = points as [Point, Point, Point, Point];
+  const upright = Math.abs(b.x - c.x) < EPSILON;
+  const move = (point: Point): Point => (upright ? { x: point.x + offset, y: point.y } : { x: point.x, y: point.y + offset });
+  const moved = [a, move(b), move(c), d];
+  return pathIntersections(moved, obstacles) > pathIntersections(points, obstacles) ? points : moved;
 }
 
 function scorePath(
@@ -779,26 +768,34 @@ function automaticRoute(
   const sourceCenter = center(sourceRect);
   const targetCenter = center(targetRect);
   const preferredAxis = directAxis(sourceCenter, targetCenter);
+  const own = [
+    { id: sourceId, rect: sourceRect, holds: targetRect },
+    { id: targetId, rect: targetRect, holds: sourceRect },
+  ]
+    .filter(({ rect, holds }) => !insideRect(center(holds), rect))
+    .map(({ id, rect }) => ({ id, rect: expandedRect(rect, OBSTACLE_PADDING) }));
   let best: { points: Point[]; score: number } | null = null;
 
   for (const [[sourceSide, targetSide], sideRank] of sidePairs(sourceRect, targetRect).map(
     (pair, index) => [pair, index] as const,
   )) {
-    const start = sideAnchor(sourceRect, sourceSide, targetCenter);
-    const end = sideAnchor(targetRect, targetSide, sourceCenter);
+    const start = alongSide(sideAnchor(sourceRect, sourceSide, targetCenter), sourceRect, sourceSide, laneOffset);
+    const end = alongSide(sideAnchor(targetRect, targetSide, sourceCenter), targetRect, targetSide, laneOffset);
     const startOut = outPoint(start, sourceSide);
     const endOut = outPoint(end, targetSide);
-    const obstacles = collectObstacles(layout, overrides, sourceId, targetId, startOut, endOut);
+    const others = collectObstacles(layout, overrides, sourceId, targetId, startOut, endOut);
+    // Once outside its box a line may not come back through it, nor pass under the box it is going to. Left out of the list,
+    // these two were crossed by 91 of the 222 lines in Codoptic's own diagram. A group is no obstacle to a line that starts inside it.
+    const obstacles = [...own, ...others];
     const simple = simpleRoute(startOut, endOut, obstacles);
     const grid =
-      simple.intersections > 0 && obstacles.length <= 28
+      simple.intersections > 0
         ? gridRoute(startOut, endOut, obstacles)
         : null;
     const middle =
       grid && pathIntersections(grid, obstacles) <= simple.intersections ? grid : simple.points;
-    const lane = laneOffset && sideAxis(sourceSide) === sideAxis(targetSide) ? laneOffset : 0;
-    const points = applyLane(removeCollinear([start, ...middle, end]), lane);
-    const score = scorePath(points, obstacles, preferredAxis, sideRank);
+    const points = removeCollinear([start, ...inLane(middle, laneOffset, obstacles), end]);
+    const score = scorePath(points, others, preferredAxis, sideRank) + pathIntersections(middle, own) * 1_000_000;
     if (!best || score < best.score) best = { points, score };
   }
 
