@@ -37,6 +37,8 @@ class World {
   inFlight = 0;
   ticks = 0;
   finished = false;
+  /** The conversation has a wait, or is in a turn that will leave one. */
+  waiting = false;
   round = 0;
   ctx: CodeAgentContext;
   root: string;
@@ -126,7 +128,13 @@ async function settle(w: World): Promise<void> {
 async function advance(w: World, target: number): Promise<void> {
   for (let guard = 0; Date.now() < target; guard += 1) {
     if (guard > 5_000) throw new Error(`the clock did not reach the target (at ${new Date(Date.now()).toISOString()})`);
-    const next = (await loadWake(SESSION))?.dueAt;
+    let next = (await loadWake(SESSION))?.dueAt;
+    // Between a wake being taken and the next one being saved there is none on disk. On a busy computer the clock then passed a
+    // whole day in one step; the turn is given time to finish first.
+    for (let tries = 0; tries < 100 && next === undefined && w.waiting && !w.finished; tries += 1) {
+      await realDelay(10);
+      next = (await loadWake(SESSION))?.dueAt;
+    }
     // A wake due now (not yet taken) is given a millisecond; the next one is waited for, never passed.
     const stop = next !== undefined && next > Date.now() && next < target ? next : target;
     await vi.advanceTimersByTimeAsync(Math.max(1, stop - Date.now()));
@@ -155,6 +163,7 @@ async function burst(w: World, jobId: string): Promise<void> {
 
 /** Calls the conversation's wait off and stops its watches: what a Stop does. */
 async function stopEverything(w: World): Promise<void> {
+  w.waiting = false;
   await cancelWake(SESSION);
   for (const monitor of await monitorsOf(SESSION)) {
     const stopped = await stopMonitor(SESSION, monitor.id);
@@ -191,6 +200,7 @@ async function start(w: World): Promise<string> {
   const job = startBackgroundJob('npm run watch', undefined, RUN);
   await startMonitor({ id: `mon-${job.jobId}`, sessionId: SESSION, runId: RUN, projectRoot: w.root, projectName: 'sim', reason: 'the dev watch', source: { kind: 'job', jobId: job.jobId } }, monitorDeps(w));
   await armWake({ ...base(), projectRoot: w.root, reason: 'work through the journal', armedAt: Date.now(), dueAt: Date.now() + 5 * MIN, count: 0, quiet: 0 }, deps(w));
+  w.waiting = true;
   await settle(w);
   return job.jobId;
 }
