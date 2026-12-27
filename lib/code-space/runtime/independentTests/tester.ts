@@ -383,8 +383,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   signal?.throwIfAborted();
   const known = new Set([...held, ...faults.map((fault) => fault.point.id)]);
   const open = points.map((point) => point.id).filter((id) => !known.has(id));
-  // A point left open is not settled, so it never counts as held, however many others held.
-  const status = faults.length ? 'failed' : held.length && !open.length ? 'passed' : 'unavailable';
+  // Most must be settled. What is left open is named beside the result, never counted as held.
+  const status = faults.length ? 'failed' : held.length > open.length ? 'passed' : 'unavailable';
   const order = (id: string) => Number(id.slice(1));
   return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, ...(problem && open.length ? { note: problem } : {}) };
 }

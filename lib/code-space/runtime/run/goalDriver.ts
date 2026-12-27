@@ -231,6 +231,8 @@ export async function driveToGoal(input: {
       } else if (outcome.kind === 'unsettled') {
         needsLook = `The independent check could not settle, twice: ${outcome.reason}`.slice(0, 1_000);
         checked = { ...checked, met: false, reason: `${checked.reason}\n${needsLook}` };
+      } else if (outcome.kind === 'held' && outcome.open && checked.met) {
+        checked = { ...checked, reason: `${checked.reason}\nThe independent check held, with points ${outcome.open}.`.slice(0, 3_000) };
       } else if (outcome.kind === 'not_checkable' && checked.met) {
         // Said plainly, so a goal met without a check does not read as one that was checked.
         checked = { ...checked, reason: `${checked.reason}\nNothing here can run the independent check: ${outcome.reason}.`.slice(0, 3_000) };

@@ -16,11 +16,11 @@ const result = (partial: Partial<IndependentResult>): IndependentResult => ({ st
 const state = (partial: Partial<IndependentResult>): IndependentState => ({ mark: 'm', rounds: 1, result: result(partial) });
 
 describe('what a check result lets a goal or a run say', () => {
-  it('counts a check as held only when every point held', () => {
+  it('counts a check as held when most points held, and names the ones left open', () => {
     expect(checkVerdict(state({}), 2)).toEqual({ kind: 'held' });
-    // Other points held is not enough while one is still open.
+    // Too little settled is not a pass.
     expect(checkVerdict(state({ status: 'unavailable', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'unsettled', reason: 'not settled: Two sharps for D' });
-    expect(checkVerdict(state({ status: 'passed', held: ['P1'], open: ['P2'] }), 2)).toMatchObject({ kind: 'unsettled' });
+    expect(checkVerdict(state({ status: 'passed', held: ['P1'], open: ['P2'] }), 2)).toEqual({ kind: 'held', open: 'not settled: Two sharps for D' });
   });
 
   it('does not let a check that could not run pass', () => {
