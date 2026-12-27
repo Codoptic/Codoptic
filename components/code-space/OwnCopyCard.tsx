@@ -1,7 +1,7 @@
 'use client';
 
 import { Bot, FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { Tooltip } from '@/components/ui/Tooltip';
 
@@ -10,6 +10,8 @@ interface CopyStatus {
   from?: string;
   folderKept: boolean;
   changes: Array<{ file: string; added: number; deleted: number }>;
+  /** Unsaved files in the project folder: the copy does not have them. */
+  notInCopy?: string[];
 }
 interface CopyCall {
   ok?: boolean;
@@ -26,6 +28,17 @@ interface CopyCall {
 
 const BUTTON = 'ui-row inline-flex min-h-11 items-center gap-2 rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 
+type CopyAction = 'status' | 'merge' | 'delete' | 'resolve';
+
+async function postCopy(projectRoot: string, sessionId: string, action: CopyAction, extra: Record<string, unknown> = {}): Promise<CopyCall> {
+  const response = await fetch('/api/code-space/session-copy', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ projectRoot, sessionId, action, ...extra }),
+  });
+  return (await response.json().catch(() => ({ error: 'The copy could not be read.' }))) as CopyCall;
+}
+
 /**
  * The end of a run that worked in its own copy: its branch, and three actions on it. Each one goes through the same route, so
  * a merge that conflicts leaves the person's folder as it was and names the files, and a delete asks first when it would lose work.
@@ -34,18 +47,12 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   const [status, setStatus] = useState<CopyStatus | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [unsaved, setUnsaved] = useState<string[] | null>(null);
+  const [notInCopy, setNotInCopy] = useState<string[]>([]);
   // Set by a merge that conflicts, until a merge goes through: the card then offers to have the conversation resolve them.
   const [conflicted, setConflicted] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  const call = async (action: 'status' | 'merge' | 'delete' | 'resolve', extra: Record<string, unknown> = {}): Promise<CopyCall> => {
-    const response = await fetch('/api/code-space/session-copy', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectRoot, sessionId, action, ...extra }),
-    });
-    return (await response.json().catch(() => ({ error: 'The copy could not be read.' }))) as CopyCall;
-  };
+  const call = (action: CopyAction, extra: Record<string, unknown> = {}): Promise<CopyCall> => postCopy(projectRoot, sessionId, action, extra);
 
   // A lost reply can hide a merge that went through, so a merge reads the branch again rather than claim nothing changed.
   const run = async (work: () => Promise<void>, lost: () => Promise<string> = async () => 'The copy could not be reached. Nothing was changed.') => {
@@ -58,6 +65,11 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       setBusy(false);
     }
   };
+
+  // Read as the card opens, so the person sees what the copy lacks before they merge or delete. A failed read shows nothing extra.
+  useEffect(() => {
+    void postCopy(projectRoot, sessionId, 'status').then((answer) => setNotInCopy(answer.status?.notInCopy ?? [])).catch(() => setNotInCopy([]));
+  }, [projectRoot, sessionId]);
 
   const seeChanges = () => run(async () => {
     const answer = await call('status');
@@ -110,6 +122,12 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
         <span>Its work is on branch <span className="font-medium">{branch}</span>.</span>
       </p>
       {removed && <p className="mt-1 text-ink-400">The copy folder was removed. The branch keeps the work.</p>}
+      {notInCopy.length > 0 && (
+        <p className="mt-1 break-words text-warn">
+          {notInCopy.length} unsaved {notInCopy.length === 1 ? 'file in your folder is' : 'files in your folder are'} not in this copy: {notInCopy.slice(0, 8).join(', ')}{notInCopy.length > 8 ? ` and ${notInCopy.length - 8} more` : ''}.
+          {' '}The copy has only what was saved on its branch.
+        </p>
+      )}
       {problem && <p role="status" className="mt-1 text-warn">{problem}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <IconButton icon={FileDiff} label="See the changes" tone="plain" busy={busy} onClick={() => void seeChanges()} />
