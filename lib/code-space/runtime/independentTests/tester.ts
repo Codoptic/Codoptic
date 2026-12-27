@@ -1,3 +1,4 @@
+import { namedDocuments, passageOf, specText, type NamedDocument } from './spec';
 import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/agent/providers';
 import { closePartialJson } from '@/lib/agent/providers/partialJson';
 import type { TerminalCommand } from '../terminalPolicy';
@@ -22,7 +23,7 @@ import { findBench, probeFile, runProbe, showImport, withBench, type TestBench }
  * read out of a function's name. The agent obliged, and pushed a change that showed every rating ten times too high.
  */
 
-export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it, or a comment's. */ asked?: string; }
+export interface Point { id: string; requirement: string; example: string; expected: string; /** The person's words that ask for it, or those of a comment or document they say to follow. */ asked?: string; /** What that document says around those words. */ passage?: string; }
 export interface Fault { point: Point; probe: string; shown: string; evidence: string; why: string }
 export interface IndependentResult {
   /**
@@ -44,11 +45,15 @@ export interface IndependentResult {
   bench?: TestBench;
   /** Whether the request leaves its demands to comments. Settled once. */
   follow?: boolean;
+  /** The documents the request leaves its demands to, by path. Settled once. */
+  documents?: string[];
 }
 
 const MAX_POINTS = 24;
 /** Room kept for demands the first list left out: a full list would push them off again. */
 const MAX_LEFT_OUT = 6;
+/** More of them when the demands are in a document, which holds far more than a request does. */
+const MAX_LEFT_OUT_OF_A_DOCUMENT = 16;
 const AT_ONCE = 5;
 const PROBE_ATTEMPTS = 3;
 /** The most output one reader is given. */
@@ -146,6 +151,26 @@ const COMMENTS_TOOL: ToolSpec = {
 
 const COMMENTS_SYSTEM = `Someone asked for work on software. Usually the request says itself what must be true afterwards. Sometimes it leaves that to comments that are already in the code, as in "make each function do what its comment says".
 Say which it is. Call where_demands_are once.`;
+
+const DOCUMENTS_TOOL: ToolSpec = {
+  name: 'documents_to_follow',
+  description: 'The documents that say what the code must do.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      documents: { type: 'array', items: { type: 'string' }, description: 'The paths of those documents, copied from the list. Empty when none is.' },
+      words: { type: 'string', description: 'The words of the request that say so, copied exactly, 3 to 25 of them. Otherwise empty.' },
+    },
+    required: ['documents', 'words'],
+  },
+};
+
+const DOCUMENTS_SYSTEM = `Someone asked for work on software, and their request names documents in the project. A document counts here only when the request says the code has to do what it describes, as in "rebuild the module from SPEC.md". It does not count when the request asks to write, fix, move or read it, or mentions it for background.
+Say which ones count. Call documents_to_follow once.`;
+
+/** Added when a document is shown. */
+const FOLLOW_DOCUMENTS = `
+- The request leaves what the code must do to the documents shown. What they say about the public functions in the interface is a demand, with "asked" copied from the document. Take the rules, limits, exact values and exact wording they state, and the odd cases before the ordinary ones. What they say about code that is not in the interface gets no point.`;
 
 /** Added when the comments are shown. */
 const FOLLOW_COMMENTS = `
@@ -265,7 +290,7 @@ function pointsIn(input: Record<string, unknown>): Point[] | null {
     .map((row, index) => ({ id: `P${index + 1}`, ...row }));
 }
 
-const describe = (point: Point) => `${point.requirement}\nInput: ${point.example}\nExpected: ${point.expected}`;
+const describe = (point: Point) => `${point.requirement}\nInput: ${point.example}\nExpected: ${point.expected}${point.passage ? `\nWhat the document the request follows says about it, word for word:\n${point.passage}` : ''}`;
 /** A file sent inside a fence is still the file. */
 const unfenced = (reply: string) => (/^```[^\n]*\n([\s\S]*?)\n```/m.exec(reply)?.[1] ?? reply).trim();
 
@@ -361,18 +386,44 @@ export interface TesterInput extends Ask {
   previous?: IndependentResult;
   /** The points agreed before the work began. */
   points?: Point[];
+  /** When it aborts, no further point is begun or finished: what is settled counts, and the rest stays open. */
+  timeUp?: AbortSignal;
   /** What the author answered to the earlier round's faults: weighed for each one that is still there. */
   answer?: string;
 }
 
 const nothing = (status: IndependentResult['status'], note: string, points: Point[] = []): IndependentResult => ({ status, points, held: [], faults: [], open: points.map((point) => point.id), probes: {}, outputs: {}, note });
 
-/** What the author of the checks is shown, and the comments in it that count as demands: none, unless the request says to follow them. */
-async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; before?: TesterInput['before']; previous?: IndependentResult }) {
+/** The documents the request says the code must follow. None unless it names one and says so. */
+async function documentsFor(input: Ask & { root: string; request: string; projectFiles: string[]; written?: ReadonlySet<string>; before?: TesterInput['before']; previous?: IndependentResult }): Promise<NamedDocument[]> {
+  const settled = input.previous?.documents;
+  if (settled && !settled.length) return [];
+  const named = await namedDocuments(input);
+  if (settled || !named.length) return named.filter((item) => settled?.includes(item.path));
+  const chosen = await ask(input, DOCUMENTS_SYSTEM, `The request:\n${input.request}\n\nDocuments it names:\n${named.map((item) => `- ${item.path}`).join('\n')}`, DOCUMENTS_TOOL, (row) => (Array.isArray(row.documents) ? (saidIn(input.request, text(row.words)) ? row.documents.map((item) => text(item)) : []) : null));
+  return named.filter((item) => chosen?.includes(item.path));
+}
+
+/** What the author of the checks is shown, and the comments and documents that count as demands: none, unless the request says to follow them. */
+async function shownFor(input: Ask & { root: string; request: string; projectFiles: string[]; changed: string[]; written?: ReadonlySet<string>; before?: TesterInput['before']; previous?: IndependentResult }) {
   const said = input.previous?.follow !== undefined ? { follow: input.previous.follow } : await ask(input, COMMENTS_SYSTEM, `The request:\n${input.request}`, COMMENTS_TOOL, (row) => (typeof row.in_comments === 'boolean' ? { follow: row.in_comments && saidIn(input.request, text(row.words)) } : null));
   const follow = said?.follow ?? false;
   const interfaces = await interfacesFor({ root: input.root, changed: input.changed, projectFiles: input.projectFiles, request: input.request, before: input.before, comments: follow });
-  return { follow, interfaces, comments: follow ? commentsOf(interfaces) : '', system: follow ? POINTS_SYSTEM + FOLLOW_COMMENTS : POINTS_SYSTEM };
+  const followed = await documentsFor(input);
+  const spec = followed.length ? specText(followed, interfaces) : '';
+  // Where a demand may be quoted from besides the request itself.
+  const elsewhere = [follow ? commentsOf(interfaces) : '', spec].filter(Boolean).join('\n\n');
+  return { follow, interfaces, spec, documents: followed.map((item) => item.path), elsewhere, shown: spec ? `\n\nThe documents the request says to follow:\n${spec}` : '', system: `${POINTS_SYSTEM}${follow ? FOLLOW_COMMENTS : ''}${spec ? FOLLOW_DOCUMENTS : ''}` };
+}
+
+/** The list with what it left out added at the end, and beside each point what its document says about it. */
+async function withLeftOut(input: Ask & { request: string }, points: Point[], from: { shown: string; elsewhere: string; spec: string }): Promise<Point[]> {
+  // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
+  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}${from.shown}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, from.elsewhere));
+  return [...points, ...(left ?? []).slice(0, from.spec ? MAX_LEFT_OUT_OF_A_DOCUMENT : MAX_LEFT_OUT)].map((point, index) => {
+    const passage = passageOf(from.spec, point.asked);
+    return { ...point, id: `P${index + 1}`, ...(passage ? { passage } : {}) };
+  });
 }
 
 /**
@@ -380,30 +431,31 @@ async function shownFor(input: Ask & { root: string; request: string; projectFil
  * specification: told only at the end, it had built 75 minutes on a wrong idea of the format (26 Dec 2026: 5 of 21 outside checks).
  */
 export async function agreePoints(input: Ask & { root: string; request: string; projectFiles: string[]; reference?: string }): Promise<Point[]> {
-  const { interfaces, comments, system } = await shownFor({ ...input, changed: [] });
-  const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
-  const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, comments), true)) ?? [];
+  const { interfaces, elsewhere, shown, spec, system } = await shownFor({ ...input, changed: [] });
+  const known = `The request:\n${input.request}\n\nThe public interface of the code it touches, as it is now. What the request adds is not here yet:\n${interfaces || '(nothing found)'}${shown}${input.reference ? `\n\nWhat the standard it names says, word for word. Take what is valid from here and not from memory:\n${input.reference}` : ''}`;
+  const points = (await ask(input, system, known, POINTS_TOOL, pointsFor(input.request, elsewhere), true)) ?? [];
   if (!points.length) return [];
-  // A demand left off this list is never checked. Live: "both staves for guitar", the request's own second sentence, was left off.
-  const left = await ask(input, LEFT_OUT_SYSTEM, `The request:\n${input.request}\n\nThe list:\n${points.map((point) => `- ${point.requirement}`).join('\n')}`, POINTS_TOOL, pointsFor(input.request, comments));
-  return [...points, ...(left ?? []).slice(0, MAX_LEFT_OUT)].map((point, index) => ({ ...point, id: `P${index + 1}` }));
+  return withLeftOut(input, points, { shown, elsewhere, spec });
 }
 
 export async function testIndependently(input: TesterInput): Promise<IndependentResult> {
   const { root, request, signal, previous } = input;
   const bench = previous?.bench ?? (await findBench(root, input));
   if (!bench) return nothing('no_runner', 'This kind of project has no test runner the independent check can use.');
-  const { follow, interfaces, comments, system } = await shownFor(input);
+  const { follow, interfaces, elsewhere, shown: documentsShown, spec, documents, system } = await shownFor(input);
   let madeUp = false;
-  const read = pointsFor(request, comments);
-  const points = previous?.points.length ? previous.points : input.points?.length ? input.points : await ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
+  const read = pointsFor(request, elsewhere);
+  const agreed = previous?.points.length ? previous.points : input.points?.length ? input.points : null;
+  const listed = agreed ?? await ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}${documentsShown}`, POINTS_TOOL, (row) => {
     const asked = read(row);
     madeUp = !asked && Boolean(pointsIn(row)?.length);
     return asked;
   });
-  if (!points && madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
-  if (!points) return nothing('unavailable', 'The model did not list anything to check.');
-  if (!points.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
+  if (!listed && madeUp) return nothing('nothing_to_check', 'What was listed is not something the request asks for.');
+  if (!listed) return nothing('unavailable', 'The model did not list anything to check.');
+  if (!listed.length) return nothing('nothing_to_check', 'The request changes nothing that can be seen by calling the code.');
+  // One list out of a whole document leaves most of it out, so what is missing is asked for once.
+  const points = agreed || !spec ? listed : await withLeftOut(input, listed, { shown: documentsShown, elsewhere, spec });
 
   const held: string[] = [];
   const faults: Fault[] = [];
@@ -411,14 +463,16 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const probes: Record<string, string> = {};
   const outputs: Record<string, string> = {};
   let problem = '';
-  await withBench(root, bench, () => eachAtOnce(points, AT_ONCE, async (point) => {
+  const { timeUp } = input;
+  const within = timeUp ? { ...input, signal: signal ? AbortSignal.any([signal, timeUp]) : timeUp } : input;
+  const settle = async (point: Point) => {
     let probe = previous?.probes[point.id] ?? '';
     let shown: string | null = null;
     let output = '';
     for (let attempt = 0; attempt < PROBE_ATTEMPTS && shown === null; attempt += 1) {
-      signal?.throwIfAborted();
-      if (!probe || attempt) probe = await writeProbe(input, { request, interfaces, bench, point, broken: probe ? { code: probe, output } : undefined });
-      ({ shown, output } = await runProbe(root, bench, point.id, probe, signal, input.terminal));
+      within.signal?.throwIfAborted();
+      if (!probe || attempt) probe = await writeProbe(within, { request, interfaces, bench, point, broken: probe ? { code: probe, output } : undefined });
+      ({ shown, output } = await runProbe(root, bench, point.id, probe, within.signal, input.terminal));
     }
     if (shown === null) return void (problem = output.slice(-600));
     probes[point.id] = probe;
@@ -428,13 +482,13 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       const fault = previous.faults.find((item) => item.point.id === point.id);
       if (!fault) return;
       const seen = { request, interfaces, point, probe, shown };
-      const still = input.answer ? await survives(input, seen, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
+      const still = input.answer ? await survives(within, seen, { verdict: 'wrong', evidence: fault.evidence, why: fault.why }, input.answer) : { holds: true };
       // Two readers found this fault. The author's own words alone do not clear it: someone who has not read them must no longer see it.
-      if (still?.holds !== false || (await readResult(input, seen))?.verdict === 'wrong') faults.push(fault);
+      if (still?.holds !== false || (await readResult(within, seen))?.verdict === 'wrong') faults.push(fault);
       return;
     }
     const what = { request, interfaces, point, probe, shown };
-    const reading = await readResult(input, what);
+    const reading = await readResult(within, what);
     if (reading?.verdict === 'right') held.push(point.id);
     // A probe that does not show its point is written anew next time.
     if (reading?.verdict === 'cannot_tell') delete probes[point.id];
@@ -442,12 +496,21 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     if (reading.kind && reading.kind !== 'other') kinds.set(point.id, reading.kind);
     // Read again by someone who does not know the first reading, and a third time when the two differ. Asked instead to refute the
     // complaint, a model found an excuse for 7 of 12 true ones; read afresh, 12 of 16 true ones and none of 16 false ones were called wrong.
-    const second = await readResult(input, what);
-    const third = second?.verdict === 'wrong' ? null : await readResult(input, what);
+    const second = await readResult(within, what);
+    const third = second?.verdict === 'wrong' ? null : await readResult(within, what);
     const others = [second?.verdict, third?.verdict];
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
     else if (others.every((verdict) => verdict === 'cannot_tell')) delete probes[point.id];
+  };
+  await withBench(root, bench, () => eachAtOnce(points, AT_ONCE, async (point) => {
+    try {
+      await settle(point);
+    } catch (error) {
+      // Out of time, with the run still going: this point stays open and those already settled count.
+      if (!timeUp?.aborted || signal?.aborted) throw error;
+      problem ||= 'There was no time left for every point.';
+    }
   }));
   signal?.throwIfAborted();
   // What was like this before the run is a fault only when the person asked for it to change.
@@ -478,7 +541,7 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   // Most must be settled. What is left open is named beside the result, never counted as held.
   const status = faults.length ? 'failed' : held.length > open.length ? 'passed' : 'unavailable';
   const order = (id: string) => Number(id.slice(1));
-  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, follow, ...(problem && open.length ? { note: problem } : {}) };
+  return { status, points, held: held.sort((a, b) => order(a) - order(b)), faults: faults.sort((a, b) => order(a.point.id) - order(b.point.id)), open, probes, outputs, bench, follow, documents, ...(problem && open.length ? { note: problem } : {}) };
 }
 
 async function eachAtOnce<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {

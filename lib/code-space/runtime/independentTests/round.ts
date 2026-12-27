@@ -14,6 +14,8 @@ import { faultReport, testIndependently, type IndependentResult } from './tester
 export const RUN_ROUNDS = 2;
 export const GOAL_ROUNDS = 4;
 const ROUND_LIMIT_MS = 8 * 60_000;
+/** After that, time to finish what was found: comparing the faults with how it was before. */
+const WIND_UP_MS = 2 * 60_000;
 const EARLIER_CHARS = 6_000;
 const CODE = /\.(?:[cm]?[jt]sx?|py)$/;
 
@@ -55,7 +57,8 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
   const status = (title: string, state: 'running' | 'success' | 'warning') => ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:independent`, title, phase: 'independent_check', status: state, createdAt: Date.now() } });
   await status('Checking the result against your request', 'running');
   await ctx.emitRuntime('review.started', { critic: 'independent-tests' });
-  const deadline = AbortSignal.timeout(ROUND_LIMIT_MS);
+  const timeUp = AbortSignal.timeout(ROUND_LIMIT_MS);
+  const deadline = AbortSignal.timeout(ROUND_LIMIT_MS + WIND_UP_MS);
   let result: IndependentResult;
   try {
     result = await (input.test ?? testIndependently)({
@@ -67,6 +70,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
       projectFiles: await listRepositoryFiles(ctx.root),
       validation: input.validation,
       signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+      timeUp,
       points: ctx.agreedPoints,
       previous: ctx.independent?.result.points.length ? ctx.independent.result : undefined,
       answer: input.answer,
@@ -78,7 +82,7 @@ export async function independentRound(ctx: Ctx, input: { session?: ProviderSess
     });
   } catch (error) {
     if (signal?.aborted) return null;
-    const why = deadline.aborted ? `It was not done after ${ROUND_LIMIT_MS / 60_000} minutes.` : error instanceof Error ? error.message : String(error);
+    const why = deadline.aborted ? `It was not done after ${(ROUND_LIMIT_MS + WIND_UP_MS) / 60_000} minutes.` : error instanceof Error ? error.message : String(error);
     result = { status: 'unavailable', points: [], held: [], faults: [], open: [], probes: {}, outputs: {}, note: why };
   }
   ctx.independent = { result, mark, rounds: (ctx.independent?.rounds ?? 0) + 1 };

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chatTurnWithTools, type AssistantTurn, type ChatMessage, type ToolSpec } from '@/lib/agent/providers';
 import { importedFiles, publicInterface, interfacesFor } from '../publicInterface';
+import { namedDocuments, passageOf, specText } from '../spec';
 import { checkableFiles, independentRound, requestText } from '../round';
 import { isAsked, kindShown, proven, saidIn, testIndependently, type IndependentResult } from '../tester';
 
@@ -63,6 +64,34 @@ describe('what counts as asked for', () => {
     expect(isAsked(request, '', 'Fix them')).toBe(true);
     expect(isAsked(request, '// Lower case, joined by hyphens.', 'Lower case, joined by hyphens')).toBe(true);
     expect(isAsked(request, '', 'Lower case, joined by hyphens')).toBe(false);
+  });
+});
+
+describe('the documents a request follows', () => {
+  const find = (request: string, more: Partial<Parameters<typeof namedDocuments>[0]> = {}) => namedDocuments({ root, request, projectFiles: ['SPEC.md', 'docs/notes.md', 'src/spec.ts'], ...more });
+  it('are the ones it names, as they were before the run', async () => {
+    await mkdir(path.join(root, 'docs'));
+    await writeFile(path.join(root, 'SPEC.md'), '# Now\n');
+    await writeFile(path.join(root, 'docs/notes.md'), '# Notes\n');
+    expect(await find('Rebuild it from SPEC.md.')).toEqual([{ path: 'SPEC.md', text: '# Now\n' }]);
+    expect(await find('Follow `./docs/notes.md`')).toEqual([{ path: 'docs/notes.md', text: '# Notes\n' }]);
+    expect(await find('Rebuild it. The old SPEC.mdx is gone.')).toEqual([]);
+    expect(await find('<earlier>\nSPEC.md\n</earlier>\n\nFix the bug.')).toEqual([]);
+    // Written by the run: the author's own words. Changed by it: what it said before.
+    expect(await find('Follow SPEC.md', { written: new Set(['SPEC.md']), before: () => null })).toEqual([]);
+    expect(await find('Follow SPEC.md', { written: new Set(['SPEC.md']), before: () => '# Then\n' })).toEqual([{ path: 'SPEC.md', text: '# Then\n' }]);
+  });
+
+  it('keep the parts about the code when they are too long, and give a point the part it was quoted from', () => {
+    const text = `# Intro\nWelcome.\n## Colours\n${'Blue. '.repeat(60)}\n## doubleUp\ndoubleUp never returns more than 100.\n`;
+    expect(specText([{ path: 'S.md', text }], 'export function doubleUp(n: number)', 120)).toContain('never returns more than 100');
+    expect(specText([{ path: 'S.md', text }], 'export function doubleUp(n: number)', 120)).not.toContain('Blue.');
+    expect(passageOf(text, 'never returns more than 100')).toBe('## doubleUp\ndoubleUp never returns more than 100.');
+    expect(passageOf(text, 'nobody wrote this')).toBeUndefined();
+    const long = `## Rules\n${Array.from({ length: 400 }, (_, index) => `Rule ${index} is about number ${index}.`).join('\n')}`;
+    const near = passageOf(long, 'Rule 200 is about number 200')!;
+    expect(near).toContain('Rule 200 is');
+    expect(near.length).toBeLessThan(4_000);
   });
 });
 
@@ -169,6 +198,62 @@ describe('the independent check, with node:test', () => {
     });
     expect(await testIndependently(input())).toMatchObject({ status: 'passed', held: ['P1'], open: [] });
     expect(lists).toBe(1);
+  }, 30_000);
+
+  it('checks what a document demands only when the request says to follow it', async () => {
+    await project('x * 2');
+    await writeFile(path.join(root, 'SPEC.md'), '# double\nThe result is never above ninety nine.\n');
+    answer(true);
+    const plain = mocked.getMockImplementation()!;
+    let followed = ['SPEC.md'];
+    let quoted = 'Rebuild it from SPEC.md';
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      const tool = (args[2] as ToolSpec[])[0]?.name;
+      if (tool === 'documents_to_follow') return call(tool, { documents: followed, words: quoted });
+      if (tool === 'points_to_check') {
+        const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+        seen.push({ tool, content });
+        return call(tool, { points: content.includes('The list:') ? [] : [{ asked: 'The result is never above ninety nine', requirement: 'It stops at 99.', example: '60', expected: '99' }] });
+      }
+      return plain(...(args as Parameters<typeof chatTurnWithTools>));
+    });
+    const check = (request: string) => testIndependently({ session: { id: 'x', model: 'm' } as never, root, request, changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
+    const result = await check('Rebuild it from SPEC.md.');
+    expect(result).toMatchObject({ status: 'passed', documents: ['SPEC.md'], points: [{ id: 'P1', requirement: 'It stops at 99.', passage: '# double\nThe result is never above ninety nine.' }] });
+    // Whoever reads the result is given the document's own words for that point.
+    expect(seen.some((item) => item.tool === 'read_result' && item.content.includes('word for word:\n# double'))).toBe(true);
+    // Named, but not to be followed: its sentences are nobody's demand.
+    followed = [];
+    quoted = '';
+    expect(await check('Fix a typo in SPEC.md and double.')).toMatchObject({ status: 'nothing_to_check', points: [] });
+    // A document "to follow" that the request has no words for does not count either.
+    followed = ['SPEC.md'];
+    quoted = 'the document must be obeyed';
+    expect(await check('Fix a typo in SPEC.md and double.')).toMatchObject({ status: 'nothing_to_check', points: [] });
+  });
+
+  it('keeps what it has settled when its time is up, and leaves the rest open', async () => {
+    await project('x * 2');
+    answer(true);
+    const plain = mocked.getMockImplementation()!;
+    const timeUp = new AbortController();
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      const tool = (args[2] as ToolSpec[])[0]?.name;
+      if (tool === 'points_to_check') return call(tool, { points: ['4', '5', '6'].map((example) => ({ asked: ASKED, requirement: `It doubles ${example}.`, example, expected: 'twice' })) });
+      const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
+      // The last point's reader is still at work when the time is up.
+      if (tool === 'read_result' && content.includes('It doubles 6.')) {
+        await vi.waitFor(() => expect(seen.filter((item) => item.tool === 'read_result')).toHaveLength(2), { timeout: 20_000 });
+        timeUp.abort(new Error('time is up'));
+        throw timeUp.signal.reason;
+      }
+      return plain(...(args as Parameters<typeof chatTurnWithTools>));
+    });
+    expect(await testIndependently(input(undefined, { timeUp: timeUp.signal }))).toMatchObject({ status: 'passed', held: ['P1', 'P2'], open: ['P3'], note: 'There was no time left for every point.' });
+    // A stop by the person still ends it.
+    const stop = new AbortController();
+    stop.abort(new Error('stopped'));
+    await expect(testIndependently(input(undefined, { timeUp: timeUp.signal, signal: stop.signal }))).rejects.toThrow();
   }, 30_000);
 
   it('keeps the last point of a cut-off list when it arrived whole, and asks about comments once', async () => {
