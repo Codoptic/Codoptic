@@ -111,3 +111,13 @@ describe('AgentsSettings', () => {
     expect(sectionFromHash('#agents')).toBe('agents');
   });
 });
+
+describe('an agent that did not start', () => {
+  it('is said to have failed, with why, and is not told to sign in', async () => {
+    const { container } = await render([[view('own:mine', { name: 'Mine', signedIn: null, broken: true, signInCommand: undefined, problem: 'Mine did not start: Error: Cannot find module' })]]);
+    expect(container.textContent).toContain('It did not start');
+    expect(container.textContent).toContain('Cannot find module');
+    expect(container.textContent).not.toContain('Sign in inside');
+    expect(container.textContent).not.toContain('I signed in');
+  });
+});

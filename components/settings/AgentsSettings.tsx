@@ -12,6 +12,7 @@ import { agentName, OUTSIDE_AGENTS, type OutsideAgentId } from '@/lib/agents/out
 
 function statusWords(view: AgentView): string {
   if (!view.installed) return 'Not installed';
+  if (view.broken) return 'It did not start';
   if (view.signedIn === true) return view.allowance?.plan ? `Signed in · ${view.allowance.plan} plan` : 'Signed in';
   if (view.signedIn === false) return 'Not signed in';
   return 'The program does not say whether it is signed in';
@@ -21,7 +22,8 @@ function AgentSection({ id, view, now, checking, recheck, remove }: { id: Outsid
   const name = agentName(id);
   const [copied, setCopied] = useState(false);
   const command = view.signInCommand;
-  const needsSignIn = view.installed && view.signedIn !== true;
+  // One that cannot say is offered the sign-in only when its command is known.
+  const needsSignIn = view.installed && !view.broken && (view.signedIn === false || (view.signedIn === null && Boolean(command)));
 
   const copy = async () => {
     if (!command) return;
@@ -53,7 +55,7 @@ function AgentSection({ id, view, now, checking, recheck, remove }: { id: Outsid
           </div>
         </div>
       ) : null}
-      {needsSignIn || !view.installed ? (
+      {needsSignIn || view.broken || !view.installed ? (
         <Button tone="go" busy={checking} disabled={checking} onClick={() => void recheck()}>
           {needsSignIn ? 'I signed in' : 'Check again'}
         </Button>

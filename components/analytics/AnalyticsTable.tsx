@@ -13,7 +13,7 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
   const showMoney = report.totals.usd > 0;
   const t = report.totals;
   return (
-    <div className="overflow-x-auto rounded-lg border border-ink-700">
+    <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse text-sm tabular-nums">
         <caption className="px-3 py-2 text-left text-sm text-ink-300">Tokens by day. Every figure in the picture is here.</caption>
         <thead>

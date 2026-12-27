@@ -40,19 +40,36 @@ async function view(id: OutsideAgentId): Promise<AgentView> {
   return { ...status, id, name: agent.name, models };
 }
 
+async function save(views: AgentView[]): Promise<void> {
+  mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(file(), JSON.stringify(views), 0o600).catch((error: unknown) => console.error('[agents] not saved', error instanceof Error ? error.message : 'failed'));
+}
+
 function ask(now: number): Promise<AgentView[]> {
   const asking = Promise.all([...OUTSIDE_AGENTS, ...ownAgents().map((item) => item.id)].map(view)).then(async (views) => {
     // A later question may have been answered first.
     if (memory.asking !== asking) return views;
     Object.assign(memory, { at: now, views, asking: null });
-    mkdirSync(path.dirname(file()), { recursive: true, mode: 0o700 });
-    await writeFileAtomic(file(), JSON.stringify(views), 0o600).catch((error: unknown) => console.error('[agents] not saved', error instanceof Error ? error.message : 'failed'));
+    await save(views);
     return views;
   }).catch((error: unknown) => {
     if (memory.asking === asking) memory.asking = null;
     throw error;
   });
   return (memory.asking = asking);
+}
+
+/** The list after the person added or removed one. Only the new one is asked: asking them all took half a minute, with the old list still on the page. */
+export async function agentsAfter(change: { added: OutsideAgentId } | { removed: string }): Promise<AgentView[]> {
+  const known = memory.views ?? lastKnown();
+  if (!known) return agentsView(true);
+  const one = 'added' in change ? await view(change.added) : null;
+  // A question sent before this change would bring the old list back.
+  memory.asking = null;
+  const gone = 'added' in change ? change.added : change.removed;
+  memory.views = [...(memory.views ?? known).filter((item) => item.id !== gone), ...(one ? [one] : [])];
+  await save(memory.views);
+  return memory.views.map((item) => ({ ...item, allowance: knownAllowance(item.id) }));
 }
 
 /** Every agent, installed or not. `again` asks the programs now, after the person has signed in or installed one. */

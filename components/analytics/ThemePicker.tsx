@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type KeyboardEvent } from 'react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { THEMES, type AnalyticsTheme } from './themes';
 
@@ -9,8 +9,16 @@ import { THEMES, type AnalyticsTheme } from './themes';
  * picture. Choosing one is kept in this browser (see AnalyticsView).
  */
 export function ThemePicker({ report, dark, value, onChange }: { report: UsageReport; dark: boolean; value: string; onChange: (id: string) => void }) {
+  const move = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = (THEMES.findIndex((theme) => theme.id === value) + step + THEMES.length) % THEMES.length;
+    onChange(THEMES[next]!.id);
+    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  };
   return (
-    <div role="radiogroup" aria-label="Picture style" className="flex gap-2 overflow-x-auto pb-1">
+    <div role="radiogroup" aria-label="Picture style" onKeyDown={move} className="flex gap-2 overflow-x-auto pb-1">
       {THEMES.map((theme) => (
         <PreviewButton key={theme.id} theme={theme} report={report} dark={dark} selected={theme.id === value} onChoose={() => onChange(theme.id)} />
       ))}
@@ -31,6 +39,7 @@ function PreviewButton({ theme, report, dark, selected, onChoose }: { theme: Ana
       type="button"
       role="radio"
       aria-checked={selected}
+      tabIndex={selected ? 0 : -1}
       aria-label={`${theme.name}. ${theme.blurb}`}
       title={theme.blurb}
       onClick={onChoose}

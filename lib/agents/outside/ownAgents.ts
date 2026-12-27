@@ -70,5 +70,5 @@ export async function removeOwnAgent(id: string): Promise<boolean> {
 
 export function ownProgram(id: OwnAgentId): AcpProgram {
   const [program = '', ...args] = commandWords(ownAgents().find((item) => item.id === id)?.command ?? '');
-  return { id, name: agentName(id), programs: program ? [program] : [], args, signIn: program };
+  return { id, name: agentName(id), programs: program ? [program] : [], args, signIn: '' };
 }

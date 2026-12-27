@@ -15,6 +15,14 @@ export function shortModelName(model: string): string {
   return AUTOMATIC[model] ?? (model.split('/').pop() || model).replace(/:free$/, '');
 }
 
+/** The same model from two places differs only in who serves it, which FreeRouter puts first in its name. */
+const SERVED_BY: Record<string, string> = { nvidia: 'NVIDIA', openrouter: 'OpenRouter', groq: 'Groq', cerebras: 'Cerebras', cloudflare: 'Cloudflare', google: 'Google', mistral: 'Mistral' };
+export function modelHint(model: string, all: readonly string[], provider: string): string {
+  const twice = all.filter((other) => shortModelName(other) === shortModelName(model)).length > 1;
+  const by = model.split('/')[0] ?? '';
+  return twice ? `${provider}, served by ${SERVED_BY[by] ?? by}` : provider;
+}
+
 /** Which model the next message goes to. Lists only providers that have a key; the rest are one step away in Settings. */
 export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () => void }) {
   const provider = useDiagramStore((s) => s.provider);
@@ -30,7 +38,7 @@ export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () =>
     return listed.map((model, index): MenuItem => ({
       id: `${item.id}:${model}`,
       label: shortModelName(model),
-      hint: item.label,
+      hint: modelHint(model, listed, item.label),
       icon: Cpu,
       checked: current && model === now,
       separated: group > 0 && index === 0,

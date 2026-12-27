@@ -189,12 +189,16 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
                 Daily use
               </h2>
               <div className="flex items-center gap-2">
-                <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} />
-                <IconButton icon={Table2} label="Table" tip={showTable ? 'Hide the table' : 'Show every number as a table'} pressed={showTable} onClick={() => setShowTable((v) => !v)} />
+                {!showTable && <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} />}
+                <IconButton icon={Table2} label="Table" tip={showTable ? 'Show the charts' : 'Show every number as a table'} pressed={showTable} onClick={() => setShowTable((v) => !v)} />
               </div>
             </div>
-            <DailyBars report={report} by={group} dark={dark} chart={theme.chart} />
-            <ModelLines report={report} dark={dark} chart={theme.chart} />
+            {showTable ? <AnalyticsTable report={report} /> : (
+              <>
+                <DailyBars report={report} by={group} dark={dark} chart={theme.chart} />
+                <ModelLines report={report} dark={dark} chart={theme.chart} />
+              </>
+            )}
             {report.tools.length > 0 ? (
               <div>
                 <h3 className="text-sm font-semibold text-ink-200">Tools called</h3>
@@ -208,12 +212,6 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
               </div>
             ) : null}
           </section>
-
-          {showTable ? (
-            <section aria-label="Table of every number">
-              <AnalyticsTable report={report} />
-            </section>
-          ) : null}
         </>
       ) : null}
     </div>

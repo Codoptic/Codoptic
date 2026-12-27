@@ -105,7 +105,7 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
             ) : undefined}
             offer={(typed) => (locked || list.some((item) => item.name === typed) ? null : { id: 'create', label: `New branch “${typed}”`, hint: `Starts from ${branch}`, icon: GitBranchPlus, tone: 'go', onSelect: () => void go(typed, true) })}
             trigger={(props) => (
-              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${ownCopy?.on ? (stackOn ? `its own copy, stacked on ${stackOn}` : `its own copy, from ${branch}`) : branch}${changed ? `, ${changed} ${changed === 1 ? 'file' : 'files'} changed` : ''}. Switch`} className={`${CHIP} min-w-[4.9rem]`}>
+              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${ownCopy?.on ? (stackOn ? `its own copy, stacked on ${stackOn}` : `its own copy, from ${branch}`) : branch}${changed ? `, ${changed} ${changed === 1 ? 'file' : 'files'} changed` : ''}. Switch`} className={`${CHIP} min-w-[4.9rem] max-w-[min(11rem,28cqw)] shrink-0`}>
                 {busy ? <LoaderCircle size={16} aria-hidden className="shrink-0 animate-spin" /> : <GitBranch size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent-cool" />}
                 <span className="min-w-0 truncate">{ownCopy?.on ? (stackOn ? `Stacked on ${stackOn}` : 'Own copy') : branch}</span>
                 {changed > 0 && <span className="shrink-0 tabular-nums text-ink-500 ui-fit-roomy">{changed} changed</span>}

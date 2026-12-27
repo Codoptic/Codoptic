@@ -54,7 +54,9 @@ class Wire {
   constructor(command: string, args: string[], cwd: string) {
     this.process = new AgentProcess({ command, args, cwd, onLine: (value) => isObj(value) && this.read(value) });
     void this.process.ended.then(() => {
-      const said = this.process.errors.split('\n').filter(Boolean).at(-1);
+      // A crash ends in a stack and the version of Node; the line that names the error comes before them.
+      const lines = this.process.errors.split('\n').filter((line) => line.trim());
+      const said = lines.find((line) => /^\w*Error\b/.test(line.trim())) ?? lines.at(-1);
       for (const one of this.waiting.values()) one.reject(new AcpError(`The program ended.${said ? ` ${said.slice(0, 400)}` : ''}`, undefined));
       this.waiting.clear();
     });
@@ -477,8 +479,8 @@ export function acpAgent(program: AcpProgram, fake: { command?: string; lead?: s
 
     async status(): Promise<OutsideStatus> {
       const command = await find();
-      if (!command) return { installed: false, signedIn: null, signInCommand: program.signIn, problem: `${name} is not installed.` };
-      const signedOut = (version?: string): OutsideStatus => ({ installed: true, ...(version ? { version } : {}), signedIn: false, signInCommand: program.signIn, problem: `Sign in to ${name} first.` });
+      if (!command) return { installed: false, signedIn: null, ...(program.signIn ? { signInCommand: program.signIn } : {}), problem: `${name} is not installed.` };
+      const signedOut = (version?: string): OutsideStatus => ({ installed: true, ...(version ? { version } : {}), signedIn: false, ...(program.signIn ? { signInCommand: program.signIn } : {}), problem: `Sign in to ${name} first.` });
       let sure = false;
       if (program.signedInCheck) {
         const said = await askProgram(command, [...lead, ...program.signedInCheck.args]);
@@ -487,7 +489,7 @@ export function acpAgent(program: AcpProgram, fake: { command?: string; lead?: s
       }
       const told = await hello(command, true);
       if (told.signedIn === false) return signedOut();
-      return { installed: true, ...(told.version ? { version: told.version } : {}), signedIn: sure && !told.problem ? true : told.signedIn, signInCommand: program.signIn, ...(told.problem ? { problem: told.problem } : {}) };
+      return { installed: true, ...(told.version ? { version: told.version } : {}), signedIn: sure && !told.problem ? true : told.signedIn, ...(program.signIn ? { signInCommand: program.signIn } : {}), ...(told.problem ? { problem: told.problem, broken: true as const } : {}) };
     },
 
     async models() {

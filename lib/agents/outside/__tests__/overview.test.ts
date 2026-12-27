@@ -18,7 +18,7 @@ vi.mock('../registry', () => ({
     models: async () => [], allowance: async () => null, open: async () => { throw new Error('not here'); },
   }),
 }));
-const { agentsView } = await import('../overview');
+const { agentsAfter, agentsView } = await import('../overview');
 const { OUTSIDE_AGENTS } = await import('../types');
 
 let dir = '';
@@ -52,4 +52,15 @@ it('waits for the first answer, then shows the last one at once while it asks ag
 it('waits for a new answer when it is asked to look again', async () => {
   version = '3';
   expect((await agentsView(true))[0]?.version).toBe('3');
+});
+
+it('asks only the agent that was added, and none when one is removed', async () => {
+  await agentsView(true);
+  const before = asked;
+  const added = await agentsAfter({ added: 'own:mine' });
+  expect(added.at(-1)?.id).toBe('own:mine');
+  expect(added).toHaveLength(OUTSIDE_AGENTS.length + 1);
+  expect(asked).toBe(before + 1);
+  expect((await agentsAfter({ removed: 'own:mine' })).some((item) => item.id === 'own:mine')).toBe(false);
+  expect(asked).toBe(before + 1);
 });

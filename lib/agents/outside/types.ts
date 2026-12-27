@@ -154,6 +154,8 @@ export interface OutsideStatus {
   signInCommand?: string;
   /** Why it cannot be used now, in words for the person. */
   problem?: string;
+  /** It did not start, so nothing is known about a sign-in. */
+  broken?: true;
 }
 
 export interface OutsideAgent {

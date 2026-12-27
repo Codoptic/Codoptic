@@ -120,3 +120,15 @@ describe('table', () => {
     expect(total?.textContent).toBe(report.totals.tokens.toLocaleString('en-AU'));
   });
 });
+
+describe('theme picker by keyboard', () => {
+  it('moves with the arrow keys and is one stop for Tab', () => {
+    const onChange = vi.fn();
+    const el = mount(<ThemePicker report={buildSampleReport({ days: 30 })} dark={false} value="snake" onChange={onChange} />);
+    const radios = [...el.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+    expect(radios.filter((radio) => radio.tabIndex === 0)).toEqual([radios[1]]);
+    act(() => void radios[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })));
+    expect(onChange).toHaveBeenCalledWith('basic');
+    expect(document.activeElement).toBe(radios[0]);
+  });
+});

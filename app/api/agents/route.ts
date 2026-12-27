@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { addOwnAgent, removeOwnAgent } from '@/lib/agents/outside/ownAgents';
-import { agentsView } from '@/lib/agents/outside/overview';
+import { agentsAfter, agentsView } from '@/lib/agents/outside/overview';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -21,10 +21,11 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ error: 'Enter a name and the command that starts it.' }, { status: 400 });
   const added = await addOwnAgent(parsed.data.name, parsed.data.command);
   if (!added.ok) return Response.json({ error: added.message }, { status: 409 });
-  return Response.json({ agents: await agentsView(true) });
+  return Response.json({ agents: await agentsAfter({ added: added.agent.id }) });
 }
 
 export async function DELETE(req: Request) {
-  if (!(await removeOwnAgent(new URL(req.url).searchParams.get('id') ?? ''))) return Response.json({ error: 'That agent is not on the list any more.' }, { status: 404 });
-  return Response.json({ agents: await agentsView(true) });
+  const id = new URL(req.url).searchParams.get('id') ?? '';
+  if (!(await removeOwnAgent(id))) return Response.json({ error: 'That agent is not on the list any more.' }, { status: 404 });
+  return Response.json({ agents: await agentsAfter({ removed: id }) });
 }
