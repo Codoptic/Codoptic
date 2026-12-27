@@ -99,6 +99,15 @@ export function redactSecretText(text: string, env: NodeJS.ProcessEnv = process.
   return out;
 }
 
+/**
+ * True when text holds a credential in a form that is known by its shape: a provider key, a token or a private key block.
+ * Looser patterns (a line such as `token = getToken()`) are left out, since ordinary code would match them.
+ */
+export function containsCredential(text: string): boolean {
+  if (/-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/.test(text)) return true;
+  return KEY_SHAPES.some((shape) => text.search(shape) >= 0);
+}
+
 const SECRET_FIELD = /(api[_-]?key|token|secret|password|authorization|cookie|private[_-]?key)/i;
 
 /**

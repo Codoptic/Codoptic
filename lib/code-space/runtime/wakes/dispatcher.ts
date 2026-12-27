@@ -16,7 +16,8 @@ import { enqueueSteer } from '../steerQueue';
 import { listWakes, loadWake, saveWake, takeWake, type Wake } from './store';
 
 /** What woke it. `asked`: the person pressed Wake now. */
-export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked';
+/** `pull_request`: a pull request Codoptic opened has failing checks or new review comments (pullRequests/watcher.ts). */
+export type WakeCause = 'time' | 'job' | 'file' | 'run' | 'asked' | 'pull_request';
 
 /** A project another run works in, or no free place: tried again after these minutes, the last one for as long as it takes. */
 const BUSY_WAITS_MIN = [1, 2, 5, 10];
@@ -202,6 +203,16 @@ async function fireWake(sessionId: string, armedAt: number, cause: WakeCause, de
   changed();
 }
 
+/**
+ * Carries a conversation on with news that is not a wait of its own, such as a pull request's failing checks. The live run
+ * takes it as a steer; otherwise the conversation's latest run continues with it.
+ */
+export async function wakeFromPullRequest(sessionId: string, runId: string, message: string, notice: string, deps: WakeDeps = defaultDeps): Promise<'started' | 'busy' | 'gone' | 'needs_key'> {
+  const now = deps.now();
+  const wake: Wake = { version: 1, sessionId, runId, projectRoot: '', projectName: '', reason: notice, armedAt: now, dueAt: now, count: 0, quiet: 0 };
+  return deps.wake(wake, message, notice);
+}
+
 /** Wakes it now. False when it is not waiting. */
 export async function wakeNow(sessionId: string, deps: WakeDeps = defaultDeps): Promise<boolean> {
   const wake = await loadWake(sessionId);
@@ -227,4 +238,6 @@ export async function startWakes(deps: WakeDeps = defaultDeps): Promise<void> {
   if (state.started) return;
   state.started = true;
   for (const wake of await listWakes()) listen(wake, deps);
+  // Pull requests Codoptic opened are watched from the same start, so a restart picks them up again.
+  await import('../pullRequests/watcher').then((watcher) => watcher.startPullRequestWatch()).catch((error: unknown) => console.error('[pr] watch not started', error));
 }

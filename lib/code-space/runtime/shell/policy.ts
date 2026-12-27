@@ -20,7 +20,7 @@ import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './ex
 import { globReach, hasPattern } from './globReach';
 import { secretReads } from './secretReads';
 import { isInsideReal, resolveReal } from '../realPath';
-import { isCircuitBreakerTerminalCommand, isOnlyInlineCode, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
+import { forcedPushVerdict, isCircuitBreakerTerminalCommand, isOnlyInlineCode, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 
@@ -335,6 +335,11 @@ function judgeCommand(cmd: SimpleCommand, root: string, cwd: { value: string }, 
   if (runsNamedProgram(name, argv.slice(1))) reasons.ask.push(`has an option that runs another program (${display.slice(0, 80)})`);
   if (OUTSIDE_PROGRAMS.has(name)) reasons.ask.push(`starts or configures something outside the shell (${display.slice(0, 80)})`);
   if (name === 'git') judgeGitGlobalOptions(argv.slice(1), root, cwd.value, reasons);
+  // A forced push of the default branch is refused outright; any other forced push needs the person's approval.
+  if (name === 'git') {
+    const push = forcedPushVerdict(argv.slice(1));
+    if (push) (push.verdict === 'deny' ? reasons.deny : reasons.ask).push(`${push.reason} (${display.slice(0, 80)})`);
+  }
   for (const target of writeTargets(name, argv.slice(1))) {
     const issue = judgeWritePath(target, root, cwd.value, 'writes', reasons.tempDir);
     if (issue) (issue.level === 'deny' ? reasons.deny : reasons.ask).push(issue.text);

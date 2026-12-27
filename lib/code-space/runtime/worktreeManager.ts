@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { describeExcluded, planCommit, type ExcludedFile } from './commitSafety';
 
 // A package id becomes a folder name, so it must be one plain segment. "..", ".", separators and empty ids are refused (audit M-06).
 const WORKTREE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -51,7 +52,7 @@ function linkDependencies(root: string, dest: string): void {
 }
 
 /** The dependency links this module made, as pathspecs to leave out: "node_modules/" in .gitignore does not match a link. */
-function dependencyLinks(dest: string): string[] {
+export function dependencyLinks(dest: string): string[] {
   return DEPENDENCY_FOLDERS.filter((name) => {
     try {
       return lstatSync(`${dest}/${name}`).isSymbolicLink();
@@ -61,12 +62,17 @@ function dependencyLinks(dest: string): string[] {
   }).map((name) => `:(exclude,top)${name}`);
 }
 
-/** Commits everything a run left in its copy to the branch it is on. False when there was nothing, or git refused. */
-export function commitWorktree(dest: string, message: string): boolean {
+/**
+ * Commits what a run left in its copy to the branch it is on. Files that look like secrets are left out and named back.
+ * `committed` is false when there was nothing to commit, or git refused.
+ */
+export function commitWorktree(dest: string, message: string): { committed: boolean; excluded: ExcludedFile[] } {
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
-  const links = dependencyLinks(dest);
-  if (!run(['status', '--porcelain', '--', '.', ...links]).stdout?.trim()) return false;
-  return run(['add', '-A', '--', '.', ...links]).status === 0 && run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', message.slice(0, 200)]).status === 0;
+  const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
+  if (!plan.files.length) return { committed: false, excluded: plan.excluded };
+  const committed = run(['add', '-A', '--', ...plan.files]).status === 0
+    && run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files]).status === 0;
+  return { committed, excluded: plan.excluded };
 }
 
 export function removeWorktree(root: string, packageId: string): boolean {
@@ -97,6 +103,8 @@ export interface WorktreeHandoff {
   /** The branch holding the helper's work, or null when it changed nothing. */
   branch: string | null;
   files: string[];
+  /** Changed files left out of the commit because they look like secrets. */
+  excluded?: ExcludedFile[];
   /** Why the work could not be saved, when it could not. The folder is kept in that case. */
   problem?: string;
 }
@@ -105,27 +113,33 @@ const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=he
 
 /**
  * Save what a helper changed in its worktree on a new branch, then remove the folder. The branch keeps the work, so
- * the parent brings it in with an ordinary `git merge`. A helper that changed nothing leaves nothing behind. If the
- * commit fails the folder is kept, so the work is not lost.
+ * the parent brings it in with merge_branch. A helper that changed nothing leaves nothing behind. If the commit fails
+ * the folder is kept, so the work is not lost; so is a folder whose only changes look like secrets.
  */
 export function handOffWorktree(root: string, packageId: string, branch: string, message: string): WorktreeHandoff {
   pruneMergedHelperBranches(root);
   const dest = worktreePath(root, packageId);
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
-  const links = dependencyLinks(dest);
-  const status = run(['status', '--porcelain', '--', '.', ...links]);
-  if (status.status !== 0) return { branch: null, files: [], problem: `git status failed: ${(status.stderr || '').split('\n')[0]}` };
-  if (!status.stdout.trim()) {
+  const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
+  if (plan.error) return { branch: null, files: [], problem: `git status failed: ${plan.error}` };
+  if (!plan.files.length && !plan.excluded.length) {
     removeWorktree(root, packageId);
     return { branch: null, files: [] };
   }
-  const steps: string[][] = [['checkout', '-q', '-b', branch], ['add', '-A', '--', '.', ...links], [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '-m', message.slice(0, 200)]];
+  if (!plan.files.length) return { branch: null, files: [], excluded: plan.excluded, problem: `${describeExcluded(plan.excluded)} The folder is kept at ${dest}.` };
+  const steps: Array<{ name: string; args: string[] }> = [
+    { name: 'checkout', args: ['checkout', '-q', '-b', branch] },
+    { name: 'add', args: ['add', '-A', '--', ...plan.files] },
+    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
+  ];
   for (const step of steps) {
-    const result = run(step);
-    if (result.status !== 0) return { branch: null, files: [], problem: `git ${step.find((part) => !part.startsWith('-') && part !== 'user.name=Codoptic helper') ?? 'step'} failed: ${(result.stderr || result.stdout || '').split('\n')[0]}. The helper's files are still in ${dest}.` };
+    const result = run(step.args);
+    if (result.status !== 0) return { branch: null, files: [], excluded: plan.excluded, problem: `git ${step.name} failed: ${(result.stderr || result.stdout || '').split('\n')[0]}. The helper's files are still in ${dest}.` };
   }
   const listed = run(['show', '--name-only', '--format=', 'HEAD']);
   const files = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+  // Kept back secrets stay in the folder, so the folder is kept too.
+  if (plan.excluded.length) return { branch, files, excluded: plan.excluded, problem: `${describeExcluded(plan.excluded)} The folder is kept at ${dest}.` };
   removeWorktree(root, packageId);
-  return { branch, files };
+  return { branch, files, excluded: plan.excluded };
 }

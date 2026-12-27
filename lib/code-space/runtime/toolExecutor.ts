@@ -85,7 +85,7 @@ import {
 import { computer } from './tools/computerTool';
 import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
-import { createPullRequest, gitCommit } from './tools/vcsTools';
+import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, pullRequestStatus, replyToReview } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
@@ -475,6 +475,14 @@ export class ToolExecutor implements ToolHost {
           return await gitCommit(this, call, ctx);
         case 'create_pull_request':
           return await createPullRequest(this, call, ctx);
+        case 'pull_request_status':
+          return await pullRequestStatus(this, call, ctx);
+        case 'check_logs':
+          return await checkLogs(this, call, ctx);
+        case 'reply_to_review':
+          return await replyToReview(this, call, ctx);
+        case 'merge_branch':
+          return await mergeBranchTool(this, call, ctx);
         case 'exit_plan_mode':
           ctx.permissionMode = 'code';
           return {

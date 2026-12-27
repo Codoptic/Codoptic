@@ -186,3 +186,75 @@ export function redactTerminalOutput(output: string): string {
 export function formatCommand(command: TerminalCommand): string {
   return [command.command, ...command.args].join(' ');
 }
+
+/** Branches a forced push must never rewrite or delete. */
+const DEFAULT_BRANCH_NAMES = new Set(['main', 'master']);
+
+/**
+ * A forced or deleting push. `deny` is refused at every autonomy level, including full access: it rewrites or deletes the
+ * default branch, or it cannot name the branch, so it could be the default one. `ask` is a forced push to another named
+ * branch (`--force-with-lease` is the usual one), which needs the person's approval. Null when the push is not forced.
+ * `gitArgs` is what follows `git`. Aliases set with `git -c alias.x=...` are read here too, so `git -c alias.p=push p -f` is judged as a push.
+ */
+export function forcedPushVerdict(gitArgs: string[], depth = 0): { verdict: 'deny' | 'ask'; reason: string } | null {
+  const aliases = new Map<string, string>();
+  let index = 0;
+  while (index < gitArgs.length && gitArgs[index]!.startsWith('-')) {
+    const flag = gitArgs[index]!;
+    if (flag === '-c') {
+      const alias = /^alias\.([^=]+)=([\s\S]*)$/i.exec(gitArgs[index + 1] ?? '');
+      if (alias) aliases.set(alias[1]!.toLowerCase(), alias[2]!);
+      index += 2;
+    } else index += flag === '-C' ? 2 : 1;
+  }
+  const sub = (gitArgs[index] ?? '').toLowerCase();
+  const rest = gitArgs.slice(index + 1);
+  const alias = aliases.get(sub);
+  if (alias !== undefined && depth === 0) return forcedPushVerdict([...alias.trim().split(/\s+/), ...rest], 1);
+  if (sub !== 'push') return null;
+
+  let force = false;
+  let deleting = false;
+  let mirror = false;
+  let endOfOptions = false;
+  const positional: string[] = [];
+  for (const arg of rest) {
+    if (!endOfOptions && arg === '--') endOfOptions = true;
+    else if (!endOfOptions && arg.startsWith('--')) {
+      if (/^--force(-with-lease|-if-includes)?(=|$)/.test(arg)) force = true;
+      else if (arg === '--mirror') mirror = true;
+      else if (arg === '--delete') deleting = true;
+    } else if (!endOfOptions && arg.startsWith('-') && arg.length > 1) {
+      if (arg.slice(1).includes('f')) force = true;
+      if (arg.slice(1).includes('d')) deleting = true;
+    } else positional.push(arg);
+  }
+  if (mirror) return { verdict: 'deny', reason: 'git push --mirror rewrites every branch, including the default branch' };
+
+  const refspecs = positional.slice(1);
+  if (!refspecs.length) {
+    // No branch named: the push goes to whichever branch is checked out, which could be the default one.
+    return force || deleting ? { verdict: 'deny', reason: 'a forced push names no branch, so it could rewrite the default branch: name the branch' } : null;
+  }
+  let result: { verdict: 'deny' | 'ask'; reason: string } | null = null;
+  for (const refspec of refspecs) {
+    const plus = refspec.startsWith('+');
+    const body = plus ? refspec.slice(1) : refspec;
+    const colon = body.indexOf(':');
+    const source = colon >= 0 ? body.slice(0, colon) : body;
+    const destination = colon >= 0 ? body.slice(colon + 1) : '';
+    const isDelete = colon >= 0 && source === '';
+    if (!(plus || force || deleting || isDelete)) continue;
+    const target = (destination || source).replace(/^refs\/heads\//, '');
+    const name = target.toLowerCase();
+    if (!target || (name === 'head' && !destination)) {
+      result = { verdict: 'deny', reason: `a forced push of ${refspec} names no branch, so it could rewrite the default branch: name the branch` };
+    } else if (DEFAULT_BRANCH_NAMES.has(name)) {
+      result = { verdict: 'deny', reason: `a forced push or delete of ${target}, the default branch, is refused` };
+    } else if (!result) {
+      result = { verdict: 'ask', reason: `a forced push of ${target} rewrites history on that branch` };
+    }
+    if (result?.verdict === 'deny') return result;
+  }
+  return result;
+}
