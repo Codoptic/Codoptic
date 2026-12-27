@@ -13,7 +13,7 @@ vi.mock('@/lib/code-space/runtime/agentRuntime', () => ({ AgentRuntime: class { 
 const { saveContinuation } = await import('@/lib/code-space/runtime/sessionContinuation');
 const { ensureAgentStateExcluded } = await import('@/lib/code-space/runtime/localGitExclude');
 const { readPlanVersions, recordPlanVersion } = await import('@/lib/code-space/runtime/planVersions');
-const { startSessionCopy, finishSessionCopy } = await import('@/lib/code-space/runtime/sessionCopy');
+const { startSessionCopy, finishSessionCopy, mergedSince } = await import('@/lib/code-space/runtime/sessionCopy');
 const { act: doAct } = await import('../actions');
 const { copyOf, planOf } = await import('../planAndCopy');
 
@@ -146,6 +146,8 @@ describe('a copy of the project on the phone', () => {
     await makeCopy('two\n');
     expect(await copyOf('r1')).toMatchObject({ into: 'main', files: [{ path: 'a.txt', added: 1, removed: 1 }] });
     expect(await doAct({ do: 'copy', requestId, runId: 'r1', to: 'merge' }, null)).toMatchObject({ ok: true, said: 'Merged into main.' });
+    expect(mergedSince(root, session, Date.now() - 60_000)).toBe(true);
+    expect(mergedSince(root, session, Date.now() + 60_000)).toBe(false);
     expect(readFileSync(path.join(root, 'a.txt'), 'utf8')).toBe('two\n');
   });
 

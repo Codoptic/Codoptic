@@ -65,16 +65,17 @@ export function diffPlanMarkdown(previous: string, next: string): PlanVersionCha
 const MAX_STEP_TITLE = 120;
 
 /**
- * The steps a person can comment on: each `###` heading of the plan, or, in a plan that numbers its milestones instead (what
- * the models write in practice), each top-level item of that list. With neither, the comment covers the whole plan.
+ * The steps a person can comment on: the milestones, as `###` headings or (what the models write in practice) as a numbered
+ * list. A plan without that section has each `###` heading as a step. With neither, the comment covers the whole plan.
  */
 export function planSteps(markdown: string): Array<{ index: number; title: string }> {
   const lines = markdown.split(/\r?\n/);
-  const headings = lines.flatMap((line) => /^###\s+(.+?)\s*$/.exec(line)?.[1] ?? []);
+  const headingsIn = (part: string[]) => part.flatMap((line) => /^###\s+(.+?)\s*$/.exec(line)?.[1] ?? []);
   const start = lines.findIndex((line) => /^##\s+Implementation Milestones\s*$/i.test(line));
   const end = start < 0 ? -1 : lines.findIndex((line, index) => index > start && /^##\s/.test(line));
   const milestones = start < 0 ? [] : lines.slice(start + 1, end < 0 ? undefined : end);
-  const titles = headings.length ? headings : milestones.flatMap((line) => /^\d+[.)]\s+(.+?)\s*$/.exec(line)?.[1] ?? []);
+  // The milestones say what the steps are. Other sections have ### headings too ("Assumptions"), so those count only without any.
+  const titles = [headingsIn(milestones), milestones.flatMap((line) => /^\d+[.)]\s+(.+?)\s*$/.exec(line)?.[1] ?? []), headingsIn(lines)].find((found) => found.length) ?? [];
   return titles.map((title, index) => ({ index, title: shortTitle(title.replace(/[`*_]/g, '')) }));
 }
 

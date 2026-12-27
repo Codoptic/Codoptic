@@ -57,6 +57,8 @@ export interface RunView {
   ownCopy?: boolean;
   /** It ended with a plan that can be read, sent back or built. */
   planReady?: boolean;
+  /** It ended with work on its copy's branch that is not merged yet. */
+  toMerge?: boolean;
   /** Its conversation is put away under Archived. */
   archived?: boolean;
   /** Its conversation is kept on top of the list. */

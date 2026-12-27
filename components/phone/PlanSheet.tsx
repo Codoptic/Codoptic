@@ -178,7 +178,7 @@ export function CopySheet({ runId, live, onClose, onSaid }: { runId: string; liv
           {copy.files.map((file) => <li key={file.path} className="flex min-h-11 items-center gap-3 text-sm"><span className="min-w-0 flex-1 break-all py-2 font-mono text-[13px] text-ink-100">{file.path}</span><Counts added={file.added} removed={file.removed} /></li>)}
         </ul>
       )}
-      {copy && <p className="mt-3 text-sm leading-5 text-ink-400">Deleting the copy removes only its folder. The branch keeps the work.</p>}
+      {copy?.folder && <p className="mt-3 text-sm leading-5 text-ink-400">Deleting the copy removes only its folder. The branch keeps the work.</p>}
     </Dialog>
   );
 }

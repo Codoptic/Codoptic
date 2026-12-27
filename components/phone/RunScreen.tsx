@@ -302,7 +302,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         ))}
         {error && <p role="alert" className="px-1 text-sm text-danger">{error}</p>}
         {run?.planReady && !needs.length && <DecideRow {...PLAN_ROW} onOpen={() => setSettling('plan')} />}
-        {run?.ownCopy && !run.live && run.canSay && !run.planReady && !needs.length && <DecideRow {...COPY_ROW} onOpen={() => setSettling('copy')} />}
+        {run?.toMerge && run.canSay && !run.planReady && !needs.length && <DecideRow {...COPY_ROW} onOpen={() => setSettling('copy')} />}
         {run?.live && run.queued && <Queued items={run.queued} disabled={!live || busy} onAct={(body) => act({ do: 'queued', runId: feed.runId, ...body })} />}
         {tasks.running.length > 0 && <TasksRow count={tasks.running.length} onOpen={() => setWorking(true)} />}
         {mine.length > 0 && <p role="status" className="flex items-center justify-between gap-2 px-1 text-sm leading-5 text-warn"><span>{mine.length === 1 ? '1 message' : `${mine.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</span><button type="button" onClick={() => onDiscard(sessionId)} className="min-h-11 shrink-0 px-2 text-ink-200 underline">Discard</button></p>}

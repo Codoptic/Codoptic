@@ -2251,7 +2251,7 @@ const HELPER_TURN_OUTPUT = 6_000;
  * traces that went on to call a tool, 96 (1.3%) were longer. At 12,000 one run still spent half its model time talking up to
  * the limit, 45 s a time, and acted within seconds of each stop.
  */
-const LONG_TALK_CHARS = 6_000;
+const LONG_TALK_CHARS = Number(process.env.CODE_SPACE_TALK_CHARS) || 6_000;
 /** After this many in a row the model may finish its reply, so a run cannot be held here. */
 const MAX_LONG_TALKS = 2;
 /** Replies in a row that call no tool while a check is failing, before the run is ended as any other would be. */

@@ -175,7 +175,8 @@ const MIGRATIONS: ReadonlyArray<(db: DatabaseSync) => void> = [
 export const SCHEMA_VERSION = MIGRATIONS.length;
 
 /** Connection settings. WAL lets readers run during a write; the busy timeout makes a second writer wait instead of failing. */
-const CONNECTION_PRAGMAS = 'PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;';
+// The wait comes first: changing the journal mode needs the lock too, and another process may be opening the store right now.
+const CONNECTION_PRAGMAS = 'PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;';
 
 function openFile(dbPath: string): DatabaseSync {
   const db = new DatabaseSync(dbPath);

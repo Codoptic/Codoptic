@@ -25,10 +25,13 @@ export async function gh(args: string[], cwd: string, timeoutMs = 60_000): Promi
     });
     return { ok: true, stdout };
   } catch (error) {
-    const failure = error as { code?: string; stderr?: string; message?: string };
+    const failure = error as { code?: string | number; stderr?: string; message?: string };
     if (failure.code === 'ENOENT') return { ok: false, kind: 'missing', message: 'The GitHub CLI (gh) is not installed on this Mac.' };
     const text = redactSecretText(String(failure.stderr || failure.message || 'gh failed'));
-    if (/not logged in|gh auth login|authentication required|no oauth token/i.test(text)) {
+    // This one also ends with "use gh auth login", though signing in would not help.
+    if (/none of the git remotes/i.test(text)) return { ok: false, kind: 'failed', message: 'This project’s remote is not on GitHub.' };
+    // gh ends with 4 when it needs a sign-in.
+    if (Number(failure.code) === 4 || /not logged in|gh auth login|authentication required|no oauth token/i.test(text)) {
       return { ok: false, kind: 'signed_out', message: 'The GitHub CLI (gh) is not signed in. Run gh auth login.' };
     }
     return { ok: false, kind: 'failed', message: text.split('\n').find((line) => line.trim())?.slice(0, 300) ?? 'gh failed' };

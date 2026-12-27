@@ -102,6 +102,10 @@ describe('planSteps', () => {
     expect(steps[2]!.title.length).toBeLessThanOrEqual(120);
   });
 
+  it('takes the milestones and not another section that has ### headings', () => {
+    expect(planSteps('## Approach\n### Assumptions\n- one\n## Implementation Milestones\n1. Add it\n2. Test it').map((step) => step.title)).toEqual(['Add it', 'Test it']);
+  });
+
   it('has no steps when the plan has neither, so a comment covers the whole plan', () => {
     expect(planSteps('## Approach\nOne paragraph.')).toEqual([]);
   });

@@ -71,7 +71,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
     setBusy(null);
     if (result.ok) {
       onSaid(result);
-    } else setFailure(result.said);
+    } else if (result.code !== 'confirm_default') setFailure(result.said);
     await load();
     return result;
   };

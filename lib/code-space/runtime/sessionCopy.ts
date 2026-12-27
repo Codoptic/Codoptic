@@ -78,6 +78,8 @@ interface CopyRecord {
   sessionId: string;
   branch: string;
   from?: string;
+  /** When its work was last merged. A run after that may have added more. */
+  mergedAt?: number;
 }
 
 const recordFile = (root: string, sessionId: string) => projectStatePath(root, 'session-copies', `${copyIdFor(sessionId)}.json`);
@@ -381,6 +383,9 @@ function changesBetween(root: string, from: string | undefined, branch: string):
   });
 }
 
+/** True once everything the conversation did up to `at` is merged. */
+export const mergedSince = (root: string, sessionId: string, at: number): boolean => (readRecord(root, sessionId)?.mergedAt ?? 0) >= at;
+
 export type MergeOutcome =
   | { ok: true; merged: string; into: string }
   | { ok: false; reason: string; conflicts?: string[]; dirty?: string[] };
@@ -418,6 +423,7 @@ export function mergeSessionCopy(root: string, sessionId: string): MergeOutcome 
   // when a local change or an untracked file would be overwritten.
   const brought = gitIn(root, ['-c', 'core.hooksPath=/dev/null', 'merge', '--ff-only', '-q', newTip]);
   if (brought.status !== 0) return { ok: false, reason: `A local change would be overwritten by this merge, so nothing was changed. ${(brought.stderr || '').split('\n')[0]}` };
+  writeRecord(root, { ...record, mergedAt: Date.now() });
   return { ok: true, merged: newTip, into: from };
 }
 
