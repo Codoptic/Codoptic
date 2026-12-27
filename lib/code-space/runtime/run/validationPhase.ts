@@ -31,7 +31,7 @@ import { IntegrationVerifier } from '../integrationVerifier';
 import { progressiveOrder, type ValidationRunResult } from '../validationRunner';
 import { changedOnlyDocumentation, markPreExistingFailures } from '../validationBaseline';
 import { shouldFactCheckDocumentation, shouldRunTestWriter, shouldRunVerificationHelpers, wroteItsOwnTests } from '../verificationPolicy';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, criticShards, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
+import { buildCleanCriticPrompt, buildFactCheckPrompt, checkResults, criticShards, factCheckBudgetMs, factCheckShards, verdictOf } from '../cleanCritic';
 import { HookRunner } from '../hookRunner';
 import { Supervisor, hasPassingCheck } from '../supervisor';
 import { assertWritableTarget } from '../patchApply';
@@ -255,7 +255,7 @@ export async function runValidationPhase(
       // was given the first 24 KB, a lockfile and two services, and judged the change on them (re-bench sys8).
       const { manifest, shards } = criticShards(files);
       const acceptance = ctx.implementationContract?.requirements.map((item) => item.text) ?? [];
-      const tests = validationRuns.map((run) => run.command);
+      const tests = checkResults(validationRuns);
       await emitRuntime('review.started', { critic: 'clean-context', parts: shards.length });
       const reviews = await Promise.all((shards.length ? shards : [{ diff: '', files: [], part: 1, parts: 1 }]).map(async (shard) => {
         if (signal?.aborted) return { shard, verdict: verdictOf(undefined), summary: '' };

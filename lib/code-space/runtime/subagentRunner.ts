@@ -1189,6 +1189,7 @@ export class SubagentRunner implements HelperControls {
         ? {
             name: CRITIC_VERDICT_SPEC.name,
             done: () => childCtx.recordedVerdict !== undefined,
+            report: () => (childCtx.recordedVerdict?.status === 'concerns' ? childCtx.recordedVerdict.concern : 'Verdict: pass. No problems found.'),
             note: `This is your last turn. Call record_verdict now with what you have checked: "pass" if it all held, or "concerns" with every problem you found${helper.verdictEvidence ? `, and the checks you made (at least ${helper.verdictEvidence.minChecks}, each with its quoted source line)` : ''}. A verdict on part of the work is worth more than none.`,
           }
         : undefined;

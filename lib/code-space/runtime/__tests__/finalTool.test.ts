@@ -68,6 +68,22 @@ describe('a run with a final tool it has not called', () => {
     expect(notes[2]).toBe('Last turn: record your verdict.');
   });
 
+  it('ends once the tool is done, with its report, and asks the model for nothing more', async () => {
+    let recorded = false;
+    vi.mocked(chatTurnWithTools).mockImplementation(async () => {
+      recorded = true;
+      return turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'concerns', concern: 'half rounds up' } }] });
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: review');
+    const result = await loop.run(context(), {
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 8), tools: [verdictSpec], evidenceGate: false,
+      finalTool: { name: 'record_verdict', done: () => recorded, note: 'Last turn.', report: () => 'half rounds up' },
+    });
+    expect(result).toMatchObject({ completed: true, success: true, summary: 'half rounds up' });
+    expect(chatTurnWithTools).toHaveBeenCalledTimes(1);
+  });
+
   // 26 Dec 2026: both reviewers of a goal run spent their last turns on commands they were no longer offered, and gave no verdict.
   it('does not run another tool the model calls from memory at the end', async () => {
     const terminal = { run: vi.fn(async () => ({ status: 'passed', output: 'ran', exitCode: 0 })) };

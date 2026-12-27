@@ -28,7 +28,7 @@ export function buildCleanCriticPrompt(input: {
     'Acceptance:',
     ...(input.acceptance.length ? input.acceptance.map((item) => `- ${item}`) : ['- none']),
     '',
-    'Tests:',
+    'Checks already run on this change, with their results. Do not run them again: you cannot write here, so they would fail for that reason alone.',
     ...(input.tests.length ? input.tests.map((item) => `- ${item}`) : ['- none']),
     '',
     ...(input.manifest?.length ? ['Files changed:', ...input.manifest.map((line) => `- ${line}`), ''] : []),
@@ -36,6 +36,20 @@ export function buildCleanCriticPrompt(input: {
     input.diff.slice(0, split ? input.diff.length : CRITIC_SHARD_CHARS) || '(empty)',
   ].filter((line, index, lines) => line !== '' || lines[index - 1] !== '').join('\n');
 }
+
+/**
+ * What each check did, for a reviewer. It used to be given the commands alone, under a line that promised results, so it
+ * ran them again in its read-only copy, where they cannot write, and spent minutes working out why they failed.
+ */
+export function checkResults(runs: ReadonlyArray<{ command: string; status: string; output: string; preExisting?: boolean }>): string[] {
+  return runs.map((run) => {
+    if (run.status !== 'failed') return `${run.command}: ${run.status}`;
+    const said = run.output.trim().slice(-CHECK_OUTPUT_CHARS);
+    return `${run.command}: failed${run.preExisting ? ', and it fails the same way without this change' : ''}${said ? `. The end of what it printed:\n${said}` : ''}`;
+  });
+}
+
+const CHECK_OUTPUT_CHARS = 1_200;
 
 /** The most diff one critic is given. A 20-file rebuild reviewed in one 24 KB slice was judged on its first two files (re-bench sys8). */
 export const CRITIC_SHARD_CHARS = 24_000;

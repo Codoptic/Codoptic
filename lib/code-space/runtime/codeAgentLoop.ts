@@ -146,7 +146,7 @@ export interface CodeAgentLoopOptions {
    * only tool offered. A reviewer's record_verdict: fact-checks and critics spent every turn reading and returned no
    * verdict, so their findings never reached the writer (re-bench sys4).
    */
-  finalTool?: { name: string; done: () => boolean; note: string };
+  finalTool?: { name: string; done: () => boolean; note: string; /** With it, the run ends as soon as the tool is done, and this is its report. */ report?: () => string };
   /**
    * A writer's limit on looking before writing: after `turns` turns with `done()` still false, only `tools` are offered
    * (and only they run) until it is true. Re-bench sysC14: twenty writers holding the whole spec re-read it and listed
@@ -1271,6 +1271,8 @@ export class CodeAgentLoop {
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
+      // The answer is given. A reviewer went on for up to 40 s after its verdict, writing a summary nothing reads.
+      if (opts.finalTool?.report && opts.finalTool.done()) return { completed: true, success: true, summary: opts.finalTool.report(), stopReason: 'completed' };
       // Every further edit is rejected once the budget is spent; without this the loop kept calling the
       // model until the turn cap. Two turns is enough to summarise and call attempt_completion.
       if (opts.budget.mutationBudgetExhausted()) {

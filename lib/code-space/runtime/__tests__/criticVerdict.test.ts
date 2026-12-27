@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildCleanCriticPrompt, buildFactCheckPrompt, factCheckShards, verdictOf, criticShards } from '../cleanCritic';
+import { buildCleanCriticPrompt, checkResults, buildFactCheckPrompt, factCheckShards, verdictOf, criticShards } from '../cleanCritic';
 
 describe('verdictOf', () => {
   it('reads the recorded verdict', () => {
@@ -136,5 +136,16 @@ describe('criticShards with build output', () => {
     ]);
     expect(manifest[0]).toContain('(generated; not reviewed)');
     expect(shards.flatMap((shard) => shard.files)).toEqual(['src/a.ts']);
+  });
+
+  it('gives the reviewer what each check did, not only its name', () => {
+    const lines = checkResults([
+      { command: 'npm test', status: 'passed', output: 'all fine' },
+      { command: 'npm run build', status: 'failed', output: `${'x'.repeat(5_000)}TypeError: a is not a function`, preExisting: true },
+    ]);
+    expect(lines[0]).toBe('npm test: passed');
+    expect(lines[1]).toContain('fails the same way without this change');
+    expect(lines[1]).toContain('TypeError: a is not a function');
+    expect(lines[1]!.length).toBeLessThan(1_400);
   });
 });
