@@ -1521,6 +1521,7 @@ export class CodeAgentLoop {
     const mustAct = this.mustAct && tools.length > 0;
     this.mustAct = false;
     let checkedAt = 0;
+    let saidAt = 0;
     try {
       for await (const event of chatTurnWithToolsStream(opts.session, this.messages, tools, {
             signal: signal ? AbortSignal.any([signal, enough.signal]) : enough.signal,
@@ -1564,9 +1565,11 @@ export class CodeAgentLoop {
               });
             }
           } else if (ctx.isSubagent) {
-            // A helper's narration is not the conversation: show it as a status line only.
-            const sentence = latestProgressSentence(streamedText);
+            // A helper's narration is not the conversation: show it as a status line only. Not at every token: each line is saved, and
+            // one run with testers wrote 26,566 of them while the model waited (re-eve1).
+            const sentence = Date.now() - saidAt >= HELPER_LINE_MS && latestProgressSentence(streamedText);
             if (sentence) {
+              saidAt = Date.now();
               await ctx.emit({
                 type: 'agent_status',
                 status: { id: `status:${ctx.runId}:model:text`, title: sentence, phase: 'model_turn', status: 'running', createdAt: Date.now() },
@@ -2227,6 +2230,9 @@ function recoverableFailureMap(ctx: CodeAgentContext): Map<string, RecoverableTo
   if (!ctx.recoverableFailures) ctx.recoverableFailures = new Map();
   return ctx.recoverableFailures;
 }
+
+/** A helper's own words are shown as one line that changes at most this often. */
+const HELPER_LINE_MS = 2_000;
 
 /**
  * How long a reply may take on a provider whose gateway ends requests, a little inside the gateway's own limit.

@@ -168,3 +168,18 @@ it('starts again from the brief when asked to, without the attempts before it', 
   expect(JSON.stringify(last)).toContain('Task: fix the round trip');
   expect(last.map((message) => message.content).join('\n')).not.toMatch(/Attempt \d/);
 });
+
+it("shows a helper's words as a line that changes now and then, not one saved line for every token", async () => {
+  const words = async function* (): AsyncIterable<ChatWithToolsStreamEvent> {
+    for (let i = 0; i < 500; i += 1) yield { type: 'text_delta', delta: `Checking case ${i} now. ` };
+    yield done;
+  };
+  script.push(words);
+  const lines: string[] = [];
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: test it');
+  const context = { ...makeContext(), isSubagent: true, emit: (event: { type: string; status?: { id: string } }) => { if (event.status?.id.endsWith('model:text')) lines.push(event.status.id); } } as unknown as CodeAgentContext;
+  await loop.run(context, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), evidenceGate: false });
+  expect(lines.length).toBeGreaterThan(0);
+  expect(lines.length).toBeLessThan(5);
+});
