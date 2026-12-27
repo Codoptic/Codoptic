@@ -9,6 +9,7 @@ import type { PageProps } from './SettingsScreen';
 
 /** The laptop's alert choices as the phone reads them. Secrets are only whether they are set. */
 interface AlertSettings {
+  mac: { enabled: boolean; events: Events };
   delaySeconds: number;
   minRunMinutes: number;
   email: { enabled: boolean; to: string; replies: boolean; events: Events };
@@ -67,7 +68,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
     return false;
   };
 
-  const setEvent = (channel: 'email' | 'ntfy', key: keyof Events, on: boolean) => {
+  const setEvent = (channel: 'mac' | 'email' | 'ntfy', key: keyof Events, on: boolean) => {
     const next = { ...settings, [channel]: { ...settings[channel], events: { ...settings[channel].events, [key]: on } } };
     void saveNow(next);
   };
@@ -97,8 +98,12 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
             </div>
           </>
         )}
-        <SecretRow label="Mail password" set={view.has.smtpPassword} value={mailPassword} onChange={setMailPassword} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { smtpPassword: mailPassword })) setMailPassword(''); }} onClear={() => void saveNow(settings, { smtpPassword: '' })} />
-        <Button className="min-h-11" disabled={!live || testing !== null || !view.canSendEmail} busy={testing === 'email'} onClick={() => void test('email')}>Send a test email</Button>
+        {settings.email.enabled && (
+          <>
+            <SecretRow label="Mail password" set={view.has.smtpPassword} value={mailPassword} onChange={setMailPassword} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { smtpPassword: mailPassword })) setMailPassword(''); }} onClear={() => void saveNow(settings, { smtpPassword: '' })} />
+            <Button className="min-h-11" disabled={!live || testing !== null || !view.canSendEmail} busy={testing === 'email'} onClick={() => void test('email')}>Send a test email</Button>
+          </>
+        )}
       </section>
 
       <section aria-labelledby="ntfy-alerts" className="space-y-3">
@@ -114,13 +119,27 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
             </div>
           </>
         )}
-        <SecretRow label="ntfy token" set={view.has.ntfyToken} value={token} onChange={setToken} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { ntfyToken: token })) setToken(''); }} onClear={() => void saveNow(settings, { ntfyToken: '' })} />
-        <Button className="min-h-11" disabled={!live || testing !== null || !settings.ntfy.enabled} busy={testing === 'ntfy'} onClick={() => void test('ntfy')}>Send a test to ntfy</Button>
+        {settings.ntfy.enabled && (
+          <>
+            <SecretRow label="ntfy token" set={view.has.ntfyToken} value={token} onChange={setToken} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { ntfyToken: token })) setToken(''); }} onClear={() => void saveNow(settings, { ntfyToken: '' })} />
+            <Button className="min-h-11" disabled={!live || testing !== null || !settings.ntfy.enabled} busy={testing === 'ntfy'} onClick={() => void test('ntfy')}>Send a test to ntfy</Button>
+          </>
+        )}
       </section>
 
       <section aria-labelledby="mac-alerts" className="space-y-2">
         <h2 id="mac-alerts" className="text-[15px] font-medium text-ink-100">This Mac</h2>
-        <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === 'mac'} onClick={() => void test('mac')}>Send a test to this Mac</Button>
+        <Switch label="Alerts on this Mac" hint={settings.mac.enabled ? 'On. Shown on the Mac’s screen.' : 'Off. The Mac stays quiet.'} checked={settings.mac.enabled} disabled={!live || busy} onChange={(enabled) => void saveNow({ ...settings, mac: { ...settings.mac, enabled } })} />
+        {settings.mac.enabled && (
+          <>
+            <div className="space-y-1">
+              {EVENTS.map((event) => (
+                <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.mac.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('mac', event.key, on)} />
+              ))}
+            </div>
+            <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === 'mac'} onClick={() => void test('mac')}>Send a test to this Mac</Button>
+          </>
+        )}
       </section>
 
       <Said text={said} />

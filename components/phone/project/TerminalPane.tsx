@@ -79,7 +79,7 @@ export function TerminalPane({ project, live }: PaneProps) {
     if (!result.ok) return setSaid(result.said);
     setTerms((now) => [...(now ?? []), result.terminal]);
     setSelected(result.terminal.id);
-    setSaid('Opened a terminal.');
+    setSaid(null);
   };
 
   const remove = async (id: string): Promise<boolean> => {
@@ -158,7 +158,6 @@ export function TerminalPane({ project, live }: PaneProps) {
         <IconButton icon={X} label="Close this terminal" tip="Stop this shell" side="bottom" tone="stop" onClick={() => setConfirmClose(true)} disabled={!current || busy !== null} className="!h-11 !w-11" />
       </div>
 
-      {current && <p className="truncate px-3 pt-1 font-mono text-[13px] text-ink-400">{index >= 0 ? `Terminal ${index + 1}` : ''}{current.lastLine ? ` · ${current.lastLine}` : ''}</p>}
       {!live && <p role="status" className="px-3 pt-1 text-[13px] text-warn">Waiting for your Mac. Your terminals keep running.</p>}
       {waiting && live && <p role="status" className="px-3 pt-1 text-[13px] text-warn">Waiting for the line. What you type is kept and sent when it is back.</p>}
       <ErrorLine message={listError} onRetry={load} className="px-3 pt-2" />

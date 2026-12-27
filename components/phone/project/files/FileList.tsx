@@ -100,7 +100,7 @@ export function FileList(props: {
             autoCorrect="off"
             spellCheck={false}
             autoComplete="off"
-            className={`${field} !min-h-11 pl-9 font-mono`}
+            className={`${field} !min-h-11 pl-9`}
           />
         </label>
         <Segmented as="radio" label="Search by" value={search.mode} options={MODES} onChange={(mode) => props.onSearch({ ...search, mode })} className="[&_button]:min-h-11" />

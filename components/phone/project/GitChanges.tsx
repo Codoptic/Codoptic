@@ -29,7 +29,7 @@ export function GitChanges({ projectId, files, unchecked, live, busy, onToggle, 
     }
   };
 
-  if (!files.length) return <p className="text-base text-ink-300">Nothing has changed. There is nothing to commit.</p>;
+  if (!files.length) return <p className="text-base text-ink-300">Nothing to commit.</p>;
   return (
     <ul className="-mx-4 divide-y divide-ink-700 border-y border-ink-700" aria-label="Changed files">
       {files.map((file) => {

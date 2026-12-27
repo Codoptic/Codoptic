@@ -70,7 +70,7 @@ export function ToolsPage({ live, onSaid }: PageProps) {
             {view.plugins.length === 0 && <p className="text-base text-ink-300">No plugins here.</p>}
             <div className="space-y-1">
               {view.plugins.map((plugin) => (
-                <Switch key={plugin.name} label={plugin.name} hint={`${plugin.said} ${plugin.skills} skills, ${plugin.commands} commands`} checked={plugin.on} disabled={!live || busy === `plugin:${plugin.name}`} onChange={(on) => void toggle('plugin', plugin.name, on)} />
+                <Switch key={plugin.name} label={plugin.name} hint={`${plugin.said.replace(/\.$/, '')}. ${plugin.skills} skills, ${plugin.commands} commands.`} checked={plugin.on} disabled={!live || busy === `plugin:${plugin.name}`} onChange={(on) => void toggle('plugin', plugin.name, on)} />
               ))}
             </div>
           </section>

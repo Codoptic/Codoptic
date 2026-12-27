@@ -112,10 +112,9 @@ const tab = (host: HTMLElement, name: string) => [...host.querySelectorAll<HTMLB
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
 
 describe('the terminal pane', () => {
-  it('lists the project terminals and shows the last line of the one open', async () => {
+  it('lists the project’s terminals', async () => {
     const { host, root } = await render();
     expect(tab(host, 'Terminal 1').getAttribute('aria-selected')).toBe('true');
-    expect(host.textContent).toContain('user@mac project %');
     await act(async () => root.unmount());
   });
 

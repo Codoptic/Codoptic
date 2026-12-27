@@ -174,6 +174,19 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
           {view.files.length > 1 && <Button className="min-h-11" disabled={!canChange} onClick={() => setConfirm({ kind: 'discard', paths: view.files.map((file) => file.path) })}>Discard all {view.files.length} files</Button>}
         </section>
 
+        {(undo || said || failure) && (
+          <div className="space-y-2">
+          {undo && (
+            <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-ink-200">
+              Discarded.
+              <Button icon={Undo2} className="min-h-11" disabled={!live || busy !== null} onClick={() => void putBack()}>Undo discard</Button>
+            </p>
+          )}
+          {said && <p role="status" className="text-sm text-accent-cool">{said}</p>}
+          {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+          </div>
+        )}
+        {view.files.length > 0 && (
         <section aria-labelledby="git-commit" className="space-y-3">
           <h2 id="git-commit" className="text-base font-semibold text-ink-100">Commit</h2>
           <div className="relative">
@@ -189,17 +202,10 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
             </Button>
             <Button className="min-h-11" disabled={!canChange || !checked.length || !message.trim() || !view.hasRemote || view.operation === 'rebase'} onClick={() => void commit(true)}>Commit and push</Button>
           </div>
-          {undo && (
-            <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-ink-200">
-              Discarded. Undo keeps it.
-              <Button icon={Undo2} className="min-h-11" disabled={!live || busy !== null} onClick={() => void putBack()}>Undo discard</Button>
-            </p>
-          )}
-          {said && <p role="status" className="text-sm text-accent-cool">{said}</p>}
-          {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
         </section>
+        )}
 
-        <GitPullCard projectId={project.id} live={live} stamp={stamp} commits={view.commits} run={run} />
+        {view.hasRemote && <GitPullCard projectId={project.id} live={live} stamp={stamp} commits={view.commits} run={run} />}
 
         <section aria-labelledby="git-recent" className="space-y-3">
           <h2 id="git-recent" className="text-base font-semibold text-ink-100">Recent commits</h2>
