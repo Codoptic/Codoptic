@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { fork } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
@@ -19,7 +19,7 @@ const MAX_WALK = 200_000;
  * installed). CODOPTIC_REVERSE_CHILD overrides the path.
  */
 function childScript(): string {
-  return process.env.CODOPTIC_REVERSE_CHILD || path.join(process.cwd(), 'lib', 'reverse', 'childProcess.ts');
+  return process.env.CODOPTIC_REVERSE_CHILD || path.join(/* turbopackIgnore: true */ process.cwd(), 'lib', 'reverse', 'childProcess.ts');
 }
 
 /**
@@ -83,8 +83,8 @@ type Job = { task: 'scan'; record: TargetRecord; limits: ReadLimits } | { task: 
 /** Runs one job in the child process. Stopping the signal, or the time limit, kills the child. */
 function runChild<T>(job: Job, signal?: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const child = fork(childScript(), [], {
-      execArgv: ['--import', 'tsx'],
+    // spawn, not fork: the production build tries to bundle what fork is given, and this script runs from the source folder.
+    const child = spawn(process.execPath, ['--import', 'tsx', childScript()], {
       // The reader opens untrusted files, so it gets no keys.
       env: { ...scrubbedChildEnv(process.env), ...(process.env.CODOPTIC_STATE_DIR ? { CODOPTIC_STATE_DIR: process.env.CODOPTIC_STATE_DIR } : {}) },
       serialization: 'json',
