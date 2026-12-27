@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { MCP_SERVER_NAME_PATTERN } from '@/lib/code-space/runtime/mcpApproval';
+import { guardPath } from '@/lib/security/pathGuard';
+import { approveShownMcpServer } from '@/lib/code-space/runtime/mcp/approvalPrompt';
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
 import { addUserServer, removeUserServer, setUserServerDisabled, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
@@ -24,7 +26,9 @@ const Add = z.object({
 });
 const Toggle = z.object({ action: z.literal('toggle'), name: Name, disabled: z.boolean() });
 const Remove = z.object({ action: z.literal('remove'), name: Name });
-const Body = z.discriminatedUnion('action', [Add, Toggle, Remove]);
+/** Approves one server of a project for exactly the configuration the screen showed. */
+const Approve = z.object({ action: z.literal('approve'), name: Name, projectRoot: z.string().min(1).max(4096), fingerprint: z.string().regex(/^[a-f0-9]{64}$/) });
+const Body = z.discriminatedUnion('action', [Add, Toggle, Remove, Approve]);
 
 const STATUS: Record<string, number> = { mcp_server_exists: 409, mcp_server_missing: 404 };
 
@@ -41,6 +45,11 @@ export async function POST(req: Request): Promise<Response> {
       await addUserServer(file, { name: data.name, url: data.url, token: data.token, command: data.command, args: data.args }, defaultTokenStore());
     } else if (data.action === 'toggle') {
       await setUserServerDisabled(file, data.name, data.disabled);
+    } else if (data.action === 'approve') {
+      const guarded = guardPath(data.projectRoot);
+      if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid project path' }, { status: 400 });
+      const answer = await approveShownMcpServer(guarded.resolved, data.name, data.fingerprint);
+      if (!answer.ok) return NextResponse.json({ error: answer.reason === 'changed' ? 'Its configuration changed since it was shown. Read it again, then approve it.' : 'That server is no longer in the configuration.' }, { status: 409 });
     } else {
       await removeUserServer(file, data.name);
     }

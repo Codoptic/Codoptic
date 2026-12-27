@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, Trash2 } from 'lucide-react';
+import { LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
 import type { PluginReport } from '@/lib/code-space/runtime/mcp/plugins';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import {
   addToolServer,
+  approveToolServer,
   fetchPlugins,
   checkToolServers,
   fetchToolServers,
@@ -58,9 +59,10 @@ function ToolCount({ server }: { server: ServerStatus }) {
   return <span>{count === 1 ? '1 tool' : `${count} tools`}</span>;
 }
 
-function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
+function ServerRow({ server, busy, onApprove, onSignIn, onSignOut, onToggle, onRemove }: {
   server: ServerStatus;
   busy: boolean;
+  onApprove: (name: string, fingerprint: string) => void;
   onSignIn: (name: string) => void;
   onSignOut: (name: string) => void;
   onToggle: (name: string, off: boolean) => void;
@@ -69,6 +71,9 @@ function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
   const yours = server.scope === 'user';
   const remote = server.transport === 'http';
   const needsSignIn = server.state === 'needs_sign_in';
+  // Two steps on purpose: what it runs is read before the button that lets it run is there.
+  const [reading, setReading] = useState(false);
+  const approval = server.approval;
   return (
     <li className="rounded-md border border-ink-700 bg-ink-900 p-3" data-state={server.state}>
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
@@ -97,8 +102,24 @@ function ServerRow({ server, busy, onSignIn, onSignOut, onToggle, onRemove }: {
           </ul>
         </details>
       )}
+      {reading && approval && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border border-ink-700 p-2 font-mono text-[13px] text-ink-100">{approval.card}</pre>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {remote && (needsSignIn || server.signedIn !== true) && !server.disabled && (
+        {approval && !reading && (
+          <Button icon={ShieldCheck} tone="go" onClick={() => setReading(true)}>
+            Review
+          </Button>
+        )}
+        {approval && reading && (
+          <>
+            <Button icon={ShieldCheck} tone="go" busy={busy} onClick={() => onApprove(server.name, approval.fingerprint)}>
+              Approve
+            </Button>
+            <Button tone="plain" onClick={() => setReading(false)}>
+              Not now
+            </Button>
+          </>
+        )}
+        {remote && !approval && (needsSignIn || server.signedIn !== true) && !server.disabled && (
           <Button icon={LogIn} tone="go" busy={busy} onClick={() => onSignIn(server.name)}>
             Sign in
           </Button>
@@ -360,6 +381,10 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     setNotice(`Sign-in opened at ${host}. Finish it in that tab, then use Refresh here.`);
   };
 
+  const approve = (serverName: string, fingerprint: string) => {
+    if (rootPath) void run(serverName, () => approveToolServer(rootPath, serverName, fingerprint), `Approved ${serverName}. The next run can use it.`);
+  };
+
   const signOut = async (serverName: string) => {
     if (!rootPath) return;
     setBusyName(serverName);
@@ -383,7 +408,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
     const server = kind === 'address'
       ? { name: trimmedName, url: trimmedValue, ...(token.trim() ? { token: token.trim() } : {}) }
       : { name: trimmedName, command: trimmedValue, args: args.trim() ? args.trim().split(/\s+/) : [] };
-    const ok = await run(trimmedName, () => addToolServer(server), `Added ${trimmedName}. It runs after you approve it in a run.`);
+    const ok = await run(trimmedName, () => addToolServer(server), `Added ${trimmedName}. Review it here before a run can use it.`);
     if (ok) {
       setName('');
       setValue('');
@@ -420,7 +445,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
         {list !== null && yours.length === 0 && <p className="text-ink-400">None yet. Add one below.</p>}
         <ul className="space-y-2">
           {yours.map((server) => (
-            <ServerRow key={server.name} server={server} busy={busyName === server.name} onSignIn={signIn} onSignOut={signOut} onToggle={(serverName, off) => void run(serverName, () => setToolServerOff(serverName, off))} onRemove={(serverName) => void run(serverName, () => removeToolServer(serverName), `Removed ${serverName}.`)} />
+            <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={(serverName, off) => void run(serverName, () => setToolServerOff(serverName, off))} onRemove={(serverName) => void run(serverName, () => removeToolServer(serverName), `Removed ${serverName}.`)} />
           ))}
         </ul>
 
@@ -491,7 +516,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
           <p className="mb-2 text-[13px] text-ink-400">Read from this project&apos;s mcp.json. Change them in that file.</p>
           <ul className="space-y-2">
             {project.map((server) => (
-              <ServerRow key={server.name} server={server} busy={busyName === server.name} onSignIn={signIn} onSignOut={signOut} onToggle={() => undefined} onRemove={() => undefined} />
+              <ServerRow key={server.name} server={server} busy={busyName === server.name} onApprove={approve} onSignIn={signIn} onSignOut={signOut} onToggle={() => undefined} onRemove={() => undefined} />
             ))}
           </ul>
         </section>

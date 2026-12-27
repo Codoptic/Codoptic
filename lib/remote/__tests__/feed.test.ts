@@ -25,7 +25,7 @@ describe('RunFeed', () => {
     const feed = new RunFeed();
     feed.add(event('tool.approval.required', { tool: 'approve_mcp_server', toolCallId: 'mcp:1', input: { server: 'desk' } }));
     feed.add(event('tool.approval.required', { tool: 'run_command', toolCallId: 'call-1' }));
-    expect(feed.items.map((item) => item.text)).toEqual(['The tool server “desk” is not used until you approve it on your Mac, on its card in this session.', 'It asked for your approval.']);
+    expect(feed.items.map((item) => item.text)).toEqual(['The tool server “desk” is not used until you approve it on your Mac, in Code, under Tool servers.', 'It asked for your approval.']);
   });
 
   it('says what holds the work up, on one line while it lasts, and leaves ordinary progress out', () => {

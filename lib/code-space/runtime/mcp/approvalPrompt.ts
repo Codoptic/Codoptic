@@ -132,6 +132,22 @@ export async function askAboutHeldMcpTools(options: {
   }
 }
 
+/**
+ * Approves a server from the Tool servers screen, for exactly the configuration that was on it. A run raises its card once and
+ * goes on, so a card nobody had open was gone for good and the server could not be approved at all (live, 27 December 2026).
+ */
+export async function approveShownMcpServer(root: string, server: string, shown: string): Promise<McpApprovalAnswer> {
+  const current = (await loadMcpServers(root)).servers.find((spec) => spec.name === server);
+  if (!current) return { ok: false, reason: 'missing' };
+  if (mcpServerFingerprint(current) !== shown) return { ok: false, reason: 'changed' };
+  await grantMcpServerApproval(root, server, shown);
+  // The run's own card for it, if one is still waiting, is answered by this.
+  const waiting = mcpApprovalPromptId(root, server, shown);
+  takeParkedToolCall(waiting);
+  dropApprovalClaim(waiting);
+  return { ok: true };
+}
+
 export type McpApprovalAnswer = { ok: true } | { ok: false; reason: 'not_waiting' | 'missing' | 'changed' | 'rejected' };
 
 /** Applies the answer. Approval re-reads the configuration and grants only if it still matches what was shown. */

@@ -93,7 +93,7 @@ export class RunFeed {
       case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The work ended before it read your last message. Send it again to go on.', at });
       case 'tool.approval.required':
         // The run goes on without the server, and a new one is accepted on the Mac only: there is nothing to tap here.
-        if (payload.tool === MCP_APPROVAL_TOOL) return void this.push({ kind: 'note', tone: 'wait', text: `The tool server “${words((payload.input as { server?: unknown } | undefined)?.server).slice(0, 80)}” is not used until you approve it on your Mac, on its card in this session.`, at });
+        if (payload.tool === MCP_APPROVAL_TOOL) return void this.push({ kind: 'note', tone: 'wait', text: `The tool server “${words((payload.input as { server?: unknown } | undefined)?.server).slice(0, 80)}” is not used until you approve it on your Mac, in Code, under Tool servers.`, at });
         return typeof payload.toolCallId === 'string' ? void this.push({ kind: 'note', tone: 'wait', text: 'It asked for your approval.', at }) : undefined;
       case 'tool.approved': return void this.push({ kind: 'note', tone: 'good', text: 'Approved.', at });
       case 'tool.rejected': return void this.push({ kind: 'note', text: words(payload.reason) || 'Declined.', at });

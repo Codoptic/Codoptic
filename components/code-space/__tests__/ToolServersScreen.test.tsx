@@ -68,6 +68,22 @@ describe('ToolServersScreen', () => {
     expect(screen.querySelector('[data-state="needs_sign_in"]')).not.toBeNull();
   });
 
+  it('shows what a server runs before the button that approves it', async () => {
+    const sent: unknown[] = [];
+    const waiting = { name: 'desk', scope: 'project', transport: 'stdio', target: 'node', disabled: false, state: 'needs_approval', tools: [], approval: { card: 'Command: node desk.mjs', fingerprint: 'b'.repeat(64) } };
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith('/api/code-space/mcp/servers')) { sent.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); }
+      return Response.json({ servers: [waiting], findings: [], plugins: [] });
+    }));
+    const screen = await render();
+    const button = (word: string) => Array.from(screen.querySelectorAll('button')).find((item) => item.textContent?.trim() === word);
+    expect(button('Approve')).toBeUndefined();
+    await act(async () => button('Review')!.click());
+    expect(screen.textContent).toContain('Command: node desk.mjs');
+    await act(async () => button('Approve')!.click());
+    expect(sent).toEqual([{ action: 'approve', projectRoot: '/work/project', name: 'desk', fingerprint: 'b'.repeat(64) }]);
+  });
+
   it('shows Sign in for a remote server that needs it, and Sign out for one that is signed in', async () => {
     const screen = await render();
     const buttons = Array.from(screen.querySelectorAll('button')).map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim());

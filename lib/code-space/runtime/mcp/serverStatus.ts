@@ -3,7 +3,9 @@ import { isMcpServerApproved } from '../workspaceTrust';
 import { mcpServerFingerprint } from '../mcpApproval';
 import { loadMcpServers, type McpServerSpec } from './configFile';
 import { defaultTokenStore, TokenStore, tokenKey } from './oauth';
+import { serverConfigCard } from './manager';
 import { mcpWorkspaceTrusted, startRunMcp } from './runtime';
+import { redactSecretText } from '@/lib/security/secrets';
 import type { FetchLike } from '@modelcontextprotocol/client';
 
 /**
@@ -26,6 +28,8 @@ export interface ServerStatus {
   /** Each tool with what the server says it does, so the row shows which tools may change things (audit decision 5). */
   toolDetails?: Array<{ name: string; changes: boolean; note: string }>;
   reason?: string;
+  /** A server that needs approval: what it runs or connects to, and the fingerprint of exactly that, sent back to approve it. */
+  approval?: { card: string; fingerprint: string };
   /** Remote servers only: whether a sign-in is stored on this computer. */
   signedIn?: boolean;
 }
@@ -77,7 +81,7 @@ export async function serverStatuses(root: string, options: ServerStatusOptions 
         continue;
       }
       if (!(await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)))) {
-        rows.push({ ...base, state: 'needs_approval', reason: 'Approve this server before it runs. A run asks for it.', ...(signedIn !== undefined ? { signedIn } : {}) });
+        rows.push({ ...base, state: 'needs_approval', reason: 'It does not run until you approve it.', approval: { card: redactSecretText(serverConfigCard(spec)), fingerprint: mcpServerFingerprint(spec) }, ...(signedIn !== undefined ? { signedIn } : {}) });
         continue;
       }
       if (!run && !entry?.askedScope) {

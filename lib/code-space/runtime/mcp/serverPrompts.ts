@@ -115,7 +115,7 @@ async function missingPrompt(token: string, root: string, trusted: boolean, seam
   const spec = servers.find((server) => server.name === name);
   if (!spec) return null;
   const approved = await isMcpServerApproved(root, spec.name, mcpServerFingerprint(spec)).catch(() => false);
-  const why = !trusted ? 'this folder is not trusted yet, so none of its servers is started' : spec.disabled ? 'that server is switched off' : approved ? 'that server has not offered a prompt of that name' : 'that server is not approved for this folder yet, so it was not started. It is approved on the Mac, on the card a run in this folder shows';
+  const why = !trusted ? 'this folder is not trusted yet, so none of its servers is started' : spec.disabled ? 'that server is switched off' : approved ? 'that server has not offered a prompt of that name' : 'that server is not approved for this folder yet, so it was not started. It is approved on the Mac, in Code, under Tool servers';
   return { command: token, origin: 'mcp', expanded: `The person typed /${token}, a prompt of the tool server ${name}, but ${why}. Nothing was fetched. Tell them this, and do not guess what the prompt says.` };
 }
 

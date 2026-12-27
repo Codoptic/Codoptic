@@ -75,6 +75,11 @@ export function setToolServerOff(name: string, disabled: boolean, fetcher: Fetch
   return call(fetcher, SERVERS_URL, json({ action: 'toggle', name, disabled }), 'The server could not be changed', () => true);
 }
 
+/** Approves a server for exactly the configuration that was shown. */
+export function approveToolServer(rootPath: string, name: string, fingerprint: string, fetcher: Fetcher = fetchWithTimeout): Promise<ToolServersOutcome<true>> {
+  return call(fetcher, SERVERS_URL, json({ action: 'approve', projectRoot: rootPath, name, fingerprint }), 'The server could not be approved', () => true);
+}
+
 export function removeToolServer(name: string, fetcher: Fetcher = fetchWithTimeout): Promise<ToolServersOutcome<true>> {
   return call(fetcher, SERVERS_URL, json({ action: 'remove', name }), 'The server could not be removed', () => true);
 }
