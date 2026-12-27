@@ -28,7 +28,7 @@ const MESSAGE_BODY = 90 * 1024 * 1024;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
-  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches)$/,
+  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier)?$/,
   // What helpers and commands are at work in a run. Read only.
   /^\/api\/phone\/runs\/[^/]{1,200}\/tasks$/,
@@ -36,7 +36,7 @@ const APP_GET = [
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/];
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
 

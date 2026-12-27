@@ -111,4 +111,9 @@ export type DiagramPicture = { svg: string; width: number; height: number } | { 
 export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress; nextRunId?: string }
 export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'moved_on' }
 export interface ChangesView { files: ChangedFile[]; more: number; waiting: boolean }
-export type ActResult = { ok: true; said: string; runId?: string; /** A side question's answer. */ answer?: string } | { ok: false; code: string; said: string };
+export type ActResult = { ok: true; said: string; runId?: string; /** A side question's answer. */ answer?: string; /** The folder just made a project. */ project?: PhoneProject } | { ok: false; code: string; said: string };
+
+/** A folder sessions can work in. `folder` is where it is, for telling two of the same name apart. */
+export interface PhoneProject { id: string; name: string; folder: string }
+/** A folder on the Mac. `path` is from the home folder. */
+export interface FolderView { name: string; path: string; repo: boolean }

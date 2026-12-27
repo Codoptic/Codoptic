@@ -23,6 +23,8 @@ import { useDraft } from './useDraft';
 import { useVisibleView, visibleStyle } from './viewport';
 import { LineState, Waiting } from './parts';
 import { Sessions } from './Sessions';
+import { Access } from './Access';
+import { NewSession } from './NewSession';
 
 const TABS = [
   { id: 'sessions', label: 'Sessions', icon: MessagesSquare },
@@ -104,6 +106,8 @@ export function PhoneApp() {
     <>
       {place.run && feed ? (
         <RunScreen key={place.run} run={run} feed={feed} needs={home?.needs.filter((item) => item.runId === place.run) ?? []} live={live} line={line} heardAt={heardAt} onRetry={reconnect} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onGone={() => go({ tab: 'sessions', run: null }, true)} onNeed={setNeed} onSaid={done} />
+      ) : place.tab === 'new' ? (
+        <NewSession live={live} full={Boolean(home?.access?.full)} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />
       ) : (
         <div style={style} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
           <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
@@ -121,7 +125,6 @@ export function PhoneApp() {
                 <Today home={home} />
               </div> : <Waiting onRetry={reconnect} />}
             </>}
-            {place.tab === 'new' && <NewRun live={live} full={Boolean(home?.access?.full)} onStarted={(id) => { setSaid('Started.'); go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} />}
           </main>
           <nav aria-label="Main" className="grid shrink-0 grid-cols-3 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
@@ -212,131 +215,6 @@ function Schedules({ live, onSaid, onRun }: { live: boolean; onSaid: (result: Ac
   );
 }
 
-const MODES = [{ id: 'code', label: 'Code' }, { id: 'plan', label: 'Plan' }, { id: 'ask', label: 'Ask' }] as const;
-const MODE_HINT = { code: 'It changes files. Risky actions still ask you.', plan: 'It writes a plan for you to approve. No files change.', ask: 'It reads and answers. No files change.' } as const;
-
-function NewRun({ live, full, onStarted }: { live: boolean; full: boolean; onStarted: (runId: string) => void }) {
-  const [projects, setProjects] = useState<Array<{ id: string; name: string; folder: string }> | null>(null);
-  const [project, setProject] = useState('');
-  const [prompt, setPrompt] = useState('');
-  const [mode, setMode] = useState<'code' | 'plan' | 'ask'>('code');
-  const [goal, setGoal] = useState(false);
-  // 0: no limit, it ends when the goal is met.
-  const [hours, setHours] = useState(0);
-  // Blank is the Mac's default, which is always the first choice.
-  const [model, setModel] = useState('');
-  // The project's branches, from the Mac. '' keeps the one the Mac is on; '__new__' makes a branch with the name typed.
-  const [branches, setBranches] = useState<Array<{ name: string; current: boolean; remote?: string; elsewhere?: string }>>([]);
-  const [branch, setBranch] = useState('');
-  const [newBranch, setNewBranch] = useState('');
-  const [thinking, setThinking] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const pictures = usePictureDraft();
-  const files = useFileDraft();
-  const names = useMemo(() => [...pictures.items, ...files.items].map((item) => item.name), [pictures.items, files.items]);
-  const { kept, forget } = useDraft('new', prompt, setPrompt, names);
-  useEffect(() => {
-    fetch('/api/phone/projects').then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error()))).then((value: { projects: Array<{ id: string; name: string; folder: string }> }) => {
-      setProjects(value.projects);
-      // ?new=1&project=&q= fills the form and starts nothing: the person checks it and presses Start.
-      const asked = new URLSearchParams(location.search);
-      const linked = asked.get('new') === '1';
-      const named = linked ? value.projects.find((item) => item.id === asked.get('project') || item.name === asked.get('project')) : undefined;
-      if (linked) {
-        const words = asked.get('q');
-        if (words) setPrompt(words.slice(0, 8_000));
-        history.replaceState(null, '', addressOf({ tab: 'new', run: null }));
-      }
-      setProject((now) => named?.id ?? (now || value.projects[0]?.id || ''));
-    }, () => setError('Your projects could not be loaded. Check the connection and open this again.'));
-  }, []);
-  const voice = useVoiceInput(useCallback((words: string) => setPrompt((now) => addWords(now, words)), []), phoneTranscribe);
-  const chosen = useMemo(() => projects?.find((item) => item.id === project), [projects, project]);
-  // The branch to work on, if it is not the one the Mac is on already.
-  const branchRequest = branch === '__new__' ? (newBranch.trim() ? { name: newBranch.trim(), create: true } : undefined) : branch && !branches.find((item) => item.name === branch)?.current ? { name: branch, create: false } : undefined;
-  useEffect(() => {
-    setBranches([]);
-    if (!project) return;
-    fetch(`/api/phone/branches?project=${encodeURIComponent(project)}`).then((answer) => (answer.ok ? answer.json() : null)).then((value: { branches?: typeof branches } | null) => setBranches(value?.branches ?? []), () => undefined);
-  }, [project]);
-  const begin = async () => {
-    setBusy(true);
-    setError(null);
-    const result = await send('start', { project, prompt: prompt.trim(), mode, ...(branchRequest ? { branch: branchRequest } : {}), ...(goal && mode === 'code' ? { goal, ...(hours ? { hours } : {}) } : {}), ...(pictures.items.length && mode !== 'ask' ? { images: pictures.toRequest() } : {}), ...(files.items.length ? { files: files.toRequest() } : {}), ...(model ? { model } : {}), ...(thinking ? { thinking } : {}) });
-    setBusy(false);
-    if (!result.ok) return setError(result.said);
-    forget();
-    if (result.runId) onStarted(result.runId);
-  };
-  if (projects && !projects.length) return <p className="text-base leading-6 text-ink-300">Open a project in Codoptic on your Mac once. After that you can start work in it from here.</p>;
-  return (
-    <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); void begin(); }}>
-      <label className="block">
-        <span className="mb-1.5 block text-sm font-semibold text-ink-200">Project</span>
-        <select value={project} onChange={(event) => { setProject(event.target.value); setBranch(''); }} disabled={!projects} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
-          {projects?.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-        {chosen && <span className="mt-1 block truncate text-[13px] text-ink-400">{chosen.folder}</span>}
-      </label>
-      <div className="space-y-2">
-        <label className="block">
-          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Branch</span>
-          <select value={branch} onChange={(event) => setBranch(event.target.value)} disabled={!project} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100">
-            <option value="">Keep the Mac’s branch</option>
-            {branches.map((item) => <option key={`${item.remote ?? 'local'}:${item.name}`} value={item.name} disabled={Boolean(item.elsewhere) && !item.current}>{item.name}{item.current ? ' (current)' : ''}{item.elsewhere ? ' (open in another folder)' : ''}{item.remote ? ' (remote)' : ''}</option>)}
-            <option value="__new__">New branch…</option>
-          </select>
-        </label>
-        {branch === '__new__' && <input value={newBranch} maxLength={200} onChange={(event) => setNewBranch(event.target.value)} placeholder="Branch name" aria-label="New branch name" className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-500" />}
-      </div>
-      <div>
-        <label htmlFor="new-prompt" className="mb-1.5 block text-sm font-semibold text-ink-200">What should it do?</label>
-        <div className="rounded-xl border border-ink-600 bg-ink-950 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
-          <textarea id="new-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} rows={5} maxLength={8_000} className="block w-full resize-none bg-transparent px-3.5 py-3 text-base leading-6 text-ink-100 !outline-none" />
-          <div className="flex min-h-12 items-center gap-1 px-1.5 pb-1">
-            {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : <>
-              {mode !== 'ask' && <PictureButton touch busy={pictures.busy} disabled={busy} count={pictures.items.length} onAdd={(picked) => void pictures.add(picked)} />}
-              <FileButton touch busy={files.busy} disabled={busy} count={files.items.length} onAdd={(picked) => void files.add(picked)} />
-              <IconButton icon={Mic} label="Speak instead of typing" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
-            </>}
-          </div>
-        </div>
-        {voice.problem && voice.state === 'idle' && <p role="alert" className="mt-1.5 text-sm text-danger">{voice.problem}</p>}
-        {kept.length > 0 && !names.length && <p className="mt-1.5 text-sm leading-5 text-warn">Attached before: {kept.join(', ')}. Attach them again to send them.</p>}
-        <div className="mt-2"><FileTray items={files.items} error={files.error} busy={files.busy} onRemove={files.remove} /></div>
-        <div className="mt-2">{mode === 'ask' ? pictures.items.length > 0 && <p className="text-sm leading-5 text-warn">Ask does not take pictures. Choose Code or Plan to send them.</p> : <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}</div>
-      </div>
-      <div>
-        <Segmented label="Mode" value={mode} options={MODES} onChange={setMode} className="w-full" />
-        <p className="mt-1.5 text-sm leading-5 text-ink-400">{mode === 'code' && full ? 'It changes files, without asking.' : MODE_HINT[mode]}</p>
-      </div>
-      <div className="grid grid-cols-1 gap-4 min-[400px]:grid-cols-2">
-        <label className="block">
-          <span className="mb-1.5 block text-sm font-semibold text-ink-200">Model</span>
-          <select value={model} onChange={(event) => setModel(event.target.value)} className="min-h-12 w-full rounded-xl border border-ink-600 bg-ink-950 px-3 text-base text-ink-100">
-            <option value="">Mac’s default</option>
-            {PHONE_MODELS.map((item) => <option key={item} value={item}>{item}</option>)}
-          </select>
-        </label>
-      </div>
-      <label className="flex min-h-11 items-start gap-3">
-        <input type="checkbox" checked={thinking} onChange={(event) => setThinking(event.target.checked)} className="mt-0.5 !h-6 !w-6 shrink-0" />
-        <span><span className="block text-base leading-6 text-ink-100">Think before each step</span><span className="block text-sm leading-5 text-ink-400">Slower. For models that can.</span></span>
-      </label>
-      {mode === 'code' && (
-        <label className="flex min-h-11 items-start gap-3">
-          <input type="checkbox" checked={goal} onChange={(event) => setGoal(event.target.checked)} className="mt-0.5 !h-6 !w-6 shrink-0" />
-          <span><span className="block text-base leading-6 text-ink-100">Keep going until it is done</span><span className="block text-sm leading-5 text-ink-400">A second check decides when the goal is met. For long work.</span></span>
-        </label>
-      )}
-      {mode === 'code' && goal && <div><p className="mb-1.5 text-sm font-semibold text-ink-200">When should it stop?</p><Segmented label="Longest working time" value={String(hours)} options={[{ id: '0', label: 'When done' }, { id: '4', label: '4 h' }, { id: '24', label: '1 day' }, { id: '168', label: '1 week' }]} onChange={(value) => setHours(Number(value))} className="w-full" /></div>}
-      {error && <p role="alert" className="text-danger">{error}</p>}
-      <Button type="submit" tone="go" filled className="min-h-12 w-full !text-base" busy={busy} disabled={!live || !project || !prompt.trim() || (branch === '__new__' && !newBranch.trim())}>{live ? 'Start' : 'Waiting for your Mac'}</Button>
-    </form>
-  );
-}
-
 interface Notify { push: PushState | null; able: 'yes' | 'install' | 'no'; busy: boolean; error: string | null; toggle: () => void }
 
 function useNotify(): Notify {
@@ -376,27 +254,6 @@ function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { n
         <Button tone="go" filled className="min-h-11 flex-1" busy={busy} onClick={able === 'yes' ? toggle : onHow}>{able === 'yes' ? 'Turn on' : 'Show me how'}</Button>
         <Button className="min-h-11" onClick={later}>Not now</Button>
       </div>
-    </section>
-  );
-}
-
-/** One switch for every run on the Mac. Turning it on asks for the passkey; turning it off never does. */
-function Access({ full, live, onSaid }: { full: boolean; live: boolean; onSaid: (result: ActResult) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const press = async () => {
-    setBusy(true);
-    setError(null);
-    const refused = full ? null : await confirmWithPasskey('full-access');
-    const result: ActResult = refused ? { ok: false, code: 'confirm', said: refused } : await send('act', { do: 'access', full: !full, toolCallId: 'full-access' });
-    setBusy(false);
-    if (result.ok) onSaid(result);
-    else setError(result.said);
-  };
-  return (
-    <section aria-label="Permissions" className="space-y-1">
-      <Switch label="Full access" hint={full ? 'Nothing asks for permission, in any run on your Mac. Agents still ask when the work needs a decision from you.' : 'Agents ask before risky steps. Turn this on and nothing asks: commands, deletions, your browser and apps, sending and buying included.'} checked={full} disabled={!live || busy} onChange={() => void press()} />
-      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </section>
   );
 }

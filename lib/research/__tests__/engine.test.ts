@@ -195,7 +195,8 @@ describe('deep research engine: lanes and failure', () => {
     const slow = async () => {
       active++;
       peak = Math.max(peak, active);
-      await new Promise((r) => setTimeout(r, 5));
+      // Held until a second lane is at work, so a busy machine cannot make them look like one at a time.
+      for (let waited = 0; peak < 2 && waited < 400; waited++) await new Promise((r) => setTimeout(r, 5));
       active--;
       return '{"findings":[],"nextQueries":[],"done":true}';
     };

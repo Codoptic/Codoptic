@@ -144,7 +144,7 @@ type Failure = { error?: { message?: string } };
 export const TRIES = 3;
 
 /** Sends one press of a button. Sent again under the same name when the line drops or does not answer in time. */
-export async function send(path: 'act' | 'start', body: Record<string, unknown>, name: string = requestId()): Promise<ActResult> {
+export async function send(path: 'act' | 'start' | 'folders', body: Record<string, unknown>, name: string = requestId()): Promise<ActResult> {
   const full = { ...body, requestId: name };
   const limit = answerLimitFor(JSON.stringify(full).length);
   for (let attempt = 0; ; attempt++) {

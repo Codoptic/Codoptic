@@ -34,7 +34,8 @@ import { cancelWake, wakeNow } from '@/lib/code-space/runtime/wakes/dispatcher';
 import { loadWake } from '@/lib/code-space/runtime/wakes/store';
 import { isLive } from './inbox';
 import { startSchedule, switchSchedule } from './schedules';
-import type { ActResult } from './types';
+import { createFolder, FolderProblem, insideHome, type FolderAction } from './folders';
+import type { ActResult, PhoneProject } from './types';
 
 /** What a phone may do. Each action names the one thing it is about, and says in words what came of it. */
 
@@ -227,16 +228,35 @@ async function answerFor(action: Extract<Act, { do: 'answer' }>): Promise<ActRes
   return result.ok ? yes('Answered. The agent is carrying on.', result.runId) : no(result.reason, `Your answer is saved, but the run did not start. ${result.message}`);
 }
 
-export interface PhoneProject { id: string; name: string; folder: string }
 const projectId = (root: string) => createHash('sha256').update(root).digest('hex').slice(0, 16);
+/** Where tests and tools put throwaway folders. They are work of the moment, not projects to choose. */
+const THROWAWAY = ['/tmp', '/private/tmp', '/var/folders', '/private/var/folders'];
+const throwaway = (root: string) => THROWAWAY.some((folder) => root.startsWith(`${folder}/`));
 
-/** The folders a phone may start work in: ones already used on this Mac. A phone cannot name a new one. */
+const asProject = (root: string): PhoneProject & { root: string } => ({ id: projectId(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root });
+
+/** The folders a phone may start work in, last used first: those used on this Mac, and those chosen or made from the phone. */
 export async function phoneProjects(): Promise<Array<PhoneProject & { root: string }>> {
   const [runs, projects] = await Promise.all([listRunRecords(isLive, 300), new ProjectManager().listProjects().catch(() => [])]);
-  const roots = [...new Set([...runs.map((run) => run.projectRoot), ...projects.map((project) => project.rootPath)])].filter((root) => path.isAbsolute(root) && guardPath(root).ok);
+  const used = new Map<string, number>();
+  for (const [root, at] of [...runs.map((run) => [run.projectRoot, run.startedAt] as const), ...projects.map((project) => [project.rootPath, project.updatedAt] as const)]) used.set(root, Math.max(used.get(root) ?? 0, at));
+  const roots = [...used].sort((a, b) => b[1] - a[1]).map(([root]) => root).filter((root) => path.isAbsolute(root) && !throwaway(root) && guardPath(root).ok);
   const { stat } = await import('node:fs/promises');
   const there = await Promise.all(roots.map((root) => stat(root).then((info) => info.isDirectory(), () => false)));
-  return roots.filter((_, index) => there[index]).slice(0, 30).map((root) => ({ id: projectId(root), name: path.basename(root), folder: path.dirname(root).replace(process.env.HOME ?? '\0', '~'), root }));
+  return roots.filter((_, index) => there[index]).map(asProject);
+}
+
+/** A folder chosen on the phone, or a new one, becomes a project of this Mac. */
+export async function openProject(action: z.infer<typeof FolderAction>): Promise<ActResult> {
+  try {
+    const root = action.do === 'create' ? await createFolder(action.path, action.name) : (await insideHome(action.path)).full;
+    const known = (await phoneProjects()).find((item) => item.root === root);
+    if (!known) await new ProjectManager().createProject({ rootPath: root });
+    const { id, name, folder } = asProject(root);
+    return { ok: true, said: action.do === 'create' ? `Made ${name}.` : `Opened ${name}.`, project: { id, name, folder } };
+  } catch (error) {
+    return no('not_possible', error instanceof FolderProblem || error instanceof PublicError ? error.message : 'That folder could not be opened.');
+  }
 }
 
 export async function start(input: z.infer<typeof StartSchema>): Promise<ActResult> {
