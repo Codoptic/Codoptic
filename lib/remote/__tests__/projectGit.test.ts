@@ -179,6 +179,20 @@ describe('pushing and pulling', () => {
     expect(git(remote, 'branch', '--list', 'feature/x')).toContain('feature/x');
   });
 
+  it('says what a branch adds to the default branch, and nothing on the default branch itself', async () => {
+    place('a.txt', 'one\n');
+    await act({ do: 'commit', requestId: 'commit-0020', files: ['a.txt'], message: 'On main, not pushed' });
+    expect((await readProjectGit(root)).adds).toEqual([]);
+    await act({ do: 'push', requestId: 'push-00020', confirmDefault: true });
+    await act({ do: 'switch', requestId: 'switch-0020', name: 'feature/adds', create: true });
+    expect((await readProjectGit(root)).adds).toEqual([]);
+    place('a.txt', 'two\n');
+    await act({ do: 'commit', requestId: 'commit-0021', files: ['a.txt'], message: 'Only this one' });
+    const view = await readProjectGit(root);
+    expect(view.adds).toEqual(['Only this one']);
+    expect(view.commits.length).toBeGreaterThan(1);
+  });
+
   it('says to pull first when the remote has commits this project does not', async () => {
     placeIn(other, 'b.txt', 'from the other side\n');
     git(other, 'commit', '-qam', 'Other side');

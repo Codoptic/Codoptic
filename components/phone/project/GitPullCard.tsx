@@ -3,13 +3,13 @@
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
-import type { GitCommit, GitResult, PullView } from '@/lib/remote/projectGit';
+import type { GitResult, PullView } from '@/lib/remote/projectGit';
 import { CHECK_TONE, readPull } from './gitApi';
 
 type Loaded = { pull: PullView | null; unavailable?: string };
 
 /** The branch's pull request with its checks, or a form to open one, filled in from the commits. */
-export function GitPullCard({ projectId, live, stamp, commits, run }: { projectId: string; live: boolean; stamp: number; commits: GitCommit[]; run: (name: string, action: Record<string, unknown>) => Promise<GitResult> }) {
+export function GitPullCard({ projectId, live, stamp, adds, run }: { projectId: string; live: boolean; stamp: number; adds: string[]; run: (name: string, action: Record<string, unknown>) => Promise<GitResult> }) {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [again, setAgain] = useState(0);
@@ -32,8 +32,7 @@ export function GitPullCard({ projectId, live, stamp, commits, run }: { projectI
   }, [projectId, stamp, again]);
 
   const open = async () => {
-    const latest = commits[0]?.subject ?? '';
-    setForm({ title: latest, body: commits.slice(0, 10).map((commit) => `- ${commit.subject}`).join('\n'), draft: false });
+    setForm({ title: adds[0] ?? '', body: adds.slice(0, 10).map((subject) => `- ${subject}`).join('\n'), draft: false });
     setFailure(null);
   };
   const send = async () => {
@@ -59,8 +58,8 @@ export function GitPullCard({ projectId, live, stamp, commits, run }: { projectI
       {loaded?.unavailable && <p className="text-base leading-6 text-ink-300">{loaded.unavailable}</p>}
       {loaded && !loaded.unavailable && !loaded.pull && !form && (
         <div className="space-y-2">
-          <p className="text-base text-ink-300">No pull request for this branch yet.</p>
-          <Button tone="go" filled className="min-h-11" disabled={!live || !commits.length} onClick={() => void open()}>Open a pull request</Button>
+          <p className="text-base text-ink-300">{adds.length ? 'No pull request for this branch yet.' : 'Nothing to put in a pull request. Commit on a new branch first.'}</p>
+          <Button tone="go" filled className="min-h-11" disabled={!live || !adds.length} onClick={() => void open()}>Open a pull request</Button>
         </div>
       )}
       {form && (
@@ -96,7 +95,7 @@ export function GitPullCard({ projectId, live, stamp, commits, run }: { projectI
                 <li key={check.name} className="flex min-h-11 items-center gap-3 py-1">
                   <span className="min-w-0 flex-1 truncate text-[15px] text-ink-100">{check.name}</span>
                   <span className={`shrink-0 text-[14px] font-medium ${CHECK_TONE[check.state] ?? 'text-ink-300'}`}>{check.state}</span>
-                  {check.url && <a href={check.url} target="_blank" rel="noreferrer" className="shrink-0 text-[14px] text-accent underline underline-offset-4">Details<span className="sr-only"> for {check.name}</span></a>}
+                  {check.url && <a href={check.url} target="_blank" rel="noreferrer" className="-mr-1 inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center px-1 text-[14px] text-accent underline underline-offset-4">Details<span className="sr-only"> for {check.name}</span></a>}
                 </li>
               ))}
             </ul>

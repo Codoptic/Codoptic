@@ -21,6 +21,7 @@ const view = (over: Partial<GitView> = {}): GitView => ({
     { path: 'notes final.md', kind: 'new', staged: false, untracked: true, added: 2, removed: 0 },
   ],
   commits: [{ hash: 'abc1234', subject: 'Add cart', author: 'Tester', at: Math.floor(Date.now() / 1000) - 600 }],
+  adds: ['Add cart'],
   branches: [{ name: 'feature/cart', current: true }, { name: 'main', current: false }],
   ...over,
 });
@@ -133,6 +134,20 @@ describe('the git page on the phone', () => {
     act(() => button('Push 1')!.click());
     await settle();
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Pull first, then push.');
+  });
+
+  it('fills a pull request with only what the branch adds, and offers none when it adds nothing', async () => {
+    const older = { hash: 'def5678', subject: 'Already on main', author: 'Tester', at: 1 };
+    answer = (url) => (url.endsWith('/pull') ? { pull: null } : view({ commits: [...view().commits, older] }));
+    await mount();
+    act(() => button('Open a pull request')!.click());
+    expect(Array.from(document.querySelectorAll('textarea')).map((box) => box.value)).toContain('- Add cart');
+    act(() => root.unmount());
+    root = createRoot(host);
+    answer = (url) => (url.endsWith('/pull') ? { pull: null } : view({ adds: [] }));
+    await mount();
+    expect(button('Open a pull request')?.disabled).toBe(true);
+    expect(document.body.textContent).toContain('Commit on a new branch first.');
   });
 
   it('says why a pull request cannot be read, without a stack of text', async () => {

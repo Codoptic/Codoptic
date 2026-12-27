@@ -48,6 +48,8 @@ export interface GitView {
   operation: 'merge' | 'rebase' | null;
   files: ChangedPath[];
   commits: GitCommit[];
+  /** Subjects of the commits this branch adds to the default branch, newest first: what a pull request would hold. */
+  adds: string[];
   branches: BranchChoice[];
 }
 
@@ -115,10 +117,20 @@ async function recentCommits(root: string): Promise<GitCommit[]> {
   });
 }
 
+/** What the current branch adds to the default branch, read against the remote's copy when there is one. */
+async function addedSubjects(root: string, defaultBranch: string | null): Promise<string[]> {
+  if (!defaultBranch) return [];
+  for (const base of [`refs/remotes/origin/${defaultBranch}`, `refs/heads/${defaultBranch}`]) {
+    const text = await runGit(root, ['log', `-n${RECENT}`, '--no-merges', '--format=%s', `${base}..HEAD`, '--']).catch(() => null);
+    if (text !== null) return text.split('\n').filter(Boolean);
+  }
+  return [];
+}
+
 /** The page's view of a project's git: branch, changes, recent commits and branches. Read only. */
 export async function readProjectGit(root: string): Promise<GitView> {
   const repo = await repoStateOf(root);
-  if (repo !== 'top') return { repo, branch: null, upstream: null, ahead: 0, behind: 0, defaultBranch: null, hasRemote: false, operation: null, files: [], commits: [], branches: [] };
+  if (repo !== 'top') return { repo, branch: null, upstream: null, ahead: 0, behind: 0, defaultBranch: null, hasRemote: false, operation: null, files: [], commits: [], adds: [], branches: [] };
   const [changes, commits, branches, operation, remotes] = await Promise.all([
     readGitChanges(root),
     recentCommits(root),
@@ -126,17 +138,19 @@ export async function readProjectGit(root: string): Promise<GitView> {
     operationOf(root),
     runGit(root, ['remote']).catch(() => ''),
   ]);
+  const defaultBranch = await defaultBranchOf(root, branches);
   return {
     repo,
     branch: changes.branch,
     upstream: changes.upstream,
     ahead: changes.ahead,
     behind: changes.behind,
-    defaultBranch: await defaultBranchOf(root, branches),
+    defaultBranch,
     hasRemote: remotes.trim() !== '',
     operation,
     files: changes.files,
     commits,
+    adds: changes.branch === defaultBranch ? [] : await addedSubjects(root, defaultBranch),
     branches,
   };
 }

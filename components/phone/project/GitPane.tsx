@@ -204,7 +204,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
         </section>
         )}
 
-        {view.hasRemote && <GitPullCard projectId={project.id} live={live} stamp={stamp} commits={view.commits} run={run} />}
+        {view.hasRemote && <GitPullCard projectId={project.id} live={live} stamp={stamp} adds={view.adds} run={run} />}
 
         <section aria-labelledby="git-recent" className="space-y-3">
           <h2 id="git-recent" className="text-base font-semibold text-ink-100">Recent commits</h2>
