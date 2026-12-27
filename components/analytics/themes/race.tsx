@@ -27,13 +27,25 @@ const LANES = [0, -0.55, 0.55, -0.28, 0.28, 0];
 const CRAWL = 0.018;
 const MAX_RACERS = 6;
 
-/**
- * The bends. The track is a closed loop round the unit circle, pushed in and out by three waves so it has straights and bends. Never
- * more than 0.17 from the unit circle, so the picture always fits.
- */
+/** The bends. A closed loop round the unit circle, pushed in and out by waves and one hairpin, so it has straights, an S and a tight turn. */
+const HAIRPIN = -2.4;
 export function bend(theta: number): number {
-  return 1 + 0.085 * Math.sin(3 * theta + 0.6) + 0.05 * Math.cos(5 * theta + 1.1) + 0.025 * Math.sin(theta + 0.3);
+  let d = theta - HAIRPIN;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  return (
+    1 + 0.1 * Math.sin(3 * theta + 0.6) + 0.06 * Math.cos(5 * theta + 1.1) + 0.05 * Math.sin(2 * theta + 0.3) - 0.2 * Math.exp(-(d * d) / (2 * 0.1 * 0.1))
+  );
 }
+/** Nearer the viewer (the bottom of the picture) the track is wider: a tilted camera. */
+export function nearness(theta: number): number {
+  return 1 + 0.14 * Math.sin(theta);
+}
+/** The largest the track can reach from the centre, found once from the bends above. */
+const REACH = (() => {
+  let most = 0;
+  for (let i = 0; i < 720; i++) most = Math.max(most, Math.abs(bend((i / 720) * TAU) - 1));
+  return (1 + most + HALF_TRACK + KERB) * 1.14;
+})();
 
 export interface RaceGeo {
   w: number;
@@ -47,11 +59,11 @@ export interface RaceGeo {
   tilt: number;
   /** Size of drawn things (cars, trees, stands) relative to a desktop stage. */
   sc: number;
-  /** The leaderboard sits to the right of the track (desktop) or below it (phone). */
+  /** The leaderboard sits in a panel over the track (desktop) or below it (phone). */
   side: boolean;
   /** Top of the grass: the sky is above it. */
   horizon: number;
-  /** Area the track and its stands use; the leaderboard takes the rest. */
+  /** The width the track may use; the scoreboard panel sits over the rest on the desktop. */
   areaW: number;
   areaH: number;
 }
@@ -59,30 +71,29 @@ export interface RaceGeo {
 /** The stage's height for a width: 320 to 520 on the Mac, up to 1.3 times the width on a phone, and 64 for the picker's preview. */
 export function raceHeight(w: number, phone: boolean, preview: boolean): number {
   if (preview) return 64;
-  if (phone) return Math.round(Math.max(300, Math.min(w * 1.3, w * 1.2)));
+  if (phone) return Math.round(Math.max(300, w * 1.3));
   return Math.round(Math.min(520, Math.max(320, w * 0.42)));
 }
 
 export function raceGeo(w: number, h: number, phone: boolean, preview: boolean): RaceGeo {
   const side = !phone && !preview;
-  const tilt = preview ? 0.55 : phone ? 0.6 : 0.46;
-  const areaW = side ? w * 0.66 : w;
-  const areaH = side ? h : preview ? h : h * 0.66;
-  const pad = preview ? 3 : phone ? 10 : 22;
-  const reach = phone || preview ? 1.27 : 1.21;
-  const rx = Math.max(8, Math.min((areaW / 2 - pad) / reach, (areaH / 2 - pad) / (reach * tilt)));
+  const tilt = preview ? 0.55 : phone ? 0.6 : 0.5;
+  const areaW = w;
+  const areaH = preview ? h : phone ? h * 0.7 : h;
+  const pad = preview ? 3 : phone ? 10 : 18;
+  const rx = Math.max(8, Math.min((areaW / 2 - pad) / REACH, (areaH / 2 - pad) / (REACH * tilt)));
   const ry = rx * tilt;
   const cx = areaW / 2;
-  const cy = areaH / 2 + (preview ? 0 : 0);
+  const cy = areaH / 2;
   const sc = preview ? 0.5 : phone ? 0.75 : 1;
-  const edgeY = cy - ry * (bend(START) + HALF_TRACK + KERB);
+  const edgeY = cy - ry * (bend(START) + HALF_TRACK + KERB) * nearness(START);
   const horizon = Math.max(0, edgeY - (preview ? 4 : 96 * sc));
   return { w, h, cx, cy, rx, ry, tilt, sc, side, horizon, areaW, areaH };
 }
 
 /** A point on the track: `u` is across it, in unit-circle units (0 is the racing line). */
 function at(g: RaceGeo, theta: number, u: number): { x: number; y: number } {
-  const r = bend(theta) + u;
+  const r = (bend(theta) + u) * nearness(theta);
   return { x: g.cx + g.rx * r * Math.cos(theta), y: g.cy + g.ry * r * Math.sin(theta) };
 }
 
@@ -99,7 +110,7 @@ export function raceDayAt(g: RaceGeo, days: number, x: number, y: number): numbe
   const sx = (x - g.cx) / g.rx;
   const sy = (y - g.cy) / g.ry;
   const theta = Math.atan2(sy, sx);
-  const rho = Math.hypot(sx, sy);
+  const rho = Math.hypot(sx, sy) / nearness(theta);
   const r = bend(theta);
   if (rho < r - HALF_TRACK || rho > r + HALF_TRACK) return null;
   let f = (theta - START) % TAU;
@@ -368,7 +379,7 @@ function drawTrack(ctx: CanvasRenderingContext2D, g: RaceGeo, days: UsageDay[], 
   ctx.fillStyle = tarmac;
   ctx.fill();
   // Kerbs in two colours, alternating every few degrees on both edges.
-  const kerbSteps = 120;
+  const kerbSteps = 240;
   for (let j = 0; j < kerbSteps; j++) {
     const a = START + (j / kerbSteps) * TAU;
     const b = START + ((j + 1) / kerbSteps) * TAU;
@@ -390,6 +401,35 @@ function drawTrack(ctx: CanvasRenderingContext2D, g: RaceGeo, days: UsageDay[], 
       ctx.fill();
     }
   }
+  // The pit lane: a lighter strip just inside the kerb, with its boxes.
+  const pitA = START - 0.7;
+  const pitB = START + 0.12;
+  const pitIn = -HALF_TRACK - KERB - 0.034;
+  const pitOut = -HALF_TRACK - KERB - 0.008;
+  ctx.beginPath();
+  for (let j = 0; j <= 60; j++) {
+    const q = at(g, pitA + ((pitB - pitA) * j) / 60, pitIn);
+    if (j === 0) ctx.moveTo(q.x, q.y);
+    else ctx.lineTo(q.x, q.y);
+  }
+  for (let j = 60; j >= 0; j--) {
+    const q = at(g, pitA + ((pitB - pitA) * j) / 60, pitOut);
+    ctx.lineTo(q.x, q.y);
+  }
+  ctx.closePath();
+  ctx.fillStyle = dark ? '#3c4456' : '#9aa0b0';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+  ctx.lineWidth = 1.2;
+  for (let k = 0; k < 12; k++) {
+    const th = pitA + ((k + 0.5) * (pitB - pitA)) / 12;
+    const q1 = at(g, th, pitIn);
+    const q2 = at(g, th, pitOut);
+    ctx.beginPath();
+    ctx.moveTo(q1.x, q1.y);
+    ctx.lineTo(q2.x, q2.y);
+    ctx.stroke();
+  }
   // The paving: one tile per day, round the lap. Empty days are faint tarmac; busy ones are lit in their kind's colour.
   for (let i = 0; i < n; i++) {
     const tokens = days[i]!.tokens;
@@ -400,11 +440,18 @@ function drawTrack(ctx: CanvasRenderingContext2D, g: RaceGeo, days: UsageDay[], 
     const p1 = at(g, a, HALF_TRACK);
     const p2 = at(g, b, HALF_TRACK);
     const p3 = at(g, b, -HALF_TRACK);
+    // Subdivided along the curve, so a tile bends with the track at every range (never one straight chord).
+    const sub = Math.max(2, Math.ceil(600 / n));
     ctx.beginPath();
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.lineTo(p3.x, p3.y);
+    for (let j = 0; j <= sub; j++) {
+      const q = at(g, a + ((b - a) * j) / sub, -HALF_TRACK);
+      if (j === 0) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+    }
+    for (let j = sub; j >= 0; j--) {
+      const q = at(g, a + ((b - a) * j) / sub, HALF_TRACK);
+      ctx.lineTo(q.x, q.y);
+    }
     ctx.closePath();
     if (tokens <= 0) {
       ctx.fillStyle = dark ? 'rgba(160,170,200,0.10)' : 'rgba(255,255,255,0.10)';
@@ -484,7 +531,7 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
         return { mi, m, pos };
       });
       const order = [...racers].sort((a, b) => a.pos - b.pos);
-      const carLen = isPreview ? 16 : isPhone ? 24 : 34;
+      const carLen = isPreview ? 16 : isPhone ? 30 : 44;
       for (const r of order) {
         const theta = START + r.pos * TAU;
         const lane = (LANES[r.mi] ?? 0) * HALF_TRACK;
@@ -535,28 +582,39 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
         const d = days[picked]!;
         dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens`, at0.x, at0.y - 4, w, ink);
       }
-      // Standings, written out, so the order never depends on colour alone.
+      // The scoreboard: a small dark panel with the standings, and the total under them. The same in both modes, so it always reads.
       const ranked = [...racers].sort((a, b) => b.pos - a.pos).slice(0, MAX_RACERS);
-      const sx = isPhone ? 12 : g.areaW + 16;
-      let sy = isPhone ? g.areaH + 10 : 26;
-      const rowH = isPhone ? 19 : 24;
-      ctx.font = `${isPhone ? 13 : 14}px Inter, system-ui, sans-serif`;
+      const rowH = isPhone ? 18 : 22;
+      const fs = isPhone ? 13 : 14;
+      const pw = isPhone ? w - 24 : Math.min(236, w * 0.27);
+      const ph = 34 + ranked.length * rowH + 30;
+      const px = isPhone ? 12 : w - pw - 14;
+      const py = isPhone ? g.areaH + 8 : 14;
+      ctx.fillStyle = 'rgba(6,8,16,0.88)';
+      ctx.strokeStyle = 'rgba(255,255,255,0.16)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.roundRect(px, py, pw, ph, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.font = `600 ${fs}px Inter, system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = ink.muted;
-      ctx.fillText('Standings: share of tokens', sx, sy);
-      sy += rowH;
+      ctx.fillStyle = '#b4bdd2';
+      ctx.fillText('Standings: share of tokens', px + 12, py + 17);
+      ctx.font = `${fs}px Inter, system-ui, sans-serif`;
       ranked.forEach((r, rank) => {
-        const y = sy + rank * rowH;
+        const y = py + 34 + rank * rowH + rowH / 2;
         ctx.fillStyle = modelHue(r.mi, isDark);
-        ctx.fillRect(sx, y - 5, 10, 10);
-        ctx.fillStyle = ink.text;
-        ctx.fillText(`${rank + 1}. ${r.m.model}`, sx + 18, y);
-        ctx.textAlign = 'right';
-        ctx.fillText(`${prep.shares[r.mi] ?? 0}%`, w - 12, y);
+        ctx.fillRect(px + 12, y - 5, 10, 10);
+        ctx.fillStyle = '#f2f5fb';
         ctx.textAlign = 'left';
+        ctx.fillText(`${rank + 1}. ${r.m.model}`, px + 28, y);
+        ctx.textAlign = 'right';
+        ctx.fillText(`${prep.shares[r.mi] ?? 0}%`, px + pw - 12, y);
       });
-      ctx.fillStyle = ink.muted;
-      ctx.fillText(`${formatShort(prep.total)} tokens`, isPhone ? 12 : sx, h - 14);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#f2f5fb';
+      ctx.fillText(`${formatShort(prep.total)} tokens`, px + 12, py + ph - 15);
     },
     // The painting reads the report, the picked day and the layout, and nothing else.
     [days, prep, picked, enterSec],

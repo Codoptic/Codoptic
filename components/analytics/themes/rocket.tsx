@@ -237,6 +237,25 @@ function pad(ctx: CanvasRenderingContext2D, g: RocketGeo, dark: boolean, t: numb
   }
 }
 
+/**
+ * A label on a soft dark panel, in light text. The panel keeps every label above 4.5:1 against the sky, in both modes. The caller sets the font.
+ * Returns the width of the panel, so the caller can keep it inside the stage.
+ */
+function tag(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, align: 'left' | 'right'): number {
+  const pad = 6;
+  const tw = ctx.measureText(text).width;
+  const left = align === 'right' ? x - tw : x;
+  ctx.fillStyle = 'rgba(8,12,28,0.74)';
+  ctx.beginPath();
+  ctx.roundRect(left - pad, y - 11, tw + pad * 2, 22, 6);
+  ctx.fill();
+  ctx.fillStyle = '#f2f6ff';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, left, y);
+  return tw + pad * 2;
+}
+
 /** The rocket, its nozzle at the origin and its nose up the y axis. */
 function rocket(ctx: CanvasRenderingContext2D, rs: number, dark: boolean, t: number, flame: number, beacon: boolean) {
   const bw = 12 * rs;
@@ -355,7 +374,7 @@ function booster(ctx: CanvasRenderingContext2D, rs: number, at: { x: number; y: 
   ctx.save();
   ctx.globalAlpha = Math.max(0, 1 - age * 0.9);
   ctx.translate(at.x + age * 36 * rs, at.y + age * age * 90 * rs);
-  ctx.rotate(age * 1.6);
+  ctx.rotate(age * 2.6);
   ctx.scale(0.6, 0.6);
   rocket(ctx, rs, dark, 0, 0, false);
   ctx.restore();
@@ -410,14 +429,20 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
       };
       if (n > 0) {
         pathTo(n - 1, isDark ? 'rgba(200,225,255,0.22)' : 'rgba(255,255,255,0.45)', 1.5 * g.rs, [4, 5]);
-        pathTo(k0, isDark ? 'rgba(235,245,255,0.9)' : 'rgba(255,255,255,0.95)', 2.5 * g.rs, []);
       }
-      // The smoke trail stays where the rocket has been, and spreads a little as it ages.
+      // The trail: a wide, soft smoke behind the rocket that spreads as it ages and fades, coloured by each day's kind, with a bright
+      // core at the engine. It stays where the rocket has been.
       if (n > 0 && !isPreview) {
-        for (let i = Math.max(0, k0 - 120); i <= k0; i += 2) {
+        const from = Math.max(0, k0 - 150);
+        for (let i = from; i <= k0; i++) {
           const s = stationAt(i);
-          const age = (k0 - i) / 120;
-          glow(ctx, s.x, s.y, (10 + age * 26) * g.rs, isDark ? '#dfe7f6' : '#ffffff', (isDark ? 0.42 : 0.6) * (1 - age * 0.6));
+          const age = (k0 - i) / 150;
+          const colour = (days[i]?.tokens ?? 0) > 0 ? kindHue(prep.kinds[i] ?? 'chat', isDark) : isDark ? '#c9d6f0' : '#ffffff';
+          glow(ctx, s.x, s.y, (16 + age * 40) * g.rs, colour, (isDark ? 0.72 : 0.78) * (1 - age * 0.8));
+        }
+        for (let i = Math.max(0, k0 - 10); i <= k0; i++) {
+          const s = stationAt(i);
+          glow(ctx, s.x, s.y, 7 * g.rs, '#ffffff', 0.95);
         }
       }
       // Stations: one for each day with use, sized by how busy it was and coloured by its kind.
@@ -449,8 +474,7 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
           ctx.moveTo(w - 12, y);
           ctx.lineTo(w - 4, y);
           ctx.stroke();
-          ctx.fillStyle = isDark ? '#e4ebfa' : '#0e1a3a';
-          ctx.fillText(formatShort(prep.total * frac2), w - 16, y);
+          tag(ctx, formatShort(prep.total * frac2), w - 16, y, 'right');
         }
         ctx.textAlign = 'left';
       }
@@ -468,15 +492,12 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
         if (k0 >= idx) {
           const since = (p - idx / Math.max(1, n - 1)) * 4;
           if (since > 0 && since < 1.2) booster(ctx, g.rs, st, Math.min(1, since), isDark);
-          ctx.fillStyle = ink.text;
           ctx.font = `${isPhone ? 13 : 14}px Inter, system-ui, sans-serif`;
           // Written above and to the left, where the climb has not yet been; to the right when the left has no room.
           const label = `Stage ${s + 1} separates`;
-          const lw = ctx.measureText(label).width;
+          const lw = ctx.measureText(label).width + 12;
           const toLeft = st.x - 10 - lw >= 4;
-          ctx.textAlign = toLeft ? 'right' : 'left';
-          ctx.fillText(label, toLeft ? st.x - 10 : st.x + 10, st.y - 12);
-          ctx.textAlign = 'left';
+          tag(ctx, label, toLeft ? st.x - 10 : st.x + 10, st.y - 12, toLeft ? 'right' : 'left');
         }
       });
       // The rocket: on the pad at lift-off, then climbing along the path, then floating at the top.
@@ -521,8 +542,7 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
       ctx.fillText(readout, 16, 21);
       ctx.textAlign = 'right';
       // On the pad, so white for both modes: the muted ink is too faint there.
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText(`${formatInt(prep.total)} tokens in all`, w - 12, h - 10);
+      tag(ctx, `${formatInt(prep.total)} tokens in all`, w - 12, h - 12, 'right');
       ctx.textAlign = 'left';
     },
     // The painting reads the report, the picked day and the layout, and nothing else.
