@@ -210,3 +210,19 @@ export async function misuseIn(root: string, bench: TestBench, id: string, code:
   const cast = LOOKS_AWAY.exec(code)?.[0];
   return [errors, cast ? `The file uses \`${cast}\`, which hides whether the call is a real one.` : ''].filter(Boolean).join('\n');
 }
+
+/**
+ * Whether a probe uses anything beside its own helpers. Live: one showed the input it had built and called nothing, and what came out
+ * was read as a function that gives its input back. Read from its imports alone, so a probe is turned back only when none of them is used.
+ */
+export function usesProject(code: string): boolean {
+  const own = /codoptic[-_]show|^(?:vitest|@jest\/globals|pytest|unittest|assert)$|^node:/;
+  const imports = [
+    ...code.matchAll(/^\s*import\s+([^;'"]*?)\s*from\s*['"]([^'"]+)['"]/gm),
+    ...code.matchAll(/(?:const|let|var)\s+([^=;]+?)\s*=\s*(?:await\s+import|\w*require|createRequire\([^)]*\))\s*\(\s*['"]([^'"]+)['"]/g),
+    ...[...code.matchAll(/^\s*from\s+([\w.]+)\s+import\s+([^#\n]+)/gm)].map((found) => [found[0], found[2]!, found[1]!]),
+  ].map((found) => ({ names: found[1]!, from: found[2]! })).filter((item) => !own.test(item.from));
+  // Loaded in some other way: nothing is known about it.
+  if (!imports.length) return [...code.matchAll(/(?:import|require)\s*\(\s*['"`]([^'"`]+)|^\s*import\s+([\w.]+)/gm)].some((found) => !own.test(found[1] ?? found[2] ?? ''));
+  return imports.some(({ names }) => names.replace(/\btype\b/g, '').split(/[\s,{}()*]+|\bas\b/).some((name) => /^[A-Za-z_$][\w$]*$/.test(name) && (code.match(new RegExp(`(?<![\\w$])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g')) ?? []).length > 1));
+}

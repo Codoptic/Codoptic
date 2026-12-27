@@ -281,16 +281,18 @@ describe('the independent check, with node:test', () => {
     expect(await check('Fix a typo in SPEC.md and double.')).toMatchObject({ status: 'nothing_to_check', points: [] });
   });
 
-  it('calls a document fault one only when another input shows it too', async () => {
+  it('calls a document fault one only when another input shows it too, and the rule is about both inputs', async () => {
     await project('x * 3');
     await writeFile(path.join(root, 'SPEC.md'), '# double\nDouble gives twice the number.\n');
-    for (const [second, status] of [[7, 'unavailable'], [9, 'failed']] as const) {
+    for (const [second, applies, status] of [[7, true, 'unavailable'], [9, false, 'unavailable'], [9, true, 'failed']] as const) {
       answer(true);
       const plain = mocked.getMockImplementation()!;
       mocked.mockImplementation(async (...args: unknown[]) => {
         const tool = (args[2] as ToolSpec[])[0]?.name;
         const content = (args[1] as ChatMessage[]).map((message) => message.content).join('\n');
         if (tool === 'documents_to_follow') return call(tool, { documents: ['SPEC.md'], words: 'Rebuild it from SPEC.md' });
+        // Asked with the document and the call alone, so nothing the reviewer said sways it.
+        if (tool === 'rule_applies') { expect(content).not.toContain('Not twice.'); return call(tool, { conditions: [{ words: 'number', in_input: 'double(', met: applies || content.includes('double(4)') }], applies: true }); }
         if (tool === 'points_to_check') return call(tool, { points: content.includes('The part:') ? [{ asked: 'Double gives twice the number', requirement: 'It doubles.', example: '4', expected: '8', calls: 'double' }] : [] });
         // Read as wrong: the first probe, and of the second ones only the call with 9.
         if (tool === 'read_result') return call(tool, { correct: 'twice', correct_kind: 'number', found: '', verdict: /"result": (?:12|27)/.test(content) ? 'wrong' : 'right', wrong_part: content.includes('"result": 27') ? '"result": 27' : '"result": 12', missing_part: '', why: 'Not twice.' });
@@ -298,7 +300,7 @@ describe('the independent check, with node:test', () => {
         return !tool && content.includes('Someone else probed this point') ? { ...turn, text: turn.text.replace('double(4)', `double(${second})`) } : turn;
       });
       const result = await testIndependently({ session: { id: 'x', model: 'm' } as never, root, request: 'Rebuild it from SPEC.md.', changed: ['double.mjs'], written: new Set(['double.mjs']), projectFiles: ['double.mjs', 'SPEC.md', 'package.json'], terminal });
-      expect(result).toMatchObject({ status, open: second === 7 ? ['P1'] : [], faults: second === 7 ? [] : [{ point: { id: 'P1' } }] });
+      expect(result).toMatchObject({ status, open: status === 'failed' ? [] : ['P1'], faults: status === 'failed' ? [{ point: { id: 'P1' } }] : [] });
     }
   }, 30_000);
 

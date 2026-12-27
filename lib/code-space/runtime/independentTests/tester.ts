@@ -4,7 +4,7 @@ import { chatTurnWithTools, type ProviderSession, type ToolSpec } from '@/lib/ag
 import type { TerminalCommand } from '../terminalPolicy';
 import type { TerminalRunner } from '../terminalRunner';
 import { interfacesFor } from './publicInterface';
-import { misuseIn, findBench, probeFile, runProbe, showImport, withBench, type TestBench } from './testBench';
+import { misuseIn, findBench, probeFile, runProbe, showImport, usesProject, withBench, type TestBench } from './testBench';
 
 /**
  * Checks a change against what the person asked for, by someone who has seen neither the code nor its author's tests.
@@ -461,6 +461,51 @@ async function survives(asked: Ask, input: Shown, claim: Reading, answer: string
   return ask(asked, REFUTE_SYSTEM, `${whatHappened(input)}\n\nThe claim:\n${claim.why}\n${claim.evidence}\n\nThe author's answer, which may be right or an excuse:\n${answer.slice(0, 3_000)}`, REFUTE_TOOL, (row) => (typeof row.claim_holds === 'boolean' ? { holds: row.claim_holds && row.input_valid !== false && (row.evidence_exact !== false || !claim.evidence.startsWith(NOT_THERE)), inputValid: row.input_valid !== false } : null));
 }
 
+const APPLIES_TOOL: ToolSpec = {
+  name: 'rule_applies',
+  description: 'Whether the rule has anything to say about this call.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      conditions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            words: { type: 'string', description: 'The words that put this condition, copied from the document.' },
+            in_input: { type: 'string', description: 'What in the call meets it, copied from the call, or what is missing.' },
+            met: { type: 'boolean' },
+          },
+          required: ['words', 'in_input', 'met'],
+        },
+      },
+      applies: { type: 'boolean', description: 'True only when the call meets every condition.' },
+    },
+    required: ['conditions', 'applies'],
+  },
+};
+
+const APPLIES_SYSTEM = `A document says how code behaves in certain circumstances. You are given one of its rules, the document, and one call of the code. Say whether the rule applies to that call. How the code answered is not shown, and is not your concern.
+- Find every condition the document puts on the rule: words a text must contain, a level or setting that must be on, a value of another argument, something that must have happened before, another rule that comes first. It can stand elsewhere than the rule itself: in a heading, a table row, or a later section about the same thing.
+- Hold each condition against the call as it is written. A field the call leaves out has the value the document gives it when absent.
+- Do not suppose anything the call does not say.
+Call rule_applies once.`;
+
+/** The most of a document that is read again for one claim. */
+const MAX_DOCUMENT_READ = 240_000;
+
+/**
+ * Whether a probe's input meets the conditions of the rule it is meant to show. Live: "a fret number no tool gave" is reported to
+ * advanced players only, which the document says in a table elsewhere, and two readers who had the rule alone both called the code wrong.
+ */
+export async function ruleApplies(asked: Ask, input: { rule: string; documents: string; probe: string }): Promise<{ applies: boolean; missing: string[] } | null> {
+  return ask(asked, APPLIES_SYSTEM, `The document:\n${input.documents.slice(0, MAX_DOCUMENT_READ)}\n\nThe rule:\n${input.rule}\n\nThe call:\n${input.probe}`, APPLIES_TOOL, (row) => {
+    if (typeof row.applies !== 'boolean') return null;
+    const missing = (Array.isArray(row.conditions) ? (row.conditions as Array<Record<string, unknown>>) : []).filter((item) => item?.met === false).map((item) => `${text(item.words, 200)}: ${text(item.in_input, 200)}`);
+    return { applies: row.applies && !missing.length, missing };
+  });
+}
+
 export interface TesterInput extends Ask {
   root: string;
   request: string;
@@ -552,6 +597,8 @@ export async function testIndependently(input: TesterInput): Promise<Independent
   const agreed = previous?.points.length ? previous.points : input.points?.length ? input.points : null;
   const followed = agreed ? [] : await documentsFor(input);
   const documents = agreed ? previous?.documents : followed.map((item) => item.path);
+  let whole: Promise<NamedDocument[]> | undefined;
+  const wholeDocuments = () => (whole ??= followed.length ? Promise.resolve(followed) : documentsFor(input));
   let madeUp = false;
   const read = pointsFor(request, comments);
   const [own, ofDocuments] = agreed ? [agreed, []] : await Promise.all([
@@ -596,10 +643,11 @@ export async function testIndependently(input: TesterInput): Promise<Independent
     const asked = { request, interfaces, bench, point, ...more };
     // A first probe comes from the reply that wrote its neighbours' too.
     const probe = (Object.keys(more).length && !('broken' in more && !more.broken) ? undefined : await drafted(point)) ?? await writeProbe(within, asked);
-    const misuse = await misuseIn(root, bench, point.id, probe, within.signal, input.terminal);
+    const misused = async (code: string) => (usesProject(code) ? misuseIn(root, bench, point.id, code, within.signal, input.terminal) : 'It calls nothing of the project: what it shows is its own input.');
+    const misuse = await misused(probe);
     if (!misuse) return { probe, sound: true };
     const again = await writeProbe(within, { ...asked, broken: { code: probe, output: misuse, misuse: true } });
-    return { probe: again, sound: !(await misuseIn(root, bench, point.id, again, within.signal, input.terminal)) };
+    return { probe: again, sound: !(await misused(again)) };
   };
   const settle = async (point: Point) => {
     let sound = true;
@@ -651,6 +699,11 @@ export async function testIndependently(input: TesterInput): Promise<Independent
       const ran = await runProbe(root, bench, point.id, other, within.signal, input.terminal);
       const seen = !soundToo || ran.shown === null || failedInProbe(ran.shown, bench, point.id) ? null : await readResult(within, { request, interfaces, point, probe: other, shown: ran.shown });
       if (seen?.verdict !== 'wrong') return void delete probes[point.id];
+      // Both inputs have to be ones the rule is about, which the rest of the document may settle.
+      const text = (await wholeDocuments()).map((item) => item.text).join('\n\n');
+      const rule = `${point.asked ?? ''}\n${point.requirement}`;
+      const about = text ? await Promise.all([probe, other].map((one) => ruleApplies(within, { rule, documents: text, probe: one }))) : [];
+      if (about.some((item) => item?.applies === false)) return void delete probes[point.id];
     }
     if (others.includes('wrong')) faults.push({ point, probe, shown, evidence: reading.evidence, why: reading.why });
     else if (others.every((verdict) => verdict === 'right')) held.push(point.id);
