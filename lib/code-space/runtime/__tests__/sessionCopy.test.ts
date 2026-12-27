@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { copyBranchFor, copyIdFor, finishSessionCopy, startSessionCopy } from '../sessionCopy';
+import { copyBranchFor, copyIdFor, finishSessionCopy, sessionCopyStatus, startSessionCopy } from '../sessionCopy';
 import { worktreePath } from '../worktreeManager';
 
 const NAMES = ['CODOPTIC_STATE_DIR'] as const;
@@ -149,6 +149,17 @@ describe('a run with its own copy of the project', () => {
     expect(end.removed).toBe(false);
     expect(end.problem).toMatch(/dist/);
     expect(existsSync(started.copy.path)).toBe(true);
+  });
+
+  it('records the commit a copy started from, and the status says so, with the uncommitted changes left out', () => {
+    repo();
+    const head = git(project, ['rev-parse', 'HEAD']).trim();
+    writeFileSync(path.join(project, 'app.txt'), 'edited, not committed\n');
+    const started = startSessionCopy(project, 'run-base', 'Work');
+    if (!started.ok) throw new Error('copy should start');
+    expect(started.copy.base).toBe(head);
+    expect(started.from).toBe('main');
+    expect(sessionCopyStatus(project, 'run-base')).toMatchObject({ startedFrom: head.slice(0, 7), notInCopy: ['app.txt'] });
   });
 
   it('a run that changed nothing leaves its branch at the start and removes its copy', () => {

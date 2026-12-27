@@ -4,7 +4,7 @@ import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { hasEnded, listRunRecords } from './runIndex';
-import { dependencyLinks, ignoredLeftBehind } from './worktreeManager';
+import { dependencyLinks, ignoredLeftBehind, isHeldWorktree } from './worktreeManager';
 
 /** A copy folder Codoptic made, and why it stays. */
 export interface KeptCopy { path: string; branch: string; why: string }
@@ -64,7 +64,7 @@ export function keptCopies(root: string): KeptCopy[] {
 export function sweepCopies(root: string, inUse: ReadonlySet<string> = new Set()): { removed: string[]; kept: KeptCopy[] } {
   const removed: string[] = [];
   for (const folder of copyFolders(root)) {
-    if (inUse.has(folder.path) || keepReason(root, folder)) continue;
+    if (inUse.has(folder.path) || isHeldWorktree(folder.path) || keepReason(root, folder)) continue;
     // The dependency links are removed first (they are links, so only the link goes), because git will not remove a folder holding untracked files.
     for (const link of dependencyLinks(folder.path)) {
       const name = link.replace(/^:\(exclude,top\)/, '');

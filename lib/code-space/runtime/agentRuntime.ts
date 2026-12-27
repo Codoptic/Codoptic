@@ -468,6 +468,8 @@ export class AgentRuntime implements RuntimeHost {
       if (sessionCopy) {
         await emitRuntime('run.worktree', {
           branch: sessionCopy.copy.branch,
+          base: sessionCopy.copy.base,
+          from: sessionCopy.from,
           linked: sessionCopy.copy.links,
           copied: sessionCopy.copy.copied,
           notBrought: sessionCopy.notBrought,

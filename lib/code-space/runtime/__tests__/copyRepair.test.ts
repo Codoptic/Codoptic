@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyInUse, finishSessionCopy, startSessionCopy } from '../sessionCopy';
-import { addWorktree, worktreePath } from '../worktreeManager';
+import { copyBranchFor, copyInUse, finishSessionCopy, startSessionCopy } from '../sessionCopy';
+import { mergeBranch } from '../branchMerge';
+import { addWorktree, handOffWorktree, worktreePath } from '../worktreeManager';
 import { sweepCopies } from '../worktreeCleanup';
 
 // The folders a live run is working in; the real list reads the run index, which these tests do not start.
@@ -62,6 +63,80 @@ describe('copies never lose what a run made', () => {
     expect(swept.kept.map((item) => item.path)).toContain(realpathSync(copy));
   });
 
+  it('keeps an ignored file a run made in a copy when the project has a file of the same name', () => {
+    mkdirSync(path.join(project, 'data'));
+    writeFileSync(path.join(project, 'data', 'x.bin'), 'project copy\n');
+    addWorktree(project, 'run-same');
+    const copy = worktreePath(project, 'run-same');
+    // A branch that is already in the project, so only the ignored file stands between this copy and removal.
+    git(copy, ['checkout', '-q', '-b', 'codoptic/same']);
+    mkdirSync(path.join(copy, 'data'));
+    writeFileSync(path.join(copy, 'data', 'x.bin'), 'the run wrote this\n');
+
+    const swept = sweepCopies(project);
+
+    expect(swept.removed).toEqual([]);
+    expect(readFileSync(path.join(copy, 'data', 'x.bin'), 'utf8')).toBe('the run wrote this\n');
+  });
+
+  it('removes a merged copy whose ignored file is the same as the project\'s own', () => {
+    mkdirSync(path.join(project, 'data'));
+    writeFileSync(path.join(project, 'data', 'x.bin'), 'same\n');
+    addWorktree(project, 'run-identical');
+    const copy = worktreePath(project, 'run-identical');
+    git(copy, ['checkout', '-q', '-b', 'codoptic/identical']);
+    mkdirSync(path.join(copy, 'data'));
+    writeFileSync(path.join(copy, 'data', 'x.bin'), 'same\n');
+    const real = realpathSync(copy);
+
+    const swept = sweepCopies(project);
+
+    expect(swept.removed).toEqual([real]);
+  });
+
+  it('keeps the copy when a run wrote an ignored file the project also has, and says which', () => {
+    mkdirSync(path.join(project, 'data'));
+    writeFileSync(path.join(project, 'data', 'x.bin'), 'project\n');
+    const started = startSessionCopy(project, 'run-collide', 'Save data');
+    if (!started.ok) throw new Error(started.reason);
+    mkdirSync(path.join(started.copy.path, 'data'));
+    writeFileSync(path.join(started.copy.path, 'data', 'x.bin'), 'the run\n');
+
+    const ended = finishSessionCopy(project, started.copy, 'Save data');
+
+    expect(ended.removed).toBe(false);
+    expect(ended.problem).toMatch(/data\/x\.bin/);
+    expect(readFileSync(path.join(started.copy.path, 'data', 'x.bin'), 'utf8')).toBe('the run\n');
+  });
+
+  it('a merge of a run\'s branch keeps the ignored data the run made in its copy', () => {
+    const started = startSessionCopy(project, 'run-merge-data', 'Save data');
+    if (!started.ok) throw new Error(started.reason);
+    writeFileSync(path.join(started.copy.path, 'app.txt'), 'changed\n');
+    mkdirSync(path.join(started.copy.path, 'data'));
+    writeFileSync(path.join(started.copy.path, 'data', 'x.bin'), 'vectors\n');
+    const ended = finishSessionCopy(project, started.copy, 'Save data');
+    expect(ended.removed).toBe(false);
+
+    const merged = mergeBranch(project, ended.branch);
+
+    expect(merged.status).toBe('merged');
+    expect(readFileSync(path.join(started.copy.path, 'data', 'x.bin'), 'utf8')).toBe('vectors\n');
+  });
+
+  it('does not sweep a helper folder while the helper is still working in it', () => {
+    addWorktree(project, 'helper-live');
+    const folder = worktreePath(project, 'helper-live');
+    git(folder, ['checkout', '-q', '-b', 'codoptic/helper-live']);
+
+    expect(sweepCopies(project).removed).toEqual([]);
+    expect(existsSync(folder)).toBe(true);
+
+    // The helper's hand-over is what ends its claim on the folder; with nothing changed the folder then goes.
+    handOffWorktree(project, 'helper-live', 'codoptic/helper-live', 'Helper check');
+    expect(existsSync(folder)).toBe(false);
+  });
+
   it('leaves out a credential in a conversation copy, names it, and commits the rest', () => {
     const started = startSessionCopy(project, 'run-secret', 'Add config');
     if (!started.ok) throw new Error(started.reason);
@@ -77,19 +152,38 @@ describe('copies never lose what a run made', () => {
     expect(git(project, ['ls-tree', '-r', '--name-only', ended.branch])).not.toContain('config/credentials.json');
   });
 
-  it('runs no commit hook on a save: the run may have written it, and the save happens outside its sandbox', () => {
-    const ran = path.join(project, 'hook-ran');
+  it('runs the commit hooks on a save, and a refusal stops the save and is reported, not skipped', () => {
     const hook = path.join(project, '.git', 'hooks', 'pre-commit');
-    writeFileSync(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
+    writeFileSync(hook, '#!/bin/sh\necho "lint failed: app.txt" >&2\nexit 1\n');
     spawnSync('chmod', ['+x', hook]);
     const started = startSessionCopy(project, 'run-hook', 'Change app');
     if (!started.ok) throw new Error(started.reason);
     writeFileSync(path.join(started.copy.path, 'app.txt'), 'changed\n');
+    const before = git(project, ['rev-parse', copyBranchFor('run-hook', 'Change app')]).trim();
 
     const ended = finishSessionCopy(project, started.copy, 'Change app');
 
-    expect(ended.files).toEqual(['app.txt']);
-    expect(existsSync(ran)).toBe(false);
+    expect(ended.problem).toMatch(/lint failed: app\.txt/);
+    expect(ended.removed).toBe(false);
+    expect(ended.files).toEqual([]);
+    expect(git(project, ['rev-parse', copyBranchFor('run-hook', 'Change app')]).trim()).toBe(before);
+    expect(readFileSync(path.join(started.copy.path, 'app.txt'), 'utf8')).toBe('changed\n');
+  });
+
+  it('a helper whose hand-over a commit hook refuses keeps its folder, names the hook, and makes no branch commit', () => {
+    const hook = path.join(project, '.git', 'hooks', 'pre-commit');
+    writeFileSync(hook, '#!/bin/sh\necho "format check failed" >&2\nexit 1\n');
+    spawnSync('chmod', ['+x', hook]);
+    addWorktree(project, 'helper-hook');
+    const folder = worktreePath(project, 'helper-hook');
+    writeFileSync(path.join(folder, 'app.txt'), 'helper change\n');
+
+    const handoff = handOffWorktree(project, 'helper-hook', 'codoptic/helper-hook', 'Helper edit');
+
+    expect(handoff.branch).toBeNull();
+    expect(handoff.problem).toMatch(/format check failed/);
+    expect(existsSync(folder)).toBe(true);
+    expect(git(project, ['log', '-1', '--format=%s', 'codoptic/helper-hook'])).toBe('base\n');
   });
 
   it('reports a copy as in use while a run works in it, so it is not merged or deleted under the run', async () => {

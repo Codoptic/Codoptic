@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { describeExcluded, planCommit, type ExcludedFile } from './commitSafety';
@@ -23,6 +23,23 @@ export function isRepositoryTop(root: string): boolean {
   }
 }
 
+/** Folders a helper is working in, by real path. A sweep leaves them alone until the helper hands its work over. */
+const heldFolders = new Set<string>();
+const HELPER_FOLDER = 'helper-';
+
+function realOrSelf(target: string): string {
+  try {
+    return realpathSync(target);
+  } catch {
+    return target;
+  }
+}
+
+/** True while a helper works in this folder: a helper that has not yet handed over its work is not a leftover. */
+export function isHeldWorktree(folder: string): boolean {
+  return heldFolders.has(realOrSelf(folder));
+}
+
 /** `ref` is what it starts from: the last commit unless said otherwise. No branch is made. */
 export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok: boolean; path: string; output: string } {
   const dest = worktreePath(root, packageId);
@@ -31,6 +48,8 @@ export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok
   spawnSync('git', ['worktree', 'prune'], { cwd: root });
   const result = spawnSync('git', ['worktree', 'add', '--detach', dest, ref], { cwd: root, encoding: 'utf8' });
   if (result.status === 0) linkDependencies(root, dest);
+  // A helper's folder can be the only copy of its work, and a merge in another run must not sweep it away mid-task.
+  if (result.status === 0 && packageId.startsWith(HELPER_FOLDER)) heldFolders.add(realOrSelf(dest));
   return { ok: result.status === 0, path: dest, output: `${result.stdout}${result.stderr}` };
 }
 
@@ -65,31 +84,44 @@ export function dependencyLinks(dest: string): string[] {
 
 /**
  * Commits what a run left in its copy to the branch it is on. Files that look like secrets are left out and named back.
- * `committed` is false when there was nothing to commit, or git refused.
+ * `committed` is false when there was nothing to commit, or git (or a commit hook) refused; `problem` says why.
  */
-export function commitWorktree(dest: string, message: string): { committed: boolean; excluded: ExcludedFile[] } {
+export function commitWorktree(dest: string, message: string): { committed: boolean; excluded: ExcludedFile[]; problem?: string } {
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
   const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
   if (!plan.files.length) return { committed: false, excluded: plan.excluded };
-  const committed = run(['add', '-A', '--', ...plan.files]).status === 0
-    && run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files]).status === 0;
-  return { committed, excluded: plan.excluded };
+  const added = run(['add', '-A', '--', ...plan.files]);
+  const made = added.status === 0 ? run([...COMMIT_IDENTITY, 'commit', '-q', '--only', '-m', message.slice(0, 200), '--', ...plan.files]) : added;
+  return made.status === 0
+    ? { committed: true, excluded: plan.excluded }
+    : { committed: false, excluded: plan.excluded, problem: `Git refused the save in ${dest}: ${refusalLine(made)}` };
+}
+
+/** True when the project holds the same regular file at this path: a copy of its own, not work the run made. */
+function sameFileInProject(root: string, folder: string, name: string): boolean {
+  try {
+    const mine = lstatSync(path.join(folder, name));
+    const theirs = lstatSync(path.join(root, name));
+    if (!mine.isFile() || !theirs.isFile() || mine.size !== theirs.size) return false;
+    return readFileSync(path.join(folder, name)).equals(readFileSync(path.join(root, name)));
+  } catch {
+    return false;
+  }
 }
 
 /**
- * Ignored files in a copy that the project does not have: a run made them, and git keeps none of them, so removing the copy would
- * lose them. `leaveOut` takes pathspecs for the folders the copy links to, which are never the copy's own work.
+ * Ignored files in a copy that the project does not hold as the same bytes: a run made them, and git keeps none of them, so
+ * removing the copy would lose them. A file of the same name that differs is the run's work too. `leaveOut` takes pathspecs for
+ * the folders the copy links to, which are never the copy's own work.
  */
 export function ignoredLeftBehind(root: string, folder: string, leaveOut: string[]): string[] {
-  const listed = spawnSync('git', ['status', '--porcelain', '--ignored', '--', '.', ...leaveOut], { cwd: folder, encoding: 'utf8' });
-  return (listed.stdout ?? '').split('\n')
-    .filter((line) => line.startsWith('!! '))
-    .map((line) => line.slice(3).replace(/\/$/, ''))
-    .filter((name) => !existsSync(path.join(root, name)));
+  const listed = spawnSync('git', ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ...leaveOut], { cwd: folder, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return (listed.stdout ?? '').split('\0').filter(Boolean).filter((name) => !sameFileInProject(root, folder, name));
 }
 
 export function removeWorktree(root: string, packageId: string): boolean {
   const dest = worktreePath(root, packageId);
+  heldFolders.delete(realOrSelf(dest));
   const result = spawnSync('git', ['worktree', 'remove', '--force', dest], { cwd: root, encoding: 'utf8' });
   return result.status === 0;
 }
@@ -122,7 +154,13 @@ export interface WorktreeHandoff {
   problem?: string;
 }
 
-const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=helper@codoptic.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
+// Commit hooks run on a helper's save like any commit: a hook that refuses is reported to the helper's parent, not skipped.
+const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=helper@codoptic.invalid', '-c', 'commit.gpgsign=false'];
+
+/** The first line git, or a commit hook, printed when it refused, so the person sees why. */
+export function refusalLine(result: { stderr?: string | null; stdout?: string | null }): string {
+  return (result.stderr || result.stdout || '').split('\n').map((line) => line.trim()).find(Boolean) ?? 'git refused it';
+}
 
 /**
  * Save what a helper changed in its worktree on a new branch, then remove the folder. The branch keeps the work, so
@@ -130,6 +168,15 @@ const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=he
  * the folder is kept, so the work is not lost; so is a folder whose only changes look like secrets.
  */
 export function handOffWorktree(root: string, packageId: string, branch: string, message: string): WorktreeHandoff {
+  try {
+    return saveHelperWork(root, packageId, branch, message);
+  } finally {
+    // Kept or removed, the helper has handed over, so the folder is judged by what it holds rather than held.
+    heldFolders.delete(realOrSelf(worktreePath(root, packageId)));
+  }
+}
+
+function saveHelperWork(root: string, packageId: string, branch: string, message: string): WorktreeHandoff {
   pruneMergedHelperBranches(root);
   const dest = worktreePath(root, packageId);
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
@@ -143,11 +190,11 @@ export function handOffWorktree(root: string, packageId: string, branch: string,
   const steps: Array<{ name: string; args: string[] }> = [
     { name: 'checkout', args: ['checkout', '-q', '-b', branch] },
     { name: 'add', args: ['add', '-A', '--', ...plan.files] },
-    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
+    { name: 'commit', args: [...COMMIT_IDENTITY, 'commit', '-q', '--only', '-m', message.slice(0, 200), '--', ...plan.files] },
   ];
   for (const step of steps) {
     const result = run(step.args);
-    if (result.status !== 0) return { branch: null, files: [], excluded: plan.excluded, problem: `git ${step.name} failed: ${(result.stderr || result.stdout || '').split('\n')[0]}. The helper's files are still in ${dest}.` };
+    if (result.status !== 0) return { branch: null, files: [], excluded: plan.excluded, problem: `git ${step.name} failed: ${refusalLine(result)}. The helper's files are still in ${dest}.` };
   }
   const listed = run(['show', '--name-only', '--format=', 'HEAD']);
   const files = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean);

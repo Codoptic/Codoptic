@@ -114,3 +114,9 @@ it('says, as the card opens, which unsaved changes in the project folder the cop
   await show();
   expect(document.body.textContent).toContain('2 unsaved files in your folder are not in this copy: app.txt, draft.md.');
 });
+
+it('says which commit the copy started from, and that uncommitted changes were not brought', async () => {
+  mountAnswer = { ok: true, status: { branch: 'codoptic/session-sess-1-abc', from: 'main', startedFrom: 'a1b2c3d', folderKept: false, changes: [], notInCopy: [] } };
+  await show();
+  expect(document.body.textContent).toContain('Started from a1b2c3d, the last commit on main. Uncommitted changes are not brought into a copy.');
+});
