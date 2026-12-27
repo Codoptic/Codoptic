@@ -53,6 +53,7 @@ export function parseClarifyingQuestion(
     choices,
     allowMultiple: entry.allowMultiple === true,
     rationale: str(entry.rationale) || undefined,
+    ...(str(entry.header).trim() ? { header: str(entry.header).trim().slice(0, 24) } : {}),
     options: options.length ? options : undefined,
   };
 }

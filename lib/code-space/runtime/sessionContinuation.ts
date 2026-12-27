@@ -35,6 +35,7 @@ export interface Continuation {
 
 const QuestionSchema = z.object({
   id: z.string(),
+  header: z.string().optional(),
   question: z.string(),
   choices: z.array(z.string()),
   allowMultiple: z.boolean().optional(),
@@ -116,6 +117,22 @@ export async function answerQuestion(sessionId: string, runId: string, questionI
     const record = await readFile(file);
     if (!record || record.runId !== runId || record.answers[questionId] || !record.questions.some((question) => question.id === questionId)) return null;
     record.answers[questionId] = answer;
+    await writeFileAtomic(file, JSON.stringify(record), 0o600);
+    return record;
+  });
+}
+
+/**
+ * Keeps the answers to all of a run's questions at once, in place of any given one at a time before (a person who sees them together
+ * may change an earlier one). An empty answer leaves the choice to the agent. Null when the questions are no longer waiting, or one
+ * of them is missing from the answers.
+ */
+export async function answerAllQuestions(sessionId: string, runId: string, answers: Record<string, string[]>): Promise<Continuation | null> {
+  const file = fileFor(sessionId);
+  return withFileLock(file, async () => {
+    const record = await readFile(file);
+    if (!record || record.runId !== runId || !record.questions.length || record.questions.some((question) => !answers[question.id])) return null;
+    record.answers = Object.fromEntries(record.questions.map((question) => [question.id, answers[question.id]!]));
     await writeFileAtomic(file, JSON.stringify(record), 0o600);
     return record;
   });

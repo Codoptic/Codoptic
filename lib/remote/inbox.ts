@@ -14,7 +14,7 @@ import { readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { listWakes, wakeView, type WakeView } from '@/lib/code-space/runtime/wakes/store';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { isCritical } from './critical';
-import type { HomeView, NeedView, RunView, SessionView, TodayUsage } from './types';
+import type { HomeView, NeedView, QuestionView, RunView, SessionView, TodayUsage } from './types';
 
 /** What waits for the person, most urgent first, and the runs around it. */
 
@@ -52,7 +52,14 @@ async function waitingIn(run: RunIndexRecord): Promise<NeedView[]> {
   }
   if (run.state !== 'waiting') return [];
   const { message, target } = await composeAlert({ event: 'needsYou', run });
-  if (target?.kind === 'question') return [{ ...base, id: `question:${run.runId}:${target.questionId}`, kind: 'question', message, questionId: target.questionId, several: message.ownWords?.startsWith('Pick one, send several') }];
+  if (target?.kind === 'question') {
+    const saved = await readContinuation(run.sessionId, run.runId);
+    const questions = saved?.questions.map((question): QuestionView => ({
+      id: question.id, ...(question.header ? { header: question.header } : {}), question: question.question, ...(question.rationale ? { why: question.rationale } : {}), several: question.allowMultiple === true,
+      options: question.options?.length ? question.options : question.choices.map((label) => ({ label })), ...(saved.answers[question.id] ? { answer: saved.answers[question.id] } : {}),
+    }));
+    return [{ ...base, id: `question:${run.runId}`, kind: 'question', message: questions && questions.length > 1 ? { ...message, headline: `${questions.length} questions for you`, body: questions.map((question) => question.question).join('\n'), detail: undefined } : message, ...(questions?.length ? { questions } : {}), questionId: target.questionId, several: message.ownWords?.startsWith('Pick one, send several') }];
+  }
   return target?.kind === 'review' ? [{ ...base, id: `review:${run.runId}`, kind: 'review', message }] : [];
 }
 

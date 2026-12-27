@@ -26,7 +26,21 @@ export interface NeedView {
   yours?: boolean;
   expiresAt?: number;
   questionId?: string;
+  /** Every question the run waits on. */
+  questions?: QuestionView[];
   several?: boolean;
+}
+
+/** A question of the agent's. All that wait are sent together, so they can be answered in any order and checked before they go. */
+export interface QuestionView {
+  id: string;
+  header?: string;
+  question: string;
+  why?: string;
+  several: boolean;
+  options: Array<{ label: string; description?: string; recommended?: boolean }>;
+  /** What was already answered by email or ntfy. It can still be changed. */
+  answer?: string[];
 }
 
 export interface RunView {

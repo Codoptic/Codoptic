@@ -3,9 +3,12 @@ import { extractBuildPlanPath } from './planBuild';
 
 const HEADING = 'Plan clarification answers:';
 
+/** A question the person passed over. The agent takes its own suggestion, and says so, instead of asking again. */
+export const LEFT_TO_AGENT = '(left to you: use your best judgement and say what you chose)';
+
 /** The message that carries a person's answers back to the agent. The page and the alerts send the same words. */
 export function formatClarificationAnswers(questions: CodeSpaceClarifyingQuestion[], answers: Record<string, string[]>): string {
-  const lines = questions.map((question, index) => `${index + 1}. ${question.question}\nAnswer: ${(answers[question.id] ?? []).join(', ') || '(no answer selected)'}`);
+  const lines = questions.map((question, index) => `${index + 1}. ${question.question}\nAnswer: ${(answers[question.id] ?? []).join(', ') || LEFT_TO_AGENT}`);
   return [HEADING, '', ...lines].join('\n');
 }
 

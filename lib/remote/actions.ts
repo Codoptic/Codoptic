@@ -4,13 +4,14 @@ import { z } from 'zod';
 import { archiveConversations, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
+import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
 import { getParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { ProjectManager } from '@/lib/code-space/runtime/projectManager';
 import { abortRun } from '@/lib/code-space/runtime/runAbortRegistry';
 import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex';
-import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
+import { answerAllQuestions, answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { PicturesSchema } from '@/lib/code-space/images/pictures';
 import { settleReview } from '@/lib/code-space/runtime/settleReview';
 import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
@@ -51,6 +52,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
+  z.strictObject({ do: z.literal('answers'), requestId, runId: id, answers: z.array(z.strictObject({ questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() })).min(1).max(20) }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
   z.strictObject({ do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
@@ -136,6 +138,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       return answer.status === 200 ? yes(told ? 'Declined. The agent has your words.' : action.say ? 'Declined, but your words were not sent: too many messages are waiting.' : 'Declined.') : no('gone', String(answer.body.error ?? 'That was already answered.'));
     }
     case 'answer': return answerFor(action);
+    case 'answers': return answerTogether(action);
     case 'review': {
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
@@ -217,14 +220,39 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
   }
 }
 
+/** What is wrong with an answer, in words, or null. */
+function wrongAnswer(question: CodeSpaceClarifyingQuestion, picks: string[]): string | null {
+  const labels = questionLabels(question);
+  if (picks.some((pick) => !labels.includes(pick))) return 'That is not one of the answers.';
+  return picks.length > 1 && !question.allowMultiple ? `Pick one answer: ${question.question}` : null;
+}
+
+/** Every question of a run at once. One passed over is left to the agent. */
+async function answerTogether(action: Extract<Act, { do: 'answers' }>): Promise<ActResult> {
+  const run = await readRunRecord(action.runId, isLive);
+  const saved = run && (await readContinuation(run.sessionId, run.runId));
+  if (!run || !saved?.questions.length) return no('gone', 'Those questions are no longer waiting. The conversation has moved on.');
+  const given = new Map(action.answers.map((answer) => [answer.questionId, answer]));
+  const answers: Record<string, string[]> = {};
+  for (const question of saved.questions) {
+    const answer = given.get(question.id);
+    if (!answer) return no('not_possible', 'The questions have changed. Close this and open it again.');
+    const wrong = wrongAnswer(question, answer.picks);
+    if (wrong) return no('not_possible', wrong);
+    answers[question.id] = [...answer.picks, ...(answer.text ? [`Other: ${answer.text}`] : [])];
+  }
+  if (!(await answerAllQuestions(run.sessionId, run.runId, answers))) return no('gone', 'Those questions were already answered.');
+  const result = await continueSession(run.sessionId, run.runId);
+  return result.ok ? yes('Answered. The agent is carrying on.', result.runId) : no(result.reason, `Your answers are saved, but the run did not start. ${result.message}`);
+}
+
 async function answerFor(action: Extract<Act, { do: 'answer' }>): Promise<ActResult> {
   const run = await readRunRecord(action.runId, isLive);
   const saved = run && (await readContinuation(run.sessionId, run.runId));
   const question = saved?.questions.find((item) => item.id === action.questionId);
   if (!run || !saved || !question) return no('gone', 'That question is no longer waiting. The conversation has moved on.');
-  const labels = questionLabels(question);
-  if (action.picks.some((pick) => !labels.includes(pick))) return no('not_possible', 'That is not one of the answers.');
-  if (action.picks.length > 1 && !question.allowMultiple) return no('not_possible', 'Pick one answer.');
+  const wrong = wrongAnswer(question, action.picks);
+  if (wrong) return no('not_possible', wrong);
   const answer = [...action.picks, ...(action.text ? [action.text] : [])];
   if (!answer.length) return no('empty', 'Pick an answer or write your own.');
   const next = await answerQuestion(run.sessionId, run.runId, question.id, answer);

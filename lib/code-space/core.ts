@@ -182,6 +182,8 @@ export interface CodeSpaceMessage {
 
 export interface CodeSpaceClarifyingQuestion {
   id: string;
+  /** What it is about in a word or two, for the tab it stands under when several are asked together. */
+  header?: string;
   question: string;
   choices: string[];
   allowMultiple?: boolean;

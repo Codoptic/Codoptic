@@ -7,9 +7,14 @@ import { Button, Dialog } from '@/components/ui';
 import type { ActResult, NeedView } from '@/lib/remote/types';
 import { confirmWithPasskey, send } from './connection';
 import { ago, useNow } from './parts';
+import { QuestionSheet } from './QuestionSheet';
 
 /** One thing that waits for the person, with everything needed to decide it, and the answers in reach of a thumb. */
-export function DecisionSheet({ need, live, onClose, onDone, onChanges }: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void }) {
+export function DecisionSheet(props: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void }) {
+  return props.need.questions?.length ? <QuestionSheet {...props} need={props.need} questions={props.need.questions} /> : <OneDecision {...props} />;
+}
+
+function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void }) {
   const { message } = need;
   const now = useNow(1_000);
   const [busy, setBusy] = useState<string | null>(null);
