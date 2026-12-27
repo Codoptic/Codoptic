@@ -19,7 +19,11 @@ const KeysSchema = z.object({
   brave: z.array(z.string().max(500)).default([]),
   firecrawl: z.array(z.string().max(500)).default([]),
 });
-const SettingsSchema = z.object({ duckduckgo: z.boolean().default(false) });
+const SettingsSchema = z.object({
+  duckduckgo: z.boolean().default(false),
+  searxng: z.object({ enabled: z.boolean().default(false), address: z.string().max(300).default('') }).default({ enabled: false, address: '' }),
+});
+export type SearchSettingsFile = z.infer<typeof SettingsSchema>;
 
 export type SearchKeyStore = Record<OwnSearchProvider, string[]>;
 
@@ -40,13 +44,27 @@ export async function readSearchKeys(): Promise<SearchKeyStore> {
   return parsed.success ? parsed.data : { exa: [], tavily: [], brave: [], firecrawl: [] };
 }
 
-export async function readDuckDuckGoEnabled(): Promise<boolean> {
+export async function readSearchSettings(): Promise<SearchSettingsFile> {
   const parsed = SettingsSchema.safeParse(await readJson('settings.json'));
-  return parsed.success ? parsed.data.duckduckgo : false;
+  return parsed.success ? parsed.data : SettingsSchema.parse({});
+}
+
+export async function readDuckDuckGoEnabled(): Promise<boolean> {
+  return (await readSearchSettings()).duckduckgo;
 }
 
 export async function setDuckDuckGoEnabled(on: boolean): Promise<void> {
-  await writeStore('settings.json', { duckduckgo: on });
+  await writeStore('settings.json', { ...(await readSearchSettings()), duckduckgo: on });
+}
+
+export async function readSearxngSettings(): Promise<SearchSettingsFile['searxng']> {
+  return (await readSearchSettings()).searxng;
+}
+
+/** Changes only the given SearXNG fields. `enabled` means the managed container is wanted. */
+export async function setSearxngSettings(patch: Partial<SearchSettingsFile['searxng']>): Promise<void> {
+  const all = await readSearchSettings();
+  await writeStore('settings.json', { ...all, searxng: { ...all.searxng, ...patch } });
 }
 
 async function writeStore(name: string, value: unknown): Promise<void> {
@@ -99,6 +117,7 @@ export async function searchSettingsView() {
     const state: ProviderState = fromEnv ? 'env' : added ? 'added' : 'none';
     return { id, state, fromEnv, added };
   });
-  return { providers, duckduckgo: await readDuckDuckGoEnabled() };
+  const settings = await readSearchSettings();
+  return { providers, duckduckgo: settings.duckduckgo, searxng: settings.searxng };
 }
 export type SearchSettingsView = Awaited<ReturnType<typeof searchSettingsView>>;

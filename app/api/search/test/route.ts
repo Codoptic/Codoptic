@@ -4,7 +4,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
-const Body = z.object({ provider: z.enum(['exa', 'tavily', 'brave', 'firecrawl', 'duckduckgo']) }).strict();
+const Body = z.object({ provider: z.enum(['exa', 'tavily', 'brave', 'firecrawl', 'duckduckgo', 'searxng']) }).strict();
 
 /** One real search through the named provider. The message never contains a key. */
 export async function POST(req: Request) {

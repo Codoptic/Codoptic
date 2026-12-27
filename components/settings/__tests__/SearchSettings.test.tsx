@@ -82,4 +82,31 @@ describe('SearchSettings', () => {
     const ddg = Array.from(el.querySelectorAll('section')).find((s) => s.getAttribute('aria-label') === 'DuckDuckGo')!;
     expect(Array.from(ddg.querySelectorAll('button')).some((b) => b.textContent === 'Test')).toBe(false);
   });
+
+  it('starts SearXNG from its row, and downloads the image only when that button is pressed', async () => {
+    const searx = { status: { state: 'image_missing' }, enabled: false, address: '', imageMb: 101 };
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/api/search/searxng' && init?.method === 'POST') return json({ ...searx, needsDownload: false, status: { state: 'running' } });
+      if (url === '/api/search/searxng') return json(searx);
+      return json(VIEW);
+    });
+    const el = await render(fetchMock);
+    expect(el.textContent).toContain('Not downloaded yet');
+    expect(el.querySelector('button[aria-label="Start SearXNG"]')).toBeNull();
+    const posts = () => fetchMock.mock.calls.filter((c) => (c[1] as RequestInit | undefined)?.method === 'POST');
+    expect(posts()).toHaveLength(0);
+    const download = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('Download, about 101 MB'))!;
+    await act(async () => download.click());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(JSON.parse(String((posts()[0]![1] as RequestInit).body))).toEqual({ action: 'start', download: true });
+  });
+
+  it('shows the managed SearXNG as stopped with a Start button, and no address is ever shown as a key', async () => {
+    const searx = { status: { state: 'stopped' }, enabled: false, address: '', imageMb: 101 };
+    const el = await render(vi.fn(async (url: string) => (url === '/api/search/searxng' ? json(searx) : json(VIEW))));
+    expect(el.textContent).toContain('Stopped');
+    expect(el.querySelector('button[aria-label="Start SearXNG"]')).not.toBeNull();
+    expect(el.querySelector('button[aria-label="Stop SearXNG"]')).toBeNull();
+    expect(el.querySelector('section[aria-label="SearXNG"] input[type="url"]')).not.toBeNull();
+  });
 });

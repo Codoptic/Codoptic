@@ -2,15 +2,26 @@
 
 import { useEffect, useState } from 'react';
 import type { SearchSettingsView } from '@/lib/search/store';
-import { Check, CircleAlert, FlaskConical, KeyRound, Plus, Send, Trash2, X } from 'lucide-react';
+import { Check, CircleAlert, Download, FlaskConical, KeyRound, Play, Plus, Save, Send, Square, Trash2, X } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
 
 type View = SearchSettingsView;
 type Provider = SearchSettingsView['providers'][number]['id'];
 type Result = { ok: boolean; text: string };
+type Source = Provider | 'duckduckgo' | 'searxng';
+type SearxState = 'docker_missing' | 'daemon_down' | 'image_missing' | 'stopped' | 'running' | 'unhealthy';
+type Searx = { status?: { state: SearxState }; enabled: boolean; address: string; imageMb: number; needsDownload?: boolean };
 
 const NAMES: Record<Provider, string> = { exa: 'Exa', tavily: 'Tavily', brave: 'Brave Search', firecrawl: 'Firecrawl' };
 const STATE_WORDS = { env: 'Key in .env.local', added: 'Key added here', none: 'No key' } as const;
+const SEARX_WORDS: Record<SearxState, string> = {
+  docker_missing: 'Docker is not installed',
+  daemon_down: 'Docker is not running',
+  image_missing: 'Not downloaded yet',
+  stopped: 'Stopped',
+  running: 'Running on this Mac',
+  unhealthy: 'Started, not answering yet',
+};
 
 async function call(url: string, init?: RequestInit): Promise<{ ok: true; value: unknown } | { ok: false; error: string }> {
   try {
@@ -37,7 +48,9 @@ function Say({ result }: { result: Result | null }) {
 /** Search keys and the DuckDuckGo switch. Keys are typed in once, saved here, and never shown again. */
 export function SearchSettings() {
   const [view, setView] = useState<View | null>(null);
-  const [result, setResult] = useState<Partial<Record<Provider | 'duckduckgo', Result>>>({});
+  const [searx, setSearx] = useState<Searx | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+  const [result, setResult] = useState<Partial<Record<Source, Result>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<Provider, string>>>({});
   const [open, setOpen] = useState<Provider | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -50,6 +63,9 @@ export function SearchSettings() {
       if (read.ok) setView(read.value as View);
       else setLoadError(read.error);
     });
+    void call('/api/search/searxng').then((read) => {
+      if (!left && read.ok) setSearx(read.value as Searx);
+    });
     return () => {
       left = true;
     };
@@ -58,7 +74,7 @@ export function SearchSettings() {
   if (!view) return <p className="text-[13px] text-ink-400">{loadError ?? 'Loading…'}</p>;
 
   const apply = (next: View) => setView(next);
-  const note = (key: Provider | 'duckduckgo', text: string, ok: boolean) => setResult((all) => ({ ...all, [key]: { ok, text } }));
+  const note = (key: Source, text: string, ok: boolean) => setResult((all) => ({ ...all, [key]: { ok, text } }));
 
   const addKey = async (id: Provider) => {
     const key = drafts[id]?.trim() ?? '';
@@ -82,13 +98,35 @@ export function SearchSettings() {
     note(id, 'Key removed.', true);
   };
 
+  /** Start, stop or download the managed SearXNG. A missing image is downloaded only after the button asks for it. */
+  const searxAction = async (action: 'start' | 'stop', download = false) => {
+    setBusy(download ? 'searxng-download' : 'searxng');
+    const changed = await call('/api/search/searxng', { method: 'POST', body: JSON.stringify({ action, download }) });
+    setBusy(null);
+    if (!changed.ok) return note('searxng', changed.error, false);
+    const next = changed.value as Searx;
+    setSearx(next);
+    if (next.needsDownload) return note('searxng', `The first start needs the SearXNG image, about ${next.imageMb} MB. Download it to continue.`, false);
+    note('searxng', action === 'start' ? 'SearXNG is running.' : 'SearXNG is stopped.', true);
+  };
+
+  const saveAddress = async () => {
+    setBusy('searxng');
+    const saved = await call('/api/search/searxng', { method: 'PUT', body: JSON.stringify({ address: address ?? '' }) });
+    setBusy(null);
+    if (!saved.ok) return note('searxng', saved.error, false);
+    setSearx(saved.value as Searx);
+    setAddress(null);
+    note('searxng', (saved.value as Searx).address ? 'Address saved.' : 'Address cleared.', true);
+  };
+
   const setDuckDuckGo = async (on: boolean) => {
     const saved = await call('/api/search/settings', { method: 'PUT', body: JSON.stringify({ duckduckgo: on }) });
     if (!saved.ok) return note('duckduckgo', saved.error, false);
     apply(saved.value as View);
   };
 
-  const test = async (id: Provider | 'duckduckgo') => {
+  const test = async (id: Source) => {
     setBusy(id);
     const tried = await call('/api/search/test', { method: 'POST', body: JSON.stringify({ provider: id }) });
     setBusy(null);
@@ -140,6 +178,45 @@ export function SearchSettings() {
           </section>
         ))}
       </div>
+
+      <section aria-label="SearXNG" className="space-y-3 border-t border-ink-700 pt-2">
+        <div className="flex min-h-11 items-center gap-1">
+          <span aria-hidden className={`mr-2 h-2 w-2 shrink-0 rounded-full ${searx?.status?.state === 'running' ? 'bg-accent-cool' : 'border border-ink-500'}`} />
+          <h3 className="min-w-0 flex-1 text-sm font-medium text-ink-100">
+            SearXNG, your own <span className="block text-[13px] font-normal text-ink-400">{searx?.status ? SEARX_WORDS[searx.status.state] : 'Checking…'}</span>
+          </h3>
+          {searx?.status?.state === 'image_missing' && (
+            <Button icon={Download} disabled={busy !== null} busy={busy === 'searxng-download'} onClick={() => void searxAction('start', true)}>
+              Download, about {searx.imageMb} MB
+            </Button>
+          )}
+          {searx?.status?.state === 'stopped' && (
+            <IconButton icon={Play} tone="go" label="Start SearXNG" disabled={busy !== null} busy={busy === 'searxng'} onClick={() => void searxAction('start')} />
+          )}
+          {searx?.status && ['running', 'unhealthy'].includes(searx.status.state) && (
+            <IconButton icon={Square} tone="stop" label="Stop SearXNG" disabled={busy !== null} busy={busy === 'searxng'} onClick={() => void searxAction('stop')} />
+          )}
+          {(searx?.status?.state === 'running' || Boolean(searx?.address)) && (
+            <IconButton icon={FlaskConical} busy={busy === 'searxng'} label="Test SearXNG with one search" disabled={busy !== null} onClick={() => void test('searxng')} />
+          )}
+        </div>
+        <form
+          className="flex items-end gap-2 pl-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void saveAddress();
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <Field label="Address of a SearXNG you run elsewhere">
+              <input type="url" inputMode="url" autoComplete="off" spellCheck={false} placeholder="https://search.example.net" className={field} value={address ?? searx?.address ?? ''} onChange={(event) => setAddress(event.target.value)} />
+            </Field>
+          </div>
+          <IconButton icon={Save} tone="good" type="submit" label="Save address" disabled={busy !== null} />
+        </form>
+        <p className="pl-4 text-[13px] leading-5 text-ink-400">Searches use it when set. It is only ever asked to search.</p>
+        <Say result={result.searxng ?? null} />
+      </section>
 
       <section aria-label="DuckDuckGo" className="space-y-3">
         <Switch

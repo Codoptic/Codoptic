@@ -1,18 +1,26 @@
 import { extractUrl, freeRouterConfigured, webSearch as freeRouterSearch, type SearchModel, type SearchResult } from '@/lib/agent/freerouter/client';
 import { isAbort, withKeyRotation } from '@/lib/agent/providers/keyPool';
-import { duckDuckGoSearch } from './duckduckgo';
+import { cacheKey, getCached, putCached, resetSearchCache, ttlFor } from './cache';
+import { duckDuckGoSearch, DuckDuckGoError } from './duckduckgo';
+import { mergeRuns, type MergedResult } from './merge';
 import { notesFor, OWN_CAPABILITIES, scrub, searchOwn, type OwnSearchRequest } from './providers';
-import { ownSearchPool, OWN_SEARCH_PROVIDERS, readDuckDuckGoEnabled, type OwnSearchProvider } from './store';
+import { checkSearxngAddress, managedAddress, managedStatus, searxngSearch, SearxngError } from './searxng';
+import { ownSearchPool, OWN_SEARCH_PROVIDERS, readDuckDuckGoEnabled, readSearxngSettings, type OwnSearchProvider } from './store';
 
 /**
- * One web search, tried in order: the person's own keys (each provider with a key, in turn), then FreeRouter, then
- * DuckDuckGo if it is switched on. A provider with no key is skipped. The outcome says which backend answered, what
- * each failed attempt said, and which options could not be honoured.
+ * One web search across every source that is set up. Up to three sources are asked at once, each within an 8 second
+ * budget; a source that fails or is slow is named and left out, and the rest still answer. Results are merged by
+ * reciprocal rank (see merge.ts). A search pinned to one provider asks that provider only.
  */
+
+/** Results that arrive after this are left out and named. */
+export const SOURCE_BUDGET_MS = 8_000;
+const MAX_AT_ONCE = 3;
+const DDG_COOLDOWN_MS = 30 * 60_000;
 
 export interface WebSearchRequest {
   query: string;
-  /** Pins one provider. Without it, the chain above runs. */
+  /** Pins one provider. Without it, every source that is set up is asked. */
   provider?: OwnSearchProvider;
   numResults: number;
   includeDomains?: string[];
@@ -26,7 +34,7 @@ export interface WebSearchRequest {
 }
 
 export interface WebSearchOutcome {
-  results: SearchResult[];
+  results: MergedResult[];
   backend: string;
   notes: string[];
   attempts: string[];
@@ -50,12 +58,55 @@ const describe = (err: unknown) => {
   return rest ? `HTTP ${status}: ${rest}` : `HTTP ${status}`;
 };
 
+type Hit = SearchResult & { sources?: string[] };
+interface SourceRun {
+  label: string;
+  backend: string;
+  hits: Hit[];
+  notes: string[];
+}
+interface Source {
+  label: string;
+  /** Asked for the same request, so its cache key is stable. */
+  id: string;
+  run: (signal: AbortSignal) => Promise<SourceRun>;
+  /** Set for FreeRouter, so a sole failing FreeRouter keeps its own error. */
+  isFreeRouter?: boolean;
+}
+
+/** DuckDuckGo is not asked again for a while after a bot check. The check itself is still a stop. */
+const ddgCooldown = { until: 0 };
+export function resetSearchState(): void {
+  resetSearchCache();
+  ddgCooldown.until = 0;
+}
+
+async function ddgSearch(query: string, opts: { signal?: AbortSignal; maxResults?: number }) {
+  try {
+    return await duckDuckGoSearch(query, opts);
+  } catch (err) {
+    if (err instanceof DuckDuckGoError && err.code === 'challenge') ddgCooldown.until = Date.now() + DDG_COOLDOWN_MS;
+    throw err;
+  }
+}
+
+/** Looks in the cache first. Only results from a source are cached, never the page reads done afterwards. */
+async function cachedRun(id: string, req: WebSearchRequest, fetchRun: () => Promise<SourceRun>): Promise<SourceRun> {
+  const key = cacheKey({ id, query: req.query, numResults: req.numResults, startDate: req.startDate, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, contents: req.contents ?? 'highlights', readTop: req.readTop, readMaxChars: req.readMaxChars });
+  const hit = await getCached<SourceRun>(key);
+  if (hit) return hit;
+  const run = await fetchRun();
+  await putCached(key, run, ttlFor(req.startDate)).catch(() => undefined);
+  return run;
+}
+
 export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSignal } = {}): Promise<WebSearchOutcome> {
   const contents = req.contents ?? 'highlights';
   const own: OwnSearchRequest = { query: req.query, numResults: req.numResults, startDate: req.startDate, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, contents };
   const attempts: string[] = [];
   const notes: string[] = [];
   const order: readonly OwnSearchProvider[] = req.provider ? [req.provider] : OWN_SEARCH_PROVIDERS;
+  const sources: Source[] = [];
 
   for (const provider of order) {
     const label = OWN_CAPABILITIES[provider].label;
@@ -64,69 +115,158 @@ export async function searchWeb(req: WebSearchRequest, opts: { signal?: AbortSig
       if (req.provider) attempts.push(`${label}: no key.`);
       continue;
     }
-    try {
-      const hits = await withKeyRotation(pool, async (key) => {
-        try {
-          return await searchOwn(provider, key, own, opts.signal);
-        } catch (err) {
-          // Rewrap without the key, keeping the status so rotation still reacts to it.
-          const raw = err instanceof Error ? err.message : String(err);
-          throw Object.assign(new Error(scrub(raw, key)), { status: (err as { status?: number }).status });
-        }
-      }, { signal: opts.signal });
-      const results: SearchResult[] = hits.map((h, index) => ({ index, title: h.title, url: h.url, published_date: h.publishedDate, highlights: h.snippet, text: h.text }));
-      notes.push(...notesFor(provider, own));
-      await readPages(results, req, notes, opts.signal);
-      return { results, backend: `${label} (your key)`, notes, attempts };
-    } catch (err) {
-      if (isAbort(err)) throw err;
-      attempts.push(`${label}: ${describe(err)}.`);
-    }
+    sources.push({
+      id: `own:${provider}`,
+      label,
+      run: (signal) =>
+        cachedRun(`own:${provider}`, req, async () => {
+          const hits = await withKeyRotation(pool, async (key) => {
+            try {
+              return await searchOwn(provider, key, own, signal);
+            } catch (err) {
+              // Rewrap without the key, keeping the status so rotation still reacts to it.
+              const raw = err instanceof Error ? err.message : String(err);
+              throw Object.assign(new Error(scrub(raw, key)), { status: (err as { status?: number }).status });
+            }
+          }, { signal });
+          return {
+            label,
+            backend: `${label} (your key)`,
+            hits: hits.map((h, index) => ({ index, title: h.title, url: h.url, published_date: h.publishedDate, highlights: h.snippet, text: h.text })),
+            notes: notesFor(provider, own),
+          };
+        }),
+    });
   }
 
-  let freeRouterError: unknown;
-  let freeRouterTried = false;
   if (freeRouterConfigured() && req.provider !== 'brave') {
-    freeRouterTried = true;
     const model = req.provider ? (`${req.provider}/search` as SearchModel) : undefined;
-    try {
-      const res = await freeRouterSearch(
-        { query: req.query, model, numResults: req.numResults, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, startPublishedDate: req.startDate, contents, readResults: req.readTop, readMaxChars: req.readMaxChars },
-        { signal: opts.signal },
-      );
-      notes.push(...notesFor('freerouter', own));
-      return { results: res.data, backend: `FreeRouter (${res.model})`, notes, attempts };
-    } catch (err) {
-      if (isAbort(err)) throw err;
-      freeRouterError = err;
-      attempts.push(`FreeRouter: ${describe(err)}.`);
-    }
+    sources.push({
+      id: 'freerouter',
+      label: 'FreeRouter',
+      isFreeRouter: true,
+      run: (signal) =>
+        cachedRun(`freerouter:${model ?? 'auto'}`, req, async () => {
+          const res = await freeRouterSearch(
+            { query: req.query, model, numResults: req.numResults, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains, startPublishedDate: req.startDate, contents, readResults: req.readTop, readMaxChars: req.readMaxChars },
+            { signal },
+          );
+          return { label: 'FreeRouter', backend: `FreeRouter (${res.model})`, hits: res.data, notes: notesFor('freerouter', own) };
+        }),
+    });
   } else if (req.provider === 'brave') {
     attempts.push('FreeRouter has no Brave route.');
   }
 
-  const duckDuckGo = !req.provider && (await readDuckDuckGoEnabled());
-  if (duckDuckGo) {
-    try {
-      const found = await duckDuckGoSearch(req.query, { signal: opts.signal, maxResults: req.numResults });
-      const results: SearchResult[] = found.map((r, index) => ({ index, title: r.title, url: r.url, published_date: null, highlights: r.snippet || null, text: null }));
-      notes.push(...notesFor('duckduckgo', own));
-      await readPages(results, req, notes, opts.signal);
-      return { results, backend: 'DuckDuckGo (experimental, unofficial)', notes, attempts };
-    } catch (err) {
-      if (isAbort(err)) throw err;
-      attempts.push(`DuckDuckGo (experimental): ${describe(err)}.`);
+  if (!req.provider) {
+    const settings = await readSearxngSettings();
+    if (settings.address || settings.enabled) {
+      sources.push({
+        id: 'searxng',
+        label: 'SearXNG',
+        run: (signal) =>
+          cachedRun('searxng', req, async () => {
+            const base = settings.address ? checkSearxngAddress(settings.address) : managedAddress();
+            if (!settings.address && (await managedStatus()).state !== 'running') throw new SearxngError('SearXNG is not running. Start it in Settings.');
+            const found = await searxngSearch(base, { query: req.query, numResults: req.numResults, startDate: req.startDate, includeDomains: req.includeDomains, excludeDomains: req.excludeDomains }, { signal });
+            return { label: 'SearXNG', backend: 'SearXNG', hits: found.results, notes: found.notes };
+          }),
+      });
+    }
+
+    if (await readDuckDuckGoEnabled()) {
+      if (Date.now() < ddgCooldown.until) {
+        notes.push('DuckDuckGo: paused after a bot check; left out for now.');
+      } else {
+        sources.push({
+          id: 'duckduckgo',
+          label: 'DuckDuckGo',
+          run: (signal) =>
+            cachedRun('duckduckgo', req, async () => {
+              const found = await ddgSearch(req.query, { signal, maxResults: req.numResults });
+              return {
+                label: 'DuckDuckGo',
+                backend: 'DuckDuckGo (experimental, unofficial)',
+                hits: found.map((r, index) => ({ index, title: r.title, url: r.url, published_date: null, highlights: r.snippet || null, text: null })),
+                notes: notesFor('duckduckgo', own),
+              };
+            }),
+        });
+      }
     }
   }
 
-  // With FreeRouter the only backend, its own error stands, as it always has.
-  if (freeRouterTried && freeRouterError && !duckDuckGo && attempts.length === 1) throw freeRouterError;
-  throw new SearchUnavailableError(attempts);
+  const outcome = await askSources(sources, opts.signal);
+  if (opts.signal?.aborted) throw Object.assign(new Error('The search was cancelled.'), { name: 'AbortError' });
+
+  const runs: SourceRun[] = [];
+  outcome.sources.forEach((source, i) => {
+    const got = outcome.done.get(i);
+    if (!got) {
+      notes.push(`${source.label}: no answer within ${SOURCE_BUDGET_MS / 1000} seconds, left out.`);
+      return;
+    }
+    if (got.ok) {
+      runs.push(got.run);
+      for (const n of got.run.notes) if (!notes.includes(n)) notes.push(n);
+    } else {
+      attempts.push(`${source.label}: ${describe(got.error)}.`);
+    }
+  });
+
+  if (!runs.length) {
+    // With FreeRouter the only source, its own error stands, as it always has.
+    const failed = outcome.sources.length === 1 ? outcome.done.get(0) : undefined;
+    if (outcome.sources[0]?.isFreeRouter && failed && !failed.ok) throw failed.error;
+    throw new SearchUnavailableError(attempts);
+  }
+
+  const results = mergeRuns(
+    runs.map((r) => ({ label: r.label, hits: r.hits })),
+    { numResults: req.numResults, includeDomains: req.includeDomains },
+  );
+  await readPages(results, req, notes, opts.signal);
+  return { results, backend: runs.map((r) => r.backend).join(' + '), notes, attempts };
+}
+
+type Done = { ok: true; run: SourceRun } | { ok: false; error: unknown };
+interface Asked {
+  sources: Source[];
+  done: Map<number, Done>;
+}
+
+/** Asks up to MAX_AT_ONCE sources at a time. Whatever has not answered by the budget is absent from `done`. */
+async function askSources(sources: Source[], signal?: AbortSignal): Promise<Asked> {
+  const done = new Map<number, Done>();
+  if (!sources.length) return { sources, done };
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), SOURCE_BUDGET_MS);
+  const stop = () => deadline.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  const cutoff = new Promise<void>((resolve) => deadline.signal.addEventListener('abort', () => resolve(), { once: true }));
+
+  let next = 0;
+  const worker = async () => {
+    while (next < sources.length && !deadline.signal.aborted) {
+      const i = next++;
+      try {
+        const run = await sources[i]!.run(deadline.signal);
+        if (!deadline.signal.aborted) done.set(i, { ok: true, run });
+      } catch (error) {
+        if (!deadline.signal.aborted) done.set(i, { ok: false, error });
+      }
+    }
+  };
+  await Promise.race([Promise.all(Array.from({ length: Math.min(MAX_AT_ONCE, sources.length) }, worker)), cutoff]);
+  clearTimeout(timer);
+  signal?.removeEventListener('abort', stop);
+  return { sources, done: new Map(done) };
 }
 
 /** Page reads run through FreeRouter's reader, so they need FreeRouter even when the search came from an own key. */
-async function readPages(results: SearchResult[], req: WebSearchRequest, notes: string[], signal?: AbortSignal): Promise<void> {
-  const top = results.slice(0, req.readTop);
+async function readPages(results: MergedResult[], req: WebSearchRequest, notes: string[], signal?: AbortSignal): Promise<void> {
+  // FreeRouter reads its own hits when asked, so a hit it returned is not read again.
+  const top = results.slice(0, req.readTop).filter((r) => !r.page && !r.page_error && !r.sources.includes('FreeRouter'));
   if (!top.length) return;
   if (!freeRouterConfigured()) {
     notes.push('Pages were not read: reading needs FreeRouter.');
@@ -144,17 +284,88 @@ async function readPages(results: SearchResult[], req: WebSearchRequest, notes: 
   });
 }
 
-export type SearchTestTarget = OwnSearchProvider | 'duckduckgo';
+/**
+ * Several queries, one merged list. Queries run two at a time; each one is an ordinary search, so every source rule
+ * applies. A query that fails is named in `perQuery` and the rest still merge.
+ */
+export interface ManyQueriesOutcome {
+  results: MergedResult[];
+  perQuery: Array<{ query: string; count: number; error?: string }>;
+  backend: string;
+  notes: string[];
+  attempts: string[];
+}
+
+export async function searchWebMany(queries: string[], req: Omit<WebSearchRequest, 'query'>, opts: { signal?: AbortSignal } = {}): Promise<ManyQueriesOutcome> {
+  const unique = [...new Set(queries.map((q) => q.trim()).filter(Boolean))].slice(0, 10);
+  if (!unique.length) throw new Error('Give at least one search query.');
+  // Kept in the order the queries were given, whichever finishes first.
+  const outcomes: Array<{ query: string; outcome?: WebSearchOutcome; error?: unknown }> = unique.map((query) => ({ query }));
+  let next = 0;
+  const worker = async () => {
+    while (next < unique.length) {
+      const i = next++;
+      const query = unique[i]!;
+      try {
+        outcomes[i] = { query, outcome: await searchWeb({ ...req, query }, opts) };
+      } catch (error) {
+        if (isAbort(error)) throw error;
+        outcomes[i] = { query, error };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(2, unique.length) }, worker));
+  const ok = outcomes.filter((o): o is { query: string; outcome: WebSearchOutcome } => Boolean(o.outcome));
+  if (!ok.length) throw outcomes[0]!.error;
+
+  const merged = mergeRuns(
+    ok.map((o) => ({ label: o.query, hits: o.outcome.results })),
+    { numResults: req.numResults, includeDomains: req.includeDomains },
+  );
+  const unionOf = (pick: (o: WebSearchOutcome) => string[]) => [...new Set(ok.flatMap((o) => pick(o.outcome)))];
+  return {
+    results: merged,
+    perQuery: outcomes.map((o) => ({ query: o.query, count: o.outcome?.results.length ?? 0, error: o.error ? describe(o.error) : undefined })),
+    backend: unionOf((o) => [o.backend]).join(' + '),
+    notes: unionOf((o) => o.notes),
+    attempts: outcomes.flatMap((o) => (o.error ? [describe(o.error)] : [])).concat(unionOf((o) => o.attempts)),
+  };
+}
+
+export type SearchTestTarget = OwnSearchProvider | 'duckduckgo' | 'searxng';
+
+const WORDS = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+/** Result counts in words, for the Test button: "three results", "one result", "no results". */
+export function countInWords(n: number): string {
+  if (n === 1) return 'one result';
+  if (n <= 20) return `${WORDS[n]} results`;
+  return `${n} results`;
+}
+export function timeInWords(ms: number): string {
+  if (ms < 1000) return 'under a second';
+  const s = Math.round(ms / 1000);
+  return s === 1 ? 'one second' : `${s} seconds`;
+}
 
 /**
- * One real search through a single provider, for the Test button in Settings. Only that provider's key is used, and no
- * other backend is tried, so a failing key shows as failing.
+ * One real search through a single source, for the Test button in Settings. Only that source is used, and no other
+ * backend is tried, so a failing key or address shows as failing.
  */
 export async function testSearchProvider(target: SearchTestTarget): Promise<string> {
+  const started = Date.now();
+  const say = (label: string, count: number) => `${label} answered in ${timeInWords(Date.now() - started)} with ${countInWords(count)}.`;
+
   if (target === 'duckduckgo') {
     if (!(await readDuckDuckGoEnabled())) throw new Error('Switch DuckDuckGo on first.');
-    const found = await duckDuckGoSearch('example domain', { maxResults: 1 });
-    return `DuckDuckGo answered with ${found.length} result${found.length === 1 ? '' : 's'}.`;
+    const found = await ddgSearch('example domain', { maxResults: 1 });
+    return say('DuckDuckGo', found.length);
+  }
+  if (target === 'searxng') {
+    const settings = await readSearxngSettings();
+    const base = settings.address ? checkSearxngAddress(settings.address) : (await managedStatus()).state === 'running' ? managedAddress() : null;
+    if (!base) throw new Error('SearXNG is not running. Start it here, or type an address first.');
+    const found = await searxngSearch(base, { query: 'example domain', numResults: 3 });
+    return say('SearXNG', found.results.length);
   }
   const label = OWN_CAPABILITIES[target].label;
   const pool = await ownSearchPool(target);
@@ -167,5 +378,5 @@ export async function testSearchProvider(target: SearchTestTarget): Promise<stri
       throw Object.assign(new Error(scrub(raw, key)), { status: (err as { status?: number }).status });
     }
   });
-  return `${label} answered with ${hits.length} result${hits.length === 1 ? '' : 's'}.`;
+  return say(label, hits.length);
 }
