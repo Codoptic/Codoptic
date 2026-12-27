@@ -1,5 +1,6 @@
 import { othersNote } from '../othersWork';
 import { loadKnowledgeGraph } from '../knowledgeGraph';
+import { newTypeErrorsInImporters, formatImporterTypeIssues } from '@/lib/code-space/agent/typeDiagnostics';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
   normalizeContextPath,
@@ -1202,6 +1203,42 @@ export async function grepArtifactTool(
   return { content: clip(rendered || `No matches for "${pattern}" in ${artifact.artifactId}.`) };
 }
 
+/**
+ * Type errors that the changed files' edits made in the files that import them, found in process and compared with the file as it was
+ * before the run. A signature change, or a return type that now differs, breaks callers the typecheck run reports only at the end.
+ */
+async function importerTypeLines(ctx: CodeAgentContext, files: string[]): Promise<string[]> {
+  const changed = [...ctx.ledger.entries()].filter(
+    ([file, entry]) => (!files.length || files.includes(file)) && !entry.deleted && entry.existedBefore && /\.[cm]?tsx?$/.test(file),
+  );
+  if (!changed.length) return [];
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+    .then((graph) => {
+      if (!graph) return null;
+      const map = new Map<string, string[]>();
+      for (const edge of graph.edges) {
+        if (edge.type !== 'imports' || edge.from === edge.to) continue;
+        map.set(edge.to, [...(map.get(edge.to) ?? []), edge.from]);
+      }
+      return map;
+    })
+    .catch(() => null);
+  const graph = await ctx.importersByFile;
+  // The import graph is built once per project; without it nothing can say which files import the changed ones.
+  if (!graph) return [`The import graph is not built, so files that import ${changed.map(([file]) => file).join(', ')} were not checked. Run the project's typecheck.`];
+  const lines: string[] = [];
+  let unchecked = 0;
+  for (const [file, entry] of changed) {
+    const importers = graph.get(file) ?? [];
+    if (!importers.length) continue;
+    const result = newTypeErrorsInImporters(ctx.root, file, entry.beforeContent, entry.afterContent, importers, 3_000);
+    for (const found of result.found) lines.push(formatImporterTypeIssues(found.file, file, found.issues));
+    unchecked += result.unchecked;
+  }
+  if (unchecked) lines.push(`${unchecked} importing file(s) were not type-checked in time: run the project's typecheck before you finish.`);
+  return lines;
+}
+
 export async function readLints(
   host: ToolHost,
   call: ToolCall,
@@ -1212,13 +1249,14 @@ export async function readLints(
     : [...ctx.ledger.keys()];
   let output = str(call.input.output);
   const ran: string[] = [];
+  let noCommand = '';
   if (!output) {
     // No output was supplied: run the project's own lint and typecheck commands, as the validation step does.
     const commands = (await new ValidationRunner().detectValidationCommands(ctx.root, files)).filter(
       (command) => command.kind === 'lint' || command.kind === 'typecheck',
     );
     if (!commands.length) {
-      return { content: 'No lint or typecheck command was found in this project (no "lint" or "typecheck" script). Pass the output of a command you ran as `output` to parse it.' };
+      noCommand = 'No lint or typecheck command was found in this project (no "lint" or "typecheck" script). Pass the output of a command you ran as `output` to parse it.';
     }
     const chunks: string[] = [];
     for (const command of commands) {
@@ -1232,16 +1270,18 @@ export async function readLints(
   void ctx.emit({ type: 'lint_errors', filePath: files[0] || 'workspace', errors: diagnostics });
   const ranLine = ran.length ? `Ran: ${ran.join('; ')}\n` : '';
   const scope = files.length ? ` for ${files.length} file${files.length === 1 ? '' : 's'}` : '';
-  return {
-    content: diagnostics.length
+  const importerLines = await importerTypeLines(ctx, files);
+  const body = noCommand
+    ? noCommand
+    : diagnostics.length
       ? ranLine +
         diagnostics
           .slice(0, 200)
           .map((item) => `${item.file}:${item.line}:${item.col} ${item.severity} ${item.message}${item.rule ? ` [${item.rule}]` : ''}`)
           .join('\n') +
         (diagnostics.length > 200 ? `\n… ${diagnostics.length - 200} more` : '')
-      : `${ranLine}No lint or type diagnostics${scope}.`,
-  };
+      : `${ranLine}No lint or type diagnostics${scope}.`;
+  return { content: [body, ...importerLines].join('\n') };
 }
 
 /**

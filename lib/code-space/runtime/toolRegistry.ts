@@ -410,6 +410,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
           cwd: { type: 'string', description: 'Folder to run in, relative to the project root (default: root).' },
           timeoutMs: { type: 'number', description: 'Default 120000, max 600000.' },
           background: { type: 'boolean', description: 'Run without waiting (dev servers, watchers); read output with job_output.' },
+          force: { type: 'boolean', description: 'Run a check again even though no file changed since it last passed here.' },
           escalateSandbox: { type: 'boolean', description: 'Only after a SANDBOX_DENIED result: run this one command outside the shell sandbox.' },
         },
         ['command'],

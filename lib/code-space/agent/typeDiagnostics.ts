@@ -160,7 +160,14 @@ export interface ImporterIssues {
  * New type errors in the files that import `edited`, for an edit that changed what it exports. `unchecked` counts the importers
  * the time budget did not reach, so the result never reads as "all clean" when it is not. Empty when checking is off.
  */
-export function newTypeErrorsInImporters(root: string, edited: string, before: string, after: string, importers: string[]): { found: ImporterIssues[]; unchecked: number } {
+export function newTypeErrorsInImporters(
+  root: string,
+  edited: string,
+  before: string,
+  after: string,
+  importers: string[],
+  budgetMs = IMPORTER_BUDGET_MS,
+): { found: ImporterIssues[]; unchecked: number } {
   const typed = importers.filter((file) => TYPED_EXTENSION.test(file));
   const none = { found: [], unchecked: 0 };
   if (!typeDiagnosticsEnabled() || !TYPED_EXTENSION.test(edited) || !typed.length) return none;
@@ -172,7 +179,7 @@ export function newTypeErrorsInImporters(root: string, edited: string, before: s
     const found: ImporterIssues[] = [];
     let checked = 0;
     for (const importer of typed.slice(0, MAX_IMPORTERS)) {
-      if (Date.now() - started > IMPORTER_BUDGET_MS) break;
+      if (Date.now() - started > budgetMs) break;
       const absolute = path.resolve(root, importer);
       const issues = freshErrors(importerDiagnostics(project, absolute, editedAbsolute, before), importerDiagnostics(project, absolute, editedAbsolute, after));
       checked += 1;

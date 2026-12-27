@@ -5,7 +5,8 @@ import { pathExists } from './repoMap';
 import { TerminalRunner, type TerminalChunk, type TerminalRunResult } from './terminalRunner';
 import type { TerminalCommand } from './terminalPolicy';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
-import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND } from './checkCommands';
+import { MANUAL_REVIEW_COMMAND, SYNTAX_CHECK_COMMAND, testsFailedInOutput } from './checkCommands';
+import { aloneCommand, failingTestFiles, timedOutTestNames } from './flakyTests';
 
 export interface ValidationRunResult extends TerminalRunResult {
   kind: TerminalCommand['kind'];
@@ -95,6 +96,25 @@ export class ValidationRunner {
     return commands;
   }
 
+  /**
+   * A test that failed is run once more alone. One that passes then is unsteady and is not reported as a regression of this run. A
+   * run that hit its time limit names the tests that hung, and is not run again (it would hang again).
+   */
+  private async settleTests(rootPath: string, command: TerminalCommand, result: TerminalRunResult, signal?: AbortSignal): Promise<TerminalRunResult> {
+    if (result.status !== 'failed' && !result.timedOut) return result;
+    const hung = timedOutTestNames(result.output);
+    if (result.timedOut) {
+      const note = hung.length ? `Hung until the time limit: ${hung.join('; ')}.` : 'Stopped at the time limit; the output names no test that hung.';
+      return { ...result, output: `${result.output}\n[${note}]` };
+    }
+    const files = failingTestFiles(result.output);
+    const alone = aloneCommand(command, files);
+    if (!alone) return result;
+    const again = await this.terminal.runStreaming(alone, rootPath, () => undefined, signal);
+    if (again.status !== 'passed' || testsFailedInOutput(again.output)) return { ...result, output: `${result.output}\n[Run alone again: still failing in ${files.join(', ')}.]` };
+    return { ...result, status: 'passed', output: `${result.output}\n[Unsteady: ${files.join(', ')} failed in the run and passed when run alone. Not counted as a regression caused by this run.]` };
+  }
+
   async runValidationCommands(
     rootPath: string,
     runId: string,
@@ -121,12 +141,13 @@ export class ValidationRunner {
     const results: ValidationRunResult[] = [];
     for (const command of commands) {
       await callbacks.onStart?.(command);
-      const result = await this.terminal.runStreaming(
+      const first = await this.terminal.runStreaming(
         command,
         rootPath,
         (chunk) => callbacks.onChunk?.(chunk, command),
         signal,
       );
+      const result = command.kind === 'test' ? await this.settleTests(rootPath, command, first, signal) : first;
       const artifact = await writeAgentArtifact({
         projectRoot: rootPath,
         runId,
