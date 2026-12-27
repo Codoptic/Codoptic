@@ -115,7 +115,7 @@ function calendarLayout(days: UsageDay[], w: number, phone: boolean): BoardLayou
   const labelTop = 18;
   const bandGap = 18;
   const footer = 26;
-  const maxPitch = phone ? 22 : 40;
+  const maxPitch = phone ? 22 : 34;
   const grid = gridLayout(days);
   const weekOf = new Map<number, number>();
   for (const c of grid.cells) weekOf.set(c.index, c.col);
@@ -177,23 +177,23 @@ function rowsLayout(days: UsageDay[], w: number, phone: boolean): BoardLayout {
   const n = Math.max(1, days.length);
   const availW = Math.max(1, w - pad * 2);
   const maxH = phone ? 520 : 420;
-  const maxCellH = phone ? 110 : 130;
+  const maxCell = phone ? 96 : 132;
   // The layout with the largest cells that keeps the whole range within the height limit.
   let best: { cols: number; cellW: number; cellH: number } | null = null;
   for (let cols = 1; cols <= n; cols++) {
-    const cellW = availW / cols;
-    const cellH = Math.min(cellW * 0.7, maxCellH);
+    const cellW = Math.min(availW / cols, maxCell);
+    const cellH = cellW;
     const height = Math.ceil(n / cols) * cellH + pad * 2 + footer;
     if (height > maxH && cols < n) continue;
-    if (!best || cellW * cellH > best.cellW * best.cellH) best = { cols, cellW, cellH };
+    if (!best || cellW >= best.cellW) best = { cols, cellW, cellH };
   }
-  const chosen = best ?? { cols: n, cellW: availW / n, cellH: 40 };
+  const chosen = best ?? { cols: n, cellW: availW / n, cellH: availW / n };
   const board = rowsBoard(days, chosen.cols);
   const rows = board.rows;
-  const x0 = pad + chosen.cellW / 2;
+  const x0 = pad + (availW - board.cols * chosen.cellW) / 2 + chosen.cellW / 2;
   const y0 = pad + chosen.cellH / 2;
   const height = rows * chosen.cellH + pad * 2 + footer;
-  return { board, pitchX: chosen.cellW, pitchY: chosen.cellH, x0, y0, bandGap: 0, fill: 0.86, labels: [], footer, width: w, height };
+  return { board, pitchX: chosen.cellW, pitchY: chosen.cellH, x0, y0, bandGap: 0, fill: 0.8, labels: [], footer, width: w, height };
 }
 
 /** Centre of a cell on the stage, in pixels. */

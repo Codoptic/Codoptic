@@ -5,6 +5,7 @@ import type { UsageDay } from '@/lib/analytics/types';
 import { formatInt, formatShort } from '../grid';
 import { inkFor, kindHue } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
+import { ball, dayLabel, easeOut, glow, noise, shade, shadow, tile } from './paint';
 import { useStage, type Frame } from './useStage';
 import { cellCentre, layoutBoard, pathCell, type BoardLayout } from './layout';
 
@@ -13,9 +14,8 @@ import { cellCentre, layoutBoard, pathCell, type BoardLayout } from './layout';
  * leaves a glossy body piece there. The board comes from layout.ts, so it fills the stage at every range and width.
  */
 
-const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const PATROL_CELLS_PER_SEC = 1.6;
-const MAX_BODY = 34;
+const MAX_BODY = 16;
 
 /** Length of the intro, in ms: about 32 ms a cell, so a year takes 6 s and a week about 2 s. Used by the stage's clock too. */
 export function introMs(days: number): number {
@@ -35,7 +35,7 @@ interface Prepared {
   daysThrough: Int32Array;
   /** Intro length in seconds. */
   introSec: number;
-  /** Body strength (1 to 4) of each day, by its share of the busiest day. */
+  /** How busy each day was, 1 to 4, against the other active days. */
   strength: Uint8Array;
 }
 
@@ -47,12 +47,11 @@ function prepare(days: UsageDay[], w: number, phone: boolean): Prepared {
   const tokensThrough = new Float64Array(n);
   const daysThrough = new Int32Array(n);
   const strength = new Uint8Array(days.length);
-  let max = 0;
-  for (const d of days) max = Math.max(max, d.tokens);
-  for (let i = 0; i < days.length; i++) {
-    const d = days[i]!;
-    strength[i] = max > 0 ? 1 + Math.min(3, Math.floor((d.tokens / max) * 4)) : 1;
-  }
+  // By quarters of the active days, as on GitHub: one very busy day does not make all the others look alike.
+  const active = days.map((d) => d.tokens).filter((tokens) => tokens > 0).sort((a, b) => a - b);
+  const quarter = (k: number) => active[Math.floor((active.length - 1) * k)] ?? 0;
+  const bounds = [quarter(0.25), quarter(0.5), quarter(0.75)];
+  for (let i = 0; i < days.length; i++) strength[i] = 1 + bounds.filter((bound) => days[i]!.tokens > bound).length;
   let tokens = 0;
   let count = 0;
   for (let s = 0; s < n; s++) {
@@ -101,251 +100,232 @@ function cellAtStep(l: BoardLayout, step: number): Point {
   return cellCentre(l, cell % l.board.cols, Math.floor(cell / l.board.cols));
 }
 
+/** The snake's line: through the cell centres, with every bend rounded, sampled closely enough to paint as one body. */
+function bodyLine(l: BoardLayout, n: number, s: number, dir: number, length: number, step: number): Point[] {
+  const out: Point[] = [];
+  const span = n - 1;
+  for (let back = 0; back <= length; back += step) {
+    const at = s - dir * back;
+    if (at < 0 || at > span) break;
+    // Averaged over half a cell each way, a corner becomes an arc and a straight stays straight.
+    let x = 0;
+    let y = 0;
+    for (const off of [-0.42, -0.21, 0, 0.21, 0.42]) {
+      const q = pointAtStep(l, n, at + off);
+      x += q.x / 5;
+      y += q.y / 5;
+    }
+    out.push({ x, y });
+  }
+  return out;
+}
+
 function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame) {
   const { ctx, w, h, p, t, dark, preview } = f;
   const ink = inkFor(dark);
   const l = prep.layout;
   const board = l.board;
-  // Cells can be wider than tall on a short range; the drawn square is the smaller side, so nothing overlaps.
-  const cell = Math.min(l.pitchX, l.pitchY);
-  const sx = l.pitchX * l.fill;
-  const sy = l.pitchY * l.fill;
+  const cell = l.pitchX;
   const size = cell * l.fill;
-  // The snake itself is teal, so it never reads as one of the kinds of use in the pieces it leaves behind.
-  const body = kindHue('check', dark);
-  const eyeInk = dark ? '#11131c' : '#ffffff';
+  const skin = dark ? '#4fe3ca' : '#17b39c';
+  const band = dark ? '#2aa897' : '#0d8172';
   const { s, dir, reach } = headAt(prep, p, t);
-  // A soft spotlight behind the board on dark, so the glow of the fruit has something to light.
-  if (dark && !preview) {
-    const g = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, Math.max(w, h) * 0.7);
-    g.addColorStop(0, 'rgba(125,149,255,0.10)');
-    g.addColorStop(1, 'rgba(125,149,255,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, w, h);
-  }
 
-  // Labels: weekday names at the left, months above the first week of each.
+  // The ground: the board's own squares go on to the edges, fainter, so the stage has no empty border.
+  const ground = ctx.createLinearGradient(0, 0, 0, h);
+  ground.addColorStop(0, dark ? '#161a2b' : '#f5f7fd');
+  ground.addColorStop(1, dark ? '#0d101b' : '#e6eaf6');
+  ctx.fillStyle = ground;
+  ctx.fillRect(0, 0, w, h);
+  if (!preview) {
+    ctx.fillStyle = dark ? 'rgba(125,149,255,0.045)' : 'rgba(31,63,224,0.035)';
+    for (let x = l.x0 - Math.ceil(l.x0 / cell) * cell; x < w + cell; x += cell) {
+      for (let y = l.y0 - Math.ceil(l.y0 / cell) * cell; y < h + cell && board.kind === 'rows'; y += cell) {
+        ctx.beginPath();
+        ctx.roundRect(x - size / 2, y - size / 2, size, size, size * 0.24);
+        ctx.fill();
+      }
+    }
+  }
+  // The light the snake carries with it.
+  const lit = pointAtStep(l, prep.n, s);
+  if (!preview) glow(ctx, lit.x, lit.y, Math.max(cell * 4.5, 120), skin, dark ? 0.3 : 0.2);
+
   if (!preview) {
     ctx.font = '13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.muted;
     ctx.textBaseline = 'middle';
-    for (const lab of l.labels) {
-      ctx.fillText(lab.text, lab.x, lab.y);
-    }
+    for (const lab of l.labels) ctx.fillText(lab.text, lab.x, lab.y);
   }
 
-  // The board: an empty cell wherever a day falls, so the empty days read as dim squares.
-  ctx.fillStyle = ink.empty;
-  for (let row = 0; row < board.rows; row++) {
-    for (let col = 0; col < board.cols; col++) {
-      const idx = row * board.cols + col;
-      if ((board.dayAt[idx] ?? -1) < 0) continue;
-      const c = cellCentre(l, col, row);
-      ctx.beginPath();
-      ctx.roundRect(c.x - sx / 2, c.y - sy / 2, sx, sy, cell * 0.16);
-      ctx.fill();
-    }
-  }
-
-  // Fruit: active days the head has not reached yet. Glow sized by use, with a slow pulse.
   const eatenUpTo = Math.floor(reach + 1e-6);
-  const headFloor = Math.floor(s);
   for (let st = 0; st < prep.n; st++) {
     const day = prep.dayAt[st]!;
-    if (day < 0 || st <= eatenUpTo) continue;
+    if (day < 0) continue;
+    const c = cellAtStep(l, st);
+    // A sunken square: dark along its upper edge, light along the lower one.
+    ctx.fillStyle = dark ? '#1c2136' : '#dfe4f1';
+    ctx.beginPath();
+    ctx.roundRect(c.x - size / 2, c.y - size / 2, size, size, size * 0.24);
+    ctx.fill();
+    if (cell > 14) {
+      ctx.strokeStyle = dark ? 'rgba(255,255,255,0.05)' : 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     const d = days[day]!;
     if (d.tokens <= 0) continue;
-    const c = cellAtStep(l, st);
-    const level = prep.strength[day]! / 4;
-    const pulse = 1 + 0.07 * Math.sin(t * 3 + st * 0.7);
-    const r = cell * (0.14 + 0.2 * level) * pulse;
-    ctx.globalAlpha = 0.28 + 0.24 * level;
-    ctx.fillStyle = body;
-    ctx.beginPath();
-    ctx.arc(c.x, c.y, r * 2.6, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = kindHue(dominantKind(d) ?? 'chat', dark);
-    ctx.beginPath();
-    ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = dark ? 'rgba(255,255,255,0.55)' : 'rgba(255,255,255,0.8)';
-    ctx.beginPath();
-    ctx.arc(c.x - r * 0.3, c.y - r * 0.3, r * 0.28, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  // Body pieces left in eaten days: glossy, strength by use (four levels).
-  for (let st = 0; st <= eatenUpTo && st < prep.n; st++) {
-    const day = prep.dayAt[st]!;
-    if (day < 0 || days[day]!.tokens <= 0) continue;
-    const c = cellAtStep(l, st);
-    const strength = prep.strength[day]!;
-    const r = size * (0.2 + 0.08 * strength);
-    ctx.globalAlpha = 0.5 + 0.15 * strength;
-    ctx.fillStyle = kindHue(dominantKind(days[day]!) ?? 'chat', dark);
-    ctx.beginPath();
-    ctx.roundRect(c.x - r, c.y - r, r * 2, r * 2, r * 0.7);
-    ctx.fill();
-    ctx.globalAlpha = 0.35;
-    ctx.fillStyle = dark ? '#ffffff' : '#ffffff';
-    ctx.beginPath();
-    ctx.arc(c.x - r * 0.3, c.y - r * 0.35, r * 0.3, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = 1;
-  }
-
-  // Burst: a few dots fly out of a fruit for a moment after it is eaten.
-  for (let st = Math.max(0, headFloor - 4); st <= headFloor && st < prep.n; st++) {
-    const day = prep.dayAt[st]!;
-    if (day < 0 || st > eatenUpTo) continue;
-    const k = Math.min(1, (s - st) / 0.9);
-    if (k >= 1) continue;
-    const c = cellAtStep(l, st);
-    ctx.fillStyle = body;
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const d = cell * (0.2 + 0.9 * k);
-      ctx.globalAlpha = 1 - k;
-      ctx.beginPath();
-      ctx.arc(c.x + Math.cos(a) * d, c.y + Math.sin(a) * d, cell * 0.07 * (1 - k) + 1, 0, Math.PI * 2);
-      ctx.fill();
+    const level = prep.strength[day]!;
+    const colour = kindHue(dominantKind(d) ?? 'chat', dark);
+    if (st <= eatenUpTo) {
+      // What it leaves behind: a tile that drops into the square, larger and stronger for a busier day.
+      const landed = p < 1 ? easeOut((reach - st) / 2.2) : 1;
+      if (dark && level >= 3) glow(ctx, c.x, c.y, size * 0.95, colour, 0.34 * landed);
+      tile(ctx, c.x, c.y, size * (0.52 + 0.12 * level) * (1.25 - 0.25 * landed), colour, (0.5 + 0.125 * level) * landed);
+      continue;
     }
-    ctx.globalAlpha = 1;
-  }
-
-  // The body: a tapered run of segments behind the head, following the path so every bend is round.
-  const eatenInBody = Math.min(MAX_BODY, 6 + prep.daysThrough[Math.max(0, Math.min(prep.n - 1, Math.floor(reach)))]! / 2);
-  const L = Math.max(4, Math.round(eatenInBody));
-  const pts: Point[] = [];
-  for (let j = 0; j <= L; j++) {
-    const sj = s - dir * j;
-    pts.push(pointAtStep(l, prep.n, sj));
-  }
-  const head = pts[0]!;
-  const widthAt = (j: number) => cell * (0.2 + 0.34 * (1 - j / L));
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  for (let j = L - 1; j >= 0; j--) {
-    const a = pts[j + 1]!;
-    const b = pts[j]!;
-    if (a.x === b.x && a.y === b.y) continue;
-    ctx.strokeStyle = body;
-    ctx.globalAlpha = 0.55 + 0.4 * (1 - j / L);
-    ctx.lineWidth = widthAt(j);
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
-    // Scales: a darker dot every third segment gives the body its pattern.
-    if (j % 3 === 1) {
-      ctx.globalAlpha = 0.28;
-      ctx.fillStyle = dark ? '#0b0d16' : '#0b1030';
+    const bob = Math.sin(t * 2.4 + st * 0.8) * size * 0.04;
+    const r = size * (0.17 + 0.055 * level);
+    shadow(ctx, c.x + r * 0.15, c.y + size * 0.3, r * 1.1, dark ? 0.5 : 0.22, r * 0.45);
+    glow(ctx, c.x, c.y + bob, r * 2.5, colour, dark ? 0.6 : 0.3);
+    ball(ctx, c.x, c.y + bob, r, colour);
+    if (size > 18) {
+      // A stalk and a leaf make it a fruit.
+      ctx.strokeStyle = shade(colour, -0.55);
+      ctx.lineWidth = Math.max(1.2, r * 0.13);
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.arc(b.x, b.y, widthAt(j) * 0.22, 0, Math.PI * 2);
+      ctx.moveTo(c.x, c.y + bob - r * 0.82);
+      ctx.quadraticCurveTo(c.x + r * 0.05, c.y + bob - r * 1.2, c.x + r * 0.26, c.y + bob - r * 1.34);
+      ctx.stroke();
+      ctx.fillStyle = dark ? '#8fd16a' : '#4f9a2a';
+      ctx.beginPath();
+      ctx.ellipse(c.x + r * 0.42, c.y + bob - r * 1.02, r * 0.34, r * 0.16, -0.5, 0, Math.PI * 2);
       ctx.fill();
     }
   }
-  ctx.globalAlpha = 1;
 
-  // A bulge travels down the body from each fruit eaten recently: it sits where that fruit's segment is.
-  for (let j = 1; j <= Math.min(L, 14); j++) {
-    const st = Math.round(s - dir * j);
-    if (st < 0 || st >= prep.n || st > eatenUpTo) continue;
-    if (prep.dayAt[st]! < 0) continue;
-    const q = pts[j]!;
-    ctx.globalAlpha = 0.5 * (1 - j / 16);
-    ctx.fillStyle = dark ? '#ffffff' : body;
-    ctx.beginPath();
-    ctx.arc(q.x, q.y, widthAt(j) * 0.72, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
-
-  // Head: eyes that look ahead, and a tongue that flicks.
-  const ahead = pts[0]!.x === pts[1]!.x && pts[0]!.y === pts[1]!.y ? { x: 1, y: 0 } : { x: pts[0]!.x - pts[1]!.x, y: pts[0]!.y - pts[1]!.y };
-  const len = Math.hypot(ahead.x, ahead.y) || 1;
-  const fx = ahead.x / len;
-  const fy = ahead.y / len;
-  const px = -fy;
-  const py = fx;
-  const r = size * 0.64;
-  ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.arc(head.x, head.y, r, 0, Math.PI * 2);
-  ctx.fill();
-  // Tongue, out from the nose.
-  const flick = Math.sin(t * 9) > 0.45 ? 1 : 0.2;
-  const nose = { x: head.x + fx * r, y: head.y + fy * r };
-  ctx.strokeStyle = kindHue('helper', dark);
-  ctx.lineWidth = Math.max(1.4, cell * 0.06);
-  ctx.beginPath();
-  ctx.moveTo(nose.x, nose.y);
-  ctx.lineTo(nose.x + fx * r * 0.8 * flick, nose.y + fy * r * 0.8 * flick);
-  ctx.moveTo(nose.x + fx * r * 0.8 * flick, nose.y + fy * r * 0.8 * flick);
-  ctx.lineTo(nose.x + (fx + px * 0.5) * r * 0.45 * flick, nose.y + (fy + py * 0.5) * r * 0.45 * flick);
-  ctx.moveTo(nose.x + fx * r * 0.8 * flick, nose.y + fy * r * 0.8 * flick);
-  ctx.lineTo(nose.x + (fx - px * 0.5) * r * 0.45 * flick, nose.y + (fy - py * 0.5) * r * 0.45 * flick);
-  ctx.stroke();
-  // Eyes, forward of centre, with pupils pushed ahead.
-  for (const side of [-1, 1]) {
-    const ex = head.x + fx * r * 0.42 + px * side * r * 0.42;
-    const ey = head.y + fy * r * 0.42 + py * side * r * 0.42;
-    ctx.fillStyle = eyeInk;
-    ctx.beginPath();
-    ctx.arc(ex, ey, r * 0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = dark ? '#ffffff' : '#ffffff';
-    ctx.beginPath();
-    ctx.arc(ex + fx * r * 0.07, ey + fy * r * 0.07, r * 0.07, 0, Math.PI * 2);
-    ctx.fill();
+  // Sparks from the fruit just eaten.
+  if (p < 1) {
+    for (let st = Math.max(0, eatenUpTo - 3); st <= eatenUpTo && st < prep.n; st++) {
+      const day = prep.dayAt[st]!;
+      const k = (reach - st) / 2.6;
+      if (day < 0 || days[day]!.tokens <= 0 || k >= 1) continue;
+      const c = cellAtStep(l, st);
+      const colour = kindHue(dominantKind(days[day]!) ?? 'chat', dark);
+      ctx.strokeStyle = shade(colour, 0.2, 0.7 * (1 - k));
+      ctx.lineWidth = Math.max(1, size * 0.07 * (1 - k));
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, size * (0.4 + easeOut(k) * 0.75), 0, Math.PI * 2);
+      ctx.stroke();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + noise(st + i) * 0.5;
+        const far = size * (0.3 + easeOut(k) * (0.7 + noise(st * 3 + i) * 0.7));
+        ball(ctx, c.x + Math.cos(a) * far, c.y + Math.sin(a) * far + k * k * size * 0.4, size * 0.08 * (1 - k) + 0.6, colour, 1 - k);
+      }
+    }
   }
 
-  // The picked day: an outline on its cell and a small label of its figures beside it.
-  if (picked !== null) {
-    const st = prep.n > 0 ? findStep(prep, picked) : -1;
+  // The snake: one tube of overlapping lit balls from tail to head, banded, with a wave that runs down it as it moves.
+  const eaten = prep.daysThrough[Math.max(0, Math.min(prep.n - 1, Math.floor(reach)))]!;
+  const length = Math.min(MAX_BODY, 4 + eaten * 0.45, Math.max(3.5, prep.n * 0.42));
+  const wide = size * 0.36;
+  const step = Math.max(0.02, (wide * 0.1) / cell);
+  const line = bodyLine(l, prep.n, s, dir, length, step);
+  const count = Math.max(0, line.length - 1);
+  const placed = line.map((q, j) => {
+    const a = line[Math.max(0, j - 1)]!;
+    const b = line[Math.min(count, j + 1)]!;
+    const long = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+    const back = j * step;
+    const sway = Math.sin(back * 2.1 - t * 5) * size * 0.075 * Math.min(1, back);
+    const rest = j / Math.max(1, count);
+    // Slim behind the head, full in the middle, a point at the tail; a meal bulges as it goes down.
+    let r = wide * (rest < 0.12 ? 0.82 + rest * 1.5 : 1) * Math.min(1, Math.sqrt((1 - rest) * 1.9) + 0.08);
+    const under = Math.round(s - dir * back);
+    const meal = under >= 0 && under < prep.n && back > 0.6 && back < 7 && p < 1 && prep.dayAt[under]! >= 0 && days[prep.dayAt[under]!]!.tokens > 0;
+    if (meal) r *= 1 + 0.22 * Math.max(0, Math.cos((s - dir * back - under) * Math.PI)) * (1 - back / 7);
+    return { x: q.x + (-(a.y - b.y) / long) * sway, y: q.y + ((a.x - b.x) / long) * sway, r, back };
+  });
+  for (let j = count; j >= 0; j -= 6) {
+    const q = placed[j];
+    if (q) shadow(ctx, q.x + q.r * 0.25, q.y + q.r * 0.55, q.r * 1.5, dark ? 0.32 : 0.12);
+  }
+  for (let j = count; j >= 0; j--) {
+    const q = placed[j];
+    if (q) ball(ctx, q.x, q.y, q.r, Math.floor(q.back * 2.2) % 3 === 1 ? band : skin);
+  }
+
+  const nose = placed[0];
+  if (nose) {
+    const neck = placed[Math.min(count, Math.ceil(0.35 / step))] ?? nose;
+    const angle = Math.atan2(nose.y - neck.y, nose.x - neck.x);
+    const r = size * 0.45;
+    ctx.save();
+    ctx.translate(nose.x, nose.y);
+    ctx.rotate(angle);
+    const out = Math.max(0, Math.sin(t * 4.2)) ** 6;
+    if (out > 0.02) {
+      ctx.strokeStyle = dark ? '#ff7fb0' : '#d13a80';
+      ctx.lineWidth = Math.max(1.2, r * 0.12);
+      ctx.lineCap = 'round';
+      const tip = r * (1.05 + 0.75 * out);
+      ctx.beginPath();
+      ctx.moveTo(r * 0.8, 0);
+      ctx.lineTo(tip, 0);
+      ctx.lineTo(tip + r * 0.24 * out, -r * 0.2);
+      ctx.moveTo(tip, 0);
+      ctx.lineTo(tip + r * 0.24 * out, r * 0.2);
+      ctx.stroke();
+    }
+    ctx.rotate(-angle);
+    // Two balls make a head with a muzzle; turning the light back keeps it at the top left.
+    ball(ctx, 0, 0, r, skin);
+    ball(ctx, Math.cos(angle) * r * 0.42, Math.sin(angle) * r * 0.42, r * 0.78, skin);
+    const blink = Math.sin(t * 0.9) > 0.985 ? 0.15 : 1;
+    for (const side of [-1, 1]) {
+      const ex = Math.cos(angle) * r * 0.2 - Math.sin(angle) * side * r * 0.52;
+      const ey = Math.sin(angle) * r * 0.2 + Math.cos(angle) * side * r * 0.52;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, r * 0.29, r * 0.29 * blink, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#10131f';
+      ctx.beginPath();
+      ctx.ellipse(ex + Math.cos(angle) * r * 0.09, ey + Math.sin(angle) * r * 0.09, r * 0.16, r * 0.17 * blink, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex + Math.cos(angle) * r * 0.09 - r * 0.05, ey + Math.sin(angle) * r * 0.09 - r * 0.06, r * 0.05 * blink, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  if (picked !== null && days[picked]) {
+    const st = findStep(prep, picked);
     if (st >= 0) {
       const c = cellAtStep(l, st);
       ctx.strokeStyle = ink.text;
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.roundRect(c.x - sx / 2 - 3, c.y - sy / 2 - 3, sx + 6, sy + 6, cell * 0.3);
+      ctx.roundRect(c.x - size / 2 - 3, c.y - size / 2 - 3, size + 6, size + 6, size * 0.28);
       ctx.stroke();
-      if (!preview) {
-        const d = days[picked]!;
-        const text = `${d.day}: ${formatInt(d.tokens)} tokens`;
-        ctx.font = '13px Inter, system-ui, sans-serif';
-        const tw = ctx.measureText(text).width + 14;
-        const bx = Math.max(4, Math.min(w - tw - 4, c.x - tw / 2));
-        const by = c.y - sy / 2 - 30 > 4 ? c.y - sy / 2 - 30 : c.y + sy / 2 + 8;
-        ctx.fillStyle = ink.panel;
-        ctx.strokeStyle = ink.rule;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.roundRect(bx, by, tw, 24, 6);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = ink.text;
-        ctx.textBaseline = 'middle';
-        ctx.fillText(text, bx + 7, by + 12);
-      }
+      if (!preview) dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, c.x, c.y - size / 2, w, ink);
     }
   }
 
-  // Score: tokens eaten so far, counting up with the snake.
   if (!preview) {
-    const eatenTokens = prep.tokensThrough[Math.max(0, Math.min(prep.n - 1, Math.floor(reach)))] ?? 0;
-    const eatenDays = prep.daysThrough[Math.max(0, Math.min(prep.n - 1, Math.floor(reach)))] ?? 0;
-    const total = prep.n > 0 ? prep.tokensThrough[prep.n - 1] ?? 0 : 0;
+    const at = Math.max(0, Math.min(prep.n - 1, Math.floor(reach)));
     const totalDays = prep.daysThrough[prep.n - 1] ?? 0;
-    ctx.font = '13px Inter, system-ui, sans-serif';
+    ctx.font = '600 13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.text;
     ctx.textBaseline = 'middle';
-    ctx.fillText(`Eaten ${formatShort(eatenTokens)} tokens`, 10, h - 13);
+    ctx.fillText(`Eaten ${formatShort(prep.tokensThrough[at] ?? 0)} tokens`, 14, h - 15);
+    ctx.font = '13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.muted;
-    const right = `${eatenDays} of ${totalDays} active ${totalDays === 1 ? 'day' : 'days'} · ${formatShort(total)} in all`;
     ctx.textAlign = 'right';
-    ctx.fillText(right, w - 10, h - 13);
+    ctx.fillText(`${prep.daysThrough[at] ?? 0} of ${totalDays} active ${totalDays === 1 ? 'day' : 'days'}`, w - 14, h - 15);
     ctx.textAlign = 'left';
   }
 }
