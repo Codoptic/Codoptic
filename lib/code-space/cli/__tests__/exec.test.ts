@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { EXIT, ExecState, parseExecArgs, runExec, summarise, type ExecDeps, type ExecOptions } from '../exec';
+import { DECLINED_REASON, EXIT, ExecState, NOBODY_HERE, parseExecArgs, runExec, summarise, type ExecDeps, type ExecOptions } from '../exec';
 
 // Parity build, headless runs (Claude Code `-p`, Codex `exec`, OpenCode `run`). The client talks to the same agent
 // stream as the browser, and a run that needs an approval nobody can give stops with exit code 3.
@@ -78,9 +78,9 @@ describe('reading events', () => {
     expect(summarise(new ExecState(), options, 'connection', 0, 10, 'no route').exit_code).toBe(EXIT.connection);
     const asked = new ExecState();
     asked.approvals.push({ toolCallId: 'c1', tool: 'run_command', reason: 'needs approval' });
+    asked.stop = 'run.completed';
     expect(summarise(asked, options, 'done', 0, 10)).toMatchObject({ subtype: 'approval_required', exit_code: EXIT.approval, permission_denials: [{ tool: 'run_command', tool_call_id: 'c1' }] });
     // With --on-approval wait, a run that finished after being answered is a normal result.
-    asked.stop = 'run.completed';
     expect(summarise(asked, { ...options, onApproval: 'wait' }, 'done', 0, 10).exit_code).toBe(EXIT.ok);
   });
 });
@@ -167,16 +167,27 @@ describe('codoptic exec against a server', () => {
     expect(JSON.parse(lines[0]!)).toMatchObject({ type: 'result', subtype: 'success', result: 'answer' });
   });
 
-  it('cancels a run that needs an approval and exits 3, naming what was asked', async () => {
-    const h = harness((url) => url.endsWith('/cancel')
+  it('declines an approval at once with a reason, lets the run go on, and exits 3 naming what was declined', async () => {
+    const h = harness((url) => url.endsWith('/reject')
       ? new Response('{}', { status: 200 })
-      : sse([structured('tool.approval.required', { toolCallId: 'call-7', tool: 'run_command', reason: 'Runs a shell command that needs approval.', input: { command: 'rm -rf build' } }), { type: 'text_delta', delta: 'never printed' }]));
+      : sse([structured('tool.approval.required', { toolCallId: 'call-7', tool: 'run_command', reason: 'Runs a shell command that needs approval.', input: { command: 'rm -rf build' } }), { type: 'text_delta', delta: 'Did the rest without it.' }, structured('run.completed')]));
     const code = await runExec(ok(['--output-format', 'json', 'clean up']), h.deps);
     expect(code).toBe(EXIT.approval);
-    expect(h.calls.map((call) => call.url)).toEqual(['http://127.0.0.1:3000/api/code-space/agent', 'http://127.0.0.1:3000/api/code-space/runs/run%3A9/cancel']);
+    expect(h.calls.map((call) => call.url)).toEqual(['http://127.0.0.1:3000/api/code-space/agent', 'http://127.0.0.1:3000/api/code-space/tool-calls/call-7/reject']);
+    expect(h.calls[1]!.body).toEqual({ reason: DECLINED_REASON });
     const result = JSON.parse(h.out.join('').trim());
     expect(result).toMatchObject({ subtype: 'approval_required', exit_code: 3, is_error: true, permission_denials: [{ tool: 'run_command', tool_call_id: 'call-7' }] });
-    expect(result.result).not.toContain('never printed');
+    expect(result.result).toBe('Did the rest without it.');
+  });
+
+  it('a run that cannot decline the approval is cancelled and fails, rather than parking for ten minutes', async () => {
+    const h = harness((url) => url.endsWith('/cancel') || url.endsWith('/reject')
+      ? new Response('{}', { status: url.endsWith('/reject') ? 500 : 200 })
+      : sse([structured('tool.approval.required', { toolCallId: 'call-8', tool: 'run_command' }), structured('run.completed')]));
+    const code = await runExec(ok(['x']), h.deps);
+    expect(code).toBe(EXIT.connection);
+    expect(h.calls.map((call) => call.url).at(-1)).toBe('http://127.0.0.1:3000/api/code-space/runs/run%3A9/cancel');
+    expect(h.err.join('')).toContain('could not decline the approval');
   });
 
   it('does not stop for a trust question, which never holds the run (found by the G1 bench)', async () => {
@@ -397,6 +408,24 @@ describe('a run that stops to ask a question (QA pass 3 X1)', () => {
     const lines = h.out.join('').trim().split('\n').map((line) => JSON.parse(line));
     expect(lines.some((line) => line.type === 'question' && line.questions.length === 2)).toBe(true);
     expect(lines.at(-1)).toMatchObject({ type: 'result', subtype: 'needs_answer' });
+  });
+
+  it('answers the question once with "nobody is here", and the run goes on to finish (exit 0)', async () => {
+    let turn = 0;
+    const h = harness(() => (turn++ === 0 ? asked() : sse([{ type: 'text_delta', delta: 'Assumed Postgres.' }, structured('run.completed')])));
+    const code = await runExec(ok(['--output-format', 'json', '--session', 'cli-s3', 'build the report']), h.deps);
+    expect(code).toBe(EXIT.ok);
+    expect(h.calls).toHaveLength(2);
+    expect(h.calls[1]!.body).toMatchObject({ sessionId: 'cli-s3', messages: [{ role: 'user', content: NOBODY_HERE }] });
+    const result = JSON.parse(h.out.join('').trim());
+    expect(result).toMatchObject({ subtype: 'success', exit_code: 0, result: 'I need two answers first. Assumed Postgres.' });
+    expect(result.auto_answered_questions.map((item: { question: string }) => item.question)).toEqual(['Which database should the report read from?', 'Keep the old endpoint?']);
+  });
+
+  it('a question asked again after the default answer is a real stop (exit 5)', async () => {
+    const h = harness(() => asked());
+    expect(await runExec(ok(['x']), h.deps)).toBe(EXIT.question);
+    expect(h.calls).toHaveLength(2);
   });
 
   it('an ordinary run with no question still succeeds', async () => {

@@ -5,12 +5,13 @@
  * job can use the agent. It is a thin client over the same /api/code-space/agent stream the browser uses, so the
  * runtime, the permission rules, the sandbox and the snapshots all apply unchanged.
  *
- * No one can answer an approval in a headless run, and approvals can only be answered from the browser page (the
- * approval nonce never leaves it). So by default a run that asks for one is cancelled and the command exits with code 3,
- * naming what was asked. A project's permission rules and `--autonomy` decide what runs without asking.
+ * No one can answer an approval in a headless run. By default each approval is declined at once, with a reason the agent
+ * reads as the refusal, so the run goes on without that step; the command then exits with code 3 and names what was
+ * declined. A question gets one answer that tells the agent nobody is there. A project's permission rules and `--autonomy`
+ * decide what runs without asking.
  *
- * Exit codes: 0 completed, 1 failed, 130 cancelled, 2 usage error, 3 stopped for an approval, 4 server unreachable
- * or refused the request, 124 timed out.
+ * Exit codes: 0 completed, 1 failed, 130 cancelled, 2 usage error, 3 an approval was declined, 4 server unreachable
+ * or refused the request, 5 a question was asked again after the default answer, 124 timed out.
  */
 import path from 'node:path';
 import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
@@ -59,7 +60,7 @@ Options:
   --mode <ask|plan|code>   ask reads only, plan writes a plan, code edits (default: code)
   --autonomy <level>       suggest_only, approval_required, auto_safe_tools, sandbox_autonomy or full_access_local
   --output-format <fmt>    text (default), json, or stream-json (one JSON object per line)
-  --on-approval <fail|wait>  fail (default) cancels a run that needs an approval and exits 3;
+  --on-approval <fail|wait>  fail (default) declines each approval at once and exits 3 if any was declined;
                            wait leaves it parked for you to answer in the browser
   --model <id>             Model id (default: from the environment)
   --provider <id>          freerouter, nvidia, foundry or local (default: freerouter)
@@ -242,7 +243,15 @@ export interface Approval {
   tool: string;
   reason?: string;
   input?: unknown;
+  /** Set once the server has been told to decline it. */
+  declined?: boolean;
 }
+
+/** Sent to the agent as the refusal of a declined approval. It says why, and what to do instead. */
+export const DECLINED_REASON = 'This is a headless run (codoptic exec), and nobody is here to approve it. Do not retry this step. Find another way to do the job, or say in your final reply what was not done.';
+
+/** Sent once as the answer to a question in a headless run. */
+export const NOBODY_HERE = 'Nobody is here to answer your questions. Decide yourself, and say in your final reply what you assumed.';
 
 export interface ToolRecord {
   tool: string;
@@ -277,6 +286,8 @@ export class ExecState {
   diffGate: { runId: string } | null = null;
   /** What the agent asked when it stopped to ask the user (QA pass 3 X1). */
   questions: AskedQuestion[] = [];
+  /** Questions that got the default answer, so the run went on without a person. */
+  autoAnswered: AskedQuestion[] = [];
 
   /** Returns the normalised event to print for stream-json, or null for events that carry nothing a script needs. */
   consume(event: RawEvent): Record<string, unknown> | null {
@@ -383,6 +394,8 @@ export interface ResultSummary {
   pending_skills: string[];
   /** Set when the run stopped to ask: what it asked, with the options for each. Answer with `codoptic exec "<answer>" --session <session_id>`. */
   questions?: AskedQuestion[];
+  /** Questions that were answered with the default answer, because nobody was there to answer them. */
+  auto_answered_questions?: AskedQuestion[];
 }
 
 export interface AskedQuestion {
@@ -412,7 +425,7 @@ function normaliseQuestions(raw: unknown): AskedQuestion[] {
   return out;
 }
 
-const PICK_AN_ANSWER = /Pick an answer below \(or type your own\) and I will carry on from here\.?/;
+const PICK_AN_ANSWER = /Pick an answer below \(or type your own\) and I will carry on from here\.?/g;
 
 function formatQuestions(questions: AskedQuestion[], sessionId: string): string {
   const body = questions
@@ -429,7 +442,8 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
   let exit: number;
   if (outcome === 'connection') [subtype, exit] = ['connection_error', EXIT.connection];
   else if (outcome === 'timeout') [subtype, exit] = ['timeout', EXIT.timeout];
-  else if (state.approvals.length && options.onApproval === 'fail') [subtype, exit] = ['approval_required', EXIT.approval];
+  // A run that finished without the declined step still says so in its exit code; a run that failed reports the failure.
+  else if (state.approvals.length && options.onApproval === 'fail' && state.completed) [subtype, exit] = ['approval_required', EXIT.approval];
   else if (state.questions.length && state.completed) [subtype, exit] = ['needs_answer', EXIT.question];
   else if (state.completed) [subtype, exit] = ['success', EXIT.ok];
   else if (state.stop === 'run.cancelled') [subtype, exit] = ['cancelled', EXIT.cancelled];
@@ -438,7 +452,7 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
   // The run stopped to ask: the result is the questions with how to answer them, after anything the agent said first. The server's
   // "pick an answer below" line points at a browser panel, which a headless run does not have.
   const prose = state.text.replace(PICK_AN_ANSWER, '').trim();
-  const result = subtype === 'needs_answer' ? [prose, formatQuestions(state.questions, options.sessionId)].filter(Boolean).join('\n\n') : subtype === 'success' ? state.text.trim() : [message, state.text.trim()].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
+  const result = subtype === 'needs_answer' ? [prose, formatQuestions(state.questions, options.sessionId)].filter(Boolean).join('\n\n') : subtype === 'success' ? prose : [message, prose].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
   return {
     type: 'result',
     subtype,
@@ -458,6 +472,7 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
     skipped_untrusted: state.skipped.map((item) => ({ kind: item.kind, ...(item.reason ? { reason: item.reason } : {}) })),
     pending_skills: state.pendingSkills,
     ...(subtype === 'needs_answer' ? { questions: state.questions } : {}),
+    ...(state.autoAnswered.length ? { auto_answered_questions: state.autoAnswered } : {}),
   };
 }
 
@@ -593,26 +608,55 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
           await deps.grantTrust(item.tool, item.input).catch(() => undefined);
         }
       }
-      if (state.approvals.length && options.onApproval === 'fail') {
-        await cancelRun();
-        controller.abort();
-        return 'approval';
+      if (options.onApproval === 'fail') {
+        // Declined as soon as it is seen, so the call does not park for the approval timeout. The run goes on without it.
+        for (const item of state.approvals) {
+          if (item.declined) continue;
+          item.declined = true;
+          if (!(await declineApproval(item.toolCallId))) {
+            state.errorMessage = `The server could not decline the approval for ${item.tool}, so the run was cancelled.`;
+            await cancelRun();
+            controller.abort();
+            return 'failed-request';
+          }
+        }
       }
     }
     return 'done';
   };
 
+  const declineApproval = async (toolCallId: string): Promise<boolean> => {
+    const response = await deps.fetch(`${options.baseUrl}/api/code-space/tool-calls/${encodeURIComponent(toolCallId)}/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-codoptic-client': 'headless', ...deps.headers() },
+      body: JSON.stringify({ reason: DECLINED_REASON }),
+      signal: controller.signal,
+    }).catch(() => null);
+    return Boolean(response?.ok);
+  };
+
+  // The same request for the first prompt and for the one default answer, so the run continues the same session.
+  const agentRequest = (content: string) => ({
+    sessionId: options.sessionId,
+    ...common,
+    messages: [{ role: 'user', content }],
+    mode: options.mode,
+    maxToolCalls: options.maxToolCalls,
+    ...(options.autonomy ? { autonomy: options.autonomy } : {}),
+  });
+
   try {
     emitLine({ type: 'system', subtype: 'init', cwd: options.cwd, mode: options.mode, session_id: options.sessionId, model, autonomy: options.autonomy ?? 'default', server: options.baseUrl });
-    const first = await stream('/api/code-space/agent', {
-      sessionId: options.sessionId,
-      ...common,
-      messages: [{ role: 'user', content: options.prompt }],
-      mode: options.mode,
-      maxToolCalls: options.maxToolCalls,
-      ...(options.autonomy ? { autonomy: options.autonomy } : {}),
-    });
+    const first = await stream('/api/code-space/agent', agentRequest(options.prompt));
     if (first === 'failed-request') return finish('connection');
+    if (first === 'done' && state.questions.length && state.completed) {
+      // Nobody can answer here. The agent is told once and decides; a question it asks again is then a real stop (exit 5).
+      state.autoAnswered = state.questions;
+      state.questions = [];
+      state.stop = '';
+      const again = await stream('/api/code-space/agent', agentRequest(NOBODY_HERE));
+      if (again === 'failed-request') return finish('connection');
+    }
     if (first === 'done' && state.diffGate) {
       // Validation waits for a click in the browser. A headless run confirms it, as the bench does.
       const second = await stream('/api/code-space/runs/validate', { runId: state.diffGate.runId, ...common, maxToolCalls: options.maxToolCalls, decision: 'confirm' });
