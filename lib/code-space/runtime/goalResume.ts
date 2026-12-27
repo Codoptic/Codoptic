@@ -1,6 +1,6 @@
 import { longTimeout } from './longTimer';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
-import { RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
+import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { AgentRuntime } from './agentRuntime';
 import { takeLostJobsReport } from './backgroundJobs';
 import { closeRunTime, goalTimeLeft, listGoals, updateOwnRecord, type GoalRecord } from './goalStore';
@@ -12,6 +12,7 @@ import { savedProposals } from './savedProposals';
 import { noteAwayRun } from './sessionContinuation';
 import { trackRun, untrackRun } from './runClients';
 import { readRunRecord } from './runIndex';
+import { loadSessionThread } from './sessionThreadStore';
 
 /** Restarts in a row that never completed a turn before a run is left for the person: whatever stops it is not chance. */
 export const MAX_RESTARTS_WITHOUT_PROGRESS = 2;
@@ -108,13 +109,29 @@ async function canRunWithoutKey(goal: GoalRecord): Promise<boolean> {
   return Boolean(credentials.apiKey);
 }
 
+/**
+ * The message a run is started again with. A run cut off before its first turn was saved has a conversation that never heard the
+ * request: told only to carry on, the agent looked for a task to carry on with in whatever project it found. The request then
+ * comes first, as the person wrote it, so a command or skill in it is read again too.
+ */
+export async function restartMessage(goal: GoalRecord, notes: string[]): Promise<string> {
+  const note = [RESUME_MESSAGE, ...notes].filter(Boolean).join('\n\n');
+  const asked = askedFor(goal.request.messages)?.trim();
+  if (!asked) return note;
+  const thread = await loadSessionThread(goal.sessionId, goal.projectRoot).catch(() => null);
+  // A command is saved as what it stands for, so its own words are looked for without the command's name.
+  const words = asked.startsWith('/') ? asked.replace(/^\S+\s*/, '') || asked : asked;
+  const heard = thread?.messages.some((message) => message.role === 'user' && typeof message.content === 'string' && message.content.includes(words));
+  return heard ? note : `${asked}\n\n${note}`;
+}
+
 async function runGoalAgain(goal: GoalRecord, unanswered: ParkedToolCall[] = []): Promise<void> {
   // Background jobs the restart lost are said to the model once, with the output they had written before it.
   const lost = takeLostJobsReport();
   const proposed = goal.runId && goal.request.autonomy === 'suggest_only' ? (await savedProposals(goal.runId, goal.projectRoot)).map((item) => item.filePath) : [];
   const waiting = proposed.length ? `Changes you proposed before the stop still wait for the person to accept them: ${proposed.join(', ')}. They are not on disk; reading one shows your proposed text. Do not propose them again.` : '';
   const asked = unanswered.length ? `The person had not answered your request to use ${[...new Set(unanswered.map((call) => call.name))].join(' and ')}, so that was not done and nobody declined it. Make the same call again and they will be asked again.` : '';
-  const message = [RESUME_MESSAGE, asked, waiting, lost].filter(Boolean).join('\n\n');
+  const message = await restartMessage(goal, [asked, waiting, lost ?? '']);
   let runId: string | null = null;
   let refused: string | null = null;
   const emit = (event: AgentSSEEvent) => {

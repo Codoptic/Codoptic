@@ -20,7 +20,10 @@ export const RUN_MESSAGE_HEADING = 'Message from another run.';
 /** What the person wants done: their latest message, looking past ones that only answer the agent's questions, say to build its plan, or restart the run. */
 export function askedFor(messages: ReadonlyArray<{ role: string; content: string }>): string {
   const said = messages.filter((message) => message.role === 'user').map((message) => message.content);
-  return said.findLast((text) => !text.startsWith(HEADING) && !text.startsWith(RESTART_HEADING) && !text.startsWith(WAKE_HEADING) && !text.startsWith(RUN_MESSAGE_HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
+  const asked = said.findLast((text) => !text.startsWith(HEADING) && !text.startsWith(RESTART_HEADING) && !text.startsWith(WAKE_HEADING) && !text.startsWith(RUN_MESSAGE_HEADING) && !extractBuildPlanPath(text)) ?? said.at(-1) ?? '';
+  // A restart that had to give the request again adds its note below it.
+  const note = asked.indexOf(`\n\n${RESTART_HEADING}`);
+  return note > 0 ? asked.slice(0, note) : asked;
 }
 
 /** The same message as a person reads it: each question, then what they chose. Any other text is returned as it is. */

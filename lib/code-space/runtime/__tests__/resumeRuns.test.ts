@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AgentRuntimeRequestSchema } from '../run/schemas';
 import { createGoal, createRun, loadGoal, loadRun, updateRun, type GoalRecord } from '../goalStore';
 import { closeRunRecord } from '../run/goalDriver';
-import { resumeGoals, MAX_RESTARTS_WITHOUT_PROGRESS } from '../goalResume';
+import { resumeGoals, restartMessage, MAX_RESTARTS_WITHOUT_PROGRESS } from '../goalResume';
+import { saveSessionThread } from '../sessionThreadStore';
+import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
 import { resetPendingApprovals, restoreParkedApprovals } from '../pendingToolApproval';
 import { readRunRecord, RunRecorder } from '../runIndex';
 import type { AgentEvent } from '../events';
@@ -64,6 +66,23 @@ describe('resuming Code-mode runs after a server stop', () => {
     expect(started[0]?.kind).toBe('run');
     expect(started[0]?.runId).toBe('run:1');
     expect(JSON.stringify(started[0])).not.toContain('secret-key-value');
+  });
+
+  it('gives the request again when the run was cut off before its conversation was saved (it went looking for work in another project)', async () => {
+    const asked = '/tidy:up Help me clean this folder, ask some questions';
+    const told = { ...request('s-early'), messages: [{ role: 'user' as const, content: asked }] };
+    await createRun({ runId: 'run:early', root: ROOT, request: told });
+    const goal = (await loadRun('s-early'))!;
+    const message = await restartMessage(goal, []);
+    expect(message.startsWith(`${asked}\n\n${RESTART_HEADING}`)).toBe(true);
+    expect(askedFor([...told.messages, { role: 'user', content: message }])).toBe(asked);
+
+    // A conversation that was only told to carry on has not heard it either.
+    const thread = { sessionId: 's-early', root: ROOT, savedAt: Date.now(), turns: 1, userMessageCount: 1 };
+    await saveSessionThread({ ...thread, messages: [{ role: 'system', content: 'rules' }, { role: 'user', content: `${RESTART_HEADING} Carry on.` }] });
+    expect(await restartMessage(goal, [])).toContain(asked);
+    await saveSessionThread({ ...thread, messages: [{ role: 'system', content: 'rules' }, { role: 'user', content: 'Skill steps.\nHelp me clean this folder, ask some questions' }] });
+    expect(await restartMessage(goal, ['One more thing.'])).toMatch(/^The server stopped[^]*One more thing\.$/);
   });
 
   it('counts the time helpers worked, though the main agent took no turn meanwhile (goal-long2: 28 minutes counted as 27 seconds)', async () => {
