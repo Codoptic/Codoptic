@@ -1,0 +1,141 @@
+import { MAX_PASSAGE_CHARS, MAX_SOURCE_CHARS } from './store';
+import { describeError, isAbort } from './text';
+import type { ResearchSource } from './types';
+
+export interface SearchHit {
+  url: string;
+  title: string;
+  date: string | null;
+  snippet: string;
+}
+
+export interface PageRead {
+  title: string | null;
+  text: string;
+  date: string | null;
+}
+
+/**
+ * The sources of one report, shared by every lane. A page is fetched once: a second lane that finds the same address
+ * gets the stored source, and a follow-up starts with the sources of the report it continues.
+ */
+export class SourceBook {
+  private readonly byKey = new Map<string, ResearchSource>();
+  private readonly inflight = new Map<string, Promise<ResearchSource>>();
+
+  constructor(readonly sources: ResearchSource[]) {
+    for (const source of sources) this.byKey.set(keyOf(source), source);
+  }
+
+  /** Characters of page text already stored across the report. */
+  storedChars(): number {
+    return this.sources.reduce((sum, s) => sum + s.passages.length, 0);
+  }
+
+  /** The source for a search hit, adding it if it is new. */
+  register(hit: SearchHit, lane: string): ResearchSource {
+    const key = canonicalUrl(hit.url);
+    const existing = this.byKey.get(key);
+    if (existing) {
+      if (!existing.lanes.includes(lane)) existing.lanes.push(lane);
+      return existing;
+    }
+    const source: ResearchSource = {
+      n: this.sources.length + 1,
+      kind: 'web',
+      title: hit.title || hit.url,
+      address: key,
+      date: hit.date,
+      status: 'not_read',
+      passages: '',
+      snippet: hit.snippet.slice(0, 400),
+      lanes: [lane],
+    };
+    this.sources.push(source);
+    this.byKey.set(key, source);
+    return source;
+  }
+
+  /** A local document, already read. */
+  addLocal(doc: { address: string; title: string; date: string | null; text: string }): ResearchSource {
+    const existing = this.byKey.get(`local:${doc.address}`);
+    if (existing) return existing;
+    const source: ResearchSource = { n: this.sources.length + 1, kind: 'local', title: doc.title, address: doc.address, date: doc.date, status: 'not_read', passages: '', lanes: [] };
+    this.sources.push(source);
+    this.byKey.set(`local:${doc.address}`, source);
+    this.store(source, doc.text);
+    return source;
+  }
+
+  /** Reads a web source once. Failure is kept on the source, and no lane is failed by it. */
+  async ensureRead(source: ResearchSource, read: (url: string, signal?: AbortSignal) => Promise<PageRead>, lane: string, signal?: AbortSignal): Promise<ResearchSource> {
+    if (source.status !== 'not_read') return source;
+    if (!source.lanes.includes(lane)) source.lanes.push(lane);
+    const key = keyOf(source);
+    const pending = this.inflight.get(key);
+    if (pending) return pending;
+    const job = (async () => {
+      try {
+        const page = await read(source.address, signal);
+        if (!page.text.trim()) {
+          source.status = 'unreadable';
+          source.error = 'The page had no text.';
+        } else {
+          source.date = source.date ?? page.date;
+          if (page.title && source.title === source.address) source.title = page.title;
+          this.store(source, page.text);
+        }
+      } catch (err) {
+        if (isAbort(err)) throw err;
+        source.status = 'unreadable';
+        source.error = describeError(err);
+      } finally {
+        this.inflight.delete(key);
+      }
+      return source;
+    })();
+    this.inflight.set(key, job);
+    return job;
+  }
+
+  /**
+   * Pages that were read come first, numbered from 1, so the report's citations are small numbers without gaps. A follow-up
+   * starts from the same order, so an earlier report's numbers keep their meaning.
+   */
+  renumber(findings: Array<{ source: number }>): void {
+    const ordered = [...this.sources.filter((s) => s.status === 'read'), ...this.sources.filter((s) => s.status !== 'read')];
+    const next = new Map(ordered.map((source, i) => [source.n, i + 1]));
+    for (const finding of findings) finding.source = next.get(finding.source) ?? finding.source;
+    for (const source of ordered) source.n = next.get(source.n)!;
+    this.sources.splice(0, this.sources.length, ...ordered);
+  }
+
+  private store(source: ResearchSource, text: string): void {
+    const room = MAX_PASSAGE_CHARS - this.storedChars();
+    if (room <= 0) {
+      source.status = 'unreadable';
+      source.error = 'Not stored: the report reached its text limit.';
+      return;
+    }
+    source.passages = text.slice(0, Math.min(MAX_SOURCE_CHARS, room));
+    source.status = 'read';
+  }
+}
+
+/** Address without its fragment and tracking parameters, so one page has one key. */
+export function canonicalUrl(raw: string): string {
+  try {
+    // %2D and - are the same address: only letters, digits and - . _ ~ are ever decoded.
+    const url = new URL(raw.trim().replace(/%(2D|2E|5F|7E|3\d|[46][1-9A-F]|[57][0-9A])/gi, (code) => decodeURIComponent(code)));
+    url.hash = '';
+    for (const key of [...url.searchParams.keys()]) if (/^(utm_.*|ref|fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
+    url.hostname = url.hostname.toLowerCase();
+    return url.toString().replace(/\/(\?|$)/, '$1');
+  } catch {
+    return raw.trim();
+  }
+}
+
+function keyOf(source: ResearchSource): string {
+  return source.kind === 'local' ? `local:${source.address}` : canonicalUrl(source.address);
+}

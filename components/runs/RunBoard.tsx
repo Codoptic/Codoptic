@@ -1,12 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, CalendarClock, CircleAlert, GitCompare, ListChecks, Search, WifiOff } from 'lucide-react';
+import { Activity, BookOpen, CalendarClock, CircleAlert, FileSearch, GitCompare, ListChecks, Search, WifiOff } from 'lucide-react';
 import { PauseAllSwitch } from './PauseAllSwitch';
 import { Button, Segmented, field } from '@/components/ui';
 import { ComparisonsPanel } from './Comparisons';
 import { FinishedRuns, RunGroup, type Act } from './RunList';
 import { ReviewsPanel } from './Reviews';
+import { ResearchPanel } from '@/components/research/ResearchPanel';
 import { ScheduledRuns } from './ScheduledRuns';
 import { LearningPanel } from './LearningPanel';
 import { LoadingRows, StatePanel } from './StatePanel';
@@ -17,7 +18,7 @@ import { RUN_FILTERS, clock, comparisonNeedsDecision, isFinished, isWorking, mat
 const BUSY_MS = 3_000;
 const IDLE_MS = 15_000;
 
-type Tab = 'runs' | 'schedules' | 'reviews' | 'comparisons' | 'lessons';
+type Tab = 'runs' | 'schedules' | 'reviews' | 'comparisons' | 'lessons' | 'research';
 
 const hasActivity = (board: Board) =>
   board.runs.some((run) => run.live) ||
@@ -25,7 +26,7 @@ const hasActivity = (board: Board) =>
   board.comparisons.some((comparison) => comparison.tries.some((item) => item.state === 'queued' || item.state === 'working'));
 
 /**
- * Runs, schedules, reviews, model comparisons and lessons in one place. Each tab says how many items need the person.
+ * Runs, schedules, research, reviews, model comparisons and lessons in one place. Each tab says how many items need the person.
  * Runs: what needs you, what is working now, then what has finished, by day.
  */
 export function RunBoard() {
@@ -33,7 +34,7 @@ export function RunBoard() {
   // A link can open one of the tabs, such as /runs#comparisons.
   useEffect(() => {
     const asked = window.location.hash.slice(1);
-    if (['schedules', 'reviews', 'comparisons', 'lessons'].includes(asked)) setTab(asked as Tab);
+    if (['schedules', 'reviews', 'comparisons', 'lessons', 'research'].includes(asked)) setTab(asked as Tab);
   }, []);
   const [board, setBoard] = useState<Board | null>(null);
   const [now, setNow] = useState(() => Date.now());
@@ -48,6 +49,7 @@ export function RunBoard() {
   const [projectName, setProjectName] = useState('all');
   const [scheduleAttention, setScheduleAttention] = useState(0);
   const [lessonAttention, setLessonAttention] = useState(0);
+  const [researchAttention, setResearchAttention] = useState(0);
   const delay = useRef(IDLE_MS);
   // Each read gets a number. An answer from an older read that arrives after a newer one is dropped, so the board never goes back.
   const issued = useRef(0);
@@ -143,6 +145,7 @@ export function RunBoard() {
     reviews: board?.reviews.filter(reviewNeedsLook).length ?? 0,
     comparisons: board?.comparisons.filter(comparisonNeedsDecision).length ?? 0,
     lessons: lessonAttention,
+    research: researchAttention,
   };
 
   const reading = board === null && !loadError;
@@ -223,6 +226,7 @@ export function RunBoard() {
           options={[
             { id: 'runs', label: 'Runs', icon: Activity, count: counts.runs },
             { id: 'schedules', label: 'Schedules', icon: CalendarClock, count: counts.schedules },
+            { id: 'research', label: 'Research', icon: FileSearch, count: counts.research },
             { id: 'reviews', label: 'Reviews', icon: ListChecks, count: counts.reviews },
             { id: 'comparisons', label: 'Comparisons', icon: GitCompare, count: counts.comparisons },
             { id: 'lessons', label: 'Lessons', icon: BookOpen, count: counts.lessons },
@@ -262,6 +266,7 @@ export function RunBoard() {
           </div>
         )}
         {tab === 'schedules' && <ScheduledRuns projects={projects} onAttention={setScheduleAttention} />}
+        {tab === 'research' && <ResearchPanel onAttention={setResearchAttention} />}
         {tab === 'reviews' && <ReviewsPanel reviews={board?.reviews ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
         {tab === 'comparisons' && <ComparisonsPanel comparisons={board?.comparisons ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
         {tab === 'lessons' && <LearningPanel projects={projects} onAttention={setLessonAttention} />}

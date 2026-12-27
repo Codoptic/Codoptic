@@ -1,0 +1,431 @@
+'use client';
+
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import rehypeSanitize from 'rehype-sanitize';
+import remarkGfm from 'remark-gfm';
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, Loader2, MessageSquarePlus, Plus, Printer, Square, Wrench, XCircle, type LucideIcon } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
+import { useModelSettings } from '@/components/runs/StartForms';
+import { PlanEditor } from './PlanEditor';
+import type { Claim, ClaimStatus, Lane, LaneState, ReportStage, ReportStatus, ResearchRecord, ResearchSource } from '@/lib/research/types';
+
+/**
+ * One report: the text, its sources beside it (below on a phone), and what each claim's check found. While a run is
+ * going it follows the record, and offers stop, add a question and, once done, a follow-up.
+ */
+
+const CLAIM: Record<ClaimStatus, { label: string; icon: LucideIcon; tone: string }> = {
+  supported: { label: 'Supported', icon: CheckCircle2, tone: 'text-accent-cool' },
+  partly: { label: 'Partly', icon: CircleDashed, tone: 'text-warn' },
+  repaired: { label: 'Rewritten', icon: Wrench, tone: 'text-accent' },
+  not_supported: { label: 'Not supported', icon: XCircle, tone: 'text-danger' },
+  contradicted: { label: 'Contradicted', icon: AlertTriangle, tone: 'text-accent-warm' },
+  unchecked: { label: 'Not checked', icon: HelpCircle, tone: 'text-ink-400' },
+};
+
+const LANE: Record<LaneState, { label: string; icon: LucideIcon; tone: string }> = {
+  queued: { label: 'Queued', icon: CircleDashed, tone: 'text-ink-400' },
+  running: { label: 'Running', icon: Loader2, tone: 'text-accent' },
+  done: { label: 'Done', icon: CheckCircle2, tone: 'text-accent-cool' },
+  failed: { label: 'Failed', icon: XCircle, tone: 'text-danger' },
+  stopped: { label: 'Stopped', icon: Square, tone: 'text-warn' },
+};
+
+const STAGE: Record<ReportStage, string> = {
+  planning: 'Making a plan',
+  plan_ready: 'The plan waits for you',
+  researching: 'Reading sources',
+  gaps: 'Checking for gaps',
+  writing: 'Writing the report',
+  checking: 'Checking each claim',
+  done: 'Done',
+};
+
+const STATUS: Record<ReportStatus, { label: string; icon: LucideIcon; tone: string }> = {
+  running: { label: 'Running', icon: Loader2, tone: 'text-accent' },
+  complete: { label: 'Complete', icon: CheckCircle2, tone: 'text-accent-cool' },
+  partial: { label: 'Unfinished', icon: AlertTriangle, tone: 'text-warn' },
+  failed: { label: 'Failed', icon: XCircle, tone: 'text-danger' },
+};
+
+/** Turns [n] citations and {{claim:cN}} tokens into links the renderer can tell apart. */
+export function prepareMarkdown(markdown: string): string {
+  return markdown.replace(/\{\{claim:(c\d+)\}\}/g, ' [claim](#claim-$1)').replace(/\[(\d+)\](?!\()/g, '[$1](#source-$1)');
+}
+
+function sourceStatus(s: ResearchSource): string {
+  return s.status === 'read' ? 'Read' : s.status === 'unreadable' ? 'Could not be read' : 'Found, not read';
+}
+
+export function ReportView({ initial }: { initial: ResearchRecord }) {
+  const router = useRouter();
+  const settings = useModelSettings();
+  const [record, setRecord] = useState(initial);
+  const [running, setRunning] = useState(initial.status === 'running');
+  const [openSource, setOpenSource] = useState<number | null>(null);
+  const [openClaim, setOpenClaim] = useState<string | null>(null);
+  const [mode, setMode] = useState<'question' | 'followup' | null>(null);
+  const [draft, setDraft] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const refresh = useCallback(async () => {
+    const res = await fetch(`/api/research/${record.id}`, { cache: 'no-store' });
+    if (!res.ok) return;
+    const json = (await res.json()) as { record: ResearchRecord; running: boolean };
+    setRecord(json.record);
+    setRunning(json.running && json.record.status === 'running');
+  }, [record.id]);
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => void refresh(), 2000);
+    return () => clearInterval(timer);
+  }, [running, refresh]);
+
+  async function act(body: Record<string, unknown>): Promise<{ id?: string } | null> {
+    setBusy(true);
+    setMessage(null);
+    try {
+      const res = await fetch(`/api/research/${record.id}/action`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const json = (await res.json().catch(() => ({}))) as { error?: string; id?: string };
+      if (!res.ok) {
+        setMessage(json.error ?? 'That did not work.');
+        return null;
+      }
+      return json;
+    } catch {
+      setMessage('Could not reach Codoptic. Check that it is running.');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || !mode) return;
+    if (mode === 'question') {
+      const ok = await act({ action: 'question', question: text });
+      if (ok) {
+        setDraft('');
+        setMode(null);
+        setMessage('Added. It is researched beside the others.');
+        void refresh();
+      }
+    } else {
+      const ok = await act({ action: 'followup', question: text, ...settings.target(settings.chosen) });
+      if (ok?.id) router.push(`/research/${ok.id}`);
+    }
+  }
+
+  async function stop() {
+    if (await act({ action: 'stop' })) {
+      setMessage('Stopped. What was found is kept.');
+      void refresh();
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(record.markdown);
+      setMessage('Copied.');
+    } catch {
+      setMessage('Could not copy. Select the text instead.');
+    }
+  }
+
+  function download() {
+    const blob = new Blob([record.markdown], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${record.title.replace(/[^\w\- ]+/g, '').trim().slice(0, 60) || 'research'}.md`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const readSources = record.sources.filter((s) => s.status === 'read');
+  const status = STATUS[record.status];
+  const StatusIcon = status.icon;
+  const sourceOf = (n: number) => record.sources.find((s) => s.n === n);
+  const quotesFor = (predicate: (f: ResearchRecord['findings'][number]) => boolean) => record.findings.filter(predicate);
+
+  const components: Components = {
+    a: ({ href = '', children }) => {
+      if (href.startsWith('#source-')) {
+        const n = Number(href.slice('#source-'.length));
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenSource(n);
+              setOpenClaim(null);
+            }}
+            aria-label={`Source ${n}`}
+            className="mx-0.5 inline-flex min-h-7 items-center rounded px-1 font-mono text-xs text-accent underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2"
+          >
+            [{n}]
+          </button>
+        );
+      }
+      if (href.startsWith('#claim-')) {
+        const id = href.slice('#claim-'.length);
+        const claim = record.claims.find((c) => c.id === id);
+        if (!claim) return null;
+        const meta = CLAIM[claim.status];
+        const Icon = meta.icon;
+        return (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenClaim(id);
+              setOpenSource(null);
+            }}
+            aria-label={`${meta.label}: see the evidence`}
+            title={claim.status === 'supported' ? 'Supported by its source' : undefined}
+            className={`ml-1 inline-flex min-h-7 items-center gap-1 rounded px-1 align-middle text-xs hover:bg-ink-800 ${meta.tone}`}
+          >
+            <Icon size={14} aria-hidden />
+            {claim.status === 'supported' ? null : <span>{meta.label}</span>}
+          </button>
+        );
+      }
+      return (
+        <a href={href} target="_blank" rel="noreferrer noopener" className="text-accent underline-offset-2 hover:underline">
+          {children}
+        </a>
+      );
+    },
+  };
+
+  return (
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+      <article className="min-w-0 flex-1">
+        <header className="flex flex-col gap-2 border-b border-ink-700 pb-4">
+          <h1 className="text-[22px] font-semibold leading-8 text-ink-100">{record.title}</h1>
+          {record.title !== record.question ? <p className="text-sm text-ink-400">{record.question}</p> : null}
+          <div className="flex flex-wrap items-center gap-3 text-sm">
+            <span className={`inline-flex items-center gap-1.5 ${status.tone}`}>
+              <StatusIcon size={16} aria-hidden className={record.status === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />
+              {status.label}
+            </span>
+            {record.status === 'running' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
+            {record.parentId ? (
+              <a href={`/research/${record.parentId}`} className="text-accent underline-offset-2 hover:underline">
+                Continues an earlier report
+              </a>
+            ) : null}
+          </div>
+          {record.check ? (
+            <p className="text-sm text-ink-400">
+              {record.check.checked} claims checked: {record.check.supported} supported, {record.check.partly} partly, {record.check.repaired} rewritten,{' '}
+              {record.check.notSupported} not supported, {record.check.contradicted} contradicted, {record.check.removed} left out.
+            </p>
+          ) : null}
+          {record.error ? <p className="text-sm text-ink-400">{record.error}</p> : null}
+          <div className="flex flex-wrap items-center gap-1 print:hidden" role="toolbar" aria-label="Report actions">
+            <IconButton icon={Copy} label="Copy Markdown" tip="Copy Markdown" onClick={() => void copy()} disabled={!record.markdown} />
+            <IconButton icon={Download} label="Download Markdown" tip="Download .md" onClick={download} disabled={!record.markdown} />
+            <IconButton icon={Printer} label="Print" tip="Print" onClick={() => window.print()} disabled={!record.markdown} />
+            {running ? (
+              <>
+                {record.stage === 'plan_ready' ? null : <IconButton icon={Plus} label="Add a question" tip="Add a question" tone="go" pressed={mode === 'question'} onClick={() => setMode(mode === 'question' ? null : 'question')} />}
+                <IconButton icon={Square} label="Stop and keep what is found" tip="Stop and keep what is found" tone="stop" onClick={() => void stop()} busy={busy} />
+              </>
+            ) : (
+              <IconButton icon={MessageSquarePlus} label="Ask a follow-up" tip="Ask a follow-up" tone="go" pressed={mode === 'followup'} onClick={() => setMode(mode === 'followup' ? null : 'followup')} />
+            )}
+          </div>
+          {mode ? (
+            <form onSubmit={(e) => void submit(e)} className="flex flex-col gap-2 pt-1 sm:flex-row print:hidden">
+              <label className="sr-only" htmlFor="research-draft">
+                {mode === 'question' ? 'A question to add' : 'Your follow-up question'}
+              </label>
+              <input
+                id="research-draft"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                maxLength={2000}
+                placeholder={mode === 'question' ? 'Add a question to this run' : 'Ask a follow-up'}
+                className="min-h-11 min-w-0 flex-1 rounded border border-ink-700 bg-ink-900 px-3 text-sm text-ink-100"
+              />
+              <Button tone="go" filled busy={busy} icon={mode === 'question' ? Plus : MessageSquarePlus} disabled={!draft.trim()} className="min-h-11">
+                {mode === 'question' ? 'Add' : 'Ask'}
+              </Button>
+            </form>
+          ) : null}
+          <p role="status" className="min-h-5 text-sm text-ink-400">
+            {message ?? ''}
+          </p>
+        </header>
+
+        {record.stage === 'plan_ready' && running ? (
+          <PlanEditor
+            questions={record.lanes.map((lane) => lane.question)}
+            busy={busy}
+            onStart={async (questions) => {
+              if (await act({ action: 'plan', questions })) void refresh();
+            }}
+          />
+        ) : record.lanes.length ? (
+          <section aria-label="Questions researched" className="border-b border-ink-700 py-4">
+            <ul className="flex flex-col gap-2">
+              {record.lanes.map((lane: Lane) => {
+                const meta = LANE[lane.state];
+                const Icon = meta.icon;
+                return (
+                  <li key={lane.id} className="flex flex-wrap items-start gap-x-3 gap-y-1 text-sm">
+                    <span className={`inline-flex items-center gap-1.5 ${meta.tone}`}>
+                      <Icon size={16} aria-hidden className={lane.state === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />
+                      {meta.label}
+                    </span>
+                    <span className="min-w-0 flex-1 text-ink-100">{lane.question}</span>
+                    <span className="text-ink-400">
+                      {lane.pagesRead} page{lane.pagesRead === 1 ? '' : 's'}
+                    </span>
+                    {lane.note ? <span className="basis-full text-ink-400">{lane.note}</span> : null}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        ) : null}
+
+        <div className="pt-4 text-sm leading-relaxed text-ink-100 print:text-black [&_h1]:hidden [&_h2]:mb-1 [&_h2]:mt-5 [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
+          {record.markdown ? (
+            <ReactMarkdown components={components} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm]}>
+              {prepareMarkdown(record.markedMarkdown || record.markdown)}
+            </ReactMarkdown>
+          ) : (
+            <p className="text-ink-400">{running ? 'The report will appear here when it is written.' : 'There is no report text.'}</p>
+          )}
+        </div>
+      </article>
+
+      <aside className="w-full shrink-0 lg:sticky lg:top-4 lg:w-80" aria-label="Sources">
+        {openSource !== null || openClaim !== null ? (
+          <Detail
+            record={record}
+            openSource={openSource}
+            openClaim={openClaim}
+            sourceOf={sourceOf}
+            quotesFor={quotesFor}
+            onClose={() => {
+              setOpenSource(null);
+              setOpenClaim(null);
+            }}
+          />
+        ) : null}
+        <h2 className="pb-2 pt-4 text-sm font-semibold text-ink-100 lg:pt-0">Pages read ({readSources.length})</h2>
+        {readSources.length ? (
+          <ol className="flex flex-col divide-y divide-ink-700 border-y border-ink-700">
+            {readSources.map((s) => (
+              <li key={s.n}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenSource(s.n);
+                    setOpenClaim(null);
+                  }}
+                  className="flex min-h-11 w-full flex-col gap-0.5 py-2 text-left text-sm hover:bg-ink-900"
+                >
+                  <span className="text-ink-100">
+                    <span className="font-mono text-xs text-accent">[{s.n}]</span> {s.title}
+                  </span>
+                  <span className="break-all text-xs text-ink-400">{s.address}</span>
+                  <span className="text-xs text-ink-400">
+                    {s.date ?? 'No date'}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-sm text-ink-400">No pages read yet.</p>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function Detail({
+  record,
+  openSource,
+  openClaim,
+  sourceOf,
+  quotesFor,
+  onClose,
+}: {
+  record: ResearchRecord;
+  openSource: number | null;
+  openClaim: string | null;
+  sourceOf: (n: number) => ResearchSource | undefined;
+  quotesFor: (predicate: (f: ResearchRecord['findings'][number]) => boolean) => ResearchRecord['findings'];
+  onClose: () => void;
+}) {
+  const close = (
+    <div className="flex justify-end">
+      <Button onClick={onClose} className="min-h-11">
+        Close
+      </Button>
+    </div>
+  );
+  if (openClaim !== null) {
+    const claim: Claim | undefined = record.claims.find((c) => c.id === openClaim);
+    if (!claim) return null;
+    const meta = CLAIM[claim.status];
+    const Icon = meta.icon;
+    const quotes = quotesFor((f) => claim.findings.includes(f.id));
+    return (
+      <section className="flex flex-col gap-2 border border-ink-700 p-3 text-sm" aria-label="Claim">
+        <p className={`inline-flex items-center gap-1.5 ${meta.tone}`}>
+          <Icon size={16} aria-hidden />
+          {meta.label}
+        </p>
+        <p className="text-ink-100">{claim.text.replace(/\s*\[F?\d+\]/g, '').trim()}</p>
+        {claim.note ? <p className="text-ink-400">{claim.note}</p> : null}
+        {quotes.map((f) => (
+          <blockquote key={f.id} className="border-l-2 border-ink-700 pl-2 text-ink-400">
+            “{f.quote}” <span className="text-xs">[{f.source}]</span>
+          </blockquote>
+        ))}
+        {close}
+      </section>
+    );
+  }
+  const source = openSource !== null ? sourceOf(openSource) : undefined;
+  if (!source) return null;
+  const quotes = quotesFor((f) => f.source === source.n);
+  return (
+    <section className="flex flex-col gap-2 border border-ink-700 p-3 text-sm" aria-label="Source">
+      <p className="text-ink-100">
+        <span className="font-mono text-xs text-accent">[{source.n}]</span> {source.title}
+      </p>
+      <a href={source.address} target="_blank" rel="noreferrer noopener" className="break-all text-xs text-accent underline-offset-2 hover:underline">
+        {source.address}
+      </a>
+      <p className="text-xs text-ink-400">
+        {source.date ?? 'No date'} · {sourceStatus(source)}
+      </p>
+      {source.error ? <p className="text-xs text-ink-400">{source.error}</p> : null}
+      {quotes.length ? <p className="pt-1 text-ink-400">Quoted in the report</p> : null}
+      {quotes.map((f) => (
+        <blockquote key={f.id} className="border-l-2 border-ink-700 pl-2 text-ink-100">
+          “{f.quote}”
+        </blockquote>
+      ))}
+      {source.passages ? (
+        <details className="text-xs text-ink-400">
+          <summary className="min-h-11 cursor-pointer py-2 text-ink-100">Stored page text</summary>
+          <p className="max-h-64 overflow-auto whitespace-pre-wrap break-words">{source.passages.slice(0, 4000)}</p>
+        </details>
+      ) : null}
+      {close}
+    </section>
+  );
+}
+

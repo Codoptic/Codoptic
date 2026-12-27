@@ -151,7 +151,7 @@ async function seedRepo(): Promise<void> {
 /* ------------------------------------------------------------------ specs and configuration */
 
 describe('FreeRouter tool specs', () => {
-  it('exposes the eight tools in a stable order', () => {
+  it('exposes the eight tools in a stable order, then the two research tools', () => {
     expect(FREE_ROUTER_TOOL_SPECS.map((s) => s.name)).toEqual([
       'web_search',
       'fetch_url',
@@ -161,6 +161,8 @@ describe('FreeRouter tool specs', () => {
       'ocr_document',
       'generate_image',
       'decide',
+      'research_followup',
+      'research_report',
     ]);
     expect([...FREE_ROUTER_TOOL_NAMES].sort()).toEqual(FREE_ROUTER_TOOL_SPECS.map((s) => s.name).sort());
   });
@@ -421,7 +423,8 @@ describe('deep_research', () => {
   it('sends depth as given, defaults unknown depths to quick, and formats sources and degradations', async () => {
     const fetchMock = stubFetch(() => sse(researchEvents({ report: 'Use library A.', sources: [{ id: 1, url: 'https://a.test', title: 'A' }], degraded: [{ code: 'partial_source' }] })));
     const host = makeHost();
-    const result = await run('deep_research', { query: '  compare libs ', depth: 'deep' }, host);
+    // engine quick is FreeRouter's one-call research; the default engine is the lanes run in lib/research.
+    const result = await run('deep_research', { query: '  compare libs ', depth: 'deep', engine: 'quick' }, host);
     expect(urlOf(fetchMock)).toBe(`${BASE}/research`);
     expect(bodyOf(fetchMock)).toEqual({ query: 'compare libs', depth: 'deep', stream: true });
     expect(runtimeEvents[0]?.[0]).toBe('tool.stdout');
@@ -429,7 +432,7 @@ describe('deep_research', () => {
     expect(result.content).toContain('## Sources\n[1] A https://a.test');
     expect(result.content).toContain('Degraded: partial_source');
 
-    await run('deep_research', { query: 'q2', depth: 'forever' }, host);
+    await run('deep_research', { query: 'q2', depth: 'forever', engine: 'quick' }, host);
     expect(bodyOf(fetchMock, 1).depth).toBe('quick');
   });
 });

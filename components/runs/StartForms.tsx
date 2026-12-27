@@ -9,7 +9,7 @@ import { Button, Field, IconButton, field } from '@/components/ui';
 import { startComparison, startReview, type ModelChoice, type ProjectChoice } from './runsApi';
 
 /** The model settings already chosen in the app: provider, key and endpoint. Only the model name is picked here. */
-function useModelSettings() {
+export function useModelSettings() {
   const provider = useDiagramStore((s) => s.provider);
   const suggestions: readonly string[] = provider.provider === 'freerouter' ? FREE_ROUTER_MODELS : provider.provider === 'nvidia' ? NVIDIA_MODELS : [];
   const chosen = provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider);

@@ -1,0 +1,99 @@
+import { randomBytes } from 'node:crypto';
+import { promises as fs } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import type { ResearchRecord, ResearchSummary } from './types';
+
+/**
+ * Stored reports under the Codoptic state folder (CODOPTIC_STATE_DIR moves it for tests). One file per report, written
+ * atomically. A report whose writing process has gone is shown as partial rather than running for ever.
+ */
+
+/** Larger than this is refused, so one report cannot fill the disk. The engine keeps stored page text under it. */
+export const MAX_RECORD_BYTES = 8 * 1024 * 1024;
+/** Stored page text per source. A longer page keeps its first part. */
+export const MAX_SOURCE_CHARS = 60_000;
+/** Stored page text across one report. A source past this is kept with its address and status, but no text. */
+export const MAX_PASSAGE_CHARS = 5_000_000;
+
+const ID = /^[a-f0-9]{12}$/;
+
+export const newRecordId = (): string => randomBytes(6).toString('hex');
+
+export function assertRecordId(id: string): void {
+  if (!ID.test(id)) throw new Error('There is no such report.');
+}
+
+function folder(): string {
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'research');
+}
+
+function fileFor(id: string): string {
+  assertRecordId(id);
+  return path.join(folder(), `${id}.json`);
+}
+
+function ownerIsAlive(pid: number): boolean {
+  if (pid === process.pid) return true;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export async function saveRecord(record: ResearchRecord): Promise<void> {
+  assertRecordId(record.id);
+  const body = JSON.stringify(record);
+  if (Buffer.byteLength(body, 'utf8') > MAX_RECORD_BYTES) throw new Error('This report is too large to save. Ask a narrower question.');
+  await fs.mkdir(folder(), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(fileFor(record.id), body, 0o600);
+}
+
+/** Reads one report. A report still marked running by a process that has gone is returned as partial. */
+export async function loadRecord(id: string): Promise<ResearchRecord | null> {
+  let parsed: ResearchRecord;
+  try {
+    parsed = JSON.parse(await fs.readFile(fileFor(id), 'utf8')) as ResearchRecord;
+  } catch {
+    return null;
+  }
+  if (!parsed || parsed.id !== id || !Array.isArray(parsed.sources)) return null;
+  if (parsed.status === 'running' && !ownerIsAlive(parsed.pid)) {
+    return { ...parsed, status: 'partial', stopped: true, error: parsed.error ?? 'The research stopped when Codoptic closed. What was found is kept.' };
+  }
+  return parsed;
+}
+
+export async function listRecords(limit = 200): Promise<ResearchSummary[]> {
+  const names = await fs.readdir(folder()).catch(() => [] as string[]);
+  const records = await Promise.all(names.filter((name) => name.endsWith('.json')).map((name) => loadRecord(name.slice(0, -5))));
+  return records
+    .filter((r): r is ResearchRecord => r !== null)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, limit)
+    .map((r) => ({
+      id: r.id,
+      question: r.question,
+      title: r.title,
+      status: r.status,
+      stage: r.stage,
+      createdAt: r.createdAt,
+      updatedAt: r.updatedAt,
+      sourceCount: r.sources.filter((s) => s.status === 'read').length,
+      claimCount: r.claims.length,
+      parentId: r.parentId,
+    }));
+}
+
+export async function deleteRecord(id: string): Promise<boolean> {
+  const file = fileFor(id);
+  try {
+    await fs.rm(file);
+    return true;
+  } catch {
+    return false;
+  }
+}

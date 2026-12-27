@@ -54,6 +54,8 @@ export interface AgentToolLine {
   /** Output or error, already shortened for display. */
   detail?: string;
   filePath?: string;
+  /** A stored research report this step wrote. */
+  reportHref?: string;
 }
 
 /** Runtime set-up steps reported as tools; they belong in the run details, not the conversation. */
@@ -304,6 +306,10 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     case 'spawn_subagent':
       label = str(input.task) || str(input.role) ? `Helper: ${short(str(input.task) || str(input.role), 70)}` : 'Helper agent';
       break;
+    case 'deep_research':
+    case 'research_followup':
+      label = `Research "${short(str(input.query) || str(input.question), 60)}"`;
+      break;
     case 'research_web':
     case 'web_search':
       label = `Web search "${short(str(input.query) || (Array.isArray(input.queries) ? String(input.queries[0] ?? '') : ''), 60)}"`;
@@ -325,7 +331,8 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
   }
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
-  return { id: call.id, name: call.name, label, status: call.status, detail, filePath: call.name === 'read_file' && path ? path : undefined };
+  const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
+  return { id: call.id, name: call.name, label, status: call.status, detail, ...(report ? { reportHref: report } : {}), filePath: call.name === 'read_file' && path ? path : undefined };
 }
 
 function summarizeGroup(lines: AgentToolLine[]): string {

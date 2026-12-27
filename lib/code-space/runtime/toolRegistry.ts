@@ -673,7 +673,7 @@ export function createDefaultToolRegistry(): ToolRegistry {
       observationCompression: 'none',
     }),
   );
-  for (const name of ['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide']) {
+  for (const name of ['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide', 'research_followup', 'research_report']) {
     registry.register(
       baseTool({
         name,
@@ -681,7 +681,8 @@ export function createDefaultToolRegistry(): ToolRegistry {
         inputSchema: objectSchema({}),
         riskLevel: 'safe',
         permission: 'auto',
-        timeoutMs: name === 'deep_research' ? 300_000 : 120_000,
+        // A research run reads many pages and writes several model steps; an hour is the deadline, not an estimate.
+        timeoutMs: name === 'deep_research' || name === 'research_followup' ? 12 * 3_600_000 : name === 'research_report' ? 30_000 : 120_000,
         retryPolicy: { retries: 1, retryableErrors: ['429', '503', '504'] },
         observationCompression: 'truncate',
       }),

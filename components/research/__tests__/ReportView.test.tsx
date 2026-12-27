@@ -1,0 +1,106 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ResearchRecord } from '@/lib/research/types';
+import { ReportView } from '../ReportView';
+
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+afterEach(() => {
+  if (root) act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+  vi.unstubAllGlobals();
+});
+
+function record(overrides: Partial<ResearchRecord> = {}): ResearchRecord {
+  return {
+    id: 'aaaaaaaaaaaa',
+    question: 'How did latency change?',
+    title: 'Latency',
+    status: 'complete',
+    stage: 'done',
+    stopped: false,
+    createdAt: 1,
+    updatedAt: 1,
+    pid: 1,
+    outOfScope: [],
+    lanes: [{ id: 'L1', question: 'Lane one', settles: 's', firstQueries: [], origin: 'plan', state: 'done', pagesRead: 1, rounds: 1 }],
+    sources: [
+      { n: 1, kind: 'web', title: '<img src=x onerror=alert(1)>Report', address: 'https://a.test/report', date: '2026-03-02', status: 'read', passages: 'Latency fell 40%.', lanes: ['L1'] },
+    ],
+    findings: [{ id: 'F1', lane: 'L1', statement: 'Latency fell 40%.', quote: 'Latency fell 40% after the change', source: 1 }],
+    claims: [{ id: 'c1', text: 'Latency fell 40% after the change [1].', citations: [1], findings: ['F1'], status: 'supported', inBody: true }],
+    check: { checked: 1, supported: 1, partly: 0, repaired: 0, notSupported: 0, contradicted: 0, removed: 0, uncited: 0 },
+    markdown: '# Latency\n\n## Result\nLatency fell 40% after the change [1].\n\n## Sources\n1. Report',
+    markedMarkdown: '# Latency\n\n## Result\nLatency fell 40% after the change [1]. {{claim:c1}}\n\n## Sources\n1. Report',
+    timings: {},
+    ...overrides,
+  };
+}
+
+function render(r: ResearchRecord): HTMLDivElement {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root?.render(<ReportView initial={r} />));
+  return container;
+}
+
+const buttonNamed = (el: HTMLElement, name: string) => Array.from(el.querySelectorAll<HTMLButtonElement>('button')).find((b) => b.getAttribute('aria-label') === name || b.textContent?.trim() === name);
+
+describe('ReportView', () => {
+  it('shows the report with its claim marked by icon and word, and a citation that opens its quote', () => {
+    const el = render(record());
+    expect(el.textContent).toContain('Latency fell 40% after the change');
+    expect(el.querySelector('[aria-label="Supported: see the evidence"]')).not.toBeNull();
+    const citation = buttonNamed(el, 'Source 1');
+    expect(citation).toBeTruthy();
+    act(() => citation?.click());
+    expect(el.textContent).toContain('Quoted in the report');
+    expect(el.textContent).toContain('“Latency fell 40% after the change”');
+  });
+
+  it('offers copy, download, print and a follow-up once the report is done, and no stop', () => {
+    const el = render(record());
+    expect(buttonNamed(el, 'Copy Markdown')).toBeTruthy();
+    expect(buttonNamed(el, 'Download Markdown')).toBeTruthy();
+    expect(buttonNamed(el, 'Print')).toBeTruthy();
+    expect(buttonNamed(el, 'Ask a follow-up')).toBeTruthy();
+    expect(buttonNamed(el, 'Stop and keep what is found')).toBeUndefined();
+  });
+
+  it('offers stop and add a question while a run is going', () => {
+    const el = render(record({ status: 'running', stage: 'researching', markdown: '', markedMarkdown: '', claims: [], check: null }));
+    expect(buttonNamed(el, 'Stop and keep what is found')).toBeTruthy();
+    expect(buttonNamed(el, 'Add a question')).toBeTruthy();
+    expect(buttonNamed(el, 'Ask a follow-up')).toBeUndefined();
+    expect(el.textContent).toContain('Reading sources');
+  });
+
+  it('shows a source title as text, never as markup', () => {
+    const el = render(record());
+    expect(el.querySelector('img')).toBeNull();
+    expect(el.textContent).toContain('<img src=x onerror=alert(1)>Report');
+  });
+
+  it('marks a removed claim under the sections, with its reason', () => {
+    const removed = record({
+      claims: [
+        { id: 'c1', text: 'Latency fell 40% after the change [1].', citations: [1], findings: ['F1'], status: 'supported', inBody: true },
+        { id: 'c2', text: 'Latency fell 45% after the change [1].', citations: [1], findings: ['F1'], status: 'not_supported', inBody: false, note: 'The figure 45 is not in the cited passage.' },
+      ],
+      markdown: '# Latency\n\n## Could not confirm\n- Latency fell 45% after the change [1]. (The figure 45 is not in the cited passage.)',
+      markedMarkdown: '# Latency\n\n## Could not confirm\n- Latency fell 45% after the change [1]. (The figure 45 is not in the cited passage.)',
+    });
+    const el = render(removed);
+    expect(el.textContent).toContain('Could not confirm');
+    expect(el.textContent).toContain('The figure 45 is not in the cited passage.');
+  });
+});

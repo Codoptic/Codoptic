@@ -22,6 +22,8 @@ import {
 } from '@/lib/agent/freerouter/client';
 import { deepResearchStream, webSearch, type ResearchStreamEvent } from '@/lib/agent/freerouter/client';
 import { checkCitations } from '@/lib/search/citations';
+import { assertPublicUrl } from '@/lib/research/publicUrl';
+import { RESEARCH_TOOL_SPECS, runDeepResearchTool, runResearchFollowup, runResearchReport } from '@/lib/research/tools';
 import { SearchUnavailableError, searchWeb } from '@/lib/search/webSearch';
 import { anyOwnSearchKey, readDuckDuckGoEnabled, type OwnSearchProvider } from '@/lib/search/store';
 import { listRepositoryFiles, normalizeContextPath, resolveWorkspacePath } from './repoMap';
@@ -61,10 +63,15 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'deep_research',
     description:
-      'Run a multi-round web research agent and return a cited report (1-5 minutes). Progress (planning, searching, reading, writing) is shown as it runs; the result lists coverage gaps and degraded steps. Use only for open questions that need several sources, such as comparing libraries or designing against current best practice.',
+      'Research a question across several sources and return a cited report, with a Research page to open. It plans 3-8 lanes, reads pages in parallel, checks every cited sentence against the page text, and lists what it could not confirm and where sources disagree. Takes minutes. Use for open questions that need several sources, such as comparing libraries or current best practice. Set sources to ["web", "docs/"] to add a folder inside the project; ["docs/"] alone uses no web search. engine "quick" is a single FreeRouter answer for a one-fact question.',
     inputSchema: {
       type: 'object',
-      properties: { query: { type: 'string' }, depth: { type: 'string', enum: ['quick', 'standard', 'deep'] } },
+      properties: {
+        query: { type: 'string' },
+        sources: { type: 'array', items: { type: 'string' }, description: 'Default ["web"]. Add a folder inside the project, e.g. "docs/".' },
+        engine: { type: 'string', enum: ['lanes', 'quick'], description: 'lanes (default) runs the full research. quick is one FreeRouter answer.' },
+        depth: { type: 'string', enum: ['quick', 'standard', 'deep'], description: 'Only for engine quick.' },
+      },
       required: ['query'],
     },
   },
@@ -121,11 +128,12 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
       required: ['question', 'evidence'],
     },
   },
+  ...RESEARCH_TOOL_SPECS,
 ];
 
 export const FREE_ROUTER_TOOL_NAMES = new Set(FREE_ROUTER_TOOL_SPECS.map((spec) => spec.name));
 /** Tools that only read (safe in every autonomy mode, including Ask and Plan). */
-export const FREE_ROUTER_READ_TOOL_NAMES = new Set(['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide']);
+export const FREE_ROUTER_READ_TOOL_NAMES = new Set(['web_search', 'fetch_url', 'deep_research', 'semantic_search', 'analyze_image', 'ocr_document', 'decide', 'research_followup', 'research_report']);
 
 export interface FreeRouterToolHost {
   /** Permission gate for a mutating tool. Returns a result to stop with, or null to proceed. */
@@ -136,7 +144,8 @@ export interface FreeRouterToolHost {
 export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContext, host: FreeRouterToolHost): Promise<ToolExecutionResult> {
   // web_search also works with the person's own search keys, or with DuckDuckGo switched on.
   const searchWithoutFreeRouter = call.name === 'web_search' && ((await anyOwnSearchKey()) || (await readDuckDuckGoEnabled()));
-  if (call.name !== 'semantic_search' && !freeRouterConfigured() && !searchWithoutFreeRouter) {
+  // A stored report is read on this machine, so it needs no FreeRouter.
+  if (call.name !== 'semantic_search' && call.name !== 'research_report' && !freeRouterConfigured() && !searchWithoutFreeRouter) {
     return { content: `${call.name} needs FreeRouter. Set FREE_ROUTER_API_KEY in .env.local.`, isError: true, recoverable: false };
   }
   const opts = { signal: ctx.signal };
@@ -147,7 +156,12 @@ export async function executeFreeRouterTool(call: ToolCall, ctx: CodeAgentContex
       case 'fetch_url':
         return await runFetchUrl(call, ctx, host, opts);
       case 'deep_research':
-        return await runDeepResearch(call, ctx, host, opts);
+        if (call.input.engine === 'quick') return await runDeepResearch(call, ctx, host, opts);
+        return await runDeepResearchTool(call, ctx);
+      case 'research_followup':
+        return await runResearchFollowup(call, ctx);
+      case 'research_report':
+        return await runResearchReport(call);
       case 'semantic_search':
         return await runSemanticSearch(call, ctx, opts);
       case 'analyze_image':
@@ -580,38 +594,7 @@ async function finish(ctx: CodeAgentContext, host: FreeRouterToolHost, kind: 'do
   };
 }
 
-/** Defence in depth; FreeRouter's extract route applies the same rules server-side. */
-export function assertPublicUrl(raw: string): void {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    throw new Error(`Invalid URL: ${raw}`);
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`Only http(s) URLs are allowed, got ${url.protocol}`);
-  if (url.username || url.password) throw new Error('URLs with credentials are not allowed.');
-  // "localhost." (trailing dot) is the same host as "localhost".
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  const isIPv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  const isIPv6 = host.includes(':');
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal') ||
-    !host.includes('.') && !host.includes(':') ||
-    (isIPv4 && /^(127\.|10\.|0\.|169\.254\.|192\.168\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(host)) ||
-    (isIPv4 && /^172\.(1[6-9]|2\d|3[01])\./.test(host)) ||
-    host === '::1' ||
-    // The unspecified address "::" reaches this machine on many stacks (audit L1), as 0.0.0.0 does.
-    host === '::' ||
-    // Only an IPv6 literal can be fc00::/7 or fe80::/10; a name such as fdic.gov must not match.
-    (isIPv6 && /^(fc|fd|fe[89ab])/.test(host)) ||
-    host.startsWith('::ffff:')
-  ) {
-    throw new Error(`Refusing to fetch a private or local address: ${host}`);
-  }
-}
+export { assertPublicUrl } from '@/lib/research/publicUrl';
 
 function splitIdentifiers(text: string): string {
   return text.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/_/g, ' ');

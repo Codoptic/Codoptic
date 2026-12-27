@@ -5,7 +5,7 @@ import { CheckLine } from './CheckLine';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FilePen, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronRight, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, GitBranch, Layers, Loader2, Mic, PanelLeftOpen, PanelRightOpen, Pencil, Plug, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import { addSessionTokens, estimateTokens } from '@/lib/code-space/tokenUsage';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
@@ -364,6 +364,14 @@ function ToolGroup({
         <span className="truncate">{item.text}</span>
         {item.failed ? <span className="shrink-0 text-[13px] text-warn">· {item.failed} failed</span> : null}
       </button>
+      {item.calls.map((call) =>
+        call.reportHref ? (
+          <a key={call.id} href={call.reportHref} target="_blank" rel="noreferrer" className="ui-row flex min-h-11 w-fit max-w-full items-center gap-2 rounded px-1 text-accent hover:underline">
+            <FileSearch size={16} aria-hidden className="shrink-0" />
+            <span className="truncate">Open the research report</span>
+          </a>
+        ) : null,
+      )}
       {open ? (
         <ul className="mt-1 space-y-0.5 border-l border-ink-700 pl-3 text-[13px] font-normal">
           {item.calls.map((call) => {
