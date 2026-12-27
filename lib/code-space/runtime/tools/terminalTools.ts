@@ -525,8 +525,10 @@ export async function runCommand(
     if (!detachedJob) ctx.signal?.removeEventListener('abort', stopOnRunAbort);
   }
   if (ran.detached && detachedJob) {
+    // The output so far is in this result, so the model need not call job_output just to see what the command has printed.
+    const soFar = clipHeadTail(ran.output, MAX_TOOL_OUTPUT, detachedJob.jobId);
     return {
-      content: `${line}\nStill running after ${formatSeconds(ran.durationMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Read its output with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
+      content: `${line}\nStill running after ${formatSeconds(ran.durationMs)}, so it moved to background job ${detachedJob.jobId} and was not stopped. Its output so far:\n${soFar || '(no output yet)'}\nRead the rest with job_output {"jobId":"${detachedJob.jobId}","wait":true} (waits for new output or the end), list jobs with job_list, stop it with job_kill.`,
     };
   }
   const leftBehind = ran.timedOut || ctx.signal?.aborted ? [] : await endLeftBehind(shellPid);
