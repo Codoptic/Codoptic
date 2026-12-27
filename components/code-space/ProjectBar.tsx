@@ -96,9 +96,9 @@ export function ProjectBar({ projects, activeProject, onSelectProject, onOpenFol
             ) : undefined}
             offer={(typed) => (locked || list.some((item) => item.name === typed) ? null : { id: 'create', label: `New branch “${typed}”`, hint: `Starts from ${branch}`, icon: GitBranchPlus, tone: 'go', onSelect: () => void go(typed, true) })}
             trigger={(props) => (
-              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${branch}${changed ? `, ${changed} files changed` : ''}. Switch`} className={CHIP}>
+              <button {...props} type="button" disabled={busy} aria-label={`Branch: ${branch}${changed ? `, ${changed} ${changed === 1 ? 'file' : 'files'} changed` : ''}. Switch`} className={CHIP}>
                 {busy ? <LoaderCircle size={16} aria-hidden className="shrink-0 animate-spin" /> : <GitBranch size={16} strokeWidth={1.9} aria-hidden className="shrink-0 text-accent-cool" />}
-                <span className="truncate">{branch}</span>
+                <span className="min-w-[5ch] truncate">{branch}</span>
                 {changed > 0 && <span className="shrink-0 tabular-nums text-ink-500 ui-fit-roomy">{changed} changed</span>}
                 <ChevronDown size={14} aria-hidden className="shrink-0 text-ink-500" />
               </button>

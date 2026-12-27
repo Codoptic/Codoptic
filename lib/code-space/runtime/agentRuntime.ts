@@ -30,7 +30,8 @@ import { finishSessionCopy, startSessionCopy, type SessionCopyStart } from './se
 import { isRepositoryTop } from './worktreeManager';
 import { loadPendingValidation } from './pendingValidation';
 import { PublicError } from './publicErrors';
-import { readRunRecord, RunRecorder } from './runIndex';
+import { redactSecretText } from '@/lib/security/secrets';
+import { readRunRecord, RunRecorder, titleOf } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { loadKnowledgeGraph, knowledgeGraphSignals } from './knowledgeGraph';
@@ -357,8 +358,10 @@ export class AgentRuntime implements RuntimeHost {
     // Its own copy, when asked: another run in the same project then never shares its files. Taken before the lock, which
     // is held on the copy's folder.
     let sessionCopy: Extract<SessionCopyStart, { ok: true }> | undefined;
+    // Names the branch and its commit, so a credential in the request must not reach either.
+    const copyTitle = redactSecretText(titleOf(latestUserMessage?.content ?? ''));
     if (request.ownCopy) {
-      const made = startSessionCopy(root, request.sessionId);
+      const made = startSessionCopy(root, request.sessionId, copyTitle);
       if (!made.ok) {
         releaseRunSlot(runId);
         clearRunAbort(runId);
@@ -663,7 +666,7 @@ export class AgentRuntime implements RuntimeHost {
       releaseWorkspaceLock(root, runId);
       // The run's changes are saved on its branch, and the copy goes only when nothing unsaved is left in it.
       if (sessionCopy) {
-        const ended = finishSessionCopy(sessionCopy.mainRoot, sessionCopy.copy);
+        const ended = finishSessionCopy(sessionCopy.mainRoot, sessionCopy.copy, copyTitle);
         await emitRuntime('run.worktree.ended', { branch: ended.branch, files: ended.files, removed: ended.removed, problem: ended.problem }).catch(() => undefined);
       }
       releaseRunSlot(runId);

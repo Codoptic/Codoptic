@@ -48,7 +48,23 @@ export function copyIdFor(sessionId: string): string {
   return `session-${readable}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 8)}`;
 }
 
-export const copyBranchFor = (sessionId: string): string => `codoptic/${copyIdFor(sessionId)}`;
+/** The request in a few plain words, so a branch says what it holds. */
+function branchWords(title: string): string {
+  const words = title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  let name = '';
+  for (const word of words) {
+    const next = name ? `${name}-${word}` : word.slice(0, 40);
+    if (next.length > 40) break;
+    name = next;
+  }
+  return name;
+}
+
+/** The branch of a conversation's copy: what was asked and a short id, or the id alone when nothing in the request can name it. */
+export function copyBranchFor(sessionId: string, title = ''): string {
+  const words = branchWords(title);
+  return `codoptic/${words ? `${words}-${createHash('sha256').update(sessionId).digest('hex').slice(0, 6)}` : copyIdFor(sessionId)}`;
+}
 
 /** What the project folder was on when the copy was first made: the branch a merge goes back into. */
 interface CopyRecord {
@@ -193,11 +209,13 @@ export function currentBranch(root: string): string | undefined {
  * and put back on the same branch afterwards. Refused, with the reason, for a folder that is not a git repository or has no
  * commit yet.
  */
-export function startSessionCopy(root: string, sessionId: string): SessionCopyStart {
+export function startSessionCopy(root: string, sessionId: string, title = ''): SessionCopyStart {
   if (!isRepositoryTop(root)) return { ok: false, reason: 'This project is not a git repository, so this run cannot have its own copy. Run it in the project folder instead.' };
   if (gitIn(root, ['rev-parse', '--verify', '-q', 'HEAD']).status !== 0) return { ok: false, reason: 'This repository has no commit yet, so there is nothing to copy. Make a first commit, then start the run again.' };
   const id = copyIdFor(sessionId);
-  const branch = copyBranchFor(sessionId);
+  // A conversation keeps the branch it was given, whatever it is called later.
+  const known = readRecord(root, sessionId);
+  const branch = known?.branch ?? copyBranchFor(sessionId, title);
   const dest = worktreePath(root, id);
   if (existsSync(dest)) {
     if (gitIn(dest, ['rev-parse', '--show-toplevel']).status !== 0) return { ok: false, reason: 'The copy for this conversation is damaged. Its folder is kept, so nothing is lost; ask for it to be cleaned up.' };
@@ -208,7 +226,7 @@ export function startSessionCopy(root: string, sessionId: string): SessionCopySt
       : gitIn(root, ['worktree', 'add', '-b', branch, dest, 'HEAD']);
     if (made.status !== 0) return { ok: false, reason: `Could not make the copy: ${(made.stderr || made.stdout || '').split('\n')[0]}` };
   }
-  const record = readRecord(root, sessionId) ?? { sessionId, branch, from: currentBranch(root) };
+  const record = known ?? { sessionId, branch, from: currentBranch(root) };
   writeRecord(root, record);
   const base = gitIn(dest, ['rev-parse', 'HEAD']).stdout.trim();
   const brought = bringEssentials(root, dest);
@@ -230,7 +248,7 @@ function projectGiven(mainRoot: string, copy: SessionCopy, name: string): boolea
  * Saves the run's changes on the conversation's branch, then removes the copy folder. The folder goes only when nothing in
  * it is left that git does not keep: an uncommitted file, or an ignored file the run made, keeps it, and says which.
  */
-export function finishSessionCopy(mainRoot: string, copy: SessionCopy): SessionCopyEnd {
+export function finishSessionCopy(mainRoot: string, copy: SessionCopy, title = ''): SessionCopyEnd {
   const dest = copy.path;
   const run = (args: string[]) => gitIn(dest, args);
   const links = copy.links.map((name) => `:(exclude,top)${name}`);
@@ -238,7 +256,7 @@ export function finishSessionCopy(mainRoot: string, copy: SessionCopy): SessionC
   if (status.status !== 0) return { branch: copy.branch, files: [], removed: false, problem: `git status failed: ${(status.stderr || '').split('\n')[0]}. The copy is kept at ${dest}.` };
   if (status.stdout.trim()) {
     const saved = run(['add', '-A', '--', '.', ...links]);
-    const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', `Changes from ${copy.branch}`]).status === 0;
+    const committed = saved.status === 0 && run([...identityFor(dest), 'commit', '-q', '--no-verify', '-m', title.replace(/\s+/g, ' ').trim().slice(0, 100) || `Changes from ${copy.branch}`]).status === 0;
     if (!committed) return { branch: copy.branch, files: [], removed: false, problem: `Could not save the changes on ${copy.branch}. The copy is kept at ${dest}.` };
   }
   const files = run(['diff', '--name-only', copy.base, 'HEAD']).stdout.split('\n').map((line) => line.trim()).filter(Boolean);

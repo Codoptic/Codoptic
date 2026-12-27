@@ -105,6 +105,21 @@ describe('a run with its own copy of the project', () => {
     expect(existsSync(path.join(project, 'node_modules', 'pkg', 'index.js'))).toBe(true);
   });
 
+  it('names the branch and the saved commit after the request, and keeps the branch when the next request is different', () => {
+    repo();
+    const first = startSessionCopy(project, 'run-named', 'Thêm hàm titleCase(text), with a very long explanation of everything it should do');
+    if (!first.ok) throw new Error('copy should start');
+    expect(first.copy.branch).toMatch(/^codoptic\/them-ham-titlecase-text-with-a-very-long-[0-9a-f]{6}$/);
+    writeFileSync(path.join(first.copy.path, 'named.txt'), 'x\n');
+    finishSessionCopy(project, first.copy, 'Add titleCase');
+    expect(git(project, ['log', '-1', '--format=%s', first.copy.branch]).trim()).toBe('Add titleCase');
+    const second = startSessionCopy(project, 'run-named', 'Now something else');
+    if (!second.ok) throw new Error('copy should start again');
+    expect(second.copy.branch).toBe(first.copy.branch);
+    finishSessionCopy(project, second.copy);
+    expect(copyBranchFor('run-x', '???')).toMatch(/^codoptic\/session-run-x-/);
+  });
+
   it('never brings a tracked folder, or a path outside the project, however the config lists it', () => {
     repo();
     writeFileSync(path.join(project, 'tracked.txt'), 'tracked\n');
