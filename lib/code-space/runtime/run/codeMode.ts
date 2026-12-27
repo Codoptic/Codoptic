@@ -1,3 +1,4 @@
+import { redactSecretText } from '@/lib/security/secrets';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
 import { isMacControlOn } from '@/lib/mac-control/helper';
 import { restoreProposals, savedProposals } from '../savedProposals';
@@ -307,8 +308,14 @@ async function runCode(
   };
 
   const diskSkills = await resolveRunSkills(root, loadedInstructions);
+  /** On record for the run, and as a line the person sees: a server that is missing changes what the agent can do. */
+  const serverFailed = async (server: string, reason: string) => {
+    await emitRuntime('mcp.server.failed', { server, reason });
+    const said = redactSecretText(reason).replace(/\s+/g, ' ').slice(0, 300);
+    await emit({ type: 'agent_status', status: { id: `status:${runId}:tool-server:${server}`, title: server === 'configuration' ? 'A tool server setting was not used.' : `The tool server “${server.slice(0, 80)}” is not available in this run.`, detail: said, phase: 'setup', status: 'warning', createdAt: Date.now() } });
+  };
   const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions), undefined, {
-    onFailure: (server, reason) => void emitRuntime('mcp.server.failed', { server, reason }),
+    onFailure: (server, reason) => void serverFailed(server, reason),
     // A tool added during the run: the card is raised now. Full Access accepts it there and then, so it is offered at once.
     onHeld: async (server, held) => {
       const spec = runMcp.servers.find((item) => item.name === server);
@@ -320,8 +327,8 @@ async function runCode(
   holder.cleanup = () => runMcp.manager.close();
   // An approved server that changed a tool, or added one, since the person accepted it: its tools are held back and the person is asked.
   // An approved server that could not start gives the model no tools: say so, with the reason, instead of leaving it silent.
-  for (const failure of runMcp.manager.startFailures()) await emitRuntime('mcp.server.failed', { server: failure.server, reason: failure.reason });
-  for (const finding of runMcp.findings) await emitRuntime('mcp.server.failed', { server: 'configuration', reason: finding });
+  for (const failure of runMcp.manager.startFailures()) await serverFailed(failure.server, failure.reason);
+  for (const finding of runMcp.findings) await serverFailed('configuration', finding);
   // Tools held at the start are put to the person the same way as ones added during the run (audit F2).
   for (const spec of runMcp.servers) await runMcp.manager.offerHeld(spec.name);
   // The run's requirement ledger, picked up again when the same request is restarted (workTracker.ts).

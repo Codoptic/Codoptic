@@ -40,6 +40,8 @@ export class RunFeed {
   /** The agent's message that is still being written. */
   private message: FeedItem | null = null;
   private steps: FeedItem | null = null;
+  /** The last line of each warning, so a wait that is announced again and again stays one line. */
+  private readonly warned = new Map<string, FeedItem>();
   private readonly calls = new Map<string, { item: FeedItem; step: FeedStep; name: string; input: unknown; at: number; tail: string; shown: number }>();
   last = 0;
 
@@ -120,6 +122,18 @@ export class RunFeed {
       case 'text_delta': return this.say(event.delta, at);
       case 'tool_start': return this.start(event, at);
       case 'tool_result': return this.finish(event);
+      // What holds the work up or changed about it (no model to be had, a tool server that failed): silence looks like a stuck run.
+      case 'agent_status': {
+        const { id, title, detail, status } = event.status;
+        if (status !== 'warning' || !title) return;
+        const before = this.warned.get(id);
+        if (before && this.items.at(-1) === before) {
+          before.text = title;
+          before.at = at;
+          return void this.changed.add(before);
+        }
+        return void this.warned.set(id, this.push({ kind: 'note', tone: 'wait', text: title, ...(detail ? { detail: clip(detail) } : {}), at }));
+      }
       case 'patch_history': {
         const { patch } = event;
         if (patch.status !== 'applied') return;

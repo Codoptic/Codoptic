@@ -4,7 +4,8 @@ import { cutSessionThreadBefore, turnMarkFor } from './sessionThreadStore';
 
 export type ConversationRewindOutcome =
   | { ok: true; snapshotId: string; restored: string[]; deleted: string[]; skipped: string[] }
-  | { ok: false; reason: string };
+  /** `noRecord`: the server keeps nothing for this message, so another way back may still work. Nothing was changed. */
+  | { ok: false; reason: string; noRecord?: true };
 
 /**
  * Rewinds a conversation to just before the user's message `ordinal`: the project's files go back to the snapshot the run that
@@ -18,13 +19,13 @@ export async function rewindConversation(args: {
   rootOf: (runId: string) => Promise<string | undefined>;
 }): Promise<ConversationRewindOutcome> {
   const found = await turnMarkFor(args.sessionId, args.ordinal);
-  if (!found.ok) return found;
+  if (!found.ok) return { ...found, noRecord: true };
   const runId = found.mark.runId;
-  if (!runId) return { ok: false, reason: 'This message was sent before rewinds were kept for it, so its files cannot be put back. Nothing was changed.' };
+  if (!runId) return { ok: false, reason: 'This message was sent before rewinds were kept for it, so its files cannot be put back. Nothing was changed.', noRecord: true };
   const root = await args.rootOf(runId);
-  if (!root) return { ok: false, reason: 'The project folder of that run is not known any more, so its files cannot be put back. Nothing was changed.' };
+  if (!root) return { ok: false, reason: 'The project folder of that run is not known any more, so its files cannot be put back. Nothing was changed.', noRecord: true };
   const snapshot = await snapshotForRun(root, runId);
-  if (!snapshot) return { ok: false, reason: 'There is no file snapshot for this message on disk (it may have been cleaned up), so its files cannot be put back. Nothing was changed.' };
+  if (!snapshot) return { ok: false, reason: 'There is no file snapshot for this message on disk (it may have been cleaned up), so its files cannot be put back. Nothing was changed.', noRecord: true };
   if (workspaceLockOwner(root)) return { ok: false, reason: 'Another run is changing this project right now. Stop it first, then rewind.' };
 
   const lockId = `rewind:${args.sessionId}`;

@@ -34,7 +34,7 @@ import { useMentionIndex } from '@/lib/code-space/mentions/useMentionIndex';
 import { createCodeSpaceProject, type CodeSpaceAgentSession, type CodeSpaceTreeNode } from '@/lib/code-space/core';
 import { readCodeSpaceSourceTarget } from '@/lib/code-space/sourceLink';
 import { clearPendingReveal, getPendingReveal, requestReveal } from '@/lib/code-space/sourceReveal';
-import { performEditPromptRewind } from './workspace/editPromptRewind';
+import { performEditPromptRewind, rewindOnServer } from './workspace/editPromptRewind';
 import { createSession, extractChangedLineNumbers, mergeById, nowId, projectNameFromPath } from './workspace/helpers';
 import { buildBranchSession, planBranch } from './workspace/branchConversation';
 import { codeSpacePaletteCommands } from './workspace/paletteCommands';
@@ -524,6 +524,7 @@ export function CodeSpaceWorkspace() {
       const result = await performEditPromptRewind({
         session,
         messageId,
+        rewind: (ordinal) => rewindOnServer(session.id, ordinal),
         restoreCheckpoint: agentRun.restoreRunCheckpoint,
         getLatest: (sessionId) => sessionStore.sessionsRef.current.find((item) => item.id === sessionId),
       });
@@ -532,6 +533,7 @@ export function CodeSpaceWorkspace() {
         return;
       }
       if (result.status !== 'rewound') return;
+      if (result.notice) setError(result.notice);
       updateSession(result.session);
       setPendingDiffs([]);
       setAgentChangesets([]);

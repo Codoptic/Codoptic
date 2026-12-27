@@ -21,6 +21,18 @@ describe('RunFeed', () => {
     expect(feed.take().goal?.status).toBe('met');
   });
 
+  it('says what holds the work up, on one line while it lasts, and leaves ordinary progress out', () => {
+    const feed = new RunFeed();
+    const status = (id: string, title: string, kind = 'warning') => page({ type: 'agent_status', status: { id, title, status: kind, phase: 'model_turn', createdAt: 1 } });
+    feed.add(status('draft', 'Preparing monitor', 'running'));
+    feed.add(status('outage', 'The model provider cannot answer. Trying again in 1 min.'));
+    feed.add(status('outage', 'The model provider cannot answer. Trying again in 2 min.'));
+    expect(feed.items.map((item) => item.text)).toEqual(['The model provider cannot answer. Trying again in 2 min.']);
+    feed.add(status('server', 'The tool server “files” is not available in this run.'));
+    feed.add(status('outage', 'The model provider cannot answer. Trying again in 5 min.'));
+    expect(feed.items).toHaveLength(3);
+  });
+
   it('keeps a message that grows as one item, and a new one apart', () => {
     const feed = new RunFeed({ text: 'Fix it', at: 0 });
     feed.add(page({ type: 'text_delta', delta: 'Reading', whole: true }));
