@@ -31,6 +31,7 @@ import type { MentionSuggestion, SelectedMention } from '@/lib/code-space/mentio
 import type { MentionIndexStatus } from '@/lib/code-space/mentions/useMentionIndex';
 import { diagramsForProject, suggestSavedDiagrams } from '@/lib/code-space/mentions/diagramMentions';
 import { readSavedDiagramRefs } from '@/lib/code-space/mentions/savedDiagrams';
+import { serverResourceToken, suggestServerResources, type ServerResourceRef } from '@/lib/code-space/mentions/serverResourceMentions';
 import { MentionSuggestor } from './mentions/MentionSuggestor';
 import { slashToken } from '@/lib/code-space/client/slashPicker';
 import {
@@ -59,6 +60,8 @@ export interface FileMentionInputProps {
   currentEditorFilePath?: string;
   /** The project's root. Its saved diagrams are offered in the `@` list. */
   projectRoot?: string;
+  /** Resources of approved tool servers, offered in the `@` list. Picking one puts its `@server:uri` token in the message. */
+  serverResources?: ReadonlyArray<ServerResourceRef>;
   disabled?: boolean;
   placeholder?: string;
   /** Pictures pasted or dropped into the box. Without it, an image is ignored as before. */
@@ -231,6 +234,7 @@ export function FileMentionInput({
   recentFiles,
   currentEditorFilePath,
   projectRoot,
+  serverResources,
   disabled = false,
   placeholder = 'Describe a task...',
   onPictureFiles,
@@ -369,14 +373,15 @@ export function FileMentionInput({
     setActiveToken(detected);
     // Saved diagrams of this project get a few slots; files keep the rest.
     const diagrams = projectRoot ? suggestSavedDiagrams(diagramsForProject(readSavedDiagramRefs(), projectRoot), detected.rawToken) : [];
+    const resources = suggestServerResources(serverResources ?? [], detected.rawToken);
     const files = queryMentionSuggestions(mentionIndex, {
       rawToken: detected.rawToken,
       openFiles: openFilesMemo,
       recentFiles: recentFilesMemo,
       currentEditorFilePath,
-      maxResults: MAX_SUGGESTIONS - diagrams.length,
+      maxResults: MAX_SUGGESTIONS - diagrams.length - resources.length,
     });
-    setSuggestions([...files, ...diagrams]);
+    setSuggestions([...files, ...diagrams, ...resources]);
     setActiveIndex(0);
     // Caret position for the popover anchor.
     try {
@@ -386,7 +391,7 @@ export function FileMentionInput({
       setAnchorRect(null);
     }
     if (containerRef.current) setContainerRect(containerRef.current.getBoundingClientRect());
-  }, [mentionIndex, openFilesMemo, recentFilesMemo, currentEditorFilePath, projectRoot]);
+  }, [mentionIndex, openFilesMemo, recentFilesMemo, currentEditorFilePath, projectRoot, serverResources]);
 
   // External resets: clear the DOM only when the parent transitions `value` from non-empty back
   // to '' (the post-submit clear pattern). A render where `value` stays '' should NOT clear
@@ -426,6 +431,21 @@ export function FileMentionInput({
       const root = editorRef.current;
       if (!root || !activeToken) return;
       const doc = root.ownerDocument!;
+      if (suggestion.type === 'resource') {
+        // A resource is named by its token, which the run expands from its server: no chip, so the text sent is the text shown.
+        const token = doc.createTextNode(`${serverResourceToken(suggestion)}\u00A0`);
+        try {
+          activeToken.range.deleteContents();
+          activeToken.range.insertNode(token);
+        } catch {
+          root.appendChild(token);
+        }
+        placeCaretAfter(root, token);
+        setActiveToken(null);
+        setSuggestions([]);
+        emitChange();
+        return;
+      }
       const selected: SelectedMention = {
         id: `mention:${Date.now()}:${suggestion.relativePath}`,
         type: suggestion.type,

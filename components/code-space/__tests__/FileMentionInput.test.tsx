@@ -21,6 +21,7 @@ interface RenderOptions {
   onSubmit?: Mock<(...args: unknown[]) => void>;
   disabled?: boolean;
   placeholder?: string;
+  serverResources?: Array<{ server: string; uri: string; name: string }>;
 }
 
 function renderInput(opts: RenderOptions = {}) {
@@ -40,6 +41,7 @@ function renderInput(opts: RenderOptions = {}) {
         mentionIndex={index}
         disabled={opts.disabled ?? false}
         placeholder={opts.placeholder ?? 'Type here...'}
+        serverResources={opts.serverResources}
       />,
     );
   });
@@ -398,5 +400,30 @@ describe('what other controls put into the text', () => {
     await act(async () => it.box.insertText('add a switch.'));
     expect(it.words()).toBe('Please add a switch now');
     it.done();
+  });
+});
+
+describe('FileMentionInput tool server resources', () => {
+  it('offers a resource of an approved server, named by its server, and picking it puts its @server:uri token in the message', () => {
+    const onChange = vi.fn<(...args: unknown[]) => void>();
+    renderInput({ onChange, serverResources: [{ server: 'notion', uri: 'notion://page/abc', name: 'Roadmap' }] });
+    typeIntoEditor('@road');
+    const target = optionEls().find((el) => el.getAttribute('data-mention-path') === 'notion:notion://page/abc');
+    expect(target).toBeTruthy();
+    expect(target!.textContent).toContain('Roadmap');
+    expect(target!.textContent).toContain('notion');
+    act(() => {
+      target!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+    });
+    // No chip: the message carries the token, which the run reads from the server framed as data.
+    expect(container!.querySelector('[data-mention-chip="true"]')).toBeNull();
+    const lastCall = onChange.mock.calls.at(-1) ?? [];
+    expect(String(lastCall[0])).toContain('@notion:notion://page/abc');
+  });
+
+  it('shows no resource when no approved server offers one', () => {
+    renderInput({ serverResources: [] });
+    typeIntoEditor('@road');
+    expect(optionEls().some((el) => el.textContent?.includes('Roadmap'))).toBe(false);
   });
 });

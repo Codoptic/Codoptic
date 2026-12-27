@@ -61,6 +61,8 @@ import { PermissionRulesPanel } from './PermissionRulesPanel';
 import { ToolServersScreen } from './ToolServersScreen';
 import { SlashCommandPicker } from './SlashCommandPicker';
 import { fetchCommands, type SlashCommand } from '@/lib/code-space/client/commandRequests';
+import { fetchServerResources } from '@/lib/code-space/client/serverResourceRequests';
+import type { ServerResourceRef } from '@/lib/code-space/mentions/serverResourceMentions';
 import { filterCommands } from '@/lib/code-space/client/slashPicker';
 import { ProjectBar, type ProjectBarProps } from './ProjectBar';
 import { useVoiceInput } from './voice/useVoiceInput';
@@ -582,6 +584,20 @@ export function AgentPanel({
   const commandNames = useMemo(() => slashCommands.map((command) => command.name), [slashCommands]);
 
   const hasSlash = slash !== null || prompt.includes('/');
+  // The `@` picker offers approved tool servers' resources once the person types @ in this folder. Listing starts no server.
+  const [serverResources, setServerResources] = useState<ServerResourceRef[]>([]);
+  const mentionTyped = prompt.includes('@');
+  useEffect(() => {
+    setServerResources([]);
+    if (!projectRootPath || !mentionTyped) return;
+    let cancelled = false;
+    void fetchServerResources(projectRootPath).then((outcome) => {
+      if (!cancelled && outcome.ok) setServerResources(outcome.resources);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [projectRootPath, mentionTyped]);
   // Load the project's commands once per root, the first time a slash is typed.
   const loadCommands = useCallback(() => {
     if (!projectRootPath) return;
@@ -1299,7 +1315,7 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
