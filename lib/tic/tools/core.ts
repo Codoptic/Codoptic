@@ -109,6 +109,23 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
       },
     },
     {
+      spec: {
+        name: 'offer_choices',
+        description: 'Show two to four tap-to-pick options under your reply. Use it whenever you ask the person to pick one or more things. Still write the question in your reply; this only adds the options. It does not end your reply.',
+        inputSchema: object({
+          options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'The choices, a few words each.' },
+          multi: prop('boolean', 'True when the person may pick more than one.'),
+        }, ['options']),
+      },
+      describe: (): ToolAction => ({ kind: 'read' }),
+      run: async (input) => {
+        const raw = Array.isArray(input.options) ? input.options : [];
+        const options = [...new Set(raw.map((item) => (typeof item === 'string' ? item.trim().slice(0, 80) : '')).filter(Boolean))];
+        if (options.length < 2 || options.length > 4) return failed('Give two to four different choices.');
+        return { text: 'The choices are shown under your reply.', choices: { options, multi: input.multi === true } };
+      },
+    },
+    {
       spec: spec('forget_memory', 'Delete one saved memory by its id. Use list_memory first to find the id.', { id: prop('string', 'The memory id, such as m_…') }, ['id']),
       describe: (input): ToolAction => ({ kind: 'remember', preview: `Forget memory ${text(input.id, 80)}` }),
       run: async (input, { ticId }) => {

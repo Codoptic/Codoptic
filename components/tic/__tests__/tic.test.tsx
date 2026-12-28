@@ -144,7 +144,8 @@ describe('Tic screen: reading and polling', () => {
     vi.useFakeTimers();
     view = viewOf({ busy: true });
     await render();
-    const reads = () => calls.filter((call) => call.method === 'GET').length;
+    // The live stream is a GET too, but it is not a read of the view.
+    const reads = () => calls.filter((call) => call.method === 'GET' && !call.url.includes('stream=1')).length;
     expect(reads()).toBe(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(FAST_MS); });
     expect(reads()).toBe(2);

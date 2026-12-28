@@ -6,21 +6,24 @@ import { mcpTools } from './connectors/mcp';
 import type { TicTool } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
+import { scheduleLearning } from './learn';
 import { cloudSession, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { listRoutines, readRoutineHistory, routineTools, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from './routines';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
-import { appendEntry, firstTic, listTics, readState, readThread, updateState } from './store';
+import { appendEntry, firstTic, listTics, newId, readState, readThread, updateState } from './store';
+import { busy, changed, endTurn, liveDelta, liveOf, startTurn, stopTurn, type LiveSnapshot, type LiveTurn } from './live';
+import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
-import { TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type Routine, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via } from './types';
+import { QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type Queued, type Routine, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via } from './types';
 import { pushToPhones } from '@/lib/remote/push';
 import { usageReport } from '@/lib/analytics/ledger';
 
-const running = new Map<string, AbortController>();
-export const busy = (ticId: string): boolean => running.has(ticId);
+export { busy };
+export type { LiveSnapshot };
 
 /** Keeps a model Tic started from being stopped as idle while it is in use. */
 async function ensureRunning(endpoint = ''): Promise<void> {
@@ -39,23 +42,33 @@ export function ticTokensToday(): number {
   return usageReport({ days: 1, project: TIC_USAGE_PROJECT }).totals.tokens;
 }
 
-async function deps(ticId: string, onDelta?: (delta: string) => void): Promise<TicDeps> {
+/** The model a Tic speaks with. Words are shown live only for a reply being written, never for background reading. */
+function modelFor(settings: TicSettings, onDelta?: (delta: string) => void) {
+  return ticModel({
+    local: async () => {
+      const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
+      // A model already running is used as it is; otherwise the one installed here is started.
+      const running = await localSession(choice);
+      if (running) return (await ensureRunning(running.endpoint), running);
+      return (await ensureLocalModel()) ? localSession(choice) : null;
+    },
+    cloud: cloudSession,
+    ...(onDelta ? { onDelta } : {}),
+  });
+}
+
+/** A little after a conversation, what the person said about themselves is kept. */
+async function learnLater(ticId: string): Promise<void> {
+  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)) });
+}
+
+async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
       ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...(await serverTools())],
-    model: ticModel({
-      local: async () => {
-        const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
-        // A model already running is used as it is; otherwise the one installed here is started.
-        const running = await localSession(choice);
-        if (running) return (await ensureRunning(running.endpoint), running);
-        return (await ensureLocalModel()) ? localSession(choice) : null;
-      },
-      cloud: cloudSession,
-      onDelta,
-    }),
+    model: modelFor(settings, (delta) => liveDelta(ticId, delta)),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };
 }
@@ -104,53 +117,111 @@ function pausedReply(ticId: string): Entry | null {
   return { id: `paused_${now}`, at: now, role: 'tic', text: PAUSED_REPLY };
 }
 
-async function guarded<T>(ticId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
-  const controller = running.get(ticId) ?? new AbortController();
-  running.set(ticId, controller);
+/** Turns for one Tic run one after another. A reply, a channel's message, a routine and an approval each wait their turn. */
+const tails = new Map<string, Promise<void>>();
+function inSlot<T>(ticId: string, job: () => Promise<T>): Promise<T> {
+  const next = (tails.get(ticId) ?? Promise.resolve()).then(job);
+  tails.set(ticId, next.then(() => undefined, () => undefined));
+  return next;
+}
+
+/** What had been done since the turn began, from the audit rows, so a stopped turn can say so. */
+async function stoppedNote(ticId: string, since: number): Promise<void> {
+  const done = (await readAudit(ticId, 200)).filter((row) => row.at >= since && row.ok)
+    .map((row) => `${row.tool.replace(/_/g, ' ')}${row.target ? ` (${row.target})` : ''}`);
+  const text = done.length ? `Stopped. Already done in this turn: ${[...new Set(done)].join('; ')}.` : 'Stopped. Nothing had been changed in this turn.';
+  await appendEntry(ticId, { role: 'note', text });
+}
+
+/** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
+async function turn<T>(ticId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+  const live: LiveTurn = startTurn(ticId);
   try {
-    return await work(controller.signal);
+    return await work(live.controller.signal);
   } catch (error) {
-    if (!controller.signal.aborted) {
+    if (live.controller.signal.aborted) await stoppedNote(ticId, live.startedAt).catch(() => undefined);
+    else {
       const why = error instanceof NoLocalModel ? error.message : `I couldn't finish that: ${error instanceof Error ? error.message : 'something went wrong'}`;
       await appendEntry(ticId, { role: 'note', text: why, failed: true });
     }
     return null;
   } finally {
-    if (running.get(ticId) === controller) running.delete(ticId);
+    endTurn(ticId, live);
   }
 }
 
-/** Takes a message and answers it in the background. */
-export async function say(ticId: string, message: string, via: Via): Promise<void> {
+/** Runs the messages that waited while Tic was busy, in order. Stops at pause, and keeps the rest for later. */
+async function drain(ticId: string): Promise<void> {
+  for (;;) {
+    if ((await readSettings(ticId)).paused) return;
+    const next = await updateState(ticId, (state): Queued | undefined => {
+      const [head, ...rest] = state.queue ?? [];
+      if (head) state.queue = rest;
+      return head;
+    });
+    if (!next) return;
+    const prepared = await deps(ticId);
+    await turn(ticId, (signal) => runTic(ticId, { text: next.text, via: next.via }, prepared, signal));
+    await learnLater(ticId);
+  }
+}
+
+/** After a turn ends, whatever waited for it is run, still in turn. */
+function afterTurn(ticId: string): void {
+  void inSlot(ticId, () => drain(ticId)).catch(() => undefined);
+}
+
+/** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
+export async function say(ticId: string, message: string, via: Via): Promise<{ queued: boolean }> {
   const words = message.trim().slice(0, 20_000);
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
-  const prepared = await deps(ticId);
-  void guarded(ticId, (signal) => runTic(ticId, { text: words, via }, prepared, signal));
+  if (busy(ticId)) {
+    await updateState(ticId, (state) => {
+      const queue = state.queue ?? [];
+      if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
+      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via }];
+    });
+    // The turn may have ended while this was being saved, with nothing left to run it.
+    if (!busy(ticId)) afterTurn(ticId);
+    return { queued: true };
+  }
+  void inSlot(ticId, async () => {
+    await turn(ticId, async (signal) => runTic(ticId, { text: words, via }, await deps(ticId), signal));
+    afterTurn(ticId);
+    await learnLater(ticId);
+  }).catch(() => undefined);
+  return { queued: false };
 }
+
+/** Takes a message out of the queue before it runs. */
+export const unqueue = (ticId: string, id: string) => updateState(ticId, (state) => {
+  state.queue = (state.queue ?? []).filter((item) => item.id !== id);
+});
 
 /** A message answered before this returns: what channels send back. */
 export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
-  const prepared = await deps(ticId);
-  return guarded(ticId, (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, prepared, signal));
+  return inSlot(ticId, async () => {
+    const reply = await turn(ticId, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, await deps(ticId), signal));
+    afterTurn(ticId);
+    await learnLater(ticId).catch(() => undefined);
+    return reply;
+  });
 }
 
 export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via): Promise<{ ok: boolean; why?: string }> {
   if ((await readSettings(ticId)).paused) return { ok: false, why: PAUSED_ANSWER };
-  const prepared = await deps(ticId);
-  return new Promise((resolve) => {
-    // The person hears at once whether their answer counted; what follows from it runs on.
-    void guarded(ticId, async (signal) => {
-      const done = answerApproval(ticId, approvalId, yes, { remember, via }, prepared, signal);
-      void done.then((result) => resolve(result.ok ? { ok: true } : { ok: false, why: result.why }), (error: unknown) => resolve({ ok: false, why: error instanceof Error ? error.message : 'It could not be done.' }));
-      await done;
-    });
+  return inSlot(ticId, async () => {
+    const result = await turn(ticId, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, await deps(ticId), signal));
+    afterTurn(ticId);
+    if (!result) return { ok: false, why: 'It could not be done.' };
+    return result.ok ? { ok: true } : { ok: false, why: result.why };
   });
 }
 
 export function stop(ticId: string): void {
-  running.get(ticId)?.abort();
+  stopTurn(ticId);
 }
 
 /** A new conversation: what came before stays on screen but is no longer sent to a model. */
@@ -175,6 +246,12 @@ export interface TicView {
   private: boolean;
   /** What Tic did that changed something or left this Mac, newest first. */
   activity: AuditRow[];
+  /** The reply being written now, and the tool steps of this turn; null when Tic is not busy. Words are as written so far. */
+  live: LiveSnapshot | null;
+  /** Messages waiting for the turn to end, oldest first. */
+  queued: Queued[];
+  /** Past conversations, newest first, at most 30. */
+  conversations: PastConversation[];
 }
 
 export async function ticView(wanted?: string): Promise<TicView> {
@@ -182,21 +259,35 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const tics = await listTics();
   const tic = tics.find((item) => item.id === wanted) ?? first;
   await lapseApprovals(tic.id);
-  const [entries, state, routines, history, settings] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id)]);
+  const [thread, state, routines, history, settings] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id)]);
+  const groups = conversationGroups(thread);
+  const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, history, busy: busy(tic.id), private: factsOf(segment(entries)).private,
+    tics, tic, settings, routines, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
-    // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting.
-    // A step that only used a tool said nothing, and notes written for the model show their short form.
-    entries: entries.filter((entry) => entry.role !== 'tool' && (entry.shown ?? entry.text).trim())
-      .map((entry) => (entry.shown ? { ...entry, text: entry.shown } : entry)).slice(-200),
+    // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
+    // is shown here; earlier ones are listed and read on their own.
+    entries: visibleEntries(current).slice(-200),
+    conversations: pastConversations(thread),
+    queued: state.queue ?? [],
     approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, memory: state.memory, rules: state.rules,
   };
+}
+
+/** One earlier conversation, read only, by the id the list gave. Empty when there is no such conversation. */
+export async function ticConversation(wanted: string | undefined, conversationId: string): Promise<{ entries: Entry[] }> {
+  const first = await firstTic();
+  const tic = (await listTics()).find((item) => item.id === wanted) ?? first;
+  const entries = conversationEntries(await readThread(tic.id), conversationId);
+  return { entries: entries ?? [] };
 }
 
 export async function changeSettings(ticId: string, change: TicSettingsChange): Promise<TicSettings> {
   const next = await saveSettings(ticId, change);
   await syncBuiltInRoutines(ticId);
+  // Unpausing lets the messages that waited for it run.
+  if (change.paused === false) afterTurn(ticId);
+  changed(ticId);
   return next;
 }
 

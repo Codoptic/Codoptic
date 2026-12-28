@@ -41,7 +41,25 @@ export interface Entry {
   fresh?: boolean;
   /** Addresses a search returned, which may be opened even in a tightened conversation. */
   addresses?: string[];
+  /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
+  choices?: Choices;
 }
+
+export interface Choices {
+  options: string[];
+  multi: boolean;
+}
+
+/** A message the person sent while Tic was busy. It runs when the turn ends. */
+export interface Queued {
+  id: string;
+  text: string;
+  at: number;
+  via: Via;
+}
+
+/** Most messages that may wait at once. */
+export const QUEUE_MAX = 5;
 
 export interface MemoryItem {
   id: string;
@@ -103,6 +121,8 @@ export interface TicState {
   tasks: Task[];
   rules: StandingRule[];
   approvals: Approval[];
+  /** Messages sent while busy, in order. Optional so records written before this existed still read. */
+  queue?: Queued[];
 }
 
 export interface TicSettings {
@@ -121,7 +141,9 @@ export interface TicSettings {
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
-  /** Which face the Tic wears; 'tick' when unset. */
+  /** Learn lasting facts from the person's own messages; on when unset. */
+  learn?: boolean;
+  /** Which face the Tic wears; 'orbit' when unset. */
   look?: 'tick' | 'orbit' | 'pip';
   /** Tic does nothing by itself and answers nothing until turned back on. */
   paused?: boolean;

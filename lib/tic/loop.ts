@@ -5,8 +5,9 @@
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
-import { appendEntry, inTurn, listTics, newId, readState, readThread, updateState } from './store';
-import type { TicTool, ToolAction } from './tool';
+import { appendEntry, attachChoices, inTurn, listTics, newId, readState, readThread, updateState } from './store';
+import { settleText, stepEnd, stepStart } from './live';
+import type { TicTool, ToolAction, ToolOutcome } from './tool';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -75,8 +76,8 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string) {
-  let outcome;
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string): Promise<ToolOutcome> {
+  let outcome: ToolOutcome;
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
@@ -133,15 +134,25 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
       return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s limit of ${dailyTokens.toLocaleString('en-AU')} tokens, so it has stopped until it resets at midnight.` });
     }
+    // A stop that came while the reads above were running is honoured before the model is called.
+    signal?.throwIfAborted();
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     if (wordsOnly) turn.toolCalls = [];
-    last = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    // The words are saved now, so the live copy is cleared: the same words never show twice.
+    settleText(ticId);
+    last = stepEntry;
     if (!turn.toolCalls.length) return last;
     let waiting = false;
     // One result at a time: what one tool read tightens the judgement of the next.
     for (const [index, call] of turn.toolCalls.entries()) {
       const tool = offered.find((item) => item.spec.name === call.name);
-      const reply = (value: Omit<Entry, 'id' | 'at' | 'role' | 'toolCallId' | 'toolName'>) => appendEntry(ticId, { role: 'tool', toolCallId: call.id, toolName: call.name, ...value });
+      stepStart(ticId, call.id, call.name);
+      const reply = async (value: Omit<Entry, 'id' | 'at' | 'role' | 'toolCallId' | 'toolName'>) => {
+        const saved = await appendEntry(ticId, { role: 'tool', toolCallId: call.id, toolName: call.name, ...value });
+        stepEnd(ticId, call.id, value.failed === true);
+        return saved;
+      };
       if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
@@ -158,7 +169,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const outcome = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
+        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
+        // The choices go on the reply this step belongs to; the step itself carries on as usual.
+        if (choices) await attachChoices(ticId, stepEntry.id, choices);
         await reply(outcome);
       }
     }

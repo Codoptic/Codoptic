@@ -7,7 +7,8 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
-import type { Entry, TicProfile, TicState } from './types';
+import type { Choices, Entry, TicProfile, TicState } from './types';
+import { changed } from './live';
 
 export function ticRoot(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic');
@@ -72,6 +73,7 @@ export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: strin
     const found = tics.find((other) => other.id === tic.id);
     const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000) };
     await writeJson(profilesFile(), found ? tics.map((other) => (other.id === saved.id ? saved : other)) : [...tics, saved]);
+    changed();
     return saved;
   });
 }
@@ -82,6 +84,7 @@ export function removeTic(id: string): Promise<void> {
     if (tics.length <= 1) throw new Error('Keep at least one Tic.');
     await writeJson(profilesFile(), tics.filter((tic) => tic.id !== id));
     await rm(ticFolder(id), { recursive: true, force: true });
+    changed();
   });
 }
 
@@ -98,6 +101,7 @@ export function updateState<T>(id: string, change: (state: TicState) => T): Prom
     const state = await readState(id);
     const result = change(state);
     await writeJson(stateFile(id), state);
+    changed(id);
     return result;
   });
 }
@@ -110,7 +114,21 @@ export function appendEntry(id: string, entry: Omit<Entry, 'id' | 'at'>): Promis
     const full: Entry = { id: newId('e'), at: Date.now(), ...entry };
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await appendFile(file, `${JSON.stringify(full)}\n`, { mode: 0o600 });
+    changed(id);
     return full;
+  });
+}
+
+/** Puts choices on one saved reply. The whole conversation file is rewritten, under the same lock as appends. */
+export function attachChoices(id: string, entryId: string, choices: Choices): Promise<void> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    entries[index] = { ...entries[index]!, choices };
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
   });
 }
 

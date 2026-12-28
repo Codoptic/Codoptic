@@ -1,7 +1,7 @@
 'use client';
 
 import { Mic, Send, Square } from 'lucide-react';
-import { forwardRef, useCallback, type FormEvent, type KeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, type FormEvent, type KeyboardEvent } from 'react';
 import { useVoiceInput, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { IconButton } from '@/components/ui';
@@ -11,16 +11,25 @@ export interface ComposerProps {
   name: string;
   draft: string;
   setDraft: (text: string) => void;
+  /** Tic is replying. Send stays on: the message waits in the queue, and Stop shows. */
   busy: boolean;
+  /** False while the Mac cannot be reached. */
   live: boolean;
   transcribe?: Transcribe;
   onSend: (text: string) => void;
   onStop: () => void;
+  /** Tells the screen the microphone is listening, so the face can show it. */
+  onRecording?: (on: boolean) => void;
 }
 
-/** The message box: one outline, a voice button, Send, and Stop while Tic is busy. Enter sends; Shift and Enter make a new line. */
-export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, onSend, onStop }, ref) {
+/**
+ * The message box: one outline that grows with the words, a voice button, Stop while Tic is busy, and Send.
+ * Enter sends; Shift and Enter make a new line.
+ */
+export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, onSend, onStop, onRecording }, ref) {
   const voice = useVoiceInput(useCallback((words: string) => setDraft(addWords(draft, words)), [draft, setDraft]), transcribe);
+  const recording = voice.state === 'listening';
+  useEffect(() => onRecording?.(recording), [onRecording, recording]);
   const text = draft.trim();
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
@@ -45,14 +54,15 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
               onKeyDown={key}
-              placeholder={live ? `Tell ${name} what you need` : 'Waiting for your Mac'}
+              enterKeyHint="send"
+              placeholder={live ? (busy ? `Add to the queue for ${name}` : `Tell ${name} what you need`) : 'Waiting for your Mac'}
               disabled={!live}
-              className="block max-h-40 w-full resize-none bg-transparent py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-400 focus:outline-none focus-visible:ring-0 sm:text-[15px]"
+              className="block max-h-40 min-h-11 w-full resize-none bg-transparent py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-400 [field-sizing:content] focus:outline-none focus-visible:ring-0 sm:text-[15px]"
             />
           </label>
           <IconButton icon={Mic} label="Speak to Tic" tip="Speak" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
           {busy && <IconButton icon={Square} label={`Stop ${name}`} tip="Stop" tone="stop" filled className="!h-11 !w-11" onClick={onStop} />}
-          <IconButton icon={Send} label="Send" tip={text ? 'Send' : 'Type a message first'} tone="go" filled className="!h-11 !w-11" type="submit" disabled={!text || !live} />
+          <IconButton icon={Send} label="Send" tip={text ? (busy ? 'Queue it' : 'Send') : 'Type a message first'} tone="go" filled className="!h-11 !w-11" type="submit" disabled={!text || !live} />
         </div>
       )}
     </form>

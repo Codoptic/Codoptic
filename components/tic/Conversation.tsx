@@ -1,94 +1,162 @@
 'use client';
 
-import { Check, Lock, LoaderCircle, TriangleAlert, X } from 'lucide-react';
-import { useLayoutEffect, useRef } from 'react';
+import { Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui';
-import { Words } from '@/components/phone/parts';
-import type { Approval, Entry } from '@/lib/tic/types';
-import { clockOf, EXAMPLES, KIND_WORDS, VIA_WORDS } from './labels';
+import type { Approval } from '@/lib/tic/types';
+import { Face, type FaceLook, type FaceState } from './Face';
+import { KIND_WORDS, clockOf } from './labels';
+import { LiveReply } from './LiveReply';
+import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
+import { ThreadItems } from './Thread';
 
 /** What the person sees above the box: who decides what. Shown on every Tic, so it is never a surprise. */
 export const TRUST_LINE = 'Tic asks before it acts. Private mail and messages are read only on this Mac.';
 
-export interface ConversationProps {
-  name: string;
-  entries: Entry[];
-  approvals: Approval[];
-  busy: boolean;
-  answering: string | null;
-  onAnswer: (approval: Approval, yes: boolean, remember: boolean) => void;
-  onSuggest: (text: string) => void;
+export interface PendingMessage {
+  id: string;
+  text: string;
 }
 
-/** The thread, newest at the bottom. Stays at the bottom while the person is already there. */
-export function Conversation({ name, entries, approvals, busy, answering, onAnswer, onSuggest }: ConversationProps) {
+export interface ConversationProps {
+  name: string;
+  entries: ChoiceEntry[];
+  approvals: Approval[];
+  pending: PendingMessage[];
+  queued: Queued[];
+  live: LiveTurn | null;
+  busy: boolean;
+  /** No progress for a while: say so and offer Stop. */
+  slow: boolean;
+  answering: string | null;
+  now: number;
+  greeting: string;
+  face: { state: FaceState; colour: string; look: FaceLook };
+  onAnswer: (approval: Approval, yes: boolean, remember: boolean) => void;
+  onSuggest: (text: string) => void;
+  onChoose: (text: string) => void;
+  onOwnAnswer: () => void;
+  onEdit: (text: string) => void;
+  onRetry: (text: string) => void;
+  onStop: () => void;
+  onUnqueue: (id: string) => void;
+  /** Hides the actions that need Tic to act: used for past conversations. */
+  readOnly?: boolean;
+  examples?: readonly string[];
+}
+
+/** The thread, newest at the bottom. Follows new text only while the person is already at the bottom; otherwise offers "Latest". */
+export function Conversation(props: ConversationProps) {
+  const { name, entries, approvals, pending, queued, live, busy, slow, answering, now, greeting, face, examples = [] } = props;
   const box = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
-  const count = entries.length + approvals.length;
+  const [behind, setBehind] = useState(false);
+  const size = entries.length + approvals.length + pending.length + queued.length;
+  const growth = `${live?.text.length ?? 0}:${live?.steps.length ?? 0}`;
 
   useLayoutEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    if (nearEnd.current) end.current?.scrollIntoView?.({ block: 'end' });
-  }, [count, busy]);
+    if (nearEnd.current) {
+      end.current?.scrollIntoView?.({ block: 'end' });
+      setBehind(false);
+    } else {
+      setBehind(true);
+    }
+  }, [size, growth]);
 
   const follow = () => {
     const el = box.current;
-    if (el) nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (!el) return;
+    nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (nearEnd.current) setBehind(false);
   };
 
-  const empty = entries.length === 0 && approvals.length === 0;
+  const latest = () => {
+    nearEnd.current = true;
+    setBehind(false);
+    end.current?.scrollIntoView?.({ block: 'end' });
+  };
+
+  const empty = entries.length === 0 && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
+  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer };
   return (
-    <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
-      <p className="mb-4 text-center text-[13px] leading-5 text-ink-400">{TRUST_LINE}</p>
-      {empty ? (
-        <div className="mx-auto max-w-sm space-y-3 pt-6 text-center">
-          <p className="text-base font-semibold text-ink-100">Say what you need from {name}.</p>
-          <p className="text-[15px] leading-6 text-ink-300">Tic can remind you, keep a list, check things at set times and ask before it sends or buys anything.</p>
-          <p className="pt-2 text-[13px] text-ink-400">Try one of these</p>
-          <ul className="flex flex-col gap-2">
-            {EXAMPLES.map((text) => (
-              <li key={text}>
-                <button type="button" onClick={() => onSuggest(text)} className="ui-target min-h-11 w-full rounded-2xl border border-ink-700 px-4 text-left text-[15px] leading-6 text-ink-100 active:bg-ink-850">{text}</button>
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
+        <p className="mb-4 text-center text-[13px] leading-5 text-ink-400">{TRUST_LINE}</p>
+        {empty ? (
+          <div className="mx-auto flex max-w-sm flex-col items-center space-y-3 pt-6 text-center">
+            <Face state={face.state} colour={face.colour} look={face.look} size={64} name={name} />
+            <p className="text-[18px] font-semibold leading-6 text-ink-100">{greeting}.</p>
+            <p className="text-base font-semibold text-ink-100">Say what you need from {name}.</p>
+            <p className="text-[15px] leading-6 text-ink-300">Tic can remind you, keep a list, check things at set times and ask before it sends or buys anything.</p>
+            {examples.length > 0 && (
+              <>
+                <p className="pt-2 text-[13px] text-ink-400">Try one of these</p>
+                <ul className="flex w-full flex-col gap-2">
+                  {examples.map((text) => (
+                    <li key={text}>
+                      <button type="button" onClick={() => props.onSuggest(text)} className="ui-target min-h-11 w-full rounded-2xl border border-ink-700 px-4 text-left text-[15px] leading-6 text-ink-100 active:bg-ink-850">{text}</button>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        ) : (
+          <ol className="space-y-3" aria-label="Conversation">
+            <ThreadItems entries={entries} {...thread} />
+            {approvals.map((approval) => (
+              <li key={approval.id}>
+                <ApprovalCard approval={approval} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={props.onAnswer} />
               </li>
             ))}
-          </ul>
-        </div>
-      ) : (
-        <ol className="space-y-3" aria-label="Conversation">
-          {entries.map((entry) => <li key={entry.id}><Bubble entry={entry} /></li>)}
-          {approvals.map((approval) => (
-            <li key={approval.id}>
-              <ApprovalCard approval={approval} busy={answering === approval.id} disabled={answering !== null && answering !== approval.id} onAnswer={onAnswer} />
-            </li>
-          ))}
-        </ol>
-      )}
-      {busy && <p role="status" className="mt-3 flex items-center gap-2 text-[15px] text-ink-300"><LoaderCircle size={18} aria-hidden className="animate-spin text-accent" />{name} is working on it.</p>}
-      <div ref={end} />
-    </div>
-  );
-}
-
-function Bubble({ entry }: { entry: Entry }) {
-  if (entry.role === 'note') {
-    return (
-      <p className={`mx-auto max-w-xs text-center text-[13px] leading-5 ${entry.failed ? 'text-danger' : 'text-ink-400'}`}>{entry.failed && <TriangleAlert size={14} aria-hidden className="mr-1 inline align-[-2px]" />}{entry.text}</p>
-    );
-  }
-  const yours = entry.role === 'you';
-  const meta = [clockOf(entry.at), entry.via && VIA_WORDS[entry.via], entry.private ? 'Read only on this Mac' : null, entry.untrusted ? 'Words from someone else' : null].filter(Boolean).join(' · ');
-  return (
-    <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>
-      {/* Your words as typed; Tic's with their formatting. No picture is ever loaded: its address could carry data out. */}
-      <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'whitespace-pre-wrap rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
-        {yours ? entry.text : <Words text={entry.text} showAddress />}
+            {pending.map((item) => (
+              <li key={item.id} className="flex flex-col items-end">
+                <div className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-[16px] leading-6 text-ink-100">{item.text}</div>
+                <p className="mt-1 px-1 text-[13px] leading-5 text-ink-400">Sending</p>
+              </li>
+            ))}
+            {live && (
+              <li>
+                <LiveReply name={name} live={live} state={face.state} colour={face.colour} look={face.look} />
+              </li>
+            )}
+            {queued.map((item) => (
+              <li key={item.id} className="flex flex-col items-end">
+                <div className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-dashed border-accent/60 px-4 py-2.5 text-[16px] leading-6 text-ink-100">
+                  <span className="sr-only">You said, queued: </span>
+                  {item.text}
+                </div>
+                <p className="mt-1 flex items-center gap-2 px-1 text-[13px] leading-5 text-ink-400">
+                  <span>Queued. Sent when {name} finishes. {clockOf(item.at)}</span>
+                </p>
+                {!props.readOnly && (
+                  <Button tone="stop" icon={X} className="mt-1 min-h-11" aria-label={`Remove queued message: ${item.text}`} onClick={() => props.onUnqueue(item.id)}>Remove</Button>
+                )}
+              </li>
+            ))}
+          </ol>
+        )}
+        {busy && !live && !empty && (
+          <p role="status" className="mt-3 flex items-center gap-2 text-[15px] text-ink-300">
+            <LoaderCircle size={18} aria-hidden className="motion-safe:animate-spin text-accent" />
+            {name} is working on it.
+          </p>
+        )}
+        {busy && slow && (
+          <div role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-warn/50 bg-warn/10 px-4 py-3">
+            <TriangleAlert size={18} aria-hidden className="shrink-0 text-warn" />
+            <p className="min-w-0 flex-1 text-[15px] leading-6 text-ink-100">{name} is taking a while. You can stop it and ask again.</p>
+            <Button tone="stop" filled icon={Square} className="min-h-11" onClick={props.onStop}>Stop</Button>
+          </div>
+        )}
+        <div ref={end} />
+        {behind && (
+          <div className="sticky bottom-2 flex justify-center pt-2">
+            <Button tone="go" filled className="min-h-11 shadow-lg" onClick={latest}>Latest</Button>
+          </div>
+        )}
       </div>
-      <p className="mt-1 flex items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
-        {entry.private && <Lock size={12} aria-hidden />}
-        <span>{meta}</span>
-      </p>
     </div>
   );
 }

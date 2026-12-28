@@ -113,7 +113,7 @@ export interface FaceProps {
   className?: string;
 }
 
-export function Face({ state, colour, look = 'tick', size = 32, name = 'Tic', decorative = false, className = '' }: FaceProps) {
+export function Face({ state, colour, look = 'orbit', size = 32, name = 'Tic', decorative = false, className = '' }: FaceProps) {
   const Look = LOOKS[look];
   return (
     <svg

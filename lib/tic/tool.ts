@@ -1,7 +1,7 @@
 /** What a tool of Tic's is: what it does (so the rules can judge it) and how to run it. */
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
-import type { Via } from './types';
+import type { Choices, Via } from './types';
 
 export interface ToolAction {
   kind: ActionKind;
@@ -21,6 +21,8 @@ export interface ToolOutcome {
   private?: boolean;
   untrusted?: boolean;
   addresses?: string[];
+  /** Options to show under the reply this step belongs to. */
+  choices?: Choices;
 }
 
 export interface ToolContext {

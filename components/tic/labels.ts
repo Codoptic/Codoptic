@@ -133,3 +133,30 @@ export function whenOf(at: number, now: number): string {
   if (days < 6) return `${day.toLocaleDateString('en-AU', { weekday: 'short' })} ${clockOf(at)}`;
   return `${day.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })} ${clockOf(at)}`;
 }
+
+/** The day a message was sent: Today, Yesterday, a weekday within the week, or a date. */
+export function dayOf(at: number, now: number): string {
+  const day = new Date(at);
+  const today = new Date(now);
+  const midnight = (value: Date) => new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
+  const gap = Math.round((midnight(today) - midnight(day)) / 86_400_000);
+  if (gap <= 0) return 'Today';
+  if (gap === 1) return 'Yesterday';
+  if (gap < 7) return day.toLocaleDateString('en-AU', { weekday: 'long' });
+  const sameYear = day.getFullYear() === today.getFullYear();
+  return day.toLocaleDateString('en-AU', sameYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' });
+}
+
+/** A greeting for the time of day. Before dawn counts as evening. */
+export function greetingOf(hour: number): string {
+  if (hour >= 5 && hour < 12) return 'Good morning';
+  if (hour >= 12 && hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+/** The three looks and what each is like, in plain words, for the settings picker. */
+export const LOOK_CHOICES = [
+  { id: 'orbit', label: 'Orbit', hint: 'A round face with two moons' },
+  { id: 'tick', label: 'Tick', hint: 'A tick mark with a face' },
+  { id: 'pip', label: 'Pip', hint: 'A soft shape with a little antenna' },
+] as const;

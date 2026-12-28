@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { createRoutine, removeRoutine, runRoutineNow, setRoutineEnabled } from './routines';
-import { answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticView } from './service';
+import { answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticView, unqueue } from './service';
 import { TicSettingsSchema } from './settings';
 import { removeTic, saveTic } from './store';
 import type { Via } from './types';
@@ -13,6 +13,7 @@ const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('say'), tic: id, text: z.string().trim().min(1).max(20_000) }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
+  z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   z.object({ do: z.literal('fresh'), tic: id }).strict(),
   z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
   // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
@@ -32,13 +33,15 @@ export const TicActionSchema = z.discriminatedUnion('do', [
 ]);
 
 export type TicAction = z.infer<typeof TicActionSchema>;
-export type TicReply = { ok: true; tic?: string } | { ok: false; error: string };
+export type TicReply = { ok: true; tic?: string; queued?: boolean } | { ok: false; error: string };
 
 export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
   try {
     switch (action.do) {
-      case 'say': await say(action.tic, action.text, via); return { ok: true };
+      // Sent while Tic is busy, the message waits its turn: the reply says so.
+      case 'say': return { ok: true, queued: (await say(action.tic, action.text, via)).queued };
       case 'stop': stop(action.tic); return { ok: true };
+      case 'unqueue': await unqueue(action.tic, action.id); return { ok: true };
       case 'fresh': await startFresh(action.tic); return { ok: true };
       case 'answer': {
         const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via);
@@ -63,4 +66,4 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
   }
 }
 
-export { ticView };
+export { ticConversation, ticView };

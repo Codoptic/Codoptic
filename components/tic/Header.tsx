@@ -1,8 +1,9 @@
 'use client';
 
-import { CalendarClock, Brain, ChevronDown, ListChecks, Pause, Play, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
+import { CalendarClock, Brain, ChevronDown, ListChecks, Pause, Play, Plus, SlidersHorizontal } from 'lucide-react';
 import { IconButton, Menu } from '@/components/ui';
 import type { TicProfile } from '@/lib/tic/types';
+import { Face, type FaceLook, type FaceState } from './Face';
 import { COLOURS } from './labels';
 
 export type PanelTab = 'tasks' | 'routines' | 'memory' | 'settings' | 'activity';
@@ -20,22 +21,26 @@ export interface HeaderProps {
   onPick: (id: string) => void;
   onNew: () => void;
   onPanel: (tab: PanelTab) => void;
-  /** Starts a new conversation. Off while the Tic is working. */
-  onFresh: () => void;
-  busy: boolean;
   paused: boolean;
   /** Pauses the Tic, or resumes it when paused. */
   onPause: () => void;
   /** False while the Mac cannot be reached: the pause button says why it is off. */
   live: boolean;
+  face: FaceState;
+  look: FaceLook;
+  /** A few words under the name: what Tic is doing now. */
+  status: string;
 }
 
-/** The Tic's name and colour, a switcher when there are several, pause, and the places behind the conversation. */
-export function Header({ tic, tics, onPick, onNew, onPanel, onFresh, busy, paused, onPause, live }: HeaderProps) {
+/** The face, the Tic's name and colour, a switcher when there are several, pause, and the places behind the conversation. */
+export function Header({ tic, tics, onPick, onNew, onPanel, paused, onPause, live, face, look, status }: HeaderProps) {
   const name = (
-    <span className="flex min-w-0 items-center gap-2.5">
-      <span aria-hidden className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ background: COLOURS[tic.colour].hex }} />
-      <span className="min-w-0 truncate text-[18px] font-semibold leading-6 text-ink-100">{tic.name}</span>
+    <span className="flex min-w-0 items-center gap-2">
+      <Face state={face} colour={COLOURS[tic.colour].hex} look={look} size={28} decorative />
+      <span className="flex min-w-0 flex-col">
+        <span className="min-w-0 truncate text-[18px] font-semibold leading-6 text-ink-100">{tic.name}</span>
+        <span className="min-w-0 truncate text-[13px] leading-5 text-ink-300">{status}</span>
+      </span>
     </span>
   );
   return (
@@ -60,7 +65,6 @@ export function Header({ tic, tics, onPick, onNew, onPanel, onFresh, busy, pause
         <div className="flex min-h-11 min-w-0 flex-1 items-center">{name}</div>
       )}
       <div className="flex shrink-0 items-center">
-        <IconButton icon={SquarePen} label="New conversation" tip="New conversation" disabled={busy} className="!h-11 !w-11 shrink-0" onClick={onFresh} />
         {/* Paused: the button shows as pressed, says Resume, and the screen shows a banner with the same action. */}
         <IconButton
           icon={paused ? Play : Pause}

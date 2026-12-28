@@ -30,7 +30,7 @@ const TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;c
 
 export type Transcribe = (recording: Blob, signal: AbortSignal) => Promise<{ ok: boolean; text?: string; error?: string }>;
 
-const sendToMac: Transcribe = async (blob, signal) => {
+export const sendToMac: Transcribe = async (blob, signal) => {
   const response = await fetchWithTimeout('/api/transcribe', { method: 'POST', headers: { 'Content-Type': blob.type.split(';')[0] || 'audio/webm' }, body: blob, signal, timeoutMs: 150_000 });
   return { ok: response.ok, ...((await response.json().catch(() => null)) as { text?: string; error?: string } | null) };
 };

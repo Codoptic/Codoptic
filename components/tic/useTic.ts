@@ -3,9 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TicAction } from '@/lib/tic/api';
 import { confirmId } from '@/lib/tic/confirmId';
-import type { TicView } from '@/lib/tic/service';
+import { applyDelta, mergeSnapshot } from './liveState';
+import type { ChatAction, ChoiceEntry, LiveTurn, StreamEvent, TicLiveView } from './liveTypes';
+import { followStream, pause, retryDelayMs } from './stream';
 
-export type TicReply = { ok: true; tic?: string } | { ok: false; error: string };
+export type TicReply = { ok: true; tic?: string; queued?: boolean } | { ok: false; error: string };
 
 /** Busy Tic is looked at every two seconds, idle Tic every fifteen. A press counts as busy for a little while, before the server says so. */
 export const FAST_MS = 2_000;
@@ -13,20 +15,29 @@ export const SLOW_MS = 15_000;
 const JUST_SENT_MS = 10_000;
 
 export interface TicLive {
-  view: TicView | null;
+  view: TicLiveView | null;
+  /** The reply being written, or null. */
+  live: LiveTurn | null;
   error: string | null;
   setError: (message: string | null) => void;
-  refresh: () => Promise<TicView | null>;
-  act: (action: TicAction) => Promise<TicReply>;
+  refresh: () => Promise<TicLiveView | null>;
+  act: (action: ChatAction) => Promise<TicReply>;
+  /** True while a message is being sent: the stream is open even before Tic reports busy. */
+  saving: boolean;
+  loadConversation: (id: string) => Promise<ChoiceEntry[] | null>;
 }
 
-/** Reads a Tic and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
+/** Reads a Tic, streams its reply while it is busy, and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
 export function useTic(endpoint: string, picked: string | null, onUnauthorised?: () => void, confirm?: (request: string) => Promise<string | null>): TicLive {
-  const [view, setView] = useState<TicView | null>(null);
+  const [view, setView] = useState<TicLiveView | null>(null);
+  const [live, setLive] = useState<LiveTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(0);
+  const [kick, setKick] = useState(0);
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
-  const viewRef = useRef<TicView | null>(null);
+  const viewRef = useRef<TicLiveView | null>(null);
+  const liveRef = useRef<LiveTurn | null>(null);
   const sentAt = useRef(0);
   const seq = useRef(0);
   const unauthorised = useRef(onUnauthorised);
@@ -37,27 +48,52 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
 
   const urlFor = useCallback((id: string | null | undefined) => (id ? `${endpoint}?tic=${encodeURIComponent(id)}` : endpoint), [endpoint]);
 
-  const refresh = useCallback(async (): Promise<TicView | null> => {
+  const commit = useCallback((next: TicLiveView) => {
+    viewRef.current = next;
+    setView(next);
+    const merged = mergeSnapshot(liveRef.current, next.live);
+    liveRef.current = merged;
+    setLive(merged);
+  }, []);
+
+  const refresh = useCallback(async (): Promise<TicLiveView | null> => {
     const mine = ++seq.current;
     try {
       const response = await fetch(urlFor(pickedRef.current ?? viewRef.current?.tic.id), { cache: 'no-store' });
       if (response.status === 401) { unauthorised.current?.(); setError('Unlock Codoptic to go on.'); return null; }
-      const body = (await response.json().catch(() => null)) as TicView | null;
+      const body = (await response.json().catch(() => null)) as TicLiveView | null;
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }
       // A newer read has started: this answer is out of date.
       if (mine !== seq.current) return null;
-      viewRef.current = body;
-      setView(body);
+      commit(body);
       setError(null);
       return body;
     } catch {
       setError("Can't reach Tic just now. Trying again.");
       return null;
     }
-  }, [urlFor]);
+  }, [commit, urlFor]);
 
-  const act = useCallback(async (action: TicAction): Promise<TicReply> => {
+  const apply = useCallback((event: StreamEvent) => {
+    if (event.type === 'view') {
+      commit(event.view);
+      return;
+    }
+    if (event.type === 'delta') {
+      const next = applyDelta(liveRef.current, event, Date.now());
+      liveRef.current = next.live;
+      setLive(next.live);
+      if (next.resync) void refresh();
+      return;
+    }
+    liveRef.current = event.live;
+    setLive(event.live);
+  }, [commit, refresh]);
+
+  const act = useCallback(async (action: ChatAction): Promise<TicReply> => {
     sentAt.current = Date.now();
+    const says = action.do === 'say';
+    if (says) setSending((count) => count + 1);
     let reply: TicReply;
     try {
       const send = (body: unknown) => fetch(urlFor(action.tic), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -65,8 +101,8 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       if (response.status === 401) { unauthorised.current?.(); return { ok: false, error: 'Unlock Codoptic to go on.' }; }
       let body = (await response.json().catch(() => null)) as (TicReply & { code?: string }) | null;
       // Spending, deleting and opening new access need the passkey on the phone: ask, then send the same action again.
-      if (body?.code === 'confirm' && asks.current) {
-        const toolCallId = await confirmId(action);
+      if (body?.code === 'confirm' && asks.current && action.do !== 'unqueue') {
+        const toolCallId = await confirmId(action as TicAction);
         const refused = await asks.current(toolCallId);
         if (refused) return { ok: false, error: refused };
         response = await send({ ...action, toolCallId });
@@ -75,12 +111,52 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       reply = body && typeof body.ok === 'boolean' ? body : { ok: false, error: 'Tic did not answer. Nothing was changed.' };
     } catch {
       reply = { ok: false, error: "Can't reach Tic. Nothing was sent." };
+    } finally {
+      if (says) setSending((count) => count - 1);
     }
     await refresh();
     return reply;
   }, [refresh, urlFor]);
 
-  // Polls while busy or just pressed, slowly otherwise; looks again as soon as the page is seen.
+  const loadConversation = useCallback(async (id: string): Promise<ChoiceEntry[] | null> => {
+    const ticId = viewRef.current?.tic.id;
+    if (!ticId) return null;
+    try {
+      const response = await fetch(`${urlFor(ticId)}&conversation=${encodeURIComponent(id)}`, { cache: 'no-store' });
+      if (response.status === 401) { unauthorised.current?.(); return null; }
+      const body = (await response.json().catch(() => null)) as { entries?: ChoiceEntry[] } | null;
+      if (!response.ok || !body || !Array.isArray(body.entries)) { setError('Could not open that conversation.'); return null; }
+      return body.entries;
+    } catch {
+      setError("Can't reach Tic just now.");
+      return null;
+    }
+  }, [urlFor]);
+
+  // The stream is open while Tic is busy or a message is on its way. It is retried with backoff; polling carries on regardless.
+  const streaming = Boolean(view?.busy) || sending > 0;
+  const ticId = view?.tic.id ?? null;
+  useEffect(() => {
+    if (!streaming || !ticId) return;
+    const controller = new AbortController();
+    const url = `${urlFor(ticId)}&stream=1`;
+    void (async () => {
+      let attempt = 0;
+      while (!controller.signal.aborted) {
+        try {
+          await followStream(url, controller.signal, apply);
+          attempt = 0;
+        } catch {
+          attempt += 1;
+        }
+        if (controller.signal.aborted) break;
+        await pause(retryDelayMs(attempt), controller.signal);
+      }
+    })();
+    return () => controller.abort();
+  }, [apply, kick, streaming, ticId, urlFor]);
+
+  // Polls while busy or just pressed, slowly otherwise. Looks again as soon as the page is seen, or the network comes back.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
@@ -94,19 +170,24 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       await refresh();
       schedule();
     };
-    const seen = () => {
-      if (document.visibilityState !== 'visible') return;
+    const again = () => {
       clearTimeout(timer);
+      setKick((count) => count + 1);
       void tick();
+    };
+    const seen = () => {
+      if (document.visibilityState === 'visible') again();
     };
     void tick();
     document.addEventListener('visibilitychange', seen);
+    window.addEventListener('online', again);
     return () => {
       stopped = true;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', seen);
+      window.removeEventListener('online', again);
     };
   }, [refresh, picked]);
 
-  return { view, error, setError, refresh, act };
+  return { view, live, error, setError, refresh, act, saving: sending > 0, loadConversation };
 }

@@ -67,10 +67,11 @@ const find = (tools: TicTool[], name: string): TicTool => {
 const ctx = { ticId: TIC, via: 'phone' as const };
 
 describe('core tool set', () => {
-  it('offers the ten tools with snake_case names and object schemas', () => {
+  it('offers the eleven tools with snake_case names and object schemas', () => {
     const { tools } = fakes();
     expect(tools.map((tool) => tool.spec.name)).toEqual([
       'remember',
+      'offer_choices',
       'forget_memory',
       'list_memory',
       'add_task',
@@ -95,6 +96,7 @@ describe('core tool set', () => {
     expect(kinds).toEqual({
       remember: 'remember',
       forget_memory: 'remember',
+      offer_choices: 'read',
       list_memory: 'read',
       search_history: 'read',
       add_task: 'note',

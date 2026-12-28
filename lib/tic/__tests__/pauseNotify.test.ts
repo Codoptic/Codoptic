@@ -63,7 +63,7 @@ describe('paused', () => {
     const { id } = await firstTic();
     await saveSettings(id, { paused: true });
     await saveSettings(id, { paused: false });
-    await expect(say(id, 'hello', 'mac')).resolves.toBeUndefined();
+    await expect(say(id, 'hello', 'mac')).resolves.toEqual({ queued: false });
   });
 });
 

@@ -1,0 +1,61 @@
+import type { TicAction } from '@/lib/tic/api';
+import type { TicView } from '@/lib/tic/service';
+import type { Entry, Via } from '@/lib/tic/types';
+
+// Declared here until lib/tic carries the same shapes. Each optional field may be missing from an older server.
+
+/** One tool step of a reply being written. */
+export interface LiveStep {
+  id: string;
+  tool: string;
+  done: boolean;
+  failed?: boolean;
+}
+
+/** A reply while Tic is still writing it: the words so far, and its steps. */
+export interface LiveTurn {
+  turn: string;
+  text: string;
+  steps: LiveStep[];
+  startedAt: number;
+}
+
+/** A message sent while Tic was busy. It waits and can be taken back. */
+export interface Queued {
+  id: string;
+  text: string;
+  at: number;
+  via: Via;
+}
+
+/** A past conversation, listed read only. */
+export interface ConversationSummary {
+  id: string;
+  title: string;
+  at: number;
+  count: number;
+}
+
+/** Choices Tic offers on its reply. Gone once the person answers. */
+export interface Choices {
+  options: string[];
+  multi: boolean;
+}
+
+export type ChoiceEntry = Entry & { choices?: Choices };
+
+export type TicLiveView = Omit<TicView, 'entries'> & {
+  entries: ChoiceEntry[];
+  live?: LiveTurn | null;
+  queued?: Queued[];
+  conversations?: ConversationSummary[];
+};
+
+/** The stream's frames: a whole view, a piece of text, or the steps. */
+export type StreamEvent =
+  | { type: 'view'; view: TicLiveView }
+  | { type: 'delta'; turn: string; at: number; text: string }
+  | { type: 'step'; turn: string; live: LiveTurn | null };
+
+/** Actions the screen sends: the ones in lib/tic/api, plus taking back a queued message. */
+export type ChatAction = TicAction | { do: 'unqueue'; tic: string; id: string };

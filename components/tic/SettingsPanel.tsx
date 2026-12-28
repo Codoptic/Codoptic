@@ -5,7 +5,8 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Button, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
 import type { TicColour, TicProfile, TicSettings } from '@/lib/tic/types';
-import { CHECK_EVERY, isClock } from './labels';
+import { CHECK_EVERY, COLOURS, isClock, LOOK_CHOICES } from './labels';
+import { Face, type FaceLook } from './Face';
 import { ColourPick } from './ColourPick';
 import { Heading, type Act } from './shared';
 
@@ -35,6 +36,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
   const [name, setName] = useState(tic.name);
   const [about, setAbout] = useState(tic.about);
   const [colour, setColour] = useState<TicColour>(tic.colour);
+  const [look, setLook] = useState<FaceLook>(settings.look ?? 'orbit');
   const [briefOn, setBriefOn] = useState(settings.briefAt !== null);
   const [brief, setBrief] = useState(settings.briefAt ?? '08:00');
   const [checkOn, setCheckOn] = useState(settings.checkin !== null);
@@ -47,6 +49,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
   const [watches, setWatches] = useState(settings.watches);
   const [watch, setWatch] = useState('');
   const [alerts, setAlerts] = useState<Alerts>(() => alertsOf(settings));
+  const [learn, setLearn] = useState(settings.learn !== false);
   const [tokens, setTokens] = useState(() => tokensOf(settings));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -54,13 +57,13 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
 
   // Another Tic was picked: its words replace what was typed for the last one.
   useEffect(() => {
-    setName(tic.name); setAbout(tic.about); setColour(tic.colour);
+    setName(tic.name); setAbout(tic.about); setColour(tic.colour); setLook(settings.look ?? 'orbit');
     setBriefOn(settings.briefAt !== null); setBrief(settings.briefAt ?? '08:00');
     setCheckOn(settings.checkin !== null); setEvery(settings.checkin?.everyMinutes ?? 60);
     setCheckFrom(settings.checkin?.from ?? '08:00'); setCheckTo(settings.checkin?.to ?? '18:00');
     setQuietOn(settings.quiet !== null); setQuietFrom(settings.quiet?.from ?? '21:00'); setQuietTo(settings.quiet?.to ?? '07:00');
     setWatches(settings.watches);
-    setAlerts(alertsOf(settings)); setTokens(tokensOf(settings));
+    setAlerts(alertsOf(settings)); setTokens(tokensOf(settings)); setLearn(settings.learn !== false);
     // Only when the Tic changes: the poll brings fresh copies of the same settings.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tic.id]);
@@ -94,6 +97,8 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
         quiet: quietOn ? { from: quietFrom, to: quietTo } : null,
         watches,
         notify: alerts,
+        learn,
+        look,
         ...(limit ? { dailyTokens: Number(limit) } : settings.dailyTokens ? { dailyTokens: null } : {}),
       },
     });
@@ -111,6 +116,17 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
           <input value={name} maxLength={40} onChange={(event) => setName(event.target.value)} className={`${field} min-h-11`} />
         </Field>
         <ColourPick value={colour} onChange={setColour} />
+        <div role="group" aria-labelledby="face-heading" className="space-y-2">
+          <p id="face-heading" className="text-[15px] font-medium text-ink-100">Tic&apos;s face</p>
+          <div className="grid grid-cols-3 gap-2">
+            {LOOK_CHOICES.map((choice) => (
+              <button key={choice.id} type="button" aria-pressed={look === choice.id} disabled={disabled} title={choice.hint} onClick={() => setLook(choice.id)} className={`ui-target flex min-h-11 flex-col items-center gap-1 rounded-2xl border px-2 py-3 text-[13px] leading-5 text-ink-100 disabled:opacity-50 ${look === choice.id ? 'border-accent bg-accent/15' : 'border-ink-600'}`}>
+                <Face state="idle" colour={COLOURS[colour].hex} look={choice.id} size={40} decorative />
+                <span>{choice.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         <Field label="How should Tic behave?">
           <textarea value={about} maxLength={4000} rows={3} onChange={(event) => setAbout(event.target.value)} placeholder="Short and direct. Ask before anything with money." className={`${field} py-2`} />
         </Field>
@@ -142,6 +158,11 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
             </div>
           </>
         )}
+      </section>
+
+      <section className="space-y-3" aria-labelledby="learn-heading">
+        <Heading id="learn-heading">Learning</Heading>
+        <Switch label="Learn from our chats" hint="Tic keeps lasting things you say about yourself. See and forget them under Memory." checked={learn} disabled={disabled} onChange={setLearn} />
       </section>
 
       <section className="space-y-3" aria-labelledby="quiet-heading">
