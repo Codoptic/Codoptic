@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, ChevronRight, Download, EyeOff, File, Folder, FolderOpen, GitBranch, RefreshCw, ScanSearch, X } from 'lucide-react';
+import { ArrowUp, ChevronRight, Download, EyeOff, File, Folder, FolderOpen, GitBranch, RefreshCw, ScanSearch, Undo2, X } from 'lucide-react';
 import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { readUiPreference, writeUiPreference } from '@/lib/state/uiPreferences';
 import type { RepoSourceConfig, RepoSourceType } from '@/lib/agent/repo/repoTypes';
@@ -547,7 +547,7 @@ export function RepoInput({ onScan, onConfigChange, maxMode, onMaxModeChange, in
         <div>
           <div className="flex items-center justify-between">
             <span className="font-medium text-ink-100">Left out</span>
-            <Button onClick={() => updateIgnoredFolders([])}>Put all back</Button>
+            <IconButton icon={Undo2} label="Put all back" tip="Put all back" tone="change" onClick={() => updateIgnoredFolders([])} />
           </div>
           <ul className="mt-1 flex flex-wrap gap-2">
             {ignoredFolders.map((folder) => (
