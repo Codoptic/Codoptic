@@ -1,7 +1,7 @@
 'use client';
 
 import { Spline } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { flushDraftSave, useDiagramStore } from '@/lib/state/store';
 import type { IREdge } from '@/lib/ir/types';
 import { InspectorHeader } from './fields';
@@ -23,16 +23,16 @@ export function EdgeInspector({ edge }: { edge: IREdge }) {
       </InspectorHeader>
       {edge.label && <p className="text-ink-100">{edge.label}</p>}
       {hasOverride && (
-        <Button
+        <IconButton
           icon={Spline}
+          label="Straighten"
+          tip="Straighten"
           tone="change"
           onClick={() => {
             setOverride('edges', edge.id, { bends: [] });
             void flushDraftSave();
           }}
-        >
-          Straighten
-        </Button>
+        />
       )}
       <p className="text-ink-400">To connect it elsewhere, change its line in the code.</p>
     </div>
