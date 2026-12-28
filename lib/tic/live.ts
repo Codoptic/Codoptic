@@ -5,6 +5,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { shared } from './shared';
+import type { Via } from './types';
 
 export interface LiveStep {
   id: string;
@@ -17,6 +18,10 @@ export interface LiveTurn {
   id: string;
   controller: AbortController;
   startedAt: number;
+  /** Who started the run: the person's phone or Mac, Telegram, email, a routine or a check-in. */
+  via: Via;
+  /** Set when the run is stopped to take the person's new message next. */
+  redirected: boolean;
   /** Words of the model reply being written now. Cleared when that reply is saved. */
   text: string;
   steps: LiveStep[];
@@ -24,10 +29,32 @@ export interface LiveTurn {
 
 export interface LiveSnapshot {
   turn: string;
+  via: Via;
   text: string;
   steps: LiveStep[];
   startedAt: number;
 }
+
+export type RunOutcome = 'done' | 'stopped' | 'redirected' | 'failed';
+
+/** One step of a finished run: the tool's name and how it ended. Never what the tool read or wrote. */
+export interface RunStep {
+  tool: string;
+  status: 'done' | 'failed' | 'stopped';
+}
+
+/** A run that has finished, kept for the activity list. */
+export interface RunRecord {
+  id: string;
+  via: Via;
+  startedAt: number;
+  endedAt: number;
+  outcome: RunOutcome;
+  steps: RunStep[];
+}
+
+/** Finished runs kept for each Tic, newest first. */
+export const RECENT_RUNS = 8;
 
 export type TicEvent =
   /** Something a screen shows may have changed: the conversation, approvals, the queue or whether Tic is busy. */
@@ -35,13 +62,14 @@ export type TicEvent =
   | { type: 'delta'; turn: string; text: string }
   /** The reply being written was saved, so its words are no longer live. */
   | { type: 'settled'; turn: string }
-  | { type: 'step'; turn: string; steps: LiveStep[]; startedAt: number }
+  | { type: 'step'; turn: string; steps: LiveStep[]; startedAt: number; via: Via }
   | { type: 'ended'; turn: string };
 
 type Listener = (event: TicEvent) => void;
 
 const turns = shared('live.turns', () => new Map<string, LiveTurn>());
 const listeners = shared('live.listeners', () => new Map<string, Set<Listener>>());
+const recentRuns = shared('live.recentRuns', () => new Map<string, RunRecord[]>());
 
 /** Calls the listener for one Tic's events, or for every Tic when no id is given. Returns how to stop listening. */
 export function subscribe(ticId: string, listener: Listener): () => void {
@@ -75,11 +103,13 @@ export function changed(ticId?: string): void {
 export const busy = (ticId: string): boolean => turns.has(ticId);
 export const currentTurn = (ticId: string): LiveTurn | undefined => turns.get(ticId);
 
-export function startTurn(ticId: string): LiveTurn {
+export function startTurn(ticId: string, via: Via): LiveTurn {
   const turn: LiveTurn = {
     id: `turn_${Date.now().toString(36)}${randomBytes(3).toString('hex')}`,
     controller: new AbortController(),
     startedAt: Date.now(),
+    via,
+    redirected: false,
     text: '',
     steps: [],
   };
@@ -88,16 +118,34 @@ export function startTurn(ticId: string): LiveTurn {
   return turn;
 }
 
-export function endTurn(ticId: string, turn: LiveTurn): void {
+/** Ends the running turn and keeps it in the recent runs, with its steps by name and outcome. */
+export function endTurn(ticId: string, turn: LiveTurn, outcome: RunOutcome): void {
   if (turns.get(ticId) !== turn) return;
+  const record: RunRecord = {
+    id: turn.id,
+    via: turn.via,
+    startedAt: turn.startedAt,
+    endedAt: Date.now(),
+    outcome,
+    steps: turn.steps.map((step) => ({ tool: step.tool, status: step.failed ? 'failed' : step.done ? 'done' : 'stopped' })),
+  };
+  recentRuns.set(ticId, [record, ...(recentRuns.get(ticId) ?? [])].slice(0, RECENT_RUNS));
   turns.delete(ticId);
   emit(ticId, { type: 'ended', turn: turn.id });
   changed(ticId);
 }
 
-/** Stops the running turn, if there is one. */
-export function stopTurn(ticId: string): void {
-  turns.get(ticId)?.controller.abort();
+/** Finished runs for one Tic, newest first. */
+export function recentRunsOf(ticId: string): RunRecord[] {
+  return (recentRuns.get(ticId) ?? []).map((run) => ({ ...run, steps: run.steps.map((step) => ({ ...step })) }));
+}
+
+/** Stops the running turn, if there is one. With `redirect`, the run is marked as stopped to take a new message next. */
+export function stopTurn(ticId: string, options: { redirect?: boolean } = {}): void {
+  const turn = turns.get(ticId);
+  if (!turn) return;
+  if (options.redirect) turn.redirected = true;
+  turn.controller.abort();
 }
 
 export function liveDelta(ticId: string, text: string): void {
@@ -120,7 +168,7 @@ export function stepStart(ticId: string, id: string, tool: string): void {
   const turn = turns.get(ticId);
   if (!turn) return;
   turn.steps.push({ id, tool, done: false });
-  emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt });
+  emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt, via: turn.via });
 }
 
 export function stepEnd(ticId: string, id: string, failed: boolean): void {
@@ -129,10 +177,10 @@ export function stepEnd(ticId: string, id: string, failed: boolean): void {
   if (!turn || !step) return;
   step.done = true;
   if (failed) step.failed = true;
-  emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((item) => ({ ...item })), startedAt: turn.startedAt });
+  emit(ticId, { type: 'step', turn: turn.id, steps: turn.steps.map((item) => ({ ...item })), startedAt: turn.startedAt, via: turn.via });
 }
 
 export function liveOf(ticId: string): LiveSnapshot | null {
   const turn = turns.get(ticId);
-  return turn ? { turn: turn.id, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt } : null;
+  return turn ? { turn: turn.id, via: turn.via, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt } : null;
 }

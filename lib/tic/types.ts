@@ -74,6 +74,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** Sent by "Change direction": it runs next, ahead of the others. */
+  redirect?: boolean;
 }
 
 /** Most messages that may wait at once. */

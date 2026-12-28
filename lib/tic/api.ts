@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, rateTic, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -17,6 +17,8 @@ const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 export const TicActionSchema = z.discriminatedUnion('do', [
   // Words may be empty when files come with them: the message is then only the files.
   z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional() }).strict(),
+  // Change direction: stops the run and makes these words the next to run, ahead of anything queued.
+  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   // A private chat: nothing learned or remembered from it, and it is left out of history and search.
@@ -58,9 +60,10 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
   try {
     switch (action.do) {
       // Sent while Tic is busy, the message waits its turn: the reply says so.
-      case 'say': {
+      case 'say':
+      case 'redirect': {
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
-        const sent = await say(action.tic, composed.text, via);
+        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via) : await say(action.tic, composed.text, via);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
         await discardStaged(action.tic, composed.used);
         return { ok: true, queued: sent.queued };

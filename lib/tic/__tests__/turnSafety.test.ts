@@ -150,11 +150,11 @@ describe('Phone live stream', () => {
     })();
     await wait(100);
 
-    const running = startTurn(tic.id);
+    const running = startTurn(tic.id, 'mac');
     liveDelta(tic.id, 'Your key is sk-ant-api03-');
     liveDelta(tic.id, 'ABCDEFGHIJKL0123456789 keep it safe. Thanks for asking today ');
     await wait(150);
-    endTurn(tic.id, running);
+    endTurn(tic.id, running, 'done');
     await wait(100);
     controller.abort();
     await Promise.race([reading, wait(500)]);

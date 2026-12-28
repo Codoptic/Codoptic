@@ -12,6 +12,7 @@ import { UsagePanel } from './UsagePanel';
 import type { Act } from './shared';
 import type { PanelTab } from './Header';
 import type { TicView } from '@/lib/tic/service';
+import type { LiveTurn } from './liveTypes';
 
 const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
@@ -27,6 +28,8 @@ export interface TicPanelProps {
   onTab: (tab: PanelTab) => void;
   onClose: () => void;
   view: TicView;
+  /** The run going on now, as the screen follows it. */
+  working: LiveTurn | null;
   live: boolean;
   act: Act;
   onNewTic: () => void;
@@ -37,7 +40,7 @@ export interface TicPanelProps {
 }
 
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
-export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac, onExport }: TicPanelProps) {
+export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport }: TicPanelProps) {
   const tic = view.tic;
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
@@ -55,7 +58,7 @@ export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac, 
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
-        {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} />}
+        {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} live={working} queued={view.queued} approvals={view.approvals} recent={view.recent} />}
         {tab === 'settings' && (
           <>
             <SettingsPanel tic={tic} settings={view.settings} live={live} act={act} onNewTic={onNewTic} />

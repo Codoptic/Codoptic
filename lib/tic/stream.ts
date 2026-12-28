@@ -8,7 +8,7 @@
  */
 import { createSafeSseWriter, SSE_KEEPALIVE_FRAME, SSE_KEEPALIVE_MS, type SafeSseWriter } from '@/lib/code-space/runtime/safeSseWriter';
 import { redactSecretText } from '@/lib/security/secrets';
-import { liveOf, subscribe, type LiveStep, type TicEvent } from './live';
+import { liveOf, subscribe, type LiveSnapshot, type LiveStep, type TicEvent } from './live';
 import { ticView, type TicView } from './service';
 
 export interface StreamOptions {
@@ -30,6 +30,7 @@ function sendableUpTo(raw: string, holdBack: boolean): number {
 
 interface Mirror {
   turn: string | null;
+  via: LiveSnapshot['via'];
   startedAt: number;
   steps: LiveStep[];
   /** The live text as it was received. */
@@ -40,7 +41,7 @@ interface Mirror {
   shown: string;
 }
 
-const EMPTY_MIRROR = (): Mirror => ({ turn: null, startedAt: 0, steps: [], raw: '', sent: 0, shown: '' });
+const EMPTY_MIRROR = (): Mirror => ({ turn: null, via: 'mac', startedAt: 0, steps: [], raw: '', sent: 0, shown: '' });
 
 /** Opens a feed for one Tic. The returned Response ends when the client goes away. */
 export function ticStreamResponse(wanted: string | undefined, signal: AbortSignal, options: StreamOptions = {}): Response {
@@ -66,8 +67,9 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
   const mirror = EMPTY_MIRROR();
   const send = (frame: unknown) => writer.write(`data: ${JSON.stringify(options.redact ? options.redact(frame) : frame)}\n\n`);
 
-  const applyLive = (turn: string | null, startedAt: number, steps: LiveStep[]) => {
+  const applyLive = (turn: string | null, via: LiveSnapshot['via'], startedAt: number, steps: LiveStep[]) => {
     mirror.turn = turn;
+    mirror.via = via;
     mirror.startedAt = startedAt;
     mirror.steps = steps;
   };
@@ -79,7 +81,7 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
   // The screen's live copy starts from what is running right now.
   const now = liveOf(ticId);
   if (now) {
-    applyLive(now.turn, now.startedAt, now.steps);
+    applyLive(now.turn, now.via, now.startedAt, now.steps);
     mirror.raw = now.text;
     mirror.sent = sendableUpTo(now.text, holdBack);
     mirror.shown = holdBack ? redactSecretText(now.text.slice(0, mirror.sent)) : now.text.slice(0, mirror.sent);
@@ -87,7 +89,7 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
 
   const viewFrame = (view: TicView) => ({
     type: 'view',
-    view: { ...view, live: mirror.turn ? { turn: mirror.turn, text: mirror.shown, steps: mirror.steps, startedAt: mirror.startedAt } : null },
+    view: { ...view, live: mirror.turn ? { turn: mirror.turn, via: mirror.via, text: mirror.shown, steps: mirror.steps, startedAt: mirror.startedAt } : null },
   });
 
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -130,7 +132,7 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
       case 'delta': {
         if (mirror.turn !== event.turn) {
           const running = liveOf(ticId);
-          applyLive(event.turn, running?.startedAt ?? Date.now(), running?.steps ?? []);
+          applyLive(event.turn, running?.via ?? 'mac', running?.startedAt ?? Date.now(), running?.steps ?? []);
           resetText();
         }
         mirror.raw += event.text;
@@ -146,7 +148,7 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
         } else {
           // Something already on the screen now reads as part of a secret: send the whole text afresh.
           mirror.shown = clean;
-          send({ type: 'step', turn: event.turn, live: { turn: event.turn, text: clean, steps: mirror.steps, startedAt: mirror.startedAt } });
+          send({ type: 'step', turn: event.turn, live: { turn: event.turn, via: mirror.via, text: clean, steps: mirror.steps, startedAt: mirror.startedAt } });
         }
         return;
       }
@@ -155,12 +157,12 @@ async function openFeed(wanted: string | undefined, writer: SafeSseWriter, signa
         resetText();
         return;
       case 'step': {
-        applyLive(event.turn, event.startedAt, event.steps);
-        send({ type: 'step', turn: event.turn, live: { turn: event.turn, text: mirror.shown, steps: event.steps, startedAt: event.startedAt } });
+        applyLive(event.turn, event.via, event.startedAt, event.steps);
+        send({ type: 'step', turn: event.turn, live: { turn: event.turn, via: event.via, text: mirror.shown, steps: event.steps, startedAt: event.startedAt } });
         return;
       }
       case 'ended':
-        applyLive(null, 0, []);
+        applyLive(null, 'mac', 0, []);
         resetText();
         return;
     }

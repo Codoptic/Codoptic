@@ -17,7 +17,7 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, startTurn, stopTurn, type LiveSnapshot, type LiveTurn } from './live';
+import { busy, changed, endTurn, liveDelta, liveOf, recentRunsOf, type RunOutcome, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -144,28 +144,33 @@ function inSlot<T>(ticId: string, job: () => Promise<T>): Promise<T> {
 }
 
 /** What had been done since the turn began, from the audit rows, so a stopped turn can say so. */
-async function stoppedNote(ticId: string, since: number): Promise<void> {
+async function stoppedNote(ticId: string, since: number, redirected: boolean): Promise<void> {
   const done = (await readAudit(ticId, 200)).filter((row) => row.at >= since && row.ok)
     .map((row) => `${row.tool.replace(/_/g, ' ')}${row.target ? ` (${row.target})` : ''}`);
-  const text = done.length ? `Stopped. Already done in this turn: ${[...new Set(done)].join('; ')}.` : 'Stopped. Nothing had been changed in this turn.';
+  const start = redirected ? 'Changed direction.' : 'Stopped.';
+  const text = done.length ? `${start} Already done in this turn: ${[...new Set(done)].join('; ')}.` : `${start} Nothing had been changed in this turn.`;
   await appendEntry(ticId, { role: 'note', text });
 }
 
 /** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
-async function turn<T>(ticId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
-  const live: LiveTurn = startTurn(ticId);
+async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
+  const live: LiveTurn = startTurn(ticId, via);
+  let outcome: RunOutcome = 'done';
   try {
     // A turn is a chat turn unless the work it belongs to (a brief, check-in, routine or watch) already named itself.
     return await inUsageRun(USAGE_TAG.chat, () => work(live.controller.signal));
   } catch (error) {
-    if (live.controller.signal.aborted) await stoppedNote(ticId, live.startedAt).catch(() => undefined);
-    else {
+    if (live.controller.signal.aborted) {
+      outcome = live.redirected ? 'redirected' : 'stopped';
+      await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
+    } else {
+      outcome = 'failed';
       const why = error instanceof NoLocalModel ? error.message : `I couldn't finish that: ${error instanceof Error ? error.message : 'something went wrong'}`;
       await appendEntry(ticId, { role: 'note', text: why, failed: true });
     }
     return null;
   } finally {
-    endTurn(ticId, live);
+    endTurn(ticId, live, outcome);
   }
 }
 
@@ -181,7 +186,7 @@ async function drain(ticId: string): Promise<void> {
     if (!next) return;
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text) }, prepared, signal));
+    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text) }, prepared, signal));
     await learnLater(ticId);
   }
 }
@@ -207,11 +212,31 @@ export async function say(ticId: string, message: string, via: Via): Promise<{ q
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words) }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
   return { queued: false };
+}
+
+/**
+ * Change direction: stops the run that is going and makes this message the next to run, ahead of anything queued. Stop
+ * stays as it was. With nothing running, the message simply runs now.
+ */
+export async function redirect(ticId: string, message: string, via: Via): Promise<{ queued: boolean }> {
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  if (!words) throw new Error('Say something first.');
+  if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
+  if (!busy(ticId)) return say(ticId, words, via);
+  await updateState(ticId, (state) => {
+    const queue = state.queue ?? [];
+    if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
+    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true }, ...queue];
+  });
+  stopTurn(ticId, { redirect: true });
+  // The turn may have ended while this was being saved, with nothing left to run it.
+  if (!busy(ticId)) afterTurn(ticId);
+  return { queued: true };
 }
 
 /** Takes a message out of the queue before it runs. */
@@ -223,7 +248,7 @@ export const unqueue = (ticId: string, id: string) => updateState(ticId, (state)
 export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[] } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   return inSlot(ticId, async () => {
-    const reply = await turn(ticId, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal));
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal));
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
@@ -235,7 +260,7 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
 export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via): Promise<{ ok: boolean; why?: string }> {
   if ((await readSettings(ticId)).paused) return { ok: false, why: PAUSED_ANSWER };
   return inSlot(ticId, async () => {
-    const result = await turn(ticId, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, await deps(ticId), signal));
+    const result = await turn(ticId, via, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, await deps(ticId), signal));
     afterTurn(ticId);
     if (!result) return { ok: false, why: 'It could not be done.' };
     return result.ok ? { ok: true } : { ok: false, why: result.why };
@@ -340,6 +365,8 @@ export interface TicView {
   activity: AuditRow[];
   /** The reply being written now, and the tool steps of this turn; null when Tic is not busy. Words are as written so far. */
   live: LiveSnapshot | null;
+  /** Finished runs, newest first, with their steps by name and outcome. At most RECENT_RUNS. */
+  recent: RunRecord[];
   /** Messages waiting for the turn to end, oldest first. */
   queued: Queued[];
   /** Past conversations, newest first, at most 30. */
@@ -376,7 +403,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
+    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences,
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation

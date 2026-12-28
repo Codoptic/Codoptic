@@ -1,10 +1,10 @@
 'use client';
 
-import { Mic, Send, Square } from 'lucide-react';
+import { CornerDownRight, Mic, Send, Square } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, type FormEvent, type KeyboardEvent } from 'react';
 import { useVoiceInput, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
-import { IconButton } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import { AddButton } from './AddButton';
 import { AttachTray } from './AttachTray';
 import type { AttachDraft } from './attachDraft';
@@ -23,6 +23,8 @@ export interface ComposerProps {
   attach: AttachDraft;
   onSend: (text: string) => void;
   onStop: () => void;
+  /** Stops the run and sends these words next, ahead of the queue. Offered only while Tic is busy and words are waiting. */
+  onRedirect?: (text: string) => void;
   /** Tells the screen the microphone is listening, so the face can show it. */
   onRecording?: (on: boolean) => void;
 }
@@ -31,7 +33,7 @@ export interface ComposerProps {
  * The message box: files above it, one outline that holds the add button and grows with the words, a voice
  * button, Stop while Tic is busy, and Send. Enter sends; Shift and Enter make a new line.
  */
-export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, attach, onSend, onStop, onRecording }, ref) {
+export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, attach, onSend, onStop, onRedirect, onRecording }, ref) {
   const voice = useVoiceInput(useCallback((words: string) => setDraft(addWords(draft, words)), [draft, setDraft]), transcribe);
   const recording = voice.state === 'listening';
   useEffect(() => onRecording?.(recording), [onRecording, recording]);
@@ -48,6 +50,10 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
       event.preventDefault();
       submit();
     }
+  };
+  const canRedirect = busy && canSend && onRedirect !== undefined;
+  const redirect = () => {
+    if (canRedirect) onRedirect?.(text);
   };
   const sendTip = !(text || hasFiles) ? 'Type a message or add a file first' : attach.busy ? 'Wait for the files to be read' : busy ? 'Queue it' : 'Send';
   return (
@@ -73,6 +79,11 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           <IconButton icon={Mic} label="Speak to Tic" tip="Speak" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
           {busy && <IconButton icon={Square} label={`Stop ${name}`} tip="Stop" tone="stop" filled className="!h-11 !w-11" onClick={onStop} />}
           <IconButton icon={Send} label="Send" tip={sendTip} tone="go" filled className="!h-11 !w-11" type="submit" disabled={!canSend} />
+        </div>
+      )}
+      {voice.state === 'idle' && canRedirect && (
+        <div className="flex justify-end pt-1.5">
+          <Button type="button" icon={CornerDownRight} tone="go" className="min-h-11" onClick={redirect}>Change direction</Button>
         </div>
       )}
     </form>

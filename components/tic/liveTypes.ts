@@ -15,6 +15,8 @@ export interface LiveStep {
 /** A reply while Tic is still writing it: the words so far, and its steps. */
 export interface LiveTurn {
   turn: string;
+  /** Who started the run. Optional: an older server may not send it. */
+  via?: Via;
   text: string;
   steps: LiveStep[];
   startedAt: number;
@@ -26,6 +28,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** Sent by Change direction: it runs next. */
+  redirect?: boolean;
 }
 
 /** A past conversation, listed read only. */

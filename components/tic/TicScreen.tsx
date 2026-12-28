@@ -180,7 +180,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
 
   // Sends the words at once, shown as Sending until Tic takes them. A refusal puts the words back and offers Try again.
   // Files go only with a message from the box; they stay in the tray until the message has been taken.
-  const send = async (text: string, fromBox: boolean, withFiles = fromBox) => {
+  // "redirect" stops the run going on and sends these words next: the same as a message, with the same retry.
+  const send = async (text: string, fromBox: boolean, withFiles = fromBox, mode: 'say' | 'redirect' = 'say') => {
     const refs = withFiles ? attach.refs() : [];
     if (!text && !refs.length) return;
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -188,7 +189,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     setNotice(null);
     setPending((now) => [...now, { id, text: text || 'Sending files' }]);
     if (fromBox) setDraft('');
-    const reply = await act({ do: 'say', tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}) });
+    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}) });
     setPending((now) => now.filter((item) => item.id !== id));
     if (reply.ok) {
       if (refs.length) attach.clear();
@@ -303,6 +304,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             attach={attach}
             onSend={(text) => void send(text, true)}
             onStop={() => void stopTic()}
+            onRedirect={(text) => void send(text, true, true, 'redirect')}
             onRecording={setRecording}
           />
         </>
@@ -325,7 +327,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         />
       )}
       {panel && (
-        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} />
+        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} working={live} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
       {starting && (
