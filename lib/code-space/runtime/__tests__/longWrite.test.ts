@@ -9,7 +9,7 @@ import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
 import { TerminalRunner } from '../terminalRunner';
-import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd } from '../tools/editTools';
+import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, withoutStrayClosers } from '../tools/editTools';
 
 // Re-bench sys7 to sys9: a long spec sent inside one create_files call was cut off at the output limit three or four
 // times, about twelve minutes, and none of it arrived (the upstream sends a tool call only once it is complete). With
@@ -686,4 +686,38 @@ it('ends a file at the mark, not where a sentence mentions it (re-bench nothink-
   expect(longWriteEnd('@@FILE_TEXT@@\na\n@@END_OF_FILE@@\nb\n@@END_OF_FILE@@')).toBe(16);
   const two = '@@FILE_TEXT@@\nconst a = 1;\n@@END_OF_FILE@@\nNow the tests.\n@@FILE_TEXT@@\ntest();\n@@END_OF_FILE@@';
   expect(two.slice(0, longWriteEnd(two))).toBe('@@FILE_TEXT@@\nconst a = 1;\n');
+});
+
+describe('tool-call closing tags that nothing opened (re-bench proof-11)', () => {
+  it('are taken out wherever they stand, and text about tool calls keeps its own', () => {
+    expect(withoutStrayClosers('// flush\n</parameter>\n</function>\n</tool_call>\nexport function gate() {}\n', '')).toBe('// flush\nexport function gate() {}\n');
+    expect(withoutStrayClosers('</tool_call>\n', 'const a = 1;\n')).toBe('');
+    const quoted = 'const sample = `\n<tool_call>\n</tool_call>\n`;\n';
+    expect(withoutStrayClosers(quoted, '')).toBe(quoted);
+    expect(withoutStrayClosers('</tool_call>\n', quoted)).toBe('</tool_call>\n');
+    expect(withoutStrayClosers('<a>\n</parameter>\n</a>\n', '')).toBe('<a>\n</parameter>\n</a>\n');
+  });
+
+  it('end the file when a reply is nothing else, and never reach it from the middle of a part', async () => {
+    const replies: AssistantTurn[] = [
+      turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'g.ts', content: 'export const a = 1;\n', reason: 'g', more: true }] } }] }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\nexport const b = 2;\n</parameter>\n</function>\n</tool_call>\nexport const c = 3;\n` }),
+      turn({ stopReason: 'end_turn', text: `${LONG_WRITE_START}\n</tool_call>\n` }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote g.ts.' } }] }),
+    ];
+    const tools: string[][] = [];
+    vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
+      tools.push((args[2] as ToolSpec[]).map((spec) => spec.name));
+      return replies.shift() ?? turn({ stopReason: 'end_turn', text: 'done' });
+    });
+    const ctx = context();
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: write g.ts');
+    await loop.run(ctx, { session: { id: 'freerouter', model: 'test', apiKey: '' }, budget: new ToolBudget(20, 12), evidenceGate: false });
+
+    expect(await readFile(path.join(tmpDir, 'g.ts'), 'utf8')).toBe('export const a = 1;\nexport const b = 2;\nexport const c = 3;\n');
+    expect(tools[2]).toEqual([]);
+    expect(tools[3]).toContain('attempt_completion');
+    expect(ctx.longWrite).toBeUndefined();
+  });
 });

@@ -7,7 +7,7 @@ import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
 import { readFile } from 'node:fs/promises';
-import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutTrailingClosers } from './tools/editTools';
+import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutStrayClosers, withoutTrailingClosers } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
 import { codeModeToolSpecs, formatOnDemandToolCatalog, isLoadableTool } from './tools/specs';
@@ -1345,9 +1345,14 @@ export class CodeAgentLoop {
     let text = turn.text.replace(/\r\n/g, '\n');
     // The end line closes this file; with more files to follow, what comes after it starts the next.
     const endAt = longWriteEnd(text);
-    const finished = endAt !== -1;
-    const remainder = finished ? withoutLeadingClosers(text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '')) : '';
-    if (finished) text = text.slice(0, endAt);
+    // A reply that is only the closing tags of a call says the model takes the write to be over (proof-11 sent eight in a row).
+    const spoken = longWriteText(text);
+    const before = write.path ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
+    const closedOnly = !cut && endAt === -1 && Boolean(before) && Boolean(spoken.trim()) && !withoutStrayClosers(spoken, before).trim();
+    const finished = endAt !== -1 || closedOnly;
+    const remainder = endAt !== -1 ? withoutLeadingClosers(text.slice(endAt + LONG_WRITE_END.length).replace(/^[^\S\n]*\n/, '').replace(/^(?:[^\S\n]*\n)+/, '')) : '';
+    if (endAt !== -1) text = text.slice(0, endAt);
+    if (closedOnly) text = '';
     const rewriting = Boolean(write.replace);
     const holding = write.replace === 'if-again' ? (ctx.ledger.get(write.path)?.afterContent ?? '') : '';
     const started = write.path && !rewriting ? (ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '') : '';
@@ -1462,6 +1467,7 @@ export class CodeAgentLoop {
     if (write.replies === 1 || rewriting) text = text.replace(/^\s*```[\w.-]*\n/, '');
     if (!started && !(holding && !replace)) text = withoutLeadingClosers(text);
     if (finishedHere) text = withoutTrailingClosers(text).replace(/\n```\s*$/, '\n');
+    text = withoutStrayClosers(text, ctx.ledger.get(write.path)?.afterContent ?? '');
     // A reply cut mid-line keeps its complete lines; the next reply starts the cut line again.
     if (cut && !finishedHere) text = text.slice(0, text.lastIndexOf('\n') + 1);
     if (finishedHere && text && !text.endsWith('\n')) text += '\n';

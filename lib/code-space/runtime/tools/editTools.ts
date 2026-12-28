@@ -1289,6 +1289,27 @@ const CLOSERS_LAST = new RegExp(`(^|\\n)${CALL_CLOSERS}*[^\\S\\n]*</tool_call>\\
 export const withoutLeadingClosers = (text: string): string => text.replace(CLOSERS_FIRST, '');
 export const withoutTrailingClosers = (text: string): string => text.replace(CLOSERS_LAST, '$1');
 
+const CLOSER_LINE = /^[^\S\n]*<\/(?:parameter|function|tool_call|invoke|function_calls)>[^\S\n]*$/;
+
+/**
+ * A part of a file without tool-call closing tags that nothing opened, wherever they stand in it. A model writing a file in
+ * plain replies closes the call it thinks it is still in, in the middle of the file or as a whole reply, and can then not
+ * take the lines out with an edit, since the same tags end the edit's own call (re-bench proof-11: a module of 2,045 lines
+ * did not load, and every hidden test with it). Text that also opens such a call is a file about tool calls and is kept.
+ */
+export function withoutStrayClosers(text: string, held: string): string {
+  if (!text.includes('</tool_call>') || text.includes('<tool_call') || held.includes('<tool_call')) return text;
+  const lines = text.split('\n');
+  const stray = new Set<number>();
+  lines.forEach((line, at) => {
+    if (line.trim() !== '</tool_call>') return;
+    stray.add(at);
+    for (let before = at - 1; before >= 0 && CLOSER_LINE.test(lines[before]!); before -= 1) stray.add(before);
+    for (let after = at + 1; after < lines.length && CLOSER_LINE.test(lines[after]!); after += 1) stray.add(after);
+  });
+  return lines.filter((_, at) => !stray.has(at)).join('\n');
+}
+
 /** New files in a run (made before plus listed now, their text to follow) from which each further one goes to a writer. */
 export const WRITER_FANOUT_MIN = 3;
 
