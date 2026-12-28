@@ -206,7 +206,7 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
         }, ['action']),
       }, ['app', 'step']),
     },
-    describe: () => ({ kind: 'send', target: 'app', preview: 'Use an app on this Mac' }),
+    describe: () => ({ kind: 'send', once: true, target: 'app', preview: 'Use an app on this Mac' }),
     async assess(input): Promise<ToolAction> {
       const step = stepOf(input.step);
       if (typeof step === 'string') return { kind: 'read', preview: step };
@@ -223,7 +223,7 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
       // Words typed into an app may sync or send: they count as going out, and a new line can press Send.
       const typed = step.action === 'type' ? String((input.step as { text?: unknown }).text ?? '') : '';
       const kind = step.action === 'type' ? (/[\r\n]/.test(typed) ? 'send' : 'reach') : KIND[step.action];
-      return { kind, target: found.app.name, preview: describeStep(step, found.app.name, label), seen: label };
+      return { kind, once: true, ...(step.action === 'type' ? { sends: 'words' as const } : {}), target: found.app.name, preview: describeStep(step, found.app.name, label), seen: label };
     },
     async run(input, context) {
       if (!(await client.ready())) return fail(OFF);

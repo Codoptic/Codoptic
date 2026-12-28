@@ -1,6 +1,6 @@
 /** What is sent to the model for one step: the recent conversation, and the two facts about it that the rules read. */
 import type { ChatMessage, ToolResultMessage } from '@/lib/agent/providers/types';
-import type { ThreadFacts } from './policy';
+import { asAddress, type ThreadFacts } from './policy';
 import { FEEDBACK_FACTS_MAX, type EarlierNotes, type Entry, type MemoryItem, type Task, type TicProfile } from './types';
 
 /** Roughly what a mid-size model on this Mac can read back quickly. */
@@ -38,12 +38,15 @@ const ADDRESS = /https?:\/\/[^\s<>"'`)\]]+/g;
 export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddresses: Set<string> } {
   const untrusted = entries.some((entry) => entry.untrusted);
   const known = new Set<string>();
+  // Only what a tool listed, never the model's own words or a note that repeats them.
+  const offered = new Set<string>();
   for (const entry of entries) {
+    for (const address of entry.addresses ?? []) offered.add(asAddress(address));
     if (entry.role === 'you' && !entry.untrusted) for (const address of entry.text.match(ADDRESS) ?? []) known.add(address);
     // A link a page or a mail offered is not one the person chose.
     if (!untrusted) for (const address of entry.addresses ?? []) known.add(address);
   }
-  return { private: entries.some((entry) => entry.private), untrusted, knownAddresses: known };
+  return { private: entries.some((entry) => entry.private), untrusted, knownAddresses: known, offeredAddresses: offered };
 }
 
 const INTERRUPTED = 'No result: Codoptic stopped before this finished. It may or may not have happened, so check before doing it again.';
@@ -83,13 +86,15 @@ export interface PromptParts {
   now: Date;
   memory: readonly MemoryItem[];
   tasks: readonly Task[];
+  /** Open tasks noted from outside words, left out of this list. */
+  heldTasks?: number;
   /** Notes on the older part of this conversation, when it no longer fits the window. */
   earlier?: EarlierNotes;
   /** The person's own reasons for bad replies, from feedbackFacts. Already left private-free when the model is a cloud one. */
   feedback?: readonly string[];
 }
 
-export function systemPrompt({ tic, now, memory, tasks, earlier, feedback }: PromptParts): string {
+export function systemPrompt({ tic, now, memory, tasks, heldTasks, earlier, feedback }: PromptParts): string {
   const open = tasks.filter((task) => task.status !== 'done');
   return [
     `You are ${tic.name}, the person's personal assistant, part of Codoptic on their Mac. It is ${now.toLocaleString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`,
@@ -108,5 +113,6 @@ export function systemPrompt({ tic, now, memory, tasks, earlier, feedback }: Pro
     earlier?.gap ? 'Some older messages from this conversation are not in view. If the person refers to something you cannot see, use search_history before you say you do not know it.' : '',
     memory.length ? `What you remember about the person:\n${memory.map((item) => `- ${item.text}`).join('\n')}` : '',
     open.length ? `Open tasks:\n${open.map((task) => `- [${task.id}] ${task.title}${task.status === 'needs_you' ? ' (waiting on the person)' : ''}`).join('\n')}` : '',
+    heldTasks ? `There ${heldTasks === 1 ? 'is 1 more open task' : `are ${heldTasks} more open tasks`} noted from mail, messages or pages. Call list_tasks to read ${heldTasks === 1 ? 'it' : 'them'}.` : '',
   ].filter(Boolean).join('\n\n');
 }

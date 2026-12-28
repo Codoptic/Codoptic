@@ -164,7 +164,7 @@ function toTicTool(spec: McpServerSpec, root: string, tool: DiscoveredTool, deps
   };
   return {
     spec: toolSpec,
-    describe: (): ToolAction => ({ kind, target, preview: `Ask the "${spec.name}" server to run ${tool.name}.` }),
+    describe: (): ToolAction => ({ kind, once: true, target, preview: `Ask the "${spec.name}" server to run ${tool.name}.` }),
     run: (input, context) => runServerTool(spec, tool.name, root, input, context, deps),
   };
 }

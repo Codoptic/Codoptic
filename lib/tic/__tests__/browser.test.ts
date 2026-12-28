@@ -209,7 +209,9 @@ describe('Tic browser: clicking', () => {
   it('keeps a link click behind a yes when the conversation holds private data and outside words', () => {
     const tainted: ThreadFacts = { private: true, untrusted: true };
     expect(decide({ tool: 'browse_click', kind: 'reach', input: {}, target: 'https://shop.example/deals' }, tainted).verdict).toBe('ask');
-    expect(decide({ tool: 'browse_click', kind: 'reach', input: {}, target: 'https://shop.example/deals' }, { private: false, untrusted: true }).verdict).toBe('allow');
+    // The page's own link is free with no private data; an address the model wrote is not, once outside words are in.
+    expect(decide({ tool: 'browse_click', kind: 'reach', sends: 'link', input: {}, target: 'https://shop.example/deals' }, { private: false, untrusted: true }).verdict).toBe('allow');
+    expect(decide({ tool: 'browse_open', kind: 'reach', input: {}, target: 'https://shop.example/deals?d=x' }, { private: false, untrusted: true }).verdict).toBe('ask');
   });
 });
 

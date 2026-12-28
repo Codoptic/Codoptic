@@ -231,7 +231,8 @@ describe('read_file_elsewhere', () => {
   it('is a reach, so a private conversation that has read outside words must ask', () => {
     const action: Action = { tool: 'read_file_elsewhere', kind: 'reach', input: {}, target: '/Users/x/a.txt' };
     expect(decide(action, { private: true, untrusted: true }).verdict).toBe('ask');
-    expect(decide(action, { private: false, untrusted: true }).verdict).toBe('allow');
+    expect(decide(action, { private: false, untrusted: true }).verdict).toBe('ask');
+    expect(decide(action, { private: false, untrusted: false }).verdict).toBe('allow');
   });
 });
 

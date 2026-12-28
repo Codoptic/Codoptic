@@ -380,7 +380,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       description: 'Type text into a field on the page in Tic’s browser. Never for passwords, card numbers, security codes or ID numbers: the person types those.',
       inputSchema: object({ ref: { type: 'string', description: 'The ref of the field, such as e4, from browse_read' }, text: { type: 'string' } }, ['ref', 'text']),
     },
-    describe: () => ({ kind: 'send', target: 'this page', preview: 'Type into a field on the page' }),
+    describe: () => ({ kind: 'send', once: true, target: 'this page', preview: 'Type into a field on the page' }),
     async assess(input): Promise<ToolAction> {
       const ref = refOf(input);
       const p = await current();
@@ -392,7 +392,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       if ((await holds(p)).length) return { kind: 'read', preview: 'Wait for the person to finish on the page first.' };
       if (!isField(fp)) return { kind: 'read', preview: 'That is not a text field.' };
       // A page can read a field as it is typed, so this sends words to that site before anything is pressed.
-      return { kind: 'reach', seen, target: p.url(), preview: `Type into "${fp.name || fp.tag}" on ${p.url()}: ${text(input.text, 500)}` };
+      return { kind: 'reach', sends: 'words', seen, target: p.url(), preview: `Type into "${fp.name || fp.tag}" on ${p.url()}: ${text(input.text, 500)}` };
     },
     async run(input, context) {
       const ref = refOf(input);
@@ -418,7 +418,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       description: 'Click a control on the page in Tic’s browser, by its ref from browse_read. Buttons that submit or act ask the person first.',
       inputSchema: object({ ref: { type: 'string', description: 'The ref of the control, such as e4, from browse_read' } }, ['ref']),
     },
-    describe: () => ({ kind: 'send', target: 'this page', preview: 'Press a button on the page' }),
+    describe: () => ({ kind: 'send', once: true, target: 'this page', preview: 'Press a button on the page' }),
     async assess(input): Promise<ToolAction> {
       const ref = refOf(input);
       const p = await current();
@@ -430,12 +430,12 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       const label = fp.name || fp.role;
       // A plain link is a navigation: it is judged as opening an address.
       const link = fp.tag === 'a' && fp.href ? publicWeb(fp.href) : null;
-      if (link) return { seen, kind: 'reach', target: link, preview: `Open "${label}": ${link}` };
-      if (fp.tag === 'a' && fp.href) return { seen, kind: 'send', target: hostOf(p.url()), preview: `Follow "${label}" to a link that is not a public web address` };
+      if (link) return { seen, kind: 'reach', sends: 'link', target: link, preview: `Open "${label}": ${link}` };
+      if (fp.tag === 'a' && fp.href) return { seen, kind: 'send', once: true, target: hostOf(p.url()), preview: `Follow "${label}" to a link that is not a public web address` };
       // A tab, menu item or disclosure that submits nothing may be changed freely.
       if (!fp.inForm && TOGGLE_ROLES.has(fp.role)) return { seen, kind: 'change', preview: `Choose "${label}"` };
       const title = await p.title();
-      return { seen, kind: 'send', target: hostOf(p.url()), preview: `Press "${label}" on the page "${title}" at ${p.url()}` };
+      return { seen, kind: 'send', once: true, target: hostOf(p.url()), preview: `Press "${label}" on the page "${title}" at ${p.url()}` };
     },
     async run(input, context) {
       const ref = refOf(input);

@@ -37,6 +37,13 @@ export interface Action {
   target?: string;
   /** Sent only to the person themself. */
   toOwner?: boolean;
+  /**
+   * For a reach, where the words go: only to the search service, to an address read off a page rather than written by the
+   * model, or typed into a site. Left out, it is an address the model wrote.
+   */
+  sends?: 'search' | 'link' | 'words';
+  /** One yes is for this once: the target is too broad to stand for later ones, as a button press on a whole site is. */
+  once?: boolean;
 }
 
 export interface ThreadFacts {
@@ -46,6 +53,8 @@ export interface ThreadFacts {
   untrusted: boolean;
   /** Addresses the person typed or a search returned, which may be opened even so. */
   knownAddresses?: ReadonlySet<string>;
+  /** Addresses a search or a page listed, as written: the model did not put them together. */
+  offeredAddresses?: ReadonlySet<string>;
 }
 
 /** A routine the person allowed once: this tool, on this target. */
@@ -68,8 +77,14 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (kind === 'read' || kind === 'note') return ALLOW;
   if (kind === 'change') return ALLOW;
   if (kind === 'reach') {
-    if (!thread.private) return ALLOW;
-    if (target && thread.knownAddresses?.has(target)) return ALLOW;
+    // Nothing private to carry out and nobody else's words asking for it.
+    if (!thread.private && !thread.untrusted) return ALLOW;
+    // A search goes to the search service, not to whoever wrote what was read.
+    if (action.sends === 'search' && !thread.private) return ALLOW;
+    if (action.sends !== 'words' && target && thread.knownAddresses?.has(target)) return ALLOW;
+    // After outside words, an address is free only if it was found as written: one the model put together may carry something out.
+    if (!thread.private && action.sends !== 'words' && (action.sends === 'link' || (target && thread.offeredAddresses?.has(asAddress(target))))) return ALLOW;
+    if (!thread.private) return ask(`${READ_SOMEONE_ELSE}, so check what would be sent before it goes.`);
     return ask(thread.untrusted
       ? `${READ_SOMEONE_ELSE} and holds your private data, and opening a new address could carry it out.`
       : 'This conversation holds your private data, and this sends words off your Mac.');
@@ -81,12 +96,22 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   // send and share
   if (toOwner && kind === 'send') return ALLOW;
   // A rule covers the people it names and no one else, whatever a tool reports as its target.
-  const allowed = target !== undefined && rules.some((rule) => rule.tool === action.tool && rule.target === target)
+  const allowed = !action.once && target !== undefined && rules.some((rule) => rule.tool === action.tool && rule.target === target)
     && addressesIn(action.input).every((address) => target.toLowerCase().includes(address));
   // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
   if (allowed && !thread.untrusted) return ALLOW;
   const why = kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
-  return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted);
+  return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
+}
+
+/** One spelling for an address, so a trailing slash or capital in the host is not a different one. */
+export function asAddress(value: string): string {
+  const bare = value.replace(/[.,;:!?]+$/, '');
+  try {
+    return new URL(bare).href;
+  } catch {
+    return bare;
+  }
 }
 
 /** Every email address written anywhere in a request, lower-cased. */

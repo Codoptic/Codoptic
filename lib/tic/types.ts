@@ -97,6 +97,8 @@ export interface Task {
   updatedAt: number;
   /** Written while the conversation held private data, so it only goes to a model on this Mac. */
   private?: boolean;
+  /** Noted from mail, messages, pages or files: its words are read only as other people's. */
+  outside?: boolean;
 }
 
 export interface Approval {

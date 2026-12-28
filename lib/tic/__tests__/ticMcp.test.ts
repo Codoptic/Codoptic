@@ -167,7 +167,7 @@ describe('mcpTools: what each tool may do', () => {
       },
     };
     const list = await mcpTools(deps(servers, [stdio('alpha')]));
-    expect(byName(list, 'mcp__alpha__look').describe({})).toEqual({ kind: 'reach', target: 'alpha/look', preview: expect.any(String) });
+    expect(byName(list, 'mcp__alpha__look').describe({})).toEqual({ kind: 'reach', once: true, target: 'alpha/look', preview: expect.any(String) });
     expect(byName(list, 'mcp__alpha__wipe').describe({}).kind).toBe('delete');
     expect(byName(list, 'mcp__alpha__plain').describe({})).toMatchObject({ kind: 'send', target: 'alpha/plain' });
     expect(byName(list, 'mcp__alpha__both').describe({}).kind).toBe('delete');

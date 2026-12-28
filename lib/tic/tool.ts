@@ -7,6 +7,10 @@ export interface ToolAction {
   kind: ActionKind;
   target?: string;
   toOwner?: boolean;
+  /** For a reach: where the words go. See the rules (policy.ts). */
+  sends?: 'search' | 'link' | 'words';
+  /** A yes here never becomes a standing one. */
+  once?: boolean;
   /** What will happen, shown when the person is asked. */
   preview?: string;
   /** Said as the reason when asking, where the kind's own sentence would mislead. */
@@ -33,6 +37,8 @@ export interface ToolContext {
   signal?: AbortSignal;
   /** The conversation holds private data: whatever is stored from it must be marked so, by code and not by the model. */
   private?: boolean;
+  /** The conversation holds words someone else wrote: what is noted from them stays marked as theirs. */
+  untrusted?: boolean;
 }
 
 export interface TicTool {

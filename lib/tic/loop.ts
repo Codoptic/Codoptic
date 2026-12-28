@@ -83,7 +83,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, seen: action.seen });
+    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, seen: action.seen });
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -94,6 +94,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
     await updateState(ticId, (state) => {
       for (const item of [...state.memory, ...state.tasks]) if (!before.has(item.id) && facts.private) item.private = true;
       for (const item of state.memory) if (!before.has(item.id) && facts.untrusted) item.origin = 'outside';
+      for (const item of state.tasks) if (!before.has(item.id) && facts.untrusted) item.outside = true;
     });
   }
   // Looking leaves no record: the log is of what changed something or left this Mac.
@@ -132,7 +133,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // Memory and tasks that came from private things go only where private things may go.
     // Memories from outside wait for the person to confirm them, so they are not put in the prompt.
     const memory = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private));
-    const tasks = state.tasks.filter((task) => facts.private || !task.private);
+    // A task noted from outside words is listed only once such words are in the conversation; until then it is a count.
+    const shown = state.tasks.filter((task) => facts.private || !task.private);
+    const tasks = shown.filter((task) => facts.untrusted || !task.outside);
+    const heldTasks = shown.filter((task) => task.status !== 'done' && !tasks.includes(task)).length;
     // A daily limit stops the model before it is called; approvals already given have run by now.
     const { dailyTokens, paused } = await readSettings(ticId);
     if (paused) return last;
@@ -146,7 +150,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(thread, { cloud: !facts.private });
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, earlier, feedback });
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
@@ -176,7 +180,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       // A tool that cannot say what it would do is treated as the most careful kind.
       const action = await (async () => tool.assess ? tool.assess(call.input) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const nowFacts = factsOf(segment(await readThread(ticId)));
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner }, nowFacts, (await readState(ticId)).rules);
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, (await readState(ticId)).rules);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });

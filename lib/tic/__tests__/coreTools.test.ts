@@ -67,13 +67,14 @@ const find = (tools: TicTool[], name: string): TicTool => {
 const ctx = { ticId: TIC, via: 'phone' as const };
 
 describe('core tool set', () => {
-  it('offers the eleven tools with snake_case names and object schemas', () => {
+  it('offers the twelve tools with snake_case names and object schemas', () => {
     const { tools } = fakes();
     expect(tools.map((tool) => tool.spec.name)).toEqual([
       'remember',
       'offer_choices',
       'forget_memory',
       'list_memory',
+      'list_tasks',
       'add_task',
       'update_task',
       'web_search',
@@ -98,6 +99,7 @@ describe('core tool set', () => {
       forget_memory: 'remember',
       offer_choices: 'read',
       list_memory: 'read',
+      list_tasks: 'read',
       search_history: 'read',
       add_task: 'note',
       update_task: 'note',
