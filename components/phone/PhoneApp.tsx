@@ -1,8 +1,8 @@
 'use client';
 
 import { useHeld } from './useHeld';
-import { Bell, BellOff, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Bell, BellOff, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
@@ -124,9 +124,13 @@ export function PhoneApp() {
         <div style={style} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
           <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
             <h1 className="text-[26px] font-bold leading-8 tracking-[-0.01em] text-ink-100">{TABS.find((item) => item.id === place.tab)!.label}</h1>
-            <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
+            <span className="flex items-center gap-1">
+              <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
+              {place.tab === 'sessions' && <IconButton icon={ChartNoAxesColumn} label="Analytics" tip="Analytics" className="!h-11 !w-11 shrink-0" onClick={() => go({ tab: 'more', run: null, settings: 'analytics' })} />}
+            </span>
           </header>
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
+            <NewVersion build={home?.build} />
             {place.tab === 'sessions' && <>
               <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'sessions', run: id })} />
               <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />
@@ -134,7 +138,7 @@ export function PhoneApp() {
                 {home.paused && <PauseAll paused live={live} onSaid={done} />}
                 <Sessions home={home} heldBy={heldBy} pause={!home.paused && home.runs.some((run) => run.live) ? <PauseAll paused={false} live={live} onSaid={done} /> : undefined} onNeed={(need) => (need.yours ? go({ ...place, run: need.runId }) : setNeed(need))} onOpen={(session) => go({ ...place, run: session.runId })} onNew={() => go({ tab: 'new', run: null })} />
                 <ScheduleLink onOpen={() => go({ tab: 'more', run: null, settings: 'schedules' })} />
-                <Today home={home} />
+                <Today home={home} onOpen={() => go({ tab: 'more', run: null, settings: 'analytics' })} />
               </div> : <Waiting onRetry={reconnect} />}
             </>}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} onSettings={(settings) => go({ tab: 'more', run: null, settings })} onProject={(project) => go({ tab: 'sessions', run: null, project: { ...project, view: 'files' } })} />}
@@ -162,9 +166,23 @@ export function PhoneApp() {
   );
 }
 
-function Today({ home: { today } }: { home: HomeView }) {
+/** An app left open on a phone keeps the screens it was loaded with: once the Mac runs a newer build, offer to load it. */
+export function NewVersion({ build }: { build?: string }) {
+  const loaded = useRef('');
+  if (build && !loaded.current) loaded.current = build;
+  if (!build || build === loaded.current) return null;
+  return (
+    <div role="status" className="mb-4 flex items-center gap-3 rounded-2xl border border-accent/60 bg-accent/10 py-2 pl-4 pr-2">
+      <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Codoptic was updated on your Mac.</p>
+      <Button tone="go" filled className="min-h-11" onClick={() => window.location.reload()}>Update</Button>
+    </div>
+  );
+}
+
+/** Today's use in one line, which opens the full history. */
+function Today({ home: { today }, onOpen }: { home: HomeView; onOpen: () => void }) {
   if (!today.runs) return null;
-  return <p className="text-[13px] leading-5 text-ink-400">Today: {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens{today.usd > 0 ? `, about ${money(today.usd)} (estimate)` : ''}.</p>;
+  return <button type="button" onClick={onOpen} className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-[13px] leading-5 text-ink-400 active:text-ink-200"><span>Today: {today.turns} {today.turns === 1 ? 'turn' : 'turns'}, {tokens(today.tokens)} tokens{today.usd > 0 ? `, about ${money(today.usd)} (estimate)` : ''}.</span><ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" /></button>;
 }
 
 /** One switch for every run and schedule. Shown while something runs, and for as long as everything is held. */
@@ -270,6 +288,11 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
   };
   return (
     <div className="space-y-8 pt-1">
+      <button type="button" onClick={() => onSettings('analytics')} className="flex min-h-16 w-full items-center gap-3.5 rounded-2xl border border-ink-700 px-4 text-left active:bg-ink-850">
+        <ChartNoAxesColumn size={24} aria-hidden className="shrink-0 text-accent" />
+        <span className="min-w-0 flex-1 py-2"><span className="block text-base font-semibold leading-6 text-ink-100">Analytics</span><span className="block truncate text-sm leading-5 text-ink-400">What you and your agents used</span></span>
+        <ChevronRight size={20} aria-hidden className="shrink-0 text-ink-500" />
+      </button>
       {access?.possible && <Access full={access.full} live={live} onSaid={onSaid} />}
       <Projects onOpen={onProject} />
       <section aria-labelledby="settings" className="space-y-3">

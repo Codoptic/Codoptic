@@ -122,7 +122,7 @@ export interface EarlierView { runId: string; items: FeedItem[]; /** There is on
 /** Totals for runs that started today, from the most recent runs on this Mac. */
 export interface TodayUsage { runs: number; turns: number; tokens: number; usd: number }
 
-export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage; /** The cursor for the next page of sessions, or null at the end. */ sessionsCursor?: string | null }
+export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage; /** Which build of the app sent this. */ build?: string; /** The cursor for the next page of sessions, or null at the end. */ sessionsCursor?: string | null }
 
 /** One line of what happened while the phone was away. */
 export interface RecapLine { runId: string; at: number; tone: FeedTone; text: string }

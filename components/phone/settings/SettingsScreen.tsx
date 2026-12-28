@@ -32,11 +32,11 @@ const PAGES = [
   { id: 'health', label: 'Health', hint: 'Checks, and what to do about each', icon: HeartPulse, page: HealthPage },
 ] as const;
 
-/** The list of settings pages, for More. */
+/** The list of settings pages, for More. Analytics is not a setting: More gives it its own place at the top. */
 export function SettingsLinks({ onOpen }: { onOpen: (page: SettingsPage) => void }) {
   return (
     <nav aria-label="Settings" className="divide-y divide-ink-700 rounded-2xl border border-ink-700">
-      {PAGES.map(({ id, label, hint, icon: Icon }) => (
+      {PAGES.filter(({ id }) => id !== 'analytics').map(({ id, label, hint, icon: Icon }) => (
         <button key={id} type="button" onClick={() => onOpen(id)} className="flex min-h-14 w-full items-center gap-3.5 px-4 text-left active:bg-ink-850">
           <Icon size={20} aria-hidden className="shrink-0 text-ink-400" />
           <span className="min-w-0 flex-1 py-2"><span className="block text-base leading-6 text-ink-100">{label}</span><span className="block truncate text-sm leading-5 text-ink-400">{hint}</span></span>

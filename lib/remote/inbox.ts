@@ -1,4 +1,5 @@
 import { screenState } from '@/lib/live-view/hub';
+import { buildId } from './build';
 import { isWatchingFinish } from './watchFinish';
 import { projectIdOf } from './projectId';
 import path from 'node:path';
@@ -154,5 +155,6 @@ export async function home(): Promise<HomeView> {
   // Looked up only for the few that ended in Plan mode and can still go on.
   const byRun = new Map(records.map((run) => [run.runId, run]));
   await Promise.all(runs.map(async (run) => { if (run.mode === 'plan' && run.canSay && !run.live && (await hasPlan(byRun.get(run.runId)!))) run.planReady = true; }));
-  return redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView;
+  // The build's id is added after redaction, which could take it for a secret.
+  return { ...(redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView), build: buildId() };
 }
