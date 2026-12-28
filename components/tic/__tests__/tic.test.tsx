@@ -176,7 +176,7 @@ describe('Tic screen: places', () => {
   it('ticks a task done, and only that', async () => {
     view = viewOf({ tasks: [{ id: 't1', title: 'Book the car service', status: 'open', createdAt: 1, updatedAt: 1 }] });
     await render();
-    await act(async () => { button('More')!.click(); });
+    await act(async () => { button('Tic menu')!.click(); });
     await act(async () => { menuRow('Tasks')!.click(); });
     const box = container.querySelector('ul[aria-label="Tasks"] input[type="checkbox"]') as HTMLInputElement;
     expect(box).toBeTruthy();
@@ -186,7 +186,7 @@ describe('Tic screen: places', () => {
 
   it('shows what to try in an empty Routines list', async () => {
     await render();
-    await act(async () => { button('More')!.click(); });
+    await act(async () => { button('Tic menu')!.click(); });
     await act(async () => { menuRow('Routines')!.click(); });
     expect(textOf()).toContain('Nothing runs by itself yet.');
   });
@@ -194,7 +194,7 @@ describe('Tic screen: places', () => {
   it('forgets a memory only after a second press', async () => {
     view = viewOf({ memory: [{ id: 'm1', text: 'Likes the 7 am train', at: 1, origin: 'you' }] });
     await render();
-    await act(async () => { button('More')!.click(); });
+    await act(async () => { button('Tic menu')!.click(); });
     await act(async () => { menuRow('Memory')!.click(); });
     await act(async () => { button('Forget: Likes the 7 am train')!.click(); });
     expect(calls.some((call) => call.method === 'POST')).toBe(false);

@@ -74,14 +74,14 @@ export function Header({ tic, tics, onPick, onNew, onPanel, onTalk, onHistory, o
         <IconButton icon={SquarePen} label="New chat" tip="New chat" disabled={busy} className="!h-11 !w-11 shrink-0" onClick={onFresh} />
         <IconButton icon={History} label="History" tip="History" className="!h-11 !w-11 shrink-0" onClick={onHistory} />
         <Menu
-          label="More"
+          label="Tic menu"
           width={240}
           items={[
             ...PANELS.map(({ id, label, icon }) => ({ id, label, icon, onSelect: () => onPanel(id) })),
             { id: 'pause', label: paused ? 'Resume Tic' : 'Pause Tic', icon: paused ? Play : Pause, separated: true, disabled: !live, onSelect: onPause },
           ]}
           trigger={(props) => (
-            <button {...props} type="button" aria-label="More" title="More" className="ui-target flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300">
+            <button {...props} type="button" aria-label="Tic menu" title="Tic menu" className="ui-target flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300">
               <Ellipsis size={20} aria-hidden />
             </button>
           )}
