@@ -97,10 +97,11 @@ describe('Tic Mac apps: acting', () => {
     expect(action.preview).toContain('Mail');
   });
 
-  it('treats typing into a field as a change, and scroll as a change too', async () => {
+  it('treats typed words as going out, a new line as sending, and scrolling as a change', async () => {
     const { client } = fakeMac();
     const act = tool(computerTools(true, { client }), 'mac_act');
-    expect(await act.assess!({ app: 'Mail', step: { action: 'type', ref: 'm6', text: 'sam@example.com' } })).toMatchObject({ kind: 'change', target: 'Mail' });
+    expect(await act.assess!({ app: 'Mail', step: { action: 'type', ref: 'm6', text: 'sam@example.com' } })).toMatchObject({ kind: 'reach', target: 'Mail' });
+    expect(await act.assess!({ app: 'Mail', step: { action: 'type', ref: 'm6', text: 'hi\n' } })).toMatchObject({ kind: 'send' });
     expect((await act.assess!({ app: 'Mail', step: { action: 'scroll', amount: 300 } })).kind).toBe('change');
   });
 

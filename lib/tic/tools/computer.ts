@@ -220,9 +220,12 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
         if (label === undefined) return { kind: 'read', preview: 'That control is not in the window. Look at the app again.' };
         judged.set(key(found.app, step.ref), label);
       }
-      return { kind: KIND[step.action], target: found.app.name, preview: describeStep(step, found.app.name, label) };
+      // Words typed into an app may sync or send: they count as going out, and a new line can press Send.
+      const typed = step.action === 'type' ? String((input.step as { text?: unknown }).text ?? '') : '';
+      const kind = step.action === 'type' ? (/[\r\n]/.test(typed) ? 'send' : 'reach') : KIND[step.action];
+      return { kind, target: found.app.name, preview: describeStep(step, found.app.name, label), seen: label };
     },
-    async run(input) {
+    async run(input, context) {
       if (!(await client.ready())) return fail(OFF);
       const step = stepOf(input.step);
       if (typeof step === 'string') return fail(step);
@@ -231,7 +234,7 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
       if (step.ref) {
         // The refs of the latest look are the ones the app uses, so the line is checked again just before the step.
         const now = refLine(await client.read(found.app), step.ref);
-        if (now === undefined || now !== judged.get(key(found.app, step.ref))) return fail('The window changed since the step was checked. Look at the app again first.');
+        if (now === undefined || now !== (context.seen ?? judged.get(key(found.app, step.ref)))) return fail('The window changed since the step was checked. Look at the app again first.');
       }
       await client.act(found.app, step);
       const after = await client.read(found.app);

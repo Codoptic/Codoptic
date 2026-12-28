@@ -358,7 +358,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
         const instruction = text(input.instruction, INSTRUCTION_MAX);
         const project = name ? await projectNamed(name).catch(() => undefined) : undefined;
         const where = project ? `the project ${project.name} (folder ${project.rootPath})` : `the project ${name} (no project with that name was found)`;
-        return { kind: 'delete', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.\n\n${instruction}` } satisfies ToolAction;
+        return { kind: 'delete', why: 'It can change your files and run commands.', target: project?.rootPath ?? name, preview: `Hand this task to the coding agent on ${where}. It can change files and run commands.\n\n${instruction}` } satisfies ToolAction;
       },
       async run(input, context) {
         try {

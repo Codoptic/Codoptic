@@ -2,6 +2,7 @@ import { notThePhone, phoneCaller } from '@/lib/remote/gate';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { performTicAction, TicActionSchema, ticView } from '@/lib/tic/api';
+import { confirmId } from '@/lib/tic/confirmId';
 import { needsPasskey } from '@/lib/tic/phoneConfirm';
 
 export const runtime = 'nodejs';
@@ -22,7 +23,8 @@ export async function POST(req: Request) {
   if (!parsed.success) return Response.json({ ok: false, error: 'That is not something Tic can do.' }, { status: 400 });
   if (await needsPasskey(parsed.data)) {
     const confirmed = caller.confirmed ? decodeURIComponent(caller.confirmed) : null;
-    if (!confirmed || typeof toolCallId !== 'string' || toolCallId !== confirmed) {
+    // The confirmation was made for this exact action, so it cannot be spent on a different one.
+    if (!confirmed || typeof toolCallId !== 'string' || toolCallId !== confirmed || toolCallId !== (await confirmId(body))) {
       return Response.json({ ok: false, error: 'Confirm this with your passkey.', code: 'confirm' }, { status: 403 });
     }
   }

@@ -58,6 +58,8 @@ interface PairingFile {
   hash: string;
   expiresAt: number;
   wrong: number;
+  /** Wrong tries by each chat, so a stranger guessing cannot lock the owner out. */
+  by?: Record<string, number>;
 }
 
 interface TelegramUser { id: number; is_bot?: boolean; username?: string }
@@ -174,10 +176,12 @@ export async function startPairing(ticId: string, options: Partial<TelegramDeps>
 }
 
 /** Checks a code typed in Telegram. Counts wrong tries; the pairing locks after five. */
-async function checkPairing(ticId: string, typed: string, deps: TelegramDeps): Promise<'ok' | 'wrong' | 'expired' | 'locked' | 'none'> {
+async function checkPairing(ticId: string, typed: string, chatId: number, deps: TelegramDeps): Promise<'ok' | 'wrong' | 'expired' | 'locked' | 'none'> {
   const file = await readJsonFile<PairingFile>(pairingFile(ticId));
   if (!file) return 'none';
-  if (file.wrong >= PAIRING_TRIES) return 'locked';
+  const tried = file.by?.[chatId] ?? 0;
+  // Five a chat, and fifty in all against guessing from many chats.
+  if (tried >= PAIRING_TRIES || file.wrong >= PAIRING_TRIES * 10) return 'locked';
   if (file.expiresAt <= deps.now()) return 'expired';
   const salt = Buffer.from(file.salt, 'hex');
   const expected = Buffer.from(file.hash, 'hex');
@@ -187,8 +191,9 @@ async function checkPairing(ticId: string, typed: string, deps: TelegramDeps): P
     return 'ok';
   }
   file.wrong += 1;
+  file.by = { ...file.by, [chatId]: tried + 1 };
   await writeJsonFile(pairingFile(ticId), file);
-  return file.wrong >= PAIRING_TRIES ? 'locked' : 'wrong';
+  return tried + 1 >= PAIRING_TRIES ? 'locked' : 'wrong';
 }
 
 /** Splits text into pieces Telegram accepts. Counts characters, not bytes, so no emoji is cut in half. */
@@ -238,7 +243,7 @@ export async function telegramStatus(ticId: string, options: Partial<TelegramDep
     configured: !!token,
     paired: settings.telegram?.chatId !== undefined,
     state,
-    pairing: { pending, ...(pairing ? { expiresAt: pairing.expiresAt } : {}), ...(pairing && pairing.wrong >= PAIRING_TRIES ? { locked: true } : {}) },
+    pairing: { pending, ...(pairing ? { expiresAt: pairing.expiresAt } : {}), ...(pairing && pairing.wrong >= PAIRING_TRIES * 10 ? { locked: true } : {}) },
     ...(live?.username ? { username: live.username } : {}),
     ...(live?.lastError ? { lastError: live.lastError } : {}),
   };
@@ -281,7 +286,7 @@ async function tryPairing(ticId: string, token: string, message: TelegramMessage
   const parts = (message.text ?? '').trim().split(/\s+/);
   if (parts[0] !== '/start' || parts.length !== 2) return;
   const chatId = message.chat.id;
-  const verdict = await checkPairing(ticId, parts[1] ?? '', deps);
+  const verdict = await checkPairing(ticId, parts[1] ?? '', chatId, deps);
   if (verdict === 'ok') {
     await saveSettings(ticId, { telegram: { on: true, chatId } });
     await sendText(deps, token, chatId, 'Paired. Tic will answer here.');

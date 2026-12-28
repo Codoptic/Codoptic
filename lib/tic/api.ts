@@ -15,7 +15,8 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('fresh'), tic: id }).strict(),
   z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
-  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.partial() }).strict(),
+  // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
+  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, email: true, google: true }).partial() }).strict(),
   z.object({ do: z.literal('saveTic'), tic: id.optional(), name: z.string().trim().min(1).max(40), colour, about: z.string().max(4_000) }).strict(),
   z.object({ do: z.literal('removeTic'), tic: id }).strict(),
   z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),

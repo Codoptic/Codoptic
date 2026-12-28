@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TicAction } from '@/lib/tic/api';
+import { confirmId } from '@/lib/tic/confirmId';
 import type { TicView } from '@/lib/tic/service';
 
 export type TicReply = { ok: true; tic?: string } | { ok: false; error: string };
@@ -20,7 +21,7 @@ export interface TicLive {
 }
 
 /** Reads a Tic and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
-export function useTic(endpoint: string, picked: string | null, onUnauthorised?: () => void): TicLive {
+export function useTic(endpoint: string, picked: string | null, onUnauthorised?: () => void, confirm?: (request: string) => Promise<string | null>): TicLive {
   const [view, setView] = useState<TicView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const pickedRef = useRef(picked);
@@ -30,6 +31,9 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
   const seq = useRef(0);
   const unauthorised = useRef(onUnauthorised);
   unauthorised.current = onUnauthorised;
+
+  const asks = useRef(confirm);
+  asks.current = confirm;
 
   const urlFor = useCallback((id: string | null | undefined) => (id ? `${endpoint}?tic=${encodeURIComponent(id)}` : endpoint), [endpoint]);
 
@@ -56,9 +60,18 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     sentAt.current = Date.now();
     let reply: TicReply;
     try {
-      const response = await fetch(urlFor(action.tic), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action) });
+      const send = (body: unknown) => fetch(urlFor(action.tic), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      let response = await send(action);
       if (response.status === 401) { unauthorised.current?.(); return { ok: false, error: 'Unlock Codoptic to go on.' }; }
-      const body = (await response.json().catch(() => null)) as TicReply | null;
+      let body = (await response.json().catch(() => null)) as (TicReply & { code?: string }) | null;
+      // Spending, deleting and opening new access need the passkey on the phone: ask, then send the same action again.
+      if (body?.code === 'confirm' && asks.current) {
+        const toolCallId = await confirmId(action);
+        const refused = await asks.current(toolCallId);
+        if (refused) return { ok: false, error: refused };
+        response = await send({ ...action, toolCallId });
+        body = (await response.json().catch(() => null)) as TicReply | null;
+      }
       reply = body && typeof body.ok === 'boolean' ? body : { ok: false, error: 'Tic did not answer. Nothing was changed.' };
     } catch {
       reply = { ok: false, error: "Can't reach Tic. Nothing was sent." };

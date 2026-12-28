@@ -232,15 +232,17 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   };
   /** Only a window already open: judging never opens one. */
   const current = async (): Promise<PageDriver | null> => (window ? (await window).page : null);
-  const judge = (ref: string, fp: Fingerprint) => {
+  const judge = (ref: string, fp: Fingerprint): string => {
     if (judged.size > 500) judged.clear();
     judged.set(ref, JSON.stringify(fp));
+    return JSON.stringify(fp);
   };
   /** Runs an action on the element that was judged, or says why not. */
-  const sameElement = async (p: PageDriver, ref: string): Promise<Fingerprint | string> => {
+  const sameElement = async (p: PageDriver, ref: string, shown?: string): Promise<Fingerprint | string> => {
     const fp = await p.inspect(ref);
     if (!fp) return 'That control is not on the page any more. Read the page again.';
-    if (judged.get(ref) !== JSON.stringify(fp)) return 'The control changed since it was checked. Read the page again.';
+    // What the person approved counts, not a newer look at the same ref.
+    if ((shown ?? judged.get(ref)) !== JSON.stringify(fp)) return 'The control changed since it was checked. Read the page again.';
     return fp;
   };
   const guard = async <T>(work: () => Promise<T>): Promise<T> => {
@@ -309,20 +311,20 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       if (!ref || !p) return { kind: 'read', preview: 'Open a page and read it first.' };
       const fp = await p.inspect(ref);
       if (!fp) return { kind: 'read', preview: 'That control is not on the page any more.' };
-      judge(ref, fp);
+      const seen = judge(ref, fp);
       if (isSensitive(fp)) return { kind: 'never', preview: 'A password, card or ID field: the person types this themselves.' };
       if (!isField(fp)) return { kind: 'read', preview: 'That is not a text field.' };
       // A page can read a field as it is typed, so this sends words to that site before anything is pressed.
-      return { kind: 'reach', target: p.url(), preview: `Type into "${fp.name || fp.tag}" on ${p.url()}: ${text(input.text, 500)}` };
+      return { kind: 'reach', seen, target: p.url(), preview: `Type into "${fp.name || fp.tag}" on ${p.url()}: ${text(input.text, 500)}` };
     },
-    async run(input) {
+    async run(input, context) {
       const ref = refOf(input);
       if (!ref) return fail('No such field. Read the page again.');
       return guard(async () => {
         const p = await page();
         const seen = await p.inspect(ref);
         if (seen && isSensitive(seen)) return fail('Tic does not type passwords, card or ID numbers. The person types those in the Tic window.');
-        const fp = await sameElement(p, ref);
+        const fp = await sameElement(p, ref, context.seen);
         if (typeof fp === 'string') return fail(fp);
         if (!isField(fp)) return fail('That is not a text field.');
         await p.fill(ref, text(input.text, 5_000));
@@ -344,23 +346,23 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
       if (!ref || !p) return { kind: 'read', preview: 'Open a page and read it first.' };
       const fp = await p.inspect(ref);
       if (!fp) return { kind: 'read', preview: 'That control is not on the page any more.' };
-      judge(ref, fp);
+      const seen = judge(ref, fp);
       const label = fp.name || fp.role;
       // A plain link is a navigation: it is judged as opening an address.
       const link = fp.tag === 'a' && fp.href ? publicWeb(fp.href) : null;
-      if (link) return { kind: 'reach', target: link, preview: `Open "${label}": ${link}` };
-      if (fp.tag === 'a' && fp.href) return { kind: 'send', target: hostOf(p.url()), preview: `Follow "${label}" to a link that is not a public web address` };
+      if (link) return { seen, kind: 'reach', target: link, preview: `Open "${label}": ${link}` };
+      if (fp.tag === 'a' && fp.href) return { seen, kind: 'send', target: hostOf(p.url()), preview: `Follow "${label}" to a link that is not a public web address` };
       // A tab, menu item or disclosure that submits nothing may be changed freely.
-      if (!fp.inForm && TOGGLE_ROLES.has(fp.role)) return { kind: 'change', preview: `Choose "${label}"` };
+      if (!fp.inForm && TOGGLE_ROLES.has(fp.role)) return { seen, kind: 'change', preview: `Choose "${label}"` };
       const title = await p.title();
-      return { kind: 'send', target: hostOf(p.url()), preview: `Press "${label}" on the page "${title}" at ${p.url()}` };
+      return { seen, kind: 'send', target: hostOf(p.url()), preview: `Press "${label}" on the page "${title}" at ${p.url()}` };
     },
-    async run(input) {
+    async run(input, context) {
       const ref = refOf(input);
       if (!ref) return fail('No such control. Read the page again.');
       return guard(async () => {
         const p = await page();
-        const fp = await sameElement(p, ref);
+        const fp = await sameElement(p, ref, context.seen);
         if (typeof fp === 'string') return fail(fp);
         if (fp.tag === 'a' && fp.href && !publicWeb(fp.href)) return fail('That link is not a public web address.');
         await p.click(ref);

@@ -9,6 +9,10 @@ export interface ToolAction {
   toOwner?: boolean;
   /** What will happen, shown when the person is asked. */
   preview?: string;
+  /** Said as the reason when asking, where the kind's own sentence would mislead. */
+  why?: string;
+  /** A mark of the thing judged, such as a button's fingerprint, handed back to run. */
+  seen?: string;
 }
 
 export interface ToolOutcome {
@@ -20,6 +24,8 @@ export interface ToolOutcome {
 }
 
 export interface ToolContext {
+  /** What the person was shown a moment ago, as the tool marked it: it must still be that when the step runs. */
+  seen?: string;
   ticId: string;
   via: Via;
   signal?: AbortSignal;

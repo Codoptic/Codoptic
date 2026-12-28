@@ -4,6 +4,8 @@ import { readSettings } from './settings';
 import { readState } from './store';
 
 export async function needsPasskey(action: TicAction): Promise<boolean> {
+  // Removing a Tic throws away its memory and conversation.
+  if (action.do === 'removeTic') return true;
   if (action.do === 'answer') {
     if (!action.yes) return false;
     if (action.remember) return true;
@@ -12,8 +14,9 @@ export async function needsPasskey(action: TicAction): Promise<boolean> {
   }
   if (action.do === 'settings') {
     const now = await readSettings(action.tic);
-    const opens = (['apple', 'google', 'email', 'telegram', 'mac'] as const).some((source) => action.change[source]?.on && !now[source]?.on);
-    return opens || (action.change.localEndpoint !== undefined && action.change.localEndpoint !== now.localEndpoint);
+    const opens = (['apple', 'mac'] as const).some((source) => action.change[source]?.on && !now[source]?.on);
+    const rewired = (['telegram', 'email', 'google'] as const).some((source) => action.change[source as keyof typeof action.change] !== undefined);
+    return opens || rewired || (action.change.localEndpoint !== undefined && action.change.localEndpoint !== now.localEndpoint);
   }
   return false;
 }

@@ -1,10 +1,11 @@
 /** A line for every action that changed something, left this Mac or was refused. */
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { inTurn, ticFolder } from './store';
+import { inTurn, ticFolder, ticRoot } from './store';
 import type { AuditRow } from './types';
 
-const file = (ticId: string) => path.join(ticFolder(ticId), 'audit.jsonl');
+/** Kept beside the Tics, not inside one, so removing a Tic leaves the record of what it did. */
+const file = (ticId: string) => path.join(ticRoot(), 'audit', `${path.basename(ticFolder(ticId))}.jsonl`);
 
 export function writeAudit(ticId: string, row: AuditRow): Promise<void> {
   return inTurn(file(ticId), async () => {

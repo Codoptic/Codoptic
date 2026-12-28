@@ -133,7 +133,7 @@ export function PhoneApp() {
           </header>}
           {place.tab === 'tic' ? (
             <main className="flex min-h-0 flex-1 flex-col">
-              <TicScreen endpoint="/api/phone/tic" live={live} transcribe={phoneTranscribe} onUnauthorised={() => location.reload()} className="min-h-0 flex-1" />
+              <TicScreen endpoint="/api/phone/tic" live={live} transcribe={phoneTranscribe} onUnauthorised={() => location.reload()} confirm={confirmWithPasskey} className="min-h-0 flex-1" />
             </main>
           ) : (
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>

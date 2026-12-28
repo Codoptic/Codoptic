@@ -71,6 +71,8 @@ export interface Approval {
   input: Record<string, unknown>;
   target?: string;
   digest: string;
+  /** The tool's mark of what was judged; run is refused if it no longer matches. */
+  seen?: string;
   /** What will happen, in words the person can check: recipient and text, or item and total. */
   preview: string;
   why: string;

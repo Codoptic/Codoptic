@@ -153,7 +153,7 @@ describe('pairing', () => {
     expect(paired.of('sendMessage')[0]!.body).toMatchObject({ chat_id: OWNER, text: 'Paired. Tic will answer here.' });
   });
 
-  it('locks after five wrong tries, even with the right code afterwards', async () => {
+  it('locks a chat after five wrong tries, even with the right code from it afterwards, but not the owner', async () => {
     const { code } = await startPairing(TIC, deps());
     const wrong = Array.from({ length: 5 }, (_, i) => privateMessage(20 + i, STRANGER, '/start ZZZZZZZZ'));
     const telegram = servingBatches([[...wrong, privateMessage(30, STRANGER, `/start ${code}`)]]);
@@ -163,7 +163,6 @@ describe('pairing', () => {
     await until(() => telegram.of('getUpdates').length >= 2);
     expect((await readSettings(TIC)).telegram?.chatId).toBeUndefined();
     const status = await telegramStatus(TIC, deps());
-    expect(status.pairing.locked).toBe(true);
     expect(status.paired).toBe(false);
   });
 

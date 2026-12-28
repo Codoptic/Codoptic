@@ -36,12 +36,14 @@ export function recent(entries: readonly Entry[], budget = CONTEXT_CHARS): Entry
 const ADDRESS = /https?:\/\/[^\s<>"'`)\]]+/g;
 
 export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddresses: Set<string> } {
+  const untrusted = entries.some((entry) => entry.untrusted);
   const known = new Set<string>();
   for (const entry of entries) {
     if (entry.role === 'you' && !entry.untrusted) for (const address of entry.text.match(ADDRESS) ?? []) known.add(address);
-    for (const address of entry.addresses ?? []) known.add(address);
+    // A link a page or a mail offered is not one the person chose.
+    if (!untrusted) for (const address of entry.addresses ?? []) known.add(address);
   }
-  return { private: entries.some((entry) => entry.private), untrusted: entries.some((entry) => entry.untrusted), knownAddresses: known };
+  return { private: entries.some((entry) => entry.private), untrusted, knownAddresses: known };
 }
 
 const INTERRUPTED = 'No result: Codoptic stopped before this finished. It may or may not have happened, so check before doing it again.';

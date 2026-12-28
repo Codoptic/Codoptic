@@ -68,9 +68,11 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (kind === 'read' || kind === 'note') return ALLOW;
   if (kind === 'change') return ALLOW;
   if (kind === 'reach') {
-    if (!thread.private || !thread.untrusted) return ALLOW;
+    if (!thread.private) return ALLOW;
     if (target && thread.knownAddresses?.has(target)) return ALLOW;
-    return ask(`${READ_SOMEONE_ELSE} and holds your private data, and opening a new address could carry it out.`);
+    return ask(thread.untrusted
+      ? `${READ_SOMEONE_ELSE} and holds your private data, and opening a new address could carry it out.`
+      : 'This conversation holds your private data, and this sends words off your Mac.');
   }
   if (kind === 'remember') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check what Tic is about to remember.`) : ALLOW;
   if (kind === 'routine') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check this routine before it runs by itself.`) : ALLOW;

