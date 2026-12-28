@@ -400,6 +400,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
                   <span className="break-all text-xs text-ink-400">{s.address}</span>
                   <span className="text-xs text-ink-400">
                     {s.date ?? 'No date'}
+                    {s.truncated ? ' · Cut short: only the start of the page was read' : ''}
                   </span>
                 </button>
               </li>
@@ -477,6 +478,7 @@ function Detail({
       <p className="text-xs text-ink-400">
         {source.date ?? 'No date'} · {sourceStatus(source)}
       </p>
+      {source.truncated ? <p className="text-xs text-ink-400">Cut short: only the start of the page was read.</p> : null}
       {source.error ? <p className="text-xs text-ink-400">{source.error}</p> : null}
       {quotes.length ? <p className="pt-1 text-ink-400">Quoted in the report</p> : null}
       {quotes.map((f) => (

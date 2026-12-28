@@ -103,6 +103,13 @@ describe('ReportView', () => {
     }
   });
 
+  it('says when only the start of a page was read', () => {
+    const el = render(record({ sources: [{ n: 1, kind: 'web', title: 'Long report', address: 'https://a.test/long', date: '2026-03-02', status: 'read', passages: 'Latency fell 40%.', lanes: ['L1'], truncated: true }] }));
+    expect(el.textContent).toMatch(/cut short|only the start/i);
+    act(() => buttonNamed(el, 'Source 1')?.click());
+    expect(el.textContent).toMatch(/cut short|only the start/i);
+  });
+
   it('shows a source title as text, never as markup', () => {
     const el = render(record());
     expect(el.querySelector('img')).toBeNull();
