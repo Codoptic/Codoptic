@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ExternalLink, ListChecks, Square } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { webAddress } from '@/lib/security/webAddress';
 import { stopReview, type BoardReview, type Finding, type ProjectChoice } from './runsApi';
 import type { Act } from './RunList';
@@ -30,6 +31,14 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
   const [ruledOut, setRuledOut] = useState(false);
   const shown = review.findings.filter((finding) => finding.ruling !== 'dismissed');
   const dismissed = review.findings.filter((finding) => finding.ruling === 'dismissed');
+  const progress = `${review.stage}:${review.reviewers.answered}:${review.findings.length}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (review.state !== 'working') return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [review.state, progress]);
   return (
     <li className="border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
@@ -51,6 +60,7 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
             {review.projectName} · {fileCount(review.files.length)} · {review.reviewers.answered} of {review.reviewers.asked} reviewers answered · started {when(review.createdAt)}
             {review.state === 'working' && ` · ${review.stage}`}
           </p>
+          {review.state === 'working' && takingAWhile && <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>}
           {review.error && <p className="mt-1 text-[13px] text-danger">{review.error}</p>}
           {review.notReviewed.length > 0 && <p className="mt-1 text-[13px] text-warn">Too large to review: {review.notReviewed.join(', ')}</p>}
         </div>

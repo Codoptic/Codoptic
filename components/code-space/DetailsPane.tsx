@@ -2,7 +2,7 @@
 
 import { BookOpen, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, FileDiff, Folder, GitBranch, GitPullRequest, GitPullRequestCreate, LoaderCircle, NotebookPen, Plug, RefreshCw, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Button, IconButton } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { fetchToolServers, type ToolServerList } from '@/lib/code-space/client/toolServersRequests';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { ProjectDetails, PullRequest } from '@/lib/code-space/runtime/projectDetails';
@@ -121,7 +121,7 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
               </a>
             )}
             {git.onGitHub && toSend && (pull === null || pull?.state === 'merged' || pull?.state === 'closed') && (
-              <Button icon={GitPullRequestCreate} tone="go" className="mt-2" disabled={busy} onClick={() => onAsk('Commit the changes that belong together with a clear message, push them on a branch of their own, and open a pull request that says what changed and how it was checked. Leave out files that are not part of this work.')}>Create a pull request</Button>
+              <IconButton icon={GitPullRequestCreate} tone="go" className="mt-2" disabled={busy} label="Create a pull request" tip="Create a pull request" onClick={() => onAsk('Commit the changes that belong together with a clear message, push them on a branch of their own, and open a pull request that says what changed and how it was checked. Leave out files that are not part of this work.')} />
             )}
           </>
         ) : details ? <Row icon={GitBranch} label="Not a git repository" value="Start one" onClick={() => onAsk('Make this folder a git repository: add a .gitignore that fits the project, then commit what is here.')} /> : <Row icon={LoaderCircle} label="Looking…" />}

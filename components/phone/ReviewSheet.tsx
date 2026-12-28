@@ -3,6 +3,7 @@
 import { Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { Waiting } from './parts';
 
 export interface PhoneFinding {
@@ -46,6 +47,14 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
     const timer = setInterval(() => { if (!document.hidden) void load(); }, 1_000);
     return () => clearInterval(timer);
   }, [load, review?.state]);
+  const progress = review ? `${review.stage}:${review.reviewers.answered}:${review.findings.length}` : '';
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (review?.state !== 'working') return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [review?.state, progress]);
   const stop = async () => {
     await fetch(`/api/phone/reviews/${encodeURIComponent(id)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ stop: true }) }).catch(() => null);
     await load();
@@ -58,6 +67,7 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
       {review && (
         <div className="space-y-3">
           <p role="status" className="text-sm text-ink-400">{review.state === 'working' ? review.stage : review.state === 'done' ? 'Finished' : review.state === 'stopped' ? 'Stopped' : 'Failed'} · {review.reviewers.answered} of {review.reviewers.asked} reviewers answered · {review.files.length} {review.files.length === 1 ? 'file' : 'files'}</p>
+          {review.state === 'working' && takingAWhile && <p role="status" className="text-sm text-ink-400">The model is taking a while. You can stop it.</p>}
           {review.error && <p className="text-sm text-danger">{review.error}</p>}
           {review.notReviewed.length > 0 && <p className="text-sm text-warn">Too large to review: {review.notReviewed.join(', ')}</p>}
           {shown.length > 0 && (
