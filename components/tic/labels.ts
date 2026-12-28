@@ -1,7 +1,7 @@
 /** Words and small helpers the Tic screens share. Plain, short words: these are read by the person. */
 import type { ActionKind } from '@/lib/tic/policy';
 import type { AuditRow, TicColour, Via } from '@/lib/tic/types';
-import type { RoutineRun } from '@/lib/tic/types';
+import type { RoutineRun, Watch } from '@/lib/tic/types';
 
 /** The short label on an approval: what kind of thing it will do. */
 export const KIND_WORDS: Record<ActionKind, string> = {
@@ -58,6 +58,9 @@ const TOOL_WORDS: Record<string, string> = {
   create_routine: 'Set a routine',
   list_routines: 'Looked at routines',
   remove_routine: 'Removed a routine',
+  add_watch: 'Set a watch',
+  list_watches: 'Looked at watches',
+  remove_watch: 'Removed a watch',
 };
 
 /** A tool's name in plain words. An unknown tool gets its name tidied, never shown raw with its underscores. */
@@ -154,3 +157,14 @@ export const LOOK_CHOICES = [
   { id: 'tick', label: 'Tick', hint: 'A tick mark with a face' },
   { id: 'pip', label: 'Pip', hint: 'A soft shape with a little antenna' },
 ] as const;
+
+const WATCH_ACCOUNT: Record<'gmail' | 'apple' | 'tic', string> = { gmail: 'Gmail', apple: 'Mac Mail', tic: 'Tic’s mailbox' };
+
+/** What a watch looks for, in plain words. */
+export function watchWords(watch: Watch): string {
+  const source = watch.source;
+  if (source.kind === 'page') return `Page: ${source.url}`;
+  const who = source.sender ? `from ${source.sender}` : '';
+  const about = source.subject ? `about ${source.subject}` : '';
+  return [`${WATCH_ACCOUNT[source.account]}`, who, about].filter(Boolean).join(' · ');
+}

@@ -6,6 +6,19 @@ import { foldOldMessages } from './foldOldMessages';
 import { codopticEnv, collectPoolKeys, POOL_PREFIXES } from './keyPool';
 import { processShared } from '@/lib/processShared';
 import { hasPictures, picturesAsText } from './picturesAsText';
+import { raceFirstAnswer } from './raceStreams';
+
+/**
+ * Silence from NVIDIA's direct route before the same model is also asked through the gateway. Measured 27 Dec 2026 on the local
+ * FreeRouter: direct NIM answered in 0.8 to 2.3 s on a short prompt and 6 to 11 s on a 4,000-token context, so 20 s is past any
+ * healthy start. FREE_ROUTER_HEDGE_MS overrides it.
+ */
+const HEDGE_MS_DEFAULT = 20_000;
+function hedgeMs(): number {
+  const raw = codopticEnv().FREE_ROUTER_HEDGE_MS?.trim();
+  const value = raw ? Number(raw) : NaN;
+  return Number.isFinite(value) && value >= 0 ? value : HEDGE_MS_DEFAULT;
+}
 
 export const FREE_ROUTER_DEFAULT_BASE_URL = 'https://free-router-mauve.vercel.app/v1';
 
@@ -138,24 +151,47 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
     return super.knownUnservable(model) ? FULL_ROUNDS : 1;
   }
 
+  /**
+   * NVIDIA first. If NVIDIA has sent nothing but progress after HEDGE_MS, the same model is asked through the gateway as well,
+   * and whichever answers first is kept (the other is aborted and its events are dropped). A direct failure before any answer
+   * goes straight to the gateway, as before.
+   */
   protected override async *streamOnce(params: ChatWithToolsParams, lastRung = true): AsyncIterable<ChatWithToolsStreamEvent> {
     const id = this.directIdOf(params.model);
-    for (let left = id ? this.directRounds(params.model) : 0; id && left > 0; left -= 1) {
+    if (!id) {
+      yield* super.streamOnce(params, lastRung);
+      return;
+    }
+    yield* raceFirstAnswer(
+      [
+        { open: (signal) => this.directStream(params, id, signal) },
+        { open: (signal) => super.streamOnce({ ...params, signal }, lastRung) },
+      ],
+      {
+        hedgeAfterMs: hedgeMs(),
+        signal: params.signal,
+        hedgeNote: `${id} has not answered in ${Math.round(hedgeMs() / 1000)} s; asking through FreeRouter as well.`,
+      },
+    );
+  }
+
+  /** NVIDIA's direct stream for one model, with the 429 waits and the rest after a failure (the caller falls back). */
+  private async *directStream(params: ChatWithToolsParams, id: string, signal: AbortSignal): AsyncGenerator<ChatWithToolsStreamEvent> {
+    for (let left = this.directRounds(params.model); left > 0; left -= 1) {
       try {
-        yield* this.nvidia!.chatWithToolsStream({ ...params, model: id });
+        yield* this.nvidia!.chatWithToolsStream({ ...params, model: id, signal });
         return;
       } catch (err) {
-        // Text already shown cannot be taken back, and a stopped run stays stopped.
-        if (params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
+        // A route that lost the race, a stopped run and text already shown are never retried here.
+        if (signal.aborted || params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
         if (left > 1 && (err as { status?: number }).status === 429) {
-          await delay(FULL_WAIT_MS, undefined, { signal: params.signal });
+          await delay(FULL_WAIT_MS, undefined, { signal });
           continue;
         }
-        left = 0;
         yield { type: 'status', message: this.restDirect(id, err) ? `NVIDIA did not answer for ${id}; asking through FreeRouter.` : `NVIDIA's keys are busy; asking for ${id} through FreeRouter this once.` };
+        throw err;
       }
     }
-    yield* super.streamOnce(params, lastRung);
   }
 
   protected override async postJson(body: Record<string, unknown>, signal?: AbortSignal, lastRung = true): Promise<unknown> {

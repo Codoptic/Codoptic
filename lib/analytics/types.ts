@@ -96,3 +96,82 @@ export interface BudgetUse {
   /** When the span starts again, in milliseconds. */
   resetsAt: number;
 }
+
+/**
+ * Other agents' own logs on this Mac, read only when the person turns a source on. Counts only: a day, an agent, a model, a project
+ * folder name and a hashed session id. Never a message, prompt, file content or command.
+ */
+export const IMPORT_SOURCES = ['claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'antigravity'] as const;
+export type ImportSourceId = (typeof IMPORT_SOURCES)[number];
+
+/** `tokens`: the log gives token counts. `activity`: the log gives sessions and days only. `none`: nothing is read yet. */
+export type ImportMeasure = 'tokens' | 'activity' | 'none';
+
+export interface ImportScanState {
+  status: 'idle' | 'queued' | 'scanning';
+  filesDone: number;
+  filesTotal: number;
+  startedAt?: number;
+  lastScanAt?: number;
+  lastScanMs?: number;
+  /** Files read in the last scan, and files skipped because their size and time had not changed. */
+  lastFilesRead?: number;
+  lastFilesCached?: number;
+  lastError?: string;
+}
+
+export interface ImportSourceStatus {
+  id: ImportSourceId;
+  name: string;
+  /** The folder as the person sees it on this Mac, with the home folder as ~. */
+  folder: string;
+  /** `ready`: can be turned on. `not_found`: the folder has no logs here. `not_yet`: the format is not read yet. */
+  availability: 'ready' | 'not_found' | 'not_yet';
+  /** Why, in words for the person, when it cannot be turned on. */
+  reason?: string;
+  measure: ImportMeasure;
+  enabled: boolean;
+  /** Stored rows for this source (day, model and session counts). */
+  rows: number;
+  firstDay?: string;
+  lastDay?: string;
+  scan: ImportScanState;
+}
+
+export interface ImportAgentTotals {
+  agent: AgentId;
+  name: string;
+  measure: ImportMeasure;
+  /** Input and output together, as the rest of Analytics counts them. Input includes cache reads and writes. */
+  tokens: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  replies: number;
+  sessions: number;
+  activeDays: number;
+  models: Array<{ model: string; tokens: number; replies: number }>;
+  projects: Array<{ project: string; tokens: number; sessions: number }>;
+}
+
+export interface ImportDay {
+  day: string;
+  tokens: number;
+  sessions: number;
+  byAgent: Partial<Record<AgentId, { tokens: number; sessions: number }>>;
+}
+
+export interface ImportReport {
+  generatedAt: number;
+  range: { days: number; from: string; to: string };
+  sources: ImportSourceStatus[];
+  agents: ImportAgentTotals[];
+  days: ImportDay[];
+  /** Across the imported agents only. */
+  totals: { tokens: number; sessions: number; replies: number; activeDays: number };
+  /** What Codoptic recorded itself, including the runs of other agents it started. */
+  ledger: { tokens: number; agents: Array<{ agent: AgentId; tokens: number }> };
+  /** Imported plus recorded. A run Codoptic started can be in both, so this can count it twice; the note says so. */
+  combined: { tokens: number; overlapNote: string };
+}

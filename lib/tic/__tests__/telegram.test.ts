@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { removeTelegram, saveTelegramToken, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { adoptEnvToken, removeTelegram, saveTelegramToken, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -336,5 +336,18 @@ describe('polling errors', () => {
     const before = telegram.of('getUpdates').length;
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(telegram.of('getUpdates').length).toBe(before);
+  });
+});
+
+describe('a token from the environment file', () => {
+  it('is taken once, and not again after Telegram is removed in the app', async () => {
+    const d = deps({ telegram: servingBatches([]) });
+    vi.stubEnv('TIC_TELEGRAM_BOT_TOKEN', TOKEN);
+    expect(await adoptEnvToken(TIC, d)).toBe(true);
+    expect(await d.keychain.get('tic-telegram-bot-token')).toBe(TOKEN);
+    await removeTelegram(TIC, d);
+    expect(await adoptEnvToken(TIC, d)).toBe(false);
+    expect(await d.keychain.get('tic-telegram-bot-token')).toBeNull();
+    vi.unstubAllEnvs();
   });
 });

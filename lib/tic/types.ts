@@ -224,3 +224,39 @@ export interface RoutineRun {
   outcome: 'ran' | 'nothing' | 'held' | 'missed' | 'failed' | 'skipped';
   note?: string;
 }
+
+/** A mail watch reads one account's recent mail for a sender and/or subject. `tic` is Tic's own mailbox. */
+export type MailSource = { kind: 'mail'; account: 'gmail' | 'apple' | 'tic'; sender?: string; subject?: string };
+/** A page watch hashes the readable text of one public address the person gave. */
+export type WatchSource = MailSource | { kind: 'page'; url: string };
+
+/**
+ * A watch: checked on a timer by code, never by a model. Only a new match wakes Tic, once per new thing. Stored in the
+ * Tic's folder as watches.json.
+ */
+export interface Watch {
+  id: string;
+  title: string;
+  source: WatchSource;
+  enabled: boolean;
+  createdAt: number;
+  /** How often it is checked, in milliseconds. Never less than the minimum. */
+  intervalMs: number;
+  lastCheckedAt: number | null;
+  /** The next time it is due. */
+  nextAt: number;
+  /** Checks that failed in a row. */
+  failures: number;
+  /** What went wrong at the last check, in words the person can read; null when the last check worked. */
+  error: string | null;
+  /** Ids of mail already matched, so each new thing wakes Tic once. */
+  seen: string[];
+  /** True once the first check has run: what was there then is not news. */
+  primed: boolean;
+  /** Hash of a page's readable text at the last check. */
+  pageHash?: string;
+  /** Matches found while quiet hours held the wake-up, told once they end. */
+  held?: string[];
+  /** Mail watches hold the person's mail, so a model that reads them must run on this Mac. */
+  private?: boolean;
+}

@@ -9,6 +9,7 @@ import { TIC_FILES_MAX } from '@/components/tic/attachFormat';
 import { removeTic, saveTic } from './store';
 import { FEEDBACK_REASON_MAX, type Via } from './types';
 import { rateReply } from './feedback';
+import { removeWatch } from './watches';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
@@ -36,6 +37,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('routine.enable'), tic: id, id, enabled: z.boolean() }).strict(),
   z.object({ do: z.literal('routine.remove'), tic: id, id }).strict(),
   z.object({ do: z.literal('routine.run'), tic: id, id }).strict(),
+  z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
 ]);
 
 export type TicAction = z.infer<typeof TicActionSchema>;
@@ -73,6 +75,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.enable': await setRoutineEnabled(action.tic, action.id, action.enabled); return { ok: true };
       case 'routine.remove': await removeRoutine(action.tic, action.id); return { ok: true };
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
+      case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };

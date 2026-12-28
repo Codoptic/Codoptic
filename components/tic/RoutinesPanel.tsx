@@ -5,20 +5,21 @@ import { useState, type FormEvent } from 'react';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { Button, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
-import type { Routine, RoutineRun, TicProfile } from '@/lib/tic/types';
-import { isClock, OUTCOME_WORDS, whenOf } from './labels';
+import type { Routine, RoutineRun, TicProfile, Watch } from '@/lib/tic/types';
+import { isClock, OUTCOME_WORDS, watchWords, whenOf } from './labels';
 import { EmptyNote, Heading, type Act } from './shared';
 
 export interface RoutinesPanelProps {
   tic: TicProfile;
   routines: Routine[];
+  watches?: Watch[];
   history: RoutineRun[];
   live: boolean;
   act: Act;
 }
 
-/** Routines Tic runs by itself, what they last did, and a form to add one. */
-export function RoutinesPanel({ tic, routines, history, live, act }: RoutinesPanelProps) {
+/** Routines Tic runs by itself, the watches Codoptic checks, what they last did, and a form to add one. */
+export function RoutinesPanel({ tic, routines, watches = [], history, live, act }: RoutinesPanelProps) {
   const [adding, setAdding] = useState(false);
   const now = Date.now();
   return (
@@ -35,6 +36,16 @@ export function RoutinesPanel({ tic, routines, history, live, act }: RoutinesPan
           {routines.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} />)}
         </ul>
       )}
+      <section aria-labelledby="watch-list" className="space-y-3">
+        <Heading id="watch-list">Watches</Heading>
+        {watches.length === 0 ? (
+          <EmptyNote>Nothing is watched yet. Try: “Let me know if Sam emails.”</EmptyNote>
+        ) : (
+          <ul aria-label="Watches" className="space-y-3">
+            {watches.map((watch) => <WatchRow key={watch.id} tic={tic} watch={watch} now={now} live={live} act={act} />)}
+          </ul>
+        )}
+      </section>
       {history.length > 0 && (
         <section aria-labelledby="recent-runs" className="space-y-2">
           <Heading id="recent-runs">Recent runs</Heading>
@@ -91,6 +102,44 @@ function RoutineRow({ tic, routine, now, live, act }: { tic: TicProfile; routine
             <IconButton icon={Play} label={`Run ${routine.title} now`} tip="Run now" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void run({ do: 'routine.run', tic: tic.id, id: routine.id })} />
             <IconButton icon={Trash2} label={`Remove ${routine.title}`} tip="Remove" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => setConfirm(true)} />
           </>
+        )}
+      </div>
+      {problem && <p role="alert" className="mt-2 text-[13px] text-danger">{problem}</p>}
+    </li>
+  );
+}
+
+/** One watch: what it looks for, when it was last checked, any failure, and a remove that asks first. */
+function WatchRow({ tic, watch, now, live, act }: { tic: TicProfile; watch: Watch; now: number; live: boolean; act: Act }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const remove = async () => {
+    setBusy(true);
+    const reply = await act({ do: 'watch.remove', tic: tic.id, id: watch.id });
+    setBusy(false);
+    setProblem(reply.ok ? null : reply.error);
+  };
+  const minutes = Math.round(watch.intervalMs / 60_000);
+  const checked = watch.lastCheckedAt === null ? 'Not checked yet' : `Checked ${whenOf(watch.lastCheckedAt, now)}`;
+  return (
+    <li className="rounded-2xl border border-ink-700 p-3.5">
+      <div className="min-w-0">
+        <p className="break-words text-base font-medium leading-6 text-ink-100">{watch.title}</p>
+        <p className="break-words text-sm leading-5 text-ink-300">{watchWords(watch)}</p>
+        <p className="text-[13px] leading-5 text-ink-400">{`Every ${minutes} min · ${checked}${watch.enabled ? '' : ' · Off'}`}</p>
+        {watch.error && <p role="alert" className="mt-1 break-words text-[13px] leading-5 text-danger">{`Last check failed: ${watch.error}. Trying again.`}</p>}
+        {watch.held && watch.held.length > 0 && <p className="text-[13px] leading-5 text-warn">Held until quiet hours end.</p>}
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
+        {confirm ? (
+          <>
+            <span className="mr-auto text-[15px] text-ink-200">Stop this watch?</span>
+            <Button className="min-h-11" onClick={() => setConfirm(false)} disabled={busy}>Keep it</Button>
+            <Button tone="stop" filled className="min-h-11" busy={busy} disabled={!live} onClick={() => void remove()}>Remove</Button>
+          </>
+        ) : (
+          <IconButton icon={Trash2} label={`Remove watch ${watch.title}`} tip="Remove" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => setConfirm(true)} />
         )}
       </div>
       {problem && <p role="alert" className="mt-2 text-[13px] text-danger">{problem}</p>}

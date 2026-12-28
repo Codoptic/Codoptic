@@ -2,9 +2,11 @@
  * Tic's own mailbox. The person creates one (for example a new Gmail account with an app password) and Tic watches its inbox.
  *
  * Only mail whose From is the owner's address, and whose mailbox provider signed a DMARC pass for the owner's domain, is the
- * owner's words. Everything else is counted in status and never answered and never reaches a model. Replies go only to the
+ * owner's words. Everything else is counted in status and never answered; its sender and subject reach Tic only when the person set a
+ * watch that matches them, marked as someone else's words. Replies go only to the
  * owner, in the same thread, and at most 20 an hour. The password lives in the macOS Keychain, never in a file.
  */
+import { noteTicMail } from '../watches';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -267,6 +269,9 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   const sender = from.length === 1 ? senderAddress(from[0]!.value) : null;
 
   if (sender !== null && sender === config.address.toLowerCase()) return void (runtime.counts.own += 1);
+  // Watches on Tic's mailbox see every arrival, bank notices and strangers included. They only ever tell the person.
+  const headerValue = (name: string) => cleanLine(headers.find((header) => header.name === name)?.value ?? '', 200);
+  noteTicMail(ticId, { id: headerValue('message-id') || `uid-${message.uid}`, from: headerValue('from'), subject: headerValue('subject'), at: deps.now() });
   if (isAutomatic(headersText)) return void (runtime.counts.automatic += 1);
   if (sender !== config.ownerAddress.toLowerCase()) return void (runtime.counts.fromOthers += 1);
   if (!provenByProvider(headers, config)) return void (runtime.counts.unverified += 1);

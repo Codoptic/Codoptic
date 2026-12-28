@@ -224,6 +224,19 @@ export async function saveTelegramToken(token: string, options: Partial<Telegram
   return { username: me.result.username };
 }
 
+/**
+ * A bot token written in the environment file (TIC_TELEGRAM_BOT_TOKEN) is taken into the Keychain once, for a Tic whose
+ * Telegram was never set up. Removing Telegram in the app records that it is off, so it is not brought back.
+ */
+export async function adoptEnvToken(ticId: string, options: Partial<TelegramDeps> = {}): Promise<boolean> {
+  const token = process.env.TIC_TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return false;
+  const deps = withDeps(options);
+  if ((await readSettings(ticId)).telegram !== undefined || (await readToken(deps))) return false;
+  await saveTelegramToken(token, options);
+  return true;
+}
+
 /** Forgets the token, the owner chat and any pairing code for this Tic. Stops the poller for it. */
 export async function removeTelegram(ticId: string, options: Partial<TelegramDeps> = {}): Promise<void> {
   const deps = withDeps(options);

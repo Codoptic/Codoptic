@@ -19,7 +19,9 @@ import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
-import { QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type Queued, type Routine, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via } from './types';
+import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
+import { QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type Queued, type Routine, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { usageReport } from '@/lib/analytics/ledger';
 
@@ -68,7 +70,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...(await serverTools())],
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...(await serverTools())],
     model: modelFor(settings, (delta) => liveDelta(ticId, delta)),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };
@@ -250,6 +252,8 @@ export interface TicView {
   memory: TicState['memory'];
   rules: TicState['rules'];
   routines: Routine[];
+  /** Watches Codoptic checks on a timer, newest last. */
+  watches: Watch[];
   history: RoutineRun[];
   settings: TicSettings;
   busy: boolean;
@@ -270,11 +274,11 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const tics = await listTics();
   const tic = tics.find((item) => item.id === wanted) ?? first;
   await lapseApprovals(tic.id);
-  const [thread, state, routines, history, settings] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id)]);
+  const [thread, state, routines, history, settings, watches] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id)]);
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
+    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
@@ -358,6 +362,17 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   return { outcome: 'ran' };
 };
 
+/**
+ * A watch matched: Tic is woken once with the matched words marked as other people's (and private for mail). If no model
+ * can answer, the phone still gets a line.
+ */
+async function wakeWatch(ticId: string, notice: WatchNotice): Promise<void> {
+  const reply = await inBackground(() => ask(ticId, notice.text, 'routine', { private: notice.private, untrusted: true }));
+  const body = reply?.text || notice.summary;
+  await notify(ticId, notice.title, body, 'routine');
+  await toChannels(ticId, notice.title, body, 'routine');
+}
+
 /** What Tic says unprompted also goes to the chat channels the person turned on, if its switch is on. */
 async function toChannels(ticId: string, title: string, message: string, notice: Notice): Promise<void> {
   const settings = await readSettings(ticId);
@@ -372,7 +387,12 @@ export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
+  startWatchScheduler(liveWatchDeps(wakeWatch));
   const settings = await readSettings(tic.id);
   if (settings.telegram?.on) (await import('./channels/telegram')).startTelegram(tic.id);
+  else if (process.env.TIC_TELEGRAM_BOT_TOKEN) {
+    // Never stops the start: a token Telegram refuses is simply not taken.
+    await (await import('./channels/telegram')).adoptEnvToken(tic.id).catch(() => false);
+  }
   if (settings.email?.on) (await import('./channels/email')).startEmail(tic.id);
 }

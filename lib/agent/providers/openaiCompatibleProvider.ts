@@ -328,7 +328,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
         const err = silent
           ? Object.assign(new Error(`${params.model} sent nothing for ${params.silentThinkingMs ?? this.options.silentThinkingMs} ms`), { status: 504, timedOut: true, silentThinking: true })
           : emitted ? rawErr : this.asRungFailure(rawErr, params.model, lastRung);
-        lease.release(silent ? undefined : { error: err });
+        // A call the caller cancelled (or the race abandoned) says nothing about the key or the model.
+        lease.release(silent || params.signal?.aborted ? undefined : { error: err });
         lastError = err;
         if (!params.signal?.aborted) {
           const status = (err as { status?: number })?.status;
