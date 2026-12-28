@@ -2,8 +2,8 @@ import path from 'node:path';
 import { processShared } from '@/lib/processShared';
 import type { ImportScanState, ImportSourceId } from '../types';
 import { importHome } from './home';
-import { cachedFiles, dropFiles, enabledSources, forgetFiles, recordScan, replaceFile, sourceMeta } from './store';
-import { SOURCES, hashName, sourceById, type SourceDefinition } from './sources';
+import { cachedFiles, dropFiles, enabledSources, markStale, recordScan, replaceFile, resolveParents, sourceMeta } from './store';
+import { hashName, sourceById, type SourceDefinition } from './sources';
 
 /**
  * Reads the enabled sources' logs into the imported record. It runs in the background: a page never waits for it. A file whose
@@ -65,25 +65,23 @@ export async function scanSource(def: SourceDefinition, home: string, job?: Scan
     const files = await def.find(home);
     const keys = new Map(files.map((file) => [hashName(path.relative(home, file.path)), file] as const));
     if (job) job.filesTotal = files.length;
-    let cached = cachedFiles(def.id);
-    if ([...cached.keys()].some((key) => !keys.has(key))) {
-      // A file went away: a reply it held may also be in a file that stays, so the source is read again from the start.
-      forgetFiles(def.id);
-      cached = new Map();
-    }
-    dropFiles(def.id, new Set(keys.keys()));
+    const cached = cachedFiles(def.id);
+    const gone = [...cached.keys()].filter((key) => !keys.has(key));
+    // A reply in a file that went may also be in one that stays, so the others are read again. The old rows stay until then.
+    const rereading = Boolean(def.sharedReplies) && gone.length > 0;
+    if (!rereading) dropFiles(def.id, new Set(keys.keys()));
     for (const [key, file] of keys) {
       if (!sourceMeta(def.id).enabled) {
         outcome.stopped = true;
         break;
       }
       const before = cached.get(key);
-      if (before && before.size === file.size && before.mtimeMs === file.mtimeMs) {
+      if (!rereading && before && before.size === file.size && before.mtimeMs === file.mtimeMs) {
         outcome.filesCached++;
       } else {
         try {
-          const { rows } = await def.parse(file, home);
-          if (!replaceFile(def.id, key, file.size, file.mtimeMs, rows)) {
+          const { rows, children } = await def.parse(file, home);
+          if (!replaceFile(def.id, key, file.size, file.mtimeMs, rows, { growing: def.growing, children, gone: rereading ? gone : [] })) {
             outcome.stopped = true;
             break;
           }
@@ -91,11 +89,14 @@ export async function scanSource(def: SourceDefinition, home: string, job?: Scan
           outcome.rowsAdded += rows.length;
         } catch {
           outcome.filesFailed++;
+          markStale(def.id, key);
         }
       }
       if (job) job.filesDone++;
       await yieldNow();
     }
+    if (rereading && !outcome.stopped) dropFiles(def.id, new Set(keys.keys()));
+    if (def.id === 'cursor' || def.id === 'grok') resolveParents();
     if (outcome.filesFailed) error = `${outcome.filesFailed} file(s) could not be read and will be tried again`;
   } catch (caught) {
     error = caught instanceof Error ? caught.message : 'The scan failed.';
@@ -129,7 +130,7 @@ async function runQueued(sources: string[], full: boolean): Promise<void> {
       job.source = id;
       job.filesDone = 0;
       job.filesTotal = 0;
-      if (full) forgetFiles(id);
+      if (full) markStale(id);
       await scanSource(def, home, job);
     }
   } catch (error) {

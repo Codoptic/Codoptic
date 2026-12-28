@@ -76,9 +76,10 @@ export function formatInt(n: number): string {
 /** Short forms for headers: 1.2M, 340k. */
 export function formatShort(n: number): string {
   const abs = Math.abs(n);
-  if (abs >= 1e9) return `${(n / 1e9).toFixed(abs >= 1e10 ? 0 : 1)}B`;
-  if (abs >= 1e6) return `${(n / 1e6).toFixed(abs >= 1e7 ? 0 : 1)}M`;
-  if (abs >= 1e3) return `${(n / 1e3).toFixed(abs >= 1e4 ? 0 : 1)}k`;
+  // The limits sit half a step early, so a figure that rounds up takes the next unit (1.0M, never 1000k).
+  if (abs >= 999.5e6) return `${(n / 1e9).toFixed(abs >= 9.95e9 ? 0 : 1)}B`;
+  if (abs >= 999.5e3) return `${(n / 1e6).toFixed(abs >= 9.95e6 ? 0 : 1)}M`;
+  if (abs >= 999.5) return `${(n / 1e3).toFixed(abs >= 9.95e3 ? 0 : 1)}k`;
   return formatInt(n);
 }
 

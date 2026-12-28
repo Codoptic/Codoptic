@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildSampleReport } from '../sample';
-import { gridLayout, shareRound, snakeOrder, summaryLine } from '../grid';
+import { formatShort, gridLayout, shareRound, snakeOrder, summaryLine } from '../grid';
 import { gridBox, nearestCell } from '../themes/geometry';
 
 describe('snakeOrder', () => {
@@ -82,5 +82,12 @@ describe('totals and shares', () => {
 
   it('builds the same fixture every time from its seed', () => {
     expect(buildSampleReport({ days: 60 })).toEqual(buildSampleReport({ days: 60 }));
+  });
+});
+
+describe('short figures', () => {
+  it('moves to the next unit when rounding reaches it', () => {
+    expect([999, 1_000, 9_949, 9_950, 999_499, 999_500, 9_949_999, 9_950_000, 999_499_999, 999_500_000].map(formatShort))
+      .toEqual(['999', '1.0k', '9.9k', '10k', '999k', '1.0M', '9.9M', '10M', '999M', '1.0B']);
   });
 });

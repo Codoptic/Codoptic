@@ -22,7 +22,7 @@ import { brief, mailMessage, ntfyMessage, questionMessage, type AlertMessage } f
 import { NtfyReplies, type NtfyReply } from './ntfyReplies';
 import { ReplyWatcher, type Reply } from './mailbox';
 import { dropReplyCodes, openReplyCode, peekReplyCode, readAction, replyCandidates, restoreReplyCodes, sentBeforeOpened, takeReplyCode, type ReplyInstruction, type ReplyTarget } from './replies';
-import { mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
+import { alertAddresses, mailAccount, readAlertSecrets, readAlertSettings, type AlertEvent, type AlertSecrets, type AlertSettings } from './settings';
 import { takeFinishWatch } from '@/lib/remote/watchFinish';
 
 /** How long the model provider must have been silent before a run counts as stuck. */
@@ -332,7 +332,7 @@ export async function alertNoProgress(runId: string, note: string): Promise<void
 }
 
 async function tellOfUse(settings: AlertSettings, secrets: Awaited<ReturnType<typeof readAlertSecrets>>, title: string, task: string, text: string): Promise<void> {
-  const sends: Array<Promise<void>> = [];
+  const sends: Array<Promise<unknown>> = [];
   if (settings.mac.enabled && settings.mac.events.budgetUsed) {
     for (const tab of state.tabs) tab.send({ event: 'budgetUsed', title, text });
     if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
@@ -373,7 +373,7 @@ export async function alertScheduleFailing(detail: { projectName: string; name: 
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const title = HEADLINES.scheduleFailing;
   const text = redactSecretText(`${detail.projectName}: ${detail.name} failed ${detail.streak} times in a row. Open Codoptic to see why.`).slice(0, 180);
-  const sends: Array<Promise<void>> = [];
+  const sends: Array<Promise<unknown>> = [];
   if (settings.mac.enabled && settings.mac.events.scheduleFailing) {
     for (const tab of state.tabs) tab.send({ event: 'scheduleFailing', title, text });
     if (![...state.tabs].some((tab) => tab.notify)) sends.push(notifyMac(title, text));
@@ -397,7 +397,7 @@ async function sendAway(alert: Alert): Promise<void> {
   const account = byEmail && settings.email.replies ? mailAccount(settings, secrets) : null;
   // One code for both, so the first answer counts wherever it comes from.
   const code = target && (ntfyAnswers || account) ? openReplyCode(target) : undefined;
-  const sends: Array<Promise<void>> = [];
+  const sends: Array<Promise<unknown>> = [];
   if (byNtfy) sends.push(sendNtfy(settings, secrets, ntfyMessage(message, code && ntfyAnswers ? { code, url: replyUrl(settings, secrets) } : undefined), sequenceFor(alert.run.runId, alert.call?.toolCallId)));
   if (byEmail) sends.push(sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined)));
   const results = await Promise.allSettled(sends);
@@ -635,13 +635,17 @@ export async function sendTestAlert(channel: 'mac' | 'email' | 'ntfy'): Promise<
   }
   const account = settings.email.enabled && settings.email.replies ? mailAccount(settings, secrets) : null;
   const code = account ? openReplyCode({ kind: 'test', runId: 'test' }) : undefined;
+  let refused: string[] = [];
   try {
     const message: AlertMessage = { headline: 'Test', project: 'Codoptic', task: 'Alerts by email work.', choices: code ? [{ label: 'Got it', say: 'OK', tone: 'go' }] : [], urgent: false };
-    await sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined));
+    refused = await sendEmail(settings, secrets, mailMessage(message, code && account ? { code, address: account.user } : undefined));
   } catch (error) {
     if (code) takeReplyCode(code);
     throw error;
   }
   if (code) void watcher().wake();
-  return code ? `Sent to ${settings.email.to}. Reply to it to check that answers work.` : `Sent to ${settings.email.to}.`;
+  const turnedAway = new Set(refused.map((address) => address.toLowerCase()));
+  const reached = alertAddresses(settings.email.to).filter((address) => !turnedAway.has(address.toLowerCase()));
+  const said = `Sent to ${reached.join(', ')}.${refused.length ? ` The mail server refused ${refused.join(', ')}.` : ''}`;
+  return code ? `${said} Reply to it to check that answers work.` : said;
 }

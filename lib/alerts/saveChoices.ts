@@ -23,7 +23,9 @@ export async function saveAlertChoices(settings: AlertSettings, secrets: { smtpP
 
 /** What went wrong with a test alert, in words a person can act on. The mail server's own text can hold the account, so it is not passed on. */
 export function testFailure(error: unknown): string {
-  const code = (error as { code?: string }).code;
+  const { code, rejected } = error as { code?: string; rejected?: string[] };
+  // Every address refused: the server was reached, and these are the person's own addresses.
+  if (code === 'EENVELOPE' && rejected?.length) return `The mail server refused ${rejected.join(', ')}. Nothing was sent.`;
   if (code === 'EAUTH') return 'The mail server refused the sign-in. Check the user name and password.';
   if (code) return 'The server could not be reached. Check its address and port.';
   return error instanceof Error && error.name === 'Error' ? error.message : 'The server could not be reached. Check its address.';

@@ -247,7 +247,7 @@ export function AnalyticsView({
           <ModelLines report={chartReport} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
           {breakdownDay ? <DayBreakdown report={report} day={breakdownDay} /> : null}
           {report.totals.estimatedShare > 0 ? (
-            <p className="text-sm text-warn">Estimated: about {Math.round(report.totals.estimatedShare * 100)}% of these tokens were counted from the text, not reported by the provider.</p>
+            <p className="text-sm text-warn">Estimated: {report.totals.estimatedShare < 0.01 ? 'less than 1' : `about ${Math.round(report.totals.estimatedShare * 100)}`}% of these tokens were counted from the text, not reported by the provider.</p>
           ) : null}
           {report.totals.usd > 0 ? <p className="text-sm text-ink-200">Cost: ${report.totals.usd.toFixed(2)}, for providers paid by use only.</p> : null}
           {report.tools.length > 0 ? (

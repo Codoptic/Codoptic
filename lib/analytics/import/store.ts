@@ -3,11 +3,11 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { processShared } from '@/lib/processShared';
 import { usageEnabled, usageStateDir } from '../ledger';
-import type { ImportRow } from './sources';
+import type { ImportRow, SourceDefinition } from './sources';
 
 /**
  * The imported counts, in a SQLite file of their own (usage-sources.sqlite), so the usage ledger and its schema are not touched.
- * One row per model reply or per session file, with the file it came from. Turning a source off deletes its rows in the same
+ * One row per model reply, or per session and day it grew on, with the file it came from. Turning a source off deletes its rows in the same
  * transaction that checks it is still on, so a scan that was running cannot add rows after that.
  */
 
@@ -66,14 +66,73 @@ const MIGRATIONS: ReadonlyArray<(db: DatabaseSync) => void> = [
       UPDATE source_state SET last_scan_at = NULL WHERE source = 'cursor';
     `);
   },
+  // Each row keeps its file's own id beside the conversation it is counted under. Cursor and Grok Build files are marked to be
+  // read again; their rows stay until the new reading replaces them.
+  (conn) => {
+    conn.exec(`
+      ALTER TABLE import_rows ADD COLUMN own TEXT NOT NULL DEFAULT '';
+      ALTER TABLE import_rows ADD COLUMN parent TEXT NOT NULL DEFAULT '';
+      ALTER TABLE import_rows ADD COLUMN child INTEGER NOT NULL DEFAULT 0;
+      UPDATE import_rows SET own = session, parent = session;
+      CREATE INDEX import_rows_by_own ON import_rows (agent, own);
+      CREATE INDEX own_sessions_by_session ON own_sessions (session);
+      CREATE TABLE session_links (
+        source TEXT NOT NULL,
+        file_key TEXT NOT NULL,
+        child TEXT NOT NULL,
+        parent TEXT NOT NULL,
+        PRIMARY KEY (source, file_key, child)
+      ) WITHOUT ROWID;
+      UPDATE file_state SET size = -1 WHERE source IN ('cursor', 'grok');
+      UPDATE source_state SET last_scan_at = NULL WHERE source IN ('cursor', 'grok');
+    `);
+  },
 ];
 
 /**
- * The rows that count. Sessions Codoptic ran are left out, as its own record already has them. So is a Cursor conversation that
- * Grok Build also holds: it is counted once, from Grok Build, which keeps more of it.
+ * The rows that count. Sessions Codoptic ran are left out, as its own record already has them; Cursor and Grok Build name a
+ * session the same way, so one noted for either is left out of both. A Cursor file whose id Grok Build also holds is counted once,
+ * from Grok Build, which keeps more of it.
  */
-export const COUNTED = `NOT EXISTS (SELECT 1 FROM own_sessions o WHERE o.agent = import_rows.agent AND o.session = import_rows.session)
-  AND NOT (import_rows.agent = 'cursor' AND EXISTS (SELECT 1 FROM import_rows g WHERE g.agent = 'grok' AND g.session = import_rows.session))`;
+export const COUNTED = `NOT EXISTS (SELECT 1 FROM own_sessions o WHERE o.session IN (import_rows.session, import_rows.own)
+    AND (o.agent = import_rows.agent OR (o.agent IN ('cursor', 'grok') AND import_rows.agent IN ('cursor', 'grok'))))
+  AND NOT (import_rows.agent = 'cursor' AND EXISTS (SELECT 1 FROM import_rows g WHERE g.agent = 'grok' AND g.own = import_rows.own))`;
+
+/**
+ * Puts each Cursor and Grok Build row under the conversation at the top of its chain of parents. A parent is known from Grok
+ * Build's own state, or from the folder of Cursor's file for the same id. A sub-agent with no known parent is under none ('').
+ */
+export function resolveParents(): void {
+  const conn = importStore();
+  if (!conn) return;
+  const parents = new Map<string, string>();
+  const links = conn
+    .prepare(`SELECT own AS child, parent FROM import_rows WHERE agent = 'cursor' AND parent <> own
+      UNION ALL SELECT child, parent FROM session_links`)
+    .all() as Array<{ child: string; parent: string }>;
+  for (const link of links) if (link.child !== link.parent) parents.set(link.child, link.parent);
+  const rows = conn
+    .prepare(`SELECT own, MAX(child) AS child, MIN(session) AS low, MAX(session) AS high FROM import_rows WHERE agent IN ('cursor', 'grok') GROUP BY own`)
+    .all() as Array<{ own: string; child: number; low: string; high: string }>;
+  const update = conn.prepare(`UPDATE import_rows SET session = ? WHERE agent IN ('cursor', 'grok') AND own = ?`);
+  conn.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of rows) {
+      let top = row.own;
+      const seen = new Set([top]);
+      for (let next = parents.get(top); next && !seen.has(next); next = parents.get(next)) {
+        top = next;
+        seen.add(top);
+      }
+      const session = top !== row.own ? top : Number(row.child) ? '' : row.own;
+      if (row.low !== session || row.high !== session) update.run(session, row.own);
+    }
+    conn.exec('COMMIT');
+  } catch (error) {
+    conn.exec('ROLLBACK');
+    throw error;
+  }
+}
 
 /** Remembers that this agent session was run by Codoptic. `session` is the hashed name, never the id itself. */
 export function noteOwnSession(agent: string, session: string): void {
@@ -172,8 +231,11 @@ export function turnOff(source: string): number {
   try {
     const rows = conn.prepare('DELETE FROM import_rows WHERE source = ?').run(source);
     conn.prepare('DELETE FROM file_state WHERE source = ?').run(source);
+    conn.prepare('DELETE FROM session_links WHERE source = ?').run(source);
     conn.prepare('UPDATE source_state SET enabled = 0, enabled_at = NULL, last_files_read = NULL, last_files_cached = NULL WHERE source = ?').run(source);
     conn.exec('COMMIT');
+    // A parent that was known from this source is no longer known.
+    resolveParents();
     return Number(rows.changes);
   } catch (error) {
     conn.exec('ROLLBACK');
@@ -181,19 +243,12 @@ export function turnOff(source: string): number {
   }
 }
 
-/** Forgets every file of a source, so the next scan reads all of them again. */
-export function forgetFiles(source: string): void {
+/** Marks a file of a source (or all of them) to be read again. Its rows stay until the new reading replaces them. */
+export function markStale(source: string, fileKey?: string): void {
   const conn = importStore();
   if (!conn) return;
-  conn.exec('BEGIN IMMEDIATE');
-  try {
-    conn.prepare('DELETE FROM import_rows WHERE source = ?').run(source);
-    conn.prepare('DELETE FROM file_state WHERE source = ?').run(source);
-    conn.exec('COMMIT');
-  } catch (error) {
-    conn.exec('ROLLBACK');
-    throw error;
-  }
+  if (fileKey === undefined) conn.prepare('UPDATE file_state SET size = -1 WHERE source = ?').run(source);
+  else conn.prepare('UPDATE file_state SET size = -1 WHERE source = ? AND file_key = ?').run(source, fileKey);
 }
 
 export function cachedFiles(source: string): Map<string, { size: number; mtimeMs: number }> {
@@ -217,6 +272,7 @@ export function dropFiles(source: string, keep: Set<string>): number {
     for (const key of gone) {
       conn.prepare('DELETE FROM import_rows WHERE source = ? AND file_key = ?').run(source, key);
       conn.prepare('DELETE FROM file_state WHERE source = ? AND file_key = ?').run(source, key);
+      conn.prepare('DELETE FROM session_links WHERE source = ? AND file_key = ?').run(source, key);
     }
     conn.exec('COMMIT');
   } catch (error) {
@@ -226,11 +282,97 @@ export function dropFiles(source: string, keep: Set<string>): number {
   return gone.length;
 }
 
+const COUNTS = ['replies', 'input', 'output', 'cacheRead', 'cacheWrite'] as const;
+type Counts = Record<(typeof COUNTS)[number], number>;
+interface Kept extends Counts {
+  id: number;
+  day: string;
+  own: string;
+}
+
+const addUp = (rows: Counts[]): Counts => {
+  const sum: Counts = { replies: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  for (const row of rows) for (const key of COUNTS) sum[key] += Number(row[key]);
+  return sum;
+};
+
+const groupBy = <T>(rows: T[], key: (row: T) => string): Map<string, T[]> => {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) groups.set(key(row), [...(groups.get(key(row)) ?? []), row]);
+  return groups;
+};
+
+const ownOf = (row: ImportRow): string => row.own ?? row.session;
+/** The session before parents are resolved: a known sub-agent that names no parent is under none. */
+const sessionOf = (row: ImportRow): string => (row.child && row.session === ownOf(row) ? '' : row.session);
+
+function writer(conn: DatabaseSync, source: string, fileKey: string): (row: ImportRow) => void {
+  const insert = conn.prepare(
+    `INSERT OR IGNORE INTO import_rows (source, file_key, reply_key, day, agent, model, project, session, own, parent, child, replies, input_tokens, output_tokens, cache_read, cache_write)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  );
+  return (row) => {
+    insert.run(source, fileKey, row.replyKey, row.day, row.agent, row.model, row.project, sessionOf(row), ownOf(row), row.session, row.child ? 1 : 0, row.replies, row.input, row.output, row.cacheRead, row.cacheWrite);
+  };
+}
+
+/**
+ * For a log whose totals only rise: what is already booked stays on its day, and only the growth goes on the day of this reading.
+ * Totals that fell mean the log was rewritten, and it is booked again as it now stands.
+ */
+function bookGrowth(conn: DatabaseSync, source: string, fileKey: string, rows: ImportRow[], by: 'file' | 'session'): void {
+  const before = groupBy(
+    conn
+      .prepare('SELECT id, day, own, replies, input_tokens AS input, output_tokens AS output, cache_read AS cacheRead, cache_write AS cacheWrite FROM import_rows WHERE source = ? AND file_key = ?')
+      .all(source, fileKey) as unknown as Kept[],
+    (row) => (by === 'file' ? '' : row.own),
+  );
+  const after = groupBy(rows, (row) => (by === 'file' ? '' : ownOf(row)));
+  const insert = writer(conn, source, fileKey);
+  const remove = conn.prepare('DELETE FROM import_rows WHERE id = ?');
+  for (const [unit, kept] of before) if (!after.has(unit)) for (const row of kept) remove.run(row.id);
+  for (const [unit, now] of after) {
+    const kept = before.get(unit) ?? [];
+    const total = addUp(now);
+    const had = addUp(kept);
+    if (!kept.length || COUNTS.some((key) => total[key] < had[key])) {
+      for (const row of kept) remove.run(row.id);
+      for (const row of now) insert(row);
+      continue;
+    }
+    const latest = now[now.length - 1]!;
+    // The days stay; the names follow the latest reading.
+    const rename = conn.prepare(
+      `UPDATE import_rows SET agent = ?, model = CASE WHEN model = 'unknown' THEN ? ELSE model END, project = ?, session = ?, own = ?, parent = ?, child = ? WHERE id = ?`,
+    );
+    for (const row of kept) rename.run(latest.agent, latest.model, latest.project, sessionOf(latest), ownOf(latest), latest.session, latest.child ? 1 : 0, row.id);
+    const grown = addUp([total]);
+    for (const key of COUNTS) grown[key] -= had[key];
+    const sameDay = kept.find((row) => row.day === latest.day);
+    // A log with no counts at all (sessions only) is still active on a new day.
+    const activity = !sameDay && COUNTS.every((key) => total[key] === 0);
+    if (!activity && COUNTS.every((key) => grown[key] === 0)) continue;
+    if (!sameDay) insert({ ...latest, ...grown });
+    else {
+      conn
+        .prepare('UPDATE import_rows SET replies = replies + ?, input_tokens = input_tokens + ?, output_tokens = output_tokens + ?, cache_read = cache_read + ?, cache_write = cache_write + ? WHERE id = ?')
+        .run(grown.replies, grown.input, grown.output, grown.cacheRead, grown.cacheWrite, sameDay.id);
+    }
+  }
+}
+
 /**
  * Replaces one file's rows. Returns false, and writes nothing, when the source is off by now. A reply the record already has (from
- * another file) is skipped, so one reply is never counted twice.
+ * another file) is skipped, so one reply is never counted twice; one held by a file that is gone (`gone`) moves to this file.
  */
-export function replaceFile(source: string, fileKey: string, size: number, mtimeMs: number, rows: ImportRow[]): boolean {
+export function replaceFile(
+  source: string,
+  fileKey: string,
+  size: number,
+  mtimeMs: number,
+  rows: ImportRow[],
+  options: { growing?: SourceDefinition['growing']; children?: string[]; gone?: string[] } = {},
+): boolean {
   const conn = importStore();
   if (!conn) return false;
   conn.exec('BEGIN IMMEDIATE');
@@ -240,13 +382,21 @@ export function replaceFile(source: string, fileKey: string, size: number, mtime
       conn.exec('ROLLBACK');
       return false;
     }
-    conn.prepare('DELETE FROM import_rows WHERE source = ? AND file_key = ?').run(source, fileKey);
-    const insert = conn.prepare(
-      `INSERT OR IGNORE INTO import_rows (source, file_key, reply_key, day, agent, model, project, session, replies, input_tokens, output_tokens, cache_read, cache_write)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    );
-    for (const row of rows) {
-      insert.run(source, fileKey, row.replyKey, row.day, row.agent, row.model, row.project, row.session, row.replies, row.input, row.output, row.cacheRead, row.cacheWrite);
+    if (options.growing) bookGrowth(conn, source, fileKey, rows, options.growing);
+    else {
+      conn.prepare('DELETE FROM import_rows WHERE source = ? AND file_key = ?').run(source, fileKey);
+      if (options.gone?.length) {
+        const free = conn.prepare('DELETE FROM import_rows WHERE source = ? AND reply_key = ? AND file_key IN (SELECT value FROM json_each(?))');
+        const gone = JSON.stringify(options.gone);
+        for (const row of rows) if (row.replyKey !== null) free.run(source, row.replyKey, gone);
+      }
+      const insert = writer(conn, source, fileKey);
+      for (const row of rows) insert(row);
+    }
+    conn.prepare('DELETE FROM session_links WHERE source = ? AND file_key = ?').run(source, fileKey);
+    for (const child of options.children ?? []) {
+      const parent = rows[0] ? ownOf(rows[0]) : null;
+      if (parent) conn.prepare('INSERT OR IGNORE INTO session_links (source, file_key, child, parent) VALUES (?,?,?,?)').run(source, fileKey, child, parent);
     }
     conn.prepare(
       'INSERT INTO file_state (source, file_key, size, mtime_ms) VALUES (?,?,?,?) ON CONFLICT (source, file_key) DO UPDATE SET size = excluded.size, mtime_ms = excluded.mtime_ms',

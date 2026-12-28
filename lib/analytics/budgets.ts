@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import type { AgentId } from '@/lib/agents/outside/types';
 import { processShared } from '@/lib/processShared';
-import { dayOffset, flushUsage, isPaidByKey, localDay, modelsUsedSince, tokensBetween, today, usageEnabled, usageStateDir } from './ledger';
+import { dayOffset, flushUsage, isPaidByKey, localDay, modelsUsedSince, estimatedTokensBetween, tokensBetween, today, usageEnabled, usageStateDir } from './ledger';
 import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits } from './types';
 
 /**
@@ -153,8 +153,10 @@ function usesFor(about: BudgetUse['about'], of: string, limits: TokenLimits, now
     const limit = limits[span];
     if (!limit) continue;
     const range = spanRange(span, now);
-    const used = tokensBetween(range.from, range.to, about === 'model' ? { model: of } : { agent: of as AgentId });
-    uses.push({ of, about, span, used, limit, resetsAt: range.resetsAt });
+    const by = about === 'model' ? { model: of } : { agent: of as AgentId };
+    const used = tokensBetween(range.from, range.to, by);
+    const estimated = estimatedTokensBetween(range.from, range.to, by);
+    uses.push({ of, about, span, used, ...(estimated ? { estimated } : {}), limit, resetsAt: range.resetsAt });
   }
   return uses;
 }

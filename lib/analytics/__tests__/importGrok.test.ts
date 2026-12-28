@@ -125,7 +125,8 @@ describe('Grok Build and Cursor, estimated from text', () => {
     turnOn('grok', Date.now());
     await scanNow(['grok']);
     expect(agent('cursor')).toMatchObject({ replies: 1, sessions: 1, tokens: CURSOR_INPUT + CURSOR_OUTPUT });
-    expect(agent('grok')).toMatchObject({ replies: 4, sessions: 2 });
+    // The sub-agent belongs to the conversation its Cursor file sits in: one session, not two.
+    expect(agent('grok')).toMatchObject({ replies: 4, sessions: 1 });
     const report = importReport(7);
     expect(report.totals.tokens).toBe(2 * (INPUT + OUTPUT) + CURSOR_INPUT + CURSOR_OUTPUT);
     expect(usageView({ days: 7 } as Parameters<typeof usageView>[0]).totals.tokens).toBe(report.totals.tokens);

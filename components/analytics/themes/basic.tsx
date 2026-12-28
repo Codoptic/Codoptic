@@ -3,6 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { UsageDay, UsageKind, UsageReport } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
+import { estimateWords } from '../figures';
 import { formatShort, gridLayout, shareRound } from '../grid';
 import { inkFor, kindHue, type Ink } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
@@ -101,7 +102,8 @@ export function basicSentence(report: UsageReport): string {
   const n = report.days.length;
   const at = busiestIndex(report.days);
   if (report.totals.tokens <= 0 || at === null) return `No use in the last ${n} days.`;
-  return `You used ${formatShort(report.totals.tokens)} tokens in ${n > BASIC_BAR_MAX_DAYS ? 'the last year' : `${n} days`}, most on ${dateLong(report.days[at]!.day)}.`;
+  const estimate = estimateWords(report.totals.tokens, report.totals.estimatedTokens);
+  return `You used ${formatShort(report.totals.tokens)} tokens${estimate ? ` (${estimate})` : ''} in ${n > BASIC_BAR_MAX_DAYS ? 'the last year' : `${n} days`}, most on ${dateLong(report.days[at]!.day)}.`;
 }
 
 export interface DateLabel {

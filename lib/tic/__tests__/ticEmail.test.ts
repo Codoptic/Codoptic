@@ -1,7 +1,19 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+/** The alert sender's mail server, faked, so the tests below answer the Message-ID a real alert would carry. */
+const alertServer = vi.hoisted(() => ({ sent: [] as Array<{ messageId?: string }> }));
+vi.mock('nodemailer', () => ({
+  createTransport: () => ({
+    sendMail: async (message: { messageId?: string }) => (alertServer.sent.push(message), { response: '250 OK' }),
+    close: () => undefined,
+  }),
+}));
+
+import { sendEmail } from '@/lib/alerts/channels';
+import { AlertSettingsSchema } from '@/lib/alerts/settings';
 import { checkEmailNow, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
 import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
@@ -371,6 +383,78 @@ describe('Tic mailbox: messages Tic sends the owner', () => {
     const box = fakeBox();
     expect(await sendEmailToOwner(ticId, 'Hi', 'Hello', box.deps)).toBe(false);
     expect(box.sent).toHaveLength(0);
+  });
+});
+
+describe('Tic mailbox: mail that follows an alert', () => {
+  const CODE = 'AB12-CD34-EF56-GH78';
+
+  /** The Message-ID of an alert as the alert sender really writes it. */
+  async function alertId(): Promise<string> {
+    vi.stubEnv('TIC_EMAIL_ADDRESS', TIC_ADDRESS);
+    vi.stubEnv('TIC_EMAIL_APP_PASSWORD', PASSWORD);
+    await sendEmail(AlertSettingsSchema.parse({ email: { enabled: true, to: OWNER } }), {}, { subject: 'Codoptic: The request was approved, once', text: 'x' });
+    vi.unstubAllEnvs();
+    return alertServer.sent.at(-1)!.messageId!;
+  }
+
+  it.each(['In-Reply-To', 'References'])('leaves a STOP replied to an alert without a code alone (%s)', async (header) => {
+    const box = fakeBox();
+    await setUp(box);
+    const id = await alertId();
+    box.messages.push(raw(2, { subject: 'Re: Codoptic: The request was approved, once', extra: [`${header}: <earlier@example.com>\n ${id}`] }, 'STOP'));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(0);
+    expect(box.sent).toHaveLength(0);
+    expect((await emailStatus(ticId, box.deps)).counts.automatic).toBe(1);
+  });
+
+  it('gives no one else anything for naming an alert', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    box.messages.push(raw(2, { from: 'attacker@example.net', extra: [`In-Reply-To: ${await alertId()}`] }, 'STOP'));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(0);
+    expect((await emailStatus(ticId, box.deps)).counts.fromOthers).toBe(1);
+  });
+
+  it('leaves a reply started from a mailto button alone: the code is in its subject and it follows nothing', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    box.messages.push(raw(2, { subject: `Re: May the agent do this?: app [Codoptic ${CODE}]` }, 'APPROVE'));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(0);
+    expect(box.sent).toHaveLength(0);
+  });
+
+  it.each(['Fwd:', 'FW:'])('answers a forwarded alert (%s), and keeps the code out of its reply', async (prefix) => {
+    const box = fakeBox();
+    await setUp(box);
+    const id = await alertId();
+    const body = `What is this about?\n\n---------- Forwarded message ---------\nFrom: Codoptic <${TIC_ADDRESS}>\nSubject: May the agent do this?: app [Codoptic ${CODE}]`;
+    box.messages.push(raw(2, { subject: `${prefix} May the agent do this?: app [Codoptic ${CODE}]`, extra: [`In-Reply-To: ${id}`, `References: ${id}`] }, body));
+    await checkAgain(box);
+    expect(box.asked).toEqual([{ text: expect.stringContaining('What is this about?'), via: 'email', facts: { private: true, untrusted: true } }]);
+    expect(box.sent).toHaveLength(1);
+    expect(box.sent[0]).toMatchObject({ to: OWNER, subject: `Re: ${prefix} May the agent do this?: app` });
+  });
+
+  it('takes the code out of an encoded subject too', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    const encoded = `=?UTF-8?B?${Buffer.from(`Fwd: May the agent do this?: café [Codoptic ${CODE}]`).toString('base64')}?=`;
+    box.messages.push(raw(2, { subject: encoded }, 'What is this?'));
+    await checkAgain(box);
+    expect(box.sent[0]).toMatchObject({ subject: 'Re: Fwd: May the agent do this?: café' });
+  });
+
+  it('goes on answering in the thread of a forward, which still names the alert', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    const id = await alertId();
+    box.messages.push(raw(2, { subject: 'Re: Fwd: A token budget is used up: Budgets', extra: ['In-Reply-To: <tic-answer@gmail.com>', `References: ${id} <m1@example.com> <tic-answer@gmail.com>`] }, 'And which used it?'));
+    await checkAgain(box);
+    expect(box.asked.map((one) => one.text)).toEqual(['And which used it?']);
   });
 });
 

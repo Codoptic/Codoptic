@@ -222,19 +222,56 @@ export function isFromOwner(mail: IncomingMail, owner: string, account: { user: 
   return Boolean(dmarc && /^dmarc=pass\b/i.test(dmarc) && dmarc.toLowerCase().includes(`header.from=${domain}`));
 }
 
-/** A header's "=?charset?B|Q?...?=" words, decoded far enough to read the plain letters in them. */
+/** A header's "=?charset?B|Q?...?=" words as text. */
 const decodeWords = (value: string) =>
   value
     .replace(/\?=\s+(?==\?)/g, '?=')
-    .replace(/=\?[^?\s]+\?([bq])\?([^?]*)\?=/gi, (_, kind: string, text: string) =>
-      kind.toLowerCase() === 'b'
-        ? Buffer.from(text, 'base64').toString('latin1')
-        : text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
-    );
+    .replace(/=\?([^?\s]+)\?([bq])\?([^?]*)\?=/gi, (_, charset: string, kind: string, text: string) => {
+      const bytes =
+        kind.toLowerCase() === 'b'
+          ? Buffer.from(text, 'base64')
+          : Buffer.from(text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))), 'latin1');
+      try {
+        return new TextDecoder(charset.split('*')[0]).decode(bytes);
+      } catch {
+        return bytes.toString('latin1');
+      }
+    });
 
-/** A reply to an alert: its subject still carries the alert's one-time code. The alert watcher reads it, so nothing else should. */
+/** The Message-ID every alert email carries, so mail that follows one is known even when its subject has no code. */
+const ALERT_MESSAGE_ID = /<codoptic-alert\.[0-9a-f]{24}@[^<>\s]+>/i;
+
+export function newAlertMessageId(mailUser: string): string {
+  const domain = /@([A-Za-z0-9.-]+)$/.exec(mailUser.trim())?.[1] ?? 'codoptic.invalid';
+  return `<codoptic-alert.${randomBytes(12).toString('hex')}@${domain}>`;
+}
+
+const SUBJECT_CODE = /\s*\[Codoptic [0-9A-Z]{4}(-[0-9A-Z]{4}){3}\]/i;
+const FORWARD = /^\s*fwd?\s*:/i;
+/** A forward, or a reply within the talk a forward started. */
+const FORWARDED_TALK = /^\s*(re\s*:\s*)*fwd?\s*:/i;
+
+const subjectOf = (headers: Header[]) => decodeWords(headers.find((header) => header.name === 'subject')?.value ?? '');
+
+/** A forwarded message: the person is showing it to someone, and nothing in it is an answer. */
+export const isForward = (headersText: string): boolean => FORWARD.test(subjectOf(parseHeaders(headersText)));
+
+/**
+ * A reply to an alert, which nothing but the alert watcher should act on: its subject still carries the alert's one-time
+ * code, or it follows an alert's Message-ID (alerts with no code, such as confirmations). A forwarded alert is not a reply,
+ * and the talk that follows one still names the alert, so its headers alone do not count.
+ */
 export function answersAlert(headers: Header[]): boolean {
-  return headers.some(({ name, value }) => name === 'subject' && /\[Codoptic [0-9A-Z]{4}(-[0-9A-Z]{4}){3}\]/i.test(decodeWords(value)));
+  const subject = subjectOf(headers);
+  if (FORWARD.test(subject)) return false;
+  if (SUBJECT_CODE.test(subject)) return true;
+  return !FORWARDED_TALK.test(subject) && headers.some(({ name, value }) => (name === 'in-reply-to' || name === 'references') && ALERT_MESSAGE_ID.test(value));
+}
+
+/** The subject without a reply code, for mail about an alert that must not be able to answer it. */
+export function withoutAlertCode(subject: string): string {
+  const plain = decodeWords(subject);
+  return SUBJECT_CODE.test(plain) ? plain.replace(new RegExp(SUBJECT_CODE, 'gi'), '') : subject;
 }
 
 /** Holiday notices and other automatic mail, and Codoptic's own alerts. None of them is an answer. */

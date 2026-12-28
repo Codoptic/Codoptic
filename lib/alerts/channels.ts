@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import type { NtfyMessage } from './message';
-import { ALERT_HEADER } from './replies';
+import { ALERT_HEADER, newAlertMessageId } from './replies';
 import { recorded } from './sentLog';
 import { alertAddresses, mailAccount, type AlertSecrets, type AlertSettings } from './settings';
 
@@ -12,10 +12,28 @@ export interface Mail {
   html?: string;
 }
 
-export const sendEmail = (settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<void> => recorded('email', mail.subject, () => email(settings, secrets, mail));
+/** Resolves with the addresses the mail server refused. It throws only when nobody got the message. */
+export async function sendEmail(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<string[]> {
+  let refused: string[] = [];
+  await recorded('email', mail.subject, async () => {
+    const sent = await email(settings, secrets, mail);
+    refused = sent.refused;
+    return sent.answer;
+  });
+  return refused;
+}
 
-/** Resolves with what the mail server said. */
-async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<string> {
+const SUBJECT_MOST = 200;
+
+/** One line, cut to length. A reply code at the end is what lets a reply act, so the words before it are cut instead. */
+function fitSubject(subject: string): string {
+  const line = subject.replace(/[\r\n]+/g, ' ');
+  if (line.length <= SUBJECT_MOST) return line;
+  const code = / \[Codoptic [^\]]*\]$/.exec(line)?.[0] ?? '';
+  return `${line.slice(0, SUBJECT_MOST - code.length)}${code}`;
+}
+
+async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<{ answer: string; refused: string[] }> {
   const account = mailAccount(settings, secrets);
   if (!account) throw new Error('No mailbox is set up to send from.');
   const to = alertAddresses(settings.email.to);
@@ -37,12 +55,17 @@ async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail)
     const sent = await transport.sendMail({
       from: { name: 'Codoptic', address: account.user },
       to,
-      subject: mail.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
+      subject: fitSubject(mail.subject),
       text: mail.text,
       ...(mail.html ? { html: mail.html } : {}),
+      messageId: newAlertMessageId(account.user),
       headers: { [ALERT_HEADER]: '1', 'Auto-Submitted': 'auto-generated' },
     });
-    return `The mail server took it: ${sent.response}`;
+    // The server takes the message when at least one address is good, and lists the others.
+    const refused = (sent.rejected ?? []).map(String);
+    const took = `The mail server took it: ${sent.response}`;
+    // Refusals first: the list of sent messages cuts a long answer short.
+    return { refused, answer: refused.length ? `Refused: ${refused.join(', ')}. ${took}` : took };
   } finally {
     transport.close();
   }

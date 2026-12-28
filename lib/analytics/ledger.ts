@@ -352,6 +352,24 @@ export function tokensBetween(fromDay: string, toDay: string, by: { model?: stri
   return Number(row.tokens);
 }
 
+/** The part of `tokensBetween` that was counted from text. */
+export function estimatedTokensBetween(fromDay: string, toDay: string, by: { model?: string; agent?: AgentId }): number {
+  const conn = open();
+  if (!conn) return 0;
+  const clauses = ['day >= ?', 'day <= ?', 'estimated = 1'];
+  const params: Array<string> = [fromDay, toDay];
+  if (by.model) {
+    clauses.push('model = ?');
+    params.push(by.model);
+  }
+  if (by.agent) {
+    clauses.push('agent = ?');
+    params.push(by.agent);
+  }
+  const row = conn.prepare(`SELECT COALESCE(SUM(input_tokens + output_tokens), 0) AS tokens FROM usage_entries WHERE ${clauses.join(' AND ')}`).get(...params) as { tokens: number };
+  return Number(row.tokens);
+}
+
 /** Every model, agent and project used in the last year, whatever the filter is now. */
 export function choicesSince(day: string): UsageReport['choices'] {
   const conn = open();
@@ -379,6 +397,7 @@ export function summarise(days: UsageDay[], runsTotal: number) {
     }),
     { tokens: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usd: 0, replies: 0, toolCalls: 0, runs: runsTotal },
   );
+  const estimated = days.reduce((sum, day) => sum + (day.estimatedTokens ?? 0), 0);
   const active = days.map((day) => day.replies > 0);
   let current = 0;
   for (let index = active.length - 1; index >= 0 && active[index]; index--) current++;
@@ -390,7 +409,7 @@ export function summarise(days: UsageDay[], runsTotal: number) {
   }
   const busiest = days.reduce<UsageDay | null>((best, day) => (day.tokens > 0 && (!best || day.tokens > best.tokens) ? day : best), null);
   return {
-    totals: { ...totals, activeDays: active.filter(Boolean).length },
+    totals: { ...totals, activeDays: active.filter(Boolean).length, ...(estimated ? { estimatedTokens: estimated } : {}) },
     streak: { current, longest },
     busiest: busiest ? { day: busiest.day, tokens: busiest.tokens } : undefined,
   };
@@ -420,7 +439,6 @@ export function usageReport(filter: UsageFilter): UsageReport {
   const models = new Map<string, { model: string; provider: string; tokens: number; usd: number; replies: number }>();
   const projects = new Map<string, number>();
   const agents = new Map<AgentId, number>();
-  let estimated = 0;
   for (const row of rows) {
     const day = byDay.get(row.day);
     if (!day) continue;
@@ -435,7 +453,6 @@ export function usageReport(filter: UsageFilter): UsageReport {
     day.byKind[row.kind] = (day.byKind[row.kind] ?? 0) + tokens;
     day.byModel[row.model] = (day.byModel[row.model] ?? 0) + tokens;
     day.byAgent[row.agent] = (day.byAgent[row.agent] ?? 0) + tokens;
-    estimated += row.estimated_replies;
     const key = `${row.provider}\u0000${row.model}`;
     const model = models.get(key) ?? { model: row.model, provider: row.provider, tokens: 0, usd: 0, replies: 0 };
     model.tokens += tokens;
@@ -444,6 +461,18 @@ export function usageReport(filter: UsageFilter): UsageReport {
     models.set(key, model);
     if (row.project) projects.set(row.project, (projects.get(row.project) ?? 0) + tokens);
     agents.set(row.agent, (agents.get(row.agent) ?? 0) + tokens);
+  }
+  // The day rows only count estimated replies, so their tokens are added up from the replies themselves.
+  const estimatedRows = conn
+    ? (conn.prepare(`SELECT day, agent, SUM(input_tokens + output_tokens) AS tokens FROM usage_entries WHERE ${where.sql} AND estimated = 1 GROUP BY day, agent`).all(...where.params) as Array<{ day: string; agent: AgentId; tokens: number }>)
+    : [];
+  const estimatedAgents = new Map<AgentId, number>();
+  for (const row of estimatedRows) {
+    const day = byDay.get(row.day);
+    const tokens = Number(row.tokens);
+    if (!day || !tokens) continue;
+    day.estimatedTokens = (day.estimatedTokens ?? 0) + tokens;
+    estimatedAgents.set(row.agent, (estimatedAgents.get(row.agent) ?? 0) + tokens);
   }
   for (const row of runRows) {
     const day = byDay.get(row.day);
@@ -462,11 +491,13 @@ export function usageReport(filter: UsageFilter): UsageReport {
   return {
     filter,
     days,
-    totals: { ...summary.totals, estimatedShare: summary.totals.replies ? estimated / summary.totals.replies : 0 },
+    totals: { ...summary.totals, estimatedShare: summary.totals.tokens ? (summary.totals.estimatedTokens ?? 0) / summary.totals.tokens : 0 },
     models: [...models.values()].sort((a, b) => b.tokens - a.tokens),
     tools: [...tools.entries()].map(([tool, calls]) => ({ tool, calls })).sort((a, b) => b.calls - a.calls),
     projects: [...projects.entries()].map(([project, tokens]) => ({ project, tokens })).sort((a, b) => b.tokens - a.tokens),
-    agents: [...agents.entries()].map(([agent, tokens]) => ({ agent, tokens })).sort((a, b) => b.tokens - a.tokens),
+    agents: [...agents.entries()]
+      .map(([agent, tokens]) => ({ agent, tokens, ...(estimatedAgents.has(agent) ? { estimatedTokens: estimatedAgents.get(agent)! } : {}) }))
+      .sort((a, b) => b.tokens - a.tokens),
     streak: summary.streak,
     ...(summary.busiest ? { busiest: summary.busiest } : {}),
     choices: choicesSince(dayOffset(today(), -364)),

@@ -6,6 +6,7 @@ import { CircleAlert, Check, History, Plus, Save, Trash2 } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { formatTokens, parseTokens } from '@/lib/analytics/format';
+import { estimateWords } from '@/components/analytics/figures';
 import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits } from '@/lib/analytics/types';
 
 type Span = 'day' | 'week' | 'month';
@@ -86,7 +87,7 @@ function UseLine({ use }: { use: BudgetUse | undefined }) {
       <p className={`flex items-center gap-1.5 text-[13px] ${textClass}`}>
         <Icon size={14} aria-hidden />
         <span>{word}</span>
-        <span className="text-ink-400">({formatTokens(use.used)} of {formatTokens(use.limit)})</span>
+        <span className="text-ink-400">({formatTokens(use.used)} of {formatTokens(use.limit)}{estimateWords(use.used, use.estimated) ? `, ${estimateWords(use.used, use.estimated)}` : ''})</span>
       </p>
     </div>
   );
@@ -126,7 +127,7 @@ export function BudgetSettings() {
     };
   }, []);
 
-  const useFor = (target: Target, span: Span): BudgetUse | undefined =>
+  const spentFor = (target: Target, span: Span): BudgetUse | undefined =>
     view?.uses.find((use) => use.span === span && (target.about === 'standard' ? false : use.about === target.about && use.of === target.of));
 
   const limitsOf = (target: Target): TokenLimits | undefined => {
@@ -243,7 +244,7 @@ export function BudgetSettings() {
         {SPANS.map((span) => (
           <div key={span} className="space-y-2">
             <TokenField label={`${SPAN_NAME[span]} limit`} value={limitsOf(target)?.[span]} onChange={(amount) => setLimit(target, span, amount)} />
-            {draft.on && target.about !== 'standard' && limitsOf(target)?.[span] ? <UseLine use={useFor(target, span)} /> : null}
+            {draft.on && target.about !== 'standard' && limitsOf(target)?.[span] ? <UseLine use={spentFor(target, span)} /> : null}
           </div>
         ))}
       </div>

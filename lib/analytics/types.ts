@@ -55,6 +55,8 @@ export interface UsageDay {
   byKind: Partial<Record<UsageKind, number>>;
   byModel: Record<string, number>;
   byAgent: Partial<Record<AgentId, number>>;
+  /** The part of `tokens` that was counted from text, not reported. Absent when none was. */
+  estimatedTokens?: number;
 }
 
 export interface UsageReport {
@@ -65,7 +67,7 @@ export interface UsageReport {
   models: Array<{ model: string; provider: string; tokens: number; usd: number; replies: number }>;
   tools: Array<{ tool: string; calls: number }>;
   projects: Array<{ project: string; tokens: number }>;
-  agents: Array<{ agent: AgentId; tokens: number }>;
+  agents: Array<{ agent: AgentId; tokens: number; estimatedTokens?: number }>;
   /** Days in a row with any use: up to today, and the longest in the range. */
   streak: { current: number; longest: number };
   busiest?: { day: string; tokens: number };
@@ -96,6 +98,8 @@ export interface BudgetUse {
   about: 'model' | 'agent';
   span: 'day' | 'week' | 'month';
   used: number;
+  /** The part of `used` that was counted from text. Absent when none was. */
+  estimated?: number;
   limit: number;
   /** When the span starts again, in milliseconds. */
   resetsAt: number;
@@ -178,7 +182,7 @@ export interface ImportReport {
   /** Across the imported agents only. */
   totals: { tokens: number; sessions: number; replies: number; activeDays: number };
   /** What Codoptic recorded itself, including the runs of other agents it started. */
-  ledger: { tokens: number; agents: Array<{ agent: AgentId; tokens: number }> };
+  ledger: { tokens: number; estimatedTokens?: number; agents: Array<{ agent: AgentId; tokens: number }> };
   /** Imported plus recorded. A run Codoptic started can be in both, so this can count it twice; the note says so. */
   combined: { tokens: number; overlapNote: string };
 }

@@ -5,7 +5,7 @@ import { Bot, RefreshCw } from 'lucide-react';
 import type { ImportAgentTotals, ImportReport, ImportSourceStatus } from '@/lib/analytics/types';
 import { ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Amount } from './Amount';
-import { importTotals, measureWords } from './figures';
+import { estimateWords, importTotals, measureWords } from './figures';
 
 /** What the sources route returns: the state of each agent, and the report for the range. Counts only. */
 export interface SourcesView {
@@ -107,6 +107,10 @@ function Totals({ view }: { view: SourcesView }) {
   const imported = importTotals(view.report.agents);
   const ledger = view.report.ledger.tokens;
   const all = imported.total + ledger;
+  const ledgerEstimated = view.report.ledger.estimatedTokens ?? 0;
+  const importedEstimate = estimateWords(imported.total, imported.estimated);
+  const ownEstimate = estimateWords(ledger, ledgerEstimated);
+  const allEstimate = estimateWords(all, (imported.estimated ?? 0) + ledgerEstimated);
   return (
     <div className="flex flex-col gap-3 rounded-md bg-ink-850 p-3">
       <h3 className="text-sm font-semibold text-ink-100">Across the other agents, in {view.report.range.days} days</h3>
@@ -114,7 +118,7 @@ function Totals({ view }: { view: SourcesView }) {
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">All tokens</dt>
           <dd className="text-lg"><Amount value={imported.total} unit="tokens" /></dd>
-          <dd className="text-[13px] text-ink-400">{view.report.agents.some((a) => a.measure === 'estimate' && a.tokens > 0) ? 'Partly estimated from text' : 'Everything these agents recorded'}</dd>
+          <dd className="text-[13px] text-ink-400">{importedEstimate ? `${importedEstimate === 'estimated' ? 'Estimated' : 'Partly estimated'} from text` : 'Everything these agents recorded'}</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">Cache reads</dt>
@@ -129,10 +133,12 @@ function Totals({ view }: { view: SourcesView }) {
       </dl>
       <div className="flex flex-col gap-1 border-t border-ink-700 pt-3 text-sm text-ink-200">
         <p>
-          Codoptic&apos;s own runs: <Amount value={ledger} unit="tokens" />, cache reads included (not split out here).
+          Codoptic&apos;s own runs: <Amount value={ledger} unit="tokens" />
+          {ownEstimate ? ` (${ownEstimate})` : ''}, cache reads included (not split out here).
         </p>
         <p>
-          All agents together, as recorded: <Amount value={all} unit="tokens" />.
+          All agents together, as recorded: <Amount value={all} unit="tokens" />
+          {allEstimate ? ` (${allEstimate})` : ''}.
         </p>
         <p className="text-[13px] leading-5 text-ink-400">{view.report.combined.overlapNote}</p>
       </div>

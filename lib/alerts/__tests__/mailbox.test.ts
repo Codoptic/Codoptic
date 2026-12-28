@@ -54,6 +54,23 @@ it('opens only the mail that carries its own code, and stops watching once it is
   expect(box.usable).toBe(false);
 });
 
+// A forward is the owner showing the alert to someone, Tic for one. What it quotes must never act on the request.
+it.each([
+  ['Gmail', 'Fwd:', '---------- Forwarded message ---------\r\nFrom: Codoptic <alerts@gmail.com>\r\nSubject: May the agent do this? [Codoptic X]\r\n\r\nAPPROVE'],
+  ['Gmail with words over it', 'Fwd:', 'APPROVE\r\n\r\n---------- Forwarded message ---------\r\nFrom: Codoptic <alerts@gmail.com>\r\nSubject: [Codoptic X]'],
+  ['Apple Mail', 'Fwd:', 'Begin forwarded message:\r\n\r\n> From: Codoptic <alerts@gmail.com>\r\n> APPROVE'],
+  ['Outlook', 'FW:', '________________________________\r\nFrom: Codoptic <alerts@gmail.com>\r\nSubject: [Codoptic X]\r\n\r\nAPPROVE'],
+  ['an encoded subject', '=?UTF-8?Q?Fwd:?=', 'what is this?'],
+])('never acts on a forwarded alert (%s)', async (_, prefix, text) => {
+  const code = openReplyCode({ kind: 'run', runId: 'r', toolCallId: 'c' });
+  const box = new FakeMailbox([{ uid: 5, subject: `${prefix} May the agent do this? [Codoptic ${code}]`, headers: `${good}Subject: ${prefix} May the agent do this?\r\n [Codoptic ${code}]\r\n`, text }]);
+  const replies: Reply[] = [];
+  start(box, replies);
+  await watcher.wake();
+  expect(replies).toEqual([]);
+  expect(box.opened).toEqual([]);
+});
+
 it('does not open a forged reply, and reports it once', async () => {
   const code = openReplyCode({ kind: 'run', runId: 'r' });
   const box = new FakeMailbox([{ uid: 9, subject: `Re: [Codoptic ${code}]`, headers: 'From: me@example.com', text: 'APPROVE' }]);

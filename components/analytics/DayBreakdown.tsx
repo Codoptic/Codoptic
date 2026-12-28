@@ -5,13 +5,14 @@ import type { UsageDay, UsageReport } from '@/lib/analytics/types';
 import { agentName, type AgentId } from '@/lib/agents/outside/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { Amount } from './Amount';
-import { KIND_LABEL, spendOf } from './figures';
+import { estimateOf, KIND_LABEL, spendOf } from './figures';
 import { shareRound } from './grid';
 
 /** The day picked on the chart, in full: its tokens, its cache reads, and what made them, by kind, model and agent. */
 export function DayBreakdown({ report, day }: { report: UsageReport; day: UsageDay | undefined }) {
   if (!day) return null;
   const spend = spendOf([day]);
+  const estimate = estimateOf([day]);
   const kinds = USAGE_KINDS.map((k) => ({ name: KIND_LABEL[k], tokens: day.byKind[k] ?? 0 })).filter((k) => k.tokens > 0).sort((a, b) => b.tokens - a.tokens);
   const models = Object.entries(day.byModel).map(([model, tokens]) => ({ name: model, tokens })).sort((a, b) => b.tokens - a.tokens);
   const agents = Object.entries(day.byAgent).map(([agent, tokens]) => ({ name: agentName(agent as AgentId), tokens: tokens ?? 0 })).sort((a, b) => b.tokens - a.tokens);
@@ -26,8 +27,9 @@ export function DayBreakdown({ report, day }: { report: UsageReport; day: UsageD
           {day.tokens === 0 ? 'Nothing used this day.' : `${day.replies} ${day.replies === 1 ? 'reply' : 'replies'}, ${day.toolCalls} tool ${day.toolCalls === 1 ? 'call' : 'calls'}, ${day.runs} ${day.runs === 1 ? 'run' : 'runs'}.`}
         </p>
       </div>
+      {estimate ? <p className="text-[13px] text-warn">{estimate === 'estimated' ? 'Estimated' : 'Partly estimated'} from text: this day&apos;s tokens, input, output and the splits below.</p> : null}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-        <Stat label="All tokens"><Amount value={spend.total} /></Stat>
+        <Stat label={estimate ? `All tokens, ${estimate}` : 'All tokens'}><Amount value={spend.total} /></Stat>
         <Stat label="Cache reads"><Amount value={spend.cacheReads} /></Stat>
         <Stat label="Input"><Amount value={day.inputTokens} /></Stat>
         <Stat label="Output"><Amount value={day.outputTokens} /></Stat>

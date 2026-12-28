@@ -3,6 +3,7 @@
 import { Check } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { agentName } from '@/lib/agents/outside/types';
+import { estimateWords } from './figures';
 import { formatShort } from './grid';
 import { inkFor, modelHue } from './palette';
 
@@ -37,12 +38,14 @@ export function AgentRow({ report, value, dark, onChange }: { report: UsageRepor
           const name = agentName(a.agent);
           const on = value === a.agent;
           const share = agentShare(a.tokens, total);
+          const estimate = estimateWords(a.tokens, a.estimatedTokens);
+          const said = estimate ? `, ${estimate}` : '';
           return (
             <button
               key={a.agent}
               type="button"
               aria-pressed={on}
-              aria-label={`${name}, ${share} of the tokens, ${formatShort(a.tokens)}. ${on ? 'Showing only this agent: press to show all.' : 'Press to show only this agent.'}`}
+              aria-label={`${name}, ${share} of the tokens, ${formatShort(a.tokens)}${said}. ${on ? 'Showing only this agent: press to show all.' : 'Press to show only this agent.'}`}
               onClick={() => onChange(on ? '' : a.agent)}
               className={`ui-target flex min-w-0 items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors duration-150 ${on ? 'border-accent bg-accent/15' : 'border-ink-700 bg-ink-850 hover:bg-ink-800'}`}
             >
@@ -55,7 +58,7 @@ export function AgentRow({ report, value, dark, onChange }: { report: UsageRepor
                   {on ? <Check size={14} strokeWidth={2.4} aria-hidden className="shrink-0 text-accent" /> : null}
                 </span>
                 <span className="text-[13px] tabular-nums text-ink-300">
-                  {share} · {formatShort(a.tokens)} tokens
+                  {share} · {formatShort(a.tokens)} tokens{said}
                 </span>
               </span>
             </button>

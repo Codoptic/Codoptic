@@ -59,6 +59,19 @@ it('turns email on, saves it, and only then offers a test', async () => {
   expect(email.textContent).toContain('Sent to you.');
 });
 
+it('keeps the typed list when a save is refused, then shows the list as the server stored it', async () => {
+  await click(labelled('Email'));
+  await type(labelled('Send alerts to'), 'a@x.test;b@x.test, typo@');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ error: 'Enter email addresses separated by commas, up to 10.' }, { status: 400 }));
+  await act(async () => container.querySelector('form')!.requestSubmit());
+  expect(container.textContent).toContain('Enter email addresses separated by commas');
+  expect(labelled('Send alerts to').value).toBe('a@x.test;b@x.test, typo@');
+  await type(labelled('Send alerts to'), 'a@x.test;b@x.test');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json(view(AlertSettingsSchema.parse({ email: { enabled: true, to: 'a@x.test;b@x.test' } }))));
+  await act(async () => container.querySelector('form')!.requestSubmit());
+  expect(labelled('Send alerts to').value).toBe('a@x.test, b@x.test');
+});
+
 it('says when the server cannot be reached, so alerts are not silently missing', async () => {
   expect(container.textContent).not.toContain('Alerts are paused');
   await act(async () => window.dispatchEvent(new CustomEvent(ALERT_LINK_EVENT, { detail: { paused: true } })));

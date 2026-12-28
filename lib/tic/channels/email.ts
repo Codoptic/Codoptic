@@ -12,7 +12,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
-import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress } from '@/lib/alerts/replies';
+import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, withoutAlertCode } from '@/lib/alerts/replies';
 import type { MessageStructureObject } from 'imapflow';
 import { ask } from '../service';
 import { readSettings, saveSettings } from '../settings';
@@ -285,7 +285,7 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   const sender = from.length === 1 ? senderAddress(from[0]!.value) : null;
 
   if (sender !== null && sender === config.address.toLowerCase()) return void (runtime.counts.own += 1);
-  // Alerts are sent from this mailbox too, so the person's answer to one lands here. It is the alert watcher's to act on.
+  // Alerts are sent from this mailbox too, so the person's reply to one lands here. It is never a message to Tic. A forwarded alert is.
   if (sender !== null && config.ownerAddresses.includes(sender) && answersAlert(headers)) return void (runtime.counts.automatic += 1);
   // Watches on Tic's mailbox see every arrival, bank notices and strangers included. They only ever tell the person.
   const headerValue = (name: string) => cleanLine(headers.find((header) => header.name === name)?.value ?? '', 200);
@@ -310,7 +310,8 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   // A paused Tic has already said so once this hour; that is not a failure.
   if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
 
-  const subject = cleanLine(headers.find((header) => header.name === 'subject')?.value ?? '', 200);
+  // No code goes back out: a reply to Tic's answer is talk with Tic, not an answer to the alert.
+  const subject = cleanLine(withoutAlertCode(headers.find((header) => header.name === 'subject')?.value ?? ''), 200);
   try {
     const transport = await deps.transport(config, await readPassword(deps));
     try {

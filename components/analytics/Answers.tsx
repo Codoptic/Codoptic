@@ -6,7 +6,7 @@ import { agentName } from '@/lib/agents/outside/types';
 import type { UsageReport } from '@/lib/analytics/types';
 import { Amount } from './Amount';
 import { dayWords } from './dates';
-import { changeWords, spendOf, weekChange, type WeekChange } from './figures';
+import { changeWords, estimateOf, spendOf, weekChange, type EstimateWords, type WeekChange } from './figures';
 import { formatInt, formatShort } from './grid';
 
 /**
@@ -22,24 +22,27 @@ export function Answers({ report }: { report: UsageReport }) {
   const last30 = days.slice(-30);
   const month = spendOf(last30);
   const year = spendOf(days);
+  // The change compares two weeks, so an estimate in either one is part of it.
+  const changeEstimated = estimateOf(days.slice(-14)) ? ' (estimates included)' : '';
   const daysUsed = days.filter((day) => day.tokens > 0).length;
   const busiest = last30.reduce<(typeof days)[number] | undefined>((best, day) => (day.tokens > (best?.tokens ?? 0) ? day : best), undefined);
+  const busiestEstimate = busiest ? estimateOf([busiest]) : '';
   return (
     <section aria-labelledby="answers-title" className="flex flex-col gap-2">
       <h2 id="answers-title" className="sr-only">
         The headline figures
       </h2>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-        <Card icon={Sun} label="Today" note={`${formatInt(todaySpend.replies)} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
+        <Card icon={Sun} label="Today" estimate={estimateOf(today ? [today] : [])} note={`${formatInt(todaySpend.replies)} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
           <Amount value={todaySpend.total} unit="tokens" />
         </Card>
-        <Card icon={CalendarDays} label="This week" note={changeWords(week.change)} tone={week.change.kind} cache={week.thisWeek.cacheReads}>
+        <Card icon={CalendarDays} label="This week" estimate={estimateOf(days.slice(-7))} note={`${changeWords(week.change)}${changeEstimated}`} tone={week.change.kind} cache={week.thisWeek.cacheReads}>
           <Amount value={week.thisWeek.total} unit="tokens" />
         </Card>
-        <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${dayWords(busiest.day, false)}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
+        <Card icon={CalendarRange} label="Last 30 days" estimate={estimateOf(last30)} note={busiest ? `Busiest day ${dayWords(busiest.day, false)}: ${formatShort(busiest.tokens)} tokens${busiestEstimate ? ` (${busiestEstimate})` : ''}` : 'No busiest day yet'} cache={month.cacheReads}>
           <Amount value={month.total} unit="tokens" />
         </Card>
-        <Card icon={CalendarCheck} label="Last 12 months" note={`${formatInt(daysUsed)} ${daysUsed === 1 ? 'day' : 'days'} with use`} cache={year.cacheReads}>
+        <Card icon={CalendarCheck} label="Last 12 months" estimate={estimateOf(days)} note={`${formatInt(daysUsed)} ${daysUsed === 1 ? 'day' : 'days'} with use`} cache={year.cacheReads}>
           <Amount value={year.total} unit="tokens" />
         </Card>
       </div>
@@ -55,7 +58,9 @@ const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.
 
 const TONE_ICON: Record<WeekChange['kind'], typeof Equal> = { more: TrendingUp, less: TrendingDown, same: Equal, new: Sparkles, none: Flame };
 
-function Card({ icon: Icon, label, note, tone, cache, children }: { icon: typeof Sun; label: string; note: string; tone?: WeekChange['kind']; cache: number; children: ReactNode }) {
+const ESTIMATE_LINE = { 'partly estimated': 'Partly estimated from text', estimated: 'Estimated from text' } as const;
+
+function Card({ icon: Icon, label, estimate, note, tone, cache, children }: { icon: typeof Sun; label: string; estimate: EstimateWords; note: string; tone?: WeekChange['kind']; cache: number; children: ReactNode }) {
   const Trend = tone ? TONE_ICON[tone] : null;
   return (
     <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-ink-700 bg-ink-900 p-4">
@@ -64,6 +69,7 @@ function Card({ icon: Icon, label, note, tone, cache, children }: { icon: typeof
         {label}
       </p>
       <div className="text-2xl leading-8 tabular-nums">{children}</div>
+      {estimate ? <p className="text-[13px] leading-5 text-warn">{ESTIMATE_LINE[estimate]}</p> : null}
       <p className="flex items-start gap-1.5 text-sm leading-5 text-ink-300">
         {Trend ? <Trend size={16} strokeWidth={2} aria-hidden className="mt-0.5 shrink-0" /> : null}
         <span>{note}</span>

@@ -10,6 +10,8 @@ import { formatInt } from './grid';
 /** Days shown before "All days": a year of rows would push everything below it off the page. */
 const RECENT = 14;
 
+const Est = () => <span className="ml-1 text-[11px] font-normal text-warn">est.</span>;
+
 /**
  * The same numbers as the picture, in full: one row a day, newest first, and a totals row. This is the source for exact figures, so it
  * holds every day in the range, empty ones included, and every kind of use that appears. A long range starts with the recent days.
@@ -25,7 +27,10 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse text-sm tabular-nums">
-        <caption className="px-3 py-2 text-left text-sm text-ink-300">Tokens by day. Every figure in the picture is here.</caption>
+        <caption className="px-3 py-2 text-left text-sm text-ink-300">
+          Tokens by day. Every figure in the picture is here.
+          {t.estimatedTokens ? ' “est.” marks a day or total partly or wholly counted from text, its input and output included.' : ''}
+        </caption>
         <thead>
           <tr className="border-b border-ink-700 text-left text-ink-300">
             <th scope="col" className="px-3 py-2 font-semibold">Day</th>
@@ -54,7 +59,10 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
               <th scope="row" className="px-3 py-1.5 text-left font-normal">
                 {d.day}
               </th>
-              <td className="px-3 py-1.5 text-right">{formatInt(d.tokens)}</td>
+              <td className="px-3 py-1.5 text-right">
+                {formatInt(d.tokens)}
+                {d.estimatedTokens ? <Est /> : null}
+              </td>
               <td className="px-3 py-1.5 text-right">{formatInt(d.inputTokens)}</td>
               <td className="px-3 py-1.5 text-right">{formatInt(d.outputTokens)}</td>
               <td className="px-3 py-1.5 text-right">{formatInt(d.cachedTokens)}</td>
@@ -75,7 +83,10 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
             <th scope="row" className="px-3 py-2 text-left">
               Total, {t.activeDays} active {t.activeDays === 1 ? 'day' : 'days'}
             </th>
-            <td className="px-3 py-2 text-right">{formatInt(t.tokens)}</td>
+            <td className="px-3 py-2 text-right">
+              {formatInt(t.tokens)}
+              {t.estimatedTokens ? <Est /> : null}
+            </td>
             <td className="px-3 py-2 text-right">{formatInt(t.inputTokens)}</td>
             <td className="px-3 py-2 text-right">{formatInt(t.outputTokens)}</td>
             <td className="px-3 py-2 text-right">{formatInt(t.cachedTokens)}</td>

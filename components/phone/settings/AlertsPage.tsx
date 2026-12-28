@@ -5,7 +5,7 @@ import { FlaskConical, KeyRound, Save, Trash2 } from 'lucide-react';
 import { Button, Field, field, IconButton, Switch } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { confirmWithPasskey } from '../connection';
-import { changePage, PageState, Said, useReadPage } from './settingsApi';
+import { changePage, PageState, readPage, Said, useReadPage } from './settingsApi';
 import type { PageProps } from './SettingsScreen';
 
 /** The laptop's alert choices as the phone reads them. Secrets are only whether they are set. */
@@ -69,6 +69,18 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
     return false;
   };
 
+  /** Saves the address list, then reads it back as the Mac stored it. Null: the box keeps what was typed. */
+  const saveTo = async (to: string) => {
+    if (!(await saveNow({ ...settings, email: { ...settings.email, to } }))) return null;
+    setBusy(true);
+    const read = await readPage<AlertsView>('alerts');
+    setBusy(false);
+    if (!read.ok) return null;
+    setSettings(read.value.settings);
+    onLocal(read.value.settings);
+    return read.value.settings.email.to;
+  };
+
   const setEvent = (channel: 'mac' | 'email' | 'ntfy', key: keyof Events, on: boolean) => {
     const next = { ...settings, [channel]: { ...settings[channel], events: { ...settings[channel].events, [key]: on } } };
     void saveNow(next);
@@ -91,7 +103,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
         <Switch label="Email alerts" hint={settings.email.enabled ? 'On. Alerts are emailed after the delay.' : 'Off. No email is sent.'} checked={settings.email.enabled} disabled={!live || busy} onChange={(enabled) => void saveNow({ ...settings, email: { ...settings.email, enabled } })} />
         {settings.email.enabled && (
           <>
-            <EmailTo key={settings.email.to} value={settings.email.to} disabled={!live || busy} onSave={(to) => saveNow({ ...settings, email: { ...settings.email, to } })} />
+            <EmailTo key="to" value={settings.email.to} disabled={!live || busy} onSave={saveTo} />
             <div className="space-y-1">
               {EVENTS.map((event) => (
                 <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.email.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('email', event.key, on)} />
@@ -148,10 +160,16 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
   );
 }
 
-function EmailTo({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (to: string) => Promise<boolean> }) {
+function EmailTo({ value, disabled, onSave }: { value: string; disabled: boolean; onSave: (to: string) => Promise<string | null> }) {
   const [draft, setDraft] = useState(value);
+  const save = async () => {
+    const sent = draft.trim();
+    const stored = await onSave(sent);
+    // Only a saved list replaces what was typed, and not what was typed since.
+    if (stored !== null) setDraft((now) => (now.trim() === sent ? stored : now));
+  };
   return (
-    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void onSave(draft.trim()); }}>
+    <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <Field label="Send alerts to">
         <input type="text" inputMode="email" autoComplete="email" autoCapitalize="off" spellCheck={false} value={draft} onChange={(event) => setDraft(event.target.value)} className={`${field} min-h-11`} />
       </Field>

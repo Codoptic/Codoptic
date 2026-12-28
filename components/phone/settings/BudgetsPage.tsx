@@ -5,6 +5,7 @@ import { AgentMark } from '@/components/agents/AgentMark';
 import { Button, Field, field, Switch } from '@/components/ui';
 import { agentName, asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { formatTokens, parseTokens } from '@/lib/analytics/format';
+import { estimateWords } from '@/components/analytics/figures';
 import { STANDARD_LIMITS, type BudgetSettings, type BudgetUse, type TokenLimits } from '@/lib/analytics/types';
 import { confirmWithPasskey } from '../connection';
 import { PageState, Said, type Loaded } from './settingsApi';
@@ -121,7 +122,7 @@ function UseMeter({ use }: { use: BudgetUse }) {
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-3 text-sm">
         <span className="flex min-w-0 items-center gap-2 text-ink-100">{use.about === 'agent' && isAgent(use.of) && <AgentMark agent={use.of} size={16} />}<span className="truncate">{name}, {spanName}</span></span>
-        <span className="shrink-0 tabular-nums text-ink-300">{formatTokens(use.used)} of {formatTokens(use.limit)}</span>
+        <span className="shrink-0 tabular-nums text-ink-300">{formatTokens(use.used)} of {formatTokens(use.limit)}{estimateWords(use.used, use.estimated) ? `, ${estimateWords(use.used, use.estimated)}` : ''}</span>
       </div>
       <div role="meter" aria-label={`${name}, ${spanName}`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent} className="h-2 w-full overflow-hidden rounded-full bg-ink-800">
         <div className={`h-full rounded-full ${bar}`} style={{ width: `${percent}%` }} />

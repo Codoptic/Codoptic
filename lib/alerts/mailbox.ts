@@ -1,5 +1,5 @@
 import type { FetchMessageObject, ImapFlow, MessageStructureObject } from 'imapflow';
-import { isAutomatic, isFromOwner, openReplyCodes, replyText } from './replies';
+import { isAutomatic, isForward, isFromOwner, openReplyCodes, replyText } from './replies';
 import { alertAddresses, type MailAccount } from './settings';
 
 /**
@@ -131,7 +131,8 @@ export class ReplyWatcher {
         if (this.handled.has(key)) continue;
         this.handled.add(key);
         const headers = message.headers?.toString('utf8') ?? '';
-        if (isAutomatic(headers)) continue;
+        // A forward quotes the alert, code and all. Read as an answer, its first line would decline the request.
+        if (isAutomatic(headers) || isForward(headers)) continue;
         const mail = { headers, text: '', labels: message.labels };
         // Any one of the addresses that were alerted may answer.
         const trusted = alertAddresses(owner).some((address) => isFromOwner(mail, address, account));

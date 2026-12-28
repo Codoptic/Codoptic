@@ -29,6 +29,25 @@ export function spendOf(days: UsageDay[]): Spend {
   return { total: tokens, newTokens: Math.max(0, tokens - cached), cacheReads: cached, replies };
 }
 
+export type EstimateWords = '' | 'partly estimated' | 'estimated';
+
+/** What to say beside a figure of `tokens` of which `estimated` were counted from text. Nothing when none were. */
+export function estimateWords(tokens: number, estimated: number | undefined): EstimateWords {
+  if (!estimated || tokens <= 0) return '';
+  return estimated >= tokens ? 'estimated' : 'partly estimated';
+}
+
+/** The same, for the figure that adds up these days. */
+export function estimateOf(days: UsageDay[]): EstimateWords {
+  let tokens = 0;
+  let estimated = 0;
+  for (const d of days) {
+    tokens += d.tokens;
+    estimated += d.estimatedTokens ?? 0;
+  }
+  return estimateWords(tokens, estimated);
+}
+
 export type WeekChange = { kind: 'more' | 'less' | 'same' | 'new' | 'none'; percent: number };
 
 /** This week is the last seven days; the week before is the seven before that. Missing days count as nothing. */
@@ -107,7 +126,9 @@ export function importTotals(agents: ImportAgentTotals[]) {
   let newTokens = 0;
   let cacheRead = 0;
   let sessions = 0;
+  let estimated = 0;
   for (const a of agents) {
+    if (a.measure === 'estimate') estimated += a.tokens;
     if (a.measure !== 'tokens' && a.measure !== 'estimate') {
       sessions += a.sessions;
       continue;
@@ -117,7 +138,7 @@ export function importTotals(agents: ImportAgentTotals[]) {
     cacheRead += a.cacheRead;
     sessions += a.sessions;
   }
-  return { total, newTokens, cacheRead, sessions };
+  return { total, newTokens, cacheRead, sessions, ...(estimated ? { estimated } : {}) };
 }
 
 /** The kinds of use, in words. */

@@ -3,7 +3,7 @@
 import { Gauge } from 'lucide-react';
 import type { BudgetSettings, BudgetUse } from '@/lib/analytics/types';
 import { Amount } from './Amount';
-import { limitName, limitStatus, resetWords } from './figures';
+import { estimateWords, limitName, limitStatus, resetWords } from './figures';
 
 /**
  * Limits on this Codoptic's own runs, with what is used of each and when it starts again. Only limits the person has set appear. Other
@@ -28,13 +28,14 @@ export function Limits({ settings, uses, now }: { settings: BudgetSettings | nul
             const fill = Math.min(100, s.percent);
             const barTone = s.status === 'reached' ? 'bg-danger' : s.status === 'near' ? 'bg-warn' : 'bg-accent-cool';
             const name = limitName(use);
+            const estimate = estimateWords(use.used, use.estimated);
             return (
               <li key={`${use.about}-${use.of}-${use.span}`} className="flex flex-col gap-1.5">
                 <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                   <span className="text-sm font-medium text-ink-100">{name}</span>
                   <span className="text-sm font-semibold text-ink-100">{s.word}</span>
                 </div>
-                <div role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={use.limit} aria-valuenow={Math.min(use.used, use.limit)} aria-valuetext={`${s.percent}% used. ${s.word}. ${resetWords(use.resetsAt, now)}`} className="h-3 w-full overflow-hidden rounded-full bg-ink-800">
+                <div role="meter" aria-label={name} aria-valuemin={0} aria-valuemax={use.limit} aria-valuenow={Math.min(use.used, use.limit)} aria-valuetext={`${s.percent}% used${estimate ? `, ${estimate}` : ''}. ${s.word}. ${resetWords(use.resetsAt, now)}`} className="h-3 w-full overflow-hidden rounded-full bg-ink-800">
                   <div className={`h-full rounded-full ${barTone} transition-[width] duration-300 motion-reduce:transition-none`} style={{ width: `${fill}%` }} />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm text-ink-300">
@@ -43,6 +44,7 @@ export function Limits({ settings, uses, now }: { settings: BudgetSettings | nul
                     <span>of</span>
                     <Amount value={use.limit} unit="tokens" />
                     <span className="tabular-nums">({s.percent}%)</span>
+                    {estimate ? <span className="text-warn">{estimate}</span> : null}
                   </span>
                   <span>{resetWords(use.resetsAt, now)}</span>
                 </div>
