@@ -27,9 +27,16 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
   const [list, setList] = useState<ReportItem[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
-  useEffect(() => {
-    fetch('/api/phone/research').then((response) => (response.ok ? response.json() : Promise.reject(new Error('list')))).then((value: { reports: ReportItem[] }) => setList(value.reports)).catch(() => setFailed(true));
+  const loadList = useCallback(() => {
+    fetch('/api/phone/research').then((response) => (response.ok ? response.json() : Promise.reject(new Error('list')))).then((value: { reports: ReportItem[] }) => { setList(value.reports); setFailed(false); }).catch(() => setFailed(true));
   }, []);
+  useEffect(() => { loadList(); }, [loadList]);
+  const anyRunning = list?.some((report) => report.status === 'running') ?? false;
+  useEffect(() => {
+    if (!anyRunning) return;
+    const timer = setInterval(() => { if (!document.hidden) loadList(); }, 2_000);
+    return () => clearInterval(timer);
+  }, [anyRunning, loadList]);
   if (open) return <ReportReader key={open} id={open} onBack={() => setOpen(null)} onClose={onClose} onOpen={setOpen} />;
   return (
     <Dialog title="Research reports" description="Read only. Start or change research in Codoptic on your Mac." onClose={onClose}>
@@ -40,7 +47,7 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
           <li key={report.id}>
             <button type="button" onClick={() => setOpen(report.id)} className="flex min-h-14 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left active:bg-ink-800">
               <span className="w-full truncate text-base text-ink-100">{report.title}</span>
-              <span className="text-[13px] leading-5 text-ink-400">{report.sourceCount} sources · {ago(report.updatedAt, now)}</span>
+              <span className="text-[13px] leading-5 text-ink-400">{report.status === 'running' ? `${STAGE[report.stage]} · ` : ''}{report.sourceCount} sources · {ago(report.updatedAt, now)}</span>
             </button>
           </li>
         ))}

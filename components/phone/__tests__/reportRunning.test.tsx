@@ -26,6 +26,18 @@ describe('a running report on the phone', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows a running report on the list, with its stage', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/phone/research') return new Response(JSON.stringify({ reports: [ITEM] }), { status: 200 });
+      return new Response(JSON.stringify({ report: REPORT }), { status: 200 });
+    }));
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<ReportsSheet onClose={() => undefined} />));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(host.textContent).toContain('Reading sources');
+  });
+
   it('shows the stage, reads the report again while it runs, and says the model is taking a while after 45 seconds with no new progress', async () => {
     const reads: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
