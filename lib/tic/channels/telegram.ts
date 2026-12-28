@@ -12,6 +12,7 @@ import { ask, answer as answerApproval } from '../service';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval } from '../types';
+import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -51,6 +52,8 @@ export interface TelegramDeps {
   now: () => number;
   /** Waits for ms unless the signal aborts first. Resolves either way. */
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Picture reader and speech to text for media messages. Left out in production, so the real ones are used. */
+  media?: Pick<MediaDeps, 'describe' | 'transcribe'>;
 }
 
 interface PairingFile {
@@ -73,11 +76,11 @@ interface TelegramMessage {
   forward_date?: number;
   forward_origin?: unknown;
   forward_from?: unknown;
-  photo?: unknown[];
-  document?: unknown;
+  photo?: PhotoSize[];
+  document?: FileRef;
   video?: unknown;
   audio?: unknown;
-  voice?: unknown;
+  voice?: FileRef;
   sticker?: unknown;
 }
 interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number } }
@@ -310,17 +313,30 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
 
   // A forwarded message or an attachment's caption is words someone else wrote.
   const forwarded = !!(message.forward_date || message.forward_origin || message.forward_from);
-  const body = (message.text ?? message.caption ?? '').trim();
-  // A caption is the only words an attachment brings, so it counts as outside content.
-  const fromCaption = message.text === undefined && message.caption !== undefined;
-  const untrusted = forwarded || fromCaption;
-  if (!body) {
-    await sendText(deps, token, chatId, 'I can read text and captions for now. Send the words in a message.');
+  const media = await takeMedia(token, message, forwarded, { ticId, fetch: deps.fetch, ...deps.media });
+  if (media.kind === 'reply') {
+    await sendText(deps, token, chatId, media.text);
     return;
   }
 
+  let body: string;
+  let facts: { private?: boolean; untrusted?: boolean };
+  if (media.kind === 'message') {
+    body = media.text;
+    facts = media.facts;
+  } else {
+    body = (message.text ?? message.caption ?? '').trim();
+    // A caption is the only words an attachment brings, so it counts as outside content.
+    const fromCaption = message.text === undefined && message.caption !== undefined;
+    facts = forwarded || fromCaption ? { untrusted: true } : {};
+    if (!body) {
+      await sendText(deps, token, chatId, 'I can read text, photos, PDFs, text files and voice notes. Other kinds of message are not read yet.');
+      return;
+    }
+  }
+
   const started = deps.now();
-  const reply = await deps.ask(ticId, body, 'telegram', untrusted ? { untrusted: true } : {});
+  const reply = await deps.ask(ticId, body, 'telegram', facts);
   if (reply?.text) await sendText(deps, token, chatId, reply.text);
 
   // Approvals asked for by this reply, sent with buttons so the person can answer here.

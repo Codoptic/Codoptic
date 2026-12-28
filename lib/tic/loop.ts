@@ -4,6 +4,7 @@
  */
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
+import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
 import { appendEntry, attachChoices, inTurn, listTics, newId, readState, readThread, updateState } from './store';
 import { settleText, stepEnd, stepStart } from './live';
@@ -123,7 +124,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let held: Choices | undefined;
   for (let step = 0; step < MAX_STEPS; step += 1) {
     signal?.throwIfAborted();
-    const talk = segment(await readThread(ticId));
+    const thread = await readThread(ticId);
+    const talk = segment(thread);
     const window = recent(talk);
     const facts = factsOf(talk);
     const state = await readState(ticId);
@@ -142,7 +144,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // Notes on what has dropped out of the window. They take the flags of what they cover, and never stop the reply.
     const earlier = await refreshEarlier(ticId, talk, deps.model, facts.private, signal);
     signal?.throwIfAborted();
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, earlier });
+    // What the person said was wrong with earlier replies holds across conversations.
+    const feedback = feedbackFacts(thread, { cloud: !facts.private });
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, earlier, feedback });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];

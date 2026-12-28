@@ -75,7 +75,7 @@ afterEach(() => {
 describe('Tic screen: conversation and approvals', () => {
   it('names the Tic, says what to try when empty, and keeps the trust line', async () => {
     await render();
-    expect(textOf()).toContain('Say what you need from Tic.');
+    expect(textOf()).toContain('Tic can remind you, keep a list');
     expect(textOf()).toContain('Private mail and messages are read only on this Mac.');
     expect(button('Remind me to pay the power bill on Friday.')).toBeTruthy();
     expect(container.querySelector('[aria-label="Tic"]')).toBeTruthy();

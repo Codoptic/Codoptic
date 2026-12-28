@@ -8,6 +8,7 @@ import { ReadAloud, Words } from '@/components/phone/parts';
 import { choiceOpen, lastIndexWhere } from './liveState';
 import { clockOf, dayOf, VIA_WORDS } from './labels';
 import { splitAttachedText } from './attachFormat';
+import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 
 export interface ThreadActions {
@@ -20,6 +21,8 @@ export interface ThreadActions {
   onRetry?: (text: string) => void;
   onChoose?: (text: string) => void;
   onOwnAnswer?: () => void;
+  /** Marks one of Tic's replies good or bad; null clears the mark. */
+  onRate?: (entryId: string, rating: 'good' | 'bad' | null, reason?: string) => void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -113,6 +116,9 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
           </div>
         )}
       </div>
+      {!yours && !actions.readOnly && actions.onRate && (
+        <Rating feedback={entry.feedback} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
+      )}
       {choices && <Choose choices={choices} onChoose={actions.onChoose} onOwnAnswer={actions.onOwnAnswer} />}
     </div>
   );

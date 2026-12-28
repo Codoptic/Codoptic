@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
-import type { Checkpoint, Choices, Entry, TicProfile, TicState } from './types';
+import type { Checkpoint, Choices, Entry, Feedback, TicProfile, TicState } from './types';
 import { changed } from './live';
 
 export function ticRoot(): string {
@@ -129,6 +129,23 @@ export function attachChoices(id: string, entryId: string, choices: Choices): Pr
     entries[index] = { ...entries[index]!, choices };
     await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
     changed(id);
+  });
+}
+
+/** Puts the person's rating on one saved reply, or takes it off with null. False when the reply is not there. */
+export function setEntryFeedback(id: string, entryId: string, feedback: Feedback | null): Promise<boolean> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return false;
+    const next: Entry = { ...entries[index]! };
+    if (feedback) next.feedback = feedback;
+    else delete next.feedback;
+    entries[index] = next;
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
+    return true;
   });
 }
 

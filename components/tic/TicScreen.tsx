@@ -15,7 +15,7 @@ import { Header, type PanelTab } from './Header';
 import { History } from './History';
 import { type FaceLook } from './Face';
 import { choiceOpen, faceStateOf, JUST_REPLIED_MS, lastIndexWhere, STALL_MS, STATUS_WORDS } from './liveState';
-import { COLOURS, EXAMPLES, greetingOf } from './labels';
+import { COLOURS, greetingOf } from './labels';
 import type { ChatAction } from './liveTypes';
 import { NewTicDialog } from './NewTicDialog';
 import { readDraft, writeDraft } from './drafts';
@@ -274,7 +274,9 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             now={Date.now()}
             greeting={greetingOf(new Date().getHours())}
             face={{ state: faceState, colour, look }}
-            examples={EXAMPLES}
+            settings={view.settings}
+            onSettings={() => setPanel('settings')}
+            onRate={(entryId, rating, reason) => void run({ do: 'feedback', tic: tic.id, entry: entryId, rating, ...(reason ? { reason } : {}) })}
             onAnswer={(approval, yes, remember) => void answer(approval, yes, remember)}
             onSuggest={(text) => editWords(text)}
             onChoose={(text) => void send(text, false)}

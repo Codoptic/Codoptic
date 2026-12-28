@@ -43,7 +43,21 @@ export interface Entry {
   addresses?: string[];
   /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
   choices?: Choices;
+  /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */
+  feedback?: Feedback;
 }
+
+/** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
+export interface Feedback {
+  rating: 'good' | 'bad';
+  reason?: string;
+  at: number;
+}
+
+/** Longest reason the person may give for a bad reply. */
+export const FEEDBACK_REASON_MAX = 200;
+/** Most reasons from bad replies that go into the prompt, newest first. */
+export const FEEDBACK_FACTS_MAX = 10;
 
 export interface Choices {
   options: string[];

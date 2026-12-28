@@ -198,12 +198,13 @@ describe('owner messages', () => {
 
   it('marks an attachment caption untrusted, and asks for words when there are none', async () => {
     const { d, telegram } = await runBatches([
-      [{ update_id: 62, message: { message_id: 62, chat: { id: OWNER, type: 'private' }, caption: 'Invoice attached', document: { file_id: 'x' } } }],
-      [{ update_id: 63, message: { message_id: 63, chat: { id: OWNER, type: 'private' }, document: { file_id: 'y' } } }],
+      // Photos, documents and voice notes are read (telegramMedia tests); a video is not, so only its caption is left.
+      [{ update_id: 62, message: { message_id: 62, chat: { id: OWNER, type: 'private' }, caption: 'Invoice attached', video: { file_id: 'x' } } }],
+      [{ update_id: 63, message: { message_id: 63, chat: { id: OWNER, type: 'private' }, video: { file_id: 'y' } } }],
     ]);
     expect(d.asks).toHaveLength(1);
     expect(d.asks[0]!).toMatchObject({ text: 'Invoice attached', facts: { untrusted: true } });
-    expect(telegram.of('sendMessage').some((call) => String(call.body.text).includes('read text and captions'))).toBe(true);
+    expect(telegram.of('sendMessage').some((call) => String(call.body.text).includes('I can read text, photos'))).toBe(true);
   });
 
   it('sends approvals that a reply left waiting, with Approve and Decline buttons', async () => {

@@ -1,0 +1,83 @@
+'use client';
+
+import { ThumbsDown, ThumbsUp } from 'lucide-react';
+import { useId, useState } from 'react';
+import { Button, IconButton } from '@/components/ui';
+import { FEEDBACK_REASON_MAX, type Feedback } from '@/lib/tic/types';
+
+export interface RatingProps {
+  feedback?: Feedback;
+  /** A tap on a pressed mark clears it (null). A bad mark may carry the person's reason. */
+  onRate: (rating: 'good' | 'bad' | null, reason?: string) => void;
+}
+
+/**
+ * Good and bad under one of Tic's replies. Bad is saved at once; then an optional short reason can be given. Kept on this
+ * Mac beside the reply, and never sent to anyone else.
+ */
+export function Rating({ feedback, onRate }: RatingProps) {
+  const reasonId = useId();
+  const [asking, setAsking] = useState(false);
+  const [words, setWords] = useState(feedback?.reason ?? '');
+  const good = feedback?.rating === 'good';
+  const bad = feedback?.rating === 'bad';
+
+  const markGood = () => {
+    setAsking(false);
+    onRate(good ? null : 'good');
+  };
+
+  const markBad = () => {
+    if (bad) {
+      setAsking(false);
+      onRate(null);
+      return;
+    }
+    setWords(feedback?.reason ?? '');
+    setAsking(true);
+    onRate('bad');
+  };
+
+  return (
+    <div className="flex w-full max-w-[86%] flex-col items-start">
+      <div className="flex items-center">
+        <IconButton icon={ThumbsUp} label="Good reply" tip={good ? 'Good reply. Tap to clear' : 'Good reply'} tone="good" pressed={good} className="!h-11 !w-11" onClick={markGood} />
+        <IconButton icon={ThumbsDown} label="Bad reply" tip={bad ? 'Bad reply. Tap to clear' : 'Bad reply'} tone="stop" pressed={bad} className="!h-11 !w-11" onClick={markBad} />
+        {(good || bad) && <span className="px-1 text-[13px] leading-5 text-ink-400">{good ? 'Marked good' : 'Marked bad'}</span>}
+      </div>
+      {asking && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAsking(false);
+            onRate('bad', words.trim() || undefined);
+          }}
+          className="mt-2 w-full space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3"
+        >
+          <label htmlFor={reasonId} className="block text-[13px] leading-5 text-ink-300">What was wrong? Optional. Kept on this Mac.</label>
+          <textarea
+            id={reasonId}
+            value={words}
+            maxLength={FEEDBACK_REASON_MAX}
+            rows={2}
+            onChange={(event) => setWords(event.target.value)}
+            className="block w-full resize-none rounded-xl border border-ink-600 bg-ink-950 px-3 py-2 text-[15px] leading-6 text-ink-100 focus:outline focus:outline-2 focus:outline-accent"
+          />
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" tone="good" filled className="min-h-11">Save</Button>
+            <Button tone="plain" className="min-h-11" onClick={() => setAsking(false)}>Skip</Button>
+          </div>
+        </form>
+      )}
+      {!asking && bad && feedback?.reason && (
+        <div className="mt-1 flex flex-wrap items-center gap-x-2 px-1">
+          <p className="text-[13px] leading-5 text-ink-300">
+            <span className="text-ink-400">Your reason: </span>
+            {feedback.reason}
+          </p>
+          <Button tone="change" className="min-h-11" onClick={() => { setWords(feedback.reason ?? ''); setAsking(true); }}>Change reason</Button>
+        </div>
+      )}
+    </div>
+  );
+}

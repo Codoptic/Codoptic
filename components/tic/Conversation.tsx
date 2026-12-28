@@ -8,7 +8,9 @@ import { Face, type FaceLook, type FaceState } from './Face';
 import { KIND_WORDS, clockOf } from './labels';
 import { LiveReply } from './LiveReply';
 import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
-import { ThreadItems } from './Thread';
+import { Starters } from './Starters';
+import { ThreadItems, type ThreadActions } from './Thread';
+import type { TicSettings } from '@/lib/tic/types';
 
 /** What the person sees above the box: who decides what. Shown on every Tic, so it is never a surprise. */
 export const TRUST_LINE = 'Tic asks before it acts. Private mail and messages are read only on this Mac.';
@@ -42,12 +44,16 @@ export interface ConversationProps {
   onUnqueue: (id: string) => void;
   /** Hides the actions that need Tic to act: used for past conversations. */
   readOnly?: boolean;
-  examples?: readonly string[];
+  /** Starters on an empty conversation need the Tic's connections; without them no starters show. */
+  settings?: Pick<TicSettings, 'apple' | 'google'>;
+  onSettings?: () => void;
+  /** Marks one of Tic's replies good or bad. */
+  onRate?: ThreadActions['onRate'];
 }
 
 /** The thread, newest at the bottom. Follows new text only while the person is already at the bottom; otherwise offers "Latest". */
 export function Conversation(props: ConversationProps) {
-  const { name, entries, approvals, pending, queued, live, busy, slow, answering, now, greeting, face, examples = [] } = props;
+  const { name, entries, approvals, pending, queued, live, busy, slow, answering, now, greeting, face } = props;
   const box = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
@@ -79,28 +85,18 @@ export function Conversation(props: ConversationProps) {
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
   const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
-  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer };
+  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
         <p className="mb-4 text-center text-[13px] leading-5 text-ink-400">{TRUST_LINE}</p>
         {empty ? (
-          <div className="mx-auto flex max-w-sm flex-col items-center space-y-3 pt-6 text-center">
+          <div className="mx-auto flex w-full max-w-sm flex-col items-center space-y-3 pt-6 text-center">
             <Face state={face.state} colour={face.colour} look={face.look} size={64} name={name} />
             <p className="text-[18px] font-semibold leading-6 text-ink-100">{greeting}.</p>
-            <p className="text-base font-semibold text-ink-100">Say what you need from {name}.</p>
             <p className="text-[15px] leading-6 text-ink-300">Tic can remind you, keep a list, check things at set times and ask before it sends or buys anything.</p>
-            {examples.length > 0 && (
-              <>
-                <p className="pt-2 text-[13px] text-ink-400">Try one of these</p>
-                <ul className="flex w-full flex-col gap-2">
-                  {examples.map((text) => (
-                    <li key={text}>
-                      <button type="button" onClick={() => props.onSuggest(text)} className="ui-target min-h-11 w-full rounded-2xl border border-ink-700 px-4 text-left text-[15px] leading-6 text-ink-100 active:bg-ink-850">{text}</button>
-                    </li>
-                  ))}
-                </ul>
-              </>
+            {props.settings && props.onSettings && (
+              <Starters settings={props.settings} onFill={props.onSuggest} onSend={props.onChoose} onSettings={props.onSettings} />
             )}
           </div>
         ) : (

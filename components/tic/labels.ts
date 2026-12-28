@@ -106,12 +106,6 @@ export const CHECK_EVERY: ReadonlyArray<{ minutes: number; label: string }> = [
   { minutes: 480, label: 'Every 8 hours' },
 ];
 
-export const EXAMPLES = [
-  'Remind me to pay the power bill on Friday.',
-  'What do I need to do today?',
-  'Every weekday at 8, tell me what needs me.',
-];
-
 const CLOCK = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const isClock = (value: string): boolean => CLOCK.test(value);
 

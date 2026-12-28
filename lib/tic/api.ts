@@ -7,7 +7,8 @@ import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
 import { TIC_FILES_MAX } from '@/components/tic/attachFormat';
 import { removeTic, saveTic } from './store';
-import type { Via } from './types';
+import { FEEDBACK_REASON_MAX, type Via } from './types';
+import { rateReply } from './feedback';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
@@ -19,6 +20,8 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   z.object({ do: z.literal('fresh'), tic: id }).strict(),
   z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
+  // A good or bad mark on one of Tic's replies (null clears it). The reason is the person's own words, for bad only.
+  z.object({ do: z.literal('feedback'), tic: id, entry: id, rating: z.enum(['good', 'bad']).nullable(), reason: z.string().max(FEEDBACK_REASON_MAX).optional() }).strict(),
   // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
   z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, email: true, google: true }).extend({ dailyTokens: TicSettingsSchema.shape.dailyTokens.unwrap().nullable() }).partial() }).strict(),
   z.object({ do: z.literal('saveTic'), tic: id.optional(), name: z.string().trim().min(1).max(40), colour, about: z.string().max(4_000) }).strict(),
@@ -56,6 +59,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via);
         return done.ok ? { ok: true } : { ok: false, error: done.why ?? 'It could not be done.' };
       }
+      case 'feedback': return rateReply(action.tic, action.entry, action.rating, action.reason);
       case 'settings': await changeSettings(action.tic, action.change); return { ok: true };
       case 'saveTic': return { ok: true, tic: (await saveTic({ id: action.tic, name: action.name, colour: action.colour, about: action.about })).id };
       case 'removeTic': await removeTic(action.tic); return { ok: true };
