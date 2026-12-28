@@ -52,7 +52,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
-              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && at === newestTic ? lastYou : null}
+              tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
             />

@@ -22,9 +22,33 @@ export interface PastConversation {
 
 /** What the screens show: tool results stay on disk, and notes written for the model show their short form. */
 export function visibleEntries(entries: readonly Entry[]): Entry[] {
-  return entries
-    .filter((entry) => entry.role !== 'tool' && (entry.shown ?? entry.text).trim())
-    .map((entry) => (entry.shown ? { ...entry, text: entry.shown } : entry));
+  const out: Entry[] = [];
+  // The background turn being read through (a check-in or routine), and whether it said there was nothing to tell.
+  let away: Entry['via'];
+  let quiet = false;
+  for (const entry of entries) {
+    if (entry.role === 'you' || entry.role === 'note') {
+      const asked = isAwayAsk(entry);
+      away = asked ? entry.via : undefined;
+      quiet = false;
+      // Tic's own instruction to itself is not something the person typed.
+      if (asked) continue;
+    }
+    // A tool call, not the words of the reply, says a check-in found nothing.
+    if (entry.toolName === 'nothing_to_report' && away) quiet = true;
+    if (entry.role === 'tool' || !(entry.shown ?? entry.text).trim()) continue;
+    // A reply made in the turn has no origin of its own; a reminder or digest written directly does, and always shows.
+    const reply = entry.role === 'tic' && !entry.via;
+    if (reply && quiet) continue;
+    const shown = entry.shown ? { ...entry, text: entry.shown } : entry;
+    out.push(reply && away ? { ...shown, via: away } : shown);
+  }
+  return out;
+}
+
+/** The words a background turn was started with. A failure note, or a note with its own shown words, is not one. */
+function isAwayAsk(entry: Entry): boolean {
+  return (entry.role === 'you' || entry.role === 'note') && (entry.via === 'checkin' || entry.via === 'routine') && entry.shown === undefined && !entry.failed;
 }
 
 /** The thread cut into conversations, oldest first. The last one is the current conversation. */
@@ -69,7 +93,7 @@ export function pastConversations(entries: readonly Entry[]): PastConversation[]
     .map((group) => {
       const shown = visibleEntries(group);
       // A message with files is kept as a note, so it is found by its files as well: what the person typed names it.
-      const first = group.find((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached));
+      const first = group.find((entry) => !isAwayAsk(entry) && (entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached)));
       const words = first ? splitAttachedText(first.text) : undefined;
       return {
         id: group[0]!.id,

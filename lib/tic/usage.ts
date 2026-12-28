@@ -85,7 +85,7 @@ export function usageLines(byTag: ReadonlyArray<{ tag: string | null; tokens: nu
   }
   lines.push({ key: USAGE_TAG.chat, label: 'Conversations', tokens: totals.get(USAGE_TAG.chat) ?? 0 });
   lines.push({ key: USAGE_TAG.watch, label: 'Watch alerts', tokens: totals.get(USAGE_TAG.watch) ?? 0 });
-  lines.push({ key: 'other', label: 'Other (learning and pictures)', tokens: totals.get('other') ?? 0 });
+  lines.push({ key: 'other', label: 'Other (learning, pictures and earlier use)', tokens: totals.get('other') ?? 0 });
   return lines;
 }
 
