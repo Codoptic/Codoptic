@@ -3,11 +3,23 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ChevronLeft, Copy, MessageSquarePlus, Share2 } from 'lucide-react';
 import { Button, Dialog, field, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import type { ReportItem, ReportOpen } from '@/lib/remote/reports';
 import type { ActResult } from '@/lib/remote/types';
 import { exportMarkdown, researchedOn } from '@/lib/research/text';
+import type { ReportStage } from '@/lib/research/types';
 import { requestId } from './connection';
 import { ago, useNow, Words } from './parts';
+
+const STAGE: Record<ReportStage, string> = {
+  planning: 'Making a plan',
+  plan_ready: 'The plan waits for you',
+  researching: 'Reading sources',
+  gaps: 'Checking for gaps',
+  writing: 'Writing the report',
+  checking: 'Checking each claim',
+  done: 'Done',
+};
 
 /** The research reports on this Mac, read only: the list, and one report in full. Nothing here starts or changes a report. */
 export function ReportsSheet({ onClose }: { onClose: () => void }) {
@@ -48,6 +60,20 @@ function ReportReader({ id, onBack, onClose, onOpen }: { id: string; onBack: () 
     }).catch(() => setState('missing'));
   }, [id]);
   useEffect(() => load(), [load]);
+  useEffect(() => {
+    if (report?.status !== 'running') return;
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 2_000);
+    return () => clearInterval(timer);
+  }, [load, report?.status]);
+  const working = report?.status === 'running' && report.stage !== 'plan_ready';
+  const progress = report ? `${report.stage}:${report.sourceCount}:${report.claimCount}:${report.markdown.length}` : '';
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!working) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [working, progress]);
   /** Carries on a stopped report on the Mac. Finished questions are not researched again. */
   async function carryOn() {
     setCarrying(true);
@@ -141,6 +167,8 @@ function ReportReader({ id, onBack, onClose, onOpen }: { id: string; onBack: () 
       {state === 'loading' && <p className="text-base text-ink-300">Reading the report…</p>}
       {state === 'missing' && <p role="alert" className="text-sm text-danger">That report is no longer on this Mac.</p>}
       {failure && <p role="alert" className="text-sm text-danger">{failure}</p>}
+      {report?.status === 'running' && <p role="status" className="mb-3 text-sm text-ink-400">{STAGE[report.stage]}</p>}
+      {working && takingAWhile && <p role="status" className="mb-3 text-sm text-ink-400">The model is taking a while. You can stop it on your Mac.</p>}
       {report && <Words text={report.markdown} />}
     </Dialog>
   );
