@@ -1,6 +1,6 @@
 'use client';
 
-import { Lock, Pencil, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Lock, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { Skill, SkillWordsShape } from '@/lib/tic/skillFacts';
@@ -53,7 +53,7 @@ function SkillRow({ tic, skill, live, act }: { tic: TicProfile; skill: Skill; li
         <IconButton icon={Pencil} label={`Change: ${skill.name}`} tip="Change" tone="change" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => setEditing(true)} />
         <IconButton icon={Trash2} label={`Delete: ${skill.name}`} tip="Delete" tone="stop" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => setRemoving(true)} />
       </div>
-      <Button className="mt-2 min-h-11" aria-expanded={open} onClick={() => setOpen((now) => !now)}>{open ? 'Hide steps' : 'Show steps'}</Button>
+      <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? `Hide steps for ${skill.name}` : `Show steps for ${skill.name}`} tip={open ? 'Hide steps' : 'Show steps'} tone="plain" className="mt-2 !h-11 !w-11" aria-expanded={open} onClick={() => setOpen((now) => !now)} />
       {open && <p className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-ink-200">{skill.steps}</p>}
       {removing && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-ink-700 pt-3">

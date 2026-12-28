@@ -1,8 +1,8 @@
 'use client';
 
-import { Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
+import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { Button } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { KIND_WORDS, clockOf } from './labels';
@@ -131,7 +131,7 @@ export function Conversation(props: ConversationProps) {
                   <span>Queued. Sent when {name} finishes. {clockOf(item.at)}</span>
                 </p>
                 {!props.readOnly && (
-                  <Button tone="stop" icon={X} className="mt-1 min-h-11" aria-label={`Remove queued message: ${item.text}`} onClick={() => props.onUnqueue(item.id)}>Remove</Button>
+                  <IconButton icon={X} tone="stop" className="mt-1 !h-11 !w-11" label={`Remove queued message: ${item.text}`} tip="Remove" onClick={() => props.onUnqueue(item.id)} />
                 )}
               </li>
             ))}
@@ -147,13 +147,13 @@ export function Conversation(props: ConversationProps) {
           <div role="status" className="mt-3 flex flex-wrap items-center gap-2 rounded-2xl border border-warn/50 bg-warn/10 px-4 py-3">
             <TriangleAlert size={18} aria-hidden className="shrink-0 text-warn" />
             <p className="min-w-0 flex-1 text-[15px] leading-6 text-ink-100">{name} is taking a while. You can stop it and ask again.</p>
-            <Button tone="stop" filled icon={Square} className="min-h-11" onClick={props.onStop}>Stop</Button>
+            <IconButton icon={Square} label="Stop" tip="Stop" tone="stop" filled className="!h-11 !w-11" onClick={props.onStop} />
           </div>
         )}
         <div ref={end} />
         {behind && (
           <div className="sticky bottom-2 flex justify-center pt-2">
-            <Button tone="go" filled className="min-h-11 shadow-lg" onClick={latest}>Latest</Button>
+            <IconButton icon={ArrowDown} tone="go" filled className="!h-11 !w-11 shadow-lg" label="Jump to the latest message" tip="Latest" onClick={latest} />
           </div>
         )}
       </div>

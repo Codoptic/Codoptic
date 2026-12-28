@@ -295,7 +295,7 @@ async function time(ms: number) {
 
 const status = () => container?.querySelector('[role="status"]')?.textContent ?? '';
 const note = () => container?.querySelector('.text-warn')?.textContent ?? '';
-const button = (label: string) => Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.textContent?.trim() === label);
+const button = (label: string) => Array.from(container?.querySelectorAll('button') ?? []).find((b) => b.getAttribute('aria-label') === label || b.textContent?.trim() === label);
 const face = (label: string) => container?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 async function click(element: HTMLElement | null | undefined) {
   if (!element) throw new Error('button not found');

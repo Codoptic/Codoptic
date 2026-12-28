@@ -673,6 +673,8 @@ export async function briefFacts(tools: TicTool[], context: ToolContext, now = n
   }
   const mail = await read('gmail_search', { query: 'is:unread in:inbox', max: 10 });
   if (mail) sections.push(section('Unread mail', mail, 'none.'));
+  const macMail = await read('mail_search', { unread: true, days: 7 });
+  if (macMail) sections.push(section('Unread Mac Mail', macMail, 'none.'));
   if (!sections.length) return null;
   return { text: [NOTICE, ...sections].join('\n\n'), private: priv, untrusted };
 }

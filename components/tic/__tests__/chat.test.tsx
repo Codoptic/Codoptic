@@ -169,7 +169,7 @@ describe('streaming and live steps', () => {
     expect(textOf()).not.toContain('is taking a while');
     await act(async () => { await vi.advanceTimersByTimeAsync(STALL_MS + 100); });
     expect(textOf()).toContain('Tic is taking a while');
-    const stop = Array.from(container.querySelectorAll('button')).find((item) => item.textContent?.trim() === 'Stop');
+    const stop = Array.from(container.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === 'Stop');
     expect(stop).toBeTruthy();
     await act(async () => { stop!.click(); });
     expect(posts().find((call) => call.body?.do === 'stop')).toBeTruthy();

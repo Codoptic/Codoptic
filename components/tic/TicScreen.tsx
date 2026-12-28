@@ -4,7 +4,7 @@ import { Play, RotateCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendToMac, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { plainSpeech } from '@/components/phone/parts';
-import { Button, ErrorLine, IconButton } from '@/components/ui';
+import { ErrorLine, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import type { SkillDraftView } from '@/lib/tic/api';
 import type { SkillWordsShape } from '@/lib/tic/skillFacts';
@@ -268,14 +268,14 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       {paused && (
         <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn/50 bg-warn/10 px-4 py-2.5">
           <p className="min-w-0 flex-1 text-[15px] leading-6 text-ink-100"><span className="font-semibold">Tic is paused.</span> It does nothing by itself and answers nothing until you resume.</p>
-          <Button tone="go" filled icon={Play} className="min-h-11 shrink-0" busy={pausing} disabled={!reachable} onClick={() => void togglePause()}>Resume</Button>
+          <IconButton icon={Play} tone="go" filled className="!h-11 !w-11 shrink-0" label="Resume" tip="Resume Tic" busy={pausing} disabled={!reachable} onClick={() => void togglePause()} />
         </div>
       )}
       {!reachable && <p role="status" className="shrink-0 border-b border-warn/50 bg-warn/10 px-4 py-2 text-[13px] leading-5 text-ink-100">Your Mac is not reachable. Messages wait until it is.</p>}
       {unsent && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-danger/50 bg-danger/10 px-4 py-2 text-[13px] leading-5 text-ink-100">
           <span className="min-w-0 flex-1">Not sent. {unsent.error}{unsent.restored ? ' Your words are back in the box.' : ''}</span>
-          <Button icon={RotateCw} tone="go" className="min-h-11 shrink-0" disabled={!reachable} onClick={() => void send(unsent.text, unsent.restored, unsent.files)}>Try again</Button>
+          <IconButton icon={RotateCw} tone="go" className="!h-11 !w-11 shrink-0" label="Try again" tip="Try again" disabled={!reachable} onClick={() => void send(unsent.text, unsent.restored, unsent.files)} />
           <IconButton icon={X} label="Dismiss" tip="Dismiss" className="!h-11 !w-11 shrink-0" onClick={() => setUnsent(null)} />
         </div>
       )}

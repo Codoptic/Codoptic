@@ -9,6 +9,7 @@ import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { isSecretFilePath } from '@/lib/code-space/runtime/repoMap';
+import { clipGoal } from '@/lib/code-space/runtime/missionStore';
 import type { DetachedRunInput, DetachedStart } from '@/lib/code-space/runtime/detachedRun';
 import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import type { ModelLabel } from '@/lib/research/model';
@@ -368,7 +369,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           const project = await projectNamed(name);
           if (!project) return failed(`There is no project called ${name}. list_projects shows them.`);
           // Not Full Access: the same autonomy a scheduled run gets, which the start function sets itself.
-          const started = await code.start({ projectRoot: project.rootPath, projectName: project.name, prompt: instruction, mode: 'code', startedBy: `tic:${context.ticId}` });
+          const started = await code.start({ projectRoot: project.rootPath, projectName: project.name, prompt: instruction, mode: 'code', startedBy: `tic:${context.ticId}`, goal: { condition: clipGoal(instruction) } });
           if (!started.ok) return failed(`The coding agent did not start: ${started.error}`);
           return { text: `The coding agent is working on ${project.name} as run ${started.runId}. Check it with code_status.` };
         } catch (error) {

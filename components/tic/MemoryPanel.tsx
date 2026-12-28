@@ -13,7 +13,7 @@ export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProf
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="min-w-0 flex-1 text-[13px] leading-5 text-ink-400">Download your memories and this chat as a Markdown file. Words from outside are marked.</p>
-        <Button icon={Download} className="min-h-11" onClick={onExport}>Export memories and chat</Button>
+        <IconButton icon={Download} className="!h-11 !w-11" label="Export memories and chat" tip="Download memories and this chat" onClick={onExport} />
       </div>
       {memory.length === 0 ? (
         <EmptyNote>Tic remembers what you tell it, and what you confirm. Nothing is stored yet. Try: “Remember that I like the 7 am train.”</EmptyNote>

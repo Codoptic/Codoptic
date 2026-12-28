@@ -338,7 +338,7 @@ describe('code_task', () => {
     const result = await run(tools(undefined, code.port).code_task!, { project: 'site', instruction: 'Fix the header' });
     expect(result.failed).toBeUndefined();
     expect(result.text).toContain('run_1');
-    expect(code.starts).toEqual([{ projectRoot: '/work/site', projectName: 'Site', prompt: 'Fix the header', mode: 'code', startedBy: 'tic:tic_test' }]);
+    expect(code.starts).toEqual([{ projectRoot: '/work/site', projectName: 'Site', prompt: 'Fix the header', mode: 'code', startedBy: 'tic:tic_test', goal: { condition: 'Fix the header' } }]);
   });
 
   it('does not start a run for an unknown project', async () => {

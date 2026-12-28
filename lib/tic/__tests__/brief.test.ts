@@ -108,6 +108,11 @@ describe('briefFacts', () => {
     expect(hooks.calls[0]).toEqual({ name: 'gmail_search', input: { query: 'is:unread in:inbox', max: 10 } });
   });
 
+  it('asks Mac Mail for unread inbox mail from the last week', async () => {
+    await briefFacts(fake('mail_search', { text: 'No mail from the last 7 day(s) matches that.', private: true }), ctx);
+    expect(hooks.calls[0]).toEqual({ name: 'mail_search', input: { unread: true, days: 7 } });
+  });
+
   it('says plainly when a source could not be read, and still gives the other', async () => {
     const tools = [
       ...fake('gcal_events', { text: 'Google is not connected.', failed: true, private: true }),

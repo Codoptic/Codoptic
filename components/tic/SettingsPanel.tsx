@@ -210,7 +210,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
           <Field label="Add something to watch" className="flex-1">
             <input value={watch} maxLength={300} onChange={(event) => setWatch(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); addWatch(); } }} placeholder="The Sydney flights for March" className={`${field} min-h-11`} />
           </Field>
-          <Button icon={Plus} className="min-h-11" disabled={!watch.trim() || watches.length >= WATCH_LIMIT || busy} onClick={addWatch}>Add</Button>
+          <IconButton icon={Plus} tone="go" label="Add this watch" tip="Add" disabled={!watch.trim() || watches.length >= WATCH_LIMIT || busy} onClick={addWatch} />
         </div>
       </section>
 

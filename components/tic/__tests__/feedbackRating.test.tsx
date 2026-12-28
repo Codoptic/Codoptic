@@ -76,7 +76,7 @@ describe('good and bad marks on a Tic reply', () => {
     const onRate = vi.fn();
     await act(async () => { root.render(<Rating feedback={{ rating: 'bad', reason: 'Use my first name.', at: 1 }} onRate={onRate} />); });
     expect(container.textContent).toContain('Use my first name.');
-    await act(async () => { button('Change reason')!.click(); });
+    await act(async () => { control('Change reason')!.click(); });
     expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Use my first name.');
   });
 });

@@ -2,7 +2,7 @@
 
 import { ChevronLeft, MessageSquareText } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { whenOf } from './labels';
 import type { ChoiceEntry, ConversationSummary } from './liveTypes';
 import { ThreadItems } from './Thread';
@@ -38,7 +38,7 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
     return (
       <section aria-label={`Past conversation: ${opened.title}`} className="flex min-h-0 flex-1 flex-col">
         <div className="flex shrink-0 items-center gap-2 border-b border-ink-700 px-3 py-2">
-          <Button icon={ChevronLeft} className="min-h-11" onClick={() => setOpened(null)}>All conversations</Button>
+          <IconButton icon={ChevronLeft} label="All conversations" tip="All conversations" className="!h-11 !w-11" onClick={() => setOpened(null)} />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
           <p className="mb-3 text-center text-[13px] leading-5 text-ink-400">Read only. Nothing here can be answered or changed.</p>
@@ -60,7 +60,7 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
   return (
     <section aria-label="History" className="flex min-h-0 flex-1 flex-col">
       <div className="flex shrink-0 items-center gap-2 border-b border-ink-700 px-3 py-2">
-        <Button icon={ChevronLeft} className="min-h-11" onClick={onClose}>Back to {name}</Button>
+        <IconButton icon={ChevronLeft} label={`Back to ${name}`} tip={`Back to ${name}`} className="!h-11 !w-11" onClick={onClose} />
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
         <h2 className="mb-1 text-[18px] font-semibold leading-6 text-ink-100">History</h2>

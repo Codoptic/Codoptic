@@ -1,6 +1,6 @@
 'use client';
 
-import { ThumbsDown, ThumbsUp } from 'lucide-react';
+import { Pencil, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { FEEDBACK_REASON_MAX, type Feedback } from '@/lib/tic/types';
@@ -78,7 +78,7 @@ export function Rating({ feedback, brief = false, onRate }: RatingProps) {
             <span className="text-ink-400">Your reason: </span>
             {feedback.reason}
           </p>
-          <Button tone="change" className="min-h-11" onClick={() => { setWords(feedback.reason ?? ''); setAsking(true); }}>Change reason</Button>
+          <IconButton icon={Pencil} tone="change" className="!h-11 !w-11" label="Change reason" tip="Change the reason" onClick={() => { setWords(feedback.reason ?? ''); setAsking(true); }} />
         </div>
       )}
     </div>

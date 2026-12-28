@@ -1,9 +1,9 @@
 'use client';
 
-import { Mic, MicOff, Square } from 'lucide-react';
+import { Mic, MicOff, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import { microphoneProblem, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
 
@@ -364,7 +364,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     <div role="dialog" aria-modal="true" aria-label="Talk to Tic" className="fixed inset-0 z-50 flex flex-col items-center bg-ink-950 px-4 pb-[max(16px,env(safe-area-inset-bottom))] pt-[max(12px,env(safe-area-inset-top))] text-ink-100">
       <div className="flex w-full max-w-md shrink-0 items-center justify-between">
         <h2 className="text-base font-semibold">Talk to Tic</h2>
-        <Button tone="plain" className="min-h-11" onClick={close}>Close</Button>
+        <IconButton icon={X} tone="plain" className="!h-11 !w-11" label="Close" tip="Close" onClick={close} />
       </div>
       <div className="flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-4">
         <button type="button" aria-label={faceLabel} onClick={onFace} className="flex items-center justify-center rounded-full p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
@@ -380,15 +380,9 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         )}
       </div>
       <div className="flex w-full max-w-md shrink-0 flex-wrap items-center justify-center gap-3">
-        <Button tone={s.muted ? 'warn' : 'plain'} className="min-h-11" aria-pressed={s.muted} onClick={() => dispatch({ type: 'mute', on: !s.muted })}>
-          {s.muted ? <MicOff size={18} aria-hidden /> : <Mic size={18} aria-hidden />}
-          {s.muted ? 'Unmute mic' : 'Mute mic'}
-        </Button>
+        <IconButton icon={s.muted ? MicOff : Mic} tone={s.muted ? 'warn' : 'plain'} className="!h-11 !w-11" pressed={s.muted} label={s.muted ? 'Unmute mic' : 'Mute mic'} tip={s.muted ? 'Unmute mic' : 'Mute mic'} onClick={() => dispatch({ type: 'mute', on: !s.muted })} />
         {s.phase === 'speaking' && (
-          <Button tone="stop" filled className="min-h-11" onClick={stopSpeaking}>
-            <Square size={16} aria-hidden />
-            Stop speaking
-          </Button>
+          <IconButton icon={Square} tone="stop" filled className="!h-11 !w-11" label="Stop speaking" tip="Stop speaking" onClick={stopSpeaking} />
         )}
       </div>
     </div>

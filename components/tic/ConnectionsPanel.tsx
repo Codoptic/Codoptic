@@ -1,6 +1,6 @@
 'use client';
 
-import { ExternalLink, Plus, Trash2 } from 'lucide-react';
+import { ExternalLink, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
@@ -462,7 +462,7 @@ function GoogleSection({ live }: { live: boolean }) {
             <Button icon={ExternalLink} tone="go" className="min-h-11" disabled={disabled || !status.configured} onClick={() => void connect()}>
               {status.connected ? 'Connect again' : 'Connect Google'}
             </Button>
-            <Button className="min-h-11" disabled={disabled} onClick={() => void route.load()}>Check again</Button>
+            <IconButton icon={RefreshCw} className="!h-11 !w-11" disabled={disabled} label="Check again" tip="Ask Google again" onClick={() => void route.load()} />
             {status.connected && <Button tone="stop" icon={Trash2} className="min-h-11" disabled={disabled} onClick={() => void disconnect()}>Disconnect Google</Button>}
           </div>
         </div>

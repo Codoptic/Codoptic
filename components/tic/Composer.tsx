@@ -4,7 +4,7 @@ import { BookOpen, CornerDownRight, Mic, Send, Square, X } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, type FormEvent, type KeyboardEvent } from 'react';
 import { useVoiceInput, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
-import { Button, IconButton } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { AddButton } from './AddButton';
 import { AttachTray } from './AttachTray';
 import type { AttachDraft } from './attachDraft';
@@ -115,7 +115,7 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
       )}
       {voice.state === 'idle' && canRedirect && (
         <div className="flex justify-end pt-1.5">
-          <Button type="button" icon={CornerDownRight} tone="go" className="min-h-11" onClick={redirect}>Change direction</Button>
+          <IconButton type="button" icon={CornerDownRight} tone="go" className="!h-11 !w-11" label="Change direction" tip="Stop this and send the next words first" onClick={redirect} />
         </div>
       )}
     </form>

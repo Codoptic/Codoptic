@@ -12,7 +12,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
-import { isAutomatic, parseHeaders, replyText, senderAddress } from '@/lib/alerts/replies';
+import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress } from '@/lib/alerts/replies';
 import type { MessageStructureObject } from 'imapflow';
 import { ask } from '../service';
 import { readSettings, saveSettings } from '../settings';
@@ -285,6 +285,8 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   const sender = from.length === 1 ? senderAddress(from[0]!.value) : null;
 
   if (sender !== null && sender === config.address.toLowerCase()) return void (runtime.counts.own += 1);
+  // Alerts are sent from this mailbox too, so the person's answer to one lands here. It is the alert watcher's to act on.
+  if (sender !== null && config.ownerAddresses.includes(sender) && answersAlert(headers)) return void (runtime.counts.automatic += 1);
   // Watches on Tic's mailbox see every arrival, bank notices and strangers included. They only ever tell the person.
   const headerValue = (name: string) => cleanLine(headers.find((header) => header.name === name)?.value ?? '', 200);
   noteTicMail(ticId, { id: headerValue('message-id') || `uid-${message.uid}`, from: headerValue('from'), subject: headerValue('subject'), at: deps.now() });

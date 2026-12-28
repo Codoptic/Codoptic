@@ -181,6 +181,14 @@ describe('hostile text stays data', () => {
     for (const call of calls) expect(call.script).not.toContain('Calculator');
     expect(JSON.parse(calls[1]!.args[0]!)).toMatchObject({ query: oneLine, days: 3 });
   });
+
+  it('lists unread inbox mail without a subject or sender', async () => {
+    const { list, calls } = tools('[]');
+    const out = await byName(list, 'mail_search').run({ unread: true, days: 7 }, ctx);
+    expect(out.failed).toBeUndefined();
+    expect(JSON.parse(calls[0]!.args[0]!)).toMatchObject({ unread: true, days: 7 });
+    expect(calls[0]!.script).toContain('readStatus: false');
+  });
 });
 
 describe('the outcome flags', () => {
@@ -227,6 +235,7 @@ describe('input checks before any run', () => {
   it.each([
     ['mail_search', { query: 'x', days: 0 }],
     ['mail_search', { query: 'x', days: 400 }],
+    ['mail_search', {}],
     ['mail_read', { id: 'abc' }],
     ['mail_read', { id: -1 }],
     ['mail_send', { to: [], subject: 'x', body: 'y' }],
