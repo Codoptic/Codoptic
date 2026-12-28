@@ -81,6 +81,7 @@ describe('core tool set', () => {
       'fetch_page',
       'tell_person',
       'search_history',
+      'checkin_report',
       'nothing_to_report',
     ]);
     for (const tool of tools) {
@@ -106,6 +107,7 @@ describe('core tool set', () => {
       web_search: 'reach',
       fetch_page: 'reach',
       tell_person: 'send',
+      checkin_report: 'read',
       nothing_to_report: 'read',
     });
   });

@@ -23,23 +23,20 @@ export interface PastConversation {
 /** What the screens show: tool results stay on disk, and notes written for the model show their short form. */
 export function visibleEntries(entries: readonly Entry[]): Entry[] {
   const out: Entry[] = [];
-  // The background turn being read through (a check-in or routine), and whether it said there was nothing to tell.
+  // The background turn being read through (a check-in or routine).
   let away: Entry['via'];
-  let quiet = false;
   for (const entry of entries) {
     if (entry.role === 'you' || entry.role === 'note') {
       const asked = isAwayAsk(entry);
       away = asked ? entry.via : undefined;
-      quiet = false;
       // Tic's own instruction to itself is not something the person typed.
       if (asked) continue;
     }
-    // A tool call, not the words of the reply, says a check-in found nothing.
-    if (entry.toolName === 'nothing_to_report' && away) quiet = true;
     if (entry.role === 'tool' || !(entry.shown ?? entry.text).trim()) continue;
-    // A reply made in the turn has no origin of its own; a reminder or digest written directly does, and always shows.
+    // A reply made in the turn has no origin of its own. A check-in's are working notes: what it has to tell the person, like a
+    // reminder or a digest, is written into the chat with its origin, and that always shows.
     const reply = entry.role === 'tic' && !entry.via;
-    if (reply && quiet) continue;
+    if (reply && away === 'checkin') continue;
     const shown = entry.shown ? { ...entry, text: entry.shown } : entry;
     out.push(reply && away ? { ...shown, via: away } : shown);
   }

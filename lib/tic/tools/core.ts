@@ -334,6 +334,12 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
       },
     },
     {
+      // The only way a check-in reaches the person: the app delivers this call's message, by their alert settings.
+      spec: spec('checkin_report', 'End a check-in by telling the person what needs their attention, in at most three lines.', { message: prop('string', 'What needs their attention, in plain words.') }, ['message']),
+      describe: (): ToolAction => ({ kind: 'read' }),
+      run: async () => ({ text: 'It will be passed on.' }),
+    },
+    {
       spec: spec('nothing_to_report', 'End a check-in with nothing to say. Use it when nothing needs the person’s attention.'),
       describe: (): ToolAction => ({ kind: 'read' }),
       run: async () => ({ text: 'Nothing to report.' }),

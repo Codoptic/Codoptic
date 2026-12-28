@@ -483,6 +483,39 @@ export const finishTask = (ticId: string, id: string, done: boolean) => updateSt
 });
 export const removeTask = (ticId: string, id: string) => updateState(ticId, (state) => { state.tasks = state.tasks.filter((item) => item.id !== id); });
 
+/** Added to every check-in's instruction: delivery is by tool call, so no words of a reply have to be read for meaning. */
+const CHECKIN_ENDING = 'Your reply text is not sent to anyone. To tell the person something, call checkin_report with it. If nothing needs them, call nothing_to_report.';
+const CHECKIN_AGAIN = 'Nothing was sent. Call checkin_report with the message, or nothing_to_report.';
+
+/** What a check-in asked to have passed to the person since it started, and whether it said how it ended at all. */
+async function checkinSaid(ticId: string, since: number): Promise<{ message: string; ended: boolean }> {
+  const calls = (await readThread(ticId)).filter((entry) => entry.at >= since).flatMap((entry) => entry.toolCalls ?? []);
+  const message = calls.filter((call) => call.name === 'checkin_report').map((call) => String(call.input.message ?? '').trim()).filter(Boolean).join('\n');
+  return { message, ended: Boolean(message) || calls.some((call) => call.name === 'nothing_to_report') };
+}
+
+/**
+ * Ends a check-in. It reaches the person only with what it passed to checkin_report, or to say something waits for their yes.
+ * A model that used neither tool is asked once more; after that its words are kept in the chat but pushed nowhere.
+ */
+async function finishCheckin(ticId: string, routine: Routine, reply: Entry, started: number): Promise<{ outcome: RoutineRun['outcome']; note?: string }> {
+  const flags = { ...(reply.private ? { private: true } : {}), ...(reply.untrusted ? { untrusted: true } : {}) };
+  let said = await checkinSaid(ticId, started);
+  if (!said.ended) {
+    await inBackground(() => asUsageRun(USAGE_TAG.checkin, () => ask(ticId, CHECKIN_AGAIN, 'checkin', flags)));
+    said = await checkinSaid(ticId, started);
+  }
+  const waiting = (await readState(ticId)).approvals.some((item) => item.status === 'waiting' && item.createdAt >= started);
+  const message = said.message || (waiting ? 'Something is waiting for your yes.' : '');
+  if (!message) {
+    if (!said.ended && reply.text.trim()) await appendEntry(ticId, { role: 'tic', text: reply.text, via: 'checkin', ...flags });
+    return { outcome: 'nothing' };
+  }
+  await appendEntry(ticId, { role: 'tic', text: message, via: 'checkin', ...flags });
+  const note = await deliver(ticId, routine.title, message, 'checkin', routine.channel);
+  return { outcome: 'ran', ...(note ? { note } : {}) };
+}
+
 /**
  * One background turn (brief, check-in or routine), with its model call on the background route. When the model failed
  * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
@@ -490,7 +523,7 @@ export const removeTask = (ticId: string, id: string) => updateState(ticId, (sta
  */
 async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null): Promise<Entry | null> {
   const started = Date.now();
-  const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.instruction;
+  const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
@@ -542,6 +575,7 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
   // Marked so a thumbs-down on it can set the reason for the next brief.
   if (routine.kind === 'brief') await setEntryDigest(ticId, reply.id, 'brief');
+  if (routine.kind === 'checkin') return finishCheckin(ticId, routine, reply, started);
   // Saying there is nothing is a tool call, so no words have to be matched.
   if ((await readThread(ticId)).some((entry) => entry.at >= started && entry.toolName === 'nothing_to_report')) return { outcome: 'nothing' };
   const note = await deliver(ticId, routine.title, reply.text, notice, routine.channel);

@@ -18,10 +18,19 @@ describe('what a background turn leaves in the chat', () => {
     expect(texts(visibleEntries(thread))).toEqual(['Hi', 'Hello']);
   });
 
-  it('shows only the reply of one with something to say, marked with where it came from', () => {
-    const shown = visibleEntries([entry({ role: 'you', text: 'Look at the open tasks.', via: 'checkin' }), entry({ role: 'tic', text: 'The report is due today.' })]);
+  it('shows only the message a check-in sent, not its working words', () => {
+    const shown = visibleEntries([
+      entry({ role: 'you', text: 'Look at the open tasks.', via: 'checkin' }),
+      entry({ role: 'tic', text: 'One task is due.' }),
+      entry({ role: 'tic', text: 'The report is due today.', via: 'checkin' }),
+    ]);
     expect(texts(shown)).toEqual(['The report is due today.']);
-    expect(shown[0]!.via).toBe('checkin');
+  });
+
+  it('shows a routine’s reply, marked with where it came from', () => {
+    const shown = visibleEntries([entry({ role: 'you', text: 'Summarise my week.', via: 'routine' }), entry({ role: 'tic', text: 'Quiet week.' })]);
+    expect(texts(shown)).toEqual(['Quiet week.']);
+    expect(shown[0]!.via).toBe('routine');
   });
 
   it('keeps a reminder written straight into the chat after a quiet check-in, and the next real exchange', () => {
