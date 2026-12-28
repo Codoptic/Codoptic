@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
-import { EmailSetupSchema, emailStatus, removeEmail, saveEmail, startEmail } from '@/lib/tic/channels/email';
+import { EmailSetupSchema, emailStatus, OwnersSchema, removeEmail, saveEmail, saveOwners, startEmail } from '@/lib/tic/channels/email';
 import { firstTic } from '@/lib/tic/store';
 
 export const runtime = 'nodejs';
@@ -10,6 +10,7 @@ export const dynamic = 'force-dynamic';
 
 const Body = z.discriminatedUnion('do', [
   EmailSetupSchema.extend({ do: z.literal('setup') }).strict(),
+  OwnersSchema.extend({ do: z.literal('owners') }).strict(),
   z.object({ do: z.literal('remove') }).strict(),
 ]);
 
@@ -34,6 +35,7 @@ export async function POST(req: Request) {
       startEmail(ticId);
       return Response.json({ ok: true, status: await emailStatus(ticId) });
     }
+    if (parsed.data.do === 'owners') return Response.json({ ok: true, status: await saveOwners(ticId, { ownerAddresses: parsed.data.ownerAddresses }) });
     await removeEmail(ticId);
     return Response.json({ ok: true });
   } catch (error) {

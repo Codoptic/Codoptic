@@ -1,10 +1,10 @@
 /**
  * Tic's own mailbox. The person creates one (for example a new Gmail account with an app password) and Tic watches its inbox.
  *
- * Only mail whose From is the owner's address, and whose mailbox provider signed a DMARC pass for the owner's domain, is the
+ * Only mail whose From is one of the owner's addresses, and whose mailbox provider signed a DMARC pass for the owner's domain, is the
  * owner's words. Everything else is counted in status and never answered; its sender and subject reach Tic only when the person set a
  * watch that matches them, marked as someone else's words. Replies go only to the
- * owner, in the same thread, and at most 20 an hour. The password lives in the macOS Keychain, never in a file.
+ * owner address that wrote, in the same thread, and at most 20 an hour. The password lives in the macOS Keychain, never in a file.
  */
 import { noteTicMail } from '../watches';
 import { promises as fs } from 'node:fs';
@@ -20,6 +20,8 @@ import { ticFolder } from '../store';
 import type { Entry } from '../types';
 
 export const EMAIL_ACCOUNT = 'tic-email-password';
+/** How many addresses the person may name as their own. */
+export const MAX_OWNERS = 10;
 export const REPLIES_PER_HOUR = 20;
 const HOUR_MS = 60 * 60_000;
 const POLL_MS = 3 * 60_000;
@@ -33,11 +35,16 @@ const SEND_TIMEOUT_MS = 20_000;
 const HOST = z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/, 'Enter a server name such as smtp.example.com.');
 const PORT = z.number().int().min(1).max(65_535);
 
+const OWNERS = z.array(z.email().max(254)).min(1).max(MAX_OWNERS);
+export const OwnersSchema = z.object({ ownerAddresses: OWNERS }).strict();
+
 /** What the set-up form sends. The password is only ever read here and passed to the Keychain. */
 export const EmailSetupSchema = z.object({
   address: z.email().max(254),
   password: z.string().max(200),
-  ownerAddress: z.email().max(254),
+  /** One address, or a list; the first of the list is where Tic writes on its own. */
+  ownerAddress: z.email().max(254).optional(),
+  ownerAddresses: OWNERS.optional(),
   imapHost: HOST.default('imap.gmail.com'),
   imapPort: PORT.default(993),
   smtpHost: HOST.default('smtp.gmail.com'),
@@ -46,7 +53,8 @@ export const EmailSetupSchema = z.object({
 
 export interface MailConfig {
   address: string;
-  ownerAddress: string;
+  /** The person's own addresses, lower case. The first is where Tic writes on its own. */
+  ownerAddresses: string[];
   imapHost: string;
   imapPort: number;
   smtpHost: string;
@@ -55,7 +63,9 @@ export interface MailConfig {
 
 const StoredSchema = z.object({
   address: z.string(),
-  ownerAddress: z.string(),
+  /** Written by earlier versions, which kept one address. */
+  ownerAddress: z.string().optional(),
+  ownerAddresses: z.array(z.string()).optional(),
   imapHost: z.string(),
   imapPort: z.number().int(),
   smtpHost: z.string(),
@@ -63,7 +73,7 @@ const StoredSchema = z.object({
   /** Messages up to this UID have been looked at. Set to the newest one at set-up, so old mail is never answered. */
   lastUid: z.number().int().min(0),
 });
-type Stored = z.infer<typeof StoredSchema>;
+type Stored = Omit<z.infer<typeof StoredSchema>, 'ownerAddress' | 'ownerAddresses'> & { ownerAddresses: string[] };
 
 export interface EmailCounts {
   /** Verified mail from the owner that was looked at. */
@@ -86,7 +96,7 @@ export interface EmailCounts {
 export interface EmailStatus {
   configured: boolean;
   address?: string;
-  ownerAddress?: string;
+  ownerAddresses?: string[];
   state: 'off' | 'running' | 'stopped' | 'problem';
   /** Set when the mailbox cannot be read or a reply cannot be sent, in plain words. */
   problem?: string;
@@ -173,11 +183,16 @@ const file = (ticId: string) => path.join(ticFolder(ticId), 'email.json');
 
 async function readStored(ticId: string): Promise<Stored | null> {
   try {
-    return StoredSchema.parse(JSON.parse(await fs.readFile(file(ticId), 'utf8')));
+    const { ownerAddress, ownerAddresses, ...stored } = StoredSchema.parse(JSON.parse(await fs.readFile(file(ticId), 'utf8')));
+    const owners = ownerList(ownerAddresses ?? [ownerAddress ?? '']);
+    return owners.length ? { ...stored, ownerAddresses: owners } : null;
   } catch {
     return null;
   }
 }
+
+/** Trimmed, lower case, each once, empty ones left out. */
+const ownerList = (addresses: readonly string[]) => [...new Set(addresses.map((one) => one.trim().toLowerCase()).filter(Boolean))];
 
 async function writeStored(ticId: string, value: Stored): Promise<void> {
   await fs.mkdir(path.dirname(file(ticId)), { recursive: true, mode: 0o700 });
@@ -195,7 +210,7 @@ function checkedBy(imapHost: string): string[] {
  * one in the message (the provider adds it above anything the sender wrote), it names the provider, and its DMARC result is a
  * pass for exactly the owner's domain. A second copy lower down is ignored.
  */
-export function provenByProvider(headers: ReturnType<typeof parseHeaders>, config: Pick<MailConfig, 'ownerAddress' | 'imapHost'>): boolean {
+export function provenByProvider(headers: ReturnType<typeof parseHeaders>, config: { ownerAddress: string; imapHost: string }): boolean {
   const results = headers.find((header) => header.name === 'authentication-results');
   if (!results) return false;
   const [serverPart = '', ...checks] = results.value.split(';');
@@ -273,8 +288,9 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   const headerValue = (name: string) => cleanLine(headers.find((header) => header.name === name)?.value ?? '', 200);
   noteTicMail(ticId, { id: headerValue('message-id') || `uid-${message.uid}`, from: headerValue('from'), subject: headerValue('subject'), at: deps.now() });
   if (isAutomatic(headersText)) return void (runtime.counts.automatic += 1);
-  if (sender !== config.ownerAddress.toLowerCase()) return void (runtime.counts.fromOthers += 1);
-  if (!provenByProvider(headers, config)) return void (runtime.counts.unverified += 1);
+  if (sender === null || !config.ownerAddresses.includes(sender)) return void (runtime.counts.fromOthers += 1);
+  // The provider's pass must be for the domain of the address that wrote, not of another of the person's addresses.
+  if (!provenByProvider(headers, { ownerAddress: sender, imapHost: config.imapHost })) return void (runtime.counts.unverified += 1);
 
   runtime.counts.fromOwner += 1;
   const text = await readPlainText(client, message).catch(() => '');
@@ -297,8 +313,8 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
     try {
       await transport.sendMail({
         from: config.address,
-        // Only the owner is ever written to, whatever the incoming mail says.
-        to: config.ownerAddress,
+        // Only the person is ever written to: the verified address that wrote, never one named inside the mail.
+        to: sender,
         subject: /^re:/i.test(subject) ? subject : `Re: ${subject || 'your message'}`,
         text: entry.text,
         inReplyTo: messageIdOf(headers),
@@ -324,7 +340,7 @@ async function readPassword(deps: EmailDeps): Promise<string> {
 }
 
 function toConfig(stored: Stored): MailConfig {
-  return { address: stored.address, ownerAddress: stored.ownerAddress, imapHost: stored.imapHost, imapPort: stored.imapPort, smtpHost: stored.smtpHost, smtpPort: stored.smtpPort };
+  return { address: stored.address, ownerAddresses: stored.ownerAddresses, imapHost: stored.imapHost, imapPort: stored.imapPort, smtpHost: stored.smtpHost, smtpPort: stored.smtpPort };
 }
 
 /** One pass: look at what is new since the last pass and answer the owner's verified mail. */
@@ -456,6 +472,37 @@ function refusal(error: unknown, otherwise: string): string {
   return (error as { authenticationFailed?: boolean }).authenticationFailed ? 'The mailbox refused the sign-in. Check the address and the app password.' : otherwise;
 }
 
+function checkOwners(address: string, owners: readonly string[]): void {
+  if (!owners.length) throw new Error('Add at least one address of your own.');
+  if (owners.includes(address)) throw new Error('The owner’s address must be different from Tic’s own address.');
+}
+
+/** Changes whose mail counts as the person's, without asking for the mailbox password again. Only the app calls this. */
+export async function saveOwners(ticId: string, input: unknown, options: Partial<EmailDeps> = {}): Promise<EmailStatus> {
+  const parsed = OwnersSchema.safeParse(input);
+  if (!parsed.success) throw new Error(`Enter between one and ${MAX_OWNERS} email addresses.`);
+  const stored = await readStored(ticId);
+  if (!stored) throw new Error('Set up the mailbox first.');
+  const owners = ownerList(parsed.data.ownerAddresses);
+  checkOwners(stored.address, owners);
+  await writeStored(ticId, { ...stored, ownerAddresses: owners });
+  return emailStatus(ticId, options);
+}
+
+/**
+ * Sets the mailbox up from the env file when none was ever set up. Removing it in the app records that it is off, so it is not
+ * brought back. TIC_EMAIL_OWNER may name several addresses, separated by commas.
+ */
+export async function adoptEnvEmail(ticId: string, options: Partial<EmailDeps> = {}): Promise<boolean> {
+  const address = process.env.TIC_EMAIL_ADDRESS?.trim();
+  const password = process.env.TIC_EMAIL_APP_PASSWORD?.trim();
+  const ownerAddresses = ownerList((process.env.TIC_EMAIL_OWNER ?? '').split(','));
+  if (!address || !password || !ownerAddresses.length) return false;
+  if ((await readSettings(ticId)).email !== undefined || (await readStored(ticId))) return false;
+  await saveEmail(ticId, { address, password, ownerAddresses }, options);
+  return true;
+}
+
 /**
  * Tests both connections, then saves. Nothing is kept unless both work. The password goes to the Keychain and nowhere else.
  * Starting the watch is the caller's step (startEmail), so a test can drive the checks itself.
@@ -467,13 +514,13 @@ export async function saveEmail(ticId: string, input: unknown, options: Partial<
   const { data } = parsed;
   const config: MailConfig = {
     address: data.address.trim().toLowerCase(),
-    ownerAddress: data.ownerAddress.trim().toLowerCase(),
+    ownerAddresses: ownerList(data.ownerAddresses ?? [data.ownerAddress ?? '']),
     imapHost: data.imapHost.toLowerCase(),
     imapPort: data.imapPort,
     smtpHost: data.smtpHost.toLowerCase(),
     smtpPort: data.smtpPort,
   };
-  if (config.address === config.ownerAddress) throw new Error('The owner’s address must be different from Tic’s own address.');
+  checkOwners(config.address, config.ownerAddresses);
   // Some providers show the app password in groups with spaces; the spaces are not part of it.
   const password = data.password.replace(/\s/g, '');
   if (!password) throw new Error('Enter the mailbox password.');
@@ -512,7 +559,7 @@ export async function emailStatus(ticId: string, options: Partial<EmailDeps> = {
   const state: EmailStatus['state'] = !configured ? 'off' : problem ? 'problem' : watches.has(ticId) ? 'running' : 'stopped';
   return {
     configured,
-    ...(stored ? { address: stored.address, ownerAddress: stored.ownerAddress } : {}),
+    ...(stored ? { address: stored.address, ownerAddresses: stored.ownerAddresses } : {}),
     state,
     ...(problem ? { problem } : {}),
     counts: { ...runtime.counts },
@@ -534,7 +581,7 @@ export async function sendEmailToOwner(ticId: string, subject: string, text: str
   try {
     const transport = await deps.transport(config, password);
     try {
-      await transport.sendMail({ from: config.address, to: config.ownerAddress, subject: cleanLine(subject, 200) || 'Tic', text, headers: { 'Auto-Submitted': 'auto-generated' } });
+      await transport.sendMail({ from: config.address, to: config.ownerAddresses[0]!, subject: cleanLine(subject, 200) || 'Tic', text, headers: { 'Auto-Submitted': 'auto-generated' } });
     } finally {
       transport.close();
     }

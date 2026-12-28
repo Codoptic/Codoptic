@@ -1,8 +1,8 @@
 'use client';
 
-import { ExternalLink, Trash2 } from 'lucide-react';
+import { ExternalLink, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, ErrorLine, Switch } from '@/components/ui';
+import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
 import type { EmailCounts, EmailStatus } from '@/lib/tic/channels/email';
 import type { TelegramStatus } from '@/lib/tic/channels/telegram';
@@ -241,14 +241,14 @@ function EmailSection({ live }: { live: boolean }) {
   const route = useRoute<EmailStatus>(EMAIL, true);
   const [address, setAddress] = useState('');
   const [password, setPassword] = useState('');
-  const [ownerAddress, setOwnerAddress] = useState('');
+  const [owners, setOwners] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const status = route.state;
 
   // Fills the addresses from what is saved, but never over something typed.
   useEffect(() => {
     if (status?.address) setAddress((now) => now || status.address || '');
-    if (status?.ownerAddress) setOwnerAddress((now) => now || status.ownerAddress || '');
+    if (status?.ownerAddresses) setOwners((now) => (now.length ? now : status.ownerAddresses!));
   }, [status]);
 
   const save = async (event: FormEvent) => {
@@ -257,10 +257,24 @@ function EmailSection({ live }: { live: boolean }) {
     setPassword('');
     setBusy(true);
     route.setProblem(null);
-    const reply = await call<{ status: EmailStatus }>(EMAIL, { do: 'setup', address: address.trim(), password: secret, ownerAddress: ownerAddress.trim() });
+    const reply = await call<{ status: EmailStatus }>(EMAIL, { do: 'setup', address: address.trim(), password: secret, ownerAddresses: owners });
     setBusy(false);
     if (!reply.ok) return route.setProblem(reply.error);
     await route.load();
+  };
+
+  // Once the mailbox is set up, each change to the list is saved as it is made, without the password.
+  const changeOwners = async (next: string[]) => {
+    const before = owners;
+    setOwners(next);
+    if (!status?.configured) return;
+    setBusy(true);
+    route.setProblem(null);
+    const reply = await call<{ status: EmailStatus }>(EMAIL, { do: 'owners', ownerAddresses: next });
+    setBusy(false);
+    if (reply.ok) return void (await route.load());
+    setOwners(before);
+    route.setProblem(reply.error);
   };
 
   const remove = async () => {
@@ -286,10 +300,8 @@ function EmailSection({ live }: { live: boolean }) {
         <Field label="App password">
           <input type="password" autoComplete="off" spellCheck={false} value={password} onChange={(event) => setPassword(event.target.value)} className={`${field} min-h-11`} />
         </Field>
-        <Field label="Your own email address">
-          <input type="email" autoComplete="off" value={ownerAddress} onChange={(event) => setOwnerAddress(event.target.value)} className={`${field} min-h-11`} />
-        </Field>
-        <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !address.trim() || !password || !ownerAddress.trim()}>Save and start</Button>
+        <OwnerAddresses list={owners} onChange={changeOwners} disabled={disabled} />
+        <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={disabled || !address.trim() || !password || !owners.length}>Save and start</Button>
       </form>
       {status && (
         status.configured ? (
@@ -314,6 +326,49 @@ function EmailSection({ live }: { live: boolean }) {
       )}
       <ErrorLine message={route.problem} />
     </section>
+  );
+}
+
+/** The addresses whose mail counts as the person's. Each is added or removed on its own; at least one is kept. */
+function OwnerAddresses({ list, onChange, disabled }: { list: string[]; onChange: (next: string[]) => void; disabled: boolean }) {
+  const [typed, setTyped] = useState('');
+  const next = typed.trim().toLowerCase();
+  const usable = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(next) && !list.includes(next) && list.length < 10;
+  const add = () => {
+    if (!usable) return;
+    onChange([...list, next]);
+    setTyped('');
+  };
+  return (
+    <div className="space-y-2">
+      <Field label="Your own email addresses">
+        <div className="flex items-center gap-2">
+          <input
+            type="email"
+            autoComplete="off"
+            value={typed}
+            disabled={disabled}
+            onChange={(event) => setTyped(event.target.value)}
+            // Enter adds the address; it must not send the whole form.
+            onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); add(); } }}
+            className={`${field} min-h-11 min-w-0 flex-1`}
+          />
+          <IconButton icon={Plus} label="Add address" tip="Add address" tone="go" className="!h-11 !w-11 shrink-0" disabled={disabled || !usable} onClick={add} />
+        </div>
+      </Field>
+      {list.length > 0 && (
+        <ul aria-label="Your own addresses" className="divide-y divide-ink-700 rounded-2xl border border-ink-700">
+          {list.map((one, index) => (
+            <li key={one} className="flex items-center gap-2 py-1 pl-4 pr-1">
+              <span className="min-w-0 flex-1 break-all py-2 text-[15px] leading-6 text-ink-100">{one}</span>
+              {index === 0 && list.length > 1 && <span className="shrink-0 text-[13px] text-ink-400">Tic writes here</span>}
+              <IconButton icon={Trash2} label={`Remove ${one}`} tip="Remove address" tone="stop" className="!h-11 !w-11 shrink-0" disabled={disabled || list.length === 1} onClick={() => onChange(list.filter((item) => item !== one))} />
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-[13px] leading-5 text-ink-400">Tic obeys mail from these addresses only. Mail from anyone else is never answered.</p>
+    </div>
   );
 }
 

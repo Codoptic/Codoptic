@@ -156,12 +156,13 @@ describe('Connections on the Mac', () => {
     await render();
     const password = fieldFor('App password');
     typeInto(fieldFor("Tic's email address"), 'tic@example.com');
-    typeInto(fieldFor('Your own email address'), 'me@example.com');
+    typeInto(fieldFor('Your own email addresses'), 'Me@Example.com');
+    await act(async () => { document.querySelector<HTMLButtonElement>('button[aria-label="Add address"]')!.click(); });
     typeInto(password, 'abcd efgh ijkl mnop');
     await act(async () => { password.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     await flush();
     const post = sent.find((item) => item.url === '/api/tic/email' && item.method === 'POST');
-    expect(post?.body).toEqual({ do: 'setup', address: 'tic@example.com', password: 'abcd efgh ijkl mnop', ownerAddress: 'me@example.com' });
+    expect(post?.body).toEqual({ do: 'setup', address: 'tic@example.com', password: 'abcd efgh ijkl mnop', ownerAddresses: ['me@example.com'] });
     expect(fieldFor('App password').value).toBe('');
   });
 

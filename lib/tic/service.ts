@@ -495,5 +495,14 @@ export async function startTic(): Promise<void> {
     await (await import('./channels/telegram')).adoptEnvToken(tic.id).catch(() => false);
   }
   if (settings.email?.on) (await import('./channels/email')).startEmail(tic.id);
+  else if (process.env.TIC_EMAIL_APP_PASSWORD) {
+    const email = await import('./channels/email');
+    // The reasons are plain sentences with no password in them.
+    const taken = await email.adoptEnvEmail(tic.id).catch((error: unknown) => {
+      console.warn(`[tic] The mailbox in the env file was not set up: ${error instanceof Error ? error.message : 'unknown error'}`);
+      return false;
+    });
+    if (taken) email.startEmail(tic.id);
+  }
   if (process.env.TIC_GOOGLE_CLIENT_ID) await (await import('./connectors/google')).adoptEnvGoogleClient().catch(() => false);
 }

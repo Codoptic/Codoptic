@@ -1,25 +1,12 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import {
-  checkEmailNow,
-  emailStatus,
-  EMAIL_ACCOUNT,
-  provenByProvider,
-  removeEmail,
-  saveEmail,
-  sendEmailToOwner,
-  startEmail,
-  stopEmail,
-  type EmailDeps,
-  type MailClient,
-  type MailMessage,
-  type MailTransport,
-} from '../channels/email';
+import { checkEmailNow, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
 import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
 import { readSettings } from '../settings';
+import { ticFolder } from '../store';
 import type { Entry } from '../types';
 
 const OWNER = 'owner@example.com';
@@ -357,7 +344,7 @@ describe('Tic mailbox: set-up and removal', () => {
     expect(await box.deps.keychain.get(EMAIL_ACCOUNT)).toBe(PASSWORD);
     expect(JSON.stringify(status)).not.toContain(PASSWORD);
     expect(JSON.stringify(await emailStatus(ticId, box.deps))).not.toContain(PASSWORD);
-    expect(status).toMatchObject({ configured: true, address: TIC_ADDRESS, ownerAddress: OWNER });
+    expect(status).toMatchObject({ configured: true, address: TIC_ADDRESS, ownerAddresses: [OWNER] });
     expect((await readSettings(ticId)).email).toEqual({ on: true, address: TIC_ADDRESS });
   });
 
@@ -384,5 +371,69 @@ describe('Tic mailbox: messages Tic sends the owner', () => {
     const box = fakeBox();
     expect(await sendEmailToOwner(ticId, 'Hi', 'Hello', box.deps)).toBe(false);
     expect(box.sent).toHaveLength(0);
+  });
+});
+
+describe('several addresses of the person', () => {
+  const SECOND = 'me@other.org';
+  const otherAuth = 'mx.google.com; dmarc=pass header.from=other.org';
+
+  it('answers each of them at the address that wrote, and writes on its own to the first', async () => {
+    const box = fakeBox();
+    await saveEmail(ticId, { address: TIC_ADDRESS, password: PASSWORD, ownerAddresses: [OWNER, 'Me@Other.org', SECOND] }, box.deps);
+    expect((await emailStatus(ticId, box.deps)).ownerAddresses).toEqual([OWNER, SECOND]);
+    box.messages.push(raw(2, { from: SECOND, auth: [otherAuth] }));
+    await checkAgain(box);
+    expect(box.sent.map((mail) => mail.to)).toEqual([SECOND]);
+    await sendEmailToOwner(ticId, 'Brief', 'Good morning', box.deps);
+    expect(box.sent.at(-1)!.to).toBe(OWNER);
+  });
+
+  it('needs the provider’s pass for the domain of the address that wrote', async () => {
+    const box = fakeBox();
+    await saveEmail(ticId, { address: TIC_ADDRESS, password: PASSWORD, ownerAddresses: [OWNER, SECOND] }, box.deps);
+    // Claims to be the second address; the pass is for the first one's domain.
+    box.messages.push(raw(2, { from: SECOND, auth: [GOOD_AUTH] }));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(0);
+    expect((await emailStatus(ticId, box.deps)).counts.unverified).toBe(1);
+  });
+
+  it('changes the list without the password, stops obeying a removed address, and keeps at least one', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await saveOwners(ticId, { ownerAddresses: [SECOND] }, box.deps);
+    box.messages.push(raw(2));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(0);
+    await expect(saveOwners(ticId, { ownerAddresses: [] }, box.deps)).rejects.toThrow(/between one and/);
+    await expect(saveOwners(ticId, { ownerAddresses: [TIC_ADDRESS] }, box.deps)).rejects.toThrow(/different/);
+  });
+
+  it('reads the single address an earlier version saved', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    const saved = path.join(ticFolder(ticId), 'email.json');
+    const { ownerAddresses: _list, ...old } = JSON.parse(await readFile(saved, 'utf8'));
+    await writeFile(saved, JSON.stringify({ ...old, ownerAddress: OWNER }));
+    expect((await emailStatus(ticId, box.deps)).ownerAddresses).toEqual([OWNER]);
+  });
+
+  it('is set up once from the env file, and not again after it was removed', async () => {
+    const box = fakeBox();
+    process.env.TIC_EMAIL_ADDRESS = TIC_ADDRESS;
+    process.env.TIC_EMAIL_APP_PASSWORD = 'abcd efgh ijkl mnop';
+    process.env.TIC_EMAIL_OWNER = `${OWNER}, ${SECOND}`;
+    try {
+      expect(await adoptEnvEmail(ticId, box.deps)).toBe(true);
+      expect((await emailStatus(ticId, box.deps)).ownerAddresses).toEqual([OWNER, SECOND]);
+      expect(await adoptEnvEmail(ticId, box.deps)).toBe(false);
+      await removeEmail(ticId, box.deps);
+      expect(await adoptEnvEmail(ticId, box.deps)).toBe(false);
+    } finally {
+      delete process.env.TIC_EMAIL_ADDRESS;
+      delete process.env.TIC_EMAIL_APP_PASSWORD;
+      delete process.env.TIC_EMAIL_OWNER;
+    }
   });
 });
