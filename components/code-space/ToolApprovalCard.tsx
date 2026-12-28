@@ -213,7 +213,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                 </form>
               ) : (
                 <div className="flex items-center gap-1">
-                  {item.yours && <Button icon={MonitorPlay} tone="go" filled onClick={showScreen}>Open the screen</Button>}
+                  {item.yours && <IconButton icon={MonitorPlay} label="Open the screen" tip="Open the screen" tone="go" onClick={showScreen} />}
                   {item.setup
                     ? <Button icon={Settings2} tone="go" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => setSettingUp(item.toolCallId)}>Set up</Button>
                     : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Done' : 'Allow once'}</Button>}
