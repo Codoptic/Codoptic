@@ -2,7 +2,7 @@
 
 import { FileSearch, RefreshCw, Sparkles } from 'lucide-react';
 import { useState } from 'react';
-import { Button } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import type { DriftReport } from '@/lib/diagram-drift/checkDrift';
 import { applyDriftUpdates } from '@/lib/diagram-drift/applyDrift';
 import { useDiagramStore } from '@/lib/state/store';
@@ -79,7 +79,11 @@ export function DriftPanel() {
   return (
     <div className="space-y-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={FileSearch} tone="go" filled={!report} busy={busy} disabled={busy} onClick={check}>{report ? 'Check again' : 'Check against the code'}</Button>
+        {report ? (
+          <IconButton icon={FileSearch} label="Check again" tip="Check again" tone="go" busy={busy} disabled={busy} onClick={() => void check()} />
+        ) : (
+          <Button icon={FileSearch} tone="go" filled busy={busy} disabled={busy} onClick={check}>Check against the code</Button>
+        )}
         {report && report.updates.length > 0 && <Button icon={RefreshCw} tone="good" filled onClick={apply}>Update {report.updates.length}</Button>}
         {report?.preparedRequest && <Button icon={Sparkles} tone="change" onClick={prepare}>Add the new modules</Button>}
       </div>
