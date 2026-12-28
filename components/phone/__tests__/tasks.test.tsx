@@ -70,4 +70,18 @@ describe('helpers and commands at work', () => {
     expect(document.body.textContent).toContain('Read README.md');
     expect(vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('task=helper%3A1') || String(call[0]).includes('task=helper:1'))).toBe(true);
   });
+
+  it('says a working helper is taking a while after 45 seconds with no new words', async () => {
+    vi.useFakeTimers();
+    try {
+      act(() => root.render(<TasksSheet runId="r" tasks={[task({ id: 'helper:1', kind: 'helper', title: 'Reader' })]} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+      await act(async () => { [...document.querySelectorAll('button')].find((node) => node.textContent?.includes('Reader'))!.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+      expect(document.body.textContent).not.toContain('taking a while');
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+      expect(document.body.textContent).toContain('The model is taking a while');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Dialog, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { send } from './connection';
 import { ago, useNow, Words } from './parts';
 
@@ -76,6 +77,15 @@ function HelperTalk({ runId, task, live }: { runId: string; task: TaskItem; live
       });
     return () => { gone = true; abort.abort(); clearInterval(timer); };
   }, [runId, task.id, task.canStop, live]);
+  const lastStep = detail?.steps?.at(-1);
+  const progress = `${detail?.steps?.length ?? 0}:${lastStep?.kind ?? ''}:${lastStep?.text.length ?? 0}:${detail?.report?.length ?? 0}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!live || !task.canStop || task.kind !== 'helper') return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [live, task.canStop, task.kind, progress]);
   return (
     <div className="space-y-3">
       {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
@@ -104,7 +114,8 @@ function HelperTalk({ runId, task, live }: { runId: string; task: TaskItem; live
         ))}
       </ol>
       {detail && task.kind !== 'helper' && <pre className="whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-ink-200">{detail.text?.trim() || (live ? 'Nothing yet.' : 'It left no output.')}</pre>}
-      {detail && task.kind === 'helper' && !detail.steps?.length && <p className="text-ink-400">It has not said or done anything yet.</p>}
+      {live && takingAWhile && <p role="status" className="text-ink-400">The model is taking a while. You can stop it.</p>}
+      {detail && task.kind === 'helper' && !takingAWhile && !detail.steps?.length && <p className="text-ink-400">It has not said or done anything yet.</p>}
       {detail?.report && !task.canStop && <div className="border-t border-ink-700 pt-3"><Words text={detail.report} /></div>}
     </div>
   );

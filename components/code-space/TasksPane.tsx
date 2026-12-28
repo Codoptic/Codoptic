@@ -6,6 +6,7 @@ import { ErrorLine, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { TaskDetail, TaskRow, TaskState } from '@/lib/code-space/runtime/taskBoard';
+import { SLOW_REPLY_MS } from './workspace/runStatus';
 import type { Tasks } from './useTasks';
 
 const KIND: Record<TaskRow['kind'], { icon: LucideIcon; word: string }> = {
@@ -63,6 +64,15 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
   useEffect(() => {
     if (box.current && live && follow.current) box.current.scrollTop = box.current.scrollHeight;
   }, [detail, live]);
+  const lastStep = detail?.steps?.at(-1);
+  const progress = `${detail?.steps?.length ?? 0}:${lastStep?.kind ?? ''}:${lastStep?.text.length ?? 0}:${detail?.report?.length ?? 0}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!live || task.kind !== 'helper') return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [live, task.kind, progress]);
 
   return (
     <div className="space-y-2 px-3 pb-3 pl-9">
@@ -95,7 +105,8 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
                 ))}
               </ol>
               {detail.report && !live && <div className="mt-3 border-t border-ink-700 pt-3"><p className="mb-1 font-medium text-ink-100">Its report</p><MarkdownRenderer markdown={detail.report} className="text-ink-200" contentClassName="text-[13px] leading-5" /></div>}
-              {live && !detail.steps?.length && <p className="mt-2 text-ink-400">It has not said or done anything yet.</p>}
+              {live && takingAWhile && <p role="status" className="mt-2 text-ink-400">The model is taking a while. You can stop it.</p>}
+              {live && !takingAWhile && !detail.steps?.length && <p className="mt-2 text-ink-400">It has not said or done anything yet.</p>}
             </>
           ) : <pre className="whitespace-pre-wrap break-words font-mono text-ink-200">{detail.text?.trim() || (task.kind === 'run' ? 'It works in a conversation of its own.' : live ? 'Nothing yet.' : 'It left no output.')}</pre>}
         </div>

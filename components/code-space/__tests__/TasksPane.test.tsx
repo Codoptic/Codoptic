@@ -110,4 +110,20 @@ describe('TasksPane', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
     expect(container.querySelector('[role="status"]')?.textContent).toBe('Sent.');
   });
+
+  it('says a working helper is taking a while after 45 seconds with no new words or steps', async () => {
+    vi.useFakeTimers();
+    try {
+      await show(board({
+        running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' })],
+        read: async () => ({ text: 'Check links', steps: [{ kind: 'said', text: 'Reading the README.' }] }),
+      }));
+      await press('Check links');
+      expect(container.textContent).not.toContain('taking a while');
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+      expect(container.textContent).toContain('The model is taking a while');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
