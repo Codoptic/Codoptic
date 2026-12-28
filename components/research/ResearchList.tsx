@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, ListChecks, Loader2, XCircle, type LucideIcon } from 'lucide-react';
-import type { ReportStatus, ResearchSummary } from '@/lib/research/types';
+import type { ReportStage, ReportStatus, ResearchSummary } from '@/lib/research/types';
 
 /** Stored reports, newest first. Each row opens its report. */
 
@@ -9,6 +9,16 @@ const STATUS: Record<ReportStatus, { label: string; icon: LucideIcon; tone: stri
   complete: { label: 'Complete', icon: CheckCircle2, tone: 'text-accent-cool' },
   partial: { label: 'Unfinished', icon: AlertTriangle, tone: 'text-warn' },
   failed: { label: 'Failed', icon: XCircle, tone: 'text-danger' },
+};
+
+const STAGE: Record<ReportStage, string> = {
+  planning: 'Making a plan',
+  plan_ready: 'The plan waits for you',
+  researching: 'Reading sources',
+  gaps: 'Checking for gaps',
+  writing: 'Writing the report',
+  checking: 'Checking each claim',
+  done: 'Done',
 };
 
 export function ResearchList({ reports }: { reports: ResearchSummary[] }) {
@@ -20,7 +30,7 @@ export function ResearchList({ reports }: { reports: ResearchSummary[] }) {
         <ul className="divide-y divide-ink-700 border-y border-ink-700">
           {reports.map((r) => {
             const waits = r.status === 'running' && r.stage === 'plan_ready';
-            const meta = waits ? { label: 'Check the plan', icon: ListChecks, tone: 'text-warn' } : STATUS[r.status];
+            const meta = waits ? { label: 'Check the plan', icon: ListChecks, tone: 'text-warn' } : r.status === 'running' ? { ...STATUS.running, label: STAGE[r.stage] } : STATUS[r.status];
             const Icon = meta.icon;
             return (
               <li key={r.id}>
