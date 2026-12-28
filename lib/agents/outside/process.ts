@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { processShared } from '@/lib/processShared';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
+import { forgetProgram, noteProgram } from './leftovers';
 
 /** Starting, reading and stopping another agent's program. What its lines mean is each adapter's business. */
 
@@ -52,6 +53,7 @@ export class AgentProcess {
     stopWithCodoptic();
     this.child = spawn(input.command, input.args, { cwd: input.cwd, env: childEnv(input), stdio: ['pipe', 'pipe', 'pipe'], detached: true });
     running.add(this);
+    if (this.child.pid) void noteProgram(this.child.pid, () => running.has(this));
     this.child.stdout!.setEncoding('utf8').on('data', (text: string) => this.read(text, input.onLine));
     this.child.stderr!.setEncoding('utf8').on('data', (text: string) => (this.said = `${this.said}${text}`.slice(-ERROR_CHARS)));
     // A program that ended closes its input: the next write fails, and its end says why.
@@ -59,6 +61,7 @@ export class AgentProcess {
     this.ended = new Promise((resolve) => {
       const done = (code: number | null) => {
         running.delete(this);
+        if (this.child.pid) forgetProgram(this.child.pid);
         resolve(code);
       };
       this.child.once('error', (error) => {
