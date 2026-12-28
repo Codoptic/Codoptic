@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { Activity, ArrowRight, ChartNoAxesColumn, Code2, Settings2, Workflow } from 'lucide-react';
+import { Activity, ArrowRight, ChartNoAxesColumn, Code2, Settings2, Workflow, Bot } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { ModeToggle, MODE_ROUTES } from '@/components/shell/ModeToggle';
 import { shellPaletteCommands } from '@/components/shell/shellPaletteCommands';
@@ -26,11 +26,12 @@ import { printSvgDiagram } from '@/lib/export/print';
 import logo from '@/public/logo.png';
 import openingExample from '../examples/codoptic-how-it-works.txt';
 
-/** The five places, in the order the shell's menu lists them. The landing page links to the same places. */
+/** The places, in the order the shell's menu lists them. The landing page links to the same places. */
 const PLACES: Array<{ href: string; title: string; description: string; icon: LucideIcon }> = [
   { href: '/code', title: 'Code', description: 'Give the agent a task on a project, then review its changes before you keep them.', icon: Code2 },
   { href: '/diagram', title: 'Diagrams', description: 'Write a diagram as code and see it drawn beside the source.', icon: Workflow },
   { href: '/runs', title: 'Runs', description: 'See what is running, what needs your answer and what has finished.', icon: Activity },
+  { href: '/tic', title: 'Tic', description: 'Your personal assistant: ask, get reminders and briefs, and say yes before anything is sent.', icon: Bot },
   { href: '/analytics', title: 'Analytics', description: 'Tokens by day, model and kind, shown as a picture and a table.', icon: ChartNoAxesColumn },
   { href: '/settings', title: 'Settings', description: 'Choose the AI provider, model and keys that each place uses.', icon: Settings2 },
 ];
@@ -286,7 +287,7 @@ export default function Page() {
         </p>
       </section>
 
-      <nav aria-label="Places" className="mx-auto grid max-w-5xl gap-3 px-4 pb-10 sm:grid-cols-2 sm:px-6 lg:grid-cols-4">
+      <nav aria-label="Places" className="mx-auto grid max-w-5xl gap-3 px-4 pb-10 sm:grid-cols-2 sm:px-6 lg:grid-cols-3">
         {PLACES.map((place) => {
           const Icon = place.icon;
           return (
