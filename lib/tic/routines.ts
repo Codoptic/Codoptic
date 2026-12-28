@@ -498,7 +498,7 @@ export function routineTools(): TicTool[] {
   const reminder: TicTool = {
     spec: {
       name: 'create_reminder',
-      description: 'Remind the person once or on a schedule. The reminder is only said to them at the time; nothing is done. Use for "remind me ...".',
+      description: 'Remind the person. The reminder is only said to them at the time; nothing is done. Use for "remind me ...". Use kind "once" with a date and time unless they asked for it to repeat: "tomorrow at 9" or "on Friday" happens once.',
       inputSchema: object({ title: { type: 'string', description: 'What to remind them of, in plain words.' }, when: TIMING_SCHEMA }, ['title', 'when']),
     },
     describe(input) {
@@ -510,7 +510,7 @@ export function routineTools(): TicTool[] {
         const timing = timingFrom(input.when);
         const title = text(input.title, 120);
         const made = await createRoutine(context.ticId, { kind: 'reminder', title, instruction: title, timing, private: context.private });
-        return { text: `Reminder set: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: true };
+        return { text: `Reminder set: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: context.private };
       });
     },
   };
@@ -531,7 +531,7 @@ export function routineTools(): TicTool[] {
       return guard(async () => {
         const timing = timingFrom(input.timing);
         const made = await createRoutine(context.ticId, { kind: 'routine', title: text(input.title, 120), instruction: text(input.instruction, 4_000), timing, private: context.private });
-        return { text: `Routine saved: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: true };
+        return { text: `Routine saved: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: context.private };
       });
     },
   };
@@ -547,7 +547,7 @@ export function routineTools(): TicTool[] {
           const next = item.nextAt === null ? 'not scheduled' : whenFormat(item.nextAt);
           return `- ${item.title} (id ${item.id}, ${item.enabled ? 'on' : 'off'}): ${describeTiming(item.timing)}; next ${next}`;
         });
-        return { text: lines.join('\n'), private: true };
+        return { text: lines.join('\n'), private: routines.some((item) => item.private) };
       });
     },
   };

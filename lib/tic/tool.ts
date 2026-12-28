@@ -30,6 +30,8 @@ export interface ToolContext {
 export interface TicTool {
   spec: ToolSpec;
   describe(input: Record<string, unknown>): ToolAction;
+  /** Used instead of describe when the tool has to look first, as a click does: what it would do depends on the page. */
+  assess?(input: Record<string, unknown>): Promise<ToolAction>;
   /** A fuller preview for the person when the tool has to ask, such as the title behind an id. */
   detail?(input: Record<string, unknown>): Promise<string | undefined>;
   run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome>;

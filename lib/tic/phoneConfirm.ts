@@ -12,7 +12,7 @@ export async function needsPasskey(action: TicAction): Promise<boolean> {
   }
   if (action.do === 'settings') {
     const now = await readSettings(action.tic);
-    const opens = (['apple', 'google', 'email', 'telegram'] as const).some((source) => action.change[source]?.on && !now[source]?.on);
+    const opens = (['apple', 'google', 'email', 'telegram', 'mac'] as const).some((source) => action.change[source]?.on && !now[source]?.on);
     return opens || (action.change.localEndpoint !== undefined && action.change.localEndpoint !== now.localEndpoint);
   }
   return false;

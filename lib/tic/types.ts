@@ -35,6 +35,8 @@ export interface Entry {
   untrusted?: boolean;
   /** The approval this entry is about. */
   approvalId?: string;
+  /** What the screen shows in place of `text`, which is written for the model. Blank hides it. */
+  shown?: string;
   /** The conversation starts again here: nothing before it is sent to a model. */
   fresh?: boolean;
   /** Addresses a search returned, which may be opened even in a tightened conversation. */
@@ -112,6 +114,8 @@ export interface TicSettings {
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
+  /** Let Tic use this Mac's apps, as Codoptic's own agent can. */
+  mac?: { on: boolean };
 }
 
 export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, quiet: { from: '21:00', to: '07:00' }, watches: [] };

@@ -1,13 +1,19 @@
 /** What the screens and channels use: one place that puts Tic's model, tools and records together. */
 import { ensureLocalModel, LOCAL_PORT } from './localServer';
 import { appleTools } from './connectors/apple';
+import { googleTools } from './connectors/google';
+import { mcpTools } from './connectors/mcp';
+import type { TicTool } from './tool';
 import { factsOf, segment } from './context';
 import { cloudSession, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { listRoutines, readRoutineHistory, routineTools, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from './routines';
 import { readSettings, saveSettings } from './settings';
 import { appendEntry, firstTic, listTics, readState, readThread, updateState } from './store';
+import { browserTools } from './tools/browser';
+import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
+import { workTools } from './tools/work';
 import type { Approval, Entry, Routine, RoutineRun, TicProfile, TicSettings, TicState, Via } from './types';
 import { pushToPhones } from '@/lib/remote/push';
 
@@ -19,10 +25,18 @@ async function ensureRunning(endpoint = ''): Promise<void> {
   if (endpoint.includes(`:${LOCAL_PORT}`)) await ensureLocalModel();
 }
 
+/** Listing a tool server starts its program, so the list is kept for a few minutes. Each call still checks the tool again. */
+let servers: { at: number; tools: Promise<TicTool[]> } | null = null;
+function serverTools(): Promise<TicTool[]> {
+  if (!servers || Date.now() - servers.at > 5 * 60_000) servers = { at: Date.now(), tools: mcpTools().catch(() => []) };
+  return servers.tools;
+}
+
 async function deps(ticId: string, onDelta?: (delta: string) => void): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   return {
-    tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true)],
+    tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...(await serverTools())],
     model: ticModel({
       local: async () => {
         const choice = { endpoint: settings.localEndpoint, model: settings.localModel };
@@ -120,7 +134,9 @@ export async function ticView(wanted?: string): Promise<TicView> {
   return {
     tics, tic, settings, routines, history, busy: busy(tic.id), private: factsOf(segment(entries)).private,
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting.
-    entries: entries.filter((entry) => entry.role !== 'tool').slice(-200),
+    // A step that only used a tool said nothing, and notes written for the model show their short form.
+    entries: entries.filter((entry) => entry.role !== 'tool' && (entry.shown ?? entry.text).trim())
+      .map((entry) => (entry.shown ? { ...entry, text: entry.shown } : entry)).slice(-200),
     approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, memory: state.memory, rules: state.rules,
   };
 }
@@ -148,7 +164,7 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   if (routine.kind === 'reminder') {
     await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
     await notify(ticId, 'Reminder', routine.instruction);
-    await toChannels(ticId, `Reminder: ${routine.instruction}`);
+    await toChannels(ticId, 'Reminder', routine.instruction);
     return { outcome: 'ran' };
   }
   const started = Date.now();
@@ -157,15 +173,16 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   // Saying there is nothing is a tool call, so no words have to be matched.
   if ((await readThread(ticId)).some((entry) => entry.at >= started && entry.toolName === 'nothing_to_report')) return { outcome: 'nothing' };
   await notify(ticId, routine.title, reply.text);
-  await toChannels(ticId, `${routine.title}\n\n${reply.text}`);
+  await toChannels(ticId, routine.title, reply.text);
   return { outcome: 'ran' };
 };
 
 /** What Tic says unprompted also goes to the chat channels the person turned on. */
-async function toChannels(ticId: string, message: string): Promise<void> {
-  if (!(await readSettings(ticId)).telegram?.on) return;
-  const { sendToOwner } = await import('./channels/telegram');
-  await sendToOwner(ticId, message).catch(() => false);
+async function toChannels(ticId: string, title: string, message: string): Promise<void> {
+  const settings = await readSettings(ticId);
+  // Loaded when used: each channel also calls back into this file.
+  if (settings.telegram?.on) await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+  if (settings.email?.on) await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
 }
 
 /** Once, when the server starts. */
@@ -173,5 +190,7 @@ export async function startTic(): Promise<void> {
   const tic = await firstTic();
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
-  if ((await readSettings(tic.id)).telegram?.on) (await import('./channels/telegram')).startTelegram(tic.id);
+  const settings = await readSettings(tic.id);
+  if (settings.telegram?.on) (await import('./channels/telegram')).startTelegram(tic.id);
+  if (settings.email?.on) (await import('./channels/email')).startEmail(tic.id);
 }

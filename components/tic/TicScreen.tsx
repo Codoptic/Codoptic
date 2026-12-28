@@ -97,7 +97,7 @@ export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, c
         onStop={() => void run({ do: 'stop', tic: tic.id })}
       />
       {panel && (
-        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={live} act={run} onNewTic={() => setMaking(true)} />
+        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={live} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
     </section>

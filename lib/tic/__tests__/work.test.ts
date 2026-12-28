@@ -1,0 +1,368 @@
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { ResearchRecord } from '@/lib/research/types';
+import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
+import { decide, type Action } from '../policy';
+import type { TicTool, ToolOutcome } from '../tool';
+import { workTools, type CodePort, type ResearchPort, type ProjectRef } from '../tools/work';
+
+const ctx = { ticId: 'tic_test', via: 'phone' as const };
+
+let folder: string;
+let outside: string;
+let homeDir: string | undefined;
+
+beforeEach(async () => {
+  folder = await mkdtemp(path.join(os.tmpdir(), 'tic-work-folder-'));
+  outside = await mkdtemp(path.join(os.tmpdir(), 'tic-work-outside-'));
+});
+
+afterEach(async () => {
+  await rm(folder, { recursive: true, force: true });
+  await rm(outside, { recursive: true, force: true });
+  if (homeDir) await rm(homeDir, { recursive: true, force: true });
+  homeDir = undefined;
+});
+
+/** Fake research: records what it was asked and answers from a table. */
+function fakeResearch(records: Record<string, Partial<ResearchRecord>> = {}) {
+  const started: string[] = [];
+  const port: ResearchPort = {
+    async start(question) {
+      started.push(question);
+      return { id: 'abcdef012345' };
+    },
+    async record(id) {
+      const found = records[id];
+      if (!found) return null;
+      return { id, status: 'partial', stopped: false, sources: [], markdown: '', ...found } as ResearchRecord;
+    },
+    async running(id) {
+      return id === 'running00000a';
+    },
+  };
+  return { port, started };
+}
+
+function fakeCode(projects: ProjectRef[] = [], runs: Record<string, Partial<RunIndexRecord>> = {}, startOk = true) {
+  const starts: unknown[] = [];
+  const port: CodePort = {
+    async projects() {
+      return projects;
+    },
+    async start(input) {
+      starts.push(input);
+      return startOk ? { ok: true, runId: 'run_1' } : { ok: false, error: 'No model key.' };
+    },
+    async run(runId) {
+      const found = runs[runId];
+      return found ? ({ runId, title: 'Tidy', projectName: 'Site', state: 'done', turns: 3, ...found } as RunIndexRecord) : null;
+    },
+  };
+  return { port, starts };
+}
+
+function tools(research = fakeResearch().port, code = fakeCode().port): Record<string, TicTool> {
+  const list = workTools({ folder, research, code });
+  return Object.fromEntries(list.map((tool) => [tool.spec.name, tool]));
+}
+
+const run = (tool: TicTool, input: Record<string, unknown>): Promise<ToolOutcome> => tool.run(input, ctx);
+
+describe('workTools: the set', () => {
+  it('offers every tool the brief names', () => {
+    expect(Object.keys(tools()).sort()).toEqual([
+      'code_status', 'code_task', 'deep_research', 'file_delete', 'file_list', 'file_read', 'file_write',
+      'list_projects', 'read_file_elsewhere', 'research_report', 'research_status',
+    ]);
+  });
+});
+
+describe('Tic folder: paths stay inside it', () => {
+  it.each([
+    ['dot-dot', '../escape.txt'],
+    ['dot-dot in the middle', 'a/../../escape.txt'],
+    ['absolute', () => path.join(outside, 'escape.txt')],
+    ['home shortcut', '~/escape.txt'],
+    ['old copies folder', '.versions/x.txt'],
+    ['null byte', 'a\0b.txt'],
+  ])('refuses a write with a %s path', async (_label, pick) => {
+    const target = typeof pick === 'function' ? pick() : pick;
+    const result = await run(tools().file_write!, { path: target, content: 'x' });
+    expect(result.failed).toBe(true);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('refuses reads and deletes with an escaping path too', async () => {
+    await writeFile(path.join(outside, 'secret.txt'), 'nope');
+    const t = tools();
+    expect((await run(t.file_read!, { path: path.join(outside, 'secret.txt') })).failed).toBe(true);
+    expect((await run(t.file_read!, { path: '../../secret.txt' })).failed).toBe(true);
+    expect((await run(t.file_delete!, { path: path.join(outside, 'secret.txt') })).failed).toBe(true);
+    expect(await readFile(path.join(outside, 'secret.txt'), 'utf8')).toBe('nope');
+  });
+
+  it('refuses a file link that points outside the folder', async () => {
+    await writeFile(path.join(outside, 'secret.txt'), 'nope');
+    await symlink(path.join(outside, 'secret.txt'), path.join(folder, 'link.txt'));
+    const t = tools();
+    expect((await run(t.file_read!, { path: 'link.txt' })).failed).toBe(true);
+    expect((await run(t.file_write!, { path: 'link.txt', content: 'changed' })).failed).toBe(true);
+    expect((await run(t.file_delete!, { path: 'link.txt' })).failed).toBe(true);
+    expect(await readFile(path.join(outside, 'secret.txt'), 'utf8')).toBe('nope');
+  });
+
+  it('refuses writing through a folder link that points outside', async () => {
+    await symlink(outside, path.join(folder, 'linkdir'));
+    const result = await run(tools().file_write!, { path: 'linkdir/new.txt', content: 'x' });
+    expect(result.failed).toBe(true);
+    expect(await readdir(outside)).toEqual([]);
+  });
+
+  it('refuses writing through a dangling link that points outside', async () => {
+    const target = path.join(outside, 'missing-folder');
+    await symlink(target, path.join(folder, 'dangling'));
+    const result = await run(tools().file_write!, { path: 'dangling/new.txt', content: 'x' });
+    expect(result.failed).toBe(true);
+    await expect(readdir(target)).rejects.toThrow();
+  });
+
+  it('allows a link that stays inside the folder', async () => {
+    await mkdir(path.join(folder, 'real'));
+    await writeFile(path.join(folder, 'real', 'note.txt'), 'inside');
+    await symlink(path.join(folder, 'real'), path.join(folder, 'alias'));
+    const result = await run(tools().file_read!, { path: 'alias/note.txt' });
+    expect(result.failed).toBeUndefined();
+    expect(result.text).toBe('inside');
+  });
+});
+
+describe('Tic folder: writes, versions and deletes', () => {
+  it('reads what it wrote, and marks the read private and untrusted', async () => {
+    const t = tools();
+    expect((await run(t.file_write!, { path: 'notes/today.md', content: 'hello' })).failed).toBeUndefined();
+    const read = await run(t.file_read!, { path: 'notes/today.md' });
+    expect(read).toMatchObject({ text: 'hello', private: true, untrusted: true });
+  });
+
+  it('keeps the old copy under .versions when it overwrites a file', async () => {
+    const t = tools();
+    await run(t.file_write!, { path: 'plan.txt', content: 'one' });
+    const second = await run(t.file_write!, { path: 'plan.txt', content: 'two' });
+    expect(second.text).toContain('.versions/plan.txt.');
+    expect(await readFile(path.join(folder, 'plan.txt'), 'utf8')).toBe('two');
+    const versions = await readdir(path.join(folder, '.versions'));
+    expect(versions).toHaveLength(1);
+    expect(await readFile(path.join(folder, '.versions', versions[0]!), 'utf8')).toBe('one');
+  });
+
+  it('keeps a copy when it deletes a file', async () => {
+    const t = tools();
+    await run(t.file_write!, { path: 'gone.txt', content: 'bye' });
+    const deleted = await run(t.file_delete!, { path: 'gone.txt' });
+    expect(deleted.failed).toBeUndefined();
+    await expect(readFile(path.join(folder, 'gone.txt'), 'utf8')).rejects.toThrow();
+    const versions = await readdir(path.join(folder, '.versions'));
+    expect(await readFile(path.join(folder, '.versions', versions[0]!), 'utf8')).toBe('bye');
+  });
+
+  it('lists the folder without the old copies at the top', async () => {
+    const t = tools();
+    await run(t.file_write!, { path: 'a.txt', content: '1' });
+    await run(t.file_write!, { path: 'a.txt', content: '2' });
+    await run(t.file_write!, { path: 'sub/b.txt', content: '3' });
+    const listed = await run(t.file_list!, {});
+    expect(listed.text.split('\n').sort()).toEqual(['a.txt', 'sub/']);
+    expect(listed).toMatchObject({ private: true, untrusted: true });
+  });
+
+  it('describes writes and deletes with the kinds the rules judge', () => {
+    const t = tools();
+    expect(t.file_write!.describe({ path: 'x', content: 'y' }).kind).toBe('change');
+    expect(t.file_delete!.describe({ path: 'x' }).kind).toBe('delete');
+    expect(t.file_read!.describe({ path: 'x' }).kind).toBe('read');
+  });
+});
+
+describe('read_file_elsewhere', () => {
+  // The default guard refuses system folders and the temporary folder, so these tests use a folder in the person's home.
+  async function homeFolder(): Promise<string> {
+    homeDir = await mkdtemp(path.join(os.homedir(), 'tic-work-test-'));
+    return homeDir;
+  }
+
+  it('reads an ordinary file the person named, as private and untrusted', async () => {
+    const dir = await homeFolder();
+    await writeFile(path.join(dir, 'notes.txt'), 'from the desk');
+    const result = await run(tools().read_file_elsewhere!, { path: path.join(dir, 'notes.txt') });
+    expect(result).toMatchObject({ text: 'from the desk', private: true, untrusted: true });
+  });
+
+  it('refuses a relative path', async () => {
+    const result = await run(tools().read_file_elsewhere!, { path: 'notes.txt' });
+    expect(result.failed).toBe(true);
+  });
+
+  it('refuses system folders and the credential folders', async () => {
+    const t = tools();
+    expect((await run(t.read_file_elsewhere!, { path: '/etc/hosts' })).failed).toBe(true);
+    expect((await run(t.read_file_elsewhere!, { path: path.join(os.homedir(), '.ssh', 'config') })).failed).toBe(true);
+  });
+
+  it.each(['.env', 'id_rsa', 'server.pem', 'credentials.json', '.npmrc'])('refuses the credential file %s', async (name) => {
+    const dir = await homeFolder();
+    await writeFile(path.join(dir, name), 'SECRET=1');
+    const result = await run(tools().read_file_elsewhere!, { path: path.join(dir, name) });
+    expect(result.failed).toBe(true);
+    expect(result.text).not.toContain('SECRET=1');
+  });
+
+  it('refuses a harmless-looking link that points at a credential file', async () => {
+    const dir = await homeFolder();
+    await writeFile(path.join(dir, '.env'), 'SECRET=1');
+    await symlink(path.join(dir, '.env'), path.join(dir, 'notes.txt'));
+    const result = await run(tools().read_file_elsewhere!, { path: path.join(dir, 'notes.txt') });
+    expect(result.failed).toBe(true);
+    expect(result.text).not.toContain('SECRET=1');
+  });
+
+  it('is a reach, so a private conversation that has read outside words must ask', () => {
+    const action: Action = { tool: 'read_file_elsewhere', kind: 'reach', input: {}, target: '/Users/x/a.txt' };
+    expect(decide(action, { private: true, untrusted: true }).verdict).toBe('ask');
+    expect(decide(action, { private: false, untrusted: true }).verdict).toBe('allow');
+  });
+});
+
+describe('deep_research', () => {
+  it('is always a reach with the question as target and preview', () => {
+    const described = tools().deep_research!.describe({ question: 'Solar rebates in NSW' });
+    expect(described).toMatchObject({ kind: 'reach', target: 'Solar rebates in NSW', preview: 'Solar rebates in NSW' });
+  });
+
+  it('asks in a private conversation that has read outside words, and not otherwise', () => {
+    const action: Action = { tool: 'deep_research', kind: 'reach', input: {}, target: 'q' };
+    expect(decide(action, { private: true, untrusted: true }).verdict).toBe('ask');
+    expect(decide(action, { private: false, untrusted: false }).verdict).toBe('allow');
+  });
+
+  it('starts a web-only report in the background and returns its id', async () => {
+    const research = fakeResearch();
+    const result = await run(tools(research.port).deep_research!, { question: 'Solar rebates in NSW' });
+    expect(result.failed).toBeUndefined();
+    expect(result.text).toContain('abcdef012345');
+    expect(research.started).toEqual(['Solar rebates in NSW']);
+  });
+
+  it('refuses an empty question', async () => {
+    const research = fakeResearch();
+    expect((await run(tools(research.port).deep_research!, { question: '  ' })).failed).toBe(true);
+    expect(research.started).toEqual([]);
+  });
+});
+
+describe('research_status and research_report', () => {
+  const longReport = 'x'.repeat(20_000);
+  const records: Record<string, Partial<ResearchRecord>> = {
+    abcdef012345: { status: 'complete', sources: [{}, {}] as ResearchRecord['sources'], markdown: longReport },
+    running00000a: { status: 'partial', markdown: '' },
+  };
+
+  it('describes both as reads', () => {
+    const t = tools();
+    expect(t.research_status!.describe({ id: 'x' }).kind).toBe('read');
+    expect(t.research_report!.describe({ id: 'x' }).kind).toBe('read');
+  });
+
+  it('reports a finished run as its status, marked untrusted', async () => {
+    const result = await run(tools(fakeResearch(records).port).research_status!, { id: 'abcdef012345' });
+    expect(result.text).toContain('complete');
+    expect(result.untrusted).toBe(true);
+  });
+
+  it('shows a run still going as running', async () => {
+    const result = await run(tools(fakeResearch(records).port).research_status!, { id: 'running00000a' });
+    expect(result.text).toContain('running');
+  });
+
+  it('fails for an unknown report', async () => {
+    expect((await run(tools(fakeResearch(records).port).research_status!, { id: 'ffffffffffff' })).failed).toBe(true);
+  });
+
+  it('reads a long report in parts, and says which part comes next', async () => {
+    const t = tools(fakeResearch(records).port);
+    const first = await run(t.research_report!, { id: 'abcdef012345' });
+    expect(first.text).toContain('Part 1 of 3');
+    expect(first.untrusted).toBe(true);
+    const third = await run(t.research_report!, { id: 'abcdef012345', part: 3 });
+    expect(third.text).toContain('Part 3 of 3');
+    expect((await run(t.research_report!, { id: 'abcdef012345', part: 4 })).failed).toBe(true);
+  });
+
+  it('says so when a report has no text yet', async () => {
+    const result = await run(tools(fakeResearch(records).port).research_report!, { id: 'running00000a' });
+    expect(result.text).toContain('no report yet');
+  });
+});
+
+describe('code_task', () => {
+  const projects = [{ name: 'Site', rootPath: '/work/site' }];
+
+  it('is a delete, so the person always approves it', () => {
+    const described = tools().code_task!.describe({ project: 'Site', instruction: 'Fix the header' });
+    expect(described.kind).toBe('delete');
+    const verdict = decide({ tool: 'code_task', kind: described.kind, input: {}, target: described.target }, { private: false, untrusted: false });
+    expect(verdict.verdict).toBe('ask');
+  });
+
+  it('names the project folder and the whole instruction in its preview', async () => {
+    const instruction = `Fix the header.\n${'Then run the tests. '.repeat(20)}END`;
+    const t = tools(undefined, fakeCode(projects).port);
+    const assessed = await t.code_task!.assess!({ project: 'Site', instruction });
+    expect(assessed.kind).toBe('delete');
+    expect(assessed.preview).toContain('/work/site');
+    expect(assessed.preview).toContain(instruction);
+  });
+
+  it('starts a code run on the project in code mode, with no Full Access or copy settings', async () => {
+    const code = fakeCode(projects);
+    const result = await run(tools(undefined, code.port).code_task!, { project: 'site', instruction: 'Fix the header' });
+    expect(result.failed).toBeUndefined();
+    expect(result.text).toContain('run_1');
+    expect(code.starts).toEqual([{ projectRoot: '/work/site', projectName: 'Site', prompt: 'Fix the header', mode: 'code', startedBy: 'tic:tic_test' }]);
+  });
+
+  it('does not start a run for an unknown project', async () => {
+    const code = fakeCode(projects);
+    expect((await run(tools(undefined, code.port).code_task!, { project: 'Other', instruction: 'x' })).failed).toBe(true);
+    expect(code.starts).toEqual([]);
+  });
+
+  it('reports a run that did not start', async () => {
+    const result = await run(tools(undefined, fakeCode(projects, {}, false).port).code_task!, { project: 'Site', instruction: 'x' });
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain('No model key.');
+  });
+});
+
+describe('code_status and list_projects', () => {
+  it('shows a run and marks it private and untrusted', async () => {
+    const code = fakeCode([], { run_9: { state: 'waiting', note: 'Needs a yes', answer: 'Done the header.' } });
+    const result = await run(tools(undefined, code.port).code_status!, { runId: 'run_9' });
+    expect(result.text).toContain('waiting');
+    expect(result.text).toContain('Done the header.');
+    expect(result).toMatchObject({ private: true, untrusted: true });
+  });
+
+  it('fails for an unknown run', async () => {
+    expect((await run(tools().code_status!, { runId: 'nope' })).failed).toBe(true);
+  });
+
+  it('lists projects as private', async () => {
+    const code = fakeCode([{ name: 'Site', rootPath: '/work/site' }]);
+    const result = await run(tools(undefined, code.port).list_projects!, {});
+    expect(result.text).toBe('- Site (/work/site)');
+    expect(result.private).toBe(true);
+  });
+});

@@ -19,6 +19,7 @@ export const TicSettingsSchema = z.object({
   email: z.object({ on: z.boolean(), address: z.string().max(200).optional() }).strict().optional(),
   apple: z.object({ on: z.boolean() }).strict().optional(),
   google: z.object({ on: z.boolean() }).strict().optional(),
+  mac: z.object({ on: z.boolean() }).strict().optional(),
 }).strict();
 
 const file = (ticId: string) => path.join(ticFolder(ticId), 'settings.json');

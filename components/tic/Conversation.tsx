@@ -3,6 +3,7 @@
 import { Check, Lock, LoaderCircle, TriangleAlert, X } from 'lucide-react';
 import { useLayoutEffect, useRef } from 'react';
 import { Button } from '@/components/ui';
+import { Words } from '@/components/phone/parts';
 import type { Approval, Entry } from '@/lib/tic/types';
 import { clockOf, EXAMPLES, VIA_WORDS } from './labels';
 
@@ -80,7 +81,10 @@ function Bubble({ entry }: { entry: Entry }) {
   const meta = [clockOf(entry.at), entry.via && VIA_WORDS[entry.via], entry.private ? 'Read only on this Mac' : null, entry.untrusted ? 'Words from someone else' : null].filter(Boolean).join(' · ');
   return (
     <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>
-      <p className={`max-w-[86%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>{entry.text}</p>
+      {/* Your words as typed; Tic's with their formatting. No picture is ever loaded: its address could carry data out. */}
+      <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'whitespace-pre-wrap rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
+        {yours ? entry.text : <Words text={entry.text} showAddress />}
+      </div>
       <p className="mt-1 flex items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
         {entry.private && <Lock size={12} aria-hidden />}
         <span>{meta}</span>

@@ -67,7 +67,8 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     return true;
   });
   if (!added) return;
-  await appendEntry(ticId, { role: 'note', text: `Waiting for your yes: ${approval.preview}`, approvalId: approval.id });
+  // The screen has the approval card, so this note is for the model only.
+  await appendEntry(ticId, { role: 'note', text: `Waiting for your yes: ${approval.preview}`, shown: '', approvalId: approval.id });
   deps.onWaiting?.(ticId, approval);
 }
 
@@ -120,7 +121,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       const reply = (value: Omit<Entry, 'id' | 'at' | 'role' | 'toolCallId' | 'toolName'>) => appendEntry(ticId, { role: 'tool', toolCallId: call.id, toolName: call.name, ...value });
       if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
-      const action = tool.describe(call.input);
+      // A tool that cannot say what it would do is treated as the most careful kind.
+      const action = await (async () => tool.assess ? tool.assess(call.input) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const nowFacts = factsOf(segment(await readThread(ticId)));
       const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner }, nowFacts, (await readState(ticId)).rules);
       if (verdict.verdict === 'refuse') {
@@ -175,14 +177,14 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     if (!claimed.approval) return { ok: false, why: claimed.gone === 'lapsed' ? 'That request lapsed. Ask Tic again.' : 'That request was already answered.' };
     const approval = claimed.approval;
     if (!yes) {
-      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, approvalId });
+      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${approval.preview}`, approvalId });
       return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
     }
     const tool = deps.tools.find((item) => item.spec.name === approval.tool);
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
-    if (matches) await appendEntry(ticId, { role: 'note', approvalId, text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
-    const outcome = matches ? await perform(ticId, tool, approval.input, tool.describe(approval.input), 'approval', opts.via, signal) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
+    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target }, 'approval', opts.via, signal) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';
@@ -190,6 +192,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     await appendEntry(ticId, {
       role: 'note', approvalId,
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
+      shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
     });
     return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
