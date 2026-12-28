@@ -1,6 +1,6 @@
 'use client';
 
-import { ClipboardList, GitBranch, GitMerge, Hammer, MessageSquarePlus, Send, Trash2, Wand2, type LucideIcon } from 'lucide-react';
+import { ChevronLeft, ClipboardList, GitBranch, GitMerge, Hammer, MessageSquarePlus, RotateCw, Send, Trash2, Wand2, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, CopyView, PlanView } from '@/lib/remote/types';
@@ -67,19 +67,19 @@ export function PlanSheet({ runId, live, onClose, onSaid }: { runId: string; liv
       <div className="flex gap-3"><Button className="flex-1" onClick={() => setWriting(null)}>Cancel</Button><Button type="submit" tone="go" filled className="flex-1" disabled={!writing.text.trim()}>Add comment</Button></div>
     </form>
   ) : !newest ? (
-    <Button className="min-h-12 w-full" onClick={() => void load()}>Back to the newest version</Button>
+    <div className="flex justify-center"><IconButton icon={ChevronLeft} label="Back to the newest version" tip="Back to the newest version" className="!h-11 !w-11" onClick={() => void load()} /></div>
   ) : notes.length ? (
     <Button icon={Send} tone="go" filled className="min-h-12 w-full !text-base" busy={busy === 'revise'} disabled={!live || busy !== null} onClick={() => void act('revise', { do: 'revise', version: plan.version, comments: notes })}>{notes.length === 1 ? 'Send 1 comment' : `Send ${notes.length} comments`}</Button>
   ) : (
     <div className="flex w-full gap-3">
-      <Button icon={MessageSquarePlus} className="min-h-12 flex-1" disabled={busy !== null} onClick={() => setWriting({ text: '' })}>Comment</Button>
+      <IconButton icon={MessageSquarePlus} label="Comment" tip="Comment on the plan" className="!h-11 !w-11" disabled={busy !== null} onClick={() => setWriting({ text: '' })} />
       <Button icon={Hammer} tone="go" filled className="min-h-12 flex-[1.4] !text-base" busy={busy === 'build'} disabled={!live || busy !== null} onClick={() => void act('build', { do: 'build' })}>Build it</Button>
     </div>
   );
 
   return (
     <Dialog title="Plan" description={plan && plan.versions.length > 1 ? `Version ${plan.version} of ${plan.versions.length}` : undefined} onClose={onClose} width={900} actions={actions}>
-      {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}{!plan && <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button>}</p>}
+      {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}{!plan && <IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load the plan again" onClick={() => void load()} />}</p>}
       {!plan && !problem && <Waiting what="The plan" onRetry={() => void load()} />}
       {plan && (
         <div className="space-y-6">

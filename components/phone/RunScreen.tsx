@@ -1,14 +1,17 @@
 'use client';
 
 import { whenIt } from '@/lib/code-space/wakeTime';
-import { ArrowDown, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, Loader2, Mic, Moon, Send, Square, Sunrise, Target, Wrench } from 'lucide-react';
+import { ArrowDown, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, History, Loader2, Mic, Moon, RotateCw, Send, Square, Sunrise, Target, Trash2, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import { APP_COMMANDS, INIT_REQUEST, loopRequest, parseAppCommand, simplifyRequest, subtaskRequest } from '@/lib/code-space/client/appCommands';
+import { APP_COMMANDS, INIT_REQUEST, cdRequest, loopRequest, parseAppCommand, simplifyRequest, subtaskRequest } from '@/lib/code-space/client/appCommands';
+import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
+import { ReviewSheet, startPhoneReview } from './ReviewSheet';
+import { AgentsDialog, DebugDialog, EvalReviewDialog, HooksDialog, KeybindingsDialog, SandboxDialog, StatusDialog } from '@/components/code-space/CommandDialogs';
 import { isLimited } from '@/lib/code-space/goalLimit';
 import type { Place, ProjectView } from './place';
 import { FromMessageSheet, MessageActions, type FromMessage } from './MessageActions';
@@ -19,7 +22,7 @@ import { SessionSetup, MODES, shortModel, useAgents, type AgentPick, type Mode, 
 import { AgentMark } from '@/components/agents/AgentMark';
 import { agentName } from '@/lib/agents/outside/types';
 import { useSuggest } from './Suggest';
-import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RunView } from '@/lib/remote/types';
+import type { ActResult, FeedItem, GoalProgress, NeedView, PlanStep, RecapLine, RunView } from '@/lib/remote/types';
 import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runRecap';
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
@@ -63,8 +66,18 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   const [behind, setBehind] = useState(false);
   const [stopping, setStopping] = useState(false);
   const [changes, setChanges] = useState(false);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const [menu, setMenu] = useState(false);
+  const [agentsOpen, setAgentsOpen] = useState(false);
+  const [hooksOpen, setHooksOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
+  const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [evalOpen, setEvalOpen] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [recapLines, setRecapLines] = useState<RecapLine[] | null>(null);
   // The loop journal of the conversation: its latest stage shows under the title, and the table opens with a tap.
   const rounds = useJournal(feed.runId, live);
   const stage = latestStage(rounds);
@@ -158,7 +171,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   // A picture or file can go without words, as in any chat.
   const ready = Boolean(text.trim()) || pictures.items.length > 0 || attached.items.length > 0;
   const sendable = ready && (live || (!pictures.items.length && !attached.items.length));
-  const suggest = useSuggest({ projectId: run?.projectId, text, setText, box: writing, app: APP_COMMANDS });
+  const suggest = useSuggest({ projectId: run?.projectId, text, setText, box: writing, app: [{ name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', aliases: ['code-review', 'security-review'] }, ...APP_COMMANDS] });
   const projectAt = (view: ProjectView) => run?.projectId && onGo({ tab: 'sessions', run: null, project: { id: run.projectId, name: run.project, view } });
   const lastAnswers = feed.items.filter((item) => item.kind === 'agent');
   /** The app's own commands act here and are never sent as words. False: it is a message after all. */
@@ -170,19 +183,44 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     const settings = (page: NonNullable<Place['settings']>) => onGo({ tab: 'more', run: null, settings: page });
     switch (name) {
       case 'btw': setAsking(true); break;
-      case 'tasks': case 'agents': setWorking(true); break;
+      case 'tasks': setWorking(true); break;
+      case 'agents': setAgentsOpen(true); break;
+      case 'hooks': setHooksOpen(true); break;
+      case 'status': setStatusOpen(true); break;
+      case 'sandbox': setSandboxOpen(true); break;
+      case 'keybindings': setKeysOpen(true); break;
+      case 'debug': setDebugOpen(true); break;
+      case 'eval-review': setEvalOpen(true); break;
+      case 'doctor': settings('health'); break;
       case 'subtask': if (rest) await ask(subtaskRequest(rest)); else setError('Say what the helper should do: /subtask <job>'); break;
       case 'compact': await act({ do: 'compact', runId: feed.runId, ...(rest ? { focus: rest.slice(0, 500) } : {}) }); break;
       case 'context': case 'usage': setUsage(true); break;
+      case 'recap': {
+        setRecapOpen(true);
+        setRecapLines(null);
+        const answer = await fetch('/api/phone/recap?since=1').catch(() => null);
+        const body = answer?.ok ? await answer.json().catch(() => null) as { lines?: RecapLine[] } | null : null;
+        setRecapLines(body?.lines ?? []);
+        break;
+      }
       case 'clear':
         history.pushState(null, '', `/phone?new=1&project=${encodeURIComponent(run.projectId ?? run.project)}`);
         window.dispatchEvent(new PopStateEvent('popstate'));
         break;
       case 'resume': onBack(); break;
-      case 'rename': case 'help': setMenu(true); break;
-      case 'branch': setFrom({ kind: 'branch', runId: feed.runId, text: rest }); break;
+      case 'help': setMenu(true); break;
+      case 'rename': {
+        if (!rest) { setMenu(true); break; }
+        const result = await send('act', { do: 'rename', sessionId: run.sessionId, title: rest.slice(0, 200) });
+        if (result.ok) onSaid(result); else setError(result.said);
+        break;
+      }
+      case 'branch':
+        if (!rest && /^\/fork(?:\s|$)/.test(words.trim())) await act({ do: 'fork', runId: feed.runId });
+        else setFrom({ kind: 'branch', runId: feed.runId, text: rest });
+        break;
       case 'rewind': setFrom({ kind: 'edit', runId: feed.runId, text: feed.items.find((item) => item.kind === 'you')?.text ?? '' }); break;
-      case 'export': await share(); break;
+      case 'export': await share(rest); break;
       case 'copy': {
         const answer = lastAnswers.at(-Math.max(1, Number(rest) || 1));
         if (!answer) setError('There is no answer to copy yet.');
@@ -195,6 +233,19 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       case 'simplify': await ask(simplifyRequest(rest)); break;
       case 'loop': { const request = loopRequest(rest); if (request) await ask(request); else setError('Say what to repeat: /loop 5m check the deploy'); break; }
       case 'memory': projectAt('files'); break;
+      case 'cd': {
+        if (!rest) { setError('Name the worktree or the folder this run left: /cd <id or folder>'); break; }
+        await ask(cdRequest(rest));
+        break;
+      }
+      case 'add-dir': {
+        if (!rest) { setError('Name the folder: /add-dir <path>'); break; }
+        const answer = await fetch(`/api/phone/runs/${encodeURIComponent(feed.runId)}/dirs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: rest }) }).catch(() => null);
+        const body = answer ? await answer.json().catch(() => null) as { said?: string; error?: string } | null : null;
+        if (answer?.ok) onSaid({ ok: true, said: body?.said ?? 'Folder added.' });
+        else setError(body?.error ?? 'That folder could not be added.');
+        break;
+      }
       case 'model': case 'thinking': if (run.live) setError('The model can change once the work stops.'); else setSettingUp(true); break;
       case 'permissions': case 'config': onGo({ tab: 'more', run: null }); break;
       case 'mcp': case 'skills': settings('tools'); break;
@@ -203,16 +254,29 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     }
     return true;
   };
-  const share = async () => {
-    const file = await fetch(`/api/phone/runs/${encodeURIComponent(feed.runId)}/export`).then((answer) => (answer.ok ? (answer.json() as Promise<{ name: string; text: string }>) : null)).catch(() => null);
+  const share = async (rest = '') => {
+    const json = /\.json$/i.test(rest) || /^json$/i.test(rest);
+    const file = await fetch(`/api/phone/runs/${encodeURIComponent(feed.runId)}/export${json ? '?as=json' : ''}`).then((answer) => (answer.ok ? (answer.json() as Promise<{ name: string; text: string }>) : null)).catch(() => null);
     if (!file) return setError('The session could not be read. Try again.');
-    const made = new File([file.text], file.name, { type: 'text/markdown' });
+    const made = new File([file.text], file.name, { type: json ? 'application/json' : 'text/markdown' });
     if (navigator.canShare?.({ files: [made] })) return void navigator.share({ files: [made], title: file.name }).catch(() => undefined);
     const link = Object.assign(document.createElement('a'), { href: URL.createObjectURL(made), download: file.name });
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   };
   const say = async () => {
+    const review = parseReviewCommand(text);
+    if (review && run?.projectId && !pictures.items.length && !attached.items.length) {
+      setError(null);
+      const started = await startPhoneReview({ projectId: run.projectId, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(run.model ? { model: run.model } : {}) });
+      if ('id' in started) {
+        onSaid({ ok: true, said: 'The review is running.' });
+        setReviewId(started.id);
+      } else setError(started.error);
+      setText('');
+      forget();
+      return;
+    }
     if (text.startsWith('/') && live && !pictures.items.length && !attached.items.length) {
       setError(null);
       if (await command(text)) {
@@ -269,19 +333,19 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {feed.missing && <p className="text-ink-300">This session is no longer on your Mac.</p>}
         {hasEarlier && (
           <div className="flex min-h-11 items-center justify-center pb-2 text-sm text-ink-400" role="status">
-            {earlier.state === 'reading' ? <><Loader2 size={16} aria-hidden className="mr-2 motion-safe:animate-spin" />Earlier messages…</> : <button type="button" onClick={() => void earlier.read()} className="min-h-11 px-3 font-medium text-accent">{earlier.state === 'failed' ? 'Not loaded. Try again' : 'Earlier messages'}</button>}
+            {earlier.state === 'reading' ? <><Loader2 size={16} aria-hidden className="mr-2 motion-safe:animate-spin" />Earlier messages…</> : <IconButton icon={earlier.state === 'failed' ? RotateCw : History} className="!h-11 !w-11" tone={earlier.state === 'failed' ? 'warn' : 'plain'} label={earlier.state === 'failed' ? 'Try again' : 'Earlier messages'} tip={earlier.state === 'failed' ? 'Load earlier messages again' : 'Earlier messages'} onClick={() => void earlier.read()} />}
           </div>
         )}
         {earlier.parts.map((part) => part.items.length > 0 && (
           <section key={part.runId} aria-label="Earlier">
             <When at={part.items[0]!.at} />
-            <ol className="space-y-4">{withRun(all ? part.items : brief(part.items), part.runId, true).map(({ item, runId }) => <Item key={item.id} item={item} short runId={runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}</ol>
+            <ol className="space-y-4">{withRun(all ? part.items : brief(part.items), part.runId, true).map(({ item, runId }) => <Item key={item.id} item={item} short runId={runId} shotRun={part.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}</ol>
           </section>
         ))}
         {earlier.parts.some((part) => part.items.length) && items[0] && <When at={items[0].at} />}
         {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
-          {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}
+          {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}
         </ol>
         {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</p>}
         {run?.state === 'blocked' && <p role="status" className="mt-4 text-sm leading-5 text-warn">{run.note ?? 'The model is not answering. Codoptic keeps trying.'}</p>}
@@ -289,7 +353,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
 
       {behind && (
         <div className="pointer-events-none relative h-0">
-          <button type="button" onClick={toEnd} className="pointer-events-auto absolute bottom-3 left-1/2 inline-flex min-h-11 -translate-x-1/2 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-on-accent shadow-lg"><ArrowDown size={16} aria-hidden />Latest</button>
+          <IconButton icon={ArrowDown} filled tone="go" className="pointer-events-auto absolute bottom-3 left-1/2 !h-11 !w-11 -translate-x-1/2 rounded-full shadow-lg" label="Latest" tip="Latest" onClick={toEnd} />
         </div>
       )}
 
@@ -314,8 +378,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {run?.planReady && !needs.length && <DecideRow {...PLAN_ROW} onOpen={() => setSettling('plan')} />}
         {run?.toMerge && run.canSay && !run.planReady && !needs.length && <DecideRow {...COPY_ROW} onOpen={() => setSettling('copy')} />}
         {run?.live && run.queued && <Queued items={run.queued} disabled={!live || busy} onAct={(body) => act({ do: 'queued', runId: feed.runId, ...body })} />}
-        {tasks.running.length > 0 && <TasksRow count={tasks.running.length} onOpen={() => setWorking(true)} />}
-        {mine.length > 0 && <p role="status" className="flex items-center justify-between gap-2 px-1 text-sm leading-5 text-warn"><span>{mine.length === 1 ? '1 message' : `${mine.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</span><button type="button" onClick={() => onDiscard(sessionId)} className="min-h-11 shrink-0 px-2 text-ink-200 underline">Discard</button></p>}
+        {(tasks.running.length > 0 || tasks.finished.length > 0) && <TasksRow count={tasks.running.length} finished={tasks.finished.length} onOpen={() => setWorking(true)} />}
+        {mine.length > 0 && <p role="status" className="flex items-center justify-between gap-2 px-1 text-sm leading-5 text-warn"><span>{mine.length === 1 ? '1 message' : `${mine.length} messages`} waiting. {live ? 'Sending now.' : 'Sent once your Mac is back.'}</span><IconButton icon={Trash2} tone="stop" className="!h-11 !w-11 shrink-0" label="Discard waiting messages" tip="Drop the messages that have not been sent" onClick={() => onDiscard(sessionId)} /></p>}
         {suggest.list}
         {run?.canSay && live && !needs.length && !suggest.list && (!text || !run.live) && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
@@ -358,7 +422,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
           <p className="text-base leading-6">Files it has already written stay as they are. You can carry on in the same conversation later.</p>
         </Dialog>
       )}
-      {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} />}
+      {changes && <ChangesSheet runId={feed.runId} canSay={Boolean(run?.canSay)} live={live} onClose={() => setChanges(false)} onSaid={onSaid} onReview={(id) => { setChanges(false); setReviewId(id); }} />}
+      {reviewId && <ReviewSheet id={reviewId} onClose={() => setReviewId(null)} />}
       {settling === 'plan' && <PlanSheet runId={feed.runId} live={live} onClose={() => setSettling(null)} onSaid={onSaid} />}
       {settling === 'copy' && <CopySheet runId={feed.runId} live={live} onClose={() => setSettling(null)} onSaid={onSaid} />}
       {journal && <JournalSheet rounds={rounds} onClose={() => setJournal(false)} />}
@@ -367,7 +432,15 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       {from && <FromMessageSheet from={from} live={live} onClose={() => setFrom(null)} onSaid={onSaid} />}
       {settingUp && run && <SessionSetup setup={setup} model={run.model} agents={agents} agent={shownAgent} onAgent={setChosenAgent} onChange={(next) => setChosen((was) => ({ ...was, ...next }))} onClose={() => setSettingUp(false)} />}
       {usage && run && <Dialog title="Usage" onClose={() => setUsage(false)}><p className="text-base leading-6 text-ink-200">{usageText(run, now)}</p></Dialog>}
-      {working && <TasksSheet runId={feed.runId} tasks={tasks.running} live={live} onClose={() => setWorking(false)} onSaid={onSaid} reload={tasks.reload} />}
+      {recapOpen && <Dialog title="Recap" onClose={() => setRecapOpen(false)}>{recapLines === null ? <p className="text-base text-ink-400">Looking…</p> : recapLines.length === 0 ? <p className="text-base text-ink-400">Nothing has finished or asked for you yet.</p> : <ul className="divide-y divide-ink-700">{recapLines.map((line) => <li key={line.runId}><button type="button" className="flex min-h-12 w-full items-center py-2 text-left text-base text-ink-100" onClick={() => { setRecapOpen(false); onGo({ tab: 'sessions', run: line.runId }); }}>{line.text}</button></li>)}</ul>}</Dialog>}
+      {working && <TasksSheet runId={feed.runId} tasks={tasks.running} finished={tasks.finished} live={live} onClose={() => setWorking(false)} onSaid={onSaid} reload={tasks.reload} />}
+      {agentsOpen && <AgentsDialog projectId={run?.projectId} onClose={() => setAgentsOpen(false)} />}
+      {hooksOpen && <HooksDialog projectId={run?.projectId} onClose={() => setHooksOpen(false)} />}
+      {statusOpen && <StatusDialog projectId={run?.projectId} model={run?.model} title={run?.title} running={live} onClose={() => setStatusOpen(false)} />}
+      {sandboxOpen && <SandboxDialog phone onClose={() => setSandboxOpen(false)} />}
+      {keysOpen && <KeybindingsDialog onClose={() => setKeysOpen(false)} />}
+      {debugOpen && <DebugDialog projectId={run?.projectId} model={run?.model} title={run?.title} running={live} onClose={() => setDebugOpen(false)} />}
+      {evalOpen && <EvalReviewDialog projectId={run?.projectId} onClose={() => setEvalOpen(false)} />}
     </div>
   );
 }
@@ -452,16 +525,16 @@ function withRun(items: FeedItem[], runId: string, ended: boolean): Array<{ item
   return items.map((item, index) => ({ item, ...((index === 0 && item.kind === 'you' && item.id === 'i1') || item === answer ? { runId } : {}) }));
 }
 
-function Item({ item, short, runId, busy = false, onFrom = () => undefined }: { item: FeedItem; short?: boolean; runId?: string; busy?: boolean; onFrom?: (from: FromMessage) => void }) {
+function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefined }: { item: FeedItem; short?: boolean; runId?: string; shotRun?: string; busy?: boolean; onFrom?: (from: FromMessage) => void }) {
   switch (item.kind) {
     case 'you': return (
       <li className="ml-8 space-y-1.5">
         {item.files && <AttachedFiles files={item.files} route="/api/phone/attachment" />}
         <div className="ml-auto w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</div>
-        <div className="-mr-2 flex justify-end"><MessageActions text={item.text} mine runId={runId} busy={busy} files={item.files?.length} onFrom={onFrom} /></div>
+        <div className="-mr-2 flex justify-end"><MessageActions text={item.text} mine runId={runId} sessionRunId={shotRun} busy={busy} files={item.files?.length} onFrom={onFrom} /></div>
       </li>
     );
-    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} busy={busy} onFrom={onFrom} /></div></li>;
+    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} sessionRunId={shotRun} busy={busy} onFrom={onFrom} /></div></li>;
     case 'steps': {
       const steps = item.steps ?? [];
       const failed = steps.filter((step) => step.state === 'failed').length;
@@ -499,7 +572,7 @@ function Item({ item, short, runId, busy = false, onFrom = () => undefined }: { 
     );
     default: {
       const tone = item.tone === 'good' ? 'text-accent-cool' : item.tone === 'bad' ? 'text-danger' : item.tone === 'wait' ? 'text-warn' : 'text-ink-400';
-      return <li className={`text-sm leading-5 ${tone} ${item.kind === 'end' ? 'border-t border-ink-700 pt-3 font-medium' : ''}`}>{item.text}{item.detail && <span className="mt-1 block font-normal text-ink-300">{item.detail}</span>}</li>;
+      return <li className={`text-sm leading-5 ${tone} ${item.kind === 'end' ? 'border-t border-ink-700 pt-3 font-medium' : ''}`}>{item.text}{item.shot && shotRun && <img src={`/api/phone/runs/${encodeURIComponent(shotRun)}/shot?id=${encodeURIComponent(item.shot)}`} alt={item.text} className="mt-2 max-h-[50dvh] w-full rounded-xl object-contain" />}{item.detail && <span className="mt-1 block font-normal text-ink-300">{item.detail}</span>}</li>;
     }
   }
 }
@@ -507,10 +580,10 @@ function Item({ item, short, runId, busy = false, onFrom = () => undefined }: { 
 /** Something the agent said earlier, down to its first lines. */
 function Said({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  return <>{open ? <Words text={text} /> : <div className="line-clamp-3"><Words text={text} /></div>}<button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="block min-h-11 text-sm font-medium text-accent">{open ? 'Show less' : 'Show all'}</button></>;
+  return <>{open ? <Words text={text} /> : <div className="line-clamp-3"><Words text={text} /></div>}<IconButton icon={open ? ChevronUp : ChevronDown} className="!h-11 !w-11" label={open ? 'Show less' : 'Show all'} tip={open ? 'Show less' : 'Show all'} aria-expanded={open} onClick={() => setOpen(!open)} /></>;
 }
 
 function Long({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  return <>{open ? text : `${text.slice(0, 500).trimEnd()}…`}<button type="button" onClick={() => setOpen(!open)} className="mt-1 block min-h-11 text-sm font-medium text-accent">{open ? 'Show less' : 'Show all'}</button></>;
+  return <>{open ? text : `${text.slice(0, 500).trimEnd()}…`}<IconButton icon={open ? ChevronUp : ChevronDown} className="mt-1 !h-11 !w-11" label={open ? 'Show less' : 'Show all'} tip={open ? 'Show less' : 'Show all'} aria-expanded={open} onClick={() => setOpen(!open)} /></>;
 }

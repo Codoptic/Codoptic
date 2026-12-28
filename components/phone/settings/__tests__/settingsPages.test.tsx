@@ -79,7 +79,7 @@ describe('API keys page', () => {
     const sent = stubLine({ 'GET /api/phone/settings/keys': { model: [{ id: 'openai', state: 'none' }], search: [] } });
     passkey.confirmWithPasskey.mockResolvedValue('Cancelled. Nothing was approved.');
     const dom = await render(<KeysPage live onSaid={() => undefined} />);
-    await act(async () => button(dom, 'Add key')!.click());
+    await act(async () => button(dom, 'Add the OpenAI key')!.click());
     await type(dom.ownerDocument.querySelector('input[type="password"]')!, 'sk-typed-key-0123456789');
     await act(async () => button(dom.ownerDocument.body, 'Save key')!.click());
     expect(passkey.confirmWithPasskey).toHaveBeenCalledWith('api-key');
@@ -133,5 +133,22 @@ describe('tools page', () => {
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     expect(dom.querySelector<HTMLInputElement>('input[role="switch"]')!.checked).toBe(false);
     expect(dom.textContent).toContain('Not changed. Approve a plugin on your Mac');
+  });
+
+  it('checks each tool server from the phone', async () => {
+    const sent = stubLine({
+      'POST /api/phone/settings/tools': { ok: true, said: 'Checked each tool server.' },
+      'GET /api/phone/settings/tools': {
+        project: { id: 'abcdef0123456789', name: 'Demo', folder: '~/Demo' }, projects: [{ id: 'abcdef0123456789', name: 'Demo', folder: '~/Demo' }],
+        servers: [{ name: 'notes', on: true, canToggle: true, said: 'Not checked yet' }], plugins: [], pending: [],
+      },
+    });
+    const onSaid = vi.fn();
+    const dom = await render(<ToolsPage live onSaid={onSaid} />);
+    const check = dom.querySelector<HTMLButtonElement>('button[aria-label="Check"]')!;
+    await act(async () => check.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(sent.some((item) => item.body?.do === 'check')).toBe(true);
+    expect(onSaid).toHaveBeenCalledWith(expect.objectContaining({ ok: true, said: 'Checked each tool server.' }));
   });
 });

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Dialog, Switch } from '@/components/ui';
+import { RefreshCw } from 'lucide-react';
+import { Button, Dialog, IconButton, Switch } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import type { ToolsView } from '@/lib/remote/settingsTools';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
@@ -14,6 +15,18 @@ export function ToolsPage({ live, onSaid }: PageProps) {
   const [said, setSaid] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [declining, setDeclining] = useState<{ name: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const check = async () => {
+    setChecking(true);
+    setSaid(null);
+    const result = await changePage('tools', { do: 'check', project });
+    setChecking(false);
+    if (result.ok) {
+      onSaid(result);
+      reload();
+    } else setSaid(result.said);
+  };
 
   /** A switch shows its new state at once; if the Mac does not save it, the switch goes back with the reason. */
   const toggle = async (kind: 'server' | 'plugin', name: string, on: boolean) => {
@@ -51,7 +64,10 @@ export function ToolsPage({ live, onSaid }: PageProps) {
           {!view.project && <p className="text-base text-ink-300">Open a project on your Mac to see its tools.</p>}
 
           <section aria-labelledby="servers" className="space-y-2">
-            <h2 id="servers" className="text-[15px] font-medium text-ink-100">Tool servers</h2>
+            <div className="flex items-center justify-between gap-2">
+              <h2 id="servers" className="text-[15px] font-medium text-ink-100">Tool servers</h2>
+              <IconButton icon={RefreshCw} className="!h-11 !w-11" label="Check" tip="Check each server now" tone="plain" busy={checking} disabled={!live || checking} onClick={() => void check()} />
+            </div>
             {view.servers.length === 0 && <p className="text-base text-ink-300">No tool servers here.</p>}
             <div className="space-y-1">
               {view.servers.map((server) => (

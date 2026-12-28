@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeft, ClipboardCopy, Copy, Download, Pencil, Redo2, Save, Undo2, WrapText } from 'lucide-react';
+import { ChevronLeft, ClipboardCopy, Copy, Download, Pencil, Redo2, RefreshCw, Save, Undo2, WrapText, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
@@ -202,10 +202,10 @@ export function FileEditor({ projectId, view, onBack, onDirty, onSaved, onSaid }
         {editing ? (
           <>
             <Button icon={Save} tone="good" filled busy={busy} onClick={() => void save(saved.hash, draft)} className="min-h-11" disabled={!dirty}>Save</Button>
-            <Button tone="plain" onClick={() => setEditing(false)} className="min-h-11">Stop editing</Button>
+            <IconButton icon={X} className="!h-11 !w-11" onClick={() => setEditing(false)} label="Stop editing" tip="Stop editing" />
           </>
         ) : (
-          <Button icon={Pencil} tone="go" onClick={() => setEditing(true)} className="min-h-11">Edit</Button>
+          <IconButton icon={Pencil} tone="go" className="!h-11 !w-11" onClick={() => setEditing(true)} label="Edit" tip="Edit this file" />
         )}
         <span className="flex-1" />
         <IconButton icon={WrapText} label="Wrap long lines" tip="Wrap long lines" className="!h-11 !w-11" pressed={wrap} onClick={() => setWrap((now) => !now)} />
@@ -219,7 +219,7 @@ export function FileEditor({ projectId, view, onBack, onDirty, onSaved, onSaid }
         <div className="mx-3 mt-2 rounded-lg border border-warn/60 bg-ink-900 p-3">
           <p role="alert" className="text-base text-warn">{conflict.message}</p>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button tone="plain" onClick={() => void reload()} className="min-h-11" busy={busy}>Reload</Button>
+            <IconButton icon={RefreshCw} className="!h-11 !w-11" onClick={() => void reload()} label="Reload" tip="Reload the file from the Mac" busy={busy} />
             <Button tone="warn" filled onClick={() => void save(conflict.currentHash ?? saved.hash, draft)} className="min-h-11" busy={busy}>Save mine anyway</Button>
           </div>
         </div>

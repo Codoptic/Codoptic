@@ -1,7 +1,8 @@
 import { projectIdOf } from './projectId';
 import path from 'node:path';
 import { z } from 'zod';
-import { archiveConversations, pinConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
+import { archiveConversations, asListed, pinConversation, placeConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
+import { moveSessionThread } from '@/lib/code-space/runtime/sessionThreadStore';
 import { answerToolCall } from '@/lib/code-space/runtime/answerToolCall';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
@@ -19,18 +20,22 @@ import { editQueuedSteer, enqueueSteer, listQueuedSteer, removeQueuedSteer } fro
 import { processShared } from '@/lib/processShared';
 import { guardPath } from '@/lib/security/pathGuard';
 import { changeAccess } from '@/lib/code-space/runtime/changeAccess';
+import { phoneAutonomy, setPhonePolicy } from './phonePolicy';
 import { pauseAll } from '@/lib/code-space/runtime/pauseAll';
 import { requestFinish } from '@/lib/code-space/runtime/finishRequest';
 import { SIDE_QUESTION_CHARS } from '@/lib/code-space/runtime/sideQuestion';
-import { askToCompact } from '@/lib/code-space/runtime/contextControl';
+import { askToCompact, compactSavedThread } from '@/lib/code-space/runtime/contextControl';
+import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
+import { FREE_ROUTER_MODELS } from '@/lib/agent/utils/provider-models';
+import { listActiveRuns } from '@/lib/code-space/runtime/runClients';
 import { listBranches, switchBranch, type BranchChoice } from '@/lib/code-space/runtime/gitBranches';
 import { PublicError } from '@/lib/code-space/runtime/publicErrors';
 import { messageTask, stopTasks } from '@/lib/code-space/runtime/taskBoard';
 import { isWatchingFinish, watchFinish } from './watchFinish';
-import { branchFrom, editMessage } from './goBack';
+import { branchFrom, editMessage, forkConversation } from './goBack';
 import { revisePlan, settleCopy } from './planAndCopy';
 import { getEventStore } from '@/lib/code-space/runtime';
-import { setFileChange } from './changes';
+import { setFileChange, setHunkChange } from './changes';
 import { askAside } from './aside';
 import { AttachmentsSchema, storeAttachments, storePictures, withFiles } from './attachments';
 import { PHONE_MODELS } from './options';
@@ -52,6 +57,8 @@ const text = z.string().trim().min(1).max(8_000);
 
 /** What the passkey is checked for when a phone turns Full access on. */
 export const ACCESS_REQUEST = 'full-access';
+/** What the passkey is checked for when a phone lets edits through without review. */
+export const POLICY_REQUEST = 'changes-auto';
 
 export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), /** For longer than once: until the run ends, or a rule kept for the project. */ keep: z.enum(['run', 'always']).optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
@@ -71,6 +78,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('queued'), requestId, runId: id, id, to: z.enum(['edit', 'remove', 'now']), text: text.optional() }),
   z.strictObject({ do: z.literal('edit'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
   z.strictObject({ do: z.literal('branch'), requestId, runId: id, text }),
+  z.strictObject({ do: z.literal('fork'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('move'), requestId, sessionId: id, project: id }),
   z.strictObject({ do: z.literal('pin'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
@@ -80,15 +89,17 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
   z.strictObject({ do: z.literal('pause'), requestId, paused: z.boolean() }),
   z.strictObject({ do: z.literal('access'), requestId, full: z.boolean(), toolCallId: z.literal(ACCESS_REQUEST) }),
+  z.strictObject({ do: z.literal('policy'), requestId, policy: z.enum(['auto', 'manual']), toolCallId: z.literal(POLICY_REQUEST).optional() }),
   z.strictObject({ do: z.literal('schedule'), requestId, id, on: z.boolean() }),
   z.strictObject({ do: z.literal('run_schedule'), requestId, id }),
   z.strictObject({ do: z.literal('file'), requestId, runId: id, path: z.string().min(1).max(1_000), undo: z.boolean() }),
+  z.strictObject({ do: z.literal('hunk'), requestId, runId: id, path: z.string().min(1).max(1_000), hunk: z.string().min(1).max(40), undo: z.boolean() }),
   z.strictObject({ do: z.literal('wake'), requestId, runId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('rename'), requestId, sessionId: id, title: z.string().trim().min(1).max(200) }),
   z.strictObject({ do: z.literal('remove'), requestId, sessionId: id }),
   z.strictObject({ do: z.literal('archive'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('side'), requestId, runId: id, text: z.string().trim().min(1).max(SIDE_QUESTION_CHARS) }),
-  z.strictObject({ do: z.literal('compact'), requestId, runId: id, focus: z.string().trim().max(500).optional() }),
+  z.strictObject({ do: z.literal('compact'), requestId, runId: id, focus: z.string().trim().max(500).optional(), cut: z.object({ side: z.enum(['upTo', 'from']), role: z.enum(['user', 'assistant']), text: z.string().min(1).max(20_000) }).optional() }),
   z.strictObject({ do: z.literal('watch'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('task_stop'), requestId, runId: id, task: z.string().min(1).max(300) }),
 ]);
@@ -185,7 +196,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : {});
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { autonomy: phoneAutonomy(), ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : { setup: { autonomy: phoneAutonomy() } });
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'revise': return revisePlan(action.runId, action.version, action.comments);
@@ -193,6 +204,8 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'queued': return changeQueued(action);
     case 'edit': return editMessage(action.runId, withFiles(action.text, await storeAttachments(action.files ?? [])), action.images);
     case 'branch': return branchFrom(action.runId, action.text);
+    case 'fork': return forkConversation(action.runId);
+    case 'move': return movePhoneConversation(action.sessionId, action.project);
     case 'pin':
       await pinConversation(action.sessionId, action.on);
       return yes(action.on ? 'Kept on top.' : 'No longer kept on top.');
@@ -209,9 +222,15 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (action.full && !now.full) return no('not_possible', 'Full access was limited on this Mac, so it cannot be turned on.');
       return yes(now.full ? 'Full access is on. Nothing asks for permission now.' : 'Full access is off. Risky steps ask you again.');
     }
+    case 'policy': {
+      if (action.policy === 'auto' && confirmed !== POLICY_REQUEST) return no('confirm', 'Confirm this with your passkey.');
+      setPhonePolicy(action.policy);
+      return yes(action.policy === 'manual' ? 'Each change waits until you keep or undo it.' : 'Safe edits are kept. Risky steps still ask.');
+    }
     case 'schedule': return switchSchedule(action.id, action.on);
     case 'run_schedule': return startSchedule(action.id);
     case 'file': return setFileChange(action.runId, action.path, action.undo);
+    case 'hunk': return setHunkChange(action.runId, action.path, action.hunk, action.undo);
     case 'wake': {
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
@@ -237,6 +256,23 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'compact': {
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
+      if (action.cut) {
+        if (isLive(action.runId)) return no('busy', 'Stop the work first, then shorten from a message.');
+        const chosen = run.model || FREE_ROUTER_MODELS[0]!;
+        try {
+          const credentials = await resolveProviderCredentials(run.projectRoot, { providerId: 'freerouter', apiKey: '', model: chosen });
+          const outcome = await compactSavedThread({
+            sessionId: run.sessionId,
+            root: run.projectRoot,
+            cut: action.cut,
+            session: { id: 'freerouter', model: chosen, apiKey: credentials.apiKey || 'local', endpoint: credentials.endpoint },
+            isBusy: () => listActiveRuns().some((item) => item.runId === action.runId),
+          });
+          return outcome.ok ? yes(`Shortened from about ${outcome.before} to ${outcome.after} tokens.`) : no('no', outcome.reason);
+        } catch (error) {
+          return no('no', error instanceof Error ? error.message : 'The conversation could not be shortened.');
+        }
+      }
       askToCompact(run.sessionId, action.focus ?? '');
       return yes('It will shorten this conversation at its next step.');
     }
@@ -257,6 +293,22 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
   }
+}
+
+const UNFINISHED = new Set(['working', 'queued', 'blocked', 'waiting', 'asleep']);
+
+/** The conversation now belongs to another project. The phone names the project by id, never by folder. */
+async function movePhoneConversation(sessionId: string, projectId: string): Promise<ActResult> {
+  const project = (await phoneProjects()).find((item) => item.id === projectId);
+  if (!project) return no('gone', 'That project is no longer on this Mac.');
+  const last = (await listRunRecords(isLive, Number.POSITIVE_INFINITY)).filter((run) => run.sessionId === sessionId).sort((a, b) => b.startedAt - a.startedAt)[0];
+  if (!last) return no('gone', 'That session is no longer in the list.');
+  if (isLive(last.runId) || UNFINISHED.has(last.state)) return no('busy', 'Stop its run first.');
+  const current = (await asListed([last]))[0]?.projectRoot ?? last.projectRoot;
+  if (current === project.root) return yes('It is already in that project.');
+  await moveSessionThread(sessionId, project.root);
+  await placeConversation(sessionId, project.root);
+  return yes(`Moved to ${project.name}.`);
 }
 
 /** A message that still waits for the agent's next step: changed, taken back, or sent in at once. */
@@ -370,7 +422,7 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   const defaults = phoneDefaults();
   const model = input.model ?? (defaults.model || undefined);
   const thinking = input.thinking ?? defaults.thinking;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, copyFrom: input.copyFrom, ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, copyFrom: input.copyFrom, autonomy: phoneAutonomy(), ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

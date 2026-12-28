@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronRight, Maximize, Minus, Plus } from 'lucide-react';
+import { ChevronRight, Maximize, Minus, Plus, RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Dialog, IconButton } from '@/components/ui';
 import type { DiagramPicture, PhoneDiagram } from '@/lib/remote/types';
@@ -22,7 +22,7 @@ export function Diagrams() {
   return (
     <section aria-labelledby="diagrams" className="space-y-2">
       <h2 id="diagrams" className="text-base font-semibold text-ink-100">Diagrams</h2>
-      {failed && <p role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-danger">Your diagrams could not be loaded.<button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
+      {failed && <p role="alert" className="flex flex-wrap items-center gap-x-3 text-sm text-danger">Your diagrams could not be loaded.<IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load the diagrams again" onClick={() => void load()} /></p>}
       {list?.length === 0 && <p className="text-sm leading-5 text-ink-300">None yet. Diagrams you save on your Mac show here once Codoptic has been open there for a moment.</p>}
       {list && list.length > 0 && (
         <ul className="divide-y divide-ink-700">
@@ -61,7 +61,7 @@ function Viewer({ diagram, onClose }: { diagram: PhoneDiagram; onClose: () => vo
           {diagram.pages.map((name, index) => <option key={index} value={index}>{name}</option>)}
         </select>
       )}
-      {!picture ? <div role="status" aria-label="Drawing the diagram" className="h-[60dvh] rounded-xl bg-ink-850 motion-safe:animate-pulse" /> : 'svg' in picture ? <Zoomable key={page} picture={picture} name={diagram.name} /> : <div role="alert" className="space-y-3 py-6"><p className="text-base leading-6 text-ink-200">{picture.problem}</p><button type="button" onClick={() => { setPicture(null); setTries(tries + 1); }} className="min-h-11 text-base font-medium text-accent underline underline-offset-4">Try again</button></div>}
+      {!picture ? <div role="status" aria-label="Drawing the diagram" className="h-[60dvh] rounded-xl bg-ink-850 motion-safe:animate-pulse" /> : 'svg' in picture ? <Zoomable key={page} picture={picture} name={diagram.name} /> : <div role="alert" className="space-y-3 py-6"><p className="text-base leading-6 text-ink-200">{picture.problem}</p><IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Draw the diagram again" onClick={() => { setPicture(null); setTries(tries + 1); }} /></div>}
     </Dialog>
   );
 }

@@ -1,6 +1,8 @@
 'use client';
 
+import { RotateCw } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { requestId } from '../connection';
 
@@ -76,7 +78,7 @@ export function PageState<T>({ loaded, reload, children }: { loaded: Loaded<T>; 
     return (
       <div className="space-y-3">
         <p role="alert" className="text-base text-danger">{loaded.said}</p>
-        <button type="button" onClick={reload} className="min-h-11 rounded-lg border border-ink-600 px-4 text-base text-ink-100 active:bg-ink-800">Try again</button>
+        <IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load this page again" onClick={reload} />
       </div>
     );
   }

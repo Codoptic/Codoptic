@@ -30,6 +30,15 @@ it('marks a session new only when it ended after this phone last had it open', (
   expect(isNew(session('b', { live: true }), 0)).toBe(false);
 });
 
+it('marking a session unread makes it new again', async () => {
+  const { markUnread } = await import('../RunRecap');
+  const done = session('a');
+  markSeen(done.runId, done.updatedAt);
+  expect(isNew(done, NOW - 2 * HOUR)).toBe(false);
+  markUnread(done.runId);
+  expect(isNew(done, NOW - 2 * HOUR)).toBe(true);
+});
+
 it('opens a session by its name and finds one by name or project', () => {
   const open = vi.fn();
   const list = [session('fb-gaps'), session('player', { project: 'dls' }), ...Array.from({ length: 7 }, (_, index) => session(`other ${index}`))];

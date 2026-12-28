@@ -6,6 +6,7 @@ import path from 'node:path';
 import { composeAlert } from '@/lib/alerts/service';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
 import { accessState } from '@/lib/code-space/runtime/fullAccess';
+import { phonePolicy } from './phonePolicy';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { listParkedToolCalls, type ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { isServerQuestion, serverOf } from '@/lib/code-space/runtime/mcp/serverQuestion';
@@ -156,5 +157,5 @@ export async function home(): Promise<HomeView> {
   const byRun = new Map(records.map((run) => [run.runId, run]));
   await Promise.all(runs.map(async (run) => { if (run.mode === 'plan' && run.canSay && !run.live && (await hasPlan(byRun.get(run.runId)!))) run.planReady = true; }));
   // The build's id is added after redaction, which could take it for a secret.
-  return { ...(redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView), build: buildId() };
+  return { ...(redactSecretsDeep({ now, paused: isPaused(), access: { full: accessState().full, possible: accessState().possible, policy: phonePolicy() }, needs, sessions: [...kept, ...page.sessions.filter((session) => !session.pinned)], sessionsCursor: page.nextCursor, runs, today: todayOf(all, now) }) as HomeView), build: buildId() };
 }

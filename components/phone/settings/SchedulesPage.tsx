@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { CalendarClock, ChevronRight } from 'lucide-react';
-import { Button, Dialog, Field, field, Switch } from '@/components/ui';
+import { CalendarClock, ChevronRight, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Button, Dialog, Field, field, IconButton, Switch } from '@/components/ui';
 import { nextOccurrence, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActResult, PhoneProject, PhoneSchedule } from '@/lib/remote/types';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
@@ -66,7 +66,7 @@ export function SchedulesPage({ live, onSaid }: PageProps) {
           <div className="space-y-4">
             <div className="flex items-center justify-between gap-3">
               <p className="text-[13px] leading-5 text-ink-400">Runs start by themselves at their time. A run uses your Mac’s default model.</p>
-              <Button className="min-h-11 shrink-0" tone="go" disabled={!live || !view.projects.length} onClick={() => setForm({ mode: 'new' })}>New</Button>
+              <IconButton icon={Plus} label="New schedule" tip="Make a new schedule" tone="go" filled className="!h-11 !w-11 shrink-0" disabled={!live || !view.projects.length} onClick={() => setForm({ mode: 'new' })} />
             </div>
             {!view.projects.length && <p className="text-base text-ink-300">Open a project on your Mac to schedule work in it.</p>}
             {!view.schedules.length && view.projects.length > 0 && <p className="text-base text-ink-300">No schedules yet.</p>}
@@ -76,9 +76,9 @@ export function SchedulesPage({ live, onSaid }: PageProps) {
                   <Switch label={schedule.name} hint={`${schedule.project} · ${schedule.when}${schedule.on && schedule.nextRunAt ? ` · next ${formatWhen(schedule.nextRunAt)}` : ''}${schedule.running ? ' · running now' : ''}`} checked={schedule.on} disabled={!live || busy === schedule.id} onChange={(on) => void change(schedule, { do: 'on', id: schedule.id, on }, { on, nextRunAt: on ? schedule.nextRunAt : null })} />
                   {schedule.lastResult && <p className="text-[13px] text-ink-400">Last run: {schedule.lastResult}</p>}
                   <div className="flex flex-wrap gap-2">
-                    <Button className="min-h-11" disabled={!live || busy === schedule.id || schedule.running} onClick={() => void change(schedule, { do: 'run', id: schedule.id }, {})} aria-label={`Run ${schedule.name} now`}>Run now</Button>
-                    <Button className="min-h-11" disabled={!live || !view.details.some((item) => item.id === schedule.id)} onClick={() => setForm({ mode: 'edit', id: schedule.id })} aria-label={`Edit ${schedule.name}`}>Edit</Button>
-                    <Button className="min-h-11" tone="stop" disabled={!live} onClick={() => setRemoving(schedule)} aria-label={`Delete ${schedule.name}`}>Delete</Button>
+                    <IconButton icon={Play} label={`Run ${schedule.name} now`} tip="Run this schedule now" tone="go" className="!h-11 !w-11" disabled={!live || busy === schedule.id || schedule.running} busy={schedule.running} onClick={() => void change(schedule, { do: 'run', id: schedule.id }, {})} />
+                    <IconButton icon={Pencil} label={`Edit ${schedule.name}`} tip="Edit this schedule" tone="change" className="!h-11 !w-11" disabled={!live || !view.details.some((item) => item.id === schedule.id)} onClick={() => setForm({ mode: 'edit', id: schedule.id })} />
+                    <IconButton icon={Trash2} label={`Delete ${schedule.name}`} tip="Delete this schedule" tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => setRemoving(schedule)} />
                   </div>
                 </li>
               ))}

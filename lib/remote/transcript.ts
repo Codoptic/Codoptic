@@ -3,13 +3,13 @@ import { openingOf, RunFeed } from './feed';
 import { isLive } from './inbox';
 import type { FeedItem } from './types';
 import { getEventStore } from '@/lib/code-space/runtime';
-import { conversationFileName, conversationMarkdown } from '@/lib/code-space/transcript';
+import { conversationFileName, conversationJson, conversationMarkdown } from '@/lib/code-space/transcript';
 import { givenName } from '@/lib/code-space/runtime/conversationList';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 
 /** A conversation up to this run as a Markdown file: what the person and the agent said, without the steps between. Null when the run is gone. */
-export async function transcript(runId: string): Promise<{ name: string; text: string } | null> {
+export async function transcript(runId: string, as: 'md' | 'json' = 'md'): Promise<{ name: string; text: string } | null> {
   const run = await readRunRecord(runId, isLive);
   if (!run) return null;
   const feed = new RunFeed(openingOf(run));
@@ -24,6 +24,7 @@ export async function transcript(runId: string): Promise<{ name: string; text: s
   }
   const title = (await givenName(run.sessionId)) ?? run.title;
   const said = parts.flat().filter((item) => item.kind === 'you' || item.kind === 'agent');
-  const text = conversationMarkdown(title, said.map((item) => ({ id: item.id, role: item.kind === 'you' ? 'user' : 'assistant', content: item.text, createdAt: item.at }) as never));
-  return redactSecretsDeep({ name: conversationFileName(title), text }) as { name: string; text: string };
+  const messages = said.map((item) => ({ id: item.id, role: item.kind === 'you' ? 'user' : 'assistant', content: item.text, createdAt: item.at }) as never);
+  const text = as === 'json' ? conversationJson(title, messages) : conversationMarkdown(title, messages);
+  return redactSecretsDeep({ name: conversationFileName(title, as), text }) as { name: string; text: string };
 }

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { once } from '@/lib/remote/actions';
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
-import { decideSkillFromPhone, setPluginFromPhone, setServerFromPhone, toolsView } from '@/lib/remote/settingsTools';
+import { checkServersFromPhone, decideSkillFromPhone, setPluginFromPhone, setServerFromPhone, toolsView } from '@/lib/remote/settingsTools';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -14,17 +14,19 @@ const Body = z.discriminatedUnion('do', [
   z.strictObject({ requestId, do: z.literal('server'), project, name, on: z.boolean() }),
   z.strictObject({ requestId, do: z.literal('plugin'), project, name, on: z.boolean() }),
   z.strictObject({ requestId, do: z.literal('skill'), project, name, decision: z.enum(['approve', 'reject']) }),
+  z.strictObject({ requestId, do: z.literal('check'), project }),
 ]);
 
 /** The tool servers, plugins and pending skills of one project on this Mac. `?project=` names it; the latest project is the default. */
 export async function GET(req: Request) {
   if (!phoneCaller(req)) return notThePhone();
-  const chosen = new URL(req.url).searchParams.get('project');
+  const url = new URL(req.url);
+  const chosen = url.searchParams.get('project');
   if (chosen !== null && (chosen.length < 1 || chosen.length > 200)) return Response.json({ error: { message: 'Choose a project.' } }, { status: 400 });
   return Response.json(await toolsView(chosen));
 }
 
-/** Turns a server or plugin off (or a user's server on, once approved), or declines a pending skill. Approving is done on the Mac. */
+/** Turns a server or plugin off (or a user's server on, once approved), declines a pending skill, or checks each server now. Approving is done on the Mac. */
 export async function POST(req: Request) {
   const caller = phoneCaller(req);
   if (!caller) return notThePhone();
@@ -38,6 +40,7 @@ export async function POST(req: Request) {
       case 'server': return setServerFromPhone(body.project, body.name, body.on);
       case 'plugin': return setPluginFromPhone(body.project, body.name, body.on);
       case 'skill': return decideSkillFromPhone(body.project, body.name, body.decision);
+      case 'check': return checkServersFromPhone(body.project);
     }
   });
   return Response.json(result, { status: result.ok ? 200 : result.code === 'at_mac' ? 403 : 409 });

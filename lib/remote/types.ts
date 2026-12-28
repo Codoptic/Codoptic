@@ -122,7 +122,7 @@ export interface EarlierView { runId: string; items: FeedItem[]; /** There is on
 /** Totals for runs that started today, from the most recent runs on this Mac. */
 export interface TodayUsage { runs: number; turns: number; tokens: number; usd: number }
 
-export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. */ access: { full: boolean; possible: boolean }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage; /** Which build of the app sent this. */ build?: string; /** The cursor for the next page of sessions, or null at the end. */ sessionsCursor?: string | null }
+export interface HomeView { now: number; paused: boolean; /** Nothing asks for permission. `possible` is false when whoever set this Mac up limited it. `policy` is how phone runs treat edits. */ access: { full: boolean; possible: boolean; policy?: 'auto' | 'manual' }; needs: NeedView[]; sessions: SessionView[]; runs: RunView[]; today: TodayUsage; /** Which build of the app sent this. */ build?: string; /** The cursor for the next page of sessions, or null at the end. */ sessionsCursor?: string | null }
 
 /** One line of what happened while the phone was away. */
 export interface RecapLine { runId: string; at: number; tone: FeedTone; text: string }
@@ -141,6 +141,8 @@ export interface FeedItem {
   removed?: number;
   /** What was sent with a message of the person's. */
   files?: AttachedFile[];
+  /** A picture the run took, named by its saved artifact. */
+  shot?: string;
 }
 
 /** A plan the person can comment on, step by step, or have built. */
@@ -159,7 +161,7 @@ export interface PhoneSchedule { id: string; name: string; project: string; when
 export interface PhoneDiagram { id: string; name: string; createdAt: number; pages: string[] }
 export type DiagramPicture = { svg: string; width: number; height: number } | { problem: string };
 export interface FeedUpdate { runId: string; reset?: boolean; items: FeedItem[]; plan?: PlanStep[]; goal?: GoalProgress; nextRunId?: string }
-export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'moved_on' }
+export interface ChangedFile { path: string; added: number; removed: number; diff: string; deleted?: boolean; cut?: boolean; now?: 'changed' | 'undone' | 'partial' | 'moved_on'; hunks?: Array<{ id: string; header: string; on: boolean }> }
 export interface ChangesView { files: ChangedFile[]; more: number; waiting: boolean }
 export type ActResult = { ok: true; said: string; runId?: string; /** A side question's answer. */ answer?: string; /** The folder just made a project. */ project?: PhoneProject } | { ok: false; code: string; said: string };
 

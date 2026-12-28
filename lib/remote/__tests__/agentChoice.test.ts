@@ -58,10 +58,10 @@ describe('an agent on the phone', () => {
 
   it('passes the agent for the next message, null for Codoptic, and nothing when the reply names none', async () => {
     await act({ do: 'say', requestId, runId: 'run:1', text: 'Also add tests', agent: { id: 'codex' } }, null);
-    expect(m.continueSession.mock.calls[0]?.[6]).toEqual({ setup: { agent: { id: 'codex' } } });
+    expect(m.continueSession.mock.calls[0]?.[6]).toEqual({ setup: { autonomy: 'auto_safe_tools', agent: { id: 'codex' } } });
     await act({ do: 'say', requestId, runId: 'run:1', text: 'Back to yours', agent: null }, null);
-    expect(m.continueSession.mock.calls[1]?.[6]).toEqual({ setup: { agent: null } });
+    expect(m.continueSession.mock.calls[1]?.[6]).toEqual({ setup: { autonomy: 'auto_safe_tools', agent: null } });
     await act({ do: 'say', requestId, runId: 'run:1', text: 'Carry on' }, null);
-    expect(m.continueSession.mock.calls[2]?.[6]).toEqual({ setup: {} });
+    expect(m.continueSession.mock.calls[2]?.[6]).toEqual({ setup: { autonomy: 'auto_safe_tools' } });
   });
 });

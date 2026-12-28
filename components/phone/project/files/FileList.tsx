@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowUp, File as FileIcon, FileText, Folder, FolderPlus, ImageIcon, MoreVertical, Plus, Search } from 'lucide-react';
+import { ArrowUp, File as FileIcon, FileText, Folder, FolderPlus, ImageIcon, MoreVertical, Plus, RotateCw, Search } from 'lucide-react';
 import { field, IconButton, Menu, Segmented, type MenuItem } from '@/components/ui';
 import type { Entry } from './filesApi';
 
@@ -112,7 +112,7 @@ export function FileList(props: {
         ) : state.state === 'failed' ? (
           <div className="p-5">
             <p role="alert" className="text-base text-danger">{state.message}</p>
-            <button type="button" onClick={props.onRetry} className="mt-2 inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button>
+            <IconButton icon={RotateCw} className="mt-2 !h-11 !w-11" tone="warn" label="Try again" tip="Load the files again" onClick={props.onRetry} />
           </div>
         ) : state.state === 'loading' && !state.entries.length ? (
           <p role="status" className="p-5 text-base text-ink-300">Loading the files…</p>

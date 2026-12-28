@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const m = vi.hoisted(() => ({ root: '', live: new Set<string>(), records: [] as Array<{ runId: string; sessionId: string; startedAt: number }>, restore: vi.fn(async () => ({ ok: true, restored: ['a.txt'], deleted: [], skipped: [] })) }));
+const m = vi.hoisted(() => ({ root: '', live: new Set<string>(), records: [] as Array<Record<string, unknown> & { runId: string; sessionId: string; startedAt: number }>, restore: vi.fn(async () => ({ ok: true, restored: ['a.txt'], deleted: [], skipped: [] })) }));
 vi.mock('@/lib/code-space/runtime/runIndex', async (original) => ({ ...(await original<object>()), readRunRecord: async (id: string) => m.records.find((run) => run.runId === id) ?? null, listRunRecords: async () => [...m.records].sort((a, b) => b.startedAt - a.startedAt) }));
 vi.mock('@/lib/code-space/runtime/snapshots/runProject', () => ({ projectForRun: async () => ({ rootPath: m.root }) }));
 vi.mock('@/lib/code-space/runtime/snapshots/shadowGit', () => ({ snapshotForRun: async () => ({ id: 'snap' }), restoreSnapshot: m.restore }));
@@ -15,7 +15,7 @@ const { saveContinuation, listAwayRuns, readContinuation } = await import('@/lib
 const { loadSessionThread, saveSessionThread, threadDigest } = await import('@/lib/code-space/runtime/sessionThreadStore');
 const { takenBackRuns } = await import('@/lib/code-space/runtime/conversationList');
 const { rewindConversation } = await import('@/lib/code-space/runtime/conversationRewind');
-const { branchFrom, editMessage } = await import('../goBack');
+const { branchFrom, editMessage, forkConversation } = await import('../goBack');
 
 const said = ['first', 'second', 'third'];
 let session = '';
@@ -72,5 +72,34 @@ describe('going back from the phone', () => {
     expect((await loadSessionThread(session, m.root))?.messages).toHaveLength(6);
     expect(m.restore).not.toHaveBeenCalled();
     expect(await readFile(path.join(m.root, 'a.txt'), 'utf8')).toBe('x');
+  });
+
+  it('a fork copies the whole conversation and does not start a run', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'fork-'));
+    const saved = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = dir;
+    const store = globalThis as typeof globalThis & { __codeSpaceEventStore?: unknown };
+    delete store.__codeSpaceEventStore;
+    m.records = said.map((_, index) => ({ runId: `${session}-r${index + 1}`, sessionId: session, startedAt: index + 1, projectRoot: m.root, projectName: 'p', title: 'first', mode: 'code', state: 'done', pid: 1, updatedAt: index + 1, tokens: 0, turns: 1, version: 1 }));
+    const messages = said.flatMap((content) => [{ role: 'user' as const, content }, { role: 'assistant' as const, content: `${content} answered` }]);
+    await saveSessionThread({ sessionId: session, root: m.root, messages, savedAt: Date.now(), turns: 3, userMessageCount: 3, turnMarks: said.map((content, index) => ({ ordinal: index + 1, index: index * 2, digest: threadDigest(content), runId: `${session}-r${index + 1}` })) });
+    await saveContinuation(`${session}-r3`, { sessionId: session, projectName: 'p', projectRoot: m.root, mode: 'code', providerId: 'freerouter', messages: messages.slice(0, 5) } as never);
+    try {
+      const result = await forkConversation(`${session}-r3`);
+      expect(result).toMatchObject({ ok: true });
+      if (!result.ok) throw new Error(result.said);
+      expect(result.runId).toBeTruthy();
+      expect(result.runId).not.toBe(`${session}-r3`);
+      expect(start).not.toHaveBeenCalled();
+      expect((await loadSessionThread(session, m.root))?.messages).toHaveLength(6);
+      const names = await (await import('@/lib/code-space/runtime/conversationList')).givenNames();
+      const forked = Object.keys(names).find((id) => id !== session);
+      expect(forked).toBeTruthy();
+      expect(names[forked!]).toMatch(/^Fork of /);
+      expect((await loadSessionThread(forked!, m.root))?.messages).toHaveLength(6);
+    } finally {
+      process.env.CODOPTIC_STATE_DIR = saved;
+      delete store.__codeSpaceEventStore;
+    }
   });
 });

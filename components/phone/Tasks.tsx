@@ -1,21 +1,24 @@
 'use client';
 
-import { MessageSquareText, Square, Wrench } from 'lucide-react';
+import { ArrowLeft, ArrowUp, ChevronRight, MessageSquareText, Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Button, Dialog, IconButton } from '@/components/ui';
+import { Dialog, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
+import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 import { send } from './connection';
-import { ago, useNow } from './parts';
+import { ago, useNow, Words } from './parts';
 
 /** One helper or command that is at work, as the Mac's task board lists it. */
 export interface TaskItem { id: string; kind: 'helper' | 'command' | 'run'; title: string; by?: string; note?: string; startedAt: number; canStop: boolean }
-interface Board { running: TaskItem[] }
+interface Board { running: TaskItem[]; finished?: TaskItem[] }
+interface TaskStep { kind: 'said' | 'did'; text: string; detail?: string; failed?: boolean }
+interface TaskDetail { text?: string; steps?: TaskStep[]; report?: string }
 
-/** What the conversation has at work, read again now and then while the page is open and visible. */
-export function useTasks(runId: string, live: boolean): { running: TaskItem[]; reload: () => void } {
-  const [board, setBoard] = useState<Board>({ running: [] });
+/** What the conversation has at work, and what finished, read again now and then while the page is open and visible. */
+export function useTasks(runId: string, live: boolean): { running: TaskItem[]; finished: TaskItem[]; reload: () => void } {
+  const [board, setBoard] = useState<Board>({ running: [], finished: [] });
   const load = useCallback(() => {
-    fetch(`/api/phone/runs/${encodeURIComponent(runId)}/tasks`).then((answer) => (answer.ok ? answer.json() : null)).then((value: Board | null) => value && setBoard({ running: value.running }), () => undefined);
+    fetch(`/api/phone/runs/${encodeURIComponent(runId)}/tasks`).then((answer) => (answer.ok ? answer.json() : null)).then((value: Board | null) => value && setBoard({ running: value.running, finished: value.finished ?? [] }), () => undefined);
   }, [runId]);
   useEffect(() => {
     load();
@@ -23,29 +26,97 @@ export function useTasks(runId: string, live: boolean): { running: TaskItem[]; r
     const timer = setInterval(() => { if (!document.hidden) load(); }, 10_000);
     return () => clearInterval(timer);
   }, [live, load]);
-  return { running: board.running, reload: load };
+  return { running: board.running, finished: board.finished ?? [], reload: load };
 }
 
 const KIND = { helper: 'Helper', command: 'Command', run: 'Work' } as const;
 
-/** A quiet row above the message box while something is at work. Hidden when nothing is. */
-export function TasksRow({ count, onOpen }: { count: number; onOpen: () => void }) {
-  if (!count) return null;
+/** A quiet row above the message box while something is at work, or after a helper has finished. Hidden when nothing is. */
+export function TasksRow({ count, finished = 0, onOpen }: { count: number; finished?: number; onOpen: () => void }) {
+  if (!count && !finished) return null;
+  const label = count
+    ? (count === 1 ? '1 helper or command at work' : `${count} helpers or commands at work`)
+    : (finished === 1 ? '1 finished helper or command' : `${finished} finished helpers or commands`);
   return (
     <button type="button" onClick={onOpen} className="flex min-h-11 w-full items-center gap-2 rounded-xl border border-ink-700 px-3 text-left text-sm text-ink-200 active:bg-ink-800">
-      <Wrench size={16} aria-hidden className="shrink-0 text-accent" />
-      <span className="min-w-0 flex-1 truncate">{count === 1 ? '1 helper or command at work' : `${count} helpers or commands at work`}</span>
-      <span className="shrink-0 text-ink-400">Show</span>
+      <MessageSquareText size={16} aria-hidden className="shrink-0 text-accent" />
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      <ChevronRight size={16} aria-hidden className="shrink-0 text-ink-400" />
     </button>
   );
 }
 
-/** Each one at work: its name, what it does, how long it has run, and Stop for that one. */
-export function TasksSheet({ runId, tasks, live, onClose, onSaid, reload }: { runId: string; tasks: TaskItem[]; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void; reload: () => void }) {
+/** One helper's conversation, read again while it works. */
+function HelperTalk({ runId, task, live }: { runId: string; task: TaskItem; live: boolean }) {
+  const [detail, setDetail] = useState<TaskDetail | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const url = `/api/phone/runs/${encodeURIComponent(runId)}/tasks?task=${encodeURIComponent(task.id)}`;
+    const look = () => {
+      fetch(url)
+        .then(async (answer) => {
+          if (!answer.ok) throw new Error(((await answer.json().catch(() => null)) as { error?: { message?: string } } | null)?.error?.message ?? 'That conversation could not be read.');
+          return answer.json() as Promise<TaskDetail>;
+        })
+        .then((value) => { if (!gone) { setDetail(value); setProblem(null); } }, (error: Error) => { if (!gone) setProblem(error.message); });
+    };
+    void followTaskDetail(`${url}&stream=1`, (value) => { if (!gone) { setDetail(value); setProblem(null); } }, abort.signal)
+      .then((kind) => {
+        if (gone) return;
+        look();
+        timer = live && task.canStop ? setInterval(() => { if (!document.hidden) look(); }, 500) : undefined;
+      }, (error: Error) => {
+        if (gone || abort.signal.aborted) return;
+        setProblem(error.message);
+        look();
+        timer = live && task.canStop ? setInterval(() => { if (!document.hidden) look(); }, 500) : undefined;
+      });
+    return () => { gone = true; abort.abort(); clearInterval(timer); };
+  }, [runId, task.id, task.canStop, live]);
+  return (
+    <div className="space-y-3">
+      {problem && <p role="alert" className="text-sm text-danger">{problem}</p>}
+      {!detail && !problem && <p className="text-ink-400">Looking…</p>}
+      {task.kind === 'helper' && detail?.text && (
+        <details>
+          <summary className="min-h-11 cursor-pointer text-sm text-ink-400">What it was asked</summary>
+          <p className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 text-sm leading-5 text-ink-400">{detail.text}</p>
+        </details>
+      )}
+      <ol className="space-y-3">
+        {detail?.steps?.map((step, index) => (
+          <li key={index}>
+            {step.kind === 'said' ? <Words text={step.text} /> : (
+              <div>
+                <p className={`break-words text-[13px] leading-5 ${step.failed ? 'text-warn' : 'text-ink-400'}`}>{step.text}</p>
+                {step.detail && (
+                  <details>
+                    <summary className="min-h-11 cursor-pointer text-[13px] leading-5 text-ink-400">What it returned</summary>
+                    <pre className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 font-mono text-[13px] leading-5 text-ink-400">{step.detail}</pre>
+                  </details>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ol>
+      {detail && task.kind !== 'helper' && <pre className="whitespace-pre-wrap break-words font-mono text-[13px] leading-5 text-ink-200">{detail.text?.trim() || (live ? 'Nothing yet.' : 'It left no output.')}</pre>}
+      {detail && task.kind === 'helper' && !detail.steps?.length && <p className="text-ink-400">It has not said or done anything yet.</p>}
+      {detail?.report && !task.canStop && <div className="border-t border-ink-700 pt-3"><Words text={detail.report} /></div>}
+    </div>
+  );
+}
+
+/** Each one at work or finished: its name, what it does, how long it has run, and Stop for that one. A helper opens as a conversation. */
+export function TasksSheet({ runId, tasks, finished = [], live, onClose, onSaid, reload }: { runId: string; tasks: TaskItem[]; finished?: TaskItem[]; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void; reload: () => void }) {
   const now = useNow(15_000);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<{ id: string; text: string } | null>(null);
+  const [open, setOpen] = useState<TaskItem | null>(null);
   const tell = async () => {
     if (!note) return;
     setBusy(note.id);
@@ -65,29 +136,62 @@ export function TasksSheet({ runId, tasks, live, onClose, onSaid, reload }: { ru
     else setError(result.said);
     reload();
   };
+  if (open) {
+    return (
+      <Dialog title={open.title} description={`${KIND[open.kind]}${open.by ? `, ${open.by}` : ''}.`} onClose={onClose}>
+        <div className="mb-3 flex items-center gap-1">
+          <IconButton icon={ArrowLeft} label="Back to the list" tip="Back to the list" className="!h-11 !w-11" onClick={() => setOpen(null)} />
+          {open.canStop && <IconButton icon={Square} tone="stop" label={`Stop: ${open.title}`} tip="Stop it" className="!h-11 !w-11" busy={busy === open.id} disabled={!live || busy !== null} onClick={() => void stop(open)} />}
+        </div>
+        <HelperTalk runId={runId} task={open} live={live} />
+        {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
+      </Dialog>
+    );
+  }
   return (
-    <Dialog title="At work" description="Helpers and commands this conversation started. Stop any one of them." onClose={onClose}>
-      {tasks.length === 0 && <p className="text-base text-ink-300">Nothing is at work now.</p>}
+    <Dialog title="At work" description="Helpers and commands this conversation started. Open a helper to read it as a conversation. Stop any one of them." onClose={onClose}>
+      {tasks.length === 0 && finished.length === 0 && <p className="text-base text-ink-300">Nothing is at work now.</p>}
       <ul className="divide-y divide-ink-700">
         {tasks.map((task) => (
-          <li key={task.id} className="py-3"><div className="flex items-start gap-3">
-            <span className="min-w-0 flex-1">
-              <span className="block break-words text-base leading-6 text-ink-100">{task.title}</span>
-              <span className="block text-[13px] leading-5 text-ink-400">{KIND[task.kind]}{task.by ? `, ${task.by}` : ''}. Working, started {ago(task.startedAt, now)}.</span>
-              {task.note && <span className="block break-words text-[13px] leading-5 text-ink-300">{task.note}</span>}
-            </span>
+          <li key={task.id} className="py-3"><div className="flex items-start gap-2">
+            <button type="button" onClick={() => setOpen(task)} className="flex min-h-11 min-w-0 flex-1 items-start gap-2 text-left">
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-base leading-6 text-ink-100">{task.title}</span>
+                <span className="block text-[13px] leading-5 text-ink-400">{KIND[task.kind]}{task.by ? `, ${task.by}` : ''}. Working, started {ago(task.startedAt, now)}.</span>
+                {task.note && <span className="block break-words text-[13px] leading-5 text-ink-300">{task.note}</span>}
+              </span>
+              <ChevronRight size={16} aria-hidden className="mt-1.5 shrink-0 text-ink-500" />
+            </button>
             {task.kind === 'helper' && task.canStop && <IconButton icon={MessageSquareText} label={`Tell ${task.title} something`} tip="Tell it something" pressed={note?.id === task.id} className="!h-11 !w-11 shrink-0" disabled={!live || busy !== null} onClick={() => setNote(note?.id === task.id ? null : { id: task.id, text: '' })} />}
-            {task.canStop && <Button icon={Square} tone="stop" className="min-h-11 shrink-0" busy={busy === task.id} disabled={!live || busy !== null} onClick={() => void stop(task)}>Stop</Button>}
+            {task.canStop && <IconButton icon={Square} tone="stop" label={`Stop: ${task.title}`} tip="Stop it" className="!h-11 !w-11 shrink-0" busy={busy === task.id} disabled={!live || busy !== null} onClick={() => void stop(task)} />}
           </div>
             {note?.id === task.id && (
               <form className="mt-2 flex items-center gap-2" onSubmit={(event) => { event.preventDefault(); if (note.text.trim()) void tell(); }}>
                 <input autoFocus value={note.text} maxLength={4_000} aria-label="Your note" placeholder="It reads this at its next step" onChange={(event) => setNote({ id: task.id, text: event.target.value })} className="h-11 min-w-0 flex-1 rounded-xl border border-ink-600 bg-ink-950 px-3.5 text-base text-ink-100 placeholder:text-ink-400" />
-                <Button type="submit" tone="go" filled className="min-h-11" busy={busy === task.id} disabled={!note.text.trim()}>Send</Button>
+                <IconButton icon={ArrowUp} type="submit" tone="go" filled label="Send the note" tip="Send the note" className="!h-11 !w-11" busy={busy === task.id} disabled={!note.text.trim()} />
               </form>
             )}
           </li>
         ))}
       </ul>
+      {finished.length > 0 && (
+        <>
+          <p className="mt-3 text-[13px] leading-5 text-ink-400">Finished {finished.length}</p>
+          <ul className="divide-y divide-ink-700">
+            {finished.map((task) => (
+              <li key={task.id} className="py-3">
+                <button type="button" onClick={() => setOpen(task)} className="flex min-h-11 w-full items-start gap-2 text-left">
+                  <span className="min-w-0 flex-1">
+                    <span className="block break-words text-base leading-6 text-ink-100">{task.title}</span>
+                    <span className="block text-[13px] leading-5 text-ink-400">{KIND[task.kind]}{task.by ? `, ${task.by}` : ''}. Finished.</span>
+                  </span>
+                  <ChevronRight size={16} aria-hidden className="mt-1.5 shrink-0 text-ink-500" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
     </Dialog>
   );

@@ -104,6 +104,12 @@ export class RunFeed {
       case 'run.completed': return this.end(payload, at);
       case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The work failed.', detail: clip(words(payload.message)), at });
       case 'run.cancelled': return void this.push({ kind: 'end', text: 'The work was stopped.', at });
+      case 'browser.screenshot.created': {
+        const artifact = payload.artifact as { artifactId?: unknown } | undefined;
+        const id = typeof artifact?.artifactId === 'string' ? artifact.artifactId : '';
+        if (!id) return;
+        return void this.push({ kind: 'note', text: words(payload.title) || 'A picture', shot: id, at });
+      }
     }
   }
 

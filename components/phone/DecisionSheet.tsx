@@ -1,20 +1,20 @@
 'use client';
 
-import { Check, CheckCheck, Fingerprint, Laptop, Play, ShieldAlert, ShieldCheck, Square, Undo2, X } from 'lucide-react';
+import { Check, CheckCheck, FileDiff, Fingerprint, Laptop, ListChecks, Play, ShieldAlert, ShieldCheck, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
-import { Button, Dialog } from '@/components/ui';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, NeedView } from '@/lib/remote/types';
 import { confirmWithPasskey, send } from './connection';
 import { ago, useNow } from './parts';
 import { QuestionSheet } from './QuestionSheet';
 
 /** One thing that waits for the person, with everything needed to decide it, and the answers in reach of a thumb. */
-export function DecisionSheet(props: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void }) {
+export function DecisionSheet(props: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void; onReview?: () => void }) {
   return props.need.questions?.length ? <QuestionSheet {...props} need={props.need} questions={props.need.questions} /> : <OneDecision {...props} />;
 }
 
-function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void }) {
+function OneDecision({ need, live, onClose, onDone, onChanges, onReview }: { need: NeedView; live: boolean; onClose: () => void; onDone: (result: Extract<ActResult, { ok: true }>) => void; onChanges: () => void; onReview?: () => void }) {
   const { message } = need;
   const now = useNow(1_000);
   const [busy, setBusy] = useState<string | null>(null);
@@ -45,7 +45,7 @@ function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedVie
       const body = need.kind === 'approval' ? { do: 'decline', toolCallId: need.toolCallId, say: words } : need.kind === 'question' ? { do: 'answer', runId: need.runId, questionId: need.questionId, picks: [], text: words } : { do: 'say', runId: need.runId, text: words };
       return (
         <>
-          <Button icon={Undo2} className="flex-1" disabled={busy !== null} onClick={() => setOther(false)}>Back</Button>
+          <IconButton icon={Undo2} label="Back" tip="Back" className="!h-11 !w-11" disabled={busy !== null} onClick={() => setOther(false)} />
           <Button tone="go" filled className="flex-[2]" busy={busy === 'other'} disabled={off || !words} onClick={() => void run('other', body)}>{need.kind === 'approval' ? 'Decline and send' : 'Send'}</Button>
         </>
       );
@@ -105,7 +105,7 @@ function OneDecision({ need, live, onClose, onDone, onChanges }: { need: NeedVie
         {message.body && !need.form && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
         {message.detail && <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 font-mono text-[13px] leading-5 text-ink-100 [overflow-wrap:anywhere]">{message.detail}</pre>}
         {need.rule && <p className="break-words text-sm leading-5 text-ink-400">“Always here” saves the rule <span className="font-mono text-[13px]">{need.rule}</span> for this project.</p>}
-        {need.kind === 'review' && <Button className="w-full" onClick={onChanges}>Read the changes</Button>}
+        {need.kind === 'review' && <div className="flex justify-center gap-2"><IconButton icon={FileDiff} label="Read the changes" tip="Read the changes" tone="change" className="!h-11 !w-11" onClick={onChanges} />{onReview && <IconButton icon={ListChecks} label="Review these changes" tip="Review" tone="change" className="!h-11 !w-11" onClick={onReview} />}</div>}
         {dropping && <p role="alert" className="rounded-xl border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-[15px] leading-[22px] text-ink-100">Dropping them undoes these changes. Are you sure?</p>}
 
         {need.kind === 'question' && !other && message.choices.length > 0 && (

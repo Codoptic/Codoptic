@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Dialog, field, Field } from '@/components/ui';
+import { FlaskConical, KeyRound, Trash2 } from 'lucide-react';
+import { Button, Dialog, field, Field, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { confirmWithPasskey } from '../connection';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
@@ -82,9 +83,9 @@ function KeyGroup({ title, rows, live, onAdd, onRemove, testing, tested, onTest 
                 <p className="text-[13px] text-ink-400">{stateWords(row.state)}</p>
               </div>
               <div className="flex gap-2">
-                {row.state !== 'none' && <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === row.id} onClick={() => onTest(row.id)} aria-label={`Test the ${label} key`}>Test</Button>}
-                <Button className="min-h-11" disabled={!live} onClick={() => onAdd(row.id)} aria-label={`${row.state === 'none' ? 'Add' : 'Replace'} the ${label} key`}>{row.state === 'none' ? 'Add key' : 'Replace'}</Button>
-                {row.saved > 0 && <Button className="min-h-11" tone="stop" disabled={!live} onClick={() => onRemove(row.id)} aria-label={`Remove the saved ${label} key`}>Remove</Button>}
+                {row.state !== 'none' && <IconButton icon={FlaskConical} className="!h-11 !w-11" disabled={!live || testing !== null} busy={testing === row.id} onClick={() => onTest(row.id)} label={`Test the ${label} key`} tip={`Test the ${label} key`} />}
+                <IconButton icon={KeyRound} tone="go" className="!h-11 !w-11" disabled={!live} onClick={() => onAdd(row.id)} label={`${row.state === 'none' ? 'Add' : 'Replace'} the ${label} key`} tip={row.state === 'none' ? `Add the ${label} key` : `Replace the ${label} key`} />
+                {row.saved > 0 && <IconButton icon={Trash2} tone="stop" className="!h-11 !w-11" disabled={!live} onClick={() => onRemove(row.id)} label={`Remove the saved ${label} key`} tip={`Remove the saved ${label} key`} />}
               </div>
               {tested[row.id] && (tested[row.id]!.ok ? <p role="status" className="basis-full text-[13px] leading-5 text-ink-200">{tested[row.id]!.said}</p> : <Said text={tested[row.id]!.said} />)}
             </li>

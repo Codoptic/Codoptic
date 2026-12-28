@@ -1,9 +1,9 @@
 'use client';
 
-import { Archive, ChevronLeft, FileText, CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
+import { Archive, ChevronDown, ChevronLeft, FileText, CircleAlert, CircleHelp, FileDiff, Plus, Search, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
-import { Button } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import { agentName } from '@/lib/agents/outside/types';
 import type { HomeView, NeedView, SessionView } from '@/lib/remote/types';
 
@@ -131,7 +131,7 @@ export function Sessions({ home, heldBy = {}, pause, onNeed, onOpen, onNew }: { 
         {put.page && !put.page.sessions.length && <p className="text-base text-ink-300">Nothing is archived. Archive a session from its menu to put it away here.</p>}
         <ul>{put.page?.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={false} held={heldBy[session.sessionId] ?? 0} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
       </section>
-      {put.page?.cursor && <Button tone="plain" className="min-h-11 w-full !text-base" disabled={put.busy} onClick={put.more}>{put.busy ? 'Loading…' : 'Show older sessions'}</Button>}
+      {put.page?.cursor && <div className="flex justify-center"><IconButton icon={ChevronDown} label="Show older sessions" tip="Show older sessions" className="!h-11 !w-11" busy={put.busy} disabled={put.busy} onClick={put.more} /></div>}
     </div>
   );
   return (
@@ -156,7 +156,7 @@ export function Sessions({ home, heldBy = {}, pause, onNeed, onOpen, onNew }: { 
           <ul>{group.sessions.map((session) => <li key={session.sessionId}><Row session={session} fresh={isNew(session, since)} held={heldBy[session.sessionId] ?? 0} now={now} onPress={() => onOpen(session)} /></li>)}</ul>
         </section>
       ))}
-      {pages.cursor && <Button tone="plain" className="min-h-11 w-full !text-base" disabled={pages.busy} onClick={pages.more}>{pages.busy ? 'Loading…' : 'Show older sessions'}</Button>}
+      {pages.cursor && <div className="flex justify-center"><IconButton icon={ChevronDown} label="Show older sessions" tip="Show older sessions" className="!h-11 !w-11" busy={pages.busy} disabled={pages.busy} onClick={pages.more} /></div>}
       {asked && pages.found && !shown.length && <p className="text-base text-ink-300">No session matches “{find.trim()}”.</p>}
     </div>
   );

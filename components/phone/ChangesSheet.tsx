@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleCheck, Download, MessageSquarePlus, Redo2, Send, Trash2, Undo2 } from 'lucide-react';
+import { Check, CircleCheck, Download, ListChecks, MessageSquarePlus, Redo2, RotateCw, Send, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, ChangedFile, ChangesView } from '@/lib/remote/types';
@@ -9,9 +9,10 @@ import { send } from './connection';
 import { FileViewer } from './FileViewer';
 import { Counts, Diff, Waiting } from './parts';
 import { keep as keepFor, keptAt } from './kept';
+import { startPhoneReview } from './ReviewSheet';
 
 /** Reading a run's changes: tick a file off, undo it, or say what should be different on the very line. */
-export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: string; canSay: boolean; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void }) {
+export function ChangesSheet({ runId, canSay, live, onClose, onSaid, onReview }: { runId: string; canSay: boolean; live: boolean; onClose: () => void; onSaid: (result: ActResult) => void; onReview?: (id: string) => void }) {
   const [view, setView] = useState<ChangesView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -41,6 +42,24 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
     setBusy(file.path);
     setProblem(null);
     const result = await send('act', { do: 'file', runId, path: file.path, undo: file.now !== 'undone' });
+    setBusy(null);
+    if (result.ok) setSaid(result.said);
+    else setProblem(result.said);
+    await load();
+  };
+  const keepFile = async (file: ChangedFile) => {
+    setBusy(file.path);
+    setProblem(null);
+    const result = await send('act', { do: 'file', runId, path: file.path, undo: false });
+    setBusy(null);
+    if (result.ok) setSaid(result.said);
+    else setProblem(result.said);
+    await load();
+  };
+  const hunk = async (file: ChangedFile, id: string, undo: boolean) => {
+    setBusy(`${file.path}:${id}`);
+    setProblem(null);
+    const result = await send('act', { do: 'hunk', runId, path: file.path, hunk: id, undo });
     setBusy(null);
     if (result.ok) setSaid(result.said);
     else setProblem(result.said);
@@ -77,7 +96,8 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
 
   return (
     <Dialog title="Changed files" description={view && total ? <span className="flex flex-wrap gap-x-3">{view.files.length} {view.files.length === 1 ? 'file' : 'files'} <Counts {...total} />{view.files.length > 1 && <span>{read.size} of {view.files.length} read</span>}</span> : undefined} onClose={onClose} width={900} actions={actions}>
-      {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}<button type="button" onClick={() => { setProblem(null); void load(); }} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
+      {problem && <p role="alert" className="mb-3 flex flex-wrap items-center gap-x-3 text-danger">{problem}<IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load the changes again" onClick={() => { setProblem(null); void load(); }} /></p>}
+      {onReview && view && view.files.length > 0 && <div className="mb-3 flex justify-end"><IconButton icon={ListChecks} label="Review these changes" tip="Review" tone="change" busy={busy === 'review'} disabled={busy !== null} onClick={() => { setBusy('review'); setProblem(null); void startPhoneReview({ runId }).then((started) => { setBusy(null); if ('id' in started) onReview(started.id); else setProblem(started.error); }); }} /></div>}
       <p role="status" className={said ? 'mb-3 text-sm text-accent-cool' : 'sr-only'}>{said}</p>
       {!view && !problem && <Waiting what="The changes" onRetry={() => void load()} />}
       {view && !view.files.length && <p className="text-base text-ink-300">It has not changed any files.</p>}
@@ -98,6 +118,17 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
                 <>
                   <Diff text={file.diff} onLine={canSay ? (at) => setWriting({ path: file.path, line: at.line, code: at.text, text: '' }) : undefined} />
                   {file.cut && <p className="px-5 pb-3 text-sm text-ink-400">The rest is too long for a phone. Read it on your Mac.</p>}
+                  {file.hunks && file.hunks.length > 1 && file.now !== 'moved_on' && (
+                    <ul className="space-y-1 px-4 pb-2" aria-label="Parts of this change">
+                      {file.hunks.map((part, index) => (
+                        <li key={part.id} className="flex items-center gap-2">
+                          <span className="min-w-0 flex-1 truncate font-mono text-[13px] text-ink-400">{part.header}</span>
+                          {!part.on && <IconButton icon={Check} label={`Keep part ${index + 1}`} tip="Keep this part" tone="good" className="!h-11 !w-11" busy={busy === `${file.path}:${part.id}`} disabled={!live || busy !== null} onClick={() => void hunk(file, part.id, false)} />}
+                          {part.on && <IconButton icon={Undo2} label={`Undo part ${index + 1}`} tip="Undo this part" tone="stop" className="!h-11 !w-11" busy={busy === `${file.path}:${part.id}`} disabled={!live || busy !== null} onClick={() => void hunk(file, part.id, true)} />}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </>
               )}
               {mine.length > 0 && (
@@ -107,10 +138,12 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
               )}
               {shown && (
                 <div className="flex flex-wrap items-center gap-2 px-4 pb-3 pt-1">
-                  <Button icon={CircleCheck} className="min-h-11" aria-pressed={read.has(file.path)} onClick={() => { setRead(flip(read, file.path)); if (!read.has(file.path)) setOpen(flip(open, file.path)); }}>{read.has(file.path) ? 'Not read yet' : 'Read'}</Button>
-                  {canSay && <Button icon={MessageSquarePlus} className="min-h-11" onClick={() => setWriting({ path: file.path, text: '' })}>Comment</Button>}
-                  {!file.deleted && <Button icon={Download} className="min-h-11" onClick={() => setViewing(file.path)}>Open or save</Button>}
-                  {(file.now === 'changed' || file.now === 'undone') && <Button icon={file.now === 'undone' ? Redo2 : Undo2} tone={file.now === 'undone' ? 'plain' : 'stop'} className="min-h-11" busy={busy === file.path} disabled={!live || busy !== null} onClick={() => void undo(file)}>{file.now === 'undone' ? 'Put back' : 'Undo file'}</Button>}
+                  <IconButton icon={CircleCheck} label={read.has(file.path) ? 'Not read yet' : 'Read'} tip={read.has(file.path) ? 'Not read yet' : 'Mark as read'} tone={read.has(file.path) ? 'good' : 'plain'} pressed={read.has(file.path)} className="!h-11 !w-11" onClick={() => { setRead(flip(read, file.path)); if (!read.has(file.path)) setOpen(flip(open, file.path)); }} />
+                  {canSay && <IconButton icon={MessageSquarePlus} label="Comment" tip="Comment on this file" className="!h-11 !w-11" onClick={() => setWriting({ path: file.path, text: '' })} />}
+                  {!file.deleted && <IconButton icon={Download} label="Open or save" tip="Open or save" className="!h-11 !w-11" onClick={() => setViewing(file.path)} />}
+                  {view?.waiting && (file.now === 'undone' || file.now === 'partial') && <IconButton icon={Check} label="Keep this file" tip="Keep this file" tone="good" className="!h-11 !w-11" busy={busy === file.path} disabled={!live || busy !== null} onClick={() => void keepFile(file)} />}
+                  {view?.waiting && (file.now === 'changed' || file.now === 'partial') && <IconButton icon={Undo2} label="Undo file" tip="Undo file" tone="stop" className="!h-11 !w-11" busy={busy === file.path} disabled={!live || busy !== null} onClick={() => void undo(file)} />}
+                  {!view?.waiting && (file.now === 'changed' || file.now === 'undone' || file.now === 'partial') && <IconButton icon={file.now === 'undone' ? Redo2 : Undo2} label={file.now === 'undone' ? 'Put back' : 'Undo file'} tip={file.now === 'undone' ? 'Put back' : 'Undo file'} tone={file.now === 'undone' ? 'plain' : 'stop'} className="!h-11 !w-11" busy={busy === file.path} disabled={!live || busy !== null} onClick={() => void undo(file)} />}
                   {file.now === 'moved_on' && <p className="text-sm text-ink-400">Changed again since, so it cannot be undone here.</p>}
                 </div>
               )}
@@ -119,7 +152,7 @@ export function ChangesSheet({ runId, canSay, live, onClose, onSaid }: { runId: 
         })}
       </ul>
       {view && view.more > 0 && <p className="pt-3 text-sm text-ink-400">And {view.more} more files.</p>}
-      {view?.waiting && <p className="pt-3 text-sm leading-5 text-ink-400">These changes are not written yet. Keep or undo them together under “Needs you”.</p>}
+      {view?.waiting && <p className="pt-3 text-sm leading-5 text-ink-400">Keep or undo each file, or one part of it. Then Keep and check the rest under “Needs you”.</p>}
       {viewing && <FileViewer runId={runId} path={viewing} onClose={() => setViewing(null)} />}
     </Dialog>
   );

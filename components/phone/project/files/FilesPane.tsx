@@ -1,7 +1,8 @@
 'use client';
 
+import { ChevronLeft, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { Button } from '@/components/ui';
+import { Button, IconButton } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import type { PaneProps } from '../ProjectScreen';
 import { clearDraft } from './drafts';
@@ -173,7 +174,7 @@ export function FilesPane({ project, onSaid }: PaneProps) {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col">
             <div className="flex items-center gap-2 border-b border-ink-700 p-2">
-              <Button tone="plain" onClick={closeOpened} className="min-h-11">Back to files</Button>
+              <IconButton icon={ChevronLeft} label="Back to files" tip="Back to the files" className="!h-11 !w-11" onClick={closeOpened} />
             </div>
             {opened.message ? <p role="alert" className="p-5 text-base text-danger">{opened.message}</p> : <p role="status" className="p-5 text-base text-ink-300">Opening {baseOf(opened.path)}…</p>}
           </div>
@@ -196,7 +197,7 @@ export function FilesPane({ project, onSaid }: PaneProps) {
       {undo && (
         <div role="status" className="mx-3 mb-2 flex items-center gap-3 rounded-lg border border-ink-600 bg-ink-900 px-3 py-2">
           <p className="min-w-0 flex-1 truncate text-[13px] text-ink-100">{undo.said}</p>
-          <Button tone="go" onClick={() => void undoLast()} busy={busy} className="min-h-11">Undo</Button>
+          <IconButton icon={Undo2} tone="go" label="Undo" tip="Undo the last change" busy={busy} className="!h-11 !w-11" onClick={() => void undoLast()} />
         </div>
       )}
 

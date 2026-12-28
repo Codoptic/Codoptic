@@ -26,7 +26,7 @@ describe('states that say what happened and offer a way out', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     await act(async () => vi.advanceTimersByTime(15_000));
     expect(host.textContent).toContain('The list has not arrived');
-    const again = [...host.querySelectorAll('button')].find((node) => node.textContent === 'Try again')!;
+    const again = [...host.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === 'Try again' || node.textContent === 'Try again')!;
     act(() => again.click());
     expect(retry).toHaveBeenCalledTimes(1);
   });

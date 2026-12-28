@@ -6,6 +6,12 @@ const event = (type: string, payload: unknown, sequence?: number) => ({ type, pa
 const page = (payload: unknown) => event('page.event', payload);
 
 describe('RunFeed', () => {
+  it('keeps a picture the run took, so the phone can show it', () => {
+    const feed = new RunFeed();
+    feed.add(event('browser.screenshot.created', { artifact: { artifactId: 'artifact:run-sim:browser_screenshot:ab12' }, title: 'iOS Simulator' }));
+    expect(feed.items.at(-1)).toMatchObject({ kind: 'note', text: 'iOS Simulator', shot: 'artifact:run-sim:browser_screenshot:ab12' });
+  });
+
   it('follows the goal: its time, each check that found it unmet, and the end', () => {
     const feed = new RunFeed();
     const goal = { condition: 'All tests pass', status: 'active', maxMs: 1000, usedMs: 10, checkCount: 0 };

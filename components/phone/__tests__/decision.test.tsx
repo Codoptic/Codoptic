@@ -12,8 +12,10 @@ describe('the decision sheet', () => {
   let root: Root;
   let host: HTMLDivElement;
   let calls: Array<Record<string, unknown>>;
+  const onReview = vi.fn();
   beforeEach(() => {
     calls = [];
+    onReview.mockClear();
     vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
       calls.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true, said: 'Sent.' });
@@ -23,7 +25,7 @@ describe('the decision sheet', () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
 
-  const show = (item: NeedView) => act(() => root.render(<DecisionSheet need={item} live onClose={() => {}} onDone={() => {}} onChanges={() => {}} />));
+  const show = (item: NeedView) => act(() => root.render(<DecisionSheet need={item} live onClose={() => {}} onDone={() => {}} onChanges={() => {}} onReview={onReview} />));
   const button = (label: string) => [...document.querySelectorAll('button')].find((node) => node.textContent?.trim() === label) ?? null;
   const choice = (label: string) => [...document.querySelectorAll('button[aria-pressed]')].find((node) => node.textContent?.includes(label)) as HTMLButtonElement | undefined;
   const tap = (node: Element | null | undefined) => act(() => (node as HTMLButtonElement).click());
@@ -70,6 +72,14 @@ describe('the decision sheet', () => {
     tap(button('Yes, drop them'));
     await act(async () => undefined);
     expect(calls).toEqual([expect.objectContaining({ do: 'review', keep: false })]);
+  });
+
+  it('Review asks the reviewers to read the change before Keep', () => {
+    show(need({ kind: 'review', questionId: undefined, message: message() }));
+    const review = [...document.querySelectorAll('button')].find((node) => node.getAttribute('aria-label') === 'Review these changes');
+    expect(review).toBeTruthy();
+    tap(review);
+    expect(onReview).toHaveBeenCalledTimes(1);
   });
 
   it('Full access is a quiet text button below the approval, not the first button', () => {

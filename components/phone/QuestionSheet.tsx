@@ -2,7 +2,7 @@
 
 import { Check, ChevronLeft, MessageSquareText, Pencil, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog } from '@/components/ui';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, NeedView, QuestionView } from '@/lib/remote/types';
 import { send } from './connection';
 
@@ -99,7 +99,7 @@ export function QuestionSheet({ need, questions, live, onClose, onDone }: { need
 
   const actions = reply !== null ? (
     <>
-      <Button icon={ChevronLeft} className="flex-1" disabled={busy} onClick={() => setReply(null)}>Questions</Button>
+      <IconButton icon={ChevronLeft} label="Back to the questions" tip="Back to the questions" className="!h-11 !w-11" disabled={busy} onClick={() => setReply(null)} />
       <Button icon={Send} tone="go" filled className="flex-[2]" busy={busy} disabled={off || !reply.trim()} onClick={() => void post({ do: 'say', runId: need.runId, text: reply.trim() })}>Send reply</Button>
     </>
   ) : !question ? (

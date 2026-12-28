@@ -12,7 +12,11 @@ describe('helpers and commands at work', () => {
   let bodies: Array<Record<string, unknown>>;
   beforeEach(() => {
     bodies = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (!init?.method || init.method === 'GET') {
+        if (String(url).includes('task=')) return Response.json({ text: 'Read the schema', steps: [{ kind: 'said', text: 'Still reading the README.' }, { kind: 'did', text: 'Read README.md', detail: '# Codoptic' }] });
+        return Response.json({ running: [] });
+      }
       bodies.push(JSON.parse(String(init.body)));
       return Response.json({ ok: true, said: 'Stopped.' });
     }));
@@ -20,7 +24,7 @@ describe('helpers and commands at work', () => {
     root = createRoot(host);
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
-  const button = (label: string) => [...document.querySelectorAll('button')].find((node) => node.textContent?.trim().startsWith(label)) ?? null;
+  const named = (label: string) => document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
   it('shows the row only while something is at work', () => {
     act(() => root.render(<TasksRow count={0} onOpen={() => {}} />));
@@ -29,10 +33,20 @@ describe('helpers and commands at work', () => {
     expect(host.textContent).toContain('2 helpers or commands at work');
   });
 
+  it('keeps a finished helper on the list so its conversation can still be opened', async () => {
+    act(() => root.render(<TasksRow count={0} finished={1} onOpen={() => {}} />));
+    expect(host.textContent).toContain('1 finished helper or command');
+    act(() => root.render(<TasksSheet runId="r" tasks={[]} finished={[task({ id: 'helper:1', kind: 'helper', title: 'Reader', canStop: false })]} live={false} onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+    expect(document.body.textContent).toContain('Finished 1');
+    await act(async () => { [...document.querySelectorAll('button')].find((node) => node.textContent?.includes('Reader'))!.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(document.body.textContent).toContain('Still reading the README.');
+  });
+
   it('Stop stops that one task, by its own name', async () => {
     act(() => root.render(<TasksSheet runId="r" tasks={[task(), task({ id: 'helper:r/h1', kind: 'helper', title: 'Check the schema', canStop: true })]} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
     expect(document.body.textContent).toContain('Command. Working, started 2 min ago');
-    await act(async () => (button('Stop') as HTMLButtonElement).click());
+    await act(async () => named('Stop: npm test')!.click());
     await act(async () => undefined);
     expect(bodies).toEqual([expect.objectContaining({ do: 'task_stop', runId: 'r', task: 'command:abc' })]);
   });
@@ -44,7 +58,16 @@ describe('helpers and commands at work', () => {
     act(() => document.querySelector<HTMLButtonElement>('button[aria-label^="Tell "]')!.click());
     const box = document.querySelector<HTMLInputElement>('input')!;
     act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(box, 'skip the tests folder'); box.dispatchEvent(new Event('input', { bubbles: true })); });
-    await act(async () => (button('Send') as HTMLButtonElement).click());
+    await act(async () => named('Send the note')!.click());
     expect(bodies).toEqual([expect.objectContaining({ do: 'task_note', task: 'helper:1', text: 'skip the tests folder' })]);
+  });
+
+  it('opens a helper as a conversation, with what it said as chat', async () => {
+    act(() => root.render(<TasksSheet runId="r" tasks={[task({ id: 'helper:1', kind: 'helper', title: 'Reader' })]} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+    await act(async () => { [...document.querySelectorAll('button')].find((node) => node.textContent?.includes('Reader'))!.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(document.body.textContent).toContain('Still reading the README.');
+    expect(document.body.textContent).toContain('Read README.md');
+    expect(vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('task=helper%3A1') || String(call[0]).includes('task=helper:1'))).toBe(true);
   });
 });

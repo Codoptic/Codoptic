@@ -17,6 +17,9 @@ const answers = (url: string): unknown => {
   if (url.startsWith('/api/phone/commands')) return { commands: [{ name: 'review', description: 'Looks for faults' }, { name: 'qa-tester', description: 'Tests it' }] };
   if (url.startsWith('/api/phone/folders?')) return { path: '', folders: [{ name: 'Work', path: 'Work', repo: false }], more: false };
   if (url === '/api/phone/folders') return { ok: true, said: 'Made garden.', project: { id: 'p3', name: 'garden', folder: '~' } };
+  if (url.startsWith('/api/phone/reviews')) return { id: 'rev-1' };
+  if (url.startsWith('/api/phone/sandbox')) return { summary: 'Shell sandbox: on (macOS Seatbelt). Commands can write only in the project.', active: true, mode: 'on' };
+  if (url.startsWith('/api/phone/review-eval')) return { code: 2, output: 'Put past changes in .codoptic/review-eval/cases and recorded answers in .codoptic/review-eval/recordings.json.' };
   return refuse ? { ok: false, code: 'no', said: 'It did not start.' } : { ok: true, said: 'Started.', runId: 'run-1' };
 };
 
@@ -24,11 +27,13 @@ describe('a new session on the phone', () => {
   let root: Root;
   let host: HTMLDivElement;
   const started = vi.fn();
+  const reviewed = vi.fn();
   beforeEach(() => {
     localStorage.clear();
     asked.length = 0;
     refuse = false;
     started.mockClear();
+    reviewed.mockClear();
     // The test DOM has no modal dialogs of its own.
     HTMLDialogElement.prototype.showModal = function show() { this.open = true; };
     HTMLDialogElement.prototype.close = function close() { this.open = false; };
@@ -43,7 +48,7 @@ describe('a new session on the phone', () => {
 
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   const show = async () => {
-    act(() => root.render(<NewSession live full={false} line="live" heardAt={null} onRetry={() => {}} onBack={() => {}} onStarted={started} onSaid={() => {}} />));
+    act(() => root.render(<NewSession live full={false} line="live" heardAt={null} onRetry={() => {}} onBack={() => {}} onStarted={started} onSaid={() => {}} onReview={reviewed} />));
     await settle();
   };
   const labelled = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => (item.getAttribute('aria-label') ?? item.textContent) === label)!;
@@ -76,6 +81,39 @@ describe('a new session on the phone', () => {
     expect(started).not.toHaveBeenCalled();
     expect(box().value).toBe('Fix the cart');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('It did not start.');
+  });
+
+  it('opens sandbox from /sandbox without starting a session', async () => {
+    await show();
+    type(box(), '/sandbox');
+    await submit();
+    await settle();
+    expect(document.body.textContent).toMatch(/sandbox/i);
+    expect(startOf()).toBeUndefined();
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('scores review cases from /eval-review without starting a session', async () => {
+    await show();
+    type(box(), '/eval-review');
+    await submit();
+    await settle();
+    expect(document.body.textContent).toMatch(/review-eval\/cases/);
+    expect(startOf()).toBeUndefined();
+    expect(started).not.toHaveBeenCalled();
+  });
+
+  it('starts a review from /review and /security-review without starting a session', async () => {
+    await show();
+    type(box(), '/review');
+    await submit();
+    expect(asked.find((item) => item.url === '/api/phone/reviews')?.body).toMatchObject({ projectId: 'p1', source: { kind: 'uncommitted' } });
+    expect(startOf()).toBeUndefined();
+    expect(started).not.toHaveBeenCalled();
+    expect(reviewed).toHaveBeenCalledWith('rev-1');
+    type(box(), '/security-review');
+    await submit();
+    expect(asked.filter((item) => item.url === '/api/phone/reviews').at(-1)?.body).toMatchObject({ projectId: 'p1', source: { kind: 'uncommitted' }, focus: 'security' });
   });
 
   it('offers commands after a slash and takes more than one', async () => {

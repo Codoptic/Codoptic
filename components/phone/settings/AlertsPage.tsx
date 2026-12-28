@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Button, Field, field, Switch } from '@/components/ui';
+import { FlaskConical, KeyRound, Save, Trash2 } from 'lucide-react';
+import { Button, Field, field, IconButton, Switch } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import { confirmWithPasskey } from '../connection';
 import { changePage, PageState, Said, useReadPage } from './settingsApi';
@@ -90,7 +91,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
         <Switch label="Email alerts" hint={settings.email.enabled ? 'On. Alerts are emailed after the delay.' : 'Off. No email is sent.'} checked={settings.email.enabled} disabled={!live || busy} onChange={(enabled) => void saveNow({ ...settings, email: { ...settings.email, enabled } })} />
         {settings.email.enabled && (
           <>
-            <EmailTo key="to" value={settings.email.to} disabled={!live || busy} onSave={(to) => saveNow({ ...settings, email: { ...settings.email, to } })} />
+            <EmailTo key={settings.email.to} value={settings.email.to} disabled={!live || busy} onSave={(to) => saveNow({ ...settings, email: { ...settings.email, to } })} />
             <div className="space-y-1">
               {EVENTS.map((event) => (
                 <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.email.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('email', event.key, on)} />
@@ -101,7 +102,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
         {settings.email.enabled && (
           <>
             <SecretRow label="Mail password" set={view.has.smtpPassword} value={mailPassword} onChange={setMailPassword} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { smtpPassword: mailPassword })) setMailPassword(''); }} onClear={() => void saveNow(settings, { smtpPassword: '' })} />
-            <Button className="min-h-11" disabled={!live || testing !== null || !view.canSendEmail} busy={testing === 'email'} onClick={() => void test('email')}>Send a test email</Button>
+            <IconButton icon={FlaskConical} className="!h-11 !w-11" disabled={!live || testing !== null || !view.canSendEmail} busy={testing === 'email'} onClick={() => void test('email')} label="Send a test email" tip="Send a test email" />
           </>
         )}
       </section>
@@ -122,7 +123,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
         {settings.ntfy.enabled && (
           <>
             <SecretRow label="ntfy token" set={view.has.ntfyToken} value={token} onChange={setToken} disabled={!live || busy} onSave={async () => { if (await saveNow(settings, { ntfyToken: token })) setToken(''); }} onClear={() => void saveNow(settings, { ntfyToken: '' })} />
-            <Button className="min-h-11" disabled={!live || testing !== null || !settings.ntfy.enabled} busy={testing === 'ntfy'} onClick={() => void test('ntfy')}>Send a test to ntfy</Button>
+            <IconButton icon={FlaskConical} className="!h-11 !w-11" disabled={!live || testing !== null || !settings.ntfy.enabled} busy={testing === 'ntfy'} onClick={() => void test('ntfy')} label="Send a test to ntfy" tip="Send a test to ntfy" />
           </>
         )}
       </section>
@@ -137,7 +138,7 @@ function AlertsForm({ view, live, onSaid, onLocal }: { view: AlertsView; live: b
                 <Switch key={event.key} label={event.label} hint={event.hint} checked={settings.mac.events[event.key]} disabled={!live || busy} onChange={(on) => setEvent('mac', event.key, on)} />
               ))}
             </div>
-            <Button className="min-h-11" disabled={!live || testing !== null} busy={testing === 'mac'} onClick={() => void test('mac')}>Send a test to this Mac</Button>
+            <IconButton icon={FlaskConical} className="!h-11 !w-11" disabled={!live || testing !== null} busy={testing === 'mac'} onClick={() => void test('mac')} label="Send a test to this Mac" tip="Send a test to this Mac" />
           </>
         )}
       </section>
@@ -152,9 +153,10 @@ function EmailTo({ value, disabled, onSave }: { value: string; disabled: boolean
   return (
     <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); void onSave(draft.trim()); }}>
       <Field label="Send alerts to">
-        <input type="email" inputMode="email" autoComplete="email" value={draft} onChange={(event) => setDraft(event.target.value)} className={`${field} min-h-11`} />
+        <input type="text" inputMode="email" autoComplete="email" autoCapitalize="off" spellCheck={false} value={draft} onChange={(event) => setDraft(event.target.value)} className={`${field} min-h-11`} />
       </Field>
-      <Button type="submit" className="min-h-11" disabled={disabled || draft.trim() === value}>Save address</Button>
+      <p className="text-[13px] leading-5 text-ink-400">Separate several addresses with commas. Any of them can answer.</p>
+      <Button type="submit" className="min-h-11" disabled={disabled || draft.trim() === value}>Save addresses</Button>
     </form>
   );
 }
@@ -181,8 +183,8 @@ function SecretRow({ label, set, value, onChange, disabled, onSave, onClear }: {
         <input type="password" autoComplete="off" autoCapitalize="off" autoCorrect="off" spellCheck={false} value={value} onChange={(event) => onChange(event.target.value)} className={`${field} min-h-11`} />
       </Field>
       <div className="flex gap-2">
-        <Button className="min-h-11" disabled={disabled || !value} onClick={() => void onSave()}>{set ? 'Replace' : 'Save'}</Button>
-        {set && <Button className="min-h-11" tone="stop" disabled={disabled} onClick={onClear}>Remove</Button>}
+        <IconButton icon={set ? KeyRound : Save} tone="go" className="!h-11 !w-11" disabled={disabled || !value} onClick={() => void onSave()} label={set ? `Replace the ${label.toLowerCase()}` : `Save the ${label.toLowerCase()}`} tip={set ? `Replace the ${label.toLowerCase()}` : `Save the ${label.toLowerCase()}`} />
+        {set && <IconButton icon={Trash2} tone="stop" className="!h-11 !w-11" disabled={disabled} onClick={onClear} label={`Remove the ${label.toLowerCase()}`} tip={`Remove the ${label.toLowerCase()}`} />}
       </div>
     </div>
   );

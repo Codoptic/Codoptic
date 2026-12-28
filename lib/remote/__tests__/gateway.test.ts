@@ -188,7 +188,7 @@ describe('signing in', () => {
 describe('with a session', () => {
   it('reaches the phone page and its routes, and nothing else', async () => {
     const { cookie } = await pair();
-    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/runs/run%3A1/screen', '/api/phone/recap?since=5', '/api/phone/attachment?id=a%2Fb.png', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf', '/api/phone/runs/run%3A1/tasks', '/api/phone/branches?project=a', '/api/phone/folders?path=Work', '/api/phone/commands?project=a', '/api/phone/research', '/api/phone/research/abc123def456', '/api/phone/runs/run%3A1/journal', '/api/phone/analytics/usage?days=30', '/api/phone/analytics/budgets', '/api/phone/analytics/sources?days=30']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
+    for (const address of ['/phone', '/phone?run=a', '/_next/static/chunks/a-b_c.js', '/api/phone/home', '/api/phone/projects', '/api/phone/schedules', '/api/phone/diagrams?id=a&page=1', '/api/phone/runs/run%3A1/changes', '/api/phone/runs/run%3A1/screen', '/api/phone/recap?since=5', '/api/phone/attachment?id=a%2Fb.png', '/api/phone/runs/run%3A1/file?path=docs%2Freport.pdf', '/api/phone/runs/run%3A1/shot?id=artifact-run-1', '/api/phone/runs/run%3A1/tasks', '/api/phone/branches?project=a', '/api/phone/folders?path=Work', '/api/phone/commands?project=a', '/api/phone/research', '/api/phone/research/abc123def456', '/api/phone/runs/run%3A1/journal', '/api/phone/analytics/usage?days=30', '/api/phone/analytics/budgets', '/api/phone/analytics/sources?days=30', '/api/phone/reviews', '/api/phone/reviews/rev1', '/api/phone/hooks?projectId=a', '/api/phone/helpers?projectId=a', '/api/phone/sandbox', '/api/phone/review-eval?projectId=a']) expect([address, (await call(address, { cookie })).status]).toEqual([address, 200]);
     for (const address of [
       '/code', '/settings', '/api/remote', '/api/remote/diagrams', '/api/code-space/agent', '/api/code-space/terminal', '/api/browsers', '/api/alerts/settings', '/api/phone', '/api/phone/homes', '/api/phone/runs/a/b',
       '/api/phone/runs/a/file/extra', '/api/phone/runs/a/files', '/api/phone/attachment/a', '/api/code-space/attachment?id=a',
@@ -217,6 +217,10 @@ describe('with a session', () => {
     }
     expect((await call('/api/phone/branches', { method: 'POST', body: {}, cookie })).status).toBe(404);
     expect((await call('/api/phone/runs/run%3A1/tasks/extra', { cookie })).status).toBe(404);
+    for (const address of ['/api/phone/reviews', '/api/phone/reviews/rev1', '/api/phone/runs/run%3A1/side', '/api/phone/runs/run%3A1/dirs', '/api/phone/helpers']) {
+      expect([address, (await call(address, { body: {}, cookie })).status]).toEqual([address, 200]);
+    }
+    expect((await call('/api/code-space/sessions/s/dirs', { body: { path: '/tmp' }, cookie })).status).toBe(404);
   });
 
   it('counts a visible page as in use with its heartbeat, and only from a paired phone', async () => {

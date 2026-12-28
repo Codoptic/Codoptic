@@ -1,6 +1,6 @@
 'use client';
 
-import { ArrowDown, ArrowUp, GitBranch, Sparkles, Undo2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, GitBranch, RotateCw, Sparkles, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { GitResult, GitView } from '@/lib/remote/projectGit';
@@ -81,7 +81,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
     return (
       <p role="alert" className="flex flex-wrap items-center gap-3 p-5 text-base text-danger">
         {problem}
-        <button type="button" onClick={() => void load()} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button>
+        <IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load Git again" onClick={() => void load()} />
       </p>
     );
   }
@@ -170,7 +170,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
             {view.files.length > 0 && <span className="text-sm text-ink-400">{checked.length} of {view.files.length} chosen</span>}
           </div>
           <GitChanges projectId={project.id} files={view.files} unchecked={unchecked} live={live} busy={busy !== null} onToggle={toggle} onDiscard={(path) => setConfirm({ kind: 'discard', paths: [path] })} />
-          {view.files.length > 1 && <Button className="min-h-11" disabled={!canChange} onClick={() => setConfirm({ kind: 'discard', paths: view.files.map((file) => file.path) })}>Discard all {view.files.length} files</Button>}
+          {view.files.length > 1 && <IconButton icon={Trash2} tone="stop" className="!h-11 !w-11" label={`Discard all ${view.files.length} files`} tip="Discard every changed file" disabled={!canChange} onClick={() => setConfirm({ kind: 'discard', paths: view.files.map((file) => file.path) })} />}
         </section>
 
         {(undo || said || failure) && (
@@ -178,7 +178,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
           {undo && (
             <p role="status" className="flex flex-wrap items-center gap-3 text-sm text-ink-200">
               Discarded.
-              <Button icon={Undo2} className="min-h-11" disabled={!live || busy !== null} onClick={() => void putBack()}>Undo discard</Button>
+              <IconButton icon={Undo2} tone="warn" className="!h-11 !w-11" label="Undo discard" tip="Put the discarded files back" disabled={!live || busy !== null} onClick={() => void putBack()} />
             </p>
           )}
           {said && <p role="status" className="text-sm text-accent-cool">{said}</p>}

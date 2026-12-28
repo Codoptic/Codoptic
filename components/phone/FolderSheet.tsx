@@ -1,8 +1,8 @@
 'use client';
 
-import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, House, Loader2, Search, X } from 'lucide-react';
+import { Check, ChevronRight, Folder, FolderGit2, FolderPlus, House, Loader2, RotateCw, Search, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Button, Dialog, Segmented } from '@/components/ui';
+import { Button, Dialog, IconButton, Segmented } from '@/components/ui';
 import type { FolderView, PhoneProject } from '@/lib/remote/types';
 import { send } from './connection';
 
@@ -120,7 +120,7 @@ export function FolderSheet({ projects, chosen, live, onChoose, onClose }: { pro
               ))}
             </ul>
           )}
-          {problem && <div role="alert" className="space-y-2 px-3 py-2"><p className="text-base leading-6 text-danger">{problem}</p>{!listing && <Button className="min-h-11" onClick={() => setAgain((count) => count + 1)}>Try again</Button>}</div>}
+          {problem && <div role="alert" className="space-y-2 px-3 py-2"><p className="text-base leading-6 text-danger">{problem}</p>{!listing && <IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="List the folders again" onClick={() => setAgain((count) => count + 1)} />}</div>}
           {(words || view === 'mac') && !listing && !problem && <p role="status" className="flex items-center gap-2 px-3 py-4 text-sm text-ink-400"><Loader2 size={16} aria-hidden className="motion-safe:animate-spin" />{words ? 'Searching' : 'Opening'}…</p>}
           {listing && (words || view === 'mac') && (
             <ul aria-label={words ? 'Found' : here}>
@@ -133,7 +133,7 @@ export function FolderSheet({ projects, chosen, live, onChoose, onClose }: { pro
                       <span className="min-w-0 flex-1"><span className="block truncate text-base leading-6 text-ink-100">{folder.name}</span>{words && <span className="block truncate text-[13px] leading-5 text-ink-400">~/{folder.path.split('/').slice(0, -1).join('/')}</span>}</span>
                       {!folder.repo && <ChevronRight size={18} aria-hidden className="shrink-0 text-ink-500" />}
                     </button>
-                    {folder.repo && <Button aria-label={`Use ${folder.name}`} className="min-h-11 shrink-0 !text-accent" disabled={!live || busy} onClick={() => void take({ do: 'open', path: folder.path })}>Use</Button>}
+                    {folder.repo && <IconButton icon={Check} tone="go" className="!h-11 !w-11 shrink-0" label={`Use ${folder.name}`} tip={`Open ${folder.name}`} disabled={!live || busy} onClick={() => void take({ do: 'open', path: folder.path })} />}
                   </li>
                 );
               })}

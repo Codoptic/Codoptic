@@ -3,7 +3,7 @@
 import { File } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
-export interface Command { name: string; description: string; argumentHint?: string }
+export interface Command { name: string; description: string; argumentHint?: string; aliases?: string[] }
 
 /** The word starting with this sign that is being typed at the caret, if there is one. */
 export const signAt = (sign: '/' | '@', text: string, caret: number): { from: number; word: string } | null => {
@@ -12,8 +12,9 @@ export const signAt = (sign: '/' | '@', text: string, caret: number): { from: nu
 };
 
 /** Commands whose name starts with the word first, then those that hold it. */
-export function matching<T extends { name: string }>(commands: readonly T[], word: string): T[] {
-  const starts = commands.filter((item) => item.name.toLowerCase().startsWith(word));
+export function matching<T extends { name: string; aliases?: string[] }>(commands: readonly T[], word: string): T[] {
+  const names = (item: T) => [item.name, ...(item.aliases ?? [])];
+  const starts = commands.filter((item) => names(item).some((name) => name.toLowerCase().startsWith(word)));
   return [...starts, ...commands.filter((item) => !starts.includes(item) && item.name.toLowerCase().includes(word))];
 }
 

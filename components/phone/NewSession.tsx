@@ -1,13 +1,13 @@
 'use client';
 
-import { AtSign, ChevronDown, ChevronLeft, Check, Copy, Folder, GitBranch, ListChecks, Loader2, MessageCircleQuestion, Mic, Plus, Send, Sparkles, SquareCode, Target, type LucideIcon } from 'lucide-react';
+import { AtSign, ChevronDown, ChevronLeft, Check, Copy, Folder, GitBranch, ListChecks, Loader2, MessageCircleQuestion, Mic, Plus, RotateCw, Send, Sparkles, SquareCode, Target, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
-import { Dialog, Segmented, Switch } from '@/components/ui';
+import { Dialog, IconButton, Segmented, Switch } from '@/components/ui';
 import { agentName, type AgentId } from '@/lib/agents/outside/types';
 import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, PhoneProject } from '@/lib/remote/types';
@@ -22,20 +22,32 @@ import { addressOf } from './place';
 import { useDraft } from './useDraft';
 import { AgentList, AgentModelList, ModeList, ModelList, MODES, ROW, shortModel, useAgents, type AgentPick, type Setup } from './SetupSheet';
 import { useSuggest } from './Suggest';
+import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
+import { APP_COMMANDS, parseAppCommand } from '@/lib/code-space/client/appCommands';
+import { startPhoneReview } from './ReviewSheet';
+import { DebugDialog, EvalReviewDialog, KeybindingsDialog, SandboxDialog } from '@/components/code-space/CommandDialogs';
 import { useVisibleView, visibleStyle } from './viewport';
 
 interface Branch { name: string; current: boolean; remote?: string; elsewhere?: string }
+const NEW_SESSION_COMMANDS = [
+  { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', aliases: ['code-review', 'security-review'] },
+  ...APP_COMMANDS.filter((command) => command.name === 'sandbox' || command.name === 'keybindings' || command.name === 'debug' || command.name === 'eval-review'),
+];
 const STOPS = [{ id: '0', label: 'When done' }, { id: '4', label: '4 h' }, { id: '24', label: '1 day' }, { id: '168', label: '1 week' }] as const;
 /**
  * A new session looks like any other: an empty conversation with the message box at the bottom. Where it works and how sit in
  * small buttons above the box, each with an answer already chosen, so writing and sending is enough.
  */
-export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStarted, onSaid }: { live: boolean; full: boolean; line: Line; heardAt: number | null; onRetry: () => void; onBack: () => void; onStarted: (runId: string) => void; onSaid: (result: ActResult) => void }) {
+export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry, onBack, onStarted, onSaid, onReview }: { live: boolean; full: boolean; policy?: 'auto' | 'manual'; line: Line; heardAt: number | null; onRetry: () => void; onBack: () => void; onStarted: (runId: string) => void; onSaid: (result: ActResult) => void; onReview?: (id: string) => void }) {
   const view = useVisibleView();
   const [projects, setProjects] = useState<PhoneProject[] | null>(null);
   const [project, setProject] = useState<PhoneProject | null>(null);
   const [text, setText] = useState('');
   const [setup, setSetup] = useState<Setup>({ mode: 'code', model: '', thinking: false });
+  const [sandboxOpen, setSandboxOpen] = useState(false);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [evalOpen, setEvalOpen] = useState(false);
   const [goal, setGoal] = useState(false);
   // 0: no limit, it ends when the goal is met.
   const [hours, setHours] = useState(0);
@@ -105,7 +117,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
     el.style.height = `${Math.min(el.scrollHeight + 2, 200)}px`;
   }, [text]);
 
-  const suggest = useSuggest({ projectId: id, text, setText, box });
+  const suggest = useSuggest({ projectId: id, text, setText, box, app: NEW_SESSION_COMMANDS });
   const mode = MODES.find((item) => item.id === setup.mode)!;
   const current = branches.find((item) => item.current);
   // An own copy stacks on the branch picked, when that is not the one the folder is on.
@@ -115,8 +127,37 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
   const picked = outside ? agents?.find((item) => item.id === outside.id) : undefined;
   const ready = Boolean(text.trim()) || names.length > 0;
   const begin = async () => {
-    if (!project) return setSheet('folder');
     const words = text.trim() || 'See what I attached.';
+    const app = parseAppCommand(words);
+    if (app?.name === 'sandbox' || app?.name === 'keybindings' || app?.name === 'debug') {
+      if (app.name === 'sandbox') setSandboxOpen(true);
+      if (app.name === 'keybindings') setKeysOpen(true);
+      if (app.name === 'debug') setDebugOpen(true);
+      setText('');
+      forget();
+      return;
+    }
+    if (!project) return setSheet('folder');
+    if (app?.name === 'eval-review') {
+      setEvalOpen(true);
+      setText('');
+      forget();
+      return;
+    }
+    const review = parseReviewCommand(words);
+    if (review && !pictures.items.length && !files.items.length) {
+      setSending(words);
+      setError(null);
+      const started = await startPhoneReview({ projectId: project.id, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(setup.model ? { model: setup.model } : {}) });
+      setSending(null);
+      if ('id' in started) {
+        onSaid({ ok: true, said: 'The review is running.' });
+        onReview?.(started.id);
+        setText('');
+        forget();
+      } else setError(started.error);
+      return;
+    }
     setSending(words);
     setError(null);
     const result = await send('start', {
@@ -163,7 +204,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
 
       <footer className="shrink-0 space-y-2 border-t border-ink-700 bg-ink-900 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-2.5">
         {sending === null && suggest.list}
-        {error && <p role="alert" className="px-1 text-sm leading-5 text-danger">{error}{!projects && <button type="button" onClick={load} className="ml-1 min-h-11 px-2 font-medium text-accent">Try again</button>}</p>}
+        {error && <p role="alert" className="flex flex-wrap items-center gap-2 px-1 text-sm leading-5 text-danger">{error}{!projects && <IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load the projects again" onClick={load} />}</p>}
         {blocked && <p role="alert" className="px-1 text-sm leading-5 text-warn">Ask does not take pictures. Choose Code or Plan to send them.</p>}
         {kept.length > 0 && !names.length && <p className="px-1 text-sm leading-5 text-warn">Attached before: {kept.join(', ')}. Attach them again to send them.</p>}
         {voice.problem && voice.state === 'idle' && <p role="alert" className="px-1 text-sm text-danger">{voice.problem}</p>}
@@ -199,6 +240,10 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
 
       {sheet === 'folder' && projects && <FolderSheet projects={projects} chosen={project?.id ?? ''} live={live} onClose={() => setSheet(null)} onChoose={(next) => { setProject(next); setProjects((now) => [next, ...(now ?? []).filter((item) => item.id !== next.id)]); setSheet(null); setError(null); }} />}
       {sheet === 'branch' && <BranchSheet branches={branches} branch={branch} ownCopy={ownCopy} onClose={() => setSheet(null)} onBranch={(next) => { setBranch(next); if (!ownCopy) setOwnCopy(false); setSheet(null); }} onOwnCopy={setOwnCopy} />}
+      {sandboxOpen && <SandboxDialog phone onClose={() => setSandboxOpen(false)} />}
+      {keysOpen && <KeybindingsDialog onClose={() => setKeysOpen(false)} />}
+      {debugOpen && <DebugDialog projectId={project?.id} model={setup.model || undefined} onClose={() => setDebugOpen(false)} />}
+      {evalOpen && <EvalReviewDialog projectId={project?.id} onClose={() => setEvalOpen(false)} />}
       {sheet === 'mode' && (
         <Dialog title="Mode" onClose={() => setSheet(null)}>
           <div className="space-y-4">
@@ -209,7 +254,7 @@ export function NewSession({ live, full, line, heardAt, onRetry, onBack, onStart
                 {goal && <Segmented label="Longest working time" value={String(hours) as (typeof STOPS)[number]['id']} options={STOPS} onChange={(value) => setHours(Number(value))} className="w-full" />}
               </div>
             )}
-            <div className="border-t border-ink-700 pt-4"><Access full={full} live={live} onSaid={onSaid} /></div>
+            <div className="border-t border-ink-700 pt-4"><Access full={full} policy={policy} live={live} onSaid={onSaid} /></div>
           </div>
         </Dialog>
       )}

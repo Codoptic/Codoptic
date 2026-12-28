@@ -1,8 +1,8 @@
 'use client';
 
-import { ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import type { CommitFile, GitCommit } from '@/lib/remote/projectGit';
 import { Counts, Diff } from '../parts';
 import { ago, readCommit, readDiff } from './gitApi';
@@ -80,7 +80,7 @@ export function GitCommits({ projectId, commits }: { projectId: string; commits:
           );
         })}
       </ul>
-      {!all && commits.length > FOLDED && <Button className="min-h-11" onClick={() => setAll(true)}>All {commits.length} commits</Button>}
+      {!all && commits.length > FOLDED && <IconButton icon={ChevronDown} label={`Show all ${commits.length} commits`} tip={`All ${commits.length} commits`} tone="plain" className="!h-11 !w-11" onClick={() => setAll(true)} />}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Copy, MessageSquarePlus, Share2 } from 'lucide-react';
+import { ChevronLeft, Copy, MessageSquarePlus, Share2 } from 'lucide-react';
 import { Button, Dialog, field, IconButton } from '@/components/ui';
 import type { ReportItem, ReportOpen } from '@/lib/remote/reports';
 import type { ActResult } from '@/lib/remote/types';
@@ -118,7 +118,7 @@ function ReportReader({ id, onBack, onClose, onOpen }: { id: string; onBack: () 
       actions={
         <div className="flex flex-col gap-2">
           {canCarryOn && <Button tone="go" filled className="min-h-11 w-full" busy={carrying} onClick={() => void carryOn()}>Carry on</Button>}
-          <Button className="min-h-11 w-full" onClick={onBack}>Back to reports</Button>
+          <div className="flex justify-center"><IconButton icon={ChevronLeft} label="Back to reports" tip="Back to reports" className="!h-11 !w-11" onClick={onBack} /></div>
         </div>
       }
     >

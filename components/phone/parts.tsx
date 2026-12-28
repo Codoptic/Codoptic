@@ -6,7 +6,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
 import { Loader2, RefreshCw, Volume2, VolumeX } from 'lucide-react';
-import { Button, IconButton } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import type { Line } from './connection';
 import { webAddress } from '@/lib/security/webAddress';
 import { lineNumbers, type LineRef } from './brief';
@@ -162,7 +162,7 @@ export function Waiting({ onRetry, what = 'The list' }: { onRetry: () => void; w
   return (
     <div role="alert" className="space-y-3 pt-2">
       <p className="text-base leading-6 text-ink-300">{what} has not arrived. Your Mac may be asleep or off the line.</p>
-      <Button icon={RefreshCw} className="min-h-12 w-full !text-base" onClick={onRetry}>Try again</Button>
+      <IconButton icon={RefreshCw} tone="warn" className="!h-11 !w-11" label="Try again" tip="Try again" onClick={onRetry} />
     </div>
   );
 }

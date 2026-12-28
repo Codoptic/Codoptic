@@ -1,8 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { AgentMark } from '@/components/agents/AgentMark';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
 import type { AllowanceWindow } from '@/lib/agents/outside/types';
 import { agentName } from '@/lib/agents/outside/types';
@@ -36,7 +37,7 @@ export function AgentsPage({ live }: PageProps) {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <p className="text-sm leading-5 text-ink-400">Asked on your Mac. The first answer can take a few seconds.</p>
-        <Button className="min-h-11 shrink-0" disabled={!live || busy} busy={busy} onClick={reload}>Ask again</Button>
+        <IconButton icon={RefreshCw} className="!h-11 !w-11 shrink-0" disabled={!live || busy} busy={busy} onClick={reload} label="Ask again" tip="Ask the Mac again" />
       </div>
       <PageState loaded={loaded} reload={reload}>
         {(agents) => (

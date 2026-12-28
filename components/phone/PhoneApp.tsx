@@ -1,7 +1,7 @@
 'use client';
 
 import { useHeld } from './useHeld';
-import { Bell, BellOff, Bot, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
+import { Bell, BellOff, Bot, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -18,6 +18,7 @@ import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
 import { money, tokens, until } from './parts';
 import { ChangesSheet } from './ChangesSheet';
+import { ReviewSheet, startPhoneReview } from './ReviewSheet';
 import { addWords, RunScreen } from './RunScreen';
 import { Away, useAway } from './Away';
 import { ScheduleLink } from './settings/SchedulesPage';
@@ -44,6 +45,7 @@ export function PhoneApp() {
   const [place, setPlace] = useState<Place | null>(null);
   const [need, setNeed] = useState<NeedView | null>(null);
   const [reading, setReading] = useState<string | null>(null);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const notify = useNotify();
   const away = useAway();
@@ -121,7 +123,7 @@ export function PhoneApp() {
       ) : place.settings ? (
         <SettingsScreen page={place.settings} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'more', run: null }))} />
       ) : place.tab === 'new' ? (
-        <NewSession live={live} full={Boolean(home?.access?.full)} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />
+        <NewSession live={live} full={Boolean(home?.access?.full)} policy={home?.access?.policy ?? 'auto'} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} onReview={setReviewId} />
       ) : (
         <div style={style} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
           {place.tab !== 'tic' && <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
@@ -165,8 +167,9 @@ export function PhoneApp() {
           </nav>
         </div>
       )}
-      {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} />}
-      {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} />}
+      {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} onReview={() => { void startPhoneReview({ runId: waiting.runId }).then((started) => { if ('id' in started) setReviewId(started.id); else setSaid(started.error); }); }} />}
+      {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} onReview={(id) => { setReading(null); setReviewId(id); }} />}
+      {reviewId && <ReviewSheet id={reviewId} onClose={() => setReviewId(null)} />}
       <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-50 flex justify-center px-5">
         {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}
       </div>
@@ -247,7 +250,7 @@ function NotifyOffer({ notify: { push, able, busy, error, toggle }, onHow }: { n
       {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <div className="flex gap-3">
         <Button tone="go" filled className="min-h-11 flex-1" busy={busy} onClick={able === 'yes' ? toggle : onHow}>{able === 'yes' ? 'Turn on' : 'Show me how'}</Button>
-        <Button className="min-h-11" onClick={later}>Not now</Button>
+        <IconButton icon={X} className="!h-11 !w-11" label="Not now" tip="Not now" onClick={later} />
       </div>
     </section>
   );
@@ -301,7 +304,7 @@ function More({ notify: { push, able, busy, error, toggle }, access, live, onSai
         <span className="min-w-0 flex-1 py-2"><span className="block text-base font-semibold leading-6 text-ink-100">Analytics</span><span className="block truncate text-sm leading-5 text-ink-400">What you and your agents used</span></span>
         <ChevronRight size={20} aria-hidden className="shrink-0 text-ink-500" />
       </button>
-      {access?.possible && <Access full={access.full} live={live} onSaid={onSaid} />}
+      <Access full={Boolean(access?.full)} policy={access?.policy ?? 'auto'} possible={access?.possible ?? true} live={live} onSaid={onSaid} />
       <Projects onOpen={onProject} />
       <section aria-labelledby="settings" className="space-y-3">
         <h2 id="settings" className="text-base font-semibold text-ink-100">Settings</h2>

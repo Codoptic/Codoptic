@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const m = vi.hoisted(() => ({
@@ -55,8 +58,30 @@ describe('schedules and pausing from the phone', () => {
     expect(ActSchema.safeParse({ do: 'access', requestId, full: true, toolCallId: 'x' }).success).toBe(false);
   });
 
+  it('lets phone edits through only with the passkey, and reviews them without one', async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), 'phone-policy-act-'));
+    const saved = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = dir;
+    const { setPhonePolicy, phonePolicy } = await import('../phonePolicy');
+    setPhonePolicy('manual');
+    expect(await act(ActSchema.parse({ do: 'policy', requestId, policy: 'auto' }), null)).toMatchObject({ ok: false, code: 'confirm' });
+    expect(phonePolicy()).toBe('manual');
+    expect(await act(ActSchema.parse({ do: 'policy', requestId, policy: 'auto', toolCallId: 'changes-auto' }), 'changes-auto')).toMatchObject({ ok: true });
+    expect(phonePolicy()).toBe('auto');
+    expect(await act(ActSchema.parse({ do: 'policy', requestId, policy: 'manual' }), null)).toMatchObject({ ok: true });
+    expect(phonePolicy()).toBe('manual');
+    rmSync(dir, { recursive: true, force: true });
+    if (saved === undefined) delete process.env.CODOPTIC_STATE_DIR;
+    else process.env.CODOPTIC_STATE_DIR = saved;
+  });
+
   it('checks what the phone sends', () => {
     expect(ActSchema.safeParse({ do: 'schedule', requestId, id: 's', on: 'yes' }).success).toBe(false);
+    expect(ActSchema.safeParse({ do: 'fork', requestId, runId: 'r1' }).success).toBe(true);
+    expect(ActSchema.safeParse({ do: 'move', requestId, sessionId: 's1', project: 'abcdabcdabcdabcd' }).success).toBe(true);
+    expect(ActSchema.safeParse({ do: 'move', requestId, sessionId: 's1' }).success).toBe(false);
+    expect(ActSchema.safeParse({ do: 'compact', requestId, runId: 'r1', cut: { side: 'upTo', role: 'user', text: 'Fix the login' } }).success).toBe(true);
+    expect(ActSchema.safeParse({ do: 'compact', requestId, runId: 'r1', cut: { side: 'upTo', role: 'user' } }).success).toBe(false);
     const start = { requestId, project: 'p', prompt: 'x', mode: 'code', goal: true };
     expect(StartSchema.safeParse({ ...start, hours: 72 }).success).toBe(true);
     expect(StartSchema.safeParse({ ...start, hours: 5000 }).success).toBe(false);

@@ -31,6 +31,17 @@ export function markSeen(runId: string, at: number): void {
   }
 }
 
+/** This phone treats the run as not looked at, so the list can mark it new again. */
+export function markUnread(runId: string): void {
+  try {
+    const map = JSON.parse(localStorage.getItem(SEEN) ?? '{}') as Record<string, number>;
+    delete map[runId];
+    localStorage.setItem(SEEN, JSON.stringify(map));
+  } catch {
+    // Without storage the list cannot mark it either way.
+  }
+}
+
 const CHECK = { good: { icon: CircleCheck, word: 'passed', text: 'text-accent-cool' }, bad: { icon: CircleAlert, word: 'failed', text: 'text-danger' }, plain: { icon: CircleHelp, word: 'skipped', text: 'text-ink-300' }, wait: { icon: CircleHelp, word: 'skipped', text: 'text-ink-300' } } as const;
 
 /** What changed, the last check and what the run waits for, since the phone last had it open. */

@@ -1,6 +1,6 @@
 'use client';
 
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { ExternalLink, RefreshCw, RotateCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { GitResult, PullView } from '@/lib/remote/projectGit';
@@ -53,7 +53,7 @@ export function GitPullCard({ projectId, live, stamp, adds, run }: { projectId: 
         <h2 id="pull-request" className="min-w-0 flex-1 text-base font-semibold text-ink-100">Pull request</h2>
         <IconButton icon={RefreshCw} label="Refresh the pull request" tip="Refresh the checks" disabled={!live} onClick={() => setAgain((n) => n + 1)} />
       </div>
-      {problem && <p role="alert" className="flex flex-wrap items-center gap-3 text-danger">{problem}<button type="button" onClick={() => setAgain((n) => n + 1)} className="inline-flex min-h-11 items-center font-medium text-accent underline underline-offset-4">Try again</button></p>}
+      {problem && <p role="alert" className="flex flex-wrap items-center gap-3 text-danger">{problem}<IconButton icon={RotateCw} className="!h-11 !w-11" tone="warn" label="Try again" tip="Load the pull request again" onClick={() => setAgain((n) => n + 1)} /></p>}
       {!loaded && !problem && <p role="status" className="text-sm text-ink-400">Reading the pull request…</p>}
       {loaded?.unavailable && <p className="text-base leading-6 text-ink-300">{loaded.unavailable}</p>}
       {loaded && !loaded.unavailable && !loaded.pull && !form && (

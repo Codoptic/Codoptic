@@ -31,7 +31,7 @@ const FILES = /^\/api\/phone\/projects\/[a-f0-9]{16}\/files$/;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
-  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents)$/,
+  /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents|hooks|helpers|sandbox|review-eval)$/,
   // Tic: its conversation, what waits for a yes, tasks and routines.
   /^\/api\/phone\/tic$/,
   // The usage numbers and the budgets, read only.
@@ -45,10 +45,14 @@ const APP_GET = [
   /^\/api\/phone\/research\/[^/]{1,200}$/,
   // One file the run made or changed. Its path travels in the query, where an encoded slash is allowed.
   /^\/api\/phone\/runs\/[^/]{1,200}\/file$/,
+  // A picture the run took, such as the Simulator. The artifact id travels in the query.
+  /^\/api\/phone\/runs\/[^/]{1,200}\/shot$/,
   // A project on this Mac, by its id: its files, its git state and its pull request. Paths travel in the query.
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|find|git|diff|pull)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/stream)?$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
+  // Code reviews of a phone project. Read only.
+  /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
 const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
@@ -61,6 +65,10 @@ const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|ti
   /^\/api\/phone\/settings\/keys\/check$/,
   // The Mac's health checks, run on request. They send one short request to each model provider and change nothing.
   /^\/api\/phone\/health$/,
+  // A side question, a folder added to the conversation, and a code review. None of them names a folder on the Mac.
+  /^\/api\/phone\/runs\/[^/]{1,200}\/(side|dirs)$/,
+  /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
+  /^\/api\/phone\/helpers$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';

@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { RunRecapCard, markSeen, seenUntil } from '../RunRecap';
+import { RunRecapCard, markSeen, markUnread, seenUntil } from '../RunRecap';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -32,5 +32,11 @@ describe('the look at each run', () => {
     markSeen('r1', 300);
     expect(seenUntil('r1')).toBe(500);
     expect(seenUntil('none')).toBe(0);
+  });
+
+  it('marking unread lets the list treat the run as new again', () => {
+    markSeen('r1', 500);
+    markUnread('r1');
+    expect(seenUntil('r1')).toBe(0);
   });
 });
