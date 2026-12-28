@@ -96,6 +96,7 @@ export function limitName(use: BudgetUse): string {
 export function measureWords(measure: ImportSourceStatus['measure'] | ImportAgentTotals['measure'], availability?: string): string {
   if (availability === 'not_found') return 'No logs found on this Mac';
   if (measure === 'tokens') return 'Reports tokens';
+  if (measure === 'estimate') return 'Tokens estimated from the text';
   if (measure === 'activity') return 'Sessions and days only: no token counts';
   return 'Not read yet';
 }
@@ -107,7 +108,7 @@ export function importTotals(agents: ImportAgentTotals[]) {
   let cacheRead = 0;
   let sessions = 0;
   for (const a of agents) {
-    if (a.measure !== 'tokens') {
+    if (a.measure !== 'tokens' && a.measure !== 'estimate') {
       sessions += a.sessions;
       continue;
     }

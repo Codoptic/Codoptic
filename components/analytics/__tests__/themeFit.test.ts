@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildSampleReport } from '../sample';
 import { isoCellPoint, isoTile, layoutIso } from '../themes/iso';
-import { gardenGrid } from '../themes/garden';
+import { GARDEN_MONTH_GAP, GARDEN_MONTH_PX, gardenGrid, gardenMonthMarks } from '../themes/garden';
 
 /** Every day of a range must lie inside the stage, at a phone width and at a desktop width, for the two drawn themes. */
 const RANGES = [7, 30, 90, 365];
@@ -44,6 +44,22 @@ describe('Pixel Garden fits its stage', () => {
       });
     }
   }
+
+  it('names each month at its first day', () => {
+    const days = buildSampleReport({ days: 90 }).days;
+    const marks = gardenMonthMarks(days);
+    expect(marks.length).toBeGreaterThan(1);
+    expect(marks[0]!.index).toBe(0);
+    expect(new Set(marks.map((mark) => mark.label)).size).toBe(marks.length);
+    for (const mark of marks.slice(1)) expect(days[mark.index]!.day.slice(8, 10)).toBe('01');
+  });
+
+  it('writes garden month names at 13 px, with room for June, July and Sept', () => {
+    expect(GARDEN_MONTH_PX).toBe(13);
+    expect(GARDEN_MONTH_GAP).toBeGreaterThanOrEqual(36);
+    const labels = gardenMonthMarks(buildSampleReport({ days: 365 }).days).map((mark) => mark.label);
+    expect(labels).toEqual(expect.arrayContaining(['June', 'July', 'Sept']));
+  });
 });
 
 describe('Isometric Skyline folds a year into four districts', () => {

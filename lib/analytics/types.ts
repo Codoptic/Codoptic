@@ -105,11 +105,14 @@ export interface BudgetUse {
  * Other agents' own logs on this Mac, read only when the person turns a source on. Counts only: a day, an agent, a model, a project
  * folder name and a hashed session id. Never a message, prompt, file content or command.
  */
-export const IMPORT_SOURCES = ['claude-code', 'codex', 'cursor', 'gemini', 'opencode', 'antigravity'] as const;
+export const IMPORT_SOURCES = ['claude-code', 'codex', 'cursor', 'grok', 'gemini', 'opencode', 'antigravity'] as const;
 export type ImportSourceId = (typeof IMPORT_SOURCES)[number];
 
-/** `tokens`: the log gives token counts. `activity`: the log gives sessions and days only. `none`: nothing is read yet. */
-export type ImportMeasure = 'tokens' | 'activity' | 'none';
+/**
+ * `tokens`: the log gives token counts. `estimate`: it gives none, so they are estimated from the length of the text.
+ * `activity`: the log gives sessions and days only. `none`: nothing is read yet.
+ */
+export type ImportMeasure = 'tokens' | 'estimate' | 'activity' | 'none';
 
 export interface ImportScanState {
   status: 'idle' | 'queued' | 'scanning';

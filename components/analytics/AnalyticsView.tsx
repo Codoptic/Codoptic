@@ -140,7 +140,7 @@ export function AnalyticsView({
   const exportQuery = query(Number(range));
   const used = useMemo(() => report && fromFirstUse(report), [report]);
   const chartReport = used ?? report;
-  const filterClass = `flex min-w-0 flex-col gap-1 text-sm font-medium text-ink-200 ${phone ? '[&>select]:w-full' : ''}`;
+  const filterClass = `flex min-w-0 flex-col gap-1 text-sm font-medium text-ink-200 ${phone ? '[&>select]:w-full' : 'max-md:[&>select]:w-full'}`;
   const choiceLabel = (name: string) => <span className={phone ? 'sr-only' : ''}>{name}</span>;
 
   // The day the breakdown shows: the one picked, else the latest day in the range.
@@ -174,14 +174,14 @@ export function AnalyticsView({
         </header>
       )}
 
-      <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-x-3 gap-y-2'}>
-        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'basis-full'}`}>
+      <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-end md:gap-x-3 md:gap-y-2'}>
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'col-span-2 md:basis-full'}`}>
           <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
           {report?.elsewhere || scope === 'own' ? (
             <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents', icon: Globe }, { id: 'own', label: 'Codoptic only', icon: User }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />
           ) : null}
         </div>
-        <label className={`${filterClass} ${phone ? 'col-span-2' : 'w-44'}`}>
+        <label className={`${filterClass} ${phone ? 'col-span-2' : 'col-span-2 md:w-44'}`}>
           {choiceLabel('Model')}
           <select className={`${field} h-11`} value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">All models</option>
@@ -192,7 +192,7 @@ export function AnalyticsView({
             ))}
           </select>
         </label>
-        <label className={`${filterClass} ${phone ? '' : 'w-44'}`}>
+        <label className={`${filterClass} ${phone ? '' : 'md:w-44'}`}>
           {choiceLabel('Agent')}
           <select className={`${field} h-11`} value={agent} onChange={(e) => setAgent(e.target.value)}>
             <option value="">All agents</option>
@@ -203,7 +203,7 @@ export function AnalyticsView({
             ))}
           </select>
         </label>
-        <label className={`${filterClass} ${phone ? '' : 'w-44'}`}>
+        <label className={`${filterClass} ${phone ? '' : 'md:w-44'}`}>
           {choiceLabel('Project')}
           <select className={`${field} h-11`} value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">All projects</option>

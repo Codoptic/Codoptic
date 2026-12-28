@@ -140,12 +140,13 @@ describe('importing other agents’ usage', () => {
     expect(codex?.projects).toEqual([{ project: 'Api', tokens: 345, sessions: 1 }]);
   });
 
-  it('counts Cursor conversations as sessions only, with no tokens', async () => {
+  it('estimates Cursor tokens from the text of a conversation', async () => {
     turnOn('cursor', Date.now());
     await scanNow(['cursor']);
     const cursor = agentOf(importReport(7), 'cursor');
-    expect(cursor).toMatchObject({ measure: 'activity', tokens: 0, replies: 0, sessions: 1, activeDays: 1 });
-    expect(cursor?.projects).toEqual([{ project: 'Downloads-Axion-meeting', tokens: 0, sessions: 1 }]);
+    // The fixture holds one message of 26 characters from the person, and no reply.
+    expect(cursor).toMatchObject({ measure: 'estimate', input: 7, output: 0, replies: 0, sessions: 1, activeDays: 1 });
+    expect(cursor?.projects).toEqual([{ project: 'Downloads-Axion-meeting', tokens: 7, sessions: 1 }]);
   });
 
   it('turning a source off removes its numbers and its file record; turning it on again reads it afresh', async () => {

@@ -57,10 +57,23 @@ const MIGRATIONS: ReadonlyArray<(db: DatabaseSync) => void> = [
   (conn) => {
     conn.exec('CREATE TABLE own_sessions (agent TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY (agent, session)) WITHOUT ROWID');
   },
+  // Cursor's transcripts are now counted in tokens: forget what was read from them, so the next scan reads them again.
+  (conn) => {
+    conn.exec(`
+      CREATE INDEX import_rows_by_session ON import_rows (agent, session);
+      DELETE FROM import_rows WHERE source = 'cursor';
+      DELETE FROM file_state WHERE source = 'cursor';
+      UPDATE source_state SET last_scan_at = NULL WHERE source = 'cursor';
+    `);
+  },
 ];
 
-/** Leaves out rows of sessions Codoptic ran: its own record already counts them. */
-export const NOT_OWN = 'NOT EXISTS (SELECT 1 FROM own_sessions o WHERE o.agent = import_rows.agent AND o.session = import_rows.session)';
+/**
+ * The rows that count. Sessions Codoptic ran are left out, as its own record already has them. So is a Cursor conversation that
+ * Grok Build also holds: it is counted once, from Grok Build, which keeps more of it.
+ */
+export const COUNTED = `NOT EXISTS (SELECT 1 FROM own_sessions o WHERE o.agent = import_rows.agent AND o.session = import_rows.session)
+  AND NOT (import_rows.agent = 'cursor' AND EXISTS (SELECT 1 FROM import_rows g WHERE g.agent = 'grok' AND g.session = import_rows.session))`;
 
 /** Remembers that this agent session was run by Codoptic. `session` is the hashed name, never the id itself. */
 export function noteOwnSession(agent: string, session: string): void {

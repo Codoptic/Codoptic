@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import type { UsageReport } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt } from './grid';
@@ -93,9 +93,7 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
       </table>
       {long ? (
         <div className="px-3 py-2">
-          <Button type="button" icon={all ? ChevronUp : ChevronDown} className="min-h-11" aria-expanded={all} onClick={() => setAll(!all)}>
-            {all ? `Last ${RECENT} days` : `All ${newest.length} days`}
-          </Button>
+          <IconButton icon={all ? ChevronUp : ChevronDown} className="!h-11 !w-11" label={all ? `Last ${RECENT} days` : `All ${newest.length} days`} tip={all ? `Last ${RECENT} days` : `All ${newest.length} days`} aria-expanded={all} onClick={() => setAll(!all)} />
         </div>
       ) : null}
     </div>

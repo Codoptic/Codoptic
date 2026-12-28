@@ -1,4 +1,5 @@
 import type { UsageDay, UsageKind } from '@/lib/analytics/types';
+import { MONTHS } from '../dates';
 import { gridLayout } from '../grid';
 
 /**
@@ -75,6 +76,21 @@ export function terrainLayout(days: UsageDay[]): TerrainLayout {
  * How far the flight has gone, in rows, when the picture is still (reduced motion): the busiest week sits in view, three rows ahead of
  * the camera, so the used days are near enough to read. Never beyond the end of the flight.
  */
+/** The first week that has a used day, one week of road before it, so the flight opens on the use rather than on empty months. */
+export function firstActiveScroll(layout: TerrainLayout): number {
+  for (let row = 0; row < layout.rows; row += 1) {
+    for (let col = 0; col < TERRAIN_COLS; col += 1) {
+      if ((layout.level[row * TERRAIN_COLS + col] ?? 0) > 0) return Math.max(0, row - 1);
+    }
+  }
+  return 0;
+}
+
+/** Camera depth for a scroll in rows. The flight starts three rows before the land. */
+export function cameraZ(scroll: number): number {
+  return 3 - scroll;
+}
+
 export function restScroll(layout: TerrainLayout): number {
   let best = 0;
   let row = 0;
@@ -117,6 +133,27 @@ export function projectPoint(w: number, h: number, x: number, depth: number, hei
     x: w / 2 + (x * kx) / depth,
     y: horizon + ((1 - height * FALLBACK_RIDGE) * k) / depth,
   };
+}
+
+export interface TerrainMonthMark {
+  row: number;
+  dayIndex: number;
+  label: string;
+}
+
+/** The first day of each month, and the week it sits in, so the flight can be read without hovering every ridge. */
+export function terrainMonthMarks(days: UsageDay[], layout: TerrainLayout): TerrainMonthMark[] {
+  const marks: TerrainMonthMark[] = [];
+  let last = '';
+  days.forEach((day, dayIndex) => {
+    const month = day.day.slice(0, 7);
+    if (month === last) return;
+    last = month;
+    const k = cellOfDay(layout, dayIndex);
+    if (k < 0) return;
+    marks.push({ row: Math.floor(k / TERRAIN_COLS), dayIndex, label: MONTHS[Number(day.day.slice(5, 7)) - 1] ?? '' });
+  });
+  return marks;
 }
 
 /** Where a day's ridge top sits on the fallback stage, with the flight at `scroll` rows. */

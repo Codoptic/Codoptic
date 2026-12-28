@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { inkFor, kindHue } from '../palette';
-import { TERRAIN_COLS, cellOfDay, smooth, type TerrainLayout } from './terrainLayout';
+import type { UsageDay } from '@/lib/analytics/types';
+import { TERRAIN_COLS, cameraZ, cellOfDay, firstActiveScroll, restScroll, smooth, terrainMonthMarks, type TerrainLayout } from './terrainLayout';
 
 /**
  * The three.js half of Synthwave Terrain. Only the terrain theme imports this file (by a dynamic import), so the other six themes never
@@ -22,6 +23,7 @@ export interface TerrainHandle {
 
 export interface TerrainOptions {
   layout: TerrainLayout;
+  days: UsageDay[];
   dark: boolean;
   reduced: boolean;
   phone: boolean;
@@ -85,7 +87,7 @@ function canvasTexture(width: number, height: number, paint: (ctx: CanvasRenderi
 }
 
 export function mountTerrain(container: HTMLElement, options: TerrainOptions): TerrainHandle {
-  const { layout, dark, reduced, phone, onLost } = options;
+  const { layout, days, dark, reduced, phone, onLost } = options;
   const ink = inkFor(dark);
   const canvas = document.createElement('canvas');
   canvas.className = 'absolute inset-0 h-full w-full';
@@ -113,7 +115,8 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 4, 256);
   });
-  scene.fog = new THREE.FogExp2(new THREE.Color(horizonHex), dark ? 0.075 : 0.06);
+  // Light fog: at 0.075 the busy weeks, tens of rows ahead of an empty start, washed into the horizon and the ridges could not be read.
+  scene.fog = new THREE.FogExp2(new THREE.Color(horizonHex), dark ? 0.028 : 0.024);
 
   // The land: vertices on a grid of cells, each cell split into SUB by SUB quads.
   const SUB = phone ? 3 : 4;
@@ -287,10 +290,20 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
   container.appendChild(label);
   let pickedCell: { x: number; z: number; top: number } | null = null;
   let pickedText = '';
+  const monthMarks = terrainMonthMarks(days, layout).map((mark) => {
+    const el = document.createElement('div');
+    el.className = 'pointer-events-none absolute left-0 top-0 text-[13px] font-semibold';
+    el.style.color = '#f1f4ff';
+    el.style.display = 'none';
+    el.textContent = mark.label;
+    container.appendChild(el);
+    return { ...mark, el };
+  });
 
   const camera = new THREE.PerspectiveCamera(58, 1, 0.1, 800);
-  const flightLength = Math.max(0, rows - 4);
-  const flightZ = (t: number) => 3 - (flightLength * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
+  const flightStart = firstActiveScroll(layout);
+  const flightLength = Math.max(0, rows - 4 - flightStart);
+  const flightZ = (t: number) => cameraZ(flightStart + (flightLength * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2);
   let grow = reduced ? 1 : 0;
   writeHeights(grow);
 
@@ -322,6 +335,26 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     const sy = ((1 - top.y) / 2) * rect.height;
     label.style.transform = `translate(${Math.min(rect.width - label.offsetWidth - 6, Math.max(6, sx - label.offsetWidth / 2))}px, ${Math.max(6, sy - label.offsetHeight - 8)}px)`;
   };
+  const placeMonths = () => {
+    const rect = container.getBoundingClientRect();
+    let lastY = Infinity;
+    for (const mark of monthMarks) {
+      const at = new THREE.Vector3(-cols / 2 - 0.35, 0.35, -(mark.row + 0.5)).project(camera);
+      if (at.z > 1 || rect.width <= 0) {
+        mark.el.style.display = 'none';
+        continue;
+      }
+      const sx = ((at.x + 1) / 2) * rect.width;
+      const sy = ((1 - at.y) / 2) * rect.height;
+      if (sy < 8 || sy > rect.height - 8 || lastY - sy < 16) {
+        mark.el.style.display = 'none';
+        continue;
+      }
+      mark.el.style.display = 'block';
+      mark.el.style.transform = `translate(${Math.max(6, sx - mark.el.offsetWidth - 4)}px, ${sy - 8}px)`;
+      lastY = sy;
+    }
+  };
 
   const render = (now: number) => {
     raf = null;
@@ -332,13 +365,14 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
     }
     const t = reduced ? FLIGHT_PERIOD / 4 : elapsed / 1000;
     // Still (reduced motion): a high look down the whole year, so every used day shows at once. Moving: the low flight.
-    const z = reduced ? 3 : flightZ(t);
+    const z = reduced ? cameraZ(restScroll(layout)) : flightZ(t);
     const x = reduced ? 0 : 0.9 * Math.sin(t * 0.23);
     const eye = reduced ? REST_EYE : EYE + (1 - grow) * 5.2;
     camera.position.set(x, eye + (reduced ? 0 : 0.12 * Math.sin(t * 0.6)), z);
     camera.lookAt(x * 0.5, reduced ? 0 : 1.0, z - (reduced ? 22 : 10));
     renderer.render(scene, camera);
     placePost();
+    placeMonths();
     if (!reduced && visible && !document.hidden) raf = requestAnimationFrame(render);
   };
   const kick = () => {
@@ -443,6 +477,7 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
       renderer.forceContextLoss();
       canvas.remove();
       label.remove();
+      for (const mark of monthMarks) mark.el.remove();
     },
   };
 }

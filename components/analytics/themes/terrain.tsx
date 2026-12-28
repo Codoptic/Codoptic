@@ -5,7 +5,7 @@ import { formatInt } from '../grid';
 import { inkFor, kindHue } from '../palette';
 import { seeded } from '../sample';
 import { dayLabel } from './paint';
-import { projectDay, projectPoint, restScroll, smooth, terrainLayout, TERRAIN_COLS, type TerrainLayout } from './terrainLayout';
+import { firstActiveScroll, projectDay, projectPoint, restScroll, smooth, terrainLayout, terrainMonthMarks, TERRAIN_COLS, type TerrainLayout } from './terrainLayout';
 import type { TerrainHandle } from './terrain3d';
 import type { AnalyticsTheme, StageProps } from './types';
 import { useStage, type Frame } from './useStage';
@@ -31,9 +31,15 @@ function hasWebGL(): boolean {
 }
 
 /** How far the flight has gone, in rows, for a time in seconds: out and back, so the year comes round again. */
-export function flightRows(rows: number, t: number): number {
-  const span = Math.max(0, rows - 4);
-  return (span * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
+export function flightRows(rows: number, t: number, start = 0): number {
+  const from = Math.min(Math.max(0, start), Math.max(0, rows - 4));
+  const span = Math.max(0, rows - 4 - from);
+  return from + (span * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
+}
+
+/** The same flight, starting at the first week with use. */
+export function flightScroll(layout: TerrainLayout, t: number): number {
+  return flightRows(layout.rows, t, firstActiveScroll(layout));
 }
 
 function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayToken }: StageProps) {
@@ -54,7 +60,7 @@ function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayT
   const draw = useCallback(
     (f: Frame) => {
       const { ctx, w, h, p, t, phone: isPhone, preview: isPreview } = f;
-      const scroll = reduced ? restScroll(layout) : flightRows(layout.rows, t);
+      const scroll = reduced ? restScroll(layout) : flightScroll(layout, t);
       scrollNow.current = scroll;
       drawScene2d(ctx, w, h, p, t, dark, isPhone, isPreview, layout, scroll, picked, report.days);
     },
@@ -89,6 +95,7 @@ function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayT
         try {
           handle.current = mountTerrain(container, {
             layout,
+            days: report.days,
             dark,
             reduced,
             phone,
@@ -111,7 +118,7 @@ function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayT
       handle.current?.dispose();
       handle.current = null;
     };
-  }, [layout, dark, reduced, phone, replayToken, preview]);
+  }, [layout, dark, reduced, phone, replayToken, preview, report.days]);
 
   // The marker post and its label follow the picked day in 3D.
   useEffect(() => {
@@ -309,6 +316,24 @@ function drawScene2d(
   haze.addColorStop(1, dark ? 'rgba(58,20,82,0)' : 'rgba(255,214,196,0)');
   ctx.fillStyle = haze;
   ctx.fillRect(0, horizon - h * 0.04, w, h * 0.16);
+
+  if (!preview) {
+    ctx.font = '600 13px Inter, system-ui, sans-serif';
+    ctx.fillStyle = '#f1f4ff';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    let lastY = Infinity;
+    for (const mark of terrainMonthMarks(days, layout)) {
+      const depth = 1.4 + mark.row - scroll;
+      if (depth < 0.8) continue;
+      const at = projectPoint(w, h, -TERRAIN_COLS / 2, depth, 0);
+      if (at.y < horizon + 8 || at.y > h - 8) continue;
+      if (lastY - at.y < 16) continue;
+      ctx.fillText(mark.label, Math.max(28, at.x - 6), at.y);
+      lastY = at.y;
+    }
+    ctx.textAlign = 'left';
+  }
 
   if (picked !== null) {
     const k = layout.dayAt.indexOf(picked);

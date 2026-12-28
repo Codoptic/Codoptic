@@ -28,7 +28,7 @@ describe('the figures table', () => {
     expect(days()).toHaveLength(14);
     expect(days()[0]).toBe(report.days.at(-1)!.day);
     const more = container.querySelector('button')!;
-    expect(more.textContent).toContain('All 90 days');
+    expect(more.getAttribute('aria-label') ?? more.textContent).toMatch(/All 90 days/);
     act(() => more.click());
     expect(days()).toHaveLength(90);
     expect(days().at(-1)).toBe(report.days[0]!.day);

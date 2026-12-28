@@ -1,6 +1,7 @@
 import type { AgentId } from '@/lib/agents/outside/types';
 import { importedRows } from './import/rows';
 import { startScan, scanBusy } from './import/scan';
+import { SOURCES } from './import/sources';
 import { enabledSources, sourceMeta } from './import/store';
 import { choicesSince, dayOffset, emptyDay, summarise, today } from './ledger';
 import type { UsageDay, UsageFilter, UsageReport } from './types';
@@ -38,12 +39,15 @@ export function withImported(report: UsageReport): UsageReport {
   const models = new Map(report.models.map((item) => [`${item.provider}\u0000${item.model}`, { ...item }]));
   const projects = new Map(report.projects.map((item) => [item.project, item.tokens]));
   const agents = new Map(report.agents.map((item) => [item.agent, item.tokens]));
+  const guessed = new Set<string>(SOURCES.filter((source) => source.measure === 'estimate').map((source) => source.id));
   let tokens = 0;
+  let estimatedTokens = 0;
   for (const row of wanted) {
     const day = byDay.get(row.day);
     if (!day) continue;
     const spent = row.input + row.output;
     tokens += spent;
+    if (guessed.has(row.agent)) estimatedTokens += spent;
     day.tokens += spent;
     day.inputTokens += row.input;
     day.outputTokens += row.output;
@@ -63,14 +67,14 @@ export function withImported(report: UsageReport): UsageReport {
     }
   }
   const days = [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
-  const estimatedReplies = report.totals.estimatedShare * report.totals.replies;
+  const ownEstimated = report.totals.estimatedShare * report.totals.tokens;
   const summary = summarise(days, report.totals.runs);
   const own = choicesSince(dayOffset(today(), -364));
   const unique = <T extends string>(values: T[]): T[] => [...new Set(values.filter(Boolean))].sort();
   return {
     ...report,
     days,
-    totals: { ...summary.totals, estimatedShare: summary.totals.replies ? estimatedReplies / summary.totals.replies : 0 },
+    totals: { ...summary.totals, estimatedShare: summary.totals.tokens ? (ownEstimated + estimatedTokens) / summary.totals.tokens : 0 },
     models: [...models.values()].sort((a, b) => b.tokens - a.tokens),
     projects: [...projects].map(([project, value]) => ({ project, tokens: value })).sort((a, b) => b.tokens - a.tokens),
     agents: [...agents].map(([agent, value]) => ({ agent, tokens: value })).sort((a, b) => b.tokens - a.tokens),

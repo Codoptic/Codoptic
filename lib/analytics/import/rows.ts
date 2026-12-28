@@ -1,7 +1,7 @@
 import type { AgentId } from '@/lib/agents/outside/types';
-import { NOT_OWN, importStore } from './store';
+import { COUNTED, importStore } from './store';
 
-/** What the logs hold, added up by day, agent, model and project, without the sessions Codoptic ran itself. */
+/** What the logs hold, added up by day, agent, model and project, without what is counted elsewhere. */
 export interface ImportedRow {
   day: string;
   agent: AgentId;
@@ -20,7 +20,7 @@ export function importedRows(range: { from: string; to: string; agents: AgentId[
   const rows = conn
     .prepare(
       `SELECT day, agent, model, project, SUM(replies) AS replies, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read
-       FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN} GROUP BY day, agent, model, project`,
+       FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED} GROUP BY day, agent, model, project`,
     )
     .all(range.from, range.to, ...range.agents) as Array<Record<string, string | number>>;
   return rows.map((row) => ({

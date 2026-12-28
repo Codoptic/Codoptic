@@ -25,7 +25,10 @@ const CELL_H = SPR_H + 5;
 /** The stone path between bed rows. */
 const PATH = 4;
 const ROW_STEP = CELL_H + PATH;
-const SKY_MIN = 22;
+const SKY_MIN = 26;
+/** Month names in the sky: 13 px, the smallest type the page uses, with room for June, July and Sept. */
+export const GARDEN_MONTH_PX = 13;
+export const GARDEN_MONTH_GAP = 36;
 const DECOR_W = 40;
 const FOOT_CSS = 44;
 /** The tallest the picture may stand: a taller one gives the plants a larger pixel. */
@@ -184,6 +187,21 @@ export function gardenGrid(days: UsageDay[], w: number, phone = false): GardenGr
     }
   }
   return { lp: 1, gw: Math.max(40, w), cols: 1, rows: count, cw: 18, bedX: 4 };
+}
+
+const MONTH = new Intl.DateTimeFormat('en-AU', { month: 'short', timeZone: 'UTC' });
+
+/** The first plot of each month, so the beds can be read without hovering every plant. */
+export function gardenMonthMarks(days: UsageDay[]): Array<{ index: number; label: string }> {
+  const marks: Array<{ index: number; label: string }> = [];
+  let last = '';
+  days.forEach((day, index) => {
+    const month = day.day.slice(0, 7);
+    if (month === last) return;
+    last = month;
+    marks.push({ index, label: MONTH.format(new Date(`${day.day}T00:00:00Z`)) });
+  });
+  return marks;
 }
 
 /** Where the garden starts in `days`: its first day with use, or the last eight weeks when that is later. */
@@ -577,6 +595,22 @@ function GardenStage({ report, dark, reduced, phone, picked: pickedInReport, onP
       ctx.fillStyle = f.dark ? 'rgba(17,19,28,0.92)' : 'rgba(244,245,249,0.92)';
       ctx.fillRect(0, f.h - FOOT_CSS, f.w, FOOT_CSS);
       ctx.imageSmoothingEnabled = true;
+      // Month names sit in the sky above the first bed of that month.
+      const fenceY = fenceYOf(prep, f.h);
+      const span = prep.grid.cols * prep.grid.cw;
+      const bedX = prep.grid.bedX + Math.max(0, Math.floor((gw - prep.grid.bedX - 4 - span) / 2));
+      ctx.font = `600 ${GARDEN_MONTH_PX}px Inter, system-ui, sans-serif`;
+      ctx.fillStyle = ink.text;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'bottom';
+      let lastLabelX = -40;
+      for (const mark of gardenMonthMarks(days)) {
+        const col = mark.index % prep.grid.cols;
+        const x = (bedX + col * prep.grid.cw) * lp;
+        if (x < lastLabelX + GARDEN_MONTH_GAP) continue;
+        ctx.fillText(mark.label, x, Math.max(GARDEN_MONTH_PX + 2, fenceY * lp - 4));
+        lastLabelX = x;
+      }
       if (picked !== null && days[picked]) {
         const r = Math.floor(picked / prep.grid.cols);
         const col = picked % prep.grid.cols;

@@ -49,4 +49,22 @@ describe('the analytics page', () => {
     expect(rowButtons()).toHaveLength(before);
     expect(rowButtons()[0]!.getAttribute('aria-pressed')).toBe('true');
   });
+
+  it('keeps the filters on a shared row when the window is narrow', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const body = answer(String(url));
+      return new Response(JSON.stringify(body ?? {}), { status: body ? 200 : 404 });
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root!.render(<AnalyticsView />));
+    await settle();
+    const filters = container.querySelector('select')!.closest('div')!;
+    expect(filters.className).toMatch(/grid-cols-2/);
+    const agent = [...container.querySelectorAll('label')].find((label) => label.textContent?.includes('Agent'))!;
+    const project = [...container.querySelectorAll('label')].find((label) => label.textContent?.includes('Project'))!;
+    expect(agent.className).not.toMatch(/(?:^|\s)w-44(?:\s|$)/);
+    expect(project.className).not.toMatch(/(?:^|\s)w-44(?:\s|$)/);
+  });
 });

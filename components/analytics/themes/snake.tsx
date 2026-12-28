@@ -151,7 +151,7 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
 
   if (!preview) {
     ctx.font = '13px Inter, system-ui, sans-serif';
-    ctx.fillStyle = ink.muted;
+    ctx.fillStyle = ink.text;
     ctx.textBaseline = 'middle';
     for (const lab of l.labels) ctx.fillText(lab.text, lab.x, lab.y);
   }

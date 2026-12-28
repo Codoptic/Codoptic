@@ -222,17 +222,105 @@ async function parseCodex(file: LogFile): Promise<{ rows: ImportRow[]; bytes: nu
   return { rows, bytes };
 }
 
+/** The usual rule of thumb. Cursor and Grok Build keep no token counts, so this is all there is to go on. */
+const CHARS_PER_TOKEN = 4;
+const tokensIn = (chars: number): number => Math.ceil(chars / CHARS_PER_TOKEN);
+
 /**
- * Cursor keeps one transcript per conversation, with no token counts and no time stamps inside it. The only honest figures are
- * that the conversation existed and when it last changed, so each one counts as a session on the day of its last change.
+ * Cursor keeps one transcript per conversation, with no token counts and no time stamps inside it. Tokens are estimated from the
+ * text, each message counted once: what the person wrote as input, what the model wrote (tool arguments included) as output. A
+ * conversation is placed on the day its file last changed. A sub-agent's file is counted under the conversation that started it.
  */
 async function parseCursor(file: LogFile): Promise<{ rows: ImportRow[]; bytes: number }> {
   const parts = file.path.split(path.sep);
   const at = parts.lastIndexOf('projects');
   const project = at >= 0 && parts[at + 1] ? parts[at + 1]!.replace(/^Users-[^-]+-/, '') : '';
-  const day = localDay(file.mtimeMs);
-  const session = hashName(path.basename(file.path, '.jsonl'));
-  return { rows: [{ replyKey: null, day, agent: 'cursor', model: 'unknown', project, session, replies: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }], bytes: 0 };
+  const transcripts = parts.lastIndexOf('agent-transcripts');
+  const conversation = (parts[transcripts + 1] ?? path.basename(file.path)).replace(/\.jsonl$/, '');
+  let read = 0;
+  let written = 0;
+  let replies = 0;
+  const { bytes } = await forEachMatchingLine(file.path, [Buffer.from('"role"')], (line) => {
+    let value: { role?: unknown; message?: { content?: unknown } };
+    try {
+      value = JSON.parse(line) as typeof value;
+    } catch {
+      return;
+    }
+    const content = value.message?.content;
+    if (!Array.isArray(content)) return;
+    let chars = 0;
+    for (const item of content as Array<{ text?: unknown; input?: unknown } | null>) {
+      if (typeof item?.text === 'string') chars += item.text.length;
+      if (item?.input !== undefined) chars += JSON.stringify(item.input).length;
+    }
+    if (value.role === 'assistant') {
+      written += chars;
+      replies += 1;
+    } else if (value.role === 'user') read += chars;
+  });
+  const row: ImportRow = { replyKey: null, day: localDay(file.mtimeMs), agent: 'cursor', model: 'unknown', project, session: hashName(conversation), replies, input: tokensIn(read), output: tokensIn(written), cacheRead: 0, cacheWrite: 0 };
+  return { rows: [row], bytes };
+}
+
+/**
+ * The length of each message in a Grok Build session, summed by role inside the query, so no message text is read into Codoptic.
+ * The same table holds binary blobs under the same keys; only values that start as a message are looked at.
+ */
+const GROK_MESSAGES = `
+  WITH message AS (
+    SELECT CASE WHEN json_valid(CAST(value AS TEXT)) THEN CAST(value AS TEXT) END AS body
+    FROM cursorDiskKV
+    WHERE key >= 'agentKv:blob:' AND key < 'agentKv:blob;' AND substr(value, 1, 9) = CAST('{"role":"' AS BLOB)
+  )
+  SELECT json_extract(body, '$.role') AS role, COUNT(*) AS messages,
+    SUM(CASE json_type(body, '$.content')
+      WHEN 'text' THEN length(json_extract(body, '$.content'))
+      WHEN 'array' THEN (
+        SELECT COALESCE(SUM(CASE part.type WHEN 'object' THEN
+          COALESCE(length(json_extract(part.value, '$.text')), 0) + COALESCE(length(json_extract(part.value, '$.args')), 0) + COALESCE(length(json_extract(part.value, '$.result')), 0)
+        ELSE 0 END), 0) FROM json_each(body, '$.content') AS part)
+      ELSE 0 END) AS chars,
+    MAX(json_extract(body, '$.providerOptions.cursor.systemPromptFingerprint.model')) AS model
+  FROM message WHERE body IS NOT NULL GROUP BY role`;
+
+/**
+ * Grok Build: one database per session, with every message and no token counts. Tokens are estimated as for Cursor: what the
+ * model wrote is output, and everything else it was given (instructions, the person's messages, tool results) is input, each
+ * counted once. The session is placed on the day it was last updated.
+ */
+async function parseGrok(file: LogFile): Promise<{ rows: ImportRow[]; bytes: number }> {
+  const folder = path.dirname(file.path);
+  const meta = (await fs.readFile(path.join(folder, 'meta.json'), 'utf8').then((text) => JSON.parse(text) as Record<string, unknown>).catch(() => null)) ?? {};
+  let read = 0;
+  let written = 0;
+  let replies = 0;
+  let model = 'unknown';
+  const db = openReadOnly(file.path);
+  try {
+    for (const group of db.prepare(GROK_MESSAGES).all() as Record<string, unknown>[]) {
+      if (group.role === 'assistant') {
+        written += num(group.chars);
+        replies += num(group.messages);
+      } else read += num(group.chars);
+      if (typeof group.model === 'string' && group.model) model = group.model.slice(0, 120);
+    }
+  } finally {
+    db.close();
+  }
+  if (read + written === 0) return { rows: [], bytes: file.size };
+  const day = dayOfMillis(meta.updatedAtMs) ?? dayOfMillis(meta.createdAtMs) ?? localDay(file.mtimeMs);
+  const workspaces = Array.isArray(meta.workspacePaths) ? meta.workspacePaths : [];
+  // The same id names a conversation in Cursor's transcripts, which is how one held by both is counted once.
+  const session = hashName(path.basename(folder).replace(/^task-/, ''));
+  const row: ImportRow = { replyKey: null, day, agent: 'grok', model, project: folderName(workspaces[0]), session, replies, input: tokensIn(read), output: tokensIn(written), cacheRead: 0, cacheWrite: 0 };
+  return { rows: [row], bytes: file.size };
+}
+
+async function grokSessions(home: string): Promise<LogFile[]> {
+  const root = path.join(home, '.grok', 'agent-host-daemon', 'sessions');
+  const entries = await fs.readdir(root, { withFileTypes: true }).catch(() => []);
+  return databaseFiles(entries.filter((entry) => entry.isDirectory()).map((entry) => path.join(root, entry.name, 'session.sqlite')));
 }
 
 /**
@@ -329,11 +417,20 @@ export const SOURCES: readonly SourceDefinition[] = [
   {
     id: 'cursor',
     name: 'Cursor',
-    measure: 'activity',
+    measure: 'estimate',
     folder: '.cursor/projects',
     supported: true,
     find: (home) => walkFiles(path.join(home, '.cursor', 'projects'), jsonlUnder(`${path.sep}agent-transcripts${path.sep}`)),
     parse: parseCursor,
+  },
+  {
+    id: 'grok',
+    name: 'Grok Build',
+    measure: 'estimate',
+    folder: '.grok/agent-host-daemon/sessions',
+    supported: true,
+    find: grokSessions,
+    parse: parseGrok,
   },
   {
     id: 'gemini',

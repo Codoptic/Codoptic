@@ -5,7 +5,7 @@ import { dayOffset, today, usageReport } from '../ledger';
 import type { ImportAgentTotals, ImportDay, ImportReport, ImportSourceStatus } from '../types';
 import { importHome, displayPath } from './home';
 import { scanBusy, scanState, startScan } from './scan';
-import { importStore, NOT_OWN, rowSpan, sourceMeta, turnOff, turnOn } from './store';
+import { importStore, COUNTED, rowSpan, sourceMeta, turnOff, turnOn } from './store';
 import { SOURCES, sourceById, sourceFolder, type SourceDefinition } from './sources';
 
 /** The routes' shared logic: the state the screen shows, and the three things it can ask for. Counts only. */
@@ -66,20 +66,20 @@ export function importReport(days: number): ImportReport {
     .prepare(
       `SELECT agent, SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(cache_read) AS cache_read, SUM(cache_write) AS cache_write,
         SUM(replies) AS replies, COUNT(DISTINCT session) AS sessions, COUNT(DISTINCT day) AS active_days
-       FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN} GROUP BY agent`,
+       FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED} GROUP BY agent`,
     )
     .all(...args) as Array<Record<string, number | string>>;
   const perModel = conn
-    .prepare(`SELECT agent, model, SUM(input_tokens + output_tokens) AS tokens, SUM(replies) AS replies FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN} GROUP BY agent, model ORDER BY tokens DESC`)
+    .prepare(`SELECT agent, model, SUM(input_tokens + output_tokens) AS tokens, SUM(replies) AS replies FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED} GROUP BY agent, model ORDER BY tokens DESC`)
     .all(...args) as Array<Record<string, number | string>>;
   const perProject = conn
-    .prepare(`SELECT agent, project, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT session) AS sessions FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN} AND project <> '' GROUP BY agent, project ORDER BY tokens DESC`)
+    .prepare(`SELECT agent, project, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT session) AS sessions FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED} AND project <> '' GROUP BY agent, project ORDER BY tokens DESC`)
     .all(...args) as Array<Record<string, number | string>>;
   const perDay = conn
-    .prepare(`SELECT day, agent, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT session) AS sessions FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN} GROUP BY day, agent`)
+    .prepare(`SELECT day, agent, SUM(input_tokens + output_tokens) AS tokens, COUNT(DISTINCT session) AS sessions FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED} GROUP BY day, agent`)
     .all(...args) as Array<Record<string, number | string>>;
   const overall = conn
-    .prepare(`SELECT COUNT(DISTINCT day) AS active_days, COUNT(DISTINCT session) AS sessions, SUM(replies) AS replies FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${NOT_OWN}`)
+    .prepare(`SELECT COUNT(DISTINCT day) AS active_days, COUNT(DISTINCT session) AS sessions, SUM(replies) AS replies FROM import_rows WHERE day >= ? AND day <= ? AND agent IN (${marks}) AND ${COUNTED}`)
     .get(...args) as Record<string, number | null>;
 
   const agentRows: ImportAgentTotals[] = enabled.map((def) => {

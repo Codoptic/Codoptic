@@ -114,7 +114,7 @@ function Totals({ view }: { view: SourcesView }) {
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">All tokens</dt>
           <dd className="text-lg"><Amount value={imported.total} unit="tokens" /></dd>
-          <dd className="text-[13px] text-ink-400">Everything these agents recorded</dd>
+          <dd className="text-[13px] text-ink-400">{view.report.agents.some((a) => a.measure === 'estimate' && a.tokens > 0) ? 'Partly estimated from text' : 'Everything these agents recorded'}</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">Cache reads</dt>
@@ -168,6 +168,11 @@ function AgentRow({ source, figures, writable, busy, onAct, pending }: { source:
             <>
               <Figure label="All tokens"><Amount value={figures.tokens} /></Figure>
               <Figure label="Cache reads"><Amount value={figures.cacheRead} /></Figure>
+            </>
+          ) : figures.measure === 'estimate' ? (
+            <>
+              <Figure label="Tokens, estimated"><Amount value={figures.tokens} /></Figure>
+              <p className="col-span-2 text-[13px] leading-5 text-ink-400 sm:col-span-4">Counted from the text, each message once. Real use is higher, because every reply reads the conversation again.</p>
             </>
           ) : (
             <p className="col-span-2 text-sm text-ink-300 sm:col-span-4">This agent keeps sessions and days only, so no token count is shown.</p>

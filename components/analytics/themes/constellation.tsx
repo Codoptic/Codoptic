@@ -351,7 +351,7 @@ function ConstellationStage({ report, dark, reduced, phone, preview, picked, onP
         ctx.font = '600 13px Inter, system-ui, sans-serif';
         ctx.textAlign = 'left';
         ctx.textBaseline = 'alphabetic';
-        ctx.fillStyle = ink.muted;
+        ctx.fillStyle = ink.text;
         for (const lb of sky.labels) ctx.fillText(lb.text, lb.x, lb.y);
       }
 
