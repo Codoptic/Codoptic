@@ -27,10 +27,10 @@ export function DayBreakdown({ report, day }: { report: UsageReport; day: UsageD
         </p>
       </div>
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-        <Stat label="New tokens"><Amount value={spend.newTokens} /></Stat>
-        <Stat label="Output"><Amount value={day.outputTokens} /></Stat>
+        <Stat label="All tokens"><Amount value={spend.total} /></Stat>
         <Stat label="Cache reads"><Amount value={spend.cacheReads} /></Stat>
         <Stat label="Input"><Amount value={day.inputTokens} /></Stat>
+        <Stat label="Output"><Amount value={day.outputTokens} /></Stat>
       </dl>
       {kinds.length > 0 ? <Rows title="By kind of use" rows={kinds} /> : null}
       {models.length > 0 ? <Rows title="By model" rows={models} /> : null}

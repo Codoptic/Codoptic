@@ -11,9 +11,9 @@ function fortnight(before: number, now: number): UsageDay[] {
 }
 
 describe('spend', () => {
-  it('counts new tokens apart from cache reads, and never adds the cache into the headline', () => {
+  it('adds everything into the total, and keeps the cache reads on their own as part of it', () => {
     const s = spendOf([day('2026-12-01', 1000, 400, 2), day('2026-12-02', 500, 0, 1)]);
-    expect(s).toEqual({ newTokens: 1100, cacheReads: 400, replies: 3 });
+    expect(s).toEqual({ total: 1500, newTokens: 1100, cacheReads: 400, replies: 3 });
   });
 });
 
@@ -64,12 +64,12 @@ describe('reset words', () => {
 describe('other agents', () => {
   const agent = (over: Partial<ImportAgentTotals>): ImportAgentTotals => ({ agent: 'claude-code', name: 'Claude Code', measure: 'tokens', tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, replies: 0, sessions: 0, activeDays: 0, models: [], projects: [], ...over });
 
-  it('takes Claude Code cache reads out of the headline, and counts a sessions-only agent as sessions', () => {
+  it('totals what each agent recorded, and counts a sessions-only agent as sessions', () => {
     const totals = importTotals([
       agent({ tokens: 1_000_000, cacheRead: 700_000, sessions: 4 }),
       agent({ agent: 'cursor', name: 'Cursor', measure: 'activity', tokens: 0, sessions: 9 }),
     ]);
-    expect(totals).toEqual({ newTokens: 300_000, cacheRead: 700_000, sessions: 13 });
+    expect(totals).toEqual({ total: 1_000_000, newTokens: 300_000, cacheRead: 700_000, sessions: 13 });
   });
 
   it('says what each agent can report, in words', () => {

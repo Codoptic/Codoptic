@@ -4,12 +4,14 @@ import type { BudgetUse, ImportAgentTotals, ImportSourceStatus, UsageDay, UsageK
  * The words and sums the Analytics page shows. Pure: no DOM, so the rules (what counts as "tokens", how a week compares with the one
  * before, when a limit is near) are tested on their own.
  *
- * "New tokens" is input that was not read from a cache, plus output. Cache reads are large and repeat the same context, so they are
- * counted apart and never added into the headline figure.
+ * The headline is everything added up, cache reads included, which is what each agent records itself. Cache reads repeat the same
+ * context and are often most of the total, so they are also shown on their own, as part of it.
  */
 
 export interface Spend {
-  /** Input not from a cache, plus output. The headline figure. */
+  /** Everything recorded, cache reads included. The headline figure. */
+  total: number;
+  /** Input not from a cache, plus output. */
   newTokens: number;
   cacheReads: number;
   replies: number;
@@ -24,7 +26,7 @@ export function spendOf(days: UsageDay[]): Spend {
     cached += d.cachedTokens;
     replies += d.replies;
   }
-  return { newTokens: Math.max(0, tokens - cached), cacheReads: cached, replies };
+  return { total: tokens, newTokens: Math.max(0, tokens - cached), cacheReads: cached, replies };
 }
 
 export type WeekChange = { kind: 'more' | 'less' | 'same' | 'new' | 'none'; percent: number };
@@ -33,8 +35,8 @@ export type WeekChange = { kind: 'more' | 'less' | 'same' | 'new' | 'none'; perc
 export function weekChange(days: UsageDay[]): { thisWeek: Spend; lastWeek: Spend; change: WeekChange } {
   const thisWeek = spendOf(days.slice(-7));
   const lastWeek = spendOf(days.slice(Math.max(0, days.length - 14), Math.max(0, days.length - 7)));
-  const now = thisWeek.newTokens;
-  const before = lastWeek.newTokens;
+  const now = thisWeek.total;
+  const before = lastWeek.total;
   if (now === 0 && before === 0) return { thisWeek, lastWeek, change: { kind: 'none', percent: 0 } };
   if (before === 0) return { thisWeek, lastWeek, change: { kind: 'new', percent: 0 } };
   if (now === before) return { thisWeek, lastWeek, change: { kind: 'same', percent: 0 } };
@@ -98,8 +100,9 @@ export function measureWords(measure: ImportSourceStatus['measure'] | ImportAgen
   return 'Not read yet';
 }
 
-/** Imported agents, together. Their cache reads are taken out of the headline in the same way. */
+/** Imported agents, together, counted the same way. */
 export function importTotals(agents: ImportAgentTotals[]) {
+  let total = 0;
   let newTokens = 0;
   let cacheRead = 0;
   let sessions = 0;
@@ -108,11 +111,12 @@ export function importTotals(agents: ImportAgentTotals[]) {
       sessions += a.sessions;
       continue;
     }
+    total += a.tokens;
     newTokens += Math.max(0, a.tokens - a.cacheRead);
     cacheRead += a.cacheRead;
     sessions += a.sessions;
   }
-  return { newTokens, cacheRead, sessions };
+  return { total, newTokens, cacheRead, sessions };
 }
 
 /** The kinds of use, in words. */

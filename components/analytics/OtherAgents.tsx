@@ -106,20 +106,20 @@ export function OtherAgents({ endpoint, days, writable }: { endpoint: string; da
 function Totals({ view }: { view: SourcesView }) {
   const imported = importTotals(view.report.agents);
   const ledger = view.report.ledger.tokens;
-  const all = imported.newTokens + ledger;
+  const all = imported.total + ledger;
   return (
     <div className="flex flex-col gap-3 rounded-md bg-ink-850 p-3">
       <h3 className="text-sm font-semibold text-ink-100">Across the other agents, in {view.report.range.days} days</h3>
       <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="min-w-0">
-          <dt className="text-[13px] text-ink-300">New tokens</dt>
-          <dd className="text-lg"><Amount value={imported.newTokens} unit="tokens" /></dd>
-          <dd className="text-[13px] text-ink-400">Input not from a cache, plus output</dd>
+          <dt className="text-[13px] text-ink-300">All tokens</dt>
+          <dd className="text-lg"><Amount value={imported.total} unit="tokens" /></dd>
+          <dd className="text-[13px] text-ink-400">Everything these agents recorded</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">Cache reads</dt>
           <dd className="text-lg"><Amount value={imported.cacheRead} /></dd>
-          <dd className="text-[13px] text-ink-400">Counted apart from new tokens</dd>
+          <dd className="text-[13px] text-ink-400">Part of all tokens</dd>
         </div>
         <div className="min-w-0">
           <dt className="text-[13px] text-ink-300">Sessions</dt>
@@ -166,7 +166,7 @@ function AgentRow({ source, figures, writable, busy, onAct, pending }: { source:
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
           {figures.measure === 'tokens' ? (
             <>
-              <Figure label="New tokens"><Amount value={Math.max(0, figures.tokens - figures.cacheRead)} /></Figure>
+              <Figure label="All tokens"><Amount value={figures.tokens} /></Figure>
               <Figure label="Cache reads"><Amount value={figures.cacheRead} /></Figure>
             </>
           ) : (

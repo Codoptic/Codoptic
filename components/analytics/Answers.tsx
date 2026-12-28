@@ -9,7 +9,8 @@ import { formatShort } from './grid';
 
 /**
  * The first thing on the page: today, this week (with the change in words) and the last 30 days. Each figure is short, and the exact
- * count is one tap away. Cache reads are shown under each figure, apart from it.
+ * count is one tap away. Each figure is everything added up; the part that was
+ * re-read from cache is shown under it.
  */
 export function Answers({ report }: { report: UsageReport }) {
   const days = report.days;
@@ -25,17 +26,17 @@ export function Answers({ report }: { report: UsageReport }) {
       </h2>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
         <Card icon={Sun} label="Today" note={`${todaySpend.replies} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
-          <Amount value={todaySpend.newTokens} unit="tokens" />
+          <Amount value={todaySpend.total} unit="tokens" />
         </Card>
         <Card icon={CalendarDays} label="This week" note={changeWords(week.change)} tone={week.change.kind} cache={week.thisWeek.cacheReads}>
-          <Amount value={week.thisWeek.newTokens} unit="tokens" />
+          <Amount value={week.thisWeek.total} unit="tokens" />
         </Card>
         <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${busiest.day}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
-          <Amount value={month.newTokens} unit="tokens" />
+          <Amount value={month.total} unit="tokens" />
         </Card>
       </div>
       <p className="text-[13px] leading-5 text-ink-300">
-        Tokens are input that was not read from a cache, plus output. Cache reads are counted under each figure, apart from it.
+        Each total counts everything, including context re-read from cache, which is often most of it.
       </p>
     </section>
   );
@@ -57,7 +58,7 @@ function Card({ icon: Icon, label, note, tone, cache, children }: { icon: typeof
         <span>{note}</span>
       </p>
       <p className="text-[13px] leading-5 text-ink-400">
-        {formatShort(cache)} cache reads, counted apart
+        {formatShort(cache)} of it re-read from cache
       </p>
     </div>
   );
