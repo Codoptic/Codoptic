@@ -38,7 +38,7 @@ import { usePictureDraft } from './pictures/pictureDraft';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
-import { describeRunStatus, OFFLINE_RUNNING_TEXT } from './workspace/runStatus';
+import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './workspace/runStatus';
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
@@ -580,6 +580,16 @@ export function AgentPanel({
     const timer = setTimeout(() => setReattachNoted(true), 6_000);
     return () => clearTimeout(timer);
   }, [reattached, session?.id]);
+  // NVIDIA can stay silent through a long write. After 45 seconds with no new words or steps, say so; do not stop the run.
+  const lastMessage = session?.messages.at(-1);
+  const progress = `${session?.messages.length ?? 0}:${lastMessage?.id ?? ''}:${lastMessage?.content.length ?? 0}:${session?.toolCalls.length ?? 0}:${session?.updatedAt ?? 0}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!isRunning) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [isRunning, progress]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
   const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
@@ -1323,9 +1333,11 @@ export function AgentPanel({
                         ? OFFLINE_RUNNING_TEXT
                         : session?.waitingForSlot
                         ? 'Approved. Waiting for a free run slot; the task continues when one opens.'
-                        : reattached
-                          ? reattachNoted ? getWorkingLabel(agentMode) : 'Reconnected to the running task'
-                          : getWorkingLabel(agentMode)}
+                        : reattached && !reattachNoted
+                          ? 'Reconnected to the running task'
+                          : takingAWhile && !reconnecting && !offline && !session?.waitingForSlot
+                            ? 'The model is taking a while. You can stop it.'
+                            : getWorkingLabel(agentMode)}
                   </span>
                   {session?.runInfo && <Elapsed since={session.runInfo.startedAt} />}
                 </div>
@@ -1350,7 +1362,7 @@ export function AgentPanel({
       </div>
 
       <div role="status" aria-live="polite" className="sr-only">
-        {describeRunStatus({ isRunning, reconnecting, offline, reattached, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status })}
+        {describeRunStatus({ isRunning, reconnecting, offline, reattached: reattached && !reattachNoted, waitingForSlot: session?.waitingForSlot, sessionStatus: session?.status, takingAWhile })}
       </div>
       {decisions && (
         <div className="max-h-[60%] shrink-0 overflow-y-auto border-t border-ink-700 bg-ink-900">

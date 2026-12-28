@@ -9,6 +9,7 @@ import { useVoiceInput } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { APP_COMMANDS, INIT_REQUEST, cdRequest, loopRequest, parseAppCommand, simplifyRequest, subtaskRequest } from '@/lib/code-space/client/appCommands';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
 import { ReviewSheet, startPhoneReview } from './ReviewSheet';
 import { AgentsDialog, DebugDialog, EvalReviewDialog, HooksDialog, KeybindingsDialog, SandboxDialog, StatusDialog } from '@/components/code-space/CommandDialogs';
@@ -92,6 +93,15 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   const [chosenAgent, setChosenAgent] = useState<AgentPick | null | undefined>(undefined);
   const agents = useAgents(settingUp);
   const [working, setWorking] = useState(false);
+  const lastItem = feed.items.at(-1);
+  const progress = `${feed.items.length}:${lastItem?.id ?? ''}:${lastItem?.text.length ?? 0}:${run?.updatedAt ?? 0}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (run?.state !== 'working') return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [run?.state, progress]);
   const tasks = useTasks(feed.runId, live);
   const [screen, setScreen] = useState(false);
   const turn = needs.find((need) => need.yours)?.id;
@@ -347,7 +357,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         <ol className="space-y-4" aria-label="What happened">
           {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}
         </ol>
-        {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</p>}
+        {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />{takingAWhile ? 'The model is taking a while. You can stop it.' : <>Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</>}</p>}
         {run?.state === 'blocked' && <p role="status" className="mt-4 text-sm leading-5 text-warn">{run.note ?? 'The model is not answering. Codoptic keeps trying.'}</p>}
       </div>
 

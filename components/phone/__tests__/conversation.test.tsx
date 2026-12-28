@@ -180,4 +180,16 @@ describe('an open session on the phone', () => {
     await press(labelled('Take it back')[0]!);
     expect(bodies).toEqual([expect.objectContaining({ do: 'queued', id: 'q1', to: 'remove' })]);
   });
+
+  it('says the model is taking a while after 45 seconds with no new words', async () => {
+    vi.useFakeTimers();
+    try {
+      await show({ live: true, state: 'working' });
+      expect(host.textContent).not.toContain('taking a while');
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+      expect(host.textContent).toContain('The model is taking a while');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

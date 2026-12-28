@@ -755,5 +755,62 @@ describe('AgentPanel', () => {
       expect(container.textContent).toContain('Connection lost. Reconnecting (2/5)');
       expect(container.querySelector('[role="status"]')?.textContent).toContain('Reconnecting, attempt 2 of 5');
     });
+
+    it('says the model is taking a while after 45 seconds with no new words or steps', async () => {
+      vi.useFakeTimers();
+      try {
+        const { container } = renderPanel(vi.fn(), { isRunning: true });
+        expect(container.textContent).not.toContain('taking a while');
+        await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+        expect(container.textContent).toContain('The model is taking a while');
+        expect(container.querySelector('[role="status"]')?.textContent).toContain('taking a while');
+        expect(container.querySelector('button[aria-label="Stop the agent run"]')).toBeTruthy();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('starts the wait again when new words arrive', async () => {
+      vi.useFakeTimers();
+      try {
+        const session = createSession();
+        const { container } = renderPanel(vi.fn(), { session, sessions: [session], isRunning: true });
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        const grown = { ...session, messages: [{ ...session.messages[0]!, content: 'Plan ready. Still reading.' }], updatedAt: Date.now() };
+        act(() => {
+          root?.render(
+            <AgentPanel
+              session={grown}
+              sessions={[grown]}
+              isRunning
+              toolBudget={50}
+              pendingDiffs={[]}
+              appliedDiffs={[]}
+              providerSummary="foundry/gpt-5-mini"
+              agentMode={'plan' as CodeSpaceAgentMode}
+              executionPolicy={'manual' as CodeSpaceExecutionPolicy}
+              onOpenModelConfig={vi.fn()}
+              onGenerateDiagram={vi.fn()}
+              onAgentModeChange={vi.fn()}
+              onExecutionPolicyChange={vi.fn()}
+              canGenerateDiagram={false}
+              onSelectSession={vi.fn()}
+              onRenameSession={vi.fn()}
+              onSubmitPrompt={vi.fn()}
+              onEditPrompt={vi.fn()}
+              onCancelRun={vi.fn()}
+              onAcceptDiff={vi.fn()}
+              onRejectDiff={vi.fn()}
+            />,
+          );
+        });
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(container.textContent).not.toContain('taking a while');
+        await act(async () => { await vi.advanceTimersByTimeAsync(16_000); });
+        expect(container.textContent).toContain('The model is taking a while');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

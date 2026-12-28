@@ -4,6 +4,7 @@ import { describeRunStatus } from '../workspace/runStatus';
 describe('describeRunStatus', () => {
   it('announces working, reconnecting and terminal states distinctly', () => {
     expect(describeRunStatus({ isRunning: true })).toBe('Agent is working.');
+    expect(describeRunStatus({ isRunning: true, takingAWhile: true })).toBe('The model is taking a while.');
     expect(describeRunStatus({ isRunning: true, reconnecting: { attempt: 2, max: 5 } })).toMatch(/Reconnecting, attempt 2 of 5/);
     expect(describeRunStatus({ isRunning: false, sessionStatus: 'cancelled' })).toBe('Run cancelled.');
     expect(describeRunStatus({ isRunning: false, sessionStatus: 'blocked' })).toMatch(/error/);
