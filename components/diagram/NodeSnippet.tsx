@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { Code } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Code, EyeOff } from 'lucide-react';
+import { IconButton } from '@/components/ui';
 import type { IRNode } from '@/lib/ir/types';
 import type { SnippetLine } from '@/lib/diagram-drift/snippet';
 import { useDiagramStore } from '@/lib/state/store';
@@ -50,14 +50,10 @@ export function NodeSnippet({ node }: { node: IRNode }) {
               </div>
             ))}
           </pre>
-          <Button tone="plain" icon={Code} onClick={() => setLines(null)}>
-            Hide code
-          </Button>
+          <IconButton icon={EyeOff} label="Hide code" tip="Hide code" onClick={() => setLines(null)} />
         </>
       ) : (
-        <Button tone="plain" icon={Code} busy={busy} onClick={() => void show()}>
-          Show code
-        </Button>
+        <IconButton icon={Code} label="Show code" tip="Show code" busy={busy} onClick={() => void show()} />
       )}
       {error && <p role="status" className="text-[13px] text-danger">{error}</p>}
     </div>
