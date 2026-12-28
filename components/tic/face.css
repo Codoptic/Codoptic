@@ -1,0 +1,67 @@
+/* Tic's face. Only transform and opacity move, so it costs nothing on a phone. */
+.tic-face {
+  overflow: visible;
+  flex: none;
+}
+.tic-face[data-state='asleep'] { opacity: 0.65; }
+.tic-face .tf-ring { opacity: 0.35; }
+.tic-face .tf-body,
+.tic-face .tf-eyes,
+.tic-face .tf-eye,
+.tic-face .tf-ring,
+.tic-face .tf-tuft,
+.tic-face .tf-dots circle,
+.tic-face .tf-z {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.tic-face .tf-moons { transform-origin: 32px 33px; }
+.tic-face .tf-hand { transform-origin: 32px 20px; }
+.tic-face[data-state='asking'] .tf-body { transform: rotate(-7deg); }
+.tic-face[data-state='thinking'] .tf-eyes { transform: translate(2px, -2px); }
+
+@media (prefers-reduced-motion: no-preference) {
+  .tic-face .tf-body { animation: tf-breathe 4.2s ease-in-out infinite; }
+  .tic-face .tf-eye { animation: tf-blink 5.3s ease-in-out infinite; }
+  .tic-face[data-look='orbit'] .tf-moons { animation: tf-spin 14s linear infinite; }
+
+  .tic-face[data-state='listening'] .tf-ring { animation: tf-ripple 1.4s ease-out infinite; }
+  .tic-face[data-state='listening'] .tf-body { animation: tf-lean 1.4s ease-in-out infinite; }
+
+  .tic-face[data-state='thinking'] .tf-eyes { animation: tf-look 2.6s ease-in-out infinite; }
+  .tic-face[data-state='thinking'] .tf-tuft,
+  .tic-face[data-state='thinking'] .tf-hand { animation: tf-wag 1.1s ease-in-out infinite; }
+  .tic-face[data-state='thinking'] .tf-dots circle { animation: tf-pop 1.2s ease-in-out infinite; }
+  .tic-face[data-state='thinking'] .tf-dots circle:nth-child(2) { animation-delay: 0.2s; }
+  .tic-face[data-state='thinking'] .tf-dots circle:nth-child(3) { animation-delay: 0.4s; }
+  .tic-face[data-state='thinking'][data-look='orbit'] .tf-moons { animation-duration: 2.4s; }
+
+  .tic-face[data-state='working'] .tf-body { animation: tf-bob 0.9s ease-in-out infinite; }
+  .tic-face[data-state='working'] .tf-hand { animation: tf-tick 0.9s steps(1) infinite; }
+  .tic-face[data-state='working'] .tf-tuft { animation: tf-wag 0.9s ease-in-out infinite; }
+  .tic-face[data-state='working'][data-look='orbit'] .tf-moons { animation-duration: 1.4s; }
+
+  .tic-face[data-state='asking'] .tf-body { animation: tf-tilt 2s ease-in-out infinite; }
+  .tic-face[data-state='asking'] .tf-ring { animation: tf-ripple 2s ease-out infinite; }
+
+  .tic-face[data-state='done'] .tf-body { animation: tf-hop 0.6s ease-out 1; }
+  .tic-face[data-state='done'] .tf-eye { animation: none; }
+
+  .tic-face[data-state='asleep'] .tf-body { animation: tf-breathe 6s ease-in-out infinite; }
+  .tic-face[data-state='asleep'] .tf-moons { animation-play-state: paused; }
+  .tic-face[data-state='asleep'] .tf-z { animation: tf-drift 3s ease-in-out infinite; }
+}
+
+@keyframes tf-breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.035, 0.975); } }
+@keyframes tf-blink { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.12); } }
+@keyframes tf-spin { to { transform: rotate(360deg); } }
+@keyframes tf-ripple { 0% { opacity: 0.7; transform: scale(0.85); } 100% { opacity: 0; transform: scale(1.25); } }
+@keyframes tf-lean { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes tf-look { 0%, 100% { transform: translate(-3px, -2px); } 50% { transform: translate(3px, -2px); } }
+@keyframes tf-wag { 0%, 100% { transform: rotate(-12deg); } 50% { transform: rotate(12deg); } }
+@keyframes tf-pop { 0%, 100% { opacity: 0.25; transform: scale(0.7); } 40% { opacity: 1; transform: scale(1); } }
+@keyframes tf-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
+@keyframes tf-tick { 0% { transform: rotate(-28deg); } 50% { transform: rotate(28deg); } }
+@keyframes tf-tilt { 0%, 100% { transform: rotate(-7deg); } 50% { transform: rotate(7deg); } }
+@keyframes tf-hop { 0% { transform: translateY(0) scale(1); } 40% { transform: translateY(-7px) scale(0.96, 1.05); } 100% { transform: translateY(0) scale(1); } }
+@keyframes tf-drift { 0% { opacity: 0; transform: translate(-3px, 3px); } 50% { opacity: 1; } 100% { opacity: 0; transform: translate(3px, -4px); } }

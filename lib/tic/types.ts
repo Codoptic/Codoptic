@@ -121,6 +121,8 @@ export interface TicSettings {
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
+  /** Which face the Tic wears; 'tick' when unset. */
+  look?: 'tick' | 'orbit' | 'pip';
   /** Tic does nothing by itself and answers nothing until turned back on. */
   paused?: boolean;
   /** Which of Tic's own messages may buzz the phone; all, when unset. */
