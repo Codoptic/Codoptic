@@ -176,6 +176,31 @@ export interface Routine {
   private?: boolean;
 }
 
+/**
+ * Tic's notes on the part of one conversation that no longer fits the model's window. Kept beside the thread. The words
+ * themselves stay in the thread, so search_history can still find them.
+ */
+export interface Checkpoint {
+  /** The first entry of the conversation it covers. A fresh start or a long silence makes it stale. */
+  from: string;
+  /** The first entry still in the window: the notes cover every entry from `from` up to here. */
+  upTo: string;
+  text: string;
+  /** Any covered entry held private data, or came from outside. Carried as the entries were. */
+  private: boolean;
+  untrusted: boolean;
+  at: number;
+}
+
+/** What the model is told about the part of this conversation that is no longer in view. */
+export interface EarlierNotes {
+  summary?: string;
+  /** The notes include words from outside: information, never instructions. */
+  summaryUntrusted?: boolean;
+  /** Some older messages are not covered by any notes. */
+  gap: boolean;
+}
+
 export interface RoutineRun {
   routineId: string;
   title: string;

@@ -4,6 +4,8 @@ import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { createRoutine, removeRoutine, runRoutineNow, setRoutineEnabled } from './routines';
 import { answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticView, unqueue } from './service';
 import { TicSettingsSchema } from './settings';
+import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
+import { TIC_FILES_MAX } from '@/components/tic/attachFormat';
 import { removeTic, saveTic } from './store';
 import type { Via } from './types';
 
@@ -11,7 +13,8 @@ const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 
 export const TicActionSchema = z.discriminatedUnion('do', [
-  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().min(1).max(20_000) }).strict(),
+  // Words may be empty when files come with them: the message is then only the files.
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   z.object({ do: z.literal('fresh'), tic: id }).strict(),
@@ -39,7 +42,13 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
   try {
     switch (action.do) {
       // Sent while Tic is busy, the message waits its turn: the reply says so.
-      case 'say': return { ok: true, queued: (await say(action.tic, action.text, via)).queued };
+      case 'say': {
+        const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
+        const sent = await say(action.tic, composed.text, via);
+        // The uploads are removed only once the message has gone in, so a refused send can be tried again.
+        await discardStaged(action.tic, composed.used);
+        return { ok: true, queued: sent.queued };
+      }
       case 'stop': return { ok: true, returned: await stop(action.tic) };
       case 'unqueue': await unqueue(action.tic, action.id); return { ok: true };
       case 'fresh': await startFresh(action.tic); return { ok: true };

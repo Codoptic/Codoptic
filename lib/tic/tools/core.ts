@@ -285,24 +285,28 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
     {
       spec: spec(
         'search_history',
-        'Search earlier words in this conversation for any words given, ignoring capitals. Gives up to 10 matches, newest first, with their dates. Use it to find what was said or read earlier here.',
+        'Search every earlier word the person and Tic have exchanged, from this conversation and earlier ones, for any words given, ignoring capitals. Gives up to 10 matches, newest first, with their dates. Matches from an earlier conversation are marked so. Use it to find what was said or read before, including when the words are no longer in view.',
         { query: prop('string', 'Words to look for. Every word must appear in the entry.') },
         ['query'],
       ),
       describe: (): ToolAction => ({ kind: 'read' }),
-      // Only this conversation is searched: nothing from before a fresh start is sent to a model, and this result is.
+      // The whole thread is searched. Hits from earlier conversations are returned as data only: they are not put back
+      // into the prompt, and they carry the same private and outside flags as the entries they came from.
       run: async (input, { ticId }) => {
         const words = text(input.query, 300).toLowerCase().split(/\s+/).filter(Boolean);
         if (!words.length) return failed('Say what to search for.');
         try {
-          const found = segment(await readThread(ticId))
+          const thread = await readThread(ticId);
+          const current = new Set(segment(thread).map((entry) => entry.id));
+          const found = thread
             .filter((entry) => entry.text.trim() && words.every((word) => entry.text.toLowerCase().includes(word)))
             .slice(-HISTORY_MAX)
             .reverse();
-          if (!found.length) return { text: 'Nothing in this conversation matches.' };
+          if (!found.length) return { text: 'Nothing matches, in this conversation or earlier ones.' };
           const lines = found.map((entry) => {
             const when = new Date(entry.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
-            return `${when} · ${SPEAKER[entry.role]}: ${snippetAround(entry.text, words[0]!)}`;
+            const earlier = current.has(entry.id) ? '' : 'earlier conversation · ';
+            return `${when} · ${earlier}${SPEAKER[entry.role]}: ${snippetAround(entry.text, words[0]!)}`;
           });
           return {
             text: lines.join('\n'),

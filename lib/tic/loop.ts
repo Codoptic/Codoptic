@@ -11,6 +11,7 @@ import type { TicTool, ToolAction, ToolOutcome } from './tool';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
+import { refreshEarlier } from './checkpoint';
 
 export const MAX_STEPS = 16;
 
@@ -130,7 +131,6 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     // Memories from outside wait for the person to confirm them, so they are not put in the prompt.
     const memory = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private));
     const tasks = state.tasks.filter((task) => facts.private || !task.private);
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks });
     // A daily limit stops the model before it is called; approvals already given have run by now.
     const { dailyTokens, paused } = await readSettings(ticId);
     if (paused) return last;
@@ -139,6 +139,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     }
     // A stop that came while the reads above were running is honoured before the model is called.
     signal?.throwIfAborted();
+    // Notes on what has dropped out of the window. They take the flags of what they cover, and never stop the reply.
+    const earlier = await refreshEarlier(ticId, talk, deps.model, facts.private, signal);
+    signal?.throwIfAborted();
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, earlier });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];

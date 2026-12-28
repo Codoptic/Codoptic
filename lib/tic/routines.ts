@@ -7,13 +7,14 @@
  * or a Mac that slept is noticed at the next look. A slot is claimed (the next time is saved) before the run starts,
  * so a crash in the middle never runs the same slot twice.
  */
+import { createHash } from 'node:crypto';
 import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
 import { describeTiming, nextOccurrence, TimingSchema, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { processShared } from '@/lib/processShared';
-import { inTurn, listTics, newId, ticFolder } from './store';
+import { inTurn, listTics, newId, readState, readThread, ticFolder } from './store';
 import { readSettings } from './settings';
 import type { TicTool, ToolOutcome } from './tool';
 import { object, text } from './tool';
@@ -28,8 +29,14 @@ const MINUTE = 60_000;
 /** The longest sleep: a clock change or a Mac that slept is noticed within this. */
 const MAX_SLEEP_MS = MINUTE;
 const MIN_SLEEP_MS = 1_000;
-/** A slot this late or later is recorded as missed, not run. A check-in is never caught up, and an old brief is no use. */
-const LATE_LIMIT_MS: Record<Routine['kind'], number> = { checkin: 10 * MINUTE, brief: 2 * 60 * MINUTE, routine: 24 * 60 * MINUTE, reminder: 24 * 60 * MINUTE };
+/** A slot this late or later is recorded as missed, not run. Routines and reminders wait up to a day. */
+const LATE_LIMIT_MS = { routine: 24 * 60 * MINUTE, reminder: 24 * 60 * MINUTE };
+/** A slot this close to its time counts as on time, whatever the hour. */
+const ON_TIME_MS = 10 * MINUTE;
+/** Before this hour a brief missed while the Mac slept still runs once on waking. */
+const BRIEF_CATCH_UP_BEFORE = 12;
+/** Wait before the one retry of a background turn that failed in the model. Tests set it to 0. */
+export const RETRY_WAIT = { ms: 20_000 };
 const HISTORY_BYTES = 256 * 1024;
 const HISTORY_KEPT = 500;
 const FAILURE_LIMIT = 3;
@@ -44,6 +51,8 @@ interface Stored extends Routine { heldFor?: number | null }
 
 const routinesFile = (ticId: string) => path.join(ticFolder(ticId), 'routines.json');
 const historyFile = (ticId: string) => path.join(ticFolder(ticId), 'routine-history.jsonl');
+/** The digest of what each check-in last saw, by routine id. Only a digest: the words stay in the thread. */
+const looksFile = (ticId: string) => path.join(ticFolder(ticId), 'checkin-looks.json');
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : 'It could not be done.');
 
@@ -134,7 +143,14 @@ const watchList = (watches: string[]) => (watches.length ? watches.join('; ') : 
 
 function briefInstruction(watches: string[]): string {
   const list = watchList(watches);
-  return `Give a short morning brief: today's tasks and reminders, anything waiting on the person, and news from these watches: ${list || 'none set, so leave the news out'}. Nothing else.`;
+  return [
+    'Give the morning brief in three short parts, in this order:',
+    '1. What needs you: open tasks, approvals and anything waiting on the person.',
+    '2. What was done since yesterday: what Tic did or finished since yesterday.',
+    '3. What is coming today: today\'s tasks, reminders and calendar items.',
+    `Add news only from these watches: ${list || 'none set, so leave the news out'}.`,
+    'Use only what the tools show you. If a part has nothing, say so in a few words. Invent nothing.',
+  ].join(' ');
 }
 
 function checkinInstruction(watches: string[]): string {
@@ -142,17 +158,83 @@ function checkinInstruction(watches: string[]): string {
   return `Look at ${list ? `these watches: ${list}, and` : ''} the open tasks. If nothing needs the person, call nothing_to_report. Otherwise say it in at most three lines.`;
 }
 
+/** Whether a day's calendar date is the same as another's, on this Mac. */
+function sameDay(a: number, b: number): boolean {
+  const x = new Date(a);
+  const y = new Date(b);
+  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate();
+}
+
+/**
+ * Whether a slot due at `due` may still run now that the Mac is awake. A brief runs on the same day, before noon;
+ * a check-in runs on the same day (its hours are checked after this). Each slot runs once, never several times over.
+ */
+function catchUpAllowed(kind: Routine['kind'], due: number, now: number): boolean {
+  if (kind === 'routine' || kind === 'reminder') return now - due < LATE_LIMIT_MS[kind];
+  if (!sameDay(due, now)) return false;
+  if (kind === 'brief') return now - due < ON_TIME_MS || new Date(now).getHours() < BRIEF_CATCH_UP_BEFORE;
+  return true;
+}
+
+/**
+ * A digest of what a check-in would see that can be read without a model: open tasks, approvals waiting, and the
+ * newest words from the person or from outside. Changes to any of these change the digest.
+ */
+async function inputsDigest(ticId: string): Promise<string> {
+  const state = await readState(ticId);
+  const thread = await readThread(ticId);
+  const open = state.tasks.filter((task) => task.status !== 'done').map((task) => [task.id, task.status, task.updatedAt]);
+  const waiting = state.approvals.filter((item) => item.status === 'waiting').map((item) => item.id);
+  const incoming = [...thread].reverse().find((entry) => entry.role === 'you' || entry.role === 'note');
+  return createHash('sha256').update(JSON.stringify({ open, waiting, incoming: incoming?.id ?? null })).digest('hex');
+}
+
+async function readLooks(ticId: string): Promise<Record<string, string>> {
+  try {
+    return JSON.parse(await readFile(looksFile(ticId), 'utf8')) as Record<string, string>;
+  } catch {
+    // A missing or damaged digest only means the next check-in runs; nothing is lost.
+    return {};
+  }
+}
+
+function saveLook(ticId: string, id: string, digest: string): Promise<void> {
+  return inTurn(looksFile(ticId), async () => {
+    const looks = await readLooks(ticId);
+    looks[id] = digest;
+    await writeFileAtomic(looksFile(ticId), `${JSON.stringify(looks)}\n`, 0o600);
+  });
+}
+
 /** Runs one routine and records it. A failure counts towards the limit; a run that works starts the count again. */
-async function executeRun(ticId: string, routine: Routine, run: RunRoutine): Promise<RoutineRun> {
+async function executeRun(ticId: string, routine: Routine, run: RunRoutine, scheduled = false): Promise<RoutineRun> {
   const started = Date.now();
+  let note: string | undefined;
+  let digest: string | null = null;
+  if (routine.kind === 'checkin' && scheduled) {
+    // Watches are words read by the model, so nothing cheap shows whether they changed: those check-ins always run.
+    if ((await readSettings(ticId)).watches.length) {
+      note = 'Watches are read by the model, so this check-in was not checked for unchanged input.';
+    } else {
+      digest = await inputsDigest(ticId);
+      if ((await readLooks(ticId))[routine.id] === digest) {
+        const row = await countFailure(ticId, routine.id, { routineId: routine.id, title: routine.title, at: started, outcome: 'skipped', note: 'Nothing new since the last check-in, so the model was not called.' });
+        await appendRun(ticId, row);
+        return row;
+      }
+    }
+  }
   let result: { outcome: RoutineRun['outcome']; note?: string };
   try {
     result = await run(ticId, routine);
   } catch (error) {
     result = { outcome: 'failed', note: messageOf(error) };
   }
-  let row: RoutineRun = { routineId: routine.id, title: routine.title, at: started, outcome: result.outcome, ...(result.note ? { note: result.note } : {}) };
+  const shown = result.note ?? note;
+  let row: RoutineRun = { routineId: routine.id, title: routine.title, at: started, outcome: result.outcome, ...(shown ? { note: shown } : {}) };
   row = await countFailure(ticId, routine.id, row);
+  // Saved only after a run that worked, so a failed check-in is looked at again rather than skipped.
+  if (digest && (row.outcome === 'ran' || row.outcome === 'nothing')) await saveLook(ticId, routine.id, digest);
   await appendRun(ticId, row);
   return row;
 }
@@ -238,7 +320,7 @@ export async function removeRoutine(ticId: string, id: string): Promise<void> {
 export async function runRoutineNow(ticId: string, id: string, run: RunRoutine): Promise<RoutineRun> {
   const record = (await readRecords(ticId)).find((item) => item.id === id);
   if (!record) throw new Error('That routine is gone.');
-  return executeRun(ticId, publicOf(record), run);
+  return executeRun(ticId, publicOf(record), run, false);
 }
 
 /** Newest first. A damaged line is left out; the rest stays readable. */
@@ -326,7 +408,7 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
       // Something asked for once is not thrown away by a pause: it waits for the pause to end.
       if (paused && record.timing.kind === 'once') continue;
       if (paused) { log('skipped', 'Paused by you.'); advance(); continue; }
-      if (now - due >= LATE_LIMIT_MS[record.kind]) { log('missed', 'The Mac was off or asleep at the time.'); advance(); continue; }
+      if (!catchUpAllowed(record.kind, due, now)) { log('missed', 'The Mac was off or asleep at the time.'); advance(); continue; }
       // Check-ins only look inside their hours; outside them the slot passes without a row.
       const inHours = record.kind !== 'checkin' || (settings.checkin !== null && inSpan(minuteOf(now), settings.checkin.from, settings.checkin.to));
       if (!inHours) { advance(); continue; }
@@ -384,7 +466,7 @@ async function pass(state: SchedulerState): Promise<number | null> {
     try {
       const settings = await readSettings(tic.id);
       const claimed = await claimDue(tic.id, now, paused || Boolean(settings.paused), settings);
-      for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run).then(() => undefined));
+      for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run, true).then(() => undefined));
       if (claimed.wake !== null) wake = wake === null ? claimed.wake : Math.min(wake, claimed.wake);
     } catch (error) {
       console.error('[tic] routines could not be checked:', messageOf(error));

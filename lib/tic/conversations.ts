@@ -2,6 +2,7 @@
  * The person's conversations, read from the one saved thread. A conversation ends when the person starts fresh or after a
  * long silence (the same rule the model uses), so the list and the model always agree about where one begins.
  */
+import { splitAttachedText } from '@/components/tic/attachFormat';
 import { IDLE_MS } from './context';
 import type { Entry } from './types';
 
@@ -43,10 +44,12 @@ export function pastConversations(entries: readonly Entry[]): PastConversation[]
     .slice(0, -1)
     .map((group) => {
       const shown = visibleEntries(group);
-      const first = group.find((entry) => entry.role === 'you');
+      // A message with files is kept as a note, so it is found by its files as well: what the person typed names it.
+      const first = group.find((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached));
+      const words = first ? splitAttachedText(first.text) : undefined;
       return {
         id: group[0]!.id,
-        title: (first?.text.trim() || 'Earlier conversation').slice(0, TITLE_MAX),
+        title: (words?.words.trim() || words?.files[0]?.name || 'Earlier conversation').slice(0, TITLE_MAX),
         at: group.at(-1)!.at,
         count: shown.length,
       };

@@ -2,9 +2,10 @@
  * Which model reads a step. A conversation holding the person's private data goes only to a model on this Mac
  * (decided 28 Dec 2026); there is no falling back to a cloud model when the local one is not running.
  */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { chatTurnWithToolsStream, type ProviderSession } from '@/lib/agent/providers';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
-import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
+import { getProviderDefaultModel, getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { detectServers } from '@/lib/local-models/probe';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { TicModel } from './loop';
@@ -32,20 +33,30 @@ export async function localSession(choice: LocalChoice = {}): Promise<ProviderSe
   return { id: 'local', model, endpoint: server.baseUrl, apiKey: '', thinking: false };
 }
 
-export function cloudSession(): ProviderSession {
-  return { id: 'freerouter', model: getProviderDefaultModel('freerouter'), apiKey: resolveProviderApiKey('freerouter') };
+/** Set while a background turn (brief, check-in, routine) runs, so its model calls can take the cheaper route. */
+const backgroundTurn = new AsyncLocalStorage<boolean>();
+
+/** Runs `work` as a background turn. Only the model choice changes; private turns still stay on this Mac. */
+export function inBackground<T>(work: () => Promise<T>): Promise<T> {
+  return backgroundTurn.run(true, work);
+}
+
+/** The cloud model: the default, or Codoptic's fast route for background turns (the one it already uses for background roles). */
+export function cloudSession(background = false): ProviderSession {
+  const model = background ? getProviderFastModel('freerouter', getProviderDefaultModel('freerouter')) : getProviderDefaultModel('freerouter');
+  return { id: 'freerouter', model, apiKey: resolveProviderApiKey('freerouter') };
 }
 
 export interface ModelChoice {
   local: () => Promise<ProviderSession | null>;
-  cloud: () => ProviderSession;
+  cloud: (background: boolean) => ProviderSession;
   /** Words as they are written, for the screen. */
   onDelta?: (delta: string) => void;
 }
 
 export function ticModel({ local, cloud, onDelta }: ModelChoice): TicModel {
   return async (messages, tools, facts, signal): Promise<AssistantTurn> => {
-    const session = facts.private ? await local() : cloud();
+    const session = facts.private ? await local() : cloud(backgroundTurn.getStore() === true);
     // Checked here too, not only where the session is found: private words never leave this Mac.
     if (!session || (facts.private && !LOOPBACK.test(session.endpoint ?? ''))) throw new NoLocalModel();
     let turn: AssistantTurn | null = null;

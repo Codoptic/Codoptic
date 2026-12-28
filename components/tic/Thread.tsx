@@ -1,12 +1,13 @@
 'use client';
 
-import { Check, Lock, Pencil, RotateCw, TriangleAlert } from 'lucide-react';
+import { Check, FileText, Lock, Pencil, RotateCw, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { CopyButton } from '@/components/phone/MessageActions';
 import { ReadAloud, Words } from '@/components/phone/parts';
 import { choiceOpen, lastIndexWhere } from './liveState';
 import { clockOf, dayOf, VIA_WORDS } from './labels';
+import { splitAttachedText } from './attachFormat';
 import type { ChoiceEntry, Choices } from './liveTypes';
 
 export interface ThreadActions {
@@ -24,7 +25,9 @@ export interface ThreadActions {
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
 export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: ChoiceEntry[] }) {
   const newestTic = lastIndexWhere(entries, 'tic');
-  const lastYou = entries.filter((entry) => entry.role === 'you').at(-1)?.text ?? null;
+  // The last thing the person sent. Its file contents are not shown or sent again, so Try again is not offered for it.
+  const sent = entries.filter((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached)).at(-1);
+  const lastYou = sent && !splitAttachedText(sent.text).attached ? sent.text : null;
   const shown = entries.filter((entry) => entry.role !== 'tool');
   return (
     <>
@@ -50,7 +53,10 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
 }
 
 function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; tryAgain: string | null; choices: Choices | null }) {
-  if (entry.role === 'note') {
+  // A message with files is written as a note for the model, but the person sent it: it is shown as their own words.
+  const parts = entry.role === 'tic' ? null : splitAttachedText(entry.text);
+  const attached = parts?.attached === true;
+  if (entry.role === 'note' && !attached) {
     return (
       <p className={`mx-auto max-w-xs text-center text-[13px] leading-5 ${entry.failed ? 'text-danger' : 'text-ink-400'}`}>
         {entry.failed && <TriangleAlert size={14} aria-hidden className="mr-1 inline align-[-2px]" />}
@@ -58,31 +64,53 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
       </p>
     );
   }
-  const yours = entry.role === 'you';
+  const yours = entry.role === 'you' || attached;
+  // The typed words only: a file's contents stay out of the bubble, Edit and Copy.
+  const words = parts && attached ? parts.words : entry.text;
+  const files = parts && attached ? parts.files : [];
   const who = yours ? 'You said' : `${actions.name} said`;
-  const meta = [clockOf(entry.at), entry.via && VIA_WORDS[entry.via], entry.private ? 'Read only on this Mac' : null, entry.untrusted ? 'Words from someone else' : null].filter(Boolean).join(' · ');
+  const meta = [
+    clockOf(entry.at),
+    entry.via && VIA_WORDS[entry.via],
+    entry.private ? 'Read only on this Mac' : null,
+    attached ? 'Files read as information only' : entry.untrusted ? 'Words from someone else' : null,
+  ].filter(Boolean).join(' · ');
   return (
     <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>
       {/* Your words as typed; Tic's with their formatting. No picture is ever loaded: its address could carry data out. */}
-      <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'whitespace-pre-wrap rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
-        <span className="sr-only">{who}: </span>
-        {yours ? entry.text : <Words text={entry.text} showAddress />}
-      </div>
+      {(words || !files.length) && (
+        <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'whitespace-pre-wrap rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
+          <span className="sr-only">{who}: </span>
+          {yours ? words : <Words text={words} showAddress />}
+        </div>
+      )}
+      {files.length > 0 && (
+        <ul aria-label="Files you sent" className="mt-1.5 flex max-w-[86%] flex-wrap justify-end gap-1.5">
+          {files.map((file, index) => (
+            <li key={`${index}-${file.name}`} className="flex min-h-11 max-w-full items-center gap-2 rounded-xl border border-ink-600 bg-ink-900 px-3 text-[13px] text-ink-200">
+              <FileText size={16} aria-hidden className="shrink-0 text-accent" />
+              <span className="min-w-0 truncate">{file.name}</span>
+              <span className="shrink-0 text-ink-400">{file.kb} KB</span>
+              {file.unread && <span className="shrink-0 text-warn">Not read</span>}
+            </li>
+          ))}
+        </ul>
+      )}
       <div className={`flex max-w-full flex-wrap items-center gap-x-1 ${yours ? 'justify-end' : ''}`}>
         <p className="flex min-w-0 items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
           {entry.private && <Lock size={12} aria-hidden />}
           <span>{meta}</span>
         </p>
-      {!actions.readOnly && (
-        <div className="flex flex-wrap items-center">
-          <CopyButton text={entry.text} label={yours ? 'Copy message' : 'Copy reply'} />
-          {yours && actions.onEdit && <IconButton icon={Pencil} label="Edit this message" tip="Edit" tone="change" className="!h-11 !w-11" onClick={() => actions.onEdit?.(entry.text)} />}
-          {!yours && <ReadAloud text={entry.text} />}
-          {!yours && tryAgain && actions.onRetry && (
-            <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
-          )}
-        </div>
-      )}
+        {!actions.readOnly && (
+          <div className="flex flex-wrap items-center">
+            <CopyButton text={words} label={yours ? 'Copy message' : 'Copy reply'} />
+            {yours && actions.onEdit && !attached && <IconButton icon={Pencil} label="Edit this message" tip="Edit" tone="change" className="!h-11 !w-11" onClick={() => actions.onEdit?.(words)} />}
+            {!yours && <ReadAloud text={words} />}
+            {!yours && tryAgain && actions.onRetry && (
+              <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
+            )}
+          </div>
+        )}
       </div>
       {choices && <Choose choices={choices} onChoose={actions.onChoose} onOwnAnswer={actions.onOwnAnswer} />}
     </div>

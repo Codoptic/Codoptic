@@ -45,11 +45,15 @@ describe('search_history', () => {
     expect(plain.untrusted).toBeUndefined();
   });
 
-  it('does not search anything from before a fresh start', async () => {
+  it('searches earlier conversations too, and marks each hit from one with its date', async () => {
     const { id } = await firstTic();
     await appendEntry(id, { role: 'you', text: 'The old secret plan', via: 'phone' });
     await appendEntry(id, { role: 'note', text: 'Started a new conversation.', fresh: true });
-    expect((await search(id, 'secret')).text).toBe('Nothing in this conversation matches.');
+    await appendEntry(id, { role: 'you', text: 'A new secret note', via: 'phone' });
+    const [newest, older] = (await search(id, 'secret')).text.split('\n');
+    expect(newest).not.toContain('earlier conversation');
+    expect(older).toContain('earlier conversation');
+    expect(older).toMatch(/\d{4}/);
   });
 
   it('keeps each snippet short, and says nothing when no word matches', async () => {
@@ -57,7 +61,7 @@ describe('search_history', () => {
     await appendEntry(id, { role: 'you', text: `Harbour ${'filler text '.repeat(200)}`, via: 'phone' });
     const [line] = (await search(id, 'harbour')).text.split('\n');
     expect(line!.length).toBeLessThan(300);
-    expect((await search(id, 'zebra')).text).toBe('Nothing in this conversation matches.');
+    expect((await search(id, 'zebra')).text).toBe('Nothing matches, in this conversation or earlier ones.');
     expect((await tool().run({ query: '   ' }, { ticId: id, via: 'phone' })).failed).toBe(true);
   });
 });

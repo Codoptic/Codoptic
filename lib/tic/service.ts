@@ -1,5 +1,6 @@
 /** What the screens and channels use: one place that puts Tic's model, tools and records together. */
 import { ensureLocalModel, LOCAL_PORT } from './localServer';
+import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { mcpTools } from './connectors/mcp';
@@ -7,9 +8,9 @@ import type { TicTool } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
-import { cloudSession, localSession, NoLocalModel, ticModel } from './model';
+import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
-import { listRoutines, readRoutineHistory, routineTools, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from './routines';
+import { listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from './routines';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, readState, readThread, updateState } from './store';
 import { busy, changed, endTurn, liveDelta, liveOf, startTurn, stopTurn, type LiveSnapshot, type LiveTurn } from './live';
@@ -161,7 +162,8 @@ async function drain(ticId: string): Promise<void> {
     });
     if (!next) return;
     const prepared = await deps(ticId);
-    await turn(ticId, (signal) => runTic(ticId, { text: next.text, via: next.via }, prepared, signal));
+    // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
+    await turn(ticId, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text) }, prepared, signal));
     await learnLater(ticId);
   }
 }
@@ -173,7 +175,7 @@ function afterTurn(ticId: string): void {
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
 export async function say(ticId: string, message: string, via: Via): Promise<{ queued: boolean }> {
-  const words = message.trim().slice(0, 20_000);
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
   if (busy(ticId)) {
@@ -187,7 +189,7 @@ export async function say(ticId: string, message: string, via: Via): Promise<{ q
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, async (signal) => runTic(ticId, { text: words, via }, await deps(ticId), signal));
+    await turn(ticId, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words) }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -320,6 +322,23 @@ export const finishTask = (ticId: string, id: string, done: boolean) => updateSt
 });
 export const removeTask = (ticId: string, id: string) => updateState(ticId, (state) => { state.tasks = state.tasks.filter((item) => item.id !== id); });
 
+/**
+ * One background turn (brief, check-in or routine), with its model call on the background route. When the model failed
+ * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
+ * already did is not repeated.
+ */
+async function backgroundTurn(ticId: string, routine: Routine): Promise<Entry | null> {
+  const started = Date.now();
+  const once = () => inBackground(() => ask(ticId, routine.instruction, routine.kind === 'checkin' ? 'checkin' : 'routine', { private: routine.private }));
+  const reply = await once();
+  if (reply) return reply;
+  const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
+  const changed = (await readAudit(ticId, 200)).some((row) => row.at >= started);
+  if (!modelFailed || changed) return null;
+  if (RETRY_WAIT.ms > 0) await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT.ms));
+  return once();
+}
+
 export const runRoutine: RunRoutine = async (ticId, routine) => {
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'reminder') {
@@ -330,7 +349,7 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   }
   const notice: Notice = routine.kind === 'brief' ? 'brief' : routine.kind === 'checkin' ? 'checkin' : 'routine';
   const started = Date.now();
-  const reply = await ask(ticId, routine.instruction, routine.kind === 'checkin' ? 'checkin' : 'routine', { private: routine.private });
+  const reply = await backgroundTurn(ticId, routine);
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
   // Saying there is nothing is a tool call, so no words have to be matched.
   if ((await readThread(ticId)).some((entry) => entry.at >= started && entry.toolName === 'nothing_to_report')) return { outcome: 'nothing' };

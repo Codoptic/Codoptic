@@ -165,15 +165,15 @@ describe('scheduler', () => {
     expect(run.mock.calls[0]?.[1].private).toBe(true);
   });
 
-  it('does not catch up a check-in that fell due while the Mac slept', async () => {
+  it('catches up a check-in once when the Mac wakes the same day inside its hours', async () => {
     await saveSettings(ticId, { checkin: { everyMinutes: 60, from: '08:00', to: '20:00' } });
     await syncBuiltInRoutines(ticId);
     vi.setSystemTime(at(2026, 6, 10, 11, 30));
     const run = vi.fn<RunRoutine>(ok);
     stop = await startTicScheduler(run);
     await settleRoutineRuns();
-    expect(run).not.toHaveBeenCalled();
-    expect((await readRoutineHistory(ticId)).map((row) => row.outcome)).toEqual(['missed']);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect((await readRoutineHistory(ticId)).map((row) => row.outcome)).toEqual(['ran']);
   });
 
   it('turns a routine off after three failures in a row and says why', async () => {

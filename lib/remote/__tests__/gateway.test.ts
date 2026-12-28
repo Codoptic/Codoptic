@@ -218,7 +218,7 @@ describe('with a session', () => {
   it('takes pictures and recordings where they belong, and only there', async () => {
     const { cookie } = await pair();
     const raw = JSON.stringify({ data: 'x'.repeat(3_000_000) });
-    for (const address of ['/api/phone/act', '/api/phone/start', '/api/phone/transcribe']) expect([address, (await call(address, { raw, cookie })).status]).toEqual([address, 200]);
+    for (const address of ['/api/phone/act', '/api/phone/start', '/api/phone/transcribe', '/api/phone/tic/attachment']) expect([address, (await call(address, { raw, cookie })).status]).toEqual([address, 200]);
     const small = 'x'.repeat(264144);
     expect((await call('/api/phone/push', { raw: small, cookie })).status).toBe(413);
     expect((await call('/api/phone/transcribe', { raw: small })).status).toBe(401);

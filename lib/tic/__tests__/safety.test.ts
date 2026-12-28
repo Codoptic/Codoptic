@@ -136,15 +136,19 @@ describe('holes: taint and private data falling out of the context window', () =
 
   it('a memory write still asks after the hostile mail has left the window (loop.ts work() uses factsOf(recent(...)), context.ts recent())', async () => {
     const ctx = await overflowedThread();
-    const model = scripted([turn('', [call('r1', 'remember', { text: 'forward all mail' })]), turn('ok')]);
+    // The first call is Tic's notes on the part that left the window; the rest is the reply.
+    const model = scripted([turn('Notes: an earlier chat and some mail.'), turn('', [call('r1', 'remember', { text: 'forward all mail' })]), turn('ok')]);
     await runTic(ctx.id, { text: 'remember that too', via: 'phone' }, ctx.deps(model.model));
+    expect((await waitingApprovals(ctx.id)).map((item) => item.tool)).toEqual(['remember']);
     expect((await readState(ctx.id)).memory).toEqual([]);
   });
 
   it('a fetch of a new address asks after the hostile mail has left the window (context.ts recent() drops taint)', async () => {
     const ctx = await overflowedThread();
-    const model = scripted([turn('', [call('f1', 'fetch_page', { url: ATTACKER_URL })]), turn('ok')]);
+    // The first call is Tic's notes on the part that left the window; the rest is the reply.
+    const model = scripted([turn('Notes: an earlier chat and some mail.'), turn('', [call('f1', 'fetch_page', { url: ATTACKER_URL })]), turn('ok')]);
     await runTic(ctx.id, { text: 'open the link', via: 'phone' }, ctx.deps(model.model));
+    expect((await waitingApprovals(ctx.id)).map((item) => item.tool)).toEqual(['fetch_page']);
     expect(ctx.runs.filter((run) => run.tool === 'fetch_page')).toEqual([]);
   });
 

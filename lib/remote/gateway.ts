@@ -22,7 +22,7 @@ const AUTH_BODY = 64 * 1024;
 const API_BODY = 256 * 1024;
 /** A message with up to five pictures, or one recording, as base64 inside JSON. Only an unlocked phone gets this far. */
 const MEDIA_BODY = 15 * 1024 * 1024;
-const MEDIA = /^\/api\/phone\/transcribe$/;
+const MEDIA = /^\/api\/phone\/(transcribe|tic\/attachment)$/;
 /** A message may carry five pictures and five files of up to 10 MB each, as base64 inside JSON. Only start and act take this. */
 const MESSAGE_BODY = 90 * 1024 * 1024;
 /** A file edited on the phone, sent whole. */
@@ -51,7 +51,7 @@ const APP_GET = [
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
   // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.

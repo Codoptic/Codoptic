@@ -7,7 +7,7 @@ import { randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
-import type { Choices, Entry, TicProfile, TicState } from './types';
+import type { Checkpoint, Choices, Entry, TicProfile, TicState } from './types';
 import { changed } from './live';
 
 export function ticRoot(): string {
@@ -147,4 +147,14 @@ export async function readThread(id: string): Promise<Entry[]> {
     try { entries.push(JSON.parse(line) as Entry); } catch { /* skip */ }
   }
   return entries;
+}
+
+const checkpointFile = (id: string) => path.join(ticFolder(id), 'checkpoint.json');
+
+/** Tic's notes on the older part of its conversation, beside the thread. Null until a window has moved. */
+export const readCheckpoint = (id: string): Promise<Checkpoint | null> => readJson<Checkpoint | null>(checkpointFile(id), null);
+
+export function writeCheckpoint(id: string, checkpoint: Checkpoint): Promise<void> {
+  const file = checkpointFile(id);
+  return inTurn(file, () => writeJson(file, checkpoint));
 }

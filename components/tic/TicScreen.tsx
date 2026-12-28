@@ -8,6 +8,9 @@ import { Button, ErrorLine, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
+import { useAttachDraft, type Stage } from './attachDraft';
+import { attachedLabel } from './attachFormat';
+import type { Routine } from '@/lib/tic/types';
 import { Header, type PanelTab } from './Header';
 import { History } from './History';
 import { type FaceLook } from './Face';
@@ -39,6 +42,20 @@ interface Unsent {
   error: string;
   /** The words are back in the box. */
   restored: boolean;
+  /** The files went with the words, and are still in the tray. */
+  files: boolean;
+}
+
+/** "Next check 3:00 pm", for the first check-in still to come; null when none is set. */
+export function nextCheckWords(routines: readonly Routine[], now: number): string | null {
+  const next = routines
+    .filter((routine) => routine.kind === 'checkin' && routine.enabled && routine.nextAt !== null && routine.nextAt >= now)
+    .sort((a, b) => a.nextAt! - b.nextAt!)[0];
+  if (!next) return null;
+  const when = new Date(next.nextAt!);
+  const time = when.toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' }).replace(/\s/g, ' ');
+  const sameDay = new Date(now).toDateString() === when.toDateString();
+  return `Next check ${sameDay ? time : `${when.toLocaleDateString('en-AU', { weekday: 'short' })} ${time}`}`;
 }
 
 /** Tic's own screen: the conversation, the box, approvals, history and the places behind them. Shared by the Mac page and the phone. */
@@ -66,6 +83,16 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const flash = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const ticId = view?.tic.id ?? null;
+
+  // On the phone each file is kept on the Mac at once, so the message only names it. On the Mac, files go with the message.
+  const stage = useCallback<Stage>(async (name, data) => {
+    if (!ticId) throw new Error('Tic is not ready yet. Try again.');
+    const response = await fetch(`${endpoint}/attachment?tic=${encodeURIComponent(ticId)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, data }) });
+    const body = (await response.json().catch(() => null)) as { ok?: boolean; error?: string; id?: string; name?: string; kind?: 'pdf' | 'text' | 'picture'; kb?: number } | null;
+    if (!response.ok || !body?.ok || !body.id || !body.name || !body.kind || !body.kb) throw new Error(body?.error ?? 'The file could not be attached.');
+    return { id: body.id, name: body.name, kind: body.kind, kb: body.kb };
+  }, [endpoint, ticId]);
+  const attach = useAttachDraft(endpoint === '/api/tic' ? null : stage);
 
   const setDraft = useCallback((text: string) => {
     draftNow.current = text;
@@ -148,19 +175,24 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   };
 
   // Sends the words at once, shown as Sending until Tic takes them. A refusal puts the words back and offers Try again.
-  const send = async (text: string, fromBox: boolean) => {
+  // Files go only with a message from the box; they stay in the tray until the message has been taken.
+  const send = async (text: string, fromBox: boolean, withFiles = fromBox) => {
+    const refs = withFiles ? attach.refs() : [];
+    if (!text && !refs.length) return;
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setUnsent(null);
     setNotice(null);
-    setPending((now) => [...now, { id, text }]);
+    setPending((now) => [...now, { id, text: text || 'Sending files' }]);
     if (fromBox) setDraft('');
-    const reply = await act({ do: 'say', tic: tic.id, text });
+    const reply = await act({ do: 'say', tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}) });
     setPending((now) => now.filter((item) => item.id !== id));
-    if (!reply.ok) {
-      const restored = fromBox && draftNow.current.trim() === '';
-      if (restored) setDraft(text);
-      setUnsent({ text, error: reply.error, restored });
+    if (reply.ok) {
+      if (refs.length) attach.clear();
+      return;
     }
+    const restored = fromBox && draftNow.current.trim() === '';
+    if (restored) setDraft(text);
+    setUnsent({ text, error: reply.error, restored, files: refs.length > 0 });
   };
 
   const answer = async (approval: Approval, yes: boolean, remember: boolean) => {
@@ -209,7 +241,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       {unsent && (
         <div role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-danger/50 bg-danger/10 px-4 py-2 text-[13px] leading-5 text-ink-100">
           <span className="min-w-0 flex-1">Not sent. {unsent.error}{unsent.restored ? ' Your words are back in the box.' : ''}</span>
-          <Button icon={RotateCw} tone="go" className="min-h-11 shrink-0" disabled={!reachable} onClick={() => void send(unsent.text, unsent.restored)}>Try again</Button>
+          <Button icon={RotateCw} tone="go" className="min-h-11 shrink-0" disabled={!reachable} onClick={() => void send(unsent.text, unsent.restored, unsent.files)}>Try again</Button>
           <IconButton icon={X} label="Dismiss" tip="Dismiss" className="!h-11 !w-11 shrink-0" onClick={() => setUnsent(null)} />
         </div>
       )}
@@ -226,12 +258,15 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         <History name={tic.name} conversations={view.conversations ?? []} load={loadConversation} onClose={() => setHistoryOpen(false)} />
       ) : (
         <>
+          {entries.length === 0 && nextCheckWords(view.routines, Date.now()) && (
+            <p className="shrink-0 px-4 pt-3 text-center text-[15px] leading-6 text-ink-300">{nextCheckWords(view.routines, Date.now())}</p>
+          )}
           <Conversation
             name={tic.name}
             entries={entries}
             approvals={view.approvals}
             pending={pending}
-            queued={queued}
+            queued={queued.map((item) => ({ ...item, text: attachedLabel(item.text) }))}
             live={live}
             busy={view.busy}
             slow={slow}
@@ -258,6 +293,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             busy={view.busy}
             live={reachable}
             transcribe={transcribe}
+            attach={attach}
             onSend={(text) => void send(text, true)}
             onStop={() => void stopTic()}
             onRecording={setRecording}
