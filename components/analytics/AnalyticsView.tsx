@@ -112,10 +112,10 @@ export function AnalyticsView({
     }
   };
 
-  const query = (days: number) => {
+  const query = (days: number, forAgent: string = agent) => {
     const q = new URLSearchParams({ days: String(days) });
     if (model) q.set('model', model);
-    if (agent) q.set('agent', agent);
+    if (forAgent) q.set('agent', forAgent);
     if (project) q.set('project', project);
     if (scope === 'own') q.set('scope', 'own');
     return q.toString();
@@ -124,6 +124,8 @@ export function AnalyticsView({
   const headlineUrl = sample || range === '365' ? null : `${endpoint}?${query(365)}`;
   const rangeRead = useJson<UsageReport>(rangeUrl, 'The usage');
   const headlineRead = useJson<UsageReport>(headlineUrl, 'The usage');
+  // The "who used what" row keeps every agent's share while the page shows one of them, so it is read without that filter.
+  const rowRead = useJson<UsageReport>(sample || !agent ? null : `${endpoint}?${query(Number(range), '')}`, 'The usage');
   const budgetRead = useJson<BudgetsView>(sample ? null : budgetsEndpoint, 'The limits');
 
   const sampleReport = useMemo(() => (sample ? buildSampleReport({ days: Number(range) }) : null), [sample, range]);
@@ -218,7 +220,7 @@ export function AnalyticsView({
       {loading ? <p className="text-sm text-ink-300">Loading the usage…</p> : null}
 
       {report && headline ? <Answers report={headline} /> : null}
-      {report ? <AgentRow report={report} value={agent} dark={dark} onChange={setAgent} /> : null}
+      {report ? <AgentRow report={(agent && rowRead.data) || report} value={agent} dark={dark} onChange={setAgent} /> : null}
 
       {report && budgetRead.data ? <Limits settings={budgetRead.data.settings} uses={budgetRead.data.uses} now={now} /> : null}
       {budgetRead.error ? <ErrorLine message={budgetRead.error} onRetry={budgetRead.retry} /> : null}
