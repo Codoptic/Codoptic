@@ -35,7 +35,12 @@ export function recent(entries: readonly Entry[], budget = CONTEXT_CHARS): Entry
 
 const ADDRESS = /https?:\/\/[^\s<>"'`)\]]+/g;
 
-export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddresses: Set<string> } {
+/** Given the current conversation (see segment), whether it is a private chat: nothing learned, nothing remembered from it. */
+export function isPrivateChat(entries: readonly Entry[]): boolean {
+  return entries[0]?.incognito === true;
+}
+
+export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddresses: Set<string>; incognito: boolean } {
   const untrusted = entries.some((entry) => entry.untrusted);
   const known = new Set<string>();
   // Only what a tool listed, never the model's own words or a note that repeats them.
@@ -46,7 +51,7 @@ export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddress
     // A link a page or a mail offered is not one the person chose.
     if (!untrusted) for (const address of entry.addresses ?? []) known.add(address);
   }
-  return { private: entries.some((entry) => entry.private), untrusted, knownAddresses: known, offeredAddresses: offered };
+  return { private: entries.some((entry) => entry.private), untrusted, incognito: isPrivateChat(entries), knownAddresses: known, offeredAddresses: offered };
 }
 
 const INTERRUPTED = 'No result: Codoptic stopped before this finished. It may or may not have happened, so check before doing it again.';

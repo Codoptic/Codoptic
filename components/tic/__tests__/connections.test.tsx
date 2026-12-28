@@ -42,7 +42,7 @@ function defaults(url: string, method: string) {
 async function render(props: Partial<React.ComponentProps<typeof ConnectionsPanel>> = {}) {
   await act(async () => {
     root.render(
-      <ConnectionsPanel tic={tic} settings={settings} rules={[]} mac live act={onAct as unknown as Act} {...props} />,
+      <ConnectionsPanel tic={tic} settings={settings} mac live act={onAct as unknown as Act} {...props} />,
     );
   });
   await flush();
@@ -91,9 +91,9 @@ afterEach(async () => {
 });
 
 describe('Connections on the Mac', () => {
-  it('shows Apple apps, rules, Telegram, email, Google and the model', async () => {
+  it('shows Apple apps, Telegram, email, Google and the model', async () => {
     await render();
-    expect(headings()).toEqual(['Apple apps', 'Allowed without asking', 'Telegram', 'Email', 'Google', 'The model on this Mac']);
+    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Email', 'Google', 'The model on this Mac']);
     expect(textOf()).toContain('macOS asks your permission for each app');
     expect(textOf()).toContain('System Settings, Privacy & Security, then Automation');
   });
@@ -180,13 +180,6 @@ describe('Connections on the Mac', () => {
     expect(onAct).toHaveBeenCalledWith({ do: 'settings', tic: 'tic_1', change: { apple: { on: true } } });
   });
 
-  it('removes a rule with rule.remove', async () => {
-    await render({ rules: [{ tool: 'send_mail', target: 'pat@example.com', createdAt: 1 }] });
-    expect(textOf()).toContain('pat@example.com');
-    await act(async () => { buttonNamed('Remove: send_mail pat@example.com').click(); });
-    expect(onAct).toHaveBeenCalledWith({ do: 'rule.remove', tic: 'tic_1', tool: 'send_mail', target: 'pat@example.com' });
-  });
-
   it('saves an empty model address so Tic finds the model itself', async () => {
     await render({ settings: { ...settings, localEndpoint: 'http://127.0.0.1:9999' } });
     const endpoint = fieldFor('Model address');
@@ -197,9 +190,9 @@ describe('Connections on the Mac', () => {
 });
 
 describe('Connections on the phone', () => {
-  it('shows only Apple apps, rules and a note to use the Mac', async () => {
-    await render({ mac: false, rules: [{ tool: 'send_mail', target: 'pat@example.com', createdAt: 1 }] });
-    expect(headings()).toEqual(['Apple apps', 'Allowed without asking']);
+  it('shows only Apple apps and a note to use the Mac', async () => {
+    await render({ mac: false });
+    expect(headings()).toEqual(['Apple apps']);
     expect(textOf()).toContain('Set up Telegram, email and Google on your Mac.');
     expect(textOf()).not.toContain('BotFather');
     expect(fetch).not.toHaveBeenCalled();

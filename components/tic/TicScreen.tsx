@@ -17,6 +17,7 @@ import { type FaceLook } from './Face';
 import { choiceOpen, faceStateOf, JUST_REPLIED_MS, lastIndexWhere, STALL_MS, STATUS_WORDS } from './liveState';
 import { COLOURS, greetingOf } from './labels';
 import type { ChatAction } from './liveTypes';
+import { NewChatDialog } from './NewChatDialog';
 import { NewTicDialog } from './NewTicDialog';
 import { readDraft, writeDraft } from './drafts';
 import { TicPanel } from './TicPanel';
@@ -71,6 +72,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [making, setMaking] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [talking, setTalking] = useState(false);
@@ -222,7 +224,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         onPanel={setPanel}
         paused={paused}
         onPause={() => void togglePause()}
-        onFresh={() => void run({ do: 'fresh', tic: tic.id })}
+        onFresh={() => setStarting(true)}
         onTalk={() => setTalking(true)}
         onHistory={() => setHistoryOpen(true)}
         busy={view.busy}
@@ -287,6 +289,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
+          {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
           <Composer
             ref={box}
             name={tic.name}
@@ -323,6 +326,16 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
+      {starting && (
+        <NewChatDialog
+          busy={view.busy}
+          onClose={() => setStarting(false)}
+          onStart={(privateChat) => {
+            setStarting(false);
+            void run({ do: 'fresh', tic: tic.id, ...(privateChat ? { private: true } : {}) });
+          }}
+        />
+      )}
     </section>
   );
 }

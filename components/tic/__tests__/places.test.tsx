@@ -18,7 +18,7 @@ const NOW = new Date(2026, 11, 28, 10, 0).getTime();
 
 function viewOf(over: Record<string, unknown> = {}) {
   return {
-    tics: [tic], tic, entries: [], approvals: [], tasks: [], memory: [], rules: [], routines: [], history: [],
+    tics: [tic], tic, entries: [], approvals: [], tasks: [], memory: [], rules: [], policy: [], toolNames: [], incognito: false, routines: [], history: [],
     settings: quiet, busy: false, private: false, activity: [], ...over,
   };
 }

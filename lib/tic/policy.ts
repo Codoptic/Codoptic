@@ -6,6 +6,7 @@
  * the conversation tighten it: it holds the person's private data, and it has read content someone else wrote.
  */
 import { createHash } from 'node:crypto';
+import type { PolicyRule } from './types';
 
 export type ActionKind =
   /** Looks, and changes nothing anywhere. */
@@ -28,6 +29,9 @@ export type ActionKind =
   | 'buy'
   /** Money transfers, trades, security settings, typing a password, card or ID number. */
   | 'never';
+
+/** Every kind a person may write a rule for, in the order the rules page lists them. */
+export const RULE_KINDS = ['read', 'note', 'remember', 'routine', 'change', 'reach', 'send', 'share', 'delete', 'buy'] as const;
 
 export interface Action {
   tool: string;
@@ -71,9 +75,9 @@ const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', wh
 
 const READ_SOMEONE_ELSE = 'This conversation has read something someone else wrote';
 
-export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = []): Verdict {
+/** The built-in judgement, before the person's own rules. Their order is kept: a planted line cannot move anything up it. */
+function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRule[]): Verdict {
   const { kind, target, toOwner } = action;
-  if (kind === 'never') return { verdict: 'refuse', why: 'Tic never moves money, trades, changes security settings or types a password, card or ID number.' };
   if (kind === 'read' || kind === 'note') return ALLOW;
   if (kind === 'change') return ALLOW;
   if (kind === 'reach') {
@@ -102,6 +106,31 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (allowed && !thread.untrusted) return ALLOW;
   const why = kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
   return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
+}
+
+export const NEVER_WORDS = 'Tic never moves money, trades, changes security settings or types a password, card or ID number.';
+
+/**
+ * The verdict for one action. Order: the built-in refusals; then the person's "never" rule (refuse, no card); then the
+ * built-in judgement; then the person's "ask" rule, which can only add a question; then an "allow" rule, which lifts a
+ * built-in question only when the conversation has no outside words and no private data, and never for a once action.
+ */
+export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = []): Verdict {
+  if (action.kind === 'never') return { verdict: 'refuse', why: NEVER_WORDS };
+  const effect = effectFor(action, policy);
+  if (effect === 'never') return { verdict: 'refuse', why: 'You told Tic never to do this. Change it under Rules in Settings.' };
+  const base = builtIn(action, thread, rules);
+  if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
+  // A purchase needs the person's yes every time, so no rule of theirs can lift it.
+  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  return base;
+}
+
+/** A rule for the tool itself beats a rule for its kind. Only one rule can cover a tool, and one a kind. */
+export function effectFor(action: Pick<Action, 'tool' | 'kind'>, policy: readonly PolicyRule[]): PolicyRule['effect'] | undefined {
+  const byTool = policy.find((rule) => 'tool' in rule.scope && rule.scope.tool === action.tool);
+  if (byTool) return byTool.effect;
+  return policy.find((rule) => 'kind' in rule.scope && rule.scope.kind === action.kind)?.effect;
 }
 
 /** One spelling for an address, so a trailing slash or capital in the host is not a different one. */

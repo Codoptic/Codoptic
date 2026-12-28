@@ -10,7 +10,8 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import type { ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import type { TicModel } from './loop';
 import { readSettings } from './settings';
-import { factsOf, segment } from './context';
+import { factsOf, isPrivateChat, segment } from './context';
+import { keptThread } from './conversations';
 import { inTurn, newId, readState, readThread, ticFolder, updateState } from './store';
 import type { Entry, MemoryItem, Via } from './types';
 
@@ -36,7 +37,7 @@ export interface LearnResult {
   /** Items newly kept as memory. */
   learned: number;
   /** Why nothing was read, when nothing was. */
-  skipped?: 'paused' | 'off' | 'nothing new';
+  skipped?: 'paused' | 'off' | 'nothing new' | 'private chat';
   /** Something went wrong; nothing was saved, and the same messages are read next time. */
   failed?: boolean;
 }
@@ -110,7 +111,10 @@ async function learn(ticId: string, deps: LearnDeps): Promise<LearnResult> {
   if ((settings as { learn?: boolean }).learn === false) return { learned: 0, skipped: 'off' };
 
   const mark = await readMark(ticId);
-  const thread = await readThread(ticId);
+  // A private chat is never learned from, now or once it has ended: its messages are not read at all.
+  const everything = await readThread(ticId);
+  if (isPrivateChat(segment(everything))) return { learned: 0, skipped: 'private chat' };
+  const thread = keptThread(everything);
   const fresh = newSince(thread, mark);
   if (fresh.length < 1) return { learned: 0, skipped: 'nothing new' };
   const batch = fresh.slice(-BATCH);

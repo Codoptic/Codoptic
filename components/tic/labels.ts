@@ -1,7 +1,6 @@
 /** Words and small helpers the Tic screens share. Plain, short words: these are read by the person. */
 import type { ActionKind } from '@/lib/tic/policy';
-import type { AuditRow, TicColour, Via } from '@/lib/tic/types';
-import type { RoutineRun, Watch } from '@/lib/tic/types';
+import { ROUTINE_FAILURE_LIMIT, type AuditRow, type Routine, type RoutineChannel, type RoutineRun, type TicColour, type Via, type Watch } from '@/lib/tic/types';
 
 /** The short label on an approval: what kind of thing it will do. */
 export const KIND_WORDS: Record<ActionKind, string> = {
@@ -167,4 +166,24 @@ export function watchWords(watch: Watch): string {
   const who = source.sender ? `from ${source.sender}` : '';
   const about = source.subject ? `about ${source.subject}` : '';
   return [`${WATCH_ACCOUNT[source.account]}`, who, about].filter(Boolean).join(' · ');
+}
+
+/** Where a routine's result goes, in plain words. */
+export const CHANNEL_WORDS: Record<RoutineChannel, string> = {
+  all: 'Every channel set up',
+  app: 'App only',
+  phone: 'Phone',
+  telegram: 'Telegram',
+  email: 'Email',
+};
+
+/**
+ * The failure line under a routine: a streak still running, or why it was turned off. Null when nothing has failed.
+ * A routine the person switched off keeps its count, so only a streak at the limit reads as turned off.
+ */
+export function failureWords(routine: Pick<Routine, 'enabled' | 'failures' | 'lastError'>): string | null {
+  if (routine.failures <= 0) return null;
+  const reason = routine.lastError ? ` Last reason: ${routine.lastError}` : '';
+  if (!routine.enabled && routine.failures >= ROUTINE_FAILURE_LIMIT) return `Turned off after ${routine.failures} failures in a row.${reason}`;
+  return `Failed ${routine.failures} ${routine.failures === 1 ? 'time' : 'times'} in a row.${reason}`;
 }

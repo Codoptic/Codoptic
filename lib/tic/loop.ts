@@ -6,7 +6,8 @@ import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
-import { appendEntry, attachChoices, inTurn, listTics, newId, readState, readThread, updateState } from './store';
+import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolOutcome } from './tool';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
@@ -83,7 +84,7 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, seen: action.seen });
+    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen });
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -149,7 +150,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const earlier = await refreshEarlier(ticId, talk, deps.model, facts.private, signal);
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
-    const feedback = feedbackFacts(thread, { cloud: !facts.private });
+    const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
     const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
@@ -180,7 +181,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       // A tool that cannot say what it would do is treated as the most careful kind.
       const action = await (async () => tool.assess ? tool.assess(call.input) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const nowFacts = factsOf(segment(await readThread(ticId)));
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, (await readState(ticId)).rules);
+      const current = await readState(ticId);
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? []);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
@@ -188,7 +190,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         waiting = true;
         // The result comes first so the call is answered even if asking fails.
         await reply({ text: WAITING });
-        await request(ticId, tool, call, action, verdict.why, verdict.canRemember, via, deps);
+        // A private chat leaves nothing behind, so an approval it gives is for this once and is never remembered.
+        await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
         const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
@@ -218,6 +221,8 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
       role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
       ...(incoming.untrusted ? { untrusted: true } : {}), ...(incoming.private ? { private: true } : {}),
     });
+    // The reply is about to read the thread: a private chat that has now ended is removed first.
+    await purgeEndedPrivate(ticId);
     return work(ticId, incoming.via, deps, signal);
   });
 }

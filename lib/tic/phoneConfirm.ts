@@ -6,6 +6,8 @@ import { readState } from './store';
 export async function needsPasskey(action: TicAction): Promise<boolean> {
   // Removing a Tic throws away its memory and conversation.
   if (action.do === 'removeTic') return true;
+  // A rule that lets Tic act without asking widens what it may do, so the phone confirms it.
+  if (action.do === 'policy.add') return action.effect === 'allow';
   if (action.do === 'answer') {
     if (!action.yes) return false;
     if (action.remember) return true;

@@ -4,6 +4,7 @@ import { readPlainPage } from '@/lib/research/pageReader';
 import { pushToPhones, type PushNote } from '@/lib/remote/push';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { segment } from '../context';
+import { keptThread } from '../conversations';
 import { newId, readState, readThread, updateState } from '../store';
 import type { Entry, MemoryItem, Task } from '../types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
@@ -85,7 +86,9 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
         ['text'],
       ),
       describe: (input): ToolAction => ({ kind: 'remember', preview: text(input.text, 500) }),
-      run: async (input, { ticId, private: held }) => {
+      run: async (input, { ticId, private: held, incognito }) => {
+        // A private chat writes no memory, so nothing said in it outlives it.
+        if (incognito) return { text: 'Not saved: this is a private chat, and Tic keeps no memories from one.' };
         const body = text(input.text, 500);
         if (!body) return failed('Say what to remember.');
         const isPrivate = input.private === true || held === true;
@@ -307,7 +310,8 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
         const words = text(input.query, 300).toLowerCase().split(/\s+/).filter(Boolean);
         if (!words.length) return failed('Say what to search for.');
         try {
-          const thread = await readThread(ticId);
+          // Private chats are left out of search altogether, the current one included.
+          const thread = keptThread(await readThread(ticId));
           const current = new Set(segment(thread).map((entry) => entry.id));
           const found = thread
             .filter((entry) => entry.text.trim() && words.every((word) => entry.text.toLowerCase().includes(word)))

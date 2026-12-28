@@ -39,6 +39,8 @@ export interface ToolContext {
   private?: boolean;
   /** The conversation holds words someone else wrote: what is noted from them stays marked as theirs. */
   untrusted?: boolean;
+  /** A private chat: nothing is remembered or learned from it, so memory tools refuse to write. */
+  incognito?: boolean;
 }
 
 export interface TicTool {

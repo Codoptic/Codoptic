@@ -2,13 +2,12 @@
 
 import { ExternalLink, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
+import { Button, ErrorLine, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
 import type { EmailCounts, EmailStatus } from '@/lib/tic/channels/email';
 import type { TelegramStatus } from '@/lib/tic/channels/telegram';
-import type { StandingRule } from '@/lib/tic/policy';
 import type { TicProfile, TicSettings } from '@/lib/tic/types';
-import { EmptyNote, Heading, type Act } from './shared';
+import { Heading, type Act } from './shared';
 
 const TELEGRAM = '/api/tic/telegram';
 const EMAIL = '/api/tic/email';
@@ -17,7 +16,6 @@ const GOOGLE = '/api/tic/google';
 export interface ConnectionsPanelProps {
   tic: TicProfile;
   settings: TicSettings;
-  rules: StandingRule[];
   /** True on the Mac page. The phone cannot set up Telegram, email, Google or the model. */
   mac: boolean;
   live: boolean;
@@ -92,24 +90,15 @@ function useRoute<T>(path: string, enabled: boolean) {
   return { state, problem, setProblem, load };
 }
 
-export function ConnectionsPanel({ tic, settings, rules, mac, live, act }: ConnectionsPanelProps) {
+export function ConnectionsPanel({ tic, settings, mac, live, act }: ConnectionsPanelProps) {
   const [appleBusy, setAppleBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [ruleBusy, setRuleBusy] = useState<string | null>(null);
 
   const turnOn = async (change: { apple: { on: boolean } } | { mac: { on: boolean } }) => {
     setAppleBusy(true);
     setNotice(null);
     const reply = await act({ do: 'settings', tic: tic.id, change });
     setAppleBusy(false);
-    if (!reply.ok) setNotice(reply.error);
-  };
-
-  const removeRule = async (rule: StandingRule) => {
-    setRuleBusy(`${rule.tool}\n${rule.target}`);
-    setNotice(null);
-    const reply = await act({ do: 'rule.remove', tic: tic.id, tool: rule.tool, target: rule.target });
-    setRuleBusy(null);
     if (!reply.ok) setNotice(reply.error);
   };
 
@@ -136,34 +125,6 @@ export function ConnectionsPanel({ tic, settings, rules, mac, live, act }: Conne
           />
         </div>
         {notice && <ErrorLine message={notice} />}
-      </section>
-
-      <section className="space-y-3" aria-labelledby="rules-heading">
-        <Heading id="rules-heading">Allowed without asking</Heading>
-        <p className="text-[13px] leading-5 text-ink-400">Tic does these without asking first. Remove one and Tic asks again next time.</p>
-        {rules.length === 0 ? (
-          <EmptyNote>Nothing yet. An approval you choose to remember shows here.</EmptyNote>
-        ) : (
-          <ul className="divide-y divide-ink-700 rounded-2xl border border-ink-700">
-            {rules.map((rule) => (
-              <li key={`${rule.tool}\n${rule.target}`} className="flex items-center gap-2 py-1 pl-4 pr-1">
-                <span className="min-w-0 flex-1 py-2">
-                  <span className="block break-all font-mono text-[13px] text-ink-300">{rule.tool}</span>
-                  <span className="block break-words text-[15px] leading-6 text-ink-100">{rule.target}</span>
-                </span>
-                <IconButton
-                  icon={Trash2}
-                  label={`Remove: ${rule.tool} ${rule.target}`}
-                  tip="Remove"
-                  tone="stop"
-                  className="!h-11 !w-11 shrink-0"
-                  disabled={!live || ruleBusy !== null}
-                  onClick={() => void removeRule(rule)}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
       </section>
 
       {mac ? (

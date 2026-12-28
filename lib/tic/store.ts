@@ -9,6 +9,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import type { Checkpoint, Choices, Entry, Feedback, TicProfile, TicState } from './types';
 import { changed } from './live';
+import { dropEndedPrivate } from './conversations';
 
 export function ticRoot(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic');
@@ -174,4 +175,20 @@ export const readCheckpoint = (id: string): Promise<Checkpoint | null> => readJs
 export function writeCheckpoint(id: string, checkpoint: Checkpoint): Promise<void> {
   const file = checkpointFile(id);
   return inTurn(file, () => writeJson(file, checkpoint));
+}
+
+/**
+ * Removes private chats that have ended from the thread, and the notes kept for them. The newest conversation is never
+ * touched. Called after a new conversation has started, so a private chat stays on this Mac only until the next one begins.
+ */
+export function purgeEndedPrivate(id: string): Promise<void> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const { kept, dropped } = dropEndedPrivate(await readThread(id));
+    if (!dropped.length) return;
+    await writeFileAtomic(file, kept.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    const notes = await readCheckpoint(id).catch(() => null);
+    if (notes && dropped.some((entry) => entry.id === notes.from)) await rm(checkpointFile(id), { force: true });
+    changed(id);
+  });
 }

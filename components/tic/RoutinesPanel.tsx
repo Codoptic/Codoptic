@@ -5,8 +5,8 @@ import { useState, type FormEvent } from 'react';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { Button, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
-import type { Routine, RoutineRun, TicProfile, Watch } from '@/lib/tic/types';
-import { isClock, OUTCOME_WORDS, watchWords, whenOf } from './labels';
+import type { Routine, RoutineChannel, RoutineRun, TicProfile, Watch } from '@/lib/tic/types';
+import { CHANNEL_WORDS, failureWords, isClock, OUTCOME_WORDS, watchWords, whenOf } from './labels';
 import { EmptyNote, Heading, type Act } from './shared';
 
 export interface RoutinesPanelProps {
@@ -16,16 +16,18 @@ export interface RoutinesPanelProps {
   history: RoutineRun[];
   live: boolean;
   act: Act;
+  /** Where results can go: the app, and each outside channel that is set up. Only these are offered. */
+  channels?: RoutineChannel[];
 }
 
 /** Routines Tic runs by itself, the watches Codoptic checks, what they last did, and a form to add one. */
-export function RoutinesPanel({ tic, routines, watches = [], history, live, act }: RoutinesPanelProps) {
+export function RoutinesPanel({ tic, routines, watches = [], history, live, act, channels = ['app'] }: RoutinesPanelProps) {
   const [adding, setAdding] = useState(false);
   const now = Date.now();
   return (
     <div className="space-y-6">
       {adding ? (
-        <RoutineForm tic={tic} act={act} onDone={() => setAdding(false)} onCancel={() => setAdding(false)} />
+        <RoutineForm tic={tic} act={act} channels={channels} onDone={() => setAdding(false)} onCancel={() => setAdding(false)} />
       ) : (
         <Button icon={Plus} tone="go" filled className="min-h-11 w-full justify-center" disabled={!live} onClick={() => setAdding(true)}>Add a routine</Button>
       )}
@@ -33,7 +35,7 @@ export function RoutinesPanel({ tic, routines, watches = [], history, live, act 
         <EmptyNote>Nothing runs by itself yet. Try: “Every weekday at 8, tell me what needs me.”</EmptyNote>
       ) : (
         <ul aria-label="Routines" className="space-y-3">
-          {routines.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} />)}
+          {routines.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} channels={channels} />)}
         </ul>
       )}
       <section aria-labelledby="watch-list" className="space-y-3">
@@ -66,7 +68,7 @@ export function RoutinesPanel({ tic, routines, watches = [], history, live, act 
   );
 }
 
-function RoutineRow({ tic, routine, now, live, act }: { tic: TicProfile; routine: Routine; now: number; live: boolean; act: Act }) {
+function RoutineRow({ tic, routine, now, live, act, channels }: { tic: TicProfile; routine: Routine; now: number; live: boolean; act: Act; channels: RoutineChannel[] }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -78,13 +80,26 @@ function RoutineRow({ tic, routine, now, live, act }: { tic: TicProfile; routine
     return reply;
   };
   const next = !routine.enabled ? 'Off' : routine.nextAt ? `Next ${whenOf(routine.nextAt, now)}` : 'No next time';
+  const failure = failureWords(routine);
+  // The saved choice stays visible even when that channel is no longer set up.
+  const current = routine.channel ?? 'all';
+  const options = channels.includes(current) ? channels : [...channels, current];
   return (
     <li className="rounded-2xl border border-ink-700 p-3.5">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <p className="break-words text-base font-medium leading-6 text-ink-100">{routine.title}</p>
           <p className="text-sm leading-5 text-ink-300">{describeTiming(routine.timing)}{routine.kind === 'reminder' ? ' · Reminder only' : ''}</p>
-          <p className="text-[13px] leading-5 text-ink-400">{next}{routine.failures > 0 ? ` · ${routine.failures} failed in a row` : ''}</p>
+          <p className="text-[13px] leading-5 text-ink-400">{next}</p>
+          {failure && <p role="alert" className={`mt-1 break-words text-[13px] leading-5 ${routine.enabled ? 'text-warn' : 'text-danger'}`}>{failure}</p>}
+          {channels.length > 1 && (
+            <label className="mt-2 flex items-center gap-2 text-[13px] leading-5 text-ink-300">
+              <span className="shrink-0">Send results to</span>
+              <select aria-label={`Send results of ${routine.title} to`} value={current} disabled={!live || busy} onChange={(event) => void run({ do: 'routine.channel', tic: tic.id, id: routine.id, channel: event.target.value as RoutineChannel })} className={`${field} min-h-11 min-w-0 flex-1`}>
+                {options.map((option) => <option key={option} value={option}>{channels.includes(option) ? CHANNEL_WORDS[option] : `${CHANNEL_WORDS[option]} (not set up)`}</option>)}
+              </select>
+            </label>
+          )}
         </div>
         <div className="shrink-0">
           <Switch label="On" checked={routine.enabled} disabled={!live || busy} onChange={(enabled) => void run({ do: 'routine.enable', tic: tic.id, id: routine.id, enabled })} />
@@ -167,7 +182,7 @@ export function timingFrom(repeat: Repeat, time: string, day: number, hours: num
   return { kind: repeat === 'weekdays' ? 'weekdays' : 'daily', time };
 }
 
-function RoutineForm({ tic, act, onDone, onCancel }: { tic: TicProfile; act: Act; onDone: () => void; onCancel: () => void }) {
+function RoutineForm({ tic, act, channels, onDone, onCancel }: { tic: TicProfile; act: Act; channels: RoutineChannel[]; onDone: () => void; onCancel: () => void }) {
   const [title, setTitle] = useState('');
   const [instruction, setInstruction] = useState('');
   const [repeat, setRepeat] = useState<Repeat>('daily');
@@ -176,6 +191,7 @@ function RoutineForm({ tic, act, onDone, onCancel }: { tic: TicProfile; act: Act
   const [hours, setHours] = useState(4);
   const [onceAt, setOnceAt] = useState('');
   const [reminder, setReminder] = useState(false);
+  const [channel, setChannel] = useState<RoutineChannel>('all');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -187,7 +203,7 @@ function RoutineForm({ tic, act, onDone, onCancel }: { tic: TicProfile; act: Act
     if (typeof timing === 'string') { setProblem(timing); return; }
     setBusy(true);
     setProblem(null);
-    const reply = await act({ do: 'routine.create', tic: tic.id, title: title.trim(), instruction: instruction.trim(), timing, reminder: reminder || undefined });
+    const reply = await act({ do: 'routine.create', tic: tic.id, title: title.trim(), instruction: instruction.trim(), timing, reminder: reminder || undefined, ...(channel === 'all' ? {} : { channel }) });
     setBusy(false);
     if (reply.ok) onDone();
     else setProblem(reply.error);
@@ -230,6 +246,13 @@ function RoutineForm({ tic, act, onDone, onCancel }: { tic: TicProfile; act: Act
         </div>
       )}
       <Switch label="Only remind me" hint="Say it to me at the time. Tic does not run." checked={reminder} onChange={setReminder} />
+      {channels.length > 1 && (
+        <Field label="Send results to">
+          <select value={channel} onChange={(event) => setChannel(event.target.value as RoutineChannel)} className={`${field} min-h-11`}>
+            {channels.map((option) => <option key={option} value={option}>{CHANNEL_WORDS[option]}</option>)}
+          </select>
+        </Field>
+      )}
       <p className="text-[15px] leading-6 text-ink-200" aria-live="polite">{sentence ? `Runs: ${sentence}.` : ''}</p>
       {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
       <div className="flex justify-end gap-2">

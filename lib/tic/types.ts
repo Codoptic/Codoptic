@@ -39,6 +39,8 @@ export interface Entry {
   shown?: string;
   /** The conversation starts again here: nothing before it is sent to a model. */
   fresh?: boolean;
+  /** On a fresh start only: the conversation that follows is a private chat (no learning, no memory writes, out of history). */
+  incognito?: boolean;
   /** Addresses a search returned, which may be opened even in a tightened conversation. */
   addresses?: string[];
   /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
@@ -132,11 +134,30 @@ export interface AuditRow {
   ok: boolean;
 }
 
+/**
+ * Something the person told Tic to do about one tool or one kind of action. Only the person adds these, in the app. A tool tells
+ * a rule by name, so a rule may name a tool that is not there any more: it then matches nothing.
+ */
+export interface PolicyRule {
+  id: string;
+  scope: { tool: string } | { kind: RuleKind };
+  effect: 'allow' | 'ask' | 'never';
+  createdAt: number;
+}
+
+/** Kinds a person may write a rule for: every kind but the built-in refusals. */
+export type RuleKind = Exclude<ActionKind, 'never'>;
+
+/** Most rules a person may keep. */
+export const POLICY_MAX = 50;
+
 export interface TicState {
   memory: MemoryItem[];
   tasks: Task[];
   rules: StandingRule[];
   approvals: Approval[];
+  /** The person's own rules. Optional so records written before rules existed still read. */
+  policy?: PolicyRule[];
   /** Messages sent while busy, in order. Optional so records written before this existed still read. */
   queue?: Queued[];
 }
@@ -176,6 +197,16 @@ export const TIC_USAGE_PROJECT = 'Tic';
 
 export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, quiet: { from: '21:00', to: '07:00' }, watches: [] };
 
+/**
+ * Where a routine's result goes. 'all' is every channel set up (what routines did before this choice existed); the others
+ * send to one place only. The app always keeps the result.
+ */
+export const ROUTINE_CHANNELS = ['all', 'app', 'phone', 'telegram', 'email'] as const;
+export type RoutineChannel = (typeof ROUTINE_CHANNELS)[number];
+
+/** Failures in a row that turn a routine off, and send the person one alert. */
+export const ROUTINE_FAILURE_LIMIT = 3;
+
 export interface Routine {
   id: string;
   kind: 'routine' | 'reminder' | 'brief' | 'checkin';
@@ -190,6 +221,10 @@ export interface Routine {
   failures: number;
   /** Written while the conversation held private data, so running it uses the model on this Mac. */
   private?: boolean;
+  /** Where the result goes; unset means every channel set up. */
+  channel?: RoutineChannel;
+  /** The reason the last run failed, in plain words; null after a run that worked. */
+  lastError?: string | null;
 }
 
 /**

@@ -10,9 +10,10 @@ import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
-import { listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, startTicScheduler, syncBuiltInRoutines, type RunRoutine } from './routines';
+import { briefFacts, type BriefFacts, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
-import { appendEntry, firstTic, listTics, newId, readState, readThread, updateState } from './store';
+import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { RULE_KINDS } from './policy';
 import { busy, changed, endTurn, liveDelta, liveOf, startTurn, stopTurn, type LiveSnapshot, type LiveTurn } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
@@ -20,9 +21,10 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type Queued, type Routine, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
+import { readRemote } from '@/lib/remote/store';
 import { usageReport } from '@/lib/analytics/ledger';
 
 export { busy };
@@ -38,6 +40,12 @@ let servers: { at: number; tools: Promise<TicTool[]> } | null = null;
 function serverTools(): Promise<TicTool[]> {
   if (!servers || Date.now() - servers.at > 5 * 60_000) servers = { at: Date.now(), tools: mcpTools().catch(() => []) };
   return servers.tools;
+}
+
+/** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
+export function knownToolNames(): string[] {
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...browserTools(), ...computerTools(true), ...watchTools()];
+  return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
 /** Tokens Tic's model calls have used today, from the usage record they are kept under. */
@@ -237,11 +245,38 @@ export async function stop(ticId: string): Promise<string[]> {
   return waiting;
 }
 
-/** A new conversation: what came before stays on screen but is no longer sent to a model. */
-export async function startFresh(ticId: string): Promise<void> {
+/**
+ * A new conversation: what came before stays on screen but is no longer sent to a model. A private chat learns nothing and
+ * writes no memory, and is left out of history and search. Once a newer conversation starts, a private chat's words and
+ * its notes are removed from this Mac.
+ */
+export async function startFresh(ticId: string, privateChat = false): Promise<void> {
   if (busy(ticId)) throw new Error('Stop Tic first, then start fresh.');
-  await appendEntry(ticId, { role: 'note', text: 'Started a new conversation. Memory and tasks carry over.', fresh: true });
+  await appendEntry(ticId, privateChat
+    ? { role: 'note', text: 'A private chat starts here. Do not learn from it or remember anything from it. Memory and tasks you already have still apply.', shown: 'Private chat. Tic does not learn from it or keep memories from it. It is left out of history and search, and is removed from this Mac when your next chat starts.', fresh: true, incognito: true }
+    : { role: 'note', text: 'Started a new conversation. Memory and tasks carry over.', fresh: true });
+  // Only now, with the new start in place, is the old private chat no longer the newest conversation, and so can go.
+  await purgeEndedPrivate(ticId);
 }
+
+/** The person adds or changes a rule for one tool or one kind. Only the app can call this, never a tool or a model. */
+export function addPolicy(ticId: string, scope: PolicyRule['scope'], effect: PolicyRule['effect']): Promise<void> {
+  if ('tool' in scope && !knownToolNames().includes(scope.tool)) throw new Error(`Tic has no tool called ${scope.tool}.`);
+  if ('kind' in scope && !(RULE_KINDS as readonly string[]).includes(scope.kind)) throw new Error('Tic cannot write a rule for that.');
+  if ('kind' in scope && scope.kind === 'buy' && effect === 'allow') throw new Error('Tic asks before every purchase.');
+  return updateState(ticId, (state) => {
+    const rules = state.policy ?? [];
+    const same = rules.find((rule) => JSON.stringify(rule.scope) === JSON.stringify(scope));
+    if (same) same.effect = effect;
+    else {
+      if (rules.length >= POLICY_MAX) throw new Error(`Keep to ${POLICY_MAX} rules. Remove one first.`);
+      rules.push({ id: newId('r'), scope, effect, createdAt: Date.now() });
+    }
+    state.policy = rules;
+  });
+}
+
+export const removePolicy = (ticId: string, id: string) => updateState(ticId, (state) => { state.policy = (state.policy ?? []).filter((rule) => rule.id !== id); });
 
 export interface TicView {
   tics: TicProfile[];
@@ -267,6 +302,23 @@ export interface TicView {
   queued: Queued[];
   /** Past conversations, newest first, at most 30. */
   conversations: PastConversation[];
+  /** Where a routine's result can go: the app, and each outside channel that is set up. 'all' is offered only with one of those. */
+  channels: RoutineChannel[];
+  /** The conversation on screen is a private chat. */
+  incognito: boolean;
+  /** The person's own rules, oldest first. */
+  policy: PolicyRule[];
+  /** Tool names a rule can be written for. */
+  toolNames: string[];
+}
+
+/** The routine channels this Tic can use right now. */
+export async function routineChannelsOf(settings: TicSettings): Promise<RoutineChannel[]> {
+  const outside: RoutineChannel[] = [];
+  if ((await readRemote().catch(() => null))?.phones.length) outside.push('phone');
+  if (settings.telegram?.on) outside.push('telegram');
+  if (settings.email?.on) outside.push('email');
+  return outside.length ? ['all', 'app', ...outside] : ['app'];
 }
 
 export async function ticView(wanted?: string): Promise<TicView> {
@@ -279,11 +331,13 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const current = groups.at(-1) ?? [];
   return {
     tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
+    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
     entries: visibleEntries(current).slice(-200),
     conversations: pastConversations(thread),
+    channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
     approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, memory: state.memory, rules: state.rules,
   };
@@ -331,9 +385,11 @@ export const removeTask = (ticId: string, id: string) => updateState(ticId, (sta
  * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
  * already did is not repeated.
  */
-async function backgroundTurn(ticId: string, routine: Routine): Promise<Entry | null> {
+async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null): Promise<Entry | null> {
   const started = Date.now();
-  const once = () => inBackground(() => ask(ticId, routine.instruction, routine.kind === 'checkin' ? 'checkin' : 'routine', { private: routine.private }));
+  const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.instruction;
+  const flags = { private: routine.private || facts?.private, ...(facts?.untrusted ? { untrusted: true } : {}) };
+  const once = () => inBackground(() => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
@@ -343,24 +399,68 @@ async function backgroundTurn(ticId: string, routine: Routine): Promise<Entry | 
   return once();
 }
 
+/** The brief's facts from the calendars and mail this Tic has connected. Nothing connected: no facts, and the brief is as before. */
+async function gatherBrief(ticId: string, routine: Routine): Promise<BriefFacts | null> {
+  const settings = await readSettings(ticId);
+  const tools = [...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true)];
+  return briefFacts(tools, { ticId, via: 'routine', private: routine.private }).catch(() => null);
+}
+
 export const runRoutine: RunRoutine = async (ticId, routine) => {
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'reminder') {
     await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
-    await notify(ticId, 'Reminder', routine.instruction, 'reminder');
-    await toChannels(ticId, 'Reminder', routine.instruction, 'reminder');
-    return { outcome: 'ran' };
+    const note = await deliver(ticId, 'Reminder', routine.instruction, 'reminder', routine.channel);
+    return { outcome: 'ran', ...(note ? { note } : {}) };
   }
   const notice: Notice = routine.kind === 'brief' ? 'brief' : routine.kind === 'checkin' ? 'checkin' : 'routine';
   const started = Date.now();
-  const reply = await backgroundTurn(ticId, routine);
+  const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
+  const reply = await backgroundTurn(ticId, routine, facts);
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
   // Saying there is nothing is a tool call, so no words have to be matched.
   if ((await readThread(ticId)).some((entry) => entry.at >= started && entry.toolName === 'nothing_to_report')) return { outcome: 'nothing' };
-  await notify(ticId, routine.title, reply.text, notice);
-  await toChannels(ticId, routine.title, reply.text, notice);
-  return { outcome: 'ran' };
+  const note = await deliver(ticId, routine.title, reply.text, notice, routine.channel);
+  return { outcome: 'ran', ...(note ? { note } : {}) };
 };
+
+/**
+ * Sends what Tic says unprompted to where the routine's channel points. 'all' (the default) is what it always did: the
+ * phones and every chat channel set up. Any other choice sends to that one place only. The notify switches and quiet
+ * hours still apply. Returns a note when the result could not reach that place, so it stayed in the app.
+ */
+async function deliver(ticId: string, title: string, message: string, notice: Notice, channel: RoutineChannel = 'all'): Promise<string | undefined> {
+  if (channel === 'all') {
+    await notify(ticId, title, message, notice);
+    await toChannels(ticId, title, message, notice);
+    return undefined;
+  }
+  if (channel === 'app') return undefined;
+  const settings = await readSettings(ticId);
+  if (!allowedBy(settings, notice)) return undefined;
+  if (notice !== 'reminder' && inQuietHours(settings.quiet)) return 'Quiet hours, so it waited in the app.';
+  if (channel === 'phone') {
+    const sent = await pushToPhones({ title, body: message.slice(0, 160), path: '/phone?tab=tic', tag: `tic-${ticId}` }).catch(() => 0);
+    return sent ? undefined : 'No phone is paired, so it stayed in the app.';
+  }
+  if (channel === 'telegram') {
+    if (!settings.telegram?.on) return 'Telegram is not set up, so it stayed in the app.';
+    const sent = await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    return sent ? undefined : 'Telegram did not take it, so it stayed in the app.';
+  }
+  if (!settings.email?.on) return 'Email is not set up, so it stayed in the app.';
+  const sent = await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
+  return sent ? undefined : 'Email did not take it, so it stayed in the app.';
+}
+
+/** Tells the person, once, that a routine was turned off by its failures, with the reason in plain words. */
+async function alertStreak(ticId: string, routine: Routine, reason: string): Promise<void> {
+  const title = `${routine.title} is off`;
+  const body = `Failed ${FAILURE_LIMIT} times in a row and was turned off. Last reason: ${reason}`;
+  await notify(ticId, title, body, 'routine');
+  await toChannels(ticId, title, body, 'routine');
+}
+setStreakAlert(alertStreak);
 
 /**
  * A watch matched: Tic is woken once with the matched words marked as other people's (and private for mail). If no model
