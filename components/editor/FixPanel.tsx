@@ -408,7 +408,7 @@ export function FixPanel({ onFixApplied }: Props) {
         {step === 'complete' && (
           <>
             <p role="status" className="flex items-center gap-2 text-ink-100"><Check size={16} aria-hidden className="text-accent-cool" />The diagram is changed. Undo brings the old one back.</p>
-            <Button icon={Plus} tone="go" onClick={() => { startOver(); setChangeDescription(''); }}>Another change</Button>
+            <IconButton icon={Plus} label="Another change" tip="Another change" tone="go" onClick={() => { startOver(); setChangeDescription(''); }} />
           </>
         )}
       </div>
