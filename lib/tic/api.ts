@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -93,6 +93,18 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };
   }
+}
+
+/** The export as a file download. Used by the Mac page and the phone, both of which ask with ?export=1. */
+export async function ticExportResponse(wanted?: string): Promise<Response> {
+  const exported = await ticExport(wanted);
+  return new Response(exported.markdown, {
+    headers: {
+      'content-type': 'text/markdown; charset=utf-8',
+      'content-disposition': `attachment; filename="${exported.fileName}"`,
+      'cache-control': 'no-store',
+    },
+  });
 }
 
 export { ticConversation, ticView };

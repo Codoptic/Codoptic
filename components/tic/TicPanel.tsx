@@ -8,6 +8,7 @@ import { RoutinesPanel } from './RoutinesPanel';
 import { RulesPanel } from './RulesPanel';
 import { SettingsPanel } from './SettingsPanel';
 import { TasksPanel } from './TasksPanel';
+import { UsagePanel } from './UsagePanel';
 import type { Act } from './shared';
 import type { PanelTab } from './Header';
 import type { TicView } from '@/lib/tic/service';
@@ -16,6 +17,7 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
+  { id: 'usage', label: 'Usage' },
   { id: 'settings', label: 'Settings' },
   { id: 'activity', label: 'Activity' },
 ];
@@ -30,10 +32,12 @@ export interface TicPanelProps {
   onNewTic: () => void;
   /** True on the Mac page, where Telegram, email, Google and the model are set up. */
   mac: boolean;
+  /** Downloads the memories and the current conversation as a Markdown file. */
+  onExport: () => void;
 }
 
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
-export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac }: TicPanelProps) {
+export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac, onExport }: TicPanelProps) {
   const tic = view.tic;
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
@@ -49,7 +53,8 @@ export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac }
         />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} live={live} act={act} />}
-        {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} />}
+        {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
+        {tab === 'usage' && <UsagePanel usage={view.usage} />}
         {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} />}
         {tab === 'settings' && (
           <>

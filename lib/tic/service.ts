@@ -21,11 +21,14 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
-import { usageReport } from '@/lib/analytics/ledger';
+import { localDay, usageReport, usageTokensByTag } from '@/lib/analytics/ledger';
+import { exportFileName, exportMarkdown } from './exportMarkdown';
+import { redactSecretsDeep } from '@/lib/security/secrets';
+import { asUsageRun, inUsageRun, limitState, nextMidnight, routineTag, USAGE_TAG, usageLines, type TicUsage } from './usage';
 import { shared } from './shared';
 
 export { busy };
@@ -149,7 +152,8 @@ async function stoppedNote(ticId: string, since: number): Promise<void> {
 async function turn<T>(ticId: string, work: (signal: AbortSignal) => Promise<T>): Promise<T | null> {
   const live: LiveTurn = startTurn(ticId);
   try {
-    return await work(live.controller.signal);
+    // A turn is a chat turn unless the work it belongs to (a brief, check-in, routine or watch) already named itself.
+    return await inUsageRun(USAGE_TAG.chat, () => work(live.controller.signal));
   } catch (error) {
     if (live.controller.signal.aborted) await stoppedNote(ticId, live.startedAt).catch(() => undefined);
     else {
@@ -279,6 +283,25 @@ export function addPolicy(ticId: string, scope: PolicyRule['scope'], effect: Pol
 
 export const removePolicy = (ticId: string, id: string) => updateState(ticId, (state) => { state.policy = (state.policy ?? []).filter((rule) => rule.id !== id); });
 
+/** Tic's tokens today against its daily limit, and the last seven days by part of Tic. Counted from the same record as the limit. */
+export async function ticUsage(ticId: string, now = new Date()): Promise<TicUsage> {
+  const [settings, routines] = await Promise.all([readSettings(ticId), listRoutines(ticId)]);
+  const project = { project: TIC_USAGE_PROJECT };
+  const day = usageTokensByTag({ days: 1, ...project });
+  const week = usageTokensByTag({ days: 7, ...project });
+  const usedToday = day.reduce((sum, row) => sum + row.tokens, 0);
+  const lines = usageLines(week, routines);
+  return {
+    day: localDay(now.getTime()),
+    usedToday,
+    limit: settings.dailyTokens ?? null,
+    reading: limitState(usedToday, settings.dailyTokens),
+    resetsAt: nextMidnight(now),
+    week: lines,
+    weekTotal: lines.reduce((sum, line) => sum + line.tokens, 0),
+  };
+}
+
 export interface TicView {
   tics: TicProfile[];
   tic: TicProfile;
@@ -305,6 +328,8 @@ export interface TicView {
   conversations: PastConversation[];
   /** Where a routine's result can go: the app, and each outside channel that is set up. 'all' is offered only with one of those. */
   channels: RoutineChannel[];
+  /** Tokens used today against the daily limit, and the week by part of Tic. */
+  usage: TicUsage;
   /** The conversation on screen is a private chat. */
   incognito: boolean;
   /** The person's own rules, oldest first. */
@@ -341,6 +366,24 @@ export async function ticView(wanted?: string): Promise<TicView> {
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
     approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, memory: state.memory, rules: state.rules,
+    usage: await ticUsage(tic.id),
+  };
+}
+
+/**
+ * The person's memories and the current conversation as a Markdown file. Secrets are redacted before anything is written,
+ * and a private chat is left out. Nothing from the settings is read: no tokens, accounts or passwords are in the file.
+ */
+export async function ticExport(wanted?: string, now = new Date()): Promise<{ fileName: string; markdown: string }> {
+  const first = await firstTic();
+  const tic = (await listTics()).find((item) => item.id === wanted) ?? first;
+  const [thread, state] = await Promise.all([readThread(tic.id), readState(tic.id)]);
+  const current = conversationGroups(thread).at(-1) ?? [];
+  const privateChat = factsOf(segment(thread)).incognito;
+  const clean = redactSecretsDeep({ memory: state.memory, entries: privateChat ? [] : visibleEntries(current) }) as { memory: MemoryItem[]; entries: Entry[] };
+  return {
+    fileName: exportFileName(tic.name, now),
+    markdown: exportMarkdown({ name: tic.name, exportedAt: now, memory: clean.memory, entries: clean.entries, privateChat }),
   };
 }
 
@@ -390,7 +433,8 @@ async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts
   const started = Date.now();
   const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.instruction;
   const flags = { private: routine.private || facts?.private, ...(facts?.untrusted ? { untrusted: true } : {}) };
-  const once = () => inBackground(() => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags));
+  const tag = routine.kind === 'brief' ? USAGE_TAG.brief : routine.kind === 'checkin' ? USAGE_TAG.checkin : routineTag(routine.id);
+  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags)));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
@@ -468,7 +512,7 @@ setStreakAlert(alertStreak);
  * can answer, the phone still gets a line.
  */
 async function wakeWatch(ticId: string, notice: WatchNotice): Promise<void> {
-  const reply = await inBackground(() => ask(ticId, notice.text, 'routine', { private: notice.private, untrusted: true }));
+  const reply = await inBackground(() => asUsageRun(USAGE_TAG.watch, () => ask(ticId, notice.text, 'routine', { private: notice.private, untrusted: true })));
   const body = reply?.text || notice.summary;
   await notify(ticId, notice.title, body, 'routine');
   await toChannels(ticId, notice.title, body, 'routine');

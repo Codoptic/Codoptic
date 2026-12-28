@@ -21,6 +21,7 @@ import { NewChatDialog } from './NewChatDialog';
 import { NewTicDialog } from './NewTicDialog';
 import { readDraft, writeDraft } from './drafts';
 import { TicPanel } from './TicPanel';
+import { downloadTicExport } from './exportFile';
 import { useTic } from './useTic';
 import { VoiceMode } from './VoiceMode';
 
@@ -71,6 +72,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const [unsent, setUnsent] = useState<Unsent | null>(null);
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [panel, setPanel] = useState<PanelTab | null>(null);
+  const exportNow = () => { if (view) void downloadTicExport(endpoint, view.tic.id).then((problem) => setNotice(problem ?? 'Export saved.')); };
   const [making, setMaking] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
@@ -323,7 +325,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         />
       )}
       {panel && (
-        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} />
+        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
       {starting && (

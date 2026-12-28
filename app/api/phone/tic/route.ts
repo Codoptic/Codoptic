@@ -1,7 +1,7 @@
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { redactSecretsDeep } from '@/lib/security/secrets';
-import { performTicAction, TicActionSchema, ticConversation, ticView } from '@/lib/tic/api';
+import { performTicAction, TicActionSchema, ticConversation, ticExportResponse, ticView } from '@/lib/tic/api';
 import { confirmId } from '@/lib/tic/confirmId';
 import { needsPasskey } from '@/lib/tic/phoneConfirm';
 import { ticStreamResponse } from '@/lib/tic/stream';
@@ -13,6 +13,7 @@ export async function GET(req: Request) {
   if (!phoneCaller(req)) return notThePhone();
   const params = new URL(req.url).searchParams;
   const tic = params.get('tic') ?? undefined;
+  if (params.get('export') === '1') return ticExportResponse(tic);
   if (params.get('stream') === '1') return ticStreamResponse(tic, req.signal, { redact: redactSecretsDeep });
   const conversation = params.get('conversation');
   if (conversation) return Response.json(redactSecretsDeep(await ticConversation(tic, conversation)));

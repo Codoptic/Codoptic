@@ -1,4 +1,4 @@
-import { performTicAction, TicActionSchema, ticConversation, ticView } from '@/lib/tic/api';
+import { performTicAction, TicActionSchema, ticConversation, ticExportResponse, ticView } from '@/lib/tic/api';
 import { ticStreamResponse } from '@/lib/tic/stream';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
@@ -8,6 +8,7 @@ export const dynamic = 'force-dynamic';
 export async function GET(req: Request) {
   const params = new URL(req.url).searchParams;
   const tic = params.get('tic') ?? undefined;
+  if (params.get('export') === '1') return ticExportResponse(tic);
   if (params.get('stream') === '1') return ticStreamResponse(tic, req.signal);
   const conversation = params.get('conversation');
   if (conversation) return Response.json(await ticConversation(tic, conversation));

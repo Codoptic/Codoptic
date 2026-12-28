@@ -1,21 +1,28 @@
 'use client';
 
-import { Lock, Pencil, Trash2 } from 'lucide-react';
+import { Download, Lock, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import type { MemoryItem, TicProfile } from '@/lib/tic/types';
 import { EmptyNote, type Act } from './shared';
 
-/** What Tic remembers. The person can change or forget any of it. */
-export function MemoryPanel({ tic, memory, live, act }: { tic: TicProfile; memory: MemoryItem[]; live: boolean; act: Act }) {
-  if (memory.length === 0) {
-    return <EmptyNote>Tic remembers what you tell it, and what you confirm. Nothing is stored yet. Try: “Remember that I like the 7 am train.”</EmptyNote>;
-  }
+/** What Tic remembers. The person can change or forget any of it, and download it with the current conversation. */
+export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProfile; memory: MemoryItem[]; live: boolean; act: Act; onExport: () => void }) {
   return (
-    <ul aria-label="Memory" className="space-y-3">
-      {memory.map((item) => <MemoryRow key={item.id} tic={tic} item={item} live={live} act={act} />)}
-    </ul>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 flex-1 text-[13px] leading-5 text-ink-400">Download your memories and this chat as a Markdown file. Words from outside are marked.</p>
+        <Button icon={Download} className="min-h-11" onClick={onExport}>Export memories and chat</Button>
+      </div>
+      {memory.length === 0 ? (
+        <EmptyNote>Tic remembers what you tell it, and what you confirm. Nothing is stored yet. Try: “Remember that I like the 7 am train.”</EmptyNote>
+      ) : (
+        <ul aria-label="Memory" className="space-y-3">
+          {memory.map((item) => <MemoryRow key={item.id} tic={tic} item={item} live={live} act={act} />)}
+        </ul>
+      )}
+    </div>
   );
 }
 

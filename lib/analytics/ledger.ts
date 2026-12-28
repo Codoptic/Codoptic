@@ -491,6 +491,22 @@ export interface UsageRow {
   source: string;
 }
 
+/**
+ * Tokens of one project's replies in a range, split by the tag each reply was recorded under (its session field, which
+ * Analytics does not count as runs). A reply with no tag is `tag: null`. Reads the same per-reply rows the day totals are
+ * kept from, so the parts add up to the same figure as usageReport.
+ */
+export function usageTokensByTag(filter: { days: number; project: string }): Array<{ tag: string | null; tokens: number }> {
+  flushUsage();
+  const conn = open();
+  if (!conn) return [];
+  const from = dayOffset(today(), -(filter.days - 1));
+  const rows = conn
+    .prepare('SELECT session_id AS tag, SUM(input_tokens + output_tokens) AS tokens FROM usage_entries WHERE day >= ? AND day <= ? AND project = ? GROUP BY session_id')
+    .all(from, today(), filter.project) as Array<{ tag: string | null; tokens: number | bigint }>;
+  return rows.map((row) => ({ tag: row.tag ?? null, tokens: Number(row.tokens) }));
+}
+
 /** The rows behind a report, for export. No ids of runs or sessions: only names and counts. */
 export function usageRows(filter: UsageFilter): UsageRow[] {
   flushUsage();
