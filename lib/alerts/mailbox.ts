@@ -1,6 +1,6 @@
 import type { FetchMessageObject, ImapFlow, MessageStructureObject } from 'imapflow';
 import { isAutomatic, isFromOwner, openReplyCodes, replyText } from './replies';
-import type { MailAccount } from './settings';
+import { alertAddresses, type MailAccount } from './settings';
 
 /**
  * Watches the mailbox for answers, only while an alert is waiting for one. It searches the subject for its own one-time
@@ -133,7 +133,8 @@ export class ReplyWatcher {
         const headers = message.headers?.toString('utf8') ?? '';
         if (isAutomatic(headers)) continue;
         const mail = { headers, text: '', labels: message.labels };
-        const trusted = isFromOwner(mail, owner, account);
+        // Any one of the addresses that were alerted may answer.
+        const trusted = alertAddresses(owner).some((address) => isFromOwner(mail, address, account));
         await this.deps.onReply({ code, text: trusted ? replyText(await readText(client, message)) : null });
       }
     }

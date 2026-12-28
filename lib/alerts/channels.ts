@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import type { NtfyMessage } from './message';
 import { ALERT_HEADER } from './replies';
 import { recorded } from './sentLog';
-import { mailAccount, type AlertSecrets, type AlertSettings } from './settings';
+import { alertAddresses, mailAccount, type AlertSecrets, type AlertSettings } from './settings';
 
 const SEND_TIMEOUT_MS = 20_000;
 
@@ -18,7 +18,8 @@ export const sendEmail = (settings: AlertSettings, secrets: AlertSecrets, mail: 
 async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail): Promise<string> {
   const account = mailAccount(settings, secrets);
   if (!account) throw new Error('No mailbox is set up to send from.');
-  if (!settings.email.to) throw new Error('Enter the address to send alerts to.');
+  const to = alertAddresses(settings.email.to);
+  if (!to.length) throw new Error('Enter the address to send alerts to.');
   const { createTransport } = await import('nodemailer');
   const transport = createTransport({
     host: account.host,
@@ -35,7 +36,7 @@ async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail)
   try {
     const sent = await transport.sendMail({
       from: { name: 'Codoptic', address: account.user },
-      to: settings.email.to,
+      to,
       subject: mail.subject.replace(/[\r\n]+/g, ' ').slice(0, 200),
       text: mail.text,
       ...(mail.html ? { html: mail.html } : {}),

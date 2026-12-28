@@ -222,6 +222,21 @@ export function isFromOwner(mail: IncomingMail, owner: string, account: { user: 
   return Boolean(dmarc && /^dmarc=pass\b/i.test(dmarc) && dmarc.toLowerCase().includes(`header.from=${domain}`));
 }
 
+/** A header's "=?charset?B|Q?...?=" words, decoded far enough to read the plain letters in them. */
+const decodeWords = (value: string) =>
+  value
+    .replace(/\?=\s+(?==\?)/g, '?=')
+    .replace(/=\?[^?\s]+\?([bq])\?([^?]*)\?=/gi, (_, kind: string, text: string) =>
+      kind.toLowerCase() === 'b'
+        ? Buffer.from(text, 'base64').toString('latin1')
+        : text.replace(/_/g, ' ').replace(/=([0-9a-f]{2})/gi, (_match, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+    );
+
+/** A reply to an alert: its subject still carries the alert's one-time code. The alert watcher reads it, so nothing else should. */
+export function answersAlert(headers: Header[]): boolean {
+  return headers.some(({ name, value }) => name === 'subject' && /\[Codoptic [0-9A-Z]{4}(-[0-9A-Z]{4}){3}\]/i.test(decodeWords(value)));
+}
+
 /** Holiday notices and other automatic mail, and Codoptic's own alerts. None of them is an answer. */
 export function isAutomatic(headersText: string): boolean {
   return parseHeaders(headersText).some(

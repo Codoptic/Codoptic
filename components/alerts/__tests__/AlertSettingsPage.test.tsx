@@ -33,7 +33,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const button = (text: string, within: Element = container) => [...within.querySelectorAll('button')].find((item) => item.textContent === text)!;
+const button = (text: string, within: Element = container) => [...within.querySelectorAll('button')].find((item) => item.textContent === text || item.getAttribute('aria-label') === text)!;
 const labelled = (text: string) => {
   const label = [...container.querySelectorAll('label')].find((item) => item.textContent?.startsWith(text))!;
   return (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector('input')) as HTMLInputElement;

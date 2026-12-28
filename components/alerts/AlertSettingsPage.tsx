@@ -4,7 +4,7 @@ import { useEffect, useId, useState, type ReactNode } from 'react';
 import type { SentEntry } from '@/lib/alerts/sentLog';
 import type { AlertEvent, AlertSettings, AlertSettingsView } from '@/lib/alerts/settings';
 import { Check, CircleAlert, RefreshCw, Send, Shuffle } from 'lucide-react';
-import { Button, Field, Switch, field } from '@/components/ui';
+import { Button, Field, IconButton, Switch, field } from '@/components/ui';
 import { ALERT_LINK_EVENT, PERMISSION_EVENT } from './AlertListener';
 
 type View = AlertSettingsView & { problem: string | null; sent?: SentEntry[] };
@@ -94,7 +94,7 @@ export function AlertSettingsPage() {
       return (
         <div role="alert" className="space-y-3 p-6 text-[13px] text-ink-100">
           <p className="text-danger">{result.text}</p>
-          <Button icon={RefreshCw} onClick={() => { setResult(null); setReads((n) => n + 1); }}>Try again</Button>
+          <IconButton icon={RefreshCw} tone="warn" label="Try again" tip="Load alert settings again" onClick={() => { setResult(null); setReads((n) => n + 1); }} />
         </div>
       );
     return <div className="p-6 text-[13px] text-ink-100">{result ? <Say result={result} /> : 'Loading…'}</div>;
@@ -146,7 +146,7 @@ export function AlertSettingsPage() {
           {children}
           {events(channel)}
           <div className="flex flex-wrap items-center gap-3">
-            <Button icon={Send} disabled={busy || changed} onClick={() => void test(channel)}>Send a test</Button>
+            <IconButton icon={Send} disabled={busy || changed} onClick={() => void test(channel)} label="Send a test" tip={changed ? undefined : 'Send a test'} />
             {changed && <span className="text-[13px] text-ink-400">Save first, then test.</span>}
             <Say result={tests[channel] ?? null} />
           </div>
@@ -183,8 +183,9 @@ export function AlertSettingsPage() {
           'Shows the project, the task and exactly what a request would do. Anything that looks like a secret is removed.',
           <>
             <Field label="Send alerts to">
-              <input type="email" required autoComplete="email" className={field} value={draft.email.to} onChange={(event) => edit('email', { to: event.target.value })} />
+              <input type="text" inputMode="email" autoCapitalize="off" spellCheck={false} required autoComplete="email" placeholder="you@example.com, second@example.com" className={field} value={draft.email.to} onChange={(event) => edit('email', { to: event.target.value })} />
             </Field>
+            <p className="!mt-1.5 text-[13px] leading-5 text-ink-400">Separate several addresses with commas. Each gets every alert, and any of them can answer.</p>
             <Switch
               label="Let me answer by replying"
               hint="Reply links answer a run in one tap. Anyone with your mailbox can approve a run, so keep it private. Each works once, within 24 hours."
@@ -228,7 +229,7 @@ export function AlertSettingsPage() {
               <p className="text-[13px] leading-5 text-warn">Saving stops alerts on {view.settings.ntfy.topic}. Subscribe to {draft.ntfy.topic} in the ntfy app first.</p>
             )}
             <div className="flex flex-wrap items-center gap-3">
-              <Button icon={Shuffle} onClick={() => edit('ntfy', { topic: newTopic() })}>Make a private topic</Button>
+              <IconButton icon={Shuffle} onClick={() => edit('ntfy', { topic: newTopic() })} label="Make a private topic" tip="Make a private topic" />
               <span className="text-[13px] text-ink-400">Anyone who knows the topic can read it, and answer for you.</span>
             </div>
             <Switch

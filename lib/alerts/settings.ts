@@ -41,6 +41,27 @@ export const MIN_TOPIC_LENGTH = 24;
 const isLongEnough = (topic: string) => topic.length === 0 || topic.length >= MIN_TOPIC_LENGTH;
 const topicTooShort = `Use at least ${MIN_TOPIC_LENGTH} letters or digits. A short topic can be guessed, and then anyone can read your approval codes.`;
 
+export const MAX_ALERT_ADDRESSES = 10;
+
+/** The addresses in the "send to" box: separated by commas, semicolons or spaces, each listed once. */
+export function alertAddresses(to: string): string[] {
+  const seen = new Map<string, string>();
+  for (const address of to.split(/[,;\s]+/)) if (address && !seen.has(address.toLowerCase())) seen.set(address.toLowerCase(), address);
+  return [...seen.values()];
+}
+
+const isAddressList = (value: string) => {
+  const list = alertAddresses(value);
+  return list.length <= MAX_ALERT_ADDRESSES && list.every((address) => z.email().max(254).safeParse(address).success);
+};
+
+/** Kept as one line of text, so a file saved with a single address still reads. */
+const AddressListSchema = z
+  .string()
+  .max(3_000)
+  .refine(isAddressList, `Enter email addresses separated by commas, up to ${MAX_ALERT_ADDRESSES}.`)
+  .transform((value) => alertAddresses(value).join(', '));
+
 export const AlertSettingsSchema = z.object({
   /** Email and ntfy wait this long, so an answer given at the desk sends nothing. */
   delaySeconds: z.number().int().min(0).max(3_600).default(60),
@@ -51,11 +72,12 @@ export const AlertSettingsSchema = z.object({
   email: z
     .object({
       enabled: z.boolean().default(false),
-      to: z.union([z.literal(''), z.email().max(254)]).default(''),
+      /** One address, or several separated by commas. Every alert goes to all of them, and any of them may answer. */
+      to: AddressListSchema.default(''),
       /** Read answers sent back to the mailbox. */
       replies: z.boolean().default(true),
       events: QuietEventsSchema.prefault({}),
-      /** Empty host: use the SMTP_* values in .env.local. */
+      /** Empty host: use the mailbox in .env.local. */
       server: z.object({ host: host.default(''), port: port.default(465), user: oneLine(254).default(''), imapHost: host.default(''), imapPort: port.default(993) }).prefault({}),
     })
     .prefault({}),
@@ -162,7 +184,10 @@ export interface MailAccount {
 
 const imapFor = (smtpHost: string) => smtpHost.replace(/^smtp\./i, 'imap.');
 
-/** The mailbox alerts are sent from: the one typed in Settings, otherwise the server's own SMTP_* values. */
+/**
+ * The mailbox alerts are sent from: the one typed in Settings; otherwise Codoptic's own Gmail box (TIC_EMAIL_ADDRESS and
+ * its app password), so everything Codoptic sends comes from one address; otherwise the SMTP_* values.
+ */
 export function mailAccount(settings: AlertSettings, secrets: AlertSecrets, env: Record<string, string | undefined> = process.env): MailAccount | null {
   const own = settings.email.server;
   if (own.host) {
@@ -170,6 +195,11 @@ export function mailAccount(settings: AlertSettings, secrets: AlertSecrets, env:
     return { host: own.host, port: own.port, user: own.user, password: secrets.smtpPassword, imapHost: own.imapHost || imapFor(own.host), imapPort: own.imapPort };
   }
   // Google shows an app password in groups of four; the spaces are not part of it.
+  const agent = env.TIC_EMAIL_ADDRESS?.trim();
+  const agentPassword = env.TIC_EMAIL_APP_PASSWORD?.replace(/\s/g, '');
+  if (agent && agentPassword && /@(gmail|googlemail)\.com$/i.test(agent)) {
+    return { host: 'smtp.gmail.com', port: 465, user: agent, password: agentPassword, imapHost: 'imap.gmail.com', imapPort: 993 };
+  }
   const password = env.SMTP_PASSWORD?.replace(/\s/g, '');
   if (!env.SMTP_HOST || !env.SMTP_USER || !password) return null;
   return { host: env.SMTP_HOST, port: Number(env.SMTP_PORT) || 465, user: env.SMTP_USER, password, imapHost: env.IMAP_HOST || imapFor(env.SMTP_HOST), imapPort: Number(env.IMAP_PORT) || 993 };
