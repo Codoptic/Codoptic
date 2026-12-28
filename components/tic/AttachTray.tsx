@@ -26,7 +26,7 @@ export function AttachTray({ items, error, busy, onRemove }: { items: DraftAttac
                 icon={X}
                 label={`Remove ${item.name}`}
                 tip="Remove"
-                className={item.previewUrl ? 'absolute right-0 top-0 !h-11 !w-11' : '!h-11 !w-11'}
+                className={item.previewUrl ? 'absolute right-0 top-0 !h-11 !w-11 bg-ink-950/80' : '!h-11 !w-11'}
                 onClick={() => onRemove(item.id)}
               />
             </li>

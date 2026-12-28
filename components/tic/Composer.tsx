@@ -2,11 +2,10 @@
 
 import { Mic, Send, Square } from 'lucide-react';
 import { forwardRef, useCallback, useEffect, type FormEvent, type KeyboardEvent } from 'react';
-import { FileButton } from '@/components/phone/FileDraft';
-import { PictureButton } from '@/components/code-space/pictures/PictureTray';
 import { useVoiceInput, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
 import { IconButton } from '@/components/ui';
+import { AddButton } from './AddButton';
 import { AttachTray } from './AttachTray';
 import type { AttachDraft } from './attachDraft';
 import { addWords } from './labels';
@@ -29,7 +28,7 @@ export interface ComposerProps {
 }
 
 /**
- * The message box: files above it, a row for adding pictures and files, one outline that grows with the words, a voice
+ * The message box: files above it, one outline that holds the add button and grows with the words, a voice
  * button, Stop while Tic is busy, and Send. Enter sends; Shift and Enter make a new line.
  */
 export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, attach, onSend, onStop, onRecording }, ref) {
@@ -55,7 +54,8 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     <form onSubmit={submit} aria-label={`Message to ${name}`} className="shrink-0 border-t border-ink-700 bg-ink-950 px-3 pb-[max(10px,env(safe-area-inset-bottom))] pt-2">
       {voice.state === 'idle' && <AttachTray items={attach.items} error={attach.error} busy={attach.busy} onRemove={attach.remove} />}
       {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
-        <div className="flex items-end gap-1.5 rounded-[22px] border border-ink-600 bg-ink-950 p-1.5 pl-4 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
+        <div className="flex items-end gap-1.5 rounded-[22px] border border-ink-600 bg-ink-950 p-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
+          <AddButton busy={attach.busy} disabled={!live} count={attach.items.length} onAdd={(files) => void attach.add(files)} />
           <label className="min-w-0 flex-1 self-center">
             <span className="sr-only">Message to {name}</span>
             <textarea
@@ -73,12 +73,6 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
           <IconButton icon={Mic} label="Speak to Tic" tip="Speak" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
           {busy && <IconButton icon={Square} label={`Stop ${name}`} tip="Stop" tone="stop" filled className="!h-11 !w-11" onClick={onStop} />}
           <IconButton icon={Send} label="Send" tip={sendTip} tone="go" filled className="!h-11 !w-11" type="submit" disabled={!canSend} />
-        </div>
-      )}
-      {voice.state === 'idle' && (
-        <div className="mt-1.5 flex items-center gap-1">
-          <PictureButton busy={attach.busy} disabled={!live} count={attach.items.length} touch onAdd={(files) => void attach.add(files)} />
-          <FileButton busy={attach.busy} disabled={!live} count={attach.items.length} touch onAdd={(files) => void attach.add(files)} />
         </div>
       )}
     </form>

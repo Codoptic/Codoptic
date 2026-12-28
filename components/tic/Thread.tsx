@@ -72,8 +72,8 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
   const meta = [
     clockOf(entry.at),
     entry.via && VIA_WORDS[entry.via],
-    entry.private ? 'Read only on this Mac' : null,
-    attached ? 'Files read as information only' : entry.untrusted ? 'Words from someone else' : null,
+    // Your own files are listed below the message; only Tic's words need saying that some came from outside.
+    !yours && entry.untrusted ? 'Words from someone else' : null,
   ].filter(Boolean).join(' · ');
   return (
     <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>
@@ -98,8 +98,9 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
       )}
       <div className={`flex max-w-full flex-wrap items-center gap-x-1 ${yours ? 'justify-end' : ''}`}>
         <p className="flex min-w-0 items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
-          {entry.private && <Lock size={12} aria-hidden />}
           <span>{meta}</span>
+          {/* The line under the conversation says the same in words. */}
+          {entry.private && <><Lock size={12} aria-hidden className="shrink-0" /><span className="sr-only">Read only on this Mac</span></>}
         </p>
         {!actions.readOnly && (
           <div className="flex flex-wrap items-center">
