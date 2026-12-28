@@ -76,3 +76,39 @@ describe('a command that changes nothing new each time', () => {
     }
   });
 });
+
+describe('commands that differ only in their numbers', () => {
+  const script = (n: number) => ({ command: `cat > /tmp/regex${n}.js <<'E'\nconsole.log('a'.match(/b/))\nE\nnode /tmp/regex${n}.js`, description: `attempt ${n}` });
+  /** Runs `count` commands through the guard, one after another, and returns what it said of each. */
+  const run = (guard: RepeatGuard, count: number, input: (n: number) => object, output: (n: number) => string) =>
+    Array.from({ length: count }, (_, index) => {
+      const n = index + 1;
+      if (guard.check('run_command', input(n)) === 'block') return 'block';
+      return guard.record('run_command', input(n), output(n), true);
+    });
+
+  it('warns at the fifth and blocks the tenth when they give the same result', () => {
+    const said = run(new RepeatGuard(), 12, script, (n) => `node /tmp/regex${n}.js · ${n * 7}ms\nnull`);
+    expect(said.indexOf('warn-near')).toBe(4);
+    expect(said.indexOf('block')).toBe(9);
+    expect(said.filter((verdict) => verdict === 'warn-near')).toHaveLength(1);
+  });
+
+  it('reports the run as stuck when the model goes on', () => {
+    const guard = new RepeatGuard();
+    run(guard, 12, script, () => 'null');
+    expect(guard.stuck).toBe(true);
+  });
+
+  it('lets through commands whose results differ, such as reading a file a page at a time', () => {
+    const said = run(new RepeatGuard(), 30, (n) => ({ command: `sed -n '${n * 100},${n * 100 + 99}p' data.csv` }), (n) => `${n * 31},${n * 17}`);
+    expect(said.every((verdict) => verdict === 'ok')).toBe(true);
+  });
+
+  it('starts again after a file is edited', () => {
+    const guard = new RepeatGuard();
+    expect(run(guard, 8, script, () => 'null')).not.toContain('block');
+    guard.record('edit_file', { path: 'a.js' }, 'ok', true);
+    expect(run(guard, 8, script, () => 'null')).not.toContain('block');
+  });
+});

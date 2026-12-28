@@ -24,7 +24,7 @@ import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
 import { failedNamesLine, failedTestList, isRecognisedCheckCommand, ranNoTests, testsFailedInOutput } from './checkCommands';
 import { modelCopy } from './rtk';
-import { REPEAT_HARD_THRESHOLD, RepeatGuard, repeatBlockedMessage, repeatWarning } from './repeatGuard';
+import { REPEAT_HARD_THRESHOLD, RepeatGuard, nearRepeatWarning, repeatBlockedMessage, repeatWarning } from './repeatGuard';
 import { validateSyntaxLightweight } from '@/lib/code-space/agent/editBlocks';
 import {
   CODE_MODE_TOOL_SPECS,
@@ -1958,7 +1958,7 @@ export class CodeAgentLoop {
         if (!readOnly) batchReads.clear();
         else if (!result.isError) batchReads.set(identity, call.id);
         if (done.stuck && !completion) {
-          completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with identical input without making progress.`, stopReason: 'stuck' };
+          completion = { completed: true, success: false, summary: `Stopped: the agent repeated ${call.name} with the same result, without making progress.`, stopReason: 'stuck' };
         }
         const content = call.name === 'read_file' && !result.isError ? this.withoutRepeatedRead(call, result.content) : call.name === 'run_command' ? await modelCopy({ line: String(call.input.command ?? '').trim(), content: result.content, isError: result.isError, artifactId: result.artifactId }) : result.content;
         toolResults.push({ toolCallId: call.id, content, isError: result.isError, ...(result.refused ? { refused: result.refused } : {}), ...(result.images?.length ? { images: result.images } : {}) });
@@ -2128,7 +2128,7 @@ export class CodeAgentLoop {
       };
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
-      result = { content: repeatBlockedMessage(call.name), isError: true, recoverable: true };
+      result = { content: repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
     } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input))) ?? null) !== null) {
       result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
@@ -2211,6 +2211,7 @@ export class CodeAgentLoop {
     }
     const verdict = repeatBlocked ? 'ok' : repeatGuard.record(call.name, call.input, result.content, mutating && !result.isError);
     if (verdict === 'warn') result = { ...result, content: result.content + repeatWarning(call.name, repeatGuard.repeats) };
+    if (verdict === 'warn-near') result = { ...result, content: result.content + nearRepeatWarning() };
     const stuck = repeatGuard.stuck;
 
     if (salvage) result = { ...result, content: `${result.content}${salvageNote(salvage, !result.isError)}` };

@@ -7,15 +7,21 @@
  * differently never counts, and a successful edit resets the streak, so the normal edit -> test ->
  * edit -> test cycle cannot trip it. A command does not reset it, though it may change files: one
  * script ran 90 times over, each run counted as a change (28 Dec 2026).
+ *
+ * A command that differs from the last only in its numbers, and gives the same output once those numbers are set
+ * aside, is the same command: one model wrote and ran regex1.js, regex2.js and on to regex404.js until its time ran
+ * out (28 Dec 2026). These are less certain than an exact repeat, so they are allowed twice as often.
  */
 import { createHash } from 'node:crypto';
 
 export const REPEAT_SOFT_THRESHOLD = 3;
 export const REPEAT_HARD_THRESHOLD = 5;
+export const REPEAT_NEAR_SOFT_THRESHOLD = 5;
+export const REPEAT_NEAR_HARD_THRESHOLD = 10;
 /** Hard blocks tolerated before the run is ended as stuck. */
 export const REPEAT_MAX_BLOCKS = 3;
 
-export type RepeatVerdict = 'ok' | 'warn' | 'block';
+export type RepeatVerdict = 'ok' | 'warn' | 'warn-near' | 'block';
 
 /** Cycle lengths checked for alternating calls: A,B,A,B (2) and A,B,C,A,B,C (3). */
 const CYCLE_PERIODS = [2, 3];
@@ -35,11 +41,32 @@ function digest(text: string): string {
   return createHash('sha1').update(text.replace(RUN_TIME, '$1')).digest('hex');
 }
 
+const NUMBER = /\d+/g;
+
+/** A call with its numbers taken out: two calls of one shape differ only in numbers. */
+function shapeOf(key: string): string {
+  return key.replace(NUMBER, '#');
+}
+
+/** Whether two outputs match once the numbers by which the two calls differ are set aside. */
+function sameButFor(before: { key: string; output: string }, key: string, output: string): boolean {
+  const was = before.key.match(NUMBER) ?? [];
+  const now = key.match(NUMBER) ?? [];
+  const differing = new Set(was.flatMap((value, index) => (value === now[index] ? [] : [value, now[index] ?? ''])));
+  const mask = (text: string) => text.replace(RUN_TIME, '$1').replace(NUMBER, (value) => (differing.has(value) ? '#' : value));
+  return mask(before.output) === mask(output);
+}
+
 export class RepeatGuard {
   private lastKey: string | null = null;
   private lastOutput: string | null = null;
   private streak = 0;
   private blocks = 0;
+  /** The last command, and how many in a row have matched it apart from their numbers. */
+  private near: { key: string; output: string } | null = null;
+  private nearStreak = 0;
+  /** Whether the last block was for commands that only differ in their numbers. */
+  blockedNear = false;
   /** Recent (call, output) pairs since the last successful change, for alternating loops with unchanged output. */
   private history: Array<{ key: string; hash: string }> = [];
 
@@ -53,7 +80,9 @@ export class RepeatGuard {
     const streakBlock = this.lastKey === key && this.streak >= REPEAT_HARD_THRESHOLD - 1;
     // The call would be the next one of a cycle that has already repeated the hard threshold times.
     const cycleBlock = CYCLE_PERIODS.some((period) => this.history.length >= period && this.history[this.history.length - period]?.key === key && this.cycleReps(period) >= REPEAT_HARD_THRESHOLD);
-    if (streakBlock || cycleBlock) {
+    const nearBlock = this.near !== null && this.nearStreak >= REPEAT_NEAR_HARD_THRESHOLD - 1 && shapeOf(this.near.key) === shapeOf(key);
+    if (streakBlock || cycleBlock || nearBlock) {
+      this.blockedNear = !streakBlock && !cycleBlock;
       this.blocks += 1;
       return 'block';
     }
@@ -68,9 +97,13 @@ export class RepeatGuard {
       this.lastOutput = null;
       this.streak = 0;
       this.history = [];
+      this.near = null;
+      this.nearStreak = 0;
       return 'ok';
     }
     const key = RepeatGuard.keyOf(tool, input);
+    this.nearStreak = tool === 'run_command' && this.near && shapeOf(this.near.key) === shapeOf(key) && sameButFor(this.near, key, output) ? this.nearStreak + 1 : 1;
+    this.near = tool === 'run_command' ? { key, output } : null;
     const hash = digest(output);
     if (key === this.lastKey && hash === this.lastOutput) this.streak += 1;
     else {
@@ -81,7 +114,9 @@ export class RepeatGuard {
     this.history.push({ key, hash });
     if (this.history.length > HISTORY_CAP) this.history.shift();
     const cycles = Math.max(...CYCLE_PERIODS.map((period) => this.cycleReps(period)));
-    return this.streak === REPEAT_SOFT_THRESHOLD || cycles === REPEAT_SOFT_THRESHOLD ? 'warn' : 'ok';
+    if (this.streak === REPEAT_SOFT_THRESHOLD || cycles === REPEAT_SOFT_THRESHOLD) return 'warn';
+    // Only when the calls differ: an exact repeat has its own warning, sooner.
+    return this.nearStreak === REPEAT_NEAR_SOFT_THRESHOLD && this.streak < REPEAT_SOFT_THRESHOLD ? 'warn-near' : 'ok';
   }
 
   /**
@@ -116,8 +151,15 @@ export function repeatWarning(tool: string, count: number): string {
   return `\n\n[Loop warning] You have now called ${tool} with identical input ${count} times in a row and got the same result. Repeating it will not change the outcome. Change approach: read different files, edit something, or report the blocker with attempt_completion success=false.`;
 }
 
-export function repeatBlockedMessage(tool: string): string {
-  return `Not run: ${tool} was called with identical input ${REPEAT_HARD_THRESHOLD - 1} times in a row with the same result. Do something different (read another file, change the code, or finish with attempt_completion success=false and the exact blocker).`;
+export function nearRepeatWarning(): string {
+  return `\n\n[Loop warning] The last ${REPEAT_NEAR_SOFT_THRESHOLD} commands differ only in their numbers and gave the same result. Running another copy will not change it. Use what this result already tells you: write the code, or try something different.`;
+}
+
+export function repeatBlockedMessage(tool: string, near = false): string {
+  const what = near
+    ? `the last ${REPEAT_NEAR_HARD_THRESHOLD - 1} commands differ only in their numbers and gave the same result`
+    : `${tool} was called with identical input ${REPEAT_HARD_THRESHOLD - 1} times in a row with the same result`;
+  return `Not run: ${what}. Do something different (read another file, change the code, or finish with attempt_completion success=false and the exact blocker).`;
 }
 
 /** Prose the model writes to justify a call. Rewording it does not change what the call does (audit TL-4). */
