@@ -130,4 +130,5 @@ export const KIND_LABEL: Record<UsageKind, string> = {
   picture: 'Pictures',
   voice: 'Voice',
   other: 'Other',
+  elsewhere: 'Other agents',
 };

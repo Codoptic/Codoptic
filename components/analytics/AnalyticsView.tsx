@@ -73,6 +73,8 @@ export function AnalyticsView({
   const [model, setModel] = useState('');
   const [agent, setAgent] = useState('');
   const [project, setProject] = useState('');
+  // Every agent on this Mac, or only what Codoptic ran. Offered once another agent's log is counted.
+  const [scope, setScope] = useState<'all' | 'own'>('all');
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [reduced, setReduced] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
@@ -107,6 +109,7 @@ export function AnalyticsView({
     if (model) q.set('model', model);
     if (agent) q.set('agent', agent);
     if (project) q.set('project', project);
+    if (scope === 'own') q.set('scope', 'own');
     return q.toString();
   };
   const rangeUrl = sample ? null : `${endpoint}?${query(Number(range))}`;
@@ -162,7 +165,12 @@ export function AnalyticsView({
       )}
 
       <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-3 items-end gap-3'}>
-        <Segmented className={phone ? 'col-span-2' : 'col-span-3 justify-self-start'} label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'col-span-3 justify-between'}`}>
+          <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
+          {report?.elsewhere || scope === 'own' ? (
+            <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents' }, { id: 'own', label: 'Codoptic only' }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />
+          ) : null}
+        </div>
         <label className={`${filterClass} ${phone ? 'col-span-2' : ''}`}>
           {choiceLabel('Model')}
           <select className={`${field} h-11`} value={model} onChange={(e) => setModel(e.target.value)}>

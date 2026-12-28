@@ -2,7 +2,7 @@ import type { AgentId } from '@/lib/agents/outside/types';
 
 /** Usage: counts only. No message, file name or code is ever kept here, so it can outlive the conversation it came from. */
 
-export const USAGE_KINDS = ['chat', 'helper', 'check', 'diagram', 'research', 'search', 'picture', 'voice', 'other'] as const;
+export const USAGE_KINDS = ['chat', 'helper', 'check', 'diagram', 'research', 'search', 'picture', 'voice', 'other', 'elsewhere'] as const;
 export type UsageKind = (typeof USAGE_KINDS)[number];
 
 /** One model reply, or one use of a service. */
@@ -36,6 +36,8 @@ export interface UsageFilter {
   agent?: AgentId;
   project?: string;
   kind?: UsageKind;
+  /** Only what Codoptic recorded. Without it, the other agents the person turned on are counted too. */
+  scope?: 'own';
 }
 
 /** Tokens are input and output together. */
@@ -69,6 +71,8 @@ export interface UsageReport {
   busiest?: { day: string; tokens: number };
   /** What the filters offer: everything used in the last year, whatever the filter is now. */
   choices: { models: string[]; agents: AgentId[]; projects: string[] };
+  /** Present when other agents' logs are counted: which, and how many of the tokens in this range came from them. */
+  elsewhere?: { agents: AgentId[]; tokens: number };
 }
 
 /** Limits in tokens. Undefined is no limit. */

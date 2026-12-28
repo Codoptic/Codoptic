@@ -353,7 +353,7 @@ export function tokensBetween(fromDay: string, toDay: string, by: { model?: stri
 }
 
 /** Every model, agent and project used in the last year, whatever the filter is now. */
-function choicesSince(day: string): UsageReport['choices'] {
+export function choicesSince(day: string): UsageReport['choices'] {
   const conn = open();
   if (!conn) return { models: [], agents: [], projects: [] };
   const models = conn.prepare('SELECT DISTINCT model FROM usage_days WHERE day >= ? ORDER BY model').all(day) as Array<{ model: string }>;
@@ -362,7 +362,39 @@ function choicesSince(day: string): UsageReport['choices'] {
   return { models: models.map((row) => row.model), agents: agents.map((row) => row.agent), projects: projects.map((row) => row.project) };
 }
 
-const emptyDay = (day: string): UsageDay => ({ day, tokens: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usd: 0, replies: 0, toolCalls: 0, runs: 0, byKind: {}, byModel: {}, byAgent: {} });
+export const emptyDay = (day: string): UsageDay => ({ day, tokens: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usd: 0, replies: 0, toolCalls: 0, runs: 0, byKind: {}, byModel: {}, byAgent: {} });
+
+/** Totals, the streak and the busiest day of a run of days, oldest first. */
+export function summarise(days: UsageDay[], runsTotal: number) {
+  const totals = days.reduce(
+    (sum, day) => ({
+      tokens: sum.tokens + day.tokens,
+      inputTokens: sum.inputTokens + day.inputTokens,
+      outputTokens: sum.outputTokens + day.outputTokens,
+      cachedTokens: sum.cachedTokens + day.cachedTokens,
+      usd: sum.usd + day.usd,
+      replies: sum.replies + day.replies,
+      toolCalls: sum.toolCalls + day.toolCalls,
+      runs: sum.runs,
+    }),
+    { tokens: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usd: 0, replies: 0, toolCalls: 0, runs: runsTotal },
+  );
+  const active = days.map((day) => day.replies > 0);
+  let current = 0;
+  for (let index = active.length - 1; index >= 0 && active[index]; index--) current++;
+  let longest = 0;
+  let run = 0;
+  for (const isActive of active) {
+    run = isActive ? run + 1 : 0;
+    longest = Math.max(longest, run);
+  }
+  const busiest = days.reduce<UsageDay | null>((best, day) => (day.tokens > 0 && (!best || day.tokens > best.tokens) ? day : best), null);
+  return {
+    totals: { ...totals, activeDays: active.filter(Boolean).length },
+    streak: { current, longest },
+    busiest: busiest ? { day: busiest.day, tokens: busiest.tokens } : undefined,
+  };
+}
 
 /** The numbers for the Analytics page: every day of the range (empty ones too), totals, breakdowns and the streak. */
 export function usageReport(filter: UsageFilter): UsageReport {
@@ -425,40 +457,18 @@ export function usageReport(filter: UsageFilter): UsageReport {
     for (const name of JSON.parse(row.tools) as string[]) tools.set(name, (tools.get(name) ?? 0) + 1);
   }
 
-  const totals = days.reduce(
-    (sum, day) => ({
-      tokens: sum.tokens + day.tokens,
-      inputTokens: sum.inputTokens + day.inputTokens,
-      outputTokens: sum.outputTokens + day.outputTokens,
-      cachedTokens: sum.cachedTokens + day.cachedTokens,
-      usd: sum.usd + day.usd,
-      replies: sum.replies + day.replies,
-      toolCalls: sum.toolCalls + day.toolCalls,
-      runs: sum.runs,
-    }),
-    { tokens: 0, inputTokens: 0, outputTokens: 0, cachedTokens: 0, usd: 0, replies: 0, toolCalls: 0, runs: runsTotal },
-  );
-  const active = days.map((day) => day.replies > 0);
-  let current = 0;
-  for (let index = active.length - 1; index >= 0 && active[index]; index--) current++;
-  let longest = 0;
-  let run = 0;
-  for (const isActive of active) {
-    run = isActive ? run + 1 : 0;
-    longest = Math.max(longest, run);
-  }
-  const busiest = days.reduce<UsageDay | null>((best, day) => (day.tokens > 0 && (!best || day.tokens > best.tokens) ? day : best), null);
+  const summary = summarise(days, runsTotal);
 
   return {
     filter,
     days,
-    totals: { ...totals, activeDays: active.filter(Boolean).length, estimatedShare: totals.replies ? estimated / totals.replies : 0 },
+    totals: { ...summary.totals, estimatedShare: summary.totals.replies ? estimated / summary.totals.replies : 0 },
     models: [...models.values()].sort((a, b) => b.tokens - a.tokens),
     tools: [...tools.entries()].map(([tool, calls]) => ({ tool, calls })).sort((a, b) => b.calls - a.calls),
     projects: [...projects.entries()].map(([project, tokens]) => ({ project, tokens })).sort((a, b) => b.tokens - a.tokens),
     agents: [...agents.entries()].map(([agent, tokens]) => ({ agent, tokens })).sort((a, b) => b.tokens - a.tokens),
-    streak: { current, longest },
-    ...(busiest ? { busiest: { day: busiest.day, tokens: busiest.tokens } } : {}),
+    streak: summary.streak,
+    ...(summary.busiest ? { busiest: summary.busiest } : {}),
     choices: choicesSince(dayOffset(today(), -364)),
   };
 }

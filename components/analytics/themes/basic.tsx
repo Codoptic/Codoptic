@@ -28,6 +28,7 @@ const KIND_NAME: Record<UsageKind, string> = {
   picture: 'Pictures',
   voice: 'Voice',
   other: 'Other',
+  elsewhere: 'Other agents',
 };
 
 const dateOf = (day: string) => new Date(`${day}T00:00:00Z`);

@@ -8,7 +8,7 @@ import type { AgentId } from '@/lib/agents/outside/types';
 
 export type SampleShape = 'year' | 'one-day' | 'empty';
 
-const KIND_WEIGHT: Record<UsageKind, number> = { chat: 60, helper: 12, check: 8, diagram: 6, research: 4, search: 4, picture: 2, voice: 1, other: 3 };
+const KIND_WEIGHT: Record<UsageKind, number> = { chat: 60, helper: 12, check: 8, diagram: 6, research: 4, search: 4, picture: 2, voice: 1, other: 3, elsewhere: 0 };
 const MODELS = ['sonnet-5.6', 'opus-5.6', 'haiku-5.5', 'gpt-6-luna'] as const;
 const AGENTS: AgentId[] = ['codoptic', 'codoptic', 'claude-code', 'codex'];
 const PROJECTS = ['Codoptic', 'fretboard', 'dls-optimize'];

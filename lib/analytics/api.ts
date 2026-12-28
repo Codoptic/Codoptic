@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { asOutsideAgent, type AgentId } from '@/lib/agents/outside/types';
 import { allPrices, budgetSettings, budgetUse, saveBudgetSettings, setPrice } from './budgets';
+import { refreshStale, withImported } from './combined';
 import { forgetUsageBefore, usageReport, usageRows, type UsageRow } from './ledger';
 import { USAGE_KINDS, type BudgetSettings, type TokenLimits, type UsageFilter } from './types';
 
@@ -12,6 +13,7 @@ const FilterQuery = z.object({
   agent: z.custom<AgentId>((id) => id === 'codoptic' || Boolean(asOutsideAgent(id))).optional(),
   project: z.string().min(1).max(200).optional(),
   kind: z.enum(USAGE_KINDS).optional(),
+  scope: z.enum(['own']).optional(),
 });
 const ExportQuery = FilterQuery.extend({ days: z.coerce.number().int().min(1).max(36_500).default(3650), format: z.enum(['csv', 'json']).default('csv') });
 
@@ -23,7 +25,9 @@ export function filterFrom(url: string): { ok: true; filter: UsageFilter } | { o
 }
 
 export function usageView(filter: UsageFilter) {
-  return usageReport(filter);
+  if (filter.scope === 'own') return usageReport(filter);
+  refreshStale();
+  return withImported(usageReport(filter));
 }
 
 const CSV_HEADER = ['day', 'time', 'kind', 'agent', 'provider', 'model', 'project', 'input_tokens', 'output_tokens', 'cached_tokens', 'usd', 'ms', 'tools', 'estimated', 'source'];

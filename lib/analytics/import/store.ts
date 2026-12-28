@@ -53,7 +53,24 @@ const MIGRATIONS: ReadonlyArray<(db: DatabaseSync) => void> = [
       CREATE UNIQUE INDEX import_rows_by_reply ON import_rows (source, reply_key) WHERE reply_key IS NOT NULL;
     `);
   },
+  // The sessions Codoptic ran in another agent, by the same short name the log reader gives them.
+  (conn) => {
+    conn.exec('CREATE TABLE own_sessions (agent TEXT NOT NULL, session TEXT NOT NULL, PRIMARY KEY (agent, session)) WITHOUT ROWID');
+  },
 ];
+
+/** Leaves out rows of sessions Codoptic ran: its own record already counts them. */
+export const NOT_OWN = 'NOT EXISTS (SELECT 1 FROM own_sessions o WHERE o.agent = import_rows.agent AND o.session = import_rows.session)';
+
+/** Remembers that this agent session was run by Codoptic. `session` is the hashed name, never the id itself. */
+export function noteOwnSession(agent: string, session: string): void {
+  // Counting must never stop the run it counts.
+  try {
+    importStore()?.prepare('INSERT OR IGNORE INTO own_sessions (agent, session) VALUES (?, ?)').run(agent, session);
+  } catch (error) {
+    console.error('[usage] a session could not be noted', error instanceof Error ? error.message : 'failed');
+  }
+}
 
 const shared = processShared('analytics.import.store', () => ({ db: null as DatabaseSync | null, disabled: false }));
 const storeFile = (): string => path.join(usageStateDir(), 'usage-sources.sqlite');

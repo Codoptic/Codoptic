@@ -4,6 +4,8 @@ import path from 'node:path';
 import { ProjectPaths } from './projectPaths';
 import type { ToolImage } from '@/lib/agent/providers/types';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
+import { hashName } from '@/lib/analytics/import/sources';
+import { noteOwnSession } from '@/lib/analytics/import/store';
 import { recordUsage } from '@/lib/analytics/ledger';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget, scheduleBudgetCheck } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
@@ -256,6 +258,8 @@ export class OutsideLoop extends CodeAgentLoop {
       if (event.type !== 'text' && event.type !== 'reasoning' && event.type !== 'usage' && event.type !== 'allowance') show(paths.rest());
       if (event.type === 'session') {
         this.conversation = event.id;
+        // Analytics reads this agent's own log too: the session is noted so a run is not counted twice.
+        noteOwnSession(agent.id, hashName(event.id));
         later(() => this.start.keep(event.id, this.heard));
       } else if (event.type === 'text') {
         if (event.newMessage) {

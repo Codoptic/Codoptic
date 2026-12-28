@@ -1,12 +1,15 @@
 import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { changeSource, importReport, sourcesState } from '../import/api';
 import { importHome } from '../import/home';
 import { scanNow, scanState, startScan } from '../import/scan';
-import { resetImportStoreForTests, sourceMeta, turnOn, turnOff } from '../import/store';
-import { resetUsageForTests } from '../ledger';
+import { noteOwnSession, resetImportStoreForTests, sourceMeta, turnOn, turnOff } from '../import/store';
+import { hashName } from '../import/sources';
+import { recordUsage, resetUsageForTests } from '../ledger';
+import { usageView } from '../api';
+import { refreshStale, STALE_AFTER_MS } from '../combined';
 
 /** Fixture logs in a temporary home. Nothing here reads the person's own folders. */
 
@@ -192,13 +195,65 @@ describe('importing other agents’ usage', () => {
     expect(bytes).not.toContain('conv-1');
   });
 
-  it('reports every day of the range, and a combined figure that says it may overlap', async () => {
+  it('reports every day of the range, and a combined figure that says how runs are counted', async () => {
     turnOn('claude-code', Date.now());
     await scanNow(['claude-code']);
     const report = importReport(5);
     expect(report.days).toHaveLength(5);
     expect(report.days.at(-1)?.tokens).toBe(200);
     expect(report.combined.tokens).toBe(report.totals.tokens + report.ledger.tokens);
-    expect(report.combined.overlapNote).toContain('count the same run twice');
+    expect(report.combined.overlapNote).toContain('counted once');
+  });
+});
+
+describe('the report with every agent counted', () => {
+  const view = (extra: Record<string, unknown> = {}) => usageView({ days: 7, ...extra } as Parameters<typeof usageView>[0]);
+
+  it('adds what the logs hold to what Codoptic recorded, and can show only Codoptic', async () => {
+    recordUsage({ at: Date.now(), kind: 'chat', agent: 'codoptic', provider: 'nvidia', model: 'nemotron', project: 'Shop', inputTokens: 1000, outputTokens: 100 });
+    expect(view().elsewhere).toBeUndefined();
+    turnOn('claude-code', Date.now());
+    turnOn('codex', Date.now());
+    await scanNow(['claude-code', 'codex']);
+
+    const own = view({ scope: 'own' });
+    expect(own.totals.tokens).toBe(1100);
+    expect(own.elsewhere).toBeUndefined();
+
+    const all = view();
+    const logs = importReport(7).totals;
+    expect(all.totals.tokens).toBe(1100 + logs.tokens);
+    expect(all.elsewhere).toEqual({ agents: ['claude-code', 'codex'], tokens: logs.tokens });
+    expect(all.totals.replies).toBe(1 + logs.replies);
+    const today = all.days.at(-1)!;
+    expect(today.byKind).toEqual({ chat: 1100, elsewhere: logs.tokens });
+    expect(today.byAgent.codoptic).toBe(1100);
+    expect(today.byAgent['claude-code']! + today.byAgent.codex!).toBe(logs.tokens);
+    expect(today.cachedTokens).toBeGreaterThan(0);
+    expect(all.choices.agents).toEqual(['claude-code', 'codex', 'codoptic']);
+    expect(all.choices.models).toContain('claude-haiku-5-5');
+
+    expect(view({ agent: 'codoptic' }).totals.tokens).toBe(1100);
+    expect(view({ agent: 'claude-code' }).totals.tokens).toBe(all.agents.find((item) => item.agent === 'claude-code')!.tokens);
+    expect(view({ kind: 'chat' }).totals.tokens).toBe(1100);
+  });
+
+  it('counts a session Codoptic ran once: under Codoptic, not again from the agent’s log', async () => {
+    turnOn('claude-code', Date.now());
+    await scanNow(['claude-code']);
+    const before = view().totals.tokens;
+    noteOwnSession('claude-code', hashName('sess-sub'));
+    const after = view().totals.tokens;
+    // msg_C is the only reply of that session: 1 + 50 read from cache, and 4 written.
+    expect(before - after).toBe(55);
+    expect(importReport(7).totals.tokens).toBe(after);
+  });
+
+  it('reads the logs again only when the last read is old', async () => {
+    turnOn('claude-code', Date.now());
+    await scanNow(['claude-code']);
+    expect(refreshStale(Date.now())).toBe(false);
+    expect(refreshStale(Date.now() + STALE_AFTER_MS + 1)).toBe(true);
+    await vi.waitFor(() => expect(scanState('claude-code').status).toBe('idle'));
   });
 });

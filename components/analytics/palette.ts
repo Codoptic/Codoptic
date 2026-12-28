@@ -33,6 +33,7 @@ const KIND_HUE: Record<UsageKind, { dark: string; light: string }> = {
   picture: { dark: '#ffd166', light: '#7a5600' },
   voice: { dark: '#6ec6ff', light: '#0b6aa8' },
   other: { dark: '#a3a9bd', light: '#565b6b' },
+  elsewhere: { dark: '#e79cf0', light: '#8a2a99' },
 };
 
 export function kindHue(kind: string, dark: boolean): string {

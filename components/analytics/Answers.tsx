@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { CalendarDays, CalendarRange, Equal, Sun, TrendingDown, TrendingUp, Sparkles, Flame } from 'lucide-react';
+import { agentName } from '@/lib/agents/outside/types';
 import type { UsageReport } from '@/lib/analytics/types';
 import { Amount } from './Amount';
 import { dayWords } from './dates';
@@ -37,11 +38,14 @@ export function Answers({ report }: { report: UsageReport }) {
         </Card>
       </div>
       <p className="text-[13px] leading-5 text-ink-300">
+        {report.elsewhere ? `Includes ${list(report.elsewhere.agents.map(agentName))}, read from their own logs. ` : ''}
         Each total counts everything, including context re-read from cache, which is often most of it.
       </p>
     </section>
   );
 }
+
+const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
 
 const TONE_ICON: Record<WeekChange['kind'], typeof Equal> = { more: TrendingUp, less: TrendingDown, same: Equal, new: Sparkles, none: Flame };
 
