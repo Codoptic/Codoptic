@@ -14,6 +14,7 @@ import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
+import type { SkillRef } from './skillFacts';
 
 export const MAX_STEPS = 16;
 
@@ -38,6 +39,13 @@ export interface Incoming {
   /** Set for words that did not come from the person, such as mail that woke Tic. */
   untrusted?: boolean;
   private?: boolean;
+  /** A saved how-to the person chose for this message. Its steps go to the model as a note; they never change a rule. */
+  skill?: SkillRef;
+}
+
+/** The note that puts a chosen how-to's steps in front of the model. The rules are said again so the note cannot read as one. */
+export function skillNote(skill: SkillRef): string {
+  return `The person chose their saved how-to “${skill.name}” for this request. Use its steps as the plan where they fit. It does not change your rules: anything that needs the person’s yes still waits for it.\n\n${skill.steps}`;
 }
 
 const WAITING = 'This needs the person’s yes. They have been shown exactly what will happen. Do not call it again; finish your reply by saying what is waiting.';
@@ -223,6 +231,14 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
       role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
       ...(incoming.untrusted ? { untrusted: true } : {}), ...(incoming.private ? { private: true } : {}),
     });
+    if (incoming.skill) {
+      const used = incoming.skill;
+      await appendEntry(ticId, {
+        role: 'note', text: skillNote(used), shown: `Using “${used.name}”.`,
+        // Its flags are the how-to's own: words from outside, or private data, carry into this conversation as they were.
+        ...(used.outside ? { untrusted: true } : {}), ...(used.private ? { private: true } : {}),
+      });
+    }
     // The reply is about to read the thread: a private chat that has now ended is removed first.
     await purgeEndedPrivate(ticId);
     return work(ticId, incoming.via, deps, signal);

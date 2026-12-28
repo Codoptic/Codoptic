@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, FileText, Lock, Pencil, RotateCw, TriangleAlert } from 'lucide-react';
+import { BookmarkPlus, Check, FileText, Lock, Pencil, RotateCw, TriangleAlert } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { CopyButton } from '@/components/phone/MessageActions';
@@ -23,6 +23,10 @@ export interface ThreadActions {
   onOwnAnswer?: () => void;
   /** Marks one of Tic's replies good or bad; null clears the mark. */
   onRate?: (entryId: string, rating: 'good' | 'bad' | null, reason?: string) => void;
+  /** Drafts one of Tic's replies into a saved how-to. Nothing is kept until the person taps Keep. */
+  onSaveSkill?: (entryId: string) => void;
+  /** The reply whose how-to is being drafted, if any. */
+  savingSkill?: string | null;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -49,6 +53,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && at === newestTic ? lastYou : null}
+              saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
             />
           </li>
@@ -58,7 +63,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   );
 }
 
-function Bubble({ entry, outsideFrom, tryAgain, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; choices: Choices | null }) {
+function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; saveable: boolean; choices: Choices | null }) {
   // A message with files is written as a note for the model, but the person sent it: it is shown as their own words.
   const parts = entry.role === 'tic' ? null : splitAttachedText(entry.text);
   const attached = parts?.attached === true;
@@ -115,6 +120,9 @@ function Bubble({ entry, outsideFrom, tryAgain, choices, ...actions }: ThreadAct
             {!yours && <ReadAloud text={words} />}
             {!yours && tryAgain && actions.onRetry && (
               <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
+            )}
+            {saveable && actions.onSaveSkill && (
+              <IconButton icon={BookmarkPlus} label="Save as a skill" tip="Save as a skill" tone="plain" className="!h-11 !w-11" busy={actions.savingSkill === entry.id} onClick={() => actions.onSaveSkill?.(entry.id)} />
             )}
           </div>
         )}

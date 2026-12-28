@@ -6,6 +6,9 @@ import { sendToMac, type Transcribe } from '@/components/code-space/voice/useVoi
 import { plainSpeech } from '@/components/phone/parts';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
+import type { SkillDraftView } from '@/lib/tic/api';
+import type { SkillWordsShape } from '@/lib/tic/skillFacts';
+import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
 import { useAttachDraft, type Stage } from './attachDraft';
@@ -73,6 +76,13 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const [pending, setPending] = useState<PendingMessage[]>([]);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const exportNow = () => { if (view) void downloadTicExport(endpoint, view.tic.id).then((problem) => setNotice(problem ?? 'Export saved.')); };
+  /** The saved how-to chosen for the next message. */
+  const [skill, setSkill] = useState<{ id: string; name: string } | null>(null);
+  // A how-to chosen for one Tic is not sent to another.
+  useEffect(() => setSkill(null), [view?.tic.id]);
+  /** The reply whose how-to is being drafted, and the draft waiting for Keep. */
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const [draftOf, setDraftOf] = useState<SkillDraftView | null>(null);
   const [making, setMaking] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
@@ -183,21 +193,40 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   // "redirect" stops the run going on and sends these words next: the same as a message, with the same retry.
   const send = async (text: string, fromBox: boolean, withFiles = fromBox, mode: 'say' | 'redirect' = 'say') => {
     const refs = withFiles ? attach.refs() : [];
-    if (!text && !refs.length) return;
+    // A how-to is chosen only from the box; it goes with this message and is cleared once the message is taken.
+    const chosen = fromBox ? skill : null;
+    if (!text && !refs.length && !chosen) return;
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setUnsent(null);
     setNotice(null);
-    setPending((now) => [...now, { id, text: text || 'Sending files' }]);
+    setPending((now) => [...now, { id, text: text || (chosen ? `Using ${chosen.name}` : 'Sending files') }]);
     if (fromBox) setDraft('');
-    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}) });
+    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}), ...(chosen ? { skill: chosen.id } : {}) });
     setPending((now) => now.filter((item) => item.id !== id));
     if (reply.ok) {
       if (refs.length) attach.clear();
+      if (chosen) setSkill(null);
       return;
     }
     const restored = fromBox && draftNow.current.trim() === '';
     if (restored) setDraft(text);
     setUnsent({ text, error: reply.error, restored, files: refs.length > 0 });
+  };
+
+  /** Drafts a reply into a how-to for the person to check. Only the Keep in the dialog saves it. */
+  const saveAsSkill = async (entryId: string) => {
+    setDrafting(entryId);
+    const reply = await run({ do: 'skill.draft', tic: tic.id, entry: entryId });
+    setDrafting(null);
+    if (reply.ok && reply.draft) setDraftOf(reply.draft);
+  };
+
+  /** The one save: Keep, with the words the person checked. Returns the error to show, or null once kept. */
+  const keepDraft = async (words: SkillWordsShape): Promise<string | null> => {
+    if (!draftOf) return null;
+    const reply = await act({ do: 'skill.keep', tic: tic.id, draft: draftOf.draft, ...words });
+    if (reply.ok) { setDraftOf(null); return null; }
+    return reply.error;
   };
 
   const answer = async (approval: Approval, yes: boolean, remember: boolean) => {
@@ -290,6 +319,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onRetry={(text) => void send(text, false)}
             onStop={() => void stopTic()}
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
+            onSaveSkill={(entryId) => void saveAsSkill(entryId)}
+            savingSkill={drafting}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
@@ -306,7 +337,22 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onStop={() => void stopTic()}
             onRedirect={(text) => void send(text, true, true, 'redirect')}
             onRecording={setRecording}
+            skills={view.skills ?? []}
+            skill={skill}
+            onSkill={setSkill}
           />
+          {draftOf && (
+            <SkillForm
+              key={draftOf.draft}
+              title="Keep this how-to?"
+              description="Check the words. Nothing is kept until you tap Keep."
+              initial={{ name: draftOf.name, when: draftOf.when, steps: draftOf.steps }}
+              outside={draftOf.outside}
+              private={draftOf.private}
+              onSave={keepDraft}
+              onClose={() => setDraftOf(null)}
+            />
+          )}
         </>
       )}
       {talking && (

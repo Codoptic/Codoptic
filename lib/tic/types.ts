@@ -1,6 +1,7 @@
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActionKind, StandingRule } from './policy';
+import type { SkillRef } from './skillFacts';
 
 export type TicColour = 'blue' | 'violet' | 'teal' | 'amber' | 'rose' | 'green';
 
@@ -76,6 +77,8 @@ export interface Queued {
   via: Via;
   /** Sent by "Change direction": it runs next, ahead of the others. */
   redirect?: boolean;
+  /** The how-to chosen for this message, copied when it was sent. */
+  skill?: SkillRef;
 }
 
 /** Most messages that may wait at once. */

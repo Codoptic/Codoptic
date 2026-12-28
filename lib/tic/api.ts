@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -10,15 +10,18 @@ import { TIC_FILES_MAX } from '@/components/tic/attachFormat';
 import { removeTic, saveTic } from './store';
 import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
 import { removeWatch } from './watches';
+import { editSkill, keepSkill, removeSkill } from './skills';
+import type { SkillWordsShape } from './skillFacts';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 
 export const TicActionSchema = z.discriminatedUnion('do', [
   // Words may be empty when files come with them: the message is then only the files.
-  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional() }).strict(),
+  // A saved how-to may be chosen for the message; with it, the words may be empty.
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional() }).strict(),
   // Change direction: stops the run and makes these words the next to run, ahead of anything queued.
-  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional() }).strict(),
+  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   // A private chat: nothing learned or remembered from it, and it is left out of history and search.
@@ -51,10 +54,18 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
+  // Saved how-tos. Drafting writes nothing; only skill.keep (a new one) and skill.edit change the folder, and the limits are checked in lib/tic/skills.ts.
+  z.object({ do: z.literal('skill.draft'), tic: id, entry: id }).strict(),
+  z.object({ do: z.literal('skill.keep'), tic: id, draft: id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
+  z.object({ do: z.literal('skill.edit'), tic: id, id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
+  z.object({ do: z.literal('skill.remove'), tic: id, id }).strict(),
 ]);
 
 export type TicAction = z.infer<typeof TicActionSchema>;
-export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[] } | { ok: false; error: string };
+export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView } | { ok: false; error: string };
+
+/** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */
+export type SkillDraftView = SkillWordsShape & { draft: string; outside: boolean; private: boolean };
 
 export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
   try {
@@ -63,7 +74,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'say':
       case 'redirect': {
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
-        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via) : await say(action.tic, composed.text, via);
+        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill) : await say(action.tic, composed.text, via, action.skill);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
         await discardStaged(action.tic, composed.used);
         return { ok: true, queued: sent.queued };
@@ -94,6 +105,13 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
       case 'brief.preferences.clear': await clearBriefPreferences(action.tic, action.id); return { ok: true };
       case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
+      case 'skill.draft': {
+        const made = await draftHowTo(action.tic, action.entry);
+        return made.ok ? { ok: true, draft: made.draft } : { ok: false, error: made.error };
+      }
+      case 'skill.keep': await keepSkill(action.tic, action.draft, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
+      case 'skill.edit': await editSkill(action.tic, action.id, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
+      case 'skill.remove': await removeSkill(action.tic, action.id); return { ok: true };
     }
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };

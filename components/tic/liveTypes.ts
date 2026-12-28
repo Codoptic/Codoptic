@@ -46,7 +46,8 @@ export interface Choices {
   multi: boolean;
 }
 
-export type ChoiceEntry = Entry & { choices?: Choices };
+/** `canSave` is set by the server on one of Tic's final replies that may be saved as a how-to. */
+export type ChoiceEntry = Entry & { choices?: Choices; canSave?: boolean };
 
 export type TicLiveView = Omit<TicView, 'entries'> & {
   entries: ChoiceEntry[];

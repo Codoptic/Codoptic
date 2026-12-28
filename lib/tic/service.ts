@@ -33,6 +33,8 @@ import { exportFileName, exportMarkdown } from './exportMarkdown';
 import { redactSecretsDeep } from '@/lib/security/secrets';
 import { asUsageRun, inUsageRun, limitState, nextMidnight, routineTag, USAGE_TAG, usageLines, type TicUsage } from './usage';
 import { shared } from './shared';
+import { draftSkill, listSkills, skillRef, withSaveMarks } from './skills';
+import type { Skill, ViewEntry } from './skillFacts';
 
 export { busy };
 export type { LiveSnapshot };
@@ -186,7 +188,7 @@ async function drain(ticId: string): Promise<void> {
     if (!next) return;
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text) }, prepared, signal));
+    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}) }, prepared, signal));
     await learnLater(ticId);
   }
 }
@@ -197,22 +199,25 @@ function afterTurn(ticId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-export async function say(ticId: string, message: string, via: Via): Promise<{ queued: boolean }> {
-  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+export async function say(ticId: string, message: string, via: Via, skillId?: string): Promise<{ queued: boolean }> {
+  // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
+  const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
+  const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  const words = typed || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
   if (busy(ticId)) {
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via }];
+      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}) }];
     });
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}) }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -223,15 +228,16 @@ export async function say(ticId: string, message: string, via: Via): Promise<{ q
  * Change direction: stops the run that is going and makes this message the next to run, ahead of anything queued. Stop
  * stays as it was. With nothing running, the message simply runs now.
  */
-export async function redirect(ticId: string, message: string, via: Via): Promise<{ queued: boolean }> {
-  const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+export async function redirect(ticId: string, message: string, via: Via, skillId?: string): Promise<{ queued: boolean }> {
+  const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
+  const words = message.trim().slice(0, TIC_MESSAGE_CHARS) || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
-  if (!busy(ticId)) return say(ticId, words, via);
+  if (!busy(ticId)) return say(ticId, words, via, skillId);
   await updateState(ticId, (state) => {
     const queue = state.queue ?? [];
     if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true }, ...queue];
+    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}) }, ...queue];
   });
   stopTurn(ticId, { redirect: true });
   // The turn may have ended while this was being saved, with nothing left to run it.
@@ -348,7 +354,9 @@ export async function ticUsage(ticId: string, now = new Date()): Promise<TicUsag
 export interface TicView {
   tics: TicProfile[];
   tic: TicProfile;
-  entries: Entry[];
+  entries: ViewEntry[];
+  /** The person's saved how-tos, oldest first. */
+  skills: Skill[];
   approvals: Approval[];
   tasks: TicState['tasks'];
   memory: TicState['memory'];
@@ -399,7 +407,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const tics = await listTics();
   const tic = tics.find((item) => item.id === wanted) ?? first;
   await lapseApprovals(tic.id);
-  const [thread, state, routines, history, settings, watches, preferences] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id), briefPreferences(tic.id)]);
+  const [thread, state, routines, history, settings, watches, preferences, skills] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id), briefPreferences(tic.id), listSkills(tic.id)]);
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
@@ -408,7 +416,8 @@ export async function ticView(wanted?: string): Promise<TicView> {
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
-    entries: visibleEntries(current).slice(-200),
+    entries: withSaveMarks(current).slice(-200),
+    skills,
     conversations: pastConversations(thread),
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
@@ -433,6 +442,9 @@ export async function ticExport(wanted?: string, now = new Date()): Promise<{ fi
     markdown: exportMarkdown({ name: tic.name, exportedAt: now, memory: clean.memory, entries: clean.entries, privateChat }),
   };
 }
+
+/** A reply drafted into a how-to for the person to check. Nothing is kept until they tap Keep. */
+export const draftHowTo = async (ticId: string, entryId: string, signal?: AbortSignal) => draftSkill(ticId, entryId, modelFor(await readSettings(ticId)), signal);
 
 /** One earlier conversation, read only, by the id the list gave. Empty when there is no such conversation. */
 export async function ticConversation(wanted: string | undefined, conversationId: string): Promise<{ entries: Entry[] }> {

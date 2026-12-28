@@ -4,6 +4,7 @@ import { Dialog, Segmented } from '@/components/ui';
 import { ActivityPanel } from './ActivityPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { MemoryPanel } from './MemoryPanel';
+import { SkillsPanel } from './SkillsPanel';
 import { RoutinesPanel } from './RoutinesPanel';
 import { RulesPanel } from './RulesPanel';
 import { SettingsPanel } from './SettingsPanel';
@@ -18,6 +19,7 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
+  { id: 'skills', label: 'Skills' },
   { id: 'usage', label: 'Usage' },
   { id: 'settings', label: 'Settings' },
   { id: 'activity', label: 'Activity' },
@@ -57,6 +59,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
+        {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
         {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} live={working} queued={view.queued} approvals={view.approvals} recent={view.recent} />}
         {tab === 'settings' && (
