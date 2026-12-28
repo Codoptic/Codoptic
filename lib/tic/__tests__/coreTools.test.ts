@@ -20,7 +20,7 @@ beforeEach(async () => {
 afterEach(async () => {
   if (previousDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousDir;
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 interface Fakes {

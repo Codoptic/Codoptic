@@ -20,9 +20,9 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  await rm(folder, { recursive: true, force: true });
-  await rm(outside, { recursive: true, force: true });
-  if (homeDir) await rm(homeDir, { recursive: true, force: true });
+  await rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  if (homeDir) await rm(homeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   homeDir = undefined;
 });
 

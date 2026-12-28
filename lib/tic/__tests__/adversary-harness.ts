@@ -101,7 +101,7 @@ export function useStateDir(): void {
   afterEach(async () => {
     if (previous === undefined) delete process.env.CODOPTIC_STATE_DIR;
     else process.env.CODOPTIC_STATE_DIR = previous;
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 }
 

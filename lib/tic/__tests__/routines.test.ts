@@ -40,7 +40,7 @@ afterEach(async () => {
   await settleRoutineRuns();
   vi.useRealTimers();
   setPaused(false);
-  await rm(dir, { recursive: true, force: true });
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   if (savedDir === undefined) delete process.env.CODOPTIC_STATE_DIR; else process.env.CODOPTIC_STATE_DIR = savedDir;
 });
 
