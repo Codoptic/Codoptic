@@ -7,7 +7,7 @@ import type { UsageReport } from '@/lib/analytics/types';
 import { Amount } from './Amount';
 import { dayWords } from './dates';
 import { changeWords, spendOf, weekChange, type WeekChange } from './figures';
-import { formatShort } from './grid';
+import { formatInt, formatShort } from './grid';
 
 /**
  * The first thing on the page: today, this week (with the change in words) and the last 30 days. Each figure is short, and the exact
@@ -27,7 +27,7 @@ export function Answers({ report }: { report: UsageReport }) {
         The headline figures
       </h2>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-        <Card icon={Sun} label="Today" note={`${todaySpend.replies} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
+        <Card icon={Sun} label="Today" note={`${formatInt(todaySpend.replies)} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
           <Amount value={todaySpend.total} unit="tokens" />
         </Card>
         <Card icon={CalendarDays} label="This week" note={changeWords(week.change)} tone={week.change.kind} cache={week.thisWeek.cacheReads}>

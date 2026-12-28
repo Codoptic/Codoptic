@@ -164,8 +164,8 @@ export function AnalyticsView({
         </header>
       )}
 
-      <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-3 items-end gap-3'}>
-        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'col-span-3 justify-between'}`}>
+      <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 items-end gap-3 sm:grid-cols-3'}>
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'justify-between sm:col-span-3'}`}>
           <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
           {report?.elsewhere || scope === 'own' ? (
             <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents' }, { id: 'own', label: 'Codoptic only' }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />
