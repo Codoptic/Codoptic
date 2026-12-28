@@ -1,0 +1,42 @@
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { inTurn, ticFolder } from './store';
+import { DEFAULT_SETTINGS, type TicSettings } from './types';
+import { mkdir } from 'node:fs/promises';
+
+const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Give the time as HH:MM.');
+
+export const TicSettingsSchema = z.object({
+  briefAt: clock.nullable(),
+  checkin: z.object({ everyMinutes: z.number().int().min(15).max(24 * 60), from: clock, to: clock }).strict().nullable(),
+  quiet: z.object({ from: clock, to: clock }).strict().nullable(),
+  watches: z.array(z.string().trim().min(1).max(300)).max(20),
+  localEndpoint: z.string().max(200).optional(),
+  localModel: z.string().max(200).optional(),
+  telegram: z.object({ on: z.boolean(), chatId: z.number().int().optional() }).strict().optional(),
+  email: z.object({ on: z.boolean(), address: z.string().max(200).optional() }).strict().optional(),
+  apple: z.object({ on: z.boolean() }).strict().optional(),
+  google: z.object({ on: z.boolean() }).strict().optional(),
+}).strict();
+
+const file = (ticId: string) => path.join(ticFolder(ticId), 'settings.json');
+
+export async function readSettings(ticId: string): Promise<TicSettings> {
+  try {
+    return TicSettingsSchema.parse({ ...DEFAULT_SETTINGS, ...JSON.parse(await readFile(file(ticId), 'utf8')) });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return structuredClone(DEFAULT_SETTINGS);
+    throw error;
+  }
+}
+
+export function saveSettings(ticId: string, change: Partial<TicSettings>): Promise<TicSettings> {
+  return inTurn(file(ticId), async () => {
+    const next = TicSettingsSchema.parse({ ...(await readSettings(ticId)), ...change });
+    await mkdir(path.dirname(file(ticId)), { recursive: true, mode: 0o700 });
+    await writeFileAtomic(file(ticId), `${JSON.stringify(next, null, 2)}\n`, 0o600);
+    return next;
+  });
+}

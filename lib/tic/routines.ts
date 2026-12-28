@@ -1,0 +1,572 @@
+/**
+ * Tic's routines: reminders, the person's own scheduled tasks, and the two built-in ones (the morning brief and
+ * check-ins, both kept in step with the settings). Records live in the Tic's folder as routines.json; every run,
+ * held, skipped or missed slot is one line in routine-history.jsonl.
+ *
+ * One scheduler per process. It sleeps until the next due time but never longer than 60 seconds, so a changed clock
+ * or a Mac that slept is noticed at the next look. A slot is claimed (the next time is saved) before the run starts,
+ * so a crash in the middle never runs the same slot twice.
+ */
+import { appendFile, mkdir, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { isPaused } from '@/lib/code-space/runtime/pauseSwitch';
+import { describeTiming, nextOccurrence, TimingSchema, type Timing } from '@/lib/code-space/runtime/schedules/timing';
+import { processShared } from '@/lib/processShared';
+import { inTurn, listTics, newId, ticFolder } from './store';
+import { readSettings } from './settings';
+import type { TicTool, ToolOutcome } from './tool';
+import { object, text } from './tool';
+import type { Routine, RoutineRun, TicSettings } from './types';
+
+/** What runs a routine: a turn of Tic's, or a note straight to the person for a plain reminder. */
+export type RunRoutine = (ticId: string, routine: Routine) => Promise<{ outcome: RoutineRun['outcome']; note?: string }>;
+
+export interface NewRoutine { kind: Routine['kind']; title: string; instruction: string; timing: Timing; private?: boolean }
+
+const MINUTE = 60_000;
+/** The longest sleep: a clock change or a Mac that slept is noticed within this. */
+const MAX_SLEEP_MS = MINUTE;
+const MIN_SLEEP_MS = 1_000;
+/** A slot this late or later is recorded as missed, not run. A check-in is never caught up, and an old brief is no use. */
+const LATE_LIMIT_MS: Record<Routine['kind'], number> = { checkin: 10 * MINUTE, brief: 2 * 60 * MINUTE, routine: 24 * 60 * MINUTE, reminder: 24 * 60 * MINUTE };
+const HISTORY_BYTES = 256 * 1024;
+const HISTORY_KEPT = 500;
+const FAILURE_LIMIT = 3;
+/** The person's own routines and reminders, per Tic (the Settings limit). */
+const USER_LIMIT = 10;
+const BRIEF_TITLE = 'Morning brief';
+const CHECKIN_TITLE = 'Check-ins';
+const BUILT_IN = new Set<Routine['kind']>(['brief', 'checkin']);
+
+/** A routine as stored: the public fields plus the slot it is holding for quiet hours. */
+interface Stored extends Routine { heldFor?: number | null }
+
+const routinesFile = (ticId: string) => path.join(ticFolder(ticId), 'routines.json');
+const historyFile = (ticId: string) => path.join(ticFolder(ticId), 'routine-history.jsonl');
+
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : 'It could not be done.');
+
+async function readRecords(ticId: string): Promise<Stored[]> {
+  let raw: string;
+  try {
+    raw = await readFile(routinesFile(ticId), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  // A damaged file is an error to show, not an empty list to overwrite.
+  return JSON.parse(raw) as Stored[];
+}
+
+const writeRecords = (ticId: string, records: Stored[]) => writeFileAtomic(routinesFile(ticId), `${JSON.stringify(records, null, 2)}\n`, 0o600);
+
+function appendRun(ticId: string, run: RoutineRun): Promise<void> {
+  const file = historyFile(ticId);
+  return inTurn(file, async () => {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await appendFile(file, `${JSON.stringify(run)}\n`, { mode: 0o600 });
+    if ((await stat(file)).size > HISTORY_BYTES) {
+      const kept = (await readFile(file, 'utf8')).split('\n').filter(Boolean).slice(-HISTORY_KEPT);
+      await writeFileAtomic(file, `${kept.join('\n')}\n`, 0o600);
+    }
+  });
+}
+
+function publicOf(record: Stored): Routine {
+  const copy: Stored = { ...record };
+  delete copy.heldFor;
+  return copy;
+}
+
+/** Checks a timing and returns it in its checked form, with a sentence a person can read when it is wrong. */
+function checkTiming(value: unknown): Timing {
+  const parsed = TimingSchema.safeParse(value);
+  if (!parsed.success) throw new Error(parsed.error.issues[0]?.message ?? 'Give a valid time.');
+  return parsed.data;
+}
+
+/** Builds a timing from the flat fields a model sends, keeping only those the kind uses. */
+function timingFrom(value: unknown): Timing {
+  const raw = (value ?? {}) as Record<string, unknown>;
+  const picked: Record<string, unknown> = { kind: raw.kind };
+  if (raw.kind === 'once') picked.at = raw.at;
+  else if (raw.kind === 'every') picked.minutes = raw.minutes;
+  else if (raw.kind === 'daily' || raw.kind === 'weekdays') picked.time = raw.time;
+  else if (raw.kind === 'weekly') { picked.day = raw.day; picked.time = raw.time; }
+  return checkTiming(picked);
+}
+
+const whenFormat = (ms: number) => new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ms));
+
+/** The next few times a timing is due, from `from`. */
+function nextTimes(timing: Timing, from: number, anchor: number, count = 3): number[] {
+  const times: number[] = [];
+  let cursor = from;
+  while (times.length < count) {
+    const next = nextOccurrence(timing, cursor, anchor);
+    if (next === null) break;
+    times.push(next);
+    cursor = next;
+  }
+  return times;
+}
+
+function minuteOf(ms: number): number {
+  const date = new Date(ms);
+  return date.getHours() * 60 + date.getMinutes();
+}
+
+const clockMinutes = (hhmm: string): number => {
+  const [h = 0, m = 0] = hhmm.split(':').map(Number);
+  return h * 60 + m;
+};
+
+/** Whether a minute of the day is inside [from, to). A span may cross midnight. Equal ends mean no span. */
+function inSpan(minute: number, from: string, to: string): boolean {
+  const start = clockMinutes(from);
+  const end = clockMinutes(to);
+  if (start === end) return false;
+  return start < end ? minute >= start && minute < end : minute >= start || minute < end;
+}
+
+const watchList = (watches: string[]) => (watches.length ? watches.join('; ') : '');
+
+function briefInstruction(watches: string[]): string {
+  const list = watchList(watches);
+  return `Give a short morning brief: today's tasks and reminders, anything waiting on the person, and news from these watches: ${list || 'none set, so leave the news out'}. Nothing else.`;
+}
+
+function checkinInstruction(watches: string[]): string {
+  const list = watchList(watches);
+  return `Look at ${list ? `these watches: ${list}, and` : ''} the open tasks. If nothing needs the person, call nothing_to_report. Otherwise say it in at most three lines.`;
+}
+
+/** Runs one routine and records it. A failure counts towards the limit; a run that works starts the count again. */
+async function executeRun(ticId: string, routine: Routine, run: RunRoutine): Promise<RoutineRun> {
+  const started = Date.now();
+  let result: { outcome: RoutineRun['outcome']; note?: string };
+  try {
+    result = await run(ticId, routine);
+  } catch (error) {
+    result = { outcome: 'failed', note: messageOf(error) };
+  }
+  let row: RoutineRun = { routineId: routine.id, title: routine.title, at: started, outcome: result.outcome, ...(result.note ? { note: result.note } : {}) };
+  row = await countFailure(ticId, routine.id, row);
+  await appendRun(ticId, row);
+  return row;
+}
+
+/** Saves the failure count, turning the routine off at the limit. Returns the row, with the reason when it was turned off. */
+function countFailure(ticId: string, id: string, row: RoutineRun): Promise<RoutineRun> {
+  return inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const record = records.find((item) => item.id === id);
+    if (!record) return row;
+    if (row.outcome !== 'failed') {
+      record.failures = 0;
+    } else {
+      record.failures += 1;
+      if (record.failures >= FAILURE_LIMIT) {
+        record.enabled = false;
+        record.nextAt = null;
+        record.heldFor = null;
+        row = { ...row, note: `Turned off after ${FAILURE_LIMIT} failures in a row. ${row.note ?? ''}`.trim() };
+      }
+    }
+    await writeRecords(ticId, records);
+    return row;
+  });
+}
+
+export async function listRoutines(ticId: string): Promise<Routine[]> {
+  return (await readRecords(ticId)).map(publicOf).sort((a, b) => a.createdAt - b.createdAt);
+}
+
+export async function createRoutine(ticId: string, made: NewRoutine): Promise<Routine> {
+  if (made.kind !== 'routine' && made.kind !== 'reminder') throw new Error('Built-in routines are set in Settings.');
+  const timing = checkTiming(made.timing);
+  const title = made.title.trim().slice(0, 120);
+  const instruction = made.instruction.trim().slice(0, 4_000);
+  if (!title) throw new Error('A routine needs a title.');
+  if (!instruction) throw new Error('A routine needs what to do.');
+  const now = Date.now();
+  const first = nextOccurrence(timing, now, now);
+  if (first === null) throw new Error('That time has already passed.');
+  const created = await inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    if (records.filter((item) => !BUILT_IN.has(item.kind)).length >= USER_LIMIT) {
+      throw new Error(`You have ${USER_LIMIT} routines. Pause or delete one to add another.`);
+    }
+    const record: Stored = { id: newId('routine'), kind: made.kind, title, instruction, timing, enabled: true, createdAt: now, nextAt: first, failures: 0, heldFor: null, ...(made.private ? { private: true } : {}) };
+    await writeRecords(ticId, [...records, record]);
+    return record;
+  });
+  poke();
+  return publicOf(created);
+}
+
+export async function setRoutineEnabled(ticId: string, id: string, enabled: boolean): Promise<void> {
+  await inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const record = records.find((item) => item.id === id);
+    if (!record) throw new Error('That routine is gone.');
+    if (enabled) {
+      // Turning a routine back on starts from the next slot: the time it was off is not caught up.
+      const next = nextOccurrence(record.timing, Date.now(), record.createdAt);
+      if (next === null) throw new Error('That time has already passed.');
+      Object.assign(record, { enabled: true, nextAt: next, failures: 0, heldFor: null });
+    } else {
+      Object.assign(record, { enabled: false, nextAt: null, heldFor: null });
+    }
+    await writeRecords(ticId, records);
+  });
+  poke();
+}
+
+export async function removeRoutine(ticId: string, id: string): Promise<void> {
+  await inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const found = records.find((item) => item.id === id);
+    if (!found) return;
+    if (BUILT_IN.has(found.kind)) throw new Error('Built-in routines are set in Settings.');
+    await writeRecords(ticId, records.filter((item) => item.id !== id));
+  });
+}
+
+/** Runs a routine now, outside its schedule. Its next slot does not move. */
+export async function runRoutineNow(ticId: string, id: string, run: RunRoutine): Promise<RoutineRun> {
+  const record = (await readRecords(ticId)).find((item) => item.id === id);
+  if (!record) throw new Error('That routine is gone.');
+  return executeRun(ticId, publicOf(record), run);
+}
+
+/** Newest first. A damaged line is left out; the rest stays readable. */
+export async function readRoutineHistory(ticId: string, limit = 100): Promise<RoutineRun[]> {
+  let raw: string;
+  try {
+    raw = await readFile(historyFile(ticId), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const rows: RoutineRun[] = [];
+  for (const line of raw.split('\n')) {
+    if (!line) continue;
+    try { rows.push(JSON.parse(line) as RoutineRun); } catch { /* skip a line cut short by a crash */ }
+  }
+  return rows.slice(-limit).reverse();
+}
+
+/** Makes the brief and the check-in routine match the settings: one of each, or none. */
+export async function syncBuiltInRoutines(ticId: string): Promise<void> {
+  const settings = await readSettings(ticId);
+  const brief = settings.briefAt ? { kind: 'brief' as const, title: BRIEF_TITLE, instruction: briefInstruction(settings.watches), timing: checkTiming({ kind: 'daily', time: settings.briefAt }) } : null;
+  const checkin = settings.checkin ? { kind: 'checkin' as const, title: CHECKIN_TITLE, instruction: checkinInstruction(settings.watches), timing: checkTiming({ kind: 'every', minutes: settings.checkin.everyMinutes }) } : null;
+  await inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const now = Date.now();
+    const changed = [syncOne(records, 'brief', brief, now), syncOne(records, 'checkin', checkin, now)];
+    if (changed.some(Boolean)) await writeRecords(ticId, records);
+  });
+  poke();
+}
+
+interface Built { kind: 'brief' | 'checkin'; title: string; instruction: string; timing: Timing }
+
+/** Returns whether the records changed. A timing change restarts that routine's schedule; the same timing keeps it. */
+function syncOne(records: Stored[], kind: Built['kind'], want: Built | null, now: number): boolean {
+  const mine = records.filter((item) => item.kind === kind);
+  if (!want) {
+    for (const item of mine) records.splice(records.indexOf(item), 1);
+    return mine.length > 0;
+  }
+  const [keep, ...extra] = mine;
+  for (const item of extra) records.splice(records.indexOf(item), 1);
+  if (!keep) {
+    records.push({ id: newId(kind), kind, title: want.title, instruction: want.instruction, timing: want.timing, enabled: true, createdAt: now, nextAt: nextOccurrence(want.timing, now, now), failures: 0, heldFor: null });
+    return true;
+  }
+  let changed = extra.length > 0;
+  if (keep.title !== want.title || keep.instruction !== want.instruction) {
+    Object.assign(keep, { title: want.title, instruction: want.instruction });
+    changed = true;
+  }
+  if (JSON.stringify(keep.timing) !== JSON.stringify(want.timing)) {
+    Object.assign(keep, { timing: want.timing, nextAt: keep.enabled ? nextOccurrence(want.timing, now, keep.createdAt) : null, heldFor: null });
+    changed = true;
+  }
+  if (keep.enabled && keep.nextAt === null) {
+    keep.nextAt = nextOccurrence(keep.timing, now, keep.createdAt);
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * Finds the slots that are due, applies the rules that stop a run (paused, late, outside check-in hours, quiet hours),
+ * and claims the ones that will run by saving their next time first. Returns those routines and the next wake time.
+ */
+async function claimDue(ticId: string, now: number, paused: boolean, settings: TicSettings): Promise<{ launch: Routine[]; wake: number | null }> {
+  return inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const launch: Routine[] = [];
+    const rows: RoutineRun[] = [];
+    let changed = false;
+    for (const record of records) {
+      if (!record.enabled || record.nextAt === null || record.nextAt > now) continue;
+      const due = record.nextAt;
+      const log = (outcome: RoutineRun['outcome'], note: string) => rows.push({ routineId: record.id, title: record.title, at: now, outcome, note });
+      const advance = () => {
+        record.nextAt = nextOccurrence(record.timing, now, record.createdAt);
+        if (record.nextAt === null) record.enabled = false;
+        record.heldFor = null;
+        changed = true;
+      };
+      // Something asked for once is not thrown away by a pause: it waits for the pause to end.
+      if (paused && record.timing.kind === 'once') continue;
+      if (paused) { log('skipped', 'Paused by you.'); advance(); continue; }
+      if (now - due >= LATE_LIMIT_MS[record.kind]) { log('missed', 'The Mac was off or asleep at the time.'); advance(); continue; }
+      // Check-ins only look inside their hours; outside them the slot passes without a row.
+      const inHours = record.kind !== 'checkin' || (settings.checkin !== null && inSpan(minuteOf(now), settings.checkin.from, settings.checkin.to));
+      if (!inHours) { advance(); continue; }
+      const quiet = settings.quiet !== null && inSpan(minuteOf(now), settings.quiet.from, settings.quiet.to);
+      if (quiet && record.kind === 'checkin') { log('skipped', 'Quiet hours.'); advance(); continue; }
+      if (quiet && record.kind !== 'reminder') {
+        // Held once for this slot; it runs when quiet hours end.
+        if (record.heldFor !== due) {
+          record.heldFor = due;
+          changed = true;
+          log('held', `Held until ${settings.quiet?.to ?? ''}.`);
+        }
+        continue;
+      }
+      advance();
+      launch.push(publicOf(record));
+    }
+    if (changed) await writeRecords(ticId, records);
+    for (const row of rows) await appendRun(ticId, row);
+    let wake: number | null = null;
+    for (const record of records) {
+      if (!record.enabled || record.nextAt === null) continue;
+      // A held slot is looked at again in a minute, not on every tick.
+      const candidate = record.heldFor === record.nextAt || record.nextAt <= now ? now + MAX_SLEEP_MS : record.nextAt;
+      wake = wake === null ? candidate : Math.min(wake, candidate);
+    }
+    return { launch, wake };
+  });
+}
+
+interface SchedulerState {
+  run: RunRoutine;
+  timer: ReturnType<typeof setTimeout> | null;
+  stopped: boolean;
+  passing: boolean;
+  /** Something changed while a pass ran: look again straight away. */
+  dirty: boolean;
+  /** Passes and runs still in progress, for settleRoutineRuns. */
+  work: Set<Promise<void>>;
+}
+
+/** One scheduler per process, kept on globalThis so a second copy of this module shares it. */
+const slot = processShared<{ current: SchedulerState | null }>('tic.routines.scheduler', () => ({ current: null }));
+
+function track(state: SchedulerState, work: Promise<void>): void {
+  const done: Promise<void> = work.catch(() => undefined).finally(() => { state.work.delete(done); });
+  state.work.add(done);
+}
+
+async function pass(state: SchedulerState): Promise<number | null> {
+  const now = Date.now();
+  const paused = isPaused();
+  let wake: number | null = null;
+  for (const tic of await listTics()) {
+    try {
+      const settings = await readSettings(tic.id);
+      const claimed = await claimDue(tic.id, now, paused, settings);
+      for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run).then(() => undefined));
+      if (claimed.wake !== null) wake = wake === null ? claimed.wake : Math.min(wake, claimed.wake);
+    } catch (error) {
+      console.error('[tic] routines could not be checked:', messageOf(error));
+    }
+  }
+  return wake;
+}
+
+function scheduleNext(state: SchedulerState, wake: number | null): void {
+  if (state.stopped) return;
+  const delay = state.dirty ? 0 : wake === null ? MAX_SLEEP_MS : Math.min(MAX_SLEEP_MS, Math.max(MIN_SLEEP_MS, wake - Date.now()));
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = setTimeout(() => { state.timer = null; step(state); }, delay);
+}
+
+function step(state: SchedulerState): void {
+  if (state.stopped) return;
+  if (state.passing) { state.dirty = true; return; }
+  state.passing = true;
+  state.dirty = false;
+  track(state, (async () => {
+    let wake: number | null = null;
+    try {
+      wake = await pass(state);
+    } catch (error) {
+      console.error('[tic] routine pass failed:', messageOf(error));
+    } finally {
+      state.passing = false;
+      scheduleNext(state, state.dirty ? 0 : wake);
+    }
+  })());
+}
+
+/** After a change to the routines, look again now rather than at the next tick. */
+function poke(): void {
+  const state = slot.current;
+  if (!state || state.stopped) return;
+  if (state.passing) { state.dirty = true; return; }
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  step(state);
+}
+
+function stopScheduler(state: SchedulerState): void {
+  state.stopped = true;
+  if (state.timer) clearTimeout(state.timer);
+  state.timer = null;
+  if (slot.current === state) slot.current = null;
+}
+
+/** Starts the one scheduler of this process and returns its stop function. A second call only replaces the runner. */
+export async function startTicScheduler(run: RunRoutine): Promise<() => void> {
+  const existing = slot.current;
+  if (existing && !existing.stopped) {
+    existing.run = run;
+    return () => stopScheduler(existing);
+  }
+  const state: SchedulerState = { run, timer: null, stopped: false, passing: false, dirty: false, work: new Set() };
+  slot.current = state;
+  step(state);
+  return () => stopScheduler(state);
+}
+
+/** Resolves when the scheduler has no pass or run in progress. For tests and for a clean shutdown. */
+export async function settleRoutineRuns(): Promise<void> {
+  const state = slot.current;
+  while (state && state.work.size > 0) await Promise.all([...state.work]);
+}
+
+// ----- Tools ---------------------------------------------------------------------------------------------------
+
+const TIMING_SCHEMA = {
+  type: 'object',
+  description: 'When it runs, in the Mac\'s local time. kind: once (at "YYYY-MM-DDTHH:MM"), every (minutes, 5 to 10080), daily (time), weekdays (time), weekly (day: 0 Sunday to 6 Saturday, and time). Times are HH:MM, 24-hour.',
+  properties: {
+    kind: { type: 'string', enum: ['once', 'every', 'daily', 'weekdays', 'weekly'] },
+    at: { type: 'string' },
+    minutes: { type: 'integer' },
+    day: { type: 'integer' },
+    time: { type: 'string' },
+  },
+  required: ['kind'],
+  additionalProperties: false,
+};
+
+const fail = (message: string): ToolOutcome => ({ text: message, failed: true, private: true });
+
+async function guard(work: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
+  try {
+    return await work();
+  } catch (error) {
+    return fail(messageOf(error));
+  }
+}
+
+/** The lines a person reads about a routine's next times, in Australian English. */
+function previewTimes(timing: Timing): string {
+  const times = nextTimes(timing, Date.now(), Date.now());
+  return times.length ? `Next: ${times.map(whenFormat).join(', ')}.` : 'It will not run again.';
+}
+
+function safeTiming(value: unknown): Timing | null {
+  try {
+    return timingFrom(value);
+  } catch {
+    return null;
+  }
+}
+
+export function routineTools(): TicTool[] {
+  const reminder: TicTool = {
+    spec: {
+      name: 'create_reminder',
+      description: 'Remind the person once or on a schedule. The reminder is only said to them at the time; nothing is done. Use for "remind me ...".',
+      inputSchema: object({ title: { type: 'string', description: 'What to remind them of, in plain words.' }, when: TIMING_SCHEMA }, ['title', 'when']),
+    },
+    describe(input) {
+      const when = safeTiming(input.when);
+      return { kind: 'note', preview: `Remind you: ${text(input.title, 300)}${when ? `. ${describeTiming(when)}` : ''}` };
+    },
+    run(input, context) {
+      return guard(async () => {
+        const timing = timingFrom(input.when);
+        const title = text(input.title, 120);
+        const made = await createRoutine(context.ticId, { kind: 'reminder', title, instruction: title, timing, private: context.private });
+        return { text: `Reminder set: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: true };
+      });
+    },
+  };
+
+  const routine: TicTool = {
+    spec: {
+      name: 'create_routine',
+      description: 'Save a routine that Tic will do by itself on a schedule, such as "every Friday at 3 pm, list overdue invoices". Shows the person the next times before it is saved.',
+      inputSchema: object({ title: { type: 'string' }, instruction: { type: 'string', description: 'What Tic does each time, in the person\'s words.' }, timing: TIMING_SCHEMA }, ['title', 'instruction', 'timing']),
+    },
+    describe(input) {
+      const title = text(input.title, 120);
+      const timing = safeTiming(input.timing);
+      if (!timing) return { kind: 'routine', preview: `Routine: ${title}. I could not tell when it runs. Pick a time.` };
+      return { kind: 'routine', preview: `Routine: ${title}. ${describeTiming(timing)}. Tic will: ${text(input.instruction, 500)}. ${previewTimes(timing)}` };
+    },
+    run(input, context) {
+      return guard(async () => {
+        const timing = timingFrom(input.timing);
+        const made = await createRoutine(context.ticId, { kind: 'routine', title: text(input.title, 120), instruction: text(input.instruction, 4_000), timing, private: context.private });
+        return { text: `Routine saved: ${made.title}. ${describeTiming(timing)}. ${previewTimes(timing)}`, private: true };
+      });
+    },
+  };
+
+  const list: TicTool = {
+    spec: { name: 'list_routines', description: 'List the routines and reminders, with their next times.', inputSchema: object({}) },
+    describe: () => ({ kind: 'read', preview: 'List routines' }),
+    run(_input, context) {
+      return guard(async () => {
+        const routines = await listRoutines(context.ticId);
+        if (!routines.length) return { text: 'No routines yet.', private: true };
+        const lines = routines.map((item) => {
+          const next = item.nextAt === null ? 'not scheduled' : whenFormat(item.nextAt);
+          return `- ${item.title} (id ${item.id}, ${item.enabled ? 'on' : 'off'}): ${describeTiming(item.timing)}; next ${next}`;
+        });
+        return { text: lines.join('\n'), private: true };
+      });
+    },
+  };
+
+  const remove: TicTool = {
+    spec: { name: 'remove_routine', description: 'Remove one of the person\'s routines or reminders by its id. The morning brief and check-ins are set in Settings, not removed here.', inputSchema: object({ id: { type: 'string' } }, ['id']) },
+    // Asks once outside words are in play: a planted line must not quietly switch off what the person relies on.
+    describe: (input) => ({ kind: 'routine', preview: `Remove routine ${text(input.id, 80)}` }),
+    run(input, context) {
+      return guard(async () => {
+        const id = text(input.id, 80);
+        const found = (await listRoutines(context.ticId)).find((item) => item.id === id);
+        if (!found) return fail('No routine has that id.');
+        if (BUILT_IN.has(found.kind)) return fail('The morning brief and check-ins are set in Settings, not removed by a tool.');
+        await removeRoutine(context.ticId, id);
+        return { text: `Removed: ${found.title}.`, private: true };
+      });
+    },
+  };
+
+  return [reminder, routine, list, remove];
+}

@@ -1,0 +1,417 @@
+/**
+ * Tic's Telegram bot: long polling with plain fetch, no library. One owner chat per Tic. The bot token lives only in the
+ * macOS Keychain and is never written to a file or a log. Pairing is a short code shown in the app, stored as a salted hash.
+ */
+import { createHash, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, rm } from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
+import { ask, answer as answerApproval } from '../service';
+import { readSettings, saveSettings } from '../settings';
+import { readState, ticFolder } from '../store';
+import type { Approval } from '../types';
+
+const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+
+export const TELEGRAM_ACCOUNT = 'tic-telegram-bot-token';
+const API = 'https://api.telegram.org';
+const MESSAGE_LIMIT = 4096;
+const PAIRING_LASTS_MS = 60 * 60_000;
+const PAIRING_TRIES = 5;
+const POLL_SECONDS = 25;
+const BACKOFF_START_MS = 2_000;
+const BACKOFF_MAX_MS = 5 * 60_000;
+// Alphabet without 0, O, 1, I so the code reads aloud clearly.
+const CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+const CODE_LENGTH = 8;
+const TOKEN_SHAPE = /^\d{5,}:[A-Za-z0-9_-]{30,}$/;
+
+export type TelegramState = 'off' | 'running' | 'bad_token' | 'conflict' | 'offline' | 'stopped';
+
+export interface TelegramStatus {
+  /** A token is stored in the Keychain. */
+  configured: boolean;
+  /** An owner chat has been paired for this Tic. */
+  paired: boolean;
+  state: TelegramState;
+  pairing: { pending: boolean; expiresAt?: number; locked?: boolean };
+  username?: string;
+  /** Set when the last poll failed, in plain words. */
+  lastError?: string;
+}
+
+/** Everything the channel reaches out to. Tests replace these; production uses the real ones. */
+export interface TelegramDeps {
+  fetch: typeof fetch;
+  keychain: Pick<SecretKeychain, 'get' | 'set' | 'remove'>;
+  ask: typeof ask;
+  answer: typeof answerApproval;
+  now: () => number;
+  /** Waits for ms unless the signal aborts first. Resolves either way. */
+  sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+}
+
+interface PairingFile {
+  salt: string;
+  hash: string;
+  expiresAt: number;
+  wrong: number;
+}
+
+interface TelegramUser { id: number; is_bot?: boolean; username?: string }
+interface TelegramChat { id: number; type: string }
+interface TelegramMessage {
+  message_id: number;
+  from?: TelegramUser;
+  chat: TelegramChat;
+  text?: string;
+  caption?: string;
+  forward_date?: number;
+  forward_origin?: unknown;
+  forward_from?: unknown;
+  photo?: unknown[];
+  document?: unknown;
+  video?: unknown;
+  audio?: unknown;
+  voice?: unknown;
+  sticker?: unknown;
+}
+interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number } }
+interface Update { update_id: number; message?: TelegramMessage; callback_query?: CallbackQuery }
+
+type ApiResult<T> = { ok: true; result: T } | { ok: false; code: number; description: string; retryAfter?: number };
+
+/** A network failure. The message never includes the URL, because the URL carries the token. */
+class NetworkError extends Error {}
+
+const statusByTic = new Map<string, { state: TelegramState; lastError?: string; username?: string }>();
+const pollers = new Map<string, { stop: () => void }>();
+
+const defaults = (): TelegramDeps => ({
+  fetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+  keychain: new SecretKeychain(),
+  ask,
+  answer: answerApproval,
+  now: () => Date.now(),
+  sleep: (ms, signal) => new Promise<void>((resolve) => {
+    const timer = setTimeout(done, ms);
+    function done() {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    }
+    signal?.addEventListener('abort', done, { once: true });
+  }),
+});
+
+const withDeps = (overrides: Partial<TelegramDeps> = {}): TelegramDeps => ({ ...defaults(), ...overrides });
+
+async function callApi<T>(deps: TelegramDeps, token: string, method: string, body: Record<string, unknown> = {}, signal?: AbortSignal): Promise<ApiResult<T>> {
+  let response: Response;
+  try {
+    response = await deps.fetch(`${API}/bot${token}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new NetworkError('network');
+  }
+  let json: { ok?: boolean; result?: T; description?: string; error_code?: number; parameters?: { retry_after?: number } };
+  try {
+    json = await response.json();
+  } catch {
+    return { ok: false, code: response.status, description: `HTTP ${response.status}` };
+  }
+  if (json.ok && json.result !== undefined) return { ok: true, result: json.result };
+  return {
+    ok: false,
+    code: json.error_code ?? response.status,
+    description: json.description ?? 'Telegram refused the request',
+    ...(json.parameters?.retry_after ? { retryAfter: json.parameters.retry_after } : {}),
+  };
+}
+
+const pairingFile = (ticId: string) => path.join(ticFolder(ticId), 'telegram-pairing.json');
+const offsetFile = (ticId: string) => path.join(ticFolder(ticId), 'telegram-offset.json');
+
+async function readJsonFile<T>(file: string): Promise<T | null> {
+  try {
+    return JSON.parse(await readFile(file, 'utf8')) as T;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+async function writeJsonFile(file: string, value: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(file, `${JSON.stringify(value)}\n`, 0o600);
+}
+
+function hashCode(code: string, salt: Buffer): Promise<Buffer> {
+  return scrypt(code.toUpperCase(), salt, 32);
+}
+
+function newCode(): string {
+  let code = '';
+  for (let i = 0; i < CODE_LENGTH; i++) code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+  return code;
+}
+
+/** Makes a new pairing code for this Tic, valid for an hour. It replaces any earlier code. */
+export async function startPairing(ticId: string, options: Partial<TelegramDeps> = {}): Promise<{ code: string; expiresAt: number }> {
+  const deps = withDeps(options);
+  const code = newCode();
+  const salt = randomBytes(16);
+  const expiresAt = deps.now() + PAIRING_LASTS_MS;
+  await writeJsonFile(pairingFile(ticId), { salt: salt.toString('hex'), hash: (await hashCode(code, salt)).toString('hex'), expiresAt, wrong: 0 } satisfies PairingFile);
+  return { code, expiresAt };
+}
+
+/** Checks a code typed in Telegram. Counts wrong tries; the pairing locks after five. */
+async function checkPairing(ticId: string, typed: string, deps: TelegramDeps): Promise<'ok' | 'wrong' | 'expired' | 'locked' | 'none'> {
+  const file = await readJsonFile<PairingFile>(pairingFile(ticId));
+  if (!file) return 'none';
+  if (file.wrong >= PAIRING_TRIES) return 'locked';
+  if (file.expiresAt <= deps.now()) return 'expired';
+  const salt = Buffer.from(file.salt, 'hex');
+  const expected = Buffer.from(file.hash, 'hex');
+  const given = await hashCode(typed.trim(), salt);
+  if (given.length === expected.length && timingSafeEqual(given, expected)) {
+    await rm(pairingFile(ticId), { force: true });
+    return 'ok';
+  }
+  file.wrong += 1;
+  await writeJsonFile(pairingFile(ticId), file);
+  return file.wrong >= PAIRING_TRIES ? 'locked' : 'wrong';
+}
+
+/** Splits text into pieces Telegram accepts. Counts characters, not bytes, so no emoji is cut in half. */
+export function splitForTelegram(text: string, limit = MESSAGE_LIMIT): string[] {
+  const chars = Array.from(text);
+  if (chars.length <= limit) return [text];
+  const pieces: string[] = [];
+  for (let i = 0; i < chars.length; i += limit) pieces.push(chars.slice(i, i + limit).join(''));
+  return pieces;
+}
+
+async function readToken(deps: TelegramDeps): Promise<string | null> {
+  return deps.keychain.get(TELEGRAM_ACCOUNT);
+}
+
+/** Stores the bot token in the Keychain after Telegram confirms it. Returns the bot's user name. */
+export async function saveTelegramToken(token: string, options: Partial<TelegramDeps> = {}): Promise<{ username?: string }> {
+  const deps = withDeps(options);
+  const trimmed = token.trim();
+  if (!TOKEN_SHAPE.test(trimmed)) throw new Error('That does not look like a bot token from BotFather.');
+  const me = await callApi<TelegramUser>(deps, trimmed, 'getMe').catch(() => null);
+  if (!me) throw new Error('Telegram could not be reached. Try again.');
+  if (!me.ok) throw new Error(me.code === 401 ? 'Telegram did not accept that token.' : 'Telegram refused the token.');
+  await deps.keychain.set(TELEGRAM_ACCOUNT, trimmed);
+  return { username: me.result.username };
+}
+
+/** Forgets the token, the owner chat and any pairing code for this Tic. Stops the poller for it. */
+export async function removeTelegram(ticId: string, options: Partial<TelegramDeps> = {}): Promise<void> {
+  const deps = withDeps(options);
+  pollers.get(ticId)?.stop();
+  await deps.keychain.remove(TELEGRAM_ACCOUNT);
+  await saveSettings(ticId, { telegram: { on: false } });
+  await rm(pairingFile(ticId), { force: true });
+  await rm(offsetFile(ticId), { force: true });
+  statusByTic.delete(ticId);
+}
+
+export async function telegramStatus(ticId: string, options: Partial<TelegramDeps> = {}): Promise<TelegramStatus> {
+  const deps = withDeps(options);
+  const [token, settings, pairing] = await Promise.all([readToken(deps), readSettings(ticId), readJsonFile<PairingFile>(pairingFile(ticId))]);
+  const live = statusByTic.get(ticId);
+  const running = pollers.has(ticId);
+  const state: TelegramState = live?.state ?? (running ? 'running' : token ? 'stopped' : 'off');
+  const pending = !!pairing && pairing.expiresAt > deps.now() && pairing.wrong < PAIRING_TRIES;
+  return {
+    configured: !!token,
+    paired: settings.telegram?.chatId !== undefined,
+    state,
+    pairing: { pending, ...(pairing ? { expiresAt: pairing.expiresAt } : {}), ...(pairing && pairing.wrong >= PAIRING_TRIES ? { locked: true } : {}) },
+    ...(live?.username ? { username: live.username } : {}),
+    ...(live?.lastError ? { lastError: live.lastError } : {}),
+  };
+}
+
+/** Sends text to the owner's chat. Returns false when there is no token or no paired chat. */
+export async function sendToOwner(ticId: string, text: string, options: Partial<TelegramDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings] = await Promise.all([readToken(deps), readSettings(ticId)]);
+  const chatId = settings.telegram?.chatId;
+  if (!token || chatId === undefined) return false;
+  return sendText(deps, token, chatId, text);
+}
+
+async function sendText(deps: TelegramDeps, token: string, chatId: number, text: string, replyMarkup?: unknown): Promise<boolean> {
+  const pieces = splitForTelegram(text || ' ');
+  let ok = true;
+  for (let i = 0; i < pieces.length; i++) {
+    const result = await callApi<unknown>(deps, token, 'sendMessage', {
+      chat_id: chatId,
+      text: pieces[i],
+      disable_web_page_preview: true,
+      // Buttons go under the last piece only.
+      ...(replyMarkup && i === pieces.length - 1 ? { reply_markup: replyMarkup } : {}),
+    }).catch(() => null);
+    if (!result?.ok) { ok = false; break; }
+  }
+  return ok;
+}
+
+const approvalKeyboard = (approvalId: string) => ({
+  inline_keyboard: [[
+    { text: 'Approve', callback_data: `ap:${approvalId}:y` },
+    { text: 'Decline', callback_data: `ap:${approvalId}:n` },
+  ]],
+});
+
+/** "/start CODE" from a private chat, checked against the pending code. The code is the only way to set or change the owner. */
+async function tryPairing(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps, quiet: boolean): Promise<void> {
+  const parts = (message.text ?? '').trim().split(/\s+/);
+  if (parts[0] !== '/start' || parts.length !== 2) return;
+  const chatId = message.chat.id;
+  const verdict = await checkPairing(ticId, parts[1] ?? '', deps);
+  if (verdict === 'ok') {
+    await saveSettings(ticId, { telegram: { on: true, chatId } });
+    await sendText(deps, token, chatId, 'Paired. Tic will answer here.');
+    return;
+  }
+  // A stranger's wrong guesses get no reply; the lock after five tries stops them.
+  if (quiet) return;
+  if (verdict === 'wrong') await sendText(deps, token, chatId, 'That code is not right. Check the app and try again.');
+  else if (verdict === 'locked') await sendText(deps, token, chatId, 'Too many wrong tries. Start pairing again in the app.');
+  else if (verdict === 'expired') await sendText(deps, token, chatId, 'That code has run out. Start pairing again in the app.');
+}
+
+async function handleMessage(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps): Promise<void> {
+  if (message.chat.type !== 'private') return;
+  const chatId = message.chat.id;
+  const owner = (await readSettings(ticId)).telegram?.chatId;
+
+  if (owner === undefined) return tryPairing(ticId, token, message, deps, false);
+  // Any other chat is ignored silently, except that a valid code from it can take over the owner chat.
+  if (owner !== chatId) return tryPairing(ticId, token, message, deps, true);
+
+  // A forwarded message or an attachment's caption is words someone else wrote.
+  const forwarded = !!(message.forward_date || message.forward_origin || message.forward_from);
+  const body = (message.text ?? message.caption ?? '').trim();
+  // A caption is the only words an attachment brings, so it counts as outside content.
+  const fromCaption = message.text === undefined && message.caption !== undefined;
+  const untrusted = forwarded || fromCaption;
+  if (!body) {
+    await sendText(deps, token, chatId, 'I can read text and captions for now. Send the words in a message.');
+    return;
+  }
+
+  const started = deps.now();
+  const reply = await deps.ask(ticId, body, 'telegram', untrusted ? { untrusted: true } : {});
+  if (reply?.text) await sendText(deps, token, chatId, reply.text);
+
+  // Approvals asked for by this reply, sent with buttons so the person can answer here.
+  const state = await readState(ticId);
+  const waiting = state.approvals.filter((item: Approval) => item.status === 'waiting' && item.createdAt >= started);
+  for (const item of waiting) {
+    await sendText(deps, token, chatId, `Waiting for your yes:\n${item.preview}`, approvalKeyboard(item.id));
+  }
+}
+
+async function handleCallback(ticId: string, token: string, query: CallbackQuery, deps: TelegramDeps): Promise<void> {
+  const settings = await readSettings(ticId);
+  const owner = settings.telegram?.chatId;
+  // Only the owner's own button presses count.
+  if (owner === undefined || query.from.id !== owner || query.message?.chat.id !== owner) return;
+  const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(query.data ?? '');
+  if (!match) return;
+  const result = await deps.answer(ticId, match[1] ?? '', match[2] === 'y', false, 'telegram');
+  await callApi(deps, token, 'answerCallbackQuery', {
+    callback_query_id: query.id,
+    text: result.ok ? 'Done' : (result.why ?? 'That is no longer waiting.').slice(0, 180),
+  }).catch(() => null);
+}
+
+async function readOffset(ticId: string): Promise<number> {
+  return (await readJsonFile<{ offset: number }>(offsetFile(ticId)))?.offset ?? 0;
+}
+
+/**
+ * Starts the poller for one Tic. Returns a stop function. Only one poller runs per Tic; a second call returns the first one's stop.
+ * 401 stops it (bad token). 409 and network errors back off and try again, with the wait doubling up to five minutes.
+ */
+export function startTelegram(ticId: string, options: Partial<TelegramDeps> = {}): () => void {
+  const existing = pollers.get(ticId);
+  if (existing) return existing.stop;
+  const deps = withDeps(options);
+  const controller = new AbortController();
+  const stop = () => {
+    controller.abort();
+    pollers.delete(ticId);
+    const live = statusByTic.get(ticId);
+    if (live && live.state !== 'bad_token') statusByTic.set(ticId, { ...live, state: 'stopped' });
+  };
+  pollers.set(ticId, { stop });
+  void pollLoop(ticId, deps, controller.signal);
+  return stop;
+}
+
+async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal): Promise<void> {
+  let backoff = BACKOFF_START_MS;
+  const fail = (state: TelegramState, lastError: string) => statusByTic.set(ticId, { ...statusByTic.get(ticId), state, lastError });
+  const wait = async (ms: number) => { await deps.sleep(ms, signal); };
+
+  const token = await readToken(deps).catch(() => null);
+  if (!token) {
+    fail('off', 'No bot token is stored on this Mac.');
+    pollers.delete(ticId);
+    return;
+  }
+  const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
+  if (signal.aborted) return;
+  if (me?.ok) statusByTic.set(ticId, { state: 'running', username: me.result.username });
+  else if (me && !me.ok && me.code === 401) { fail('bad_token', 'Telegram did not accept the stored token.'); pollers.delete(ticId); return; }
+
+  while (!signal.aborted) {
+    try {
+      const offset = await readOffset(ticId);
+      const res = await callApi<Update[]>(deps, token, 'getUpdates', { offset, timeout: POLL_SECONDS, allowed_updates: ['message', 'callback_query'] }, signal);
+      if (signal.aborted) return;
+      if (!res.ok) {
+        if (res.code === 401) { fail('bad_token', 'Telegram did not accept the stored token.'); pollers.delete(ticId); return; }
+        if (res.code === 409) { fail('conflict', 'Another copy is reading this bot. Tic will keep trying.'); await wait(backoff); backoff = Math.min(backoff * 2, BACKOFF_MAX_MS); continue; }
+        if (res.code === 429 && res.retryAfter) { fail('offline', 'Telegram asked us to slow down.'); await wait(res.retryAfter * 1000); continue; }
+        fail('offline', `Telegram said: ${res.description.slice(0, 120)}`);
+        await wait(backoff); backoff = Math.min(backoff * 2, BACKOFF_MAX_MS); continue;
+      }
+      backoff = BACKOFF_START_MS;
+      statusByTic.set(ticId, { ...statusByTic.get(ticId), state: 'running', lastError: undefined });
+      for (const update of res.result) {
+        if (signal.aborted) return;
+        try {
+          if (update.message) await handleMessage(ticId, token, update.message, deps);
+          else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
+        } catch (error) {
+          // One bad update must not stop the others; the error text is kept short and never shows the token.
+          fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
+        }
+        // Moves past the update once it is handled, so a restart does not answer it twice.
+        await writeJsonFile(offsetFile(ticId), { offset: update.update_id + 1 });
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      const network = error instanceof NetworkError;
+      fail('offline', network ? 'Telegram could not be reached. Tic will keep trying.' : 'The poll failed. Tic will keep trying.');
+      await wait(backoff); backoff = Math.min(backoff * 2, BACKOFF_MAX_MS);
+    }
+  }
+}
+

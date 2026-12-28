@@ -1,0 +1,51 @@
+'use client';
+
+import { Dialog, Segmented } from '@/components/ui';
+import { MemoryPanel } from './MemoryPanel';
+import { RoutinesPanel } from './RoutinesPanel';
+import { SettingsPanel } from './SettingsPanel';
+import { TasksPanel } from './TasksPanel';
+import type { Act } from './shared';
+import type { PanelTab } from './Header';
+import type { TicView } from '@/lib/tic/service';
+
+const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
+  { id: 'tasks', label: 'Tasks' },
+  { id: 'routines', label: 'Routines' },
+  { id: 'memory', label: 'Memory' },
+  { id: 'settings', label: 'Settings' },
+];
+
+export interface TicPanelProps {
+  tab: PanelTab;
+  onTab: (tab: PanelTab) => void;
+  onClose: () => void;
+  view: TicView;
+  live: boolean;
+  act: Act;
+  onNewTic: () => void;
+}
+
+/** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
+export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic }: TicPanelProps) {
+  const tic = view.tic;
+  const open = view.tasks.filter((task) => task.status !== 'done').length;
+  return (
+    <Dialog title={tic.name} description={`What ${tic.name} keeps for you.`} onClose={onClose} width={640}>
+      <div className="space-y-5">
+        <Segmented
+          as="tabs"
+          label={`${tic.name}'s places`}
+          value={tab}
+          options={PANELS.map((item) => (item.id === 'tasks' && open > 0 ? { ...item, count: open } : item))}
+          onChange={onTab}
+          className="w-full"
+        />
+        {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
+        {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} history={view.history} live={live} act={act} />}
+        {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} />}
+        {tab === 'settings' && <SettingsPanel tic={tic} settings={view.settings} live={live} act={act} onNewTic={onNewTic} />}
+      </div>
+    </Dialog>
+  );
+}

@@ -1,0 +1,31 @@
+import { notThePhone, phoneCaller } from '@/lib/remote/gate';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { redactSecretsDeep } from '@/lib/security/secrets';
+import { performTicAction, TicActionSchema, ticView } from '@/lib/tic/api';
+import { needsPasskey } from '@/lib/tic/phoneConfirm';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export async function GET(req: Request) {
+  if (!phoneCaller(req)) return notThePhone();
+  return Response.json(redactSecretsDeep(await ticView(new URL(req.url).searchParams.get('tic') ?? undefined)));
+}
+
+export async function POST(req: Request) {
+  const caller = phoneCaller(req);
+  if (!caller) return notThePhone();
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const { toolCallId, ...body } = (read.value && typeof read.value === 'object' ? read.value : {}) as { toolCallId?: unknown } & Record<string, unknown>;
+  const parsed = TicActionSchema.safeParse(body);
+  if (!parsed.success) return Response.json({ ok: false, error: 'That is not something Tic can do.' }, { status: 400 });
+  if (await needsPasskey(parsed.data)) {
+    const confirmed = caller.confirmed ? decodeURIComponent(caller.confirmed) : null;
+    if (!confirmed || typeof toolCallId !== 'string' || toolCallId !== confirmed) {
+      return Response.json({ ok: false, error: 'Confirm this with your passkey.', code: 'confirm' }, { status: 403 });
+    }
+  }
+  const reply = await performTicAction(parsed.data, 'phone');
+  return Response.json(reply, { status: reply.ok ? 200 : 409 });
+}

@@ -1,0 +1,141 @@
+import type { AssistantTurn } from '@/lib/agent/providers/types';
+import type { Timing } from '@/lib/code-space/runtime/schedules/timing';
+import type { ActionKind, StandingRule } from './policy';
+
+export type TicColour = 'blue' | 'violet' | 'teal' | 'amber' | 'rose' | 'green';
+
+export interface TicProfile {
+  id: string;
+  name: string;
+  colour: TicColour;
+  /** How the person wants it to behave, in their words. */
+  about: string;
+  createdAt: number;
+}
+
+/** Where a message of the person's came from, or what woke Tic. */
+export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin';
+
+export type ToolCall = AssistantTurn['toolCalls'][number];
+
+export interface Entry {
+  id: string;
+  at: number;
+  role: 'you' | 'tic' | 'tool' | 'note';
+  text: string;
+  via?: Via;
+  toolCalls?: ToolCall[];
+  toolCallId?: string;
+  toolName?: string;
+  /** A tool result that failed or was refused. */
+  failed?: boolean;
+  /** Holds the person's mail, messages, calendar, contacts or files. */
+  private?: boolean;
+  /** Words someone other than the person wrote. */
+  untrusted?: boolean;
+  /** The approval this entry is about. */
+  approvalId?: string;
+  /** The conversation starts again here: nothing before it is sent to a model. */
+  fresh?: boolean;
+  /** Addresses a search returned, which may be opened even in a tightened conversation. */
+  addresses?: string[];
+}
+
+export interface MemoryItem {
+  id: string;
+  text: string;
+  at: number;
+  /** 'you': the person said or confirmed it. 'tic': Tic noted it from a clean conversation. */
+  origin: 'you' | 'tic';
+  /** Learned from the person's mail, messages or files, so it only goes to a model on this Mac. */
+  private?: boolean;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  detail?: string;
+  status: 'open' | 'needs_you' | 'done';
+  createdAt: number;
+  updatedAt: number;
+  /** Written while the conversation held private data, so it only goes to a model on this Mac. */
+  private?: boolean;
+}
+
+export interface Approval {
+  id: string;
+  tool: string;
+  kind: ActionKind;
+  input: Record<string, unknown>;
+  target?: string;
+  digest: string;
+  /** What will happen, in words the person can check: recipient and text, or item and total. */
+  preview: string;
+  why: string;
+  canRemember: boolean;
+  createdAt: number;
+  expiresAt: number;
+  status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed';
+}
+
+export interface AuditRow {
+  at: number;
+  tool: string;
+  kind: ActionKind;
+  target?: string;
+  /** How it was allowed: without asking, by a standing rule, by approval, or refused. */
+  by: 'free' | 'rule' | 'approval' | 'refused';
+  digest: string;
+  ok: boolean;
+}
+
+export interface TicState {
+  memory: MemoryItem[];
+  tasks: Task[];
+  rules: StandingRule[];
+  approvals: Approval[];
+}
+
+export interface TicSettings {
+  /** Local time of the morning brief, "HH:MM", or null for none. */
+  briefAt: string | null;
+  /** How often Tic looks by itself, within which hours, or null for never. */
+  checkin: { everyMinutes: number; from: string; to: string } | null;
+  /** No notifications between these times; results wait. */
+  quiet: { from: string; to: string } | null;
+  /** What to watch at a check-in, in the person's words. */
+  watches: string[];
+  /** The model on this Mac that reads private data; blank finds one. */
+  localEndpoint?: string;
+  localModel?: string;
+  telegram?: { on: boolean; chatId?: number };
+  email?: { on: boolean; address?: string };
+  apple?: { on: boolean };
+  google?: { on: boolean };
+}
+
+export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, quiet: { from: '21:00', to: '07:00' }, watches: [] };
+
+export interface Routine {
+  id: string;
+  kind: 'routine' | 'reminder' | 'brief' | 'checkin';
+  title: string;
+  /** What to do, in the person's words. A reminder is just said to them. */
+  instruction: string;
+  timing: Timing;
+  enabled: boolean;
+  createdAt: number;
+  nextAt: number | null;
+  /** Failures in a row. */
+  failures: number;
+  /** Written while the conversation held private data, so running it uses the model on this Mac. */
+  private?: boolean;
+}
+
+export interface RoutineRun {
+  routineId: string;
+  title: string;
+  at: number;
+  outcome: 'ran' | 'nothing' | 'held' | 'missed' | 'failed' | 'skipped';
+  note?: string;
+}

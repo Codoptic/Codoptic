@@ -19,6 +19,9 @@ export async function register(): Promise<void> {
   // Approvals and job records the previous process left behind: restored for the record, never re-attached (audit E1, E2).
   const { restoreParkedApprovals } = await import('@/lib/code-space/runtime/pendingToolApproval');
   const { restoreBackgroundJobs } = await import('@/lib/code-space/runtime/backgroundJobs');
+  // Another agent's program left working by a Codoptic that crashed is stopped before anything starts.
+  const { stopLeftoverPrograms } = await import('@/lib/agents/outside/leftovers');
+  await stopLeftoverPrograms().catch((error: unknown) => console.error('[outside] leftover check failed', error));
   restoreParkedApprovals();
   restoreBackgroundJobs();
   // The person's browsers connect here, if they set any up.
@@ -58,4 +61,7 @@ export async function register(): Promise<void> {
   // Scheduled runs: what fell due while the server was off is caught up or marked missed, then one timer sleeps to the next due time.
   const { startScheduler } = await import('@/lib/code-space/runtime/schedules/scheduler');
   await startScheduler().catch((error: unknown) => console.error('[schedule] start failed', error));
+  // Tic's brief, check-ins and routines: what fell due while the server was off runs once or is marked missed.
+  const { startTic } = await import('@/lib/tic/service');
+  await startTic().catch((error: unknown) => console.error('[tic] start failed', error));
 }

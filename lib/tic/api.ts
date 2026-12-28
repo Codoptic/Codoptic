@@ -1,0 +1,63 @@
+/** Everything the Mac page and the phone can ask of Tic, checked in one place. */
+import { z } from 'zod';
+import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
+import { createRoutine, removeRoutine, runRoutineNow, setRoutineEnabled } from './routines';
+import { answer, changeSettings, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticView } from './service';
+import { TicSettingsSchema } from './settings';
+import { removeTic, saveTic } from './store';
+import type { Via } from './types';
+
+const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
+const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
+
+export const TicActionSchema = z.discriminatedUnion('do', [
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().min(1).max(20_000) }).strict(),
+  z.object({ do: z.literal('stop'), tic: id }).strict(),
+  z.object({ do: z.literal('fresh'), tic: id }).strict(),
+  z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
+  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.partial() }).strict(),
+  z.object({ do: z.literal('saveTic'), tic: id.optional(), name: z.string().trim().min(1).max(40), colour, about: z.string().max(4_000) }).strict(),
+  z.object({ do: z.literal('removeTic'), tic: id }).strict(),
+  z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),
+  z.object({ do: z.literal('memory.edit'), tic: id, id, text: z.string().trim().min(1).max(2_000) }).strict(),
+  z.object({ do: z.literal('task.done'), tic: id, id, done: z.boolean() }).strict(),
+  z.object({ do: z.literal('task.remove'), tic: id, id }).strict(),
+  z.object({ do: z.literal('rule.remove'), tic: id, tool: z.string().max(80), target: z.string().max(300) }).strict(),
+  z.object({ do: z.literal('routine.create'), tic: id, title: z.string().trim().min(1).max(80), instruction: z.string().trim().min(1).max(2_000), timing: TimingSchema, reminder: z.boolean().optional() }).strict(),
+  z.object({ do: z.literal('routine.enable'), tic: id, id, enabled: z.boolean() }).strict(),
+  z.object({ do: z.literal('routine.remove'), tic: id, id }).strict(),
+  z.object({ do: z.literal('routine.run'), tic: id, id }).strict(),
+]);
+
+export type TicAction = z.infer<typeof TicActionSchema>;
+export type TicReply = { ok: true; tic?: string } | { ok: false; error: string };
+
+export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
+  try {
+    switch (action.do) {
+      case 'say': await say(action.tic, action.text, via); return { ok: true };
+      case 'stop': stop(action.tic); return { ok: true };
+      case 'fresh': await startFresh(action.tic); return { ok: true };
+      case 'answer': {
+        const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via);
+        return done.ok ? { ok: true } : { ok: false, error: done.why ?? 'It could not be done.' };
+      }
+      case 'settings': await changeSettings(action.tic, action.change); return { ok: true };
+      case 'saveTic': return { ok: true, tic: (await saveTic({ id: action.tic, name: action.name, colour: action.colour, about: action.about })).id };
+      case 'removeTic': await removeTic(action.tic); return { ok: true };
+      case 'memory.forget': await forgetMemory(action.tic, action.id); return { ok: true };
+      case 'memory.edit': await editMemory(action.tic, action.id, action.text); return { ok: true };
+      case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
+      case 'task.remove': await removeTask(action.tic, action.id); return { ok: true };
+      case 'rule.remove': await removeRule(action.tic, action.tool, action.target); return { ok: true };
+      case 'routine.create': await createRoutine(action.tic, { kind: action.reminder ? 'reminder' : 'routine', title: action.title, instruction: action.instruction, timing: action.timing }); return { ok: true };
+      case 'routine.enable': await setRoutineEnabled(action.tic, action.id, action.enabled); return { ok: true };
+      case 'routine.remove': await removeRoutine(action.tic, action.id); return { ok: true };
+      case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
+    }
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };
+  }
+}
+
+export { ticView };

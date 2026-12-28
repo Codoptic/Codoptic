@@ -1,14 +1,14 @@
-/** Where the phone page is: a tab, one session open, a project's files, git or terminal, or a page of settings. Kept in the address, so Back and a reload go where they went. */
-export type Tab = 'sessions' | 'new' | 'more';
+/** Where the phone page is: a tab (Tic opens first), one session open, a project's files, git or terminal, or a page of settings. Kept in the address, so Back and a reload go where they went. */
+export type Tab = 'tic' | 'sessions' | 'new' | 'more';
 export type ProjectView = 'files' | 'git' | 'terminal';
 export type SettingsPage = 'models' | 'agents' | 'analytics' | 'keys' | 'budgets' | 'alerts' | 'schedules' | 'tools' | 'health';
 export interface Place { tab: Tab; run: string | null; project?: { id: string; name: string; view: ProjectView }; settings?: SettingsPage }
 
-const TABS: readonly Tab[] = ['sessions', 'new', 'more'];
+const TABS: readonly Tab[] = ['tic', 'sessions', 'new', 'more'];
 const VIEWS: readonly ProjectView[] = ['files', 'git', 'terminal'];
 const PAGES: readonly SettingsPage[] = ['models', 'agents', 'analytics', 'keys', 'budgets', 'alerts', 'schedules', 'tools', 'health'];
 
-/** The place a query string names. Anything unknown is the list of sessions. */
+/** The place a query string names. Anything unknown is Tic, the first tab. */
 export function placeFrom(search: string): Place {
   const query = new URLSearchParams(search);
   const tab = query.get('tab');
@@ -23,12 +23,12 @@ export function placeFrom(search: string): Place {
   }
   const settings = query.get('settings') as SettingsPage;
   if (PAGES.includes(settings)) return { tab: 'more', run: null, settings };
-  return { tab: TABS.includes(tab as Tab) ? (tab as Tab) : 'sessions', run: null };
+  return { tab: TABS.includes(tab as Tab) ? (tab as Tab) : 'tic', run: null };
 }
 
 export function addressOf({ tab, run, project, settings }: Place): string {
   if (run) return `/phone?run=${encodeURIComponent(run)}`;
   if (project) return `/phone?at=${project.id}&name=${encodeURIComponent(project.name)}&view=${project.view}`;
   if (settings) return `/phone?settings=${settings}`;
-  return tab === 'sessions' ? '/phone' : `/phone?tab=${tab}`;
+  return tab === 'tic' ? '/phone' : `/phone?tab=${tab}`;
 }

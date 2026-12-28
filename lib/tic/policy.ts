@@ -1,0 +1,110 @@
+/**
+ * What Tic may do without asking. Codoptic's Full Access does not reach here: Tic reads mail and messages that other
+ * people write, and words in them must never be enough to send, buy or delete (decided 28 Dec 2026).
+ *
+ * The rule is about what an action does, declared by the tool, never about words found in the request. Two facts about
+ * the conversation tighten it: it holds the person's private data, and it has read content someone else wrote.
+ */
+import { createHash } from 'node:crypto';
+
+export type ActionKind =
+  /** Looks, and changes nothing anywhere. */
+  | 'read'
+  /** Tic's own lists: tasks and plain reminders. */
+  | 'note'
+  /** What Tic will carry into later conversations. */
+  | 'remember'
+  /** A routine that will act by itself later. */
+  | 'routine'
+  /** The person's own things on this Mac or in their accounts, where nobody else is told. */
+  | 'change'
+  /** Opens an address on the internet, which can carry data out in the address itself. */
+  | 'reach'
+  /** Goes to someone else: a message, a post, an invitation. */
+  | 'send'
+  /** Gives someone else access. */
+  | 'share'
+  | 'delete'
+  | 'buy'
+  /** Money transfers, trades, security settings, typing a password, card or ID number. */
+  | 'never';
+
+export interface Action {
+  tool: string;
+  kind: ActionKind;
+  input: unknown;
+  /** Who or what it acts on, as the tool reads it from its input: a recipient, a site, a folder. */
+  target?: string;
+  /** Sent only to the person themself. */
+  toOwner?: boolean;
+}
+
+export interface ThreadFacts {
+  /** It holds the person's mail, messages, calendar, contacts or files. */
+  private: boolean;
+  /** It has read words that someone else wrote: mail, a message, a web page, a shared file. */
+  untrusted: boolean;
+  /** Addresses the person typed or a search returned, which may be opened even so. */
+  knownAddresses?: ReadonlySet<string>;
+}
+
+/** A routine the person allowed once: this tool, on this target. */
+export interface StandingRule {
+  tool: string;
+  target: string;
+  createdAt: number;
+}
+
+export type Verdict = { verdict: 'allow' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
+
+const ALLOW: Verdict = { verdict: 'allow' };
+const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', why, canRemember });
+
+const READ_SOMEONE_ELSE = 'This conversation has read something someone else wrote';
+
+export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = []): Verdict {
+  const { kind, target, toOwner } = action;
+  if (kind === 'never') return { verdict: 'refuse', why: 'Tic never moves money, trades, changes security settings or types a password, card or ID number.' };
+  if (kind === 'read' || kind === 'note') return ALLOW;
+  if (kind === 'change') return ALLOW;
+  if (kind === 'reach') {
+    if (!thread.private || !thread.untrusted) return ALLOW;
+    if (target && thread.knownAddresses?.has(target)) return ALLOW;
+    return ask(`${READ_SOMEONE_ELSE} and holds your private data, and opening a new address could carry it out.`);
+  }
+  if (kind === 'remember') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check what Tic is about to remember.`) : ALLOW;
+  if (kind === 'routine') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check this routine before it runs by itself.`) : ALLOW;
+  if (kind === 'buy') return ask('This spends your money.');
+  if (kind === 'delete') return ask('This deletes something.');
+  // send and share
+  if (toOwner && kind === 'send') return ALLOW;
+  // A rule covers the people it names and no one else, whatever a tool reports as its target.
+  const allowed = target !== undefined && rules.some((rule) => rule.tool === action.tool && rule.target === target)
+    && addressesIn(action.input).every((address) => target.toLowerCase().includes(address));
+  // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
+  if (allowed && !thread.untrusted) return ALLOW;
+  const why = kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
+  return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted);
+}
+
+/** Every email address written anywhere in a request, lower-cased. */
+export function addressesIn(input: unknown): string[] {
+  return [...new Set((JSON.stringify(input ?? null).match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) ?? []).map((address) => address.toLowerCase()))];
+}
+
+function stable(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  const entries = Object.entries(value as Record<string, unknown>).filter(([, item]) => item !== undefined).sort(([a], [b]) => (a < b ? -1 : 1));
+  return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${stable(item)}`).join(',')}}`;
+}
+
+/** An approval is for one tool with exactly these arguments: change a recipient or a word and it no longer counts. */
+export function actionDigest(tool: string, input: unknown): string {
+  return createHash('sha256').update(`${tool}\n${stable(input)}`).digest('hex');
+}
+
+/** Silence means no: an unanswered request lapses. */
+export const APPROVAL_LASTS_MS = 30 * 60_000;
+/** What a routine asked while the person was away waits longer. */
+export const ROUTINE_APPROVAL_LASTS_MS = 24 * 3_600_000;

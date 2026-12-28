@@ -1,0 +1,27 @@
+/** A line for every action that changed something, left this Mac or was refused. */
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { inTurn, ticFolder } from './store';
+import type { AuditRow } from './types';
+
+const file = (ticId: string) => path.join(ticFolder(ticId), 'audit.jsonl');
+
+export function writeAudit(ticId: string, row: AuditRow): Promise<void> {
+  return inTurn(file(ticId), async () => {
+    await mkdir(path.dirname(file(ticId)), { recursive: true, mode: 0o700 });
+    await appendFile(file(ticId), `${JSON.stringify(row)}\n`, { mode: 0o600 });
+  });
+}
+
+export async function readAudit(ticId: string, limit = 200): Promise<AuditRow[]> {
+  let text: string;
+  try {
+    text = await readFile(file(ticId), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  return text.split('\n').filter(Boolean).slice(-limit).flatMap((line) => {
+    try { return [JSON.parse(line) as AuditRow]; } catch { return []; }
+  }).reverse();
+}

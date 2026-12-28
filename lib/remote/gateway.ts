@@ -32,6 +32,8 @@ const MESSAGE = /^\/api\/phone\/(act|start)$/;
 const APP_GET = [
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents)$/,
+  // Tic: its conversation, what waits for a yes, tasks and routines.
+  /^\/api\/phone\/tic$/,
   // The usage numbers and the budgets, read only.
   /^\/api\/phone\/analytics\/(usage|budgets)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier|\/export|\/plan|\/copy)?$/,
@@ -49,7 +51,7 @@ const APP_GET = [
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
+const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
   // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.
@@ -193,7 +195,7 @@ function readRequest(req: http.IncomingMessage, pathname: string): Promise<Buffe
   return MEDIA.test(pathname) ? readBody(req, MEDIA_BODY, 120_000) : readBody(req, API_BODY, 30_000);
 }
 
-const CONFIRMABLE = new Set(['/api/phone/act', '/api/phone/settings/keys', '/api/phone/settings/alerts', '/api/phone/analytics/budgets']);
+const CONFIRMABLE = new Set(['/api/phone/act', '/api/phone/tic', '/api/phone/settings/keys', '/api/phone/settings/alerts', '/api/phone/analytics/budgets']);
 
 /** A passkey confirmation counts for the one request it was made for, once. */
 function confirmedFor(pathname: string, body: Buffer | undefined, token: string): Record<string, string> {

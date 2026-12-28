@@ -16,6 +16,7 @@ import { DiagramWorkspace } from '@/components/diagram/DiagramWorkspace';
 import { GeneratePage } from '@/components/agent/GeneratePage';
 import { SettingsPage } from '@/components/settings/SettingsPage';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
+import { TicScreen } from '@/components/tic/TicScreen';
 import { CodeSpaceWorkspace } from '@/components/code-space/CodeSpaceWorkspace';
 import { flushDraftSave, stepHistory, storeHasFreshProject, useDiagramStore, type Mode } from '@/lib/state/store';
 import { recoverCompletedGeneration } from '@/lib/state/generationRuntime';
@@ -226,6 +227,10 @@ export function CodopticWorkbench({ routeMode, children }: { routeMode?: Mode; c
       ) : mode === 'runs' ? (
         <main className="flex-1 min-h-0 overflow-hidden">
           <RunBoard />
+        </main>
+      ) : mode === 'tic' ? (
+        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          <TicScreen endpoint="/api/tic" />
         </main>
       ) : mode === 'analytics' ? (
         <main className="flex-1 min-h-0 overflow-hidden">

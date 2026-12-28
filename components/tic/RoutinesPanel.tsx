@@ -1,0 +1,192 @@
+'use client';
+
+import { Play, Plus, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
+import { Button, IconButton, Switch } from '@/components/ui';
+import { Field, field } from '@/components/ui/Field';
+import type { Routine, RoutineRun, TicProfile } from '@/lib/tic/types';
+import { isClock, OUTCOME_WORDS, whenOf } from './labels';
+import { EmptyNote, Heading, type Act } from './shared';
+
+export interface RoutinesPanelProps {
+  tic: TicProfile;
+  routines: Routine[];
+  history: RoutineRun[];
+  live: boolean;
+  act: Act;
+}
+
+/** Routines Tic runs by itself, what they last did, and a form to add one. */
+export function RoutinesPanel({ tic, routines, history, live, act }: RoutinesPanelProps) {
+  const [adding, setAdding] = useState(false);
+  const now = Date.now();
+  return (
+    <div className="space-y-6">
+      {adding ? (
+        <RoutineForm tic={tic} act={act} onDone={() => setAdding(false)} onCancel={() => setAdding(false)} />
+      ) : (
+        <Button icon={Plus} tone="go" filled className="min-h-11 w-full justify-center" disabled={!live} onClick={() => setAdding(true)}>Add a routine</Button>
+      )}
+      {routines.length === 0 ? (
+        <EmptyNote>Nothing runs by itself yet. Try: “Every weekday at 8, tell me what needs me.”</EmptyNote>
+      ) : (
+        <ul aria-label="Routines" className="space-y-3">
+          {routines.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} />)}
+        </ul>
+      )}
+      {history.length > 0 && (
+        <section aria-labelledby="recent-runs" className="space-y-2">
+          <Heading id="recent-runs">Recent runs</Heading>
+          <ul className="flex flex-wrap gap-2">
+            {history.slice(0, 12).map((run, index) => (
+              <li key={`${run.routineId}-${run.at}-${index}`} className="rounded-full border border-ink-600 px-3 py-1 text-[13px] leading-5 text-ink-200">
+                <span className="font-medium text-ink-100">{run.title}</span>
+                {' · '}
+                <span className={run.outcome === 'failed' ? 'font-semibold text-danger' : run.outcome === 'missed' ? 'text-warn' : ''}>{OUTCOME_WORDS[run.outcome]}</span>
+                {' · '}
+                {whenOf(run.at, now)}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+function RoutineRow({ tic, routine, now, live, act }: { tic: TicProfile; routine: Routine; now: number; live: boolean; act: Act }) {
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (action: Parameters<Act>[0]) => {
+    setBusy(true);
+    const reply = await act(action);
+    setBusy(false);
+    setProblem(reply.ok ? null : reply.error);
+    return reply;
+  };
+  const next = !routine.enabled ? 'Off' : routine.nextAt ? `Next ${whenOf(routine.nextAt, now)}` : 'No next time';
+  return (
+    <li className="rounded-2xl border border-ink-700 p-3.5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-base font-medium leading-6 text-ink-100">{routine.title}</p>
+          <p className="text-sm leading-5 text-ink-300">{describeTiming(routine.timing)}{routine.kind === 'reminder' ? ' · Reminder only' : ''}</p>
+          <p className="text-[13px] leading-5 text-ink-400">{next}{routine.failures > 0 ? ` · ${routine.failures} failed in a row` : ''}</p>
+        </div>
+        <div className="shrink-0">
+          <Switch label="On" checked={routine.enabled} disabled={!live || busy} onChange={(enabled) => void run({ do: 'routine.enable', tic: tic.id, id: routine.id, enabled })} />
+        </div>
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-end gap-1">
+        {confirm ? (
+          <>
+            <span className="mr-auto text-[15px] text-ink-200">Remove this routine?</span>
+            <Button className="min-h-11" onClick={() => setConfirm(false)} disabled={busy}>Keep it</Button>
+            <Button tone="stop" filled className="min-h-11" busy={busy} onClick={() => void run({ do: 'routine.remove', tic: tic.id, id: routine.id })}>Remove</Button>
+          </>
+        ) : (
+          <>
+            <IconButton icon={Play} label={`Run ${routine.title} now`} tip="Run now" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void run({ do: 'routine.run', tic: tic.id, id: routine.id })} />
+            <IconButton icon={Trash2} label={`Remove ${routine.title}`} tip="Remove" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => setConfirm(true)} />
+          </>
+        )}
+      </div>
+      {problem && <p role="alert" className="mt-2 text-[13px] text-danger">{problem}</p>}
+    </li>
+  );
+}
+
+type Repeat = 'daily' | 'weekdays' | 'weekly' | 'every' | 'once';
+const REPEATS: ReadonlyArray<{ id: Repeat; label: string }> = [
+  { id: 'daily', label: 'Every day at a time' },
+  { id: 'weekdays', label: 'Weekdays at a time' },
+  { id: 'weekly', label: 'Once a week' },
+  { id: 'every', label: 'Every few hours' },
+  { id: 'once', label: 'Once, on a date' },
+];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const ONCE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
+
+/** Turns the form's words into a timing the schedule accepts, or says what is missing. */
+export function timingFrom(repeat: Repeat, time: string, day: number, hours: number, onceAt: string): Timing | string {
+  if (repeat === 'every') return Number.isInteger(hours) && hours >= 1 && hours <= 24 ? { kind: 'every', minutes: hours * 60 } : 'Give the hours as a whole number from 1 to 24.';
+  if (repeat === 'once') return ONCE.test(onceAt) ? { kind: 'once', at: onceAt } : 'Pick the date and time.';
+  if (!isClock(time)) return 'Give the time as HH:MM.';
+  if (repeat === 'weekly') return { kind: 'weekly', day, time };
+  return { kind: repeat === 'weekdays' ? 'weekdays' : 'daily', time };
+}
+
+function RoutineForm({ tic, act, onDone, onCancel }: { tic: TicProfile; act: Act; onDone: () => void; onCancel: () => void }) {
+  const [title, setTitle] = useState('');
+  const [instruction, setInstruction] = useState('');
+  const [repeat, setRepeat] = useState<Repeat>('daily');
+  const [time, setTime] = useState('08:00');
+  const [day, setDay] = useState(1);
+  const [hours, setHours] = useState(4);
+  const [onceAt, setOnceAt] = useState('');
+  const [reminder, setReminder] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+
+  const timing = timingFrom(repeat, time, day, hours, onceAt);
+  const sentence = typeof timing === 'string' ? null : describeTiming(timing);
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (typeof timing === 'string') { setProblem(timing); return; }
+    setBusy(true);
+    setProblem(null);
+    const reply = await act({ do: 'routine.create', tic: tic.id, title: title.trim(), instruction: instruction.trim(), timing, reminder: reminder || undefined });
+    setBusy(false);
+    if (reply.ok) onDone();
+    else setProblem(reply.error);
+  };
+
+  return (
+    <form onSubmit={(event) => void submit(event)} aria-label="New routine" className="space-y-4 rounded-2xl border border-ink-700 p-4">
+      <Heading id="new-routine">New routine</Heading>
+      <Field label="Name">
+        <input value={title} maxLength={80} required onChange={(event) => setTitle(event.target.value)} placeholder="Morning check" className={`${field} min-h-11`} />
+      </Field>
+      <Field label="What should Tic do?">
+        <textarea value={instruction} maxLength={2000} required rows={3} onChange={(event) => setInstruction(event.target.value)} placeholder="Tell me what needs me today." className={`${field} py-2`} />
+      </Field>
+      <Field label="How often">
+        <select value={repeat} onChange={(event) => setRepeat(event.target.value as Repeat)} className={`${field} min-h-11`}>
+          {REPEATS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </Field>
+      {repeat === 'every' ? (
+        <Field label="Hours between runs">
+          <input type="number" min={1} max={24} value={hours} onChange={(event) => setHours(Number(event.target.value))} className={`${field} min-h-11`} />
+        </Field>
+      ) : repeat === 'once' ? (
+        <Field label="Date and time">
+          <input type="datetime-local" value={onceAt} required onChange={(event) => setOnceAt(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+      ) : (
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Time">
+            <input type="time" value={time} required onChange={(event) => setTime(event.target.value)} className={`${field} min-h-11`} />
+          </Field>
+          {repeat === 'weekly' && (
+            <Field label="Day">
+              <select value={day} onChange={(event) => setDay(Number(event.target.value))} className={`${field} min-h-11`}>
+                {DAYS.map((name, index) => <option key={name} value={index}>{name}</option>)}
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
+      <Switch label="Only remind me" hint="Say it to me at the time. Tic does not run." checked={reminder} onChange={setReminder} />
+      <p className="text-[15px] leading-6 text-ink-200" aria-live="polite">{sentence ? `Runs: ${sentence}.` : ''}</p>
+      {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+      <div className="flex justify-end gap-2">
+        <Button className="min-h-11" onClick={onCancel} disabled={busy}>Cancel</Button>
+        <Button type="submit" tone="go" filled icon={Plus} className="min-h-11" busy={busy}>Save routine</Button>
+      </div>
+    </form>
+  );
+}

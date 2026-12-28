@@ -1,0 +1,340 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { removeTelegram, saveTelegramToken, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { readSettings, saveSettings } from '../settings';
+import { ticFolder } from '../store';
+import type { Approval, Entry } from '../types';
+
+const TIC = 'tic_test';
+const TOKEN = '123456789:AAFakeTokenForTestsOnly_abcdefghijklmnop';
+const OWNER = 4242;
+const STRANGER = 9999;
+
+let stateDir: string;
+let stops: Array<() => void> = [];
+let previousStateDir: string | undefined;
+
+beforeEach(async () => {
+  previousStateDir = process.env.CODOPTIC_STATE_DIR;
+  stateDir = await mkdtemp(path.join(os.tmpdir(), 'tic-telegram-'));
+  process.env.CODOPTIC_STATE_DIR = stateDir;
+});
+
+afterEach(async () => {
+  stops.forEach((stop) => stop());
+  stops = [];
+  if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
+  else process.env.CODOPTIC_STATE_DIR = previousStateDir;
+  await rm(stateDir, { recursive: true, force: true });
+});
+
+interface Call { method: string; body: Record<string, any> }
+
+/** A fake Telegram. `reply` decides each answer; the fetch honours the abort signal so a stopped poller ends. */
+function fakeTelegram(reply: (method: string, body: Record<string, any>, call: number) => Response | 'hang' = () => ok({})) {
+  const calls: Call[] = [];
+  const fetchFn = (async (url: string | URL | Request, init?: RequestInit) => {
+    const method = String(url).split('/').pop() ?? '';
+    const body = JSON.parse(String(init?.body ?? '{}'));
+    calls.push({ method, body });
+    const outcome = reply(method, body, calls.filter((call) => call.method === method).length);
+    if (outcome !== 'hang') return outcome;
+    return new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+  }) as unknown as typeof fetch;
+  return { fetchFn, calls, of: (method: string) => calls.filter((call) => call.method === method) };
+}
+
+const ok = (result: unknown) => new Response(JSON.stringify({ ok: true, result }), { status: 200 });
+const fail = (code: number, description: string, extra: Record<string, unknown> = {}) =>
+  new Response(JSON.stringify({ ok: false, error_code: code, description, ...extra }), { status: code });
+
+function fakeKeychain() {
+  const values = new Map<string, string>();
+  return {
+    values,
+    get: async (account: string) => values.get(account) ?? null,
+    set: async (account: string, value: string) => void values.set(account, value),
+    remove: async (account: string) => void values.delete(account),
+  };
+}
+
+function deps(over: Partial<TelegramDeps> & { telegram?: ReturnType<typeof fakeTelegram> } = {}) {
+  const keychain = fakeKeychain();
+  const telegram = over.telegram ?? fakeTelegram();
+  const replies: Entry = { id: 'e1', at: 1, role: 'tic', text: 'Here you go.' };
+  const asks: Array<{ text: string; via: string; facts: unknown }> = [];
+  const answers: Array<[string, string, boolean, boolean, string]> = [];
+  const base: TelegramDeps = {
+    fetch: telegram.fetchFn,
+    keychain,
+    ask: async (_ticId, text, via, facts) => {
+      asks.push({ text, via, facts });
+      return replies;
+    },
+    answer: async (ticId, approvalId, yes, remember, via) => {
+      answers.push([ticId, approvalId, yes, remember, via]);
+      return { ok: true };
+    },
+    now: () => Date.now(),
+    sleep: async () => undefined,
+  };
+  return { ...base, ...over, keychain, telegram, asks, answers, replies } as TelegramDeps & { keychain: typeof keychain; telegram: typeof telegram; asks: typeof asks; answers: typeof answers; replies: Entry };
+}
+
+async function until(condition: () => boolean, ms = 3000): Promise<void> {
+  const started = Date.now();
+  while (!condition()) {
+    if (Date.now() - started > ms) throw new Error('timed out waiting');
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+const privateMessage = (updateId: number, chatId: number, text: string, extra: Record<string, unknown> = {}) => ({
+  update_id: updateId,
+  message: { message_id: updateId, from: { id: chatId, is_bot: false }, chat: { id: chatId, type: 'private' }, text, ...extra },
+});
+
+function servingBatches(batches: unknown[][], extra?: (method: string, body: Record<string, any>) => Response | undefined) {
+  return fakeTelegram((method, body, call) => {
+    const custom = extra?.(method, body);
+    if (custom) return custom;
+    if (method === 'getMe') return ok({ id: 1, is_bot: true, username: 'tic_test_bot' });
+    if (method === 'getUpdates') return call <= batches.length ? ok(batches[call - 1]) : 'hang';
+    return ok({});
+  });
+}
+
+async function runBatches(batches: unknown[][], over: Partial<TelegramDeps> = {}) {
+  const telegram = servingBatches(batches);
+  const d = deps({ telegram, ...over });
+  await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+  await d.keychain.set('tic-telegram-bot-token', TOKEN);
+  stops.push(startTelegram(TIC, d));
+  await until(() => telegram.of('getUpdates').length >= batches.length + 1);
+  return { d, telegram };
+}
+
+describe('splitting long replies', () => {
+  it('cuts text into pieces of at most 4096 characters, without splitting a character', () => {
+    const text = '😀'.repeat(5000) + 'x'.repeat(10);
+    const pieces = splitForTelegram(text);
+    expect(pieces.length).toBe(2);
+    for (const piece of pieces) expect(Array.from(piece).length).toBeLessThanOrEqual(4096);
+    expect(pieces.join('')).toBe(text);
+  });
+
+  it('sends a short reply as one piece', () => {
+    expect(splitForTelegram('hello')).toEqual(['hello']);
+  });
+});
+
+describe('pairing', () => {
+  it('makes an 8-character code and keeps only a salted hash on disk', async () => {
+    const d = deps();
+    const { code, expiresAt } = await startPairing(TIC, d);
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{8}$/);
+    expect(expiresAt - Date.now()).toBeGreaterThan(59 * 60_000);
+    const stored = await readFile(path.join(ticFolder(TIC), 'telegram-pairing.json'), 'utf8');
+    expect(stored).not.toContain(code);
+  });
+
+  it('makes the first private chat that sends the code the owner, and says so', async () => {
+    const { code } = await startPairing(TIC, deps());
+    const paired = servingBatches([[privateMessage(10, OWNER, `/start ${code}`)]]);
+    const d = deps({ telegram: paired });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => paired.of('sendMessage').length >= 1);
+    expect((await readSettings(TIC)).telegram?.chatId).toBe(OWNER);
+    expect(paired.of('sendMessage')[0]!.body).toMatchObject({ chat_id: OWNER, text: 'Paired. Tic will answer here.' });
+  });
+
+  it('locks after five wrong tries, even with the right code afterwards', async () => {
+    const { code } = await startPairing(TIC, deps());
+    const wrong = Array.from({ length: 5 }, (_, i) => privateMessage(20 + i, STRANGER, '/start ZZZZZZZZ'));
+    const telegram = servingBatches([[...wrong, privateMessage(30, STRANGER, `/start ${code}`)]]);
+    const d = deps({ telegram });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('getUpdates').length >= 2);
+    expect((await readSettings(TIC)).telegram?.chatId).toBeUndefined();
+    const status = await telegramStatus(TIC, deps());
+    expect(status.pairing.locked).toBe(true);
+    expect(status.paired).toBe(false);
+  });
+
+  it('refuses a code after it has run out', async () => {
+    const now = Date.now();
+    const { code } = await startPairing(TIC, deps({ now: () => now }));
+    const telegram = servingBatches([[privateMessage(40, OWNER, `/start ${code}`)]]);
+    const d = deps({ telegram, now: () => now + 61 * 60_000 });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').length >= 1);
+    expect(telegram.of('sendMessage')[0]!.body.text).toContain('run out');
+    expect((await readSettings(TIC)).telegram?.chatId).toBeUndefined();
+  });
+
+  it('ignores other chats silently once an owner is set', async () => {
+    const { telegram } = await runBatches([[privateMessage(50, STRANGER, 'Hi there'), privateMessage(51, OWNER, 'Hello')]]);
+    expect(telegram.of('sendMessage').every((call) => call.body.chat_id === OWNER)).toBe(true);
+  });
+});
+
+describe('owner messages', () => {
+  it('sends the owner text to ask and posts the reply back', async () => {
+    const { d, telegram } = await runBatches([[privateMessage(60, OWNER, 'What is on today?')]]);
+    expect(d.asks).toEqual([{ text: 'What is on today?', via: 'telegram', facts: {} }]);
+    expect(telegram.of('sendMessage').at(-1)?.body).toMatchObject({ chat_id: OWNER, text: 'Here you go.' });
+  });
+
+  it('marks forwarded messages untrusted', async () => {
+    const { d } = await runBatches([[privateMessage(61, OWNER, 'Look at this', { forward_date: 1 })]]);
+    expect(d.asks[0]!.facts).toEqual({ untrusted: true });
+  });
+
+  it('marks an attachment caption untrusted, and asks for words when there are none', async () => {
+    const { d, telegram } = await runBatches([
+      [{ update_id: 62, message: { message_id: 62, chat: { id: OWNER, type: 'private' }, caption: 'Invoice attached', document: { file_id: 'x' } } }],
+      [{ update_id: 63, message: { message_id: 63, chat: { id: OWNER, type: 'private' }, document: { file_id: 'y' } } }],
+    ]);
+    expect(d.asks).toHaveLength(1);
+    expect(d.asks[0]!).toMatchObject({ text: 'Invoice attached', facts: { untrusted: true } });
+    expect(telegram.of('sendMessage').some((call) => String(call.body.text).includes('read text and captions'))).toBe(true);
+  });
+
+  it('sends approvals that a reply left waiting, with Approve and Decline buttons', async () => {
+    const approval: Approval = { id: 'apr_abc123', tool: 'mail_send', kind: 'send', input: {}, digest: 'd', preview: 'Send to sam@example.com: hi', why: 'sending', canRemember: false, createdAt: Date.now() + 1_000, expiresAt: Date.now() + 60_000, status: 'waiting' };
+    const d = deps({ telegram: servingBatches([[privateMessage(64, OWNER, 'send it')]]) });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const { updateState } = await import('../store');
+    await updateState(TIC, (state) => { state.approvals.push(approval); });
+    stops.push(startTelegram(TIC, d));
+    await until(() => d.telegram.of('sendMessage').some((call) => call.body.reply_markup));
+    const sent = d.telegram.of('sendMessage').find((call) => call.body.reply_markup)!;
+    expect(sent.body.text).toContain('Send to sam@example.com');
+    expect(sent.body.reply_markup.inline_keyboard[0]).toEqual([
+      { text: 'Approve', callback_data: 'ap:apr_abc123:y' },
+      { text: 'Decline', callback_data: 'ap:apr_abc123:n' },
+    ]);
+  });
+
+  it('answers an approval press only from the owner', async () => {
+    const press = (from: number) => ({ update_id: 70 + from % 10, callback_query: { id: `cb${from}`, from: { id: from }, data: 'ap:apr_abc123:y', message: { chat: { id: OWNER, type: 'private' }, message_id: 1 } } });
+    const { d, telegram } = await runBatches([[press(STRANGER), press(OWNER)]]);
+    expect(d.answers).toEqual([[TIC, 'apr_abc123', true, false, 'telegram']]);
+    expect(telegram.of('answerCallbackQuery')).toHaveLength(1);
+    expect(telegram.of('answerCallbackQuery')[0]!.body.callback_query_id).toBe('cb4242');
+  });
+});
+
+describe('token and status', () => {
+  it('rejects a malformed token without calling Telegram', async () => {
+    const telegram = fakeTelegram();
+    await expect(saveTelegramToken('not a token', deps({ telegram }))).rejects.toThrow('BotFather');
+    expect(telegram.calls).toHaveLength(0);
+  });
+
+  it('stores a confirmed token in the Keychain only, never in a file', async () => {
+    const d = deps({ telegram: fakeTelegram((method) => (method === 'getMe' ? ok({ id: 1, username: 'tic_test_bot' }) : ok({}))) });
+    const { username } = await saveTelegramToken(TOKEN, d);
+    expect(username).toBe('tic_test_bot');
+    expect(d.keychain.values.get('tic-telegram-bot-token')).toBe(TOKEN);
+    const status = await telegramStatus(TIC, d);
+    expect(status).toMatchObject({ configured: true, paired: false, state: 'stopped' });
+    const everything = JSON.stringify(status) + (await readFile(path.join(ticFolder(TIC), 'settings.json'), 'utf8').catch(() => ''));
+    expect(everything).not.toContain(TOKEN);
+  });
+
+  it('refuses a token Telegram does not accept', async () => {
+    const d = deps({ telegram: fakeTelegram(() => fail(401, 'Unauthorized')) });
+    await expect(saveTelegramToken(TOKEN, d)).rejects.toThrow('did not accept');
+    expect(d.keychain.values.size).toBe(0);
+  });
+
+  it('forgets the token and the owner chat on remove', async () => {
+    const d = deps();
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await removeTelegram(TIC, d);
+    expect(d.keychain.values.size).toBe(0);
+    expect((await readSettings(TIC)).telegram?.chatId).toBeUndefined();
+    expect(await telegramStatus(TIC, d)).toMatchObject({ configured: false, paired: false, state: 'off' });
+  });
+});
+
+describe('sending to the owner', () => {
+  it('returns false with no token or no paired chat', async () => {
+    const d = deps();
+    expect(await sendToOwner(TIC, 'hello', d)).toBe(false);
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    expect(await sendToOwner(TIC, 'hello', d)).toBe(false);
+  });
+
+  it('sends in pieces to the paired chat', async () => {
+    const telegram = fakeTelegram();
+    const d = deps({ telegram });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    expect(await sendToOwner(TIC, 'a'.repeat(5000), d)).toBe(true);
+    expect(telegram.of('sendMessage').map((call) => call.body.text.length)).toEqual([4096, 904]);
+  });
+});
+
+describe('polling errors', () => {
+  async function pollWith(reply: (method: string, body: Record<string, any>, call: number) => Response | 'hang', ready: (telegram: ReturnType<typeof fakeTelegram>) => boolean) {
+    const telegram = fakeTelegram(reply);
+    const sleeps: number[] = [];
+    const d = deps({ telegram, sleep: async (ms) => { sleeps.push(ms); } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => ready(telegram));
+    return { telegram, sleeps, d };
+  }
+
+  it('stops on 401 and reports a bad token without a retry', async () => {
+    const { telegram, sleeps } = await pollWith((method) => (method === 'getUpdates' ? fail(401, 'Unauthorized') : ok({})), (t) => t.of('getUpdates').length >= 1);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(telegram.of('getUpdates')).toHaveLength(1);
+    expect(sleeps).toHaveLength(0);
+    expect((await telegramStatus(TIC, deps())).state).toBe('bad_token');
+  });
+
+  it('backs off and keeps trying on 409 (another poller)', async () => {
+    const { sleeps, telegram } = await pollWith((method) => (method === 'getUpdates' ? fail(409, 'Conflict: terminated by other getUpdates request') : ok({})), (t) => t.of('getUpdates').length >= 3);
+    expect(sleeps.length).toBeGreaterThanOrEqual(2);
+    expect(sleeps[1]!).toBeGreaterThan(sleeps[0]!);
+    expect(telegram.of('getUpdates').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('backs off on a network error and never shows the token in the status', async () => {
+    const network = (async () => { throw new TypeError(`fetch failed for https://api.telegram.org/bot${TOKEN}/getUpdates`); }) as unknown as typeof fetch;
+    const d = deps({ sleep: async () => undefined });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const sleeps: number[] = [];
+    d.sleep = async (ms) => { sleeps.push(ms); };
+    d.fetch = network;
+    stops.push(startTelegram(TIC, d));
+    await until(() => sleeps.length >= 2);
+    const status = await telegramStatus(TIC, d);
+    expect(status.state).toBe('offline');
+    expect(JSON.stringify(status)).not.toContain(TOKEN);
+  });
+
+  it('stops polling when the returned stop function is called', async () => {
+    const telegram = servingBatches([]);
+    const d = deps({ telegram });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const stop = startTelegram(TIC, d);
+    await until(() => telegram.of('getUpdates').length >= 1);
+    stop();
+    const before = telegram.of('getUpdates').length;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(telegram.of('getUpdates').length).toBe(before);
+  });
+});

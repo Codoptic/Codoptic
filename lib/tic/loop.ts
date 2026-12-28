@@ -1,0 +1,197 @@
+/**
+ * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
+ * needs the person's yes is kept with its exact arguments and runs only when they give it.
+ */
+import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
+import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
+import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
+import { appendEntry, inTurn, listTics, newId, readState, readThread, updateState } from './store';
+import type { TicTool, ToolAction } from './tool';
+import type { Approval, AuditRow, Entry, TicState, ToolCall, Via } from './types';
+import { writeAudit } from './audit';
+
+export const MAX_STEPS = 16;
+
+/** A model that may read this: `private` sends it only to a model on this Mac. */
+export type TicModel = (messages: ChatMessage[], tools: ToolSpec[], facts: { private: boolean }, signal?: AbortSignal) => Promise<AssistantTurn>;
+
+export interface TicDeps {
+  tools: readonly TicTool[];
+  model: TicModel;
+  now?: () => number;
+  /** Told when something is waiting for the person, so it can reach their phone. */
+  onWaiting?: (ticId: string, approval: Approval) => void;
+}
+
+export interface Incoming {
+  text: string;
+  via: Via;
+  /** Set for words that did not come from the person, such as mail that woke Tic. */
+  untrusted?: boolean;
+  private?: boolean;
+}
+
+const WAITING = 'This needs the person’s yes. They have been shown exactly what will happen. Do not call it again; finish your reply by saying what is waiting.';
+
+async function profile(ticId: string) {
+  const tic = (await listTics()).find((item) => item.id === ticId);
+  if (!tic) throw new Error('Unknown Tic.');
+  return tic;
+}
+
+/** Marks requests nobody answered in time. Silence means no. */
+export async function lapseApprovals(ticId: string, now = Date.now()): Promise<Approval[]> {
+  return updateState(ticId, (state) => {
+    const lapsed = state.approvals.filter((item) => item.status === 'waiting' && item.expiresAt <= now);
+    for (const item of lapsed) item.status = 'lapsed';
+    return lapsed;
+  });
+}
+
+async function request(ticId: string, tool: TicTool, call: ToolCall, action: ToolAction, why: string, canRemember: boolean, via: Via, deps: TicDeps): Promise<void> {
+  const now = deps.now?.() ?? Date.now();
+  const digest = actionDigest(tool.spec.name, call.input);
+  const away = via === 'routine' || via === 'checkin';
+  const detail = await tool.detail?.(call.input).catch(() => undefined);
+  const shown = detail ?? action.preview ?? `${tool.spec.name} ${JSON.stringify(call.input).slice(0, 600)}`;
+  // Whatever a tool's own words leave out, every address in the request is shown.
+  const unshown = addressesIn(call.input).filter((address) => !shown.toLowerCase().includes(address));
+  const approval: Approval = {
+    id: newId('a'), tool: tool.spec.name, kind: action.kind, input: call.input, target: action.target, digest, why, canRemember,
+    preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
+    createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
+  };
+  const added = await updateState(ticId, (state) => {
+    if (state.approvals.some((item) => item.status === 'waiting' && item.digest === digest)) return false;
+    state.approvals = [...state.approvals.filter((item) => item.status === 'waiting' || now - item.createdAt < 7 * 86_400_000), approval];
+    return true;
+  });
+  if (!added) return;
+  await appendEntry(ticId, { role: 'note', text: `Waiting for your yes: ${approval.preview}`, approvalId: approval.id });
+  deps.onWaiting?.(ticId, approval);
+}
+
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal) {
+  let outcome;
+  const held = factsOf(segment(await readThread(ticId))).private;
+  const before = held ? ids(await readState(ticId)) : null;
+  try {
+    outcome = await tool.run(input, { ticId, via, signal, private: held });
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
+  }
+  // Whatever was written down while private data was in play is private, whether or not the tool said so.
+  if (before) await updateState(ticId, (state) => { for (const item of [...state.memory, ...state.tasks]) if (!before.has(item.id)) item.private = true; });
+  // Looking leaves no record: the log is of what changed something or left this Mac.
+  if (action.kind !== 'read' && action.kind !== 'note') await writeAudit(ticId, { at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: !outcome.failed });
+  return outcome;
+}
+
+const ids = (state: TicState) => new Set([...state.memory, ...state.tasks].map((item) => item.id));
+/** Calls taken from one reply; a model that asks for more is told to send the rest after. */
+const CALLS_PER_STEP = 10;
+
+/** The model works until it answers without asking for a tool. */
+async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
+  const tic = await profile(ticId);
+  // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
+  const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name));
+  const specs = offered.map((tool) => tool.spec);
+  let last: Entry | null = null;
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    signal?.throwIfAborted();
+    const talk = segment(await readThread(ticId));
+    const window = recent(talk);
+    const facts = factsOf(talk);
+    const state = await readState(ticId);
+    // Memory and tasks that came from private things go only where private things may go.
+    const memory = state.memory.filter((item) => facts.private || !item.private);
+    const tasks = state.tasks.filter((task) => facts.private || !task.private);
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks });
+    const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], specs, { private: facts.private }, signal);
+    last = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    if (!turn.toolCalls.length) return last;
+    let waiting = false;
+    // One result at a time: what one tool read tightens the judgement of the next.
+    for (const [index, call] of turn.toolCalls.entries()) {
+      const tool = offered.find((item) => item.spec.name === call.name);
+      const reply = (value: Omit<Entry, 'id' | 'at' | 'role' | 'toolCallId' | 'toolName'>) => appendEntry(ticId, { role: 'tool', toolCallId: call.id, toolName: call.name, ...value });
+      if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
+      const action = tool.describe(call.input);
+      const nowFacts = factsOf(segment(await readThread(ticId)));
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner }, nowFacts, (await readState(ticId)).rules);
+      if (verdict.verdict === 'refuse') {
+        await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
+        await reply({ text: `Refused: ${verdict.why}`, failed: true });
+      } else if (verdict.verdict === 'ask') {
+        waiting = true;
+        // The result comes first so the call is answered even if asking fails.
+        await reply({ text: WAITING });
+        await request(ticId, tool, call, action, verdict.why, verdict.canRemember, via, deps);
+      } else {
+        const byRule = action.kind === 'send' && !action.toOwner;
+        const outcome = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
+        await reply(outcome);
+      }
+    }
+    // With something waiting, one more step lets it say so, and no further.
+    if (waiting) step = Math.max(step, MAX_STEPS - 2);
+  }
+  return last;
+}
+
+/** A message arrives: keep it and answer it. One turn at a time for each Tic. */
+export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
+  return inTurn(`run:${ticId}`, async () => {
+    // Nothing is written for a Tic that does not exist.
+    await profile(ticId);
+    await lapseApprovals(ticId, deps.now?.() ?? Date.now());
+    await appendEntry(ticId, {
+      role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
+      ...(incoming.untrusted ? { untrusted: true } : {}), ...(incoming.private ? { private: true } : {}),
+    });
+    return work(ticId, incoming.via, deps, signal);
+  });
+}
+
+export type Answer = { ok: true; reply: Entry | null } | { ok: false; why: string };
+
+/** The person's answer to one waiting request. Only the exact thing they were shown runs. */
+export function answerApproval(ticId: string, approvalId: string, yes: boolean, opts: { remember?: boolean; via: Via }, deps: TicDeps, signal?: AbortSignal): Promise<Answer> {
+  return inTurn(`run:${ticId}`, async () => {
+    const now = deps.now?.() ?? Date.now();
+    await lapseApprovals(ticId, now);
+    const claimed = await updateState(ticId, (state) => {
+      const found = state.approvals.find((item) => item.id === approvalId);
+      if (!found || found.status !== 'waiting') return found ? { gone: found.status } : null;
+      found.status = yes ? 'approved' : 'declined';
+      if (yes && opts.remember && found.canRemember && found.target) state.rules.push({ tool: found.tool, target: found.target, createdAt: now });
+      return { approval: { ...found } };
+    });
+    if (!claimed) return { ok: false, why: 'That request no longer exists.' };
+    if (!claimed.approval) return { ok: false, why: claimed.gone === 'lapsed' ? 'That request lapsed. Ask Tic again.' : 'That request was already answered.' };
+    const approval = claimed.approval;
+    if (!yes) {
+      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, approvalId });
+      return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+    }
+    const tool = deps.tools.find((item) => item.spec.name === approval.tool);
+    const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
+    // Written first: if Codoptic stops half way, the next turn knows the result is not known.
+    if (matches) await appendEntry(ticId, { role: 'note', approvalId, text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
+    const outcome = matches ? await perform(ticId, tool, approval.input, tool.describe(approval.input), 'approval', opts.via, signal) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    await updateState(ticId, (state) => {
+      const found = state.approvals.find((item) => item.id === approvalId);
+      if (found) found.status = outcome.failed ? 'failed' : 'done';
+    });
+    await appendEntry(ticId, {
+      role: 'note', approvalId,
+      text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
+      ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
+    });
+    return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+  });
+}

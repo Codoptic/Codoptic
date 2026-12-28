@@ -1,0 +1,132 @@
+/**
+ * Tic's records, on this Mac only: one folder per Tic under Codoptic's own folder, with the conversation as one line per
+ * entry and the rest as one JSON file written atomically. Writes to one Tic happen in turn.
+ */
+import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
+import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
+import type { Entry, TicProfile, TicState } from './types';
+
+export function ticRoot(): string {
+  return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic');
+}
+
+export const newId = (prefix: string): string => `${prefix}_${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+
+const ID = /^[a-z0-9_-]{1,64}$/i;
+
+/** A Tic's folder. The id reaches here from requests, so it may only be a plain name. */
+export function ticFolder(id: string): string {
+  if (!ID.test(id)) throw new Error('Unknown Tic.');
+  return path.join(ticRoot(), id);
+}
+
+/** Work on one file at a time, so two writers never interleave. */
+const queues = new Map<string, Promise<unknown>>();
+export function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
+  queues.set(key, next.catch(() => undefined));
+  return next;
+}
+
+async function readJson<T>(file: string, fallback: T): Promise<T> {
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return fallback;
+    throw error;
+  }
+  // A damaged file is an error to show, not an empty one to overwrite.
+  return JSON.parse(text) as T;
+}
+
+async function writeJson(file: string, value: unknown): Promise<void> {
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(file, `${JSON.stringify(value, null, 2)}\n`, 0o600);
+}
+
+const profilesFile = () => path.join(ticRoot(), 'tics.json');
+
+export const listTics = (): Promise<TicProfile[]> => readJson<TicProfile[]>(profilesFile(), []);
+
+/** The first Tic is made when it is first wanted. */
+export function firstTic(): Promise<TicProfile> {
+  return inTurn(profilesFile(), async () => {
+    const tics = await listTics();
+    if (tics[0]) return tics[0];
+    const tic: TicProfile = { id: newId('tic'), name: 'Tic', colour: 'blue', about: '', createdAt: Date.now() };
+    await writeJson(profilesFile(), [tic]);
+    return tic;
+  });
+}
+
+export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: string }): Promise<TicProfile> {
+  return inTurn(profilesFile(), async () => {
+    const tics = await listTics();
+    const name = tic.name.trim().slice(0, 40);
+    if (!name) throw new Error('A Tic needs a name.');
+    if (tics.some((other) => other.id !== tic.id && other.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a Tic called ${name}.`);
+    const found = tics.find((other) => other.id === tic.id);
+    const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000) };
+    await writeJson(profilesFile(), found ? tics.map((other) => (other.id === saved.id ? saved : other)) : [...tics, saved]);
+    return saved;
+  });
+}
+
+export function removeTic(id: string): Promise<void> {
+  return inTurn(profilesFile(), async () => {
+    const tics = await listTics();
+    if (tics.length <= 1) throw new Error('Keep at least one Tic.');
+    await writeJson(profilesFile(), tics.filter((tic) => tic.id !== id));
+    await rm(ticFolder(id), { recursive: true, force: true });
+  });
+}
+
+const EMPTY: TicState = { memory: [], tasks: [], rules: [], approvals: [] };
+const stateFile = (id: string) => path.join(ticFolder(id), 'state.json');
+
+export async function readState(id: string): Promise<TicState> {
+  return { ...structuredClone(EMPTY), ...(await readJson<Partial<TicState>>(stateFile(id), {})) };
+}
+
+/** Read, change and write as one step. What `change` returns is returned. */
+export function updateState<T>(id: string, change: (state: TicState) => T): Promise<T> {
+  return inTurn(stateFile(id), async () => {
+    const state = await readState(id);
+    const result = change(state);
+    await writeJson(stateFile(id), state);
+    return result;
+  });
+}
+
+const threadFile = (id: string) => path.join(ticFolder(id), 'thread.jsonl');
+
+export function appendEntry(id: string, entry: Omit<Entry, 'id' | 'at'>): Promise<Entry> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const full: Entry = { id: newId('e'), at: Date.now(), ...entry };
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await appendFile(file, `${JSON.stringify(full)}\n`, { mode: 0o600 });
+    return full;
+  });
+}
+
+export async function readThread(id: string): Promise<Entry[]> {
+  let text: string;
+  try {
+    text = await readFile(threadFile(id), 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+  const entries: Entry[] = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    // A line cut short by a crash is left out; the rest of the conversation stays readable.
+    try { entries.push(JSON.parse(line) as Entry); } catch { /* skip */ }
+  }
+  return entries;
+}

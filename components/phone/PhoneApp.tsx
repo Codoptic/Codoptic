@@ -1,7 +1,7 @@
 'use client';
 
 import { useHeld } from './useHeld';
-import { Bell, BellOff, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
+import { Bell, BellOff, Bot, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -12,6 +12,7 @@ import { Button, IconButton, Segmented, Switch } from '@/components/ui';
 import { PHONE_MODELS } from '@/lib/remote/options';
 import type { ActResult, HomeView, NeedView } from '@/lib/remote/types';
 import { confirmWithPasskey, lock, phoneTranscribe, send, usePhoneLine } from './connection';
+import { TicScreen } from '@/components/tic/TicScreen';
 import { Diagrams } from './DiagramViewer';
 import { DecisionSheet } from './DecisionSheet';
 import { canNotify, readAlerts, readPush, restore, saveAlerts, turnOff, turnOn, type Alerts, type PushState } from './notify';
@@ -32,6 +33,7 @@ import { Access } from './Access';
 import { NewSession } from './NewSession';
 
 const TABS = [
+  { id: 'tic', label: 'Tic', icon: Bot },
   { id: 'sessions', label: 'Sessions', icon: MessagesSquare },
   { id: 'new', label: 'New session', icon: Plus },
   { id: 'more', label: 'More', icon: Settings2 },
@@ -122,13 +124,18 @@ export function PhoneApp() {
         <NewSession live={live} full={Boolean(home?.access?.full)} line={line} heardAt={heardAt} onRetry={reconnect} onSaid={done} onBack={() => (history.length > 1 ? history.back() : go({ tab: 'sessions', run: null }))} onStarted={(id) => { go({ tab: 'sessions', run: null }, true); go({ tab: 'sessions', run: id }); }} />
       ) : (
         <div style={style} className="flex h-dvh flex-col bg-ink-950 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
-          <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
+          {place.tab !== 'tic' && <header className="flex shrink-0 items-center justify-between gap-3 px-5 pb-2 pt-[max(14px,env(safe-area-inset-top))]">
             <h1 className="text-[26px] font-bold leading-8 tracking-[-0.01em] text-ink-100">{TABS.find((item) => item.id === place.tab)!.label}</h1>
             <span className="flex items-center gap-1">
               <LineState line={line} heardAt={heardAt} onRetry={reconnect} />
               {place.tab === 'sessions' && <IconButton icon={ChartNoAxesColumn} label="Analytics" tip="Analytics" className="!h-11 !w-11 shrink-0" onClick={() => go({ tab: 'more', run: null, settings: 'analytics' })} />}
             </span>
-          </header>
+          </header>}
+          {place.tab === 'tic' ? (
+            <main className="flex min-h-0 flex-1 flex-col">
+              <TicScreen endpoint="/api/phone/tic" live={live} transcribe={phoneTranscribe} onUnauthorised={() => location.reload()} className="min-h-0 flex-1" />
+            </main>
+          ) : (
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
             <NewVersion build={home?.build} />
             {place.tab === 'sessions' && <>
@@ -143,7 +150,8 @@ export function PhoneApp() {
             </>}
             {place.tab === 'more' && <More notify={notify} access={home?.access} live={live} onSaid={done} onSettings={(settings) => go({ tab: 'more', run: null, settings })} onProject={(project) => go({ tab: 'sessions', run: null, project: { ...project, view: 'files' } })} />}
           </main>
-          <nav aria-label="Main" className="grid shrink-0 grid-cols-3 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
+          )}
+          <nav aria-label="Main" className="grid shrink-0 grid-cols-4 border-t border-ink-700 bg-ink-900 pb-[env(safe-area-inset-bottom)]">
             {TABS.map(({ id, label, icon: Icon }) => {
               const on = id === place.tab;
               const count = id === 'sessions' ? (home?.needs.length ?? 0) : 0;
