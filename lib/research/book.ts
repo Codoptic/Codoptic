@@ -19,6 +19,16 @@ export interface PageRead {
 /** A page title can hold line breaks and tabs, which broke the source list. */
 const oneLine = (title: string): string => title.replace(/\s+/g, ' ').trim();
 
+/** A short page whose whole text is a wall, not the article. A long article that mentions JavaScript is still read. */
+const BLOCK_PAGE_CHARS = 1_200;
+const BLOCK_PAGE = /please enable javascript|enable javascript and cookies|cookies to continue|access denied|checking your browser|verify you are (?:a )?human|attention required/i;
+
+function blockPageReason(text: string): string | null {
+  const words = text.replace(/\s+/g, ' ').trim();
+  if (words.length > BLOCK_PAGE_CHARS || !BLOCK_PAGE.test(words)) return null;
+  return 'The page is a block page, so it was not read.';
+}
+
 /**
  * The sources of one report, shared by every lane. A page is fetched once: a second lane that finds the same address
  * gets the stored source, and a follow-up starts with the sources of the report it continues.
@@ -83,9 +93,13 @@ export class SourceBook {
     const job = (async () => {
       try {
         const page = await read(source.address, signal);
+        const blocked = blockPageReason(page.text);
         if (!page.text.trim()) {
           source.status = 'unreadable';
           source.error = 'The page had no text.';
+        } else if (blocked) {
+          source.status = 'unreadable';
+          source.error = blocked;
         } else {
           source.date = source.date ?? page.date;
           if (page.title && source.title === source.address) source.title = oneLine(page.title);

@@ -24,6 +24,25 @@ describe('source book: pages that do not say what they hold', () => {
     expect(source.status).toBe('read');
     expect(source.truncated).toBeFalsy();
   });
+
+  it('marks a block page as unreadable, and does not count it as read', async () => {
+    const book = new SourceBook([]);
+    const source = newSource();
+    await book.ensureRead(source, readWith('Access denied. Please enable JavaScript and cookies to continue.'), 'L1');
+    expect(source.status).toBe('unreadable');
+    expect(source.error).toMatch(/block|JavaScript|cookies/i);
+    expect(source.passages).toBe('');
+  });
+
+  it('still reads a short real page, and a long article that mentions JavaScript', async () => {
+    const book = new SourceBook([]);
+    const short = newSource();
+    await book.ensureRead(short, readWith('A short page about latency.'), 'L1');
+    expect(short.status).toBe('read');
+    const long = { ...newSource(), n: 2, address: 'https://a.test/article' };
+    await book.ensureRead(long, readWith(`${'Latency fell after the change. '.repeat(80)}Please enable JavaScript to see the comments.`), 'L1');
+    expect(long.status).toBe('read');
+  });
 });
 
 describe('source book: the text budget counts bytes, so the saved report fits its file limit', () => {
