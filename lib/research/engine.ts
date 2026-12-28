@@ -88,6 +88,12 @@ export async function runResearch(input: EngineInput): Promise<void> {
     // The writer and the checks rerun from stored findings, so only the lanes and the gap check are skipped for them.
     if (from !== 'writing' && from !== 'checking') {
       await setStage('researching');
+      // A page that failed earlier is tried again, even when this run's search does not find it.
+      const failed = record.sources.filter((source) => source.kind === 'web' && source.status === 'unreadable');
+      if (failed.length) {
+        await Promise.all(failed.map((source) => input.book.ensureRead(source, deps.read, source.lanes[0] ?? 'retry', signal)));
+        await input.save();
+      }
       // Questions that finished are not researched again. Every other lane runs, including one a restart or error cut off.
       for (const lane of record.lanes) {
         if (lane.state !== 'done') {

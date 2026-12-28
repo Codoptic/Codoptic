@@ -72,6 +72,23 @@ describe('research follow-up', () => {
     expect(follow.sources.find((s) => s.address === B)?.status).toBe('read');
     expect(follow.sources.find((s) => s.address === B)?.passages).toContain('Retries were removed in May.');
   });
+
+  it('retries a failed page even when the follow-up search does not find it again', async () => {
+    const notesA = JSON.stringify({ findings: [{ statement: 'Latency fell 40%.', quote: quoteA, source: 1 }], nextQueries: [], done: true });
+    const first = fakeModel({ choose: pickAll, notes: notesA });
+    const firstWeb = fakeWeb({ hits: { q1: [hit(A), hit(B)], q2: [hit(A), hit(B)], q3: [hit(A), hit(B)] }, pages: { ...pagesAll, [B]: new Error('The site was down.') } });
+    const one = startResearch({ question: 'How did latency change?', deps: { model: first.model, ...firstWeb.deps } });
+    const parent = await one.done;
+    expect(parent.sources.find((s) => s.address === B)?.status).toBe('unreadable');
+
+    const second = fakeModel({ choose: pickAll, notes: JSON.stringify({ findings: [], nextQueries: [], done: true }) });
+    const secondWeb = fakeWeb({ hits: { q1: [hit(A)], q2: [hit(A)], q3: [hit(A)] }, pages: pagesAll });
+    const two = startResearch({ question: 'Was the 40% figure confirmed later?', parent, deps: { model: second.model, ...secondWeb.deps } });
+    const follow = await two.done;
+
+    expect(secondWeb.read).toContain(B);
+    expect(follow.sources.find((s) => s.address === B)?.status).toBe('read');
+  });
 });
 
 describe('local documents as sources', () => {

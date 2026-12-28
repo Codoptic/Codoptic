@@ -146,8 +146,8 @@ export function approvePlan(id: string, questions: string[]): boolean {
 export function startResearch(opts: StartOptions): RunHandle {
   const now = Date.now();
   const id = opts.resume?.id ?? newRecordId();
-  // A page the first report could not read is tried again: the site may have been down, or a wall may have gone.
-  const inherited: ResearchSource[] = (opts.parent?.sources ?? []).map((s) => (s.status === 'unreadable' ? { ...s, status: 'not_read' as const, error: undefined, passages: '', truncated: undefined, lanes: [] } : { ...s, lanes: [] }));
+  // A page the first report could not read stays marked unreadable, so the follow-up can try it again.
+  const inherited: ResearchSource[] = (opts.parent?.sources ?? []).map((s) => ({ ...s, lanes: [] }));
   const record: ResearchRecord = opts.resume
     ? // Carried on: the plan, findings, pages and timings stay; the run is live again.
       { ...opts.resume, status: 'running', stopped: false, error: undefined, pid: process.pid, updatedAt: now, timings: { ...opts.resume.timings }, conflicts: opts.resume.conflicts ?? [] }

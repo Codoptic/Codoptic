@@ -83,9 +83,9 @@ export class SourceBook {
     return source;
   }
 
-  /** Reads a web source once. Failure is kept on the source, and no lane is failed by it. */
+  /** Reads a web source. A page already read is left as it is. A page that failed earlier is tried again. Failure is kept on the source, and no lane is failed by it. */
   async ensureRead(source: ResearchSource, read: (url: string, signal?: AbortSignal) => Promise<PageRead>, lane: string, signal?: AbortSignal): Promise<ResearchSource> {
-    if (source.status !== 'not_read') return source;
+    if (source.status === 'read') return source;
     if (!source.lanes.includes(lane)) source.lanes.push(lane);
     const key = keyOf(source);
     const pending = this.inflight.get(key);
