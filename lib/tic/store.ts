@@ -10,6 +10,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import type { Checkpoint, Choices, Entry, Feedback, TicProfile, TicState } from './types';
 import { changed } from './live';
 import { dropEndedPrivate } from './conversations';
+import { shared } from './shared';
 
 export function ticRoot(): string {
   return path.join(process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic'), 'tic');
@@ -26,7 +27,7 @@ export function ticFolder(id: string): string {
 }
 
 /** Work on one file at a time, so two writers never interleave. */
-const queues = new Map<string, Promise<unknown>>();
+const queues = shared('store.queues', () => new Map<string, Promise<unknown>>());
 export function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
   const next = (queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(work);
   queues.set(key, next.catch(() => undefined));

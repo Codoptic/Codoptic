@@ -13,6 +13,7 @@ import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval } from '../types';
 import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
+import { shared } from '../shared';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -91,8 +92,8 @@ type ApiResult<T> = { ok: true; result: T } | { ok: false; code: number; descrip
 /** A network failure. The message never includes the URL, because the URL carries the token. */
 class NetworkError extends Error {}
 
-const statusByTic = new Map<string, { state: TelegramState; lastError?: string; username?: string }>();
-const pollers = new Map<string, { stop: () => void }>();
+const statusByTic = shared('telegram.status', () => new Map<string, { state: TelegramState; lastError?: string; username?: string }>());
+const pollers = shared('telegram.pollers', () => new Map<string, { stop: () => void }>());
 
 const defaults = (): TelegramDeps => ({
   fetch: (...args: Parameters<typeof fetch>) => fetch(...args),

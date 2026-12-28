@@ -14,6 +14,7 @@ import { factsOf, isPrivateChat, segment } from './context';
 import { keptThread } from './conversations';
 import { inTurn, newId, readState, readThread, ticFolder, updateState } from './store';
 import type { Entry, MemoryItem, Via } from './types';
+import { shared } from './shared';
 
 /** How long after the last call before learning runs: a burst of messages is read once. */
 export const LEARN_DELAY_MS = 90_000;
@@ -170,7 +171,7 @@ export async function learnFrom(ticId: string, deps: LearnDeps): Promise<LearnRe
   }
 }
 
-const pending = new Map<string, ReturnType<typeof setTimeout>>();
+const pending = shared('learn.pending', () => new Map<string, ReturnType<typeof setTimeout>>());
 
 /** Asks for learning to run once, LEARN_DELAY_MS after the last call for this Tic. */
 export function scheduleLearning(ticId: string, deps: LearnDeps): void {

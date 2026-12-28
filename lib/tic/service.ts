@@ -26,6 +26,7 @@ import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
 import { usageReport } from '@/lib/analytics/ledger';
+import { shared } from './shared';
 
 export { busy };
 export type { LiveSnapshot };
@@ -118,7 +119,7 @@ const PAUSED_ANSWER = 'Tic is paused. Unpause it to carry on.';
 const PAUSED_REPLY = 'Tic is paused, so it is not answering. Unpause it on the Mac to carry on.';
 const HOUR_MS = 60 * 60_000;
 /** When a channel was last told Tic is paused: once an hour is enough. */
-const pausedTold = new Map<string, number>();
+const pausedTold = shared('service.pausedTold', () => new Map<string, number>());
 
 /** The one short reply a channel gets while paused, or nothing for the rest of the hour. */
 function pausedReply(ticId: string): Entry | null {
@@ -129,7 +130,7 @@ function pausedReply(ticId: string): Entry | null {
 }
 
 /** Turns for one Tic run one after another. A reply, a channel's message, a routine and an approval each wait their turn. */
-const tails = new Map<string, Promise<void>>();
+const tails = shared('service.tails', () => new Map<string, Promise<void>>());
 function inSlot<T>(ticId: string, job: () => Promise<T>): Promise<T> {
   const next = (tails.get(ticId) ?? Promise.resolve()).then(job);
   tails.set(ticId, next.then(() => undefined, () => undefined));

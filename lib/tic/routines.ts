@@ -19,6 +19,7 @@ import { readSettings } from './settings';
 import type { TicTool, ToolContext, ToolOutcome } from './tool';
 import { object, text } from './tool';
 import { ROUTINE_CHANNELS, ROUTINE_FAILURE_LIMIT, type Routine, type RoutineChannel, type RoutineRun, type TicSettings } from './types';
+import { shared } from './shared';
 
 /** What runs a routine: a turn of Tic's, or a note straight to the person for a plain reminder. */
 export type RunRoutine = (ticId: string, routine: Routine) => Promise<{ outcome: RoutineRun['outcome']; note?: string }>;
@@ -27,9 +28,9 @@ export interface NewRoutine { kind: Routine['kind']; title: string; instruction:
 
 /** Told once per failing streak, when a routine is turned off by its failures. Set by the service, which can reach the person. */
 export type StreakAlert = (ticId: string, routine: Routine, reason: string) => Promise<void>;
-let streakAlert: StreakAlert | null = null;
+const streak = shared('routines.streak', () => ({ alert: null as StreakAlert | null }));
 export function setStreakAlert(alert: StreakAlert | null): void {
-  streakAlert = alert;
+  streak.alert = alert;
 }
 
 const MINUTE = 60_000;
@@ -264,7 +265,7 @@ async function executeRun(ticId: string, routine: Routine, run: RunRoutine, sche
   // Saved only after a run that worked, so a failed check-in is looked at again rather than skipped.
   if (digest && (counted.row.outcome === 'ran' || counted.row.outcome === 'nothing')) await saveLook(ticId, routine.id, digest);
   await appendRun(ticId, counted.row);
-  if (counted.stopped && streakAlert) await streakAlert(ticId, counted.stopped.routine, counted.stopped.reason).catch(() => undefined);
+  if (counted.stopped && streak.alert) await streak.alert(ticId, counted.stopped.routine, counted.stopped.reason).catch(() => undefined);
   return counted.row;
 }
 

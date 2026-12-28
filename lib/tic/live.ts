@@ -4,6 +4,7 @@
  * while it is written. Listeners are called at once, in order, so a stream never misses a change.
  */
 import { randomBytes } from 'node:crypto';
+import { shared } from './shared';
 
 export interface LiveStep {
   id: string;
@@ -39,8 +40,8 @@ export type TicEvent =
 
 type Listener = (event: TicEvent) => void;
 
-const turns = new Map<string, LiveTurn>();
-const listeners = new Map<string, Set<Listener>>();
+const turns = shared('live.turns', () => new Map<string, LiveTurn>());
+const listeners = shared('live.listeners', () => new Map<string, Set<Listener>>());
 
 /** Calls the listener for one Tic's events, or for every Tic when no id is given. Returns how to stop listening. */
 export function subscribe(ticId: string, listener: Listener): () => void {

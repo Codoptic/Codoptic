@@ -18,6 +18,7 @@ import { ask } from '../service';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
+import { shared } from '../shared';
 
 export const EMAIL_ACCOUNT = 'tic-email-password';
 /** How many addresses the person may name as their own. */
@@ -153,10 +154,10 @@ interface Watch {
   stopped: boolean;
 }
 
-const runtimes = new Map<string, Runtime>();
-const watches = new Map<string, Watch>();
-const clients = new Map<string, MailClient>();
-const checking = new Map<string, Promise<void>>();
+const runtimes = shared('email.runtimes', () => new Map<string, Runtime>());
+const watches = shared('email.watches', () => new Map<string, Watch>());
+const clients = shared('email.clients', () => new Map<string, MailClient>());
+const checking = shared('email.checking', () => new Map<string, Promise<void>>());
 
 const emptyCounts = (): EmailCounts => ({ fromOwner: 0, replied: 0, held: 0, failed: 0, fromOthers: 0, unverified: 0, automatic: 0, own: 0 });
 
