@@ -87,6 +87,22 @@ describe('ReportView', () => {
     expect(el.textContent).toContain('Reading sources');
   });
 
+  it('says the model is taking a while after 45 seconds with no new research progress', async () => {
+    const running = record({ status: 'running', stage: 'researching', markdown: '', markedMarkdown: '', claims: [], check: null });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ record: running, running: true }), { status: 200 })));
+    vi.useFakeTimers();
+    try {
+      const el = render(running);
+      expect(el.textContent).toContain('Reading sources');
+      expect(el.textContent).not.toContain('taking a while');
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+      expect(el.textContent).toContain('The model is taking a while');
+      expect(buttonNamed(el, 'Stop and keep what is found')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('shows a source title as text, never as markup', () => {
     const el = render(record());
     expect(el.querySelector('img')).toBeNull();

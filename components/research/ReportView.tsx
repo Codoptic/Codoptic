@@ -8,6 +8,7 @@ import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { useModelSettings } from '@/components/runs/StartForms';
 import { exportMarkdown, researchedOn } from '@/lib/research/text';
 import { PlanEditor } from './PlanEditor';
@@ -86,6 +87,15 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
   // A failure is an error, not a status note: it keeps the danger tone and stays until the next action.
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const working = running && record.stage !== 'plan_ready';
+  const progress = `${record.stage}:${record.lanes.map((lane) => `${lane.state}:${lane.pagesRead}:${lane.note?.length ?? 0}`).join('|')}:${record.sources.length}:${record.findings.length}:${record.markdown.length}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!working) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [working, progress]);
 
   const refresh = useCallback(async () => {
     const res = await fetch(`/api/research/${record.id}`, { cache: 'no-store' });
@@ -261,6 +271,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
               {status.label}
             </span>
             {record.status === 'running' && record.stage !== 'plan_ready' ? <span className="text-ink-400">{STAGE[record.stage]}</span> : null}
+            {working && takingAWhile ? <span role="status" className="text-ink-400">The model is taking a while. You can stop it.</span> : null}
             {record.status === 'running' ? null : <span className="text-ink-400">Researched {researchedOn(record.createdAt)}</span>}
             {record.parentId ? (
               <a href={`/research/${record.parentId}`} className="text-accent underline-offset-2 hover:underline">
