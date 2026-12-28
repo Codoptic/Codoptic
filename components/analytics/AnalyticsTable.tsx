@@ -1,17 +1,27 @@
 'use client';
 
+import { useState } from 'react';
+import { ChevronDown, ChevronUp } from 'lucide-react';
+import { Button } from '@/components/ui';
 import type { UsageReport } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt } from './grid';
 
+/** Days shown before "All days": a year of rows would push everything below it off the page. */
+const RECENT = 14;
+
 /**
- * The same numbers as the picture, in full: one row a day and a totals row. This is the source for exact figures, so it holds every day
- * in the range, empty ones included, and every kind of use that appears.
+ * The same numbers as the picture, in full: one row a day, newest first, and a totals row. This is the source for exact figures, so it
+ * holds every day in the range, empty ones included, and every kind of use that appears. A long range starts with the recent days.
  */
 export function AnalyticsTable({ report }: { report: UsageReport }) {
   const kinds = USAGE_KINDS.filter((k) => report.days.some((d) => (d.byKind[k] ?? 0) > 0));
   const showMoney = report.totals.usd > 0;
   const t = report.totals;
+  const [all, setAll] = useState(false);
+  const newest = [...report.days].reverse();
+  const long = newest.length > RECENT;
+  const rows = all || !long ? newest : newest.slice(0, RECENT);
   return (
     <div className="overflow-x-auto">
       <table className="w-full min-w-[640px] border-collapse text-sm tabular-nums">
@@ -39,7 +49,7 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
           </tr>
         </thead>
         <tbody>
-          {report.days.map((d) => (
+          {rows.map((d) => (
             <tr key={d.day} className="border-b border-ink-800 text-ink-200">
               <th scope="row" className="px-3 py-1.5 text-left font-normal">
                 {d.day}
@@ -81,6 +91,13 @@ export function AnalyticsTable({ report }: { report: UsageReport }) {
           </tr>
         </tfoot>
       </table>
+      {long ? (
+        <div className="px-3 py-2">
+          <Button type="button" icon={all ? ChevronUp : ChevronDown} className="min-h-11" aria-expanded={all} onClick={() => setAll(!all)}>
+            {all ? `Last ${RECENT} days` : `All ${newest.length} days`}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

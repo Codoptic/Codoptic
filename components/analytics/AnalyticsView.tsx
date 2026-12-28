@@ -175,7 +175,7 @@ export function AnalyticsView({
       )}
 
       <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-x-3 gap-y-2'}>
-        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : ''}`}>
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'basis-full'}`}>
           <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
           {report?.elsewhere || scope === 'own' ? (
             <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents', icon: Globe }, { id: 'own', label: 'Codoptic only', icon: User }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />

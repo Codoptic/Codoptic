@@ -96,14 +96,15 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
       </p>
 
       <div className="flex gap-2">
-        <div aria-hidden className="grid w-9 shrink-0 text-[13px] leading-4 text-ink-300" style={gridRows}>
+        <div aria-hidden className="grid w-9 shrink-0 py-[9px] text-[13px] leading-4 text-ink-300" style={gridRows}>
           {WEEKDAY_ROWS.map(([row, name]) => (
             <span key={name} className="self-center" style={{ gridRow: row + 2 }}>
               {name}
             </span>
           ))}
         </div>
-        <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto pb-1">
+        {/* The padding holds each day's larger touch area; without it the box grows scrollbars of its own. */}
+        <div ref={scroller} className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden p-[9px]">
           <div role="group" aria-label="Daily use as a calendar. Arrow keys move between days; Enter or Space reads a day." onKeyDown={onKey} className="inline-grid" style={{ ...gridRows, gridTemplateColumns: `repeat(${layout.cols}, ${CELL}px)`, columnGap: GAP }}>
             {marks.map((m, i) => (
               <span key={`${m.col}-${i}`} aria-hidden className="whitespace-nowrap text-[13px] leading-4 text-ink-300" style={{ gridColumn: m.col + 1, gridRow: 1 }}>

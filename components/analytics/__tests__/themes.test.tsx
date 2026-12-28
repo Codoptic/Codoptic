@@ -114,6 +114,7 @@ describe('table', () => {
   it('has a row for every day and a totals row equal to the report', () => {
     const report = buildSampleReport({ days: 30 });
     const el = mount(<AnalyticsTable report={report} />);
+    act(() => el.querySelector<HTMLButtonElement>('button')!.click());
     const rows = el.querySelectorAll('tbody tr');
     expect(rows).toHaveLength(30);
     const total = el.querySelector('tfoot tr td');
