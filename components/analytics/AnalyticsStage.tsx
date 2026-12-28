@@ -4,7 +4,8 @@ import { useMemo, useState, type KeyboardEvent } from 'react';
 import { Play } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { IconButton } from '@/components/ui';
-import { formatInt, summaryLine } from './grid';
+import { formatInt, formatShort, summaryLine } from './grid';
+import { shortDay } from './AnalyticsCharts';
 import type { AnalyticsTheme } from './themes';
 
 export interface StageViewProps {
@@ -50,17 +51,18 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
   return (
     <section aria-labelledby="analytics-stage-title" className="flex flex-col gap-2">
       <div className="flex items-center justify-between gap-2">
-        <h2 id="analytics-stage-title" className="text-base font-semibold text-ink-100">
+        <h3 id="analytics-stage-title" className="text-sm font-semibold text-ink-100">
           {theme.name}
-        </h2>
+        </h3>
         <IconButton icon={Play} label="Play again" tip="Play the picture again" onClick={() => setReplayToken((n) => n + 1)} />
       </div>
       <div onKeyDown={onKey} className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 p-2">
         <Stage report={report} dark={dark} reduced={reduced} phone={phone} picked={picked} onPick={setPicked} replayToken={replayToken} />
       </div>
-      <p className="text-sm text-ink-300" aria-live="polite">
+      <p className="text-sm text-ink-200" aria-live="polite">
         {summaryLine(report, rangeWord)}
       </p>
+      <p className="text-[13px] leading-5 text-ink-300">{axisLine(report)}</p>
       <div className="min-h-[44px] rounded-md bg-ink-850 px-3 py-2 text-sm text-ink-200" role="status">
         {day ? (
           <span>
@@ -73,4 +75,13 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
       </div>
     </section>
   );
+}
+
+/** The key to the picture in words: its days and its peak, so the marks have an axis even where none is drawn. */
+export function axisLine(report: UsageReport): string {
+  if (report.days.length === 0) return 'No days in this range.';
+  const first = shortDay(report.days[0]?.day);
+  const last = shortDay(report.days[report.days.length - 1]?.day);
+  const peak = report.days.reduce((m, d) => Math.max(m, d.tokens), 0);
+  return peak > 0 ? `Each mark is one day, from ${first} to ${last}. The busiest day used ${formatShort(peak)} tokens.` : `Each mark is one day, from ${first} to ${last}. No day has use yet.`;
 }

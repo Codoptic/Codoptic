@@ -16,8 +16,8 @@ export interface Ink {
   empty: string;
 }
 
-const DARK_INK: Ink = { ground: '#11131c', panel: '#191c28', rule: '#2f3446', muted: '#a3a9bd', text: '#eceef6', accent: '#7d95ff', empty: '#23273a' };
-const LIGHT_INK: Ink = { ground: '#ffffff', panel: '#f4f5f9', rule: '#d5d9e4', muted: '#565b6b', text: '#12141c', accent: '#1f3fe0', empty: '#eceef3' };
+const DARK_INK: Ink = { ground: '#11131c', panel: '#191c28', rule: '#2f3446', muted: '#a3a9bd', text: '#eceef6', accent: '#7d95ff', empty: '#2c3147' };
+const LIGHT_INK: Ink = { ground: '#ffffff', panel: '#f4f5f9', rule: '#d5d9e4', muted: '#565b6b', text: '#12141c', accent: '#1f3fe0', empty: '#dadfea' };
 
 export function inkFor(dark: boolean): Ink {
   return dark ? DARK_INK : LIGHT_INK;

@@ -18,7 +18,7 @@ import { ToolsPage } from './ToolsPage';
 
 export interface PageProps { live: boolean; onSaid: (result: ActResult) => void }
 
-const UsagePage = () => <AnalyticsView endpoint="/api/phone/analytics/usage" phone />;
+const UsagePage = () => <AnalyticsView endpoint="/api/phone/analytics/usage" budgetsEndpoint="/api/phone/analytics/budgets" sourcesEndpoint="/api/phone/analytics/sources" phone />;
 
 const PAGES = [
   { id: 'models', label: 'Models', hint: 'Default model and thinking', icon: Cpu, page: ModelsPage },

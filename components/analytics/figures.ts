@@ -1,0 +1,129 @@
+import type { BudgetUse, ImportAgentTotals, ImportSourceStatus, UsageDay, UsageKind } from '@/lib/analytics/types';
+
+/**
+ * The words and sums the Analytics page shows. Pure: no DOM, so the rules (what counts as "tokens", how a week compares with the one
+ * before, when a limit is near) are tested on their own.
+ *
+ * "New tokens" is input that was not read from a cache, plus output. Cache reads are large and repeat the same context, so they are
+ * counted apart and never added into the headline figure.
+ */
+
+export interface Spend {
+  /** Input not from a cache, plus output. The headline figure. */
+  newTokens: number;
+  cacheReads: number;
+  replies: number;
+}
+
+export function spendOf(days: UsageDay[]): Spend {
+  let tokens = 0;
+  let cached = 0;
+  let replies = 0;
+  for (const d of days) {
+    tokens += d.tokens;
+    cached += d.cachedTokens;
+    replies += d.replies;
+  }
+  return { newTokens: Math.max(0, tokens - cached), cacheReads: cached, replies };
+}
+
+export type WeekChange = { kind: 'more' | 'less' | 'same' | 'new' | 'none'; percent: number };
+
+/** This week is the last seven days; the week before is the seven before that. Missing days count as nothing. */
+export function weekChange(days: UsageDay[]): { thisWeek: Spend; lastWeek: Spend; change: WeekChange } {
+  const thisWeek = spendOf(days.slice(-7));
+  const lastWeek = spendOf(days.slice(Math.max(0, days.length - 14), Math.max(0, days.length - 7)));
+  const now = thisWeek.newTokens;
+  const before = lastWeek.newTokens;
+  if (now === 0 && before === 0) return { thisWeek, lastWeek, change: { kind: 'none', percent: 0 } };
+  if (before === 0) return { thisWeek, lastWeek, change: { kind: 'new', percent: 0 } };
+  if (now === before) return { thisWeek, lastWeek, change: { kind: 'same', percent: 0 } };
+  const percent = Math.round((Math.abs(now - before) / before) * 100);
+  return { thisWeek, lastWeek, change: { kind: now > before ? 'more' : 'less', percent } };
+}
+
+/** The sentence under "This week". It says the direction in words, so the colour is never the only sign. */
+export function changeWords(change: WeekChange): string {
+  switch (change.kind) {
+    case 'more':
+      return `${change.percent}% more than the week before`;
+    case 'less':
+      return `${change.percent}% less than the week before`;
+    case 'same':
+      return 'The same as the week before';
+    case 'new':
+      return 'Use this week; none the week before';
+    default:
+      return 'No use these two weeks';
+  }
+}
+
+export type LimitStatus = 'room' | 'near' | 'reached';
+
+/** A limit is near at 80% and reached at 100%. */
+export function limitStatus(used: number, limit: number): { status: LimitStatus; percent: number; word: string } {
+  const ratio = limit > 0 ? used / limit : 1;
+  const percent = Math.floor(ratio * 100);
+  if (ratio >= 1) return { status: 'reached', percent, word: 'Limit reached' };
+  if (ratio >= 0.8) return { status: 'near', percent, word: 'Near limit' };
+  return { status: 'room', percent, word: 'Room left' };
+}
+
+const SPAN_WORD = { day: 'Today', week: 'This week', month: 'This month' } as const;
+
+/** When the span starts again, in words: "in 2 h 10 min", "in 25 min", or the day and time. */
+export function resetWords(resetsAt: number, now: number): string {
+  const ms = resetsAt - now;
+  if (ms <= 0) return 'Resets now';
+  const minutes = Math.ceil(ms / 60_000);
+  if (minutes < 60) return `Resets in ${minutes} min`;
+  if (minutes < 24 * 60) {
+    const h = Math.floor(minutes / 60);
+    const m = minutes % 60;
+    return m === 0 ? `Resets in ${h} h` : `Resets in ${h} h ${m} min`;
+  }
+  const when = new Intl.DateTimeFormat('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(resetsAt));
+  return `Resets ${when}`;
+}
+
+/** The name of one limit: the span it counts over, and the model or agent it is for. */
+export function limitName(use: BudgetUse): string {
+  return `${SPAN_WORD[use.span]}, ${use.of}`;
+}
+
+export function measureWords(measure: ImportSourceStatus['measure'] | ImportAgentTotals['measure'], availability?: string): string {
+  if (availability === 'not_found') return 'No logs found on this Mac';
+  if (measure === 'tokens') return 'Reports tokens';
+  if (measure === 'activity') return 'Sessions and days only: no token counts';
+  return 'Not read yet';
+}
+
+/** Imported agents, together. Their cache reads are taken out of the headline in the same way. */
+export function importTotals(agents: ImportAgentTotals[]) {
+  let newTokens = 0;
+  let cacheRead = 0;
+  let sessions = 0;
+  for (const a of agents) {
+    if (a.measure !== 'tokens') {
+      sessions += a.sessions;
+      continue;
+    }
+    newTokens += Math.max(0, a.tokens - a.cacheRead);
+    cacheRead += a.cacheRead;
+    sessions += a.sessions;
+  }
+  return { newTokens, cacheRead, sessions };
+}
+
+/** The kinds of use, in words. */
+export const KIND_LABEL: Record<UsageKind, string> = {
+  chat: 'Chat',
+  helper: 'Helper',
+  check: 'Checks',
+  diagram: 'Diagrams',
+  research: 'Research',
+  search: 'Search',
+  picture: 'Pictures',
+  voice: 'Voice',
+  other: 'Other',
+};

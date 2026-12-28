@@ -168,6 +168,13 @@ describe('Tic folder: writes, versions and deletes', () => {
     expect(await readFile(path.join(folder, '.versions', versions[0]!), 'utf8')).toBe('bye');
   });
 
+  it('does not count an empty folder listing as anyone else’s words', async () => {
+    const t = tools();
+    const listed = await run(t.file_list!, {});
+    expect(listed.untrusted).toBeUndefined();
+    expect(listed.private).toBeUndefined();
+  });
+
   it('lists the folder without the old copies at the top', async () => {
     const t = tools();
     await run(t.file_write!, { path: 'a.txt', content: '1' });

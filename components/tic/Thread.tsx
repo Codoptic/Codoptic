@@ -32,6 +32,8 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   const sent = entries.filter((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached)).at(-1);
   const lastYou = sent && !splitAttachedText(sent.text).attached ? sent.text : null;
   const shown = entries.filter((entry) => entry.role !== 'tool');
+  // Once a chat has read outside words, every later reply carries the mark. Saying so once, where it starts, is enough.
+  const marked = shown.find((entry) => entry.role === 'tic' && entry.untrusted && entry.text)?.id;
   return (
     <>
       {shown.map((entry, index) => {
@@ -44,6 +46,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
             <Bubble
               entry={entry}
+              outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && at === newestTic ? lastYou : null}
               choices={choices}
@@ -55,7 +58,7 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   );
 }
 
-function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; tryAgain: string | null; choices: Choices | null }) {
+function Bubble({ entry, outsideFrom, tryAgain, choices, ...actions }: ThreadActions & { entry: ChoiceEntry; outsideFrom: boolean; tryAgain: string | null; choices: Choices | null }) {
   // A message with files is written as a note for the model, but the person sent it: it is shown as their own words.
   const parts = entry.role === 'tic' ? null : splitAttachedText(entry.text);
   const attached = parts?.attached === true;
@@ -75,8 +78,8 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
   const meta = [
     clockOf(entry.at),
     entry.via && VIA_WORDS[entry.via],
-    // Your own files are listed below the message; only Tic's words need saying that some came from outside.
-    !yours && entry.untrusted ? 'Words from someone else' : null,
+    // Your own files are listed below the message.
+    outsideFrom ? 'Outside words read from here on, so Tic asks before acting' : null,
   ].filter(Boolean).join(' · ');
   return (
     <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>

@@ -470,7 +470,9 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}): TicTool
           const payload = meta.payload as { headers?: Array<{ name?: string; value?: string }> } | undefined;
           lines.push(`- ${header(payload, 'Date')} · ${header(payload, 'From')} · ${header(payload, 'Subject')} (id ${id})`);
         }
-        return { text: lines.length ? lines.join('\n') : 'No Gmail matches that.', private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: 'No Gmail matches that.', private: true };
       },
     }, env),
 
@@ -539,7 +541,9 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}): TicTool
         const list = await apiJson(r, session, 'GET', `${CALENDAR}?${query}`);
         const items = Array.isArray(list.items) ? (list.items as Array<Record<string, unknown>>) : [];
         const lines = items.map((e) => `- ${eventTime(e.start)} to ${eventTime(e.end)} · ${String(e.summary ?? '')}${e.location ? ` · ${String(e.location)}` : ''} (id ${String(e.id ?? '')})`);
-        return { text: lines.length ? lines.join('\n') : 'No events in that range.', private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: 'No events in that range.', private: true };
       },
     }, env),
 
@@ -606,7 +610,9 @@ export function googleTools(settingsOn: boolean, deps: GoogleDeps = {}): TicTool
         const list = await apiJson(r, session, 'GET', `${DRIVE}?${query}`);
         const files = Array.isArray(list.files) ? (list.files as Array<Record<string, unknown>>) : [];
         const lines = files.map((f) => `- ${String(f.name ?? '')} · ${String(f.mimeType ?? '')} · ${String(f.modifiedTime ?? '')} (id ${String(f.id ?? '')})`);
-        return { text: lines.length ? lines.join('\n') : 'No Drive files match that.', private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: 'No Drive files match that.', private: true };
       },
     }, env),
 

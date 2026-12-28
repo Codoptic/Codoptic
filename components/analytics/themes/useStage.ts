@@ -15,6 +15,9 @@ export interface Frame {
   preview: boolean;
 }
 
+/** How long the idle drift runs after the enter animation, in ms. */
+export const IDLE_MS = 12_000;
+
 export interface StageOptions {
   /** Width over height. The canvas keeps this shape as its width changes. */
   aspect: number;
@@ -63,13 +66,16 @@ export function useStage(options: StageOptions) {
 
   const shouldRun = () => !latest.current.reduced && visible.current && !document.hidden;
 
+  // A picture is still once it has settled: the idle drift runs for a short time after the enter animation, then stops.
+  const settled = (elapsed: number) => elapsed > latest.current.enterMs + IDLE_MS;
+
   const tick = () => {
     frameId.current = null;
     const o = latest.current;
     const elapsed = performance.now() - startedAt.current;
     const p = Math.min(1, elapsed / o.enterMs);
     paint(p, elapsed / 1000);
-    if ((p < 1 || o.idle) && shouldRun()) frameId.current = requestAnimationFrame(tick);
+    if ((p < 1 || (o.idle && !settled(elapsed))) && shouldRun()) frameId.current = requestAnimationFrame(tick);
   };
 
   const kick = () => {

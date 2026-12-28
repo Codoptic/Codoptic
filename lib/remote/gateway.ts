@@ -35,7 +35,7 @@ const APP_GET = [
   // Tic: its conversation, what waits for a yes, tasks and routines.
   /^\/api\/phone\/tic$/,
   // The usage numbers and the budgets, read only.
-  /^\/api\/phone\/analytics\/(usage|budgets)$/,
+  /^\/api\/phone\/analytics\/(usage|budgets|sources)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier|\/export|\/plan|\/copy)?$/,
   // What helpers and commands are at work in a run. Read only.
   /^\/api\/phone\/runs\/[^/]{1,200}\/tasks$/,

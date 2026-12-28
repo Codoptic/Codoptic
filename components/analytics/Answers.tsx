@@ -1,0 +1,64 @@
+'use client';
+
+import type { ReactNode } from 'react';
+import { CalendarDays, CalendarRange, Equal, Sun, TrendingDown, TrendingUp, Sparkles, Flame } from 'lucide-react';
+import type { UsageReport } from '@/lib/analytics/types';
+import { Amount } from './Amount';
+import { changeWords, spendOf, weekChange, type WeekChange } from './figures';
+import { formatShort } from './grid';
+
+/**
+ * The first thing on the page: today, this week (with the change in words) and the last 30 days. Each figure is short, and the exact
+ * count is one tap away. Cache reads are shown under each figure, apart from it.
+ */
+export function Answers({ report }: { report: UsageReport }) {
+  const days = report.days;
+  const today = days[days.length - 1];
+  const todaySpend = spendOf(today ? [today] : []);
+  const week = weekChange(days);
+  const month = spendOf(days);
+  const busiest = report.busiest;
+  return (
+    <section aria-labelledby="answers-title" className="flex flex-col gap-2">
+      <h2 id="answers-title" className="sr-only">
+        The headline figures
+      </h2>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <Card icon={Sun} label="Today" note={`${todaySpend.replies} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
+          <Amount value={todaySpend.newTokens} unit="tokens" />
+        </Card>
+        <Card icon={CalendarDays} label="This week" note={changeWords(week.change)} tone={week.change.kind} cache={week.thisWeek.cacheReads}>
+          <Amount value={week.thisWeek.newTokens} unit="tokens" />
+        </Card>
+        <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${busiest.day}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
+          <Amount value={month.newTokens} unit="tokens" />
+        </Card>
+      </div>
+      <p className="text-[13px] leading-5 text-ink-300">
+        Tokens are input that was not read from a cache, plus output. Cache reads are counted under each figure, apart from it.
+      </p>
+    </section>
+  );
+}
+
+const TONE_ICON: Record<WeekChange['kind'], typeof Equal> = { more: TrendingUp, less: TrendingDown, same: Equal, new: Sparkles, none: Flame };
+
+function Card({ icon: Icon, label, note, tone, cache, children }: { icon: typeof Sun; label: string; note: string; tone?: WeekChange['kind']; cache: number; children: ReactNode }) {
+  const Trend = tone ? TONE_ICON[tone] : null;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 rounded-lg border border-ink-700 bg-ink-900 p-4">
+      <p className="flex items-center gap-2 text-sm font-medium text-ink-200">
+        <Icon size={18} strokeWidth={1.9} aria-hidden className="text-accent" />
+        {label}
+      </p>
+      <div className="text-2xl leading-8">{children}</div>
+      <p className="flex items-start gap-1.5 text-sm leading-5 text-ink-300">
+        {Trend ? <Trend size={16} strokeWidth={2} aria-hidden className="mt-0.5 shrink-0" /> : null}
+        <span>{note}</span>
+      </p>
+      <p className="text-[13px] leading-5 text-ink-400">
+        {formatShort(cache)} cache reads, counted apart
+      </p>
+    </div>
+  );
+}

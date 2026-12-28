@@ -1,23 +1,28 @@
 'use client';
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Download, Table2 } from 'lucide-react';
-import type { UsageReport } from '@/lib/analytics/types';
+import { Download, FileJson, FileSpreadsheet, ListTree } from 'lucide-react';
+import type { BudgetSettings, BudgetUse, UsageReport } from '@/lib/analytics/types';
 import { agentName, type AgentId } from '@/lib/agents/outside/types';
-import { IconButton, Segmented, ErrorLine } from '@/components/ui';
+import { ErrorLine, Segmented, Tooltip } from '@/components/ui';
 import { field } from '@/components/ui/Field';
+import { Answers } from './Answers';
 import { AnalyticsStage } from './AnalyticsStage';
 import { AnalyticsTable } from './AnalyticsTable';
 import { DailyBars, ModelLines, type GroupBy } from './AnalyticsCharts';
-import { Figures } from './Figures';
+import { DayBreakdown } from './DayBreakdown';
+import { Limits } from './Limits';
+import { OtherAgents } from './OtherAgents';
 import { ThemePicker } from './ThemePicker';
 import { DEFAULT_THEME_ID, themeById } from './themes';
-import { fromFirstUse } from './grid';
+import { formatInt, fromFirstUse } from './grid';
+import { useJson } from './useJson';
 import { buildSampleReport } from './sample';
 
 /**
- * The Analytics page and the phone's Analytics row. Both read the same report; only the endpoint and the layout differ. The number
- * on every figure comes from the report, never from a picture.
+ * The Analytics page and the phone's Analytics row. Both read the same report; only the routes and the layout differ. The order is the
+ * answer first: today, this week and the last 30 days; the limits; the day-by-day chart, where a tap shows that day's breakdown; the
+ * exact table; then the other agents and the optional picture. Every figure comes from a report, never from a picture.
  */
 
 const THEME_KEY = 'codoptic.analytics.theme';
@@ -43,13 +48,25 @@ function watchPage(changed: () => void) {
   return () => observer.disconnect();
 }
 
+interface BudgetsView {
+  settings: BudgetSettings;
+  uses: BudgetUse[];
+}
+
 export interface AnalyticsViewProps {
   /** The usage route for this layout: the desktop route, or the phone's. */
   endpoint?: string;
+  budgetsEndpoint?: string;
+  sourcesEndpoint?: string;
   phone?: boolean;
 }
 
-export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false }: AnalyticsViewProps) {
+export function AnalyticsView({
+  endpoint = '/api/analytics/usage',
+  budgetsEndpoint = '/api/analytics/budgets',
+  sourcesEndpoint = '/api/analytics/sources',
+  phone = false,
+}: AnalyticsViewProps) {
   const dark = useSyncExternalStore(watchPage, pageIsDark, () => true);
   const [range, setRange] = useState<RangeId>('365');
   const [group, setGroup] = useState<GroupBy>('kind');
@@ -57,17 +74,23 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
   const [agent, setAgent] = useState('');
   const [project, setProject] = useState('');
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
-  const [showTable, setShowTable] = useState(false);
-  const [report, setReport] = useState<UsageReport | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [attempt, setAttempt] = useState(0);
   const [reduced, setReduced] = useState(false);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [sample, setSample] = useState(false);
 
   // Kept per browser; read after mount so the server and the browser draw the same first frame.
   useEffect(() => {
     setThemeId(window.localStorage.getItem(THEME_KEY) ?? DEFAULT_THEME_ID);
     setReduced(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
+    // The fixture is for development only: `?sample=1` shows it in place of the routes.
+    setSample(process.env.NODE_ENV === 'development' && new URLSearchParams(window.location.search).get('sample') === '1');
+  }, []);
+
+  // Resets are counted down in words, so the limits are read again each minute.
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
   }, []);
 
   const chooseTheme = (id: string) => {
@@ -79,72 +102,70 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
     }
   };
 
-  const filters = useMemo(() => {
-    const q = new URLSearchParams({ days: range });
+  const query = (days: number) => {
+    const q = new URLSearchParams({ days: String(days) });
     if (model) q.set('model', model);
     if (agent) q.set('agent', agent);
     if (project) q.set('project', project);
-    return q;
-  }, [range, model, agent, project]);
+    return q.toString();
+  };
+  const rangeUrl = sample ? null : `${endpoint}?${query(Number(range))}`;
+  const headlineUrl = sample || range === '30' ? null : `${endpoint}?${query(30)}`;
+  const rangeRead = useJson<UsageReport>(rangeUrl, 'The usage');
+  const headlineRead = useJson<UsageReport>(headlineUrl, 'The usage');
+  const budgetRead = useJson<BudgetsView>(sample ? null : budgetsEndpoint, 'The limits');
 
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    setError(null);
-    // The fixture is for development only: `?sample=1` shows it in place of the route.
-    const sample = process.env.NODE_ENV === 'development' && new URLSearchParams(window.location.search).get('sample') === '1';
-    if (sample) {
-      setReport(buildSampleReport({ days: Number(range) }));
-      setLoading(false);
-      return () => controller.abort();
-    }
-    fetch(`${endpoint}?${filters.toString()}`, { signal: controller.signal, cache: 'no-store' })
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`The usage could not be loaded (${res.status}).`);
-        return (await res.json()) as UsageReport;
-      })
-      .then((data) => {
-        setReport(data);
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (controller.signal.aborted) return;
-        setError(err instanceof Error ? err.message : 'The usage could not be loaded.');
-        setLoading(false);
-      });
-    return () => controller.abort();
-  }, [endpoint, filters, range, attempt]);
+  const sampleReport = useMemo(() => (sample ? buildSampleReport({ days: Number(range) }) : null), [sample, range]);
+  const report = sampleReport ?? rangeRead.data;
+  const sampleHeadline = useMemo(() => (sample ? buildSampleReport({ days: 30 }) : null), [sample]);
+  const headline = sampleHeadline ?? (range === '30' ? report : headlineRead.data);
+  const error = rangeRead.error;
+  const loading = !report && !error;
 
   const theme = themeById(themeId);
   const rangeWord = RANGES.find((r) => r.id === range)?.word ?? 'the period';
-  const exportQuery = filters.toString();
+  const exportQuery = query(Number(range));
   const used = useMemo(() => report && fromFirstUse(report), [report]);
-  const filterClass = `flex min-w-0 flex-col gap-1 text-[13px] font-medium text-ink-300 ${phone ? '[&>select]:w-full' : ''}`;
-  // Each choice says what it is about ("All models"), so on a phone the picture gets the room of three labels.
-  const filterName = (name: string) => <span className={phone ? 'sr-only' : ''}>{name}</span>;
+  const chartReport = used ?? report;
+  const filterClass = `flex min-w-0 flex-col gap-1 text-sm font-medium text-ink-200 ${phone ? '[&>select]:w-full' : ''}`;
+  const choiceLabel = (name: string) => <span className={phone ? 'sr-only' : ''}>{name}</span>;
+
+  // The day the breakdown shows: the one picked, else the latest day in the range.
+  const breakdownDay = report && (report.days.find((d) => d.day === selectedDay) ?? report.days[report.days.length - 1]);
+  const chartIndex = chartReport && selectedDay !== null ? chartReport.days.findIndex((d) => d.day === selectedDay) : -1;
+  const pickIndex = (index: number | null) => {
+    if (!chartReport) return;
+    setSelectedDay(index === null ? null : (chartReport.days[index]?.day ?? null));
+  };
 
   return (
     <div className={`flex min-h-0 flex-col gap-5 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px] overflow-y-auto p-4 md:p-6'}`}>
-      {!phone && <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-ink-100">Analytics</h1>
-          <p className="text-sm text-ink-300">How much you and your agents used, by day, model and kind.</p>
-        </div>
-          <div className="flex items-center gap-2">
-            <a href={`/api/analytics/usage/export?format=csv&${exportQuery}`} download className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md border border-ink-600 px-3 text-[13px] text-ink-200 hover:bg-ink-800">
-              <Download size={16} aria-hidden /> CSV
-            </a>
-            <a href={`/api/analytics/usage/export?format=json&${exportQuery}`} download className="ui-target inline-flex h-9 items-center gap-1.5 rounded-md border border-ink-600 px-3 text-[13px] text-ink-200 hover:bg-ink-800">
-              <Download size={16} aria-hidden /> JSON
-            </a>
+      {!phone && (
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold text-ink-100">Analytics</h1>
+            <p className="text-sm text-ink-300">How much you and your agents used, and when.</p>
           </div>
-      </header>}
+          <div className="flex items-center gap-2">
+            <Tooltip text="Download the rows as a spreadsheet file">
+              <a aria-label="Download the rows as a spreadsheet file" href={`/api/analytics/usage/export?format=csv&${exportQuery}`} download className="ui-target inline-flex h-9 w-9 items-center justify-center rounded-md border border-ink-600 text-ink-200 hover:bg-ink-800">
+                <FileSpreadsheet size={18} strokeWidth={1.9} aria-hidden />
+              </a>
+            </Tooltip>
+            <Tooltip text="Download the rows as a JSON file">
+              <a aria-label="Download the rows as a JSON file" href={`/api/analytics/usage/export?format=json&${exportQuery}`} download className="ui-target inline-flex h-9 w-9 items-center justify-center rounded-md border border-ink-600 text-ink-200 hover:bg-ink-800">
+                <FileJson size={18} strokeWidth={1.9} aria-hidden />
+              </a>
+            </Tooltip>
+          </div>
+        </header>
+      )}
 
       <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-3'}>
         <Segmented className={phone ? 'col-span-2' : ''} label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
         <label className={`${filterClass} ${phone ? 'col-span-2' : ''}`}>
-          {filterName('Model')}
-          <select className={`${field} h-9`} value={model} onChange={(e) => setModel(e.target.value)}>
+          {choiceLabel('Model')}
+          <select className={`${field} h-11`} value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">All models</option>
             {(report?.choices.models ?? []).map((m) => (
               <option key={m} value={m}>
@@ -154,8 +175,8 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
           </select>
         </label>
         <label className={filterClass}>
-          {filterName('Agent')}
-          <select className={`${field} h-9`} value={agent} onChange={(e) => setAgent(e.target.value)}>
+          {choiceLabel('Agent')}
+          <select className={`${field} h-11`} value={agent} onChange={(e) => setAgent(e.target.value)}>
             <option value="">All agents</option>
             {(report?.choices.agents ?? []).map((a: AgentId) => (
               <option key={a} value={a}>
@@ -165,8 +186,8 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
           </select>
         </label>
         <label className={filterClass}>
-          {filterName('Project')}
-          <select className={`${field} h-9`} value={project} onChange={(e) => setProject(e.target.value)}>
+          {choiceLabel('Project')}
+          <select className={`${field} h-11`} value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">All projects</option>
             {(report?.choices.projects ?? []).map((p) => (
               <option key={p} value={p}>
@@ -177,54 +198,72 @@ export function AnalyticsView({ endpoint = '/api/analytics/usage', phone = false
         </label>
       </div>
 
-      {error ? <ErrorLine message={error} onRetry={() => setAttempt((n) => n + 1)} /> : null}
+      {error ? <ErrorLine message={error} onRetry={rangeRead.retry} /> : null}
+      {loading ? <p className="text-sm text-ink-300">Loading the usage…</p> : null}
 
-      {!report && loading ? <p className="text-sm text-ink-400">Loading the usage…</p> : null}
+      {report && headline ? <Answers report={headline} /> : null}
 
-      {report ? (
-        <>
-          <ThemePicker report={report} dark={dark} value={theme.id} onChange={chooseTheme} />
-          <AnalyticsStage key={theme.id} report={report} theme={theme} dark={dark} phone={phone} reduced={reduced} rangeWord={rangeWord} />
-          <Figures report={report} rangeWord={rangeWord} />
+      {report && budgetRead.data ? <Limits settings={budgetRead.data.settings} uses={budgetRead.data.uses} now={now} /> : null}
+      {budgetRead.error ? <ErrorLine message={budgetRead.error} onRetry={budgetRead.retry} /> : null}
+
+      {report && chartReport ? (
+        <section aria-labelledby="analytics-bars" className="flex flex-col gap-4 rounded-lg border border-ink-700 bg-ink-900 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="analytics-bars" className="text-base font-semibold text-ink-100">
+              Daily use, {rangeWord}
+            </h2>
+            <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} />
+          </div>
+          <DailyBars report={chartReport} by={group} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
+          <ModelLines report={chartReport} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
+          {breakdownDay ? <DayBreakdown report={report} day={breakdownDay} /> : null}
           {report.totals.estimatedShare > 0 ? (
             <p className="text-sm text-warn">Estimated: about {Math.round(report.totals.estimatedShare * 100)}% of these tokens were counted from the text, not reported by the provider.</p>
           ) : null}
-          {report.totals.usd > 0 ? <p className="text-sm text-ink-300">Cost: ${report.totals.usd.toFixed(2)}. Shown only for providers paid by use.</p> : null}
-          {report.totals.tokens === 0 ? (
-            <p className="rounded-md bg-ink-850 px-3 py-2 text-sm text-ink-200">Nothing used in {rangeWord} yet. The picture fills in as you work.</p>
-          ) : null}
-
-          <section aria-labelledby="analytics-bars" className="flex flex-col gap-3 rounded-lg border border-ink-700 bg-ink-900 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 id="analytics-bars" className="text-base font-semibold text-ink-100">
-                Daily use
-              </h2>
-              <div className="flex items-center gap-2">
-                {!showTable && <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} />}
-                <IconButton icon={Table2} label="Table" tip={showTable ? 'Show the charts' : 'Show every number as a table'} pressed={showTable} onClick={() => setShowTable((v) => !v)} />
-              </div>
+          {report.totals.usd > 0 ? <p className="text-sm text-ink-200">Cost: ${report.totals.usd.toFixed(2)}, for providers paid by use only.</p> : null}
+          {report.tools.length > 0 ? (
+            <div>
+              <h3 className="text-sm font-semibold text-ink-200">Tools called</h3>
+              <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-300">
+                {report.tools.map((t) => (
+                  <li key={t.tool} className="tabular-nums">
+                    {t.tool}: {formatInt(t.calls)}
+                  </li>
+                ))}
+              </ul>
             </div>
-            {showTable ? <AnalyticsTable report={report} /> : (
-              <>
-                <DailyBars report={used ?? report} by={group} dark={dark} chart={theme.chart} />
-                <ModelLines report={used ?? report} dark={dark} chart={theme.chart} />
-              </>
-            )}
-            {report.tools.length > 0 ? (
-              <div>
-                <h3 className="text-sm font-semibold text-ink-200">Tools called</h3>
-                <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm text-ink-300">
-                  {report.tools.map((t) => (
-                    <li key={t.tool} className="tabular-nums">
-                      {t.tool}: {t.calls}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ) : null}
-          </section>
-        </>
+          ) : null}
+          {report.totals.tokens === 0 ? <p className="rounded-md bg-ink-850 px-3 py-2 text-sm text-ink-200">Nothing used in {rangeWord} yet. The figures fill in as you work.</p> : null}
+        </section>
+      ) : null}
+
+      {report ? (
+        <section aria-labelledby="analytics-table" className="flex flex-col gap-3 rounded-lg border border-ink-700 bg-ink-900 p-4">
+          <div className="flex items-center gap-2">
+            <ListTree size={18} strokeWidth={1.9} aria-hidden className="text-accent" />
+            <h2 id="analytics-table" className="text-base font-semibold text-ink-100">
+              Every figure, by day
+            </h2>
+          </div>
+          <AnalyticsTable report={report} />
+        </section>
+      ) : null}
+
+      <OtherAgents endpoint={sourcesEndpoint} days={Number(range)} writable={!phone} />
+
+      {report ? (
+        <section aria-labelledby="analytics-picture" className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <h2 id="analytics-picture" className="text-base font-semibold text-ink-100">
+              Picture
+            </h2>
+            <p className="text-[13px] leading-5 text-ink-300">The same figures drawn as a picture. It is optional: every number in it is also in the chart and the table.</p>
+          </div>
+          <ThemePicker report={report} dark={dark} value={theme.id} onChange={chooseTheme} />
+          <AnalyticsStage key={theme.id} report={report} theme={theme} dark={dark} phone={phone} reduced={reduced} rangeWord={rangeWord} />
+        </section>
       ) : null}
     </div>
   );
 }
+

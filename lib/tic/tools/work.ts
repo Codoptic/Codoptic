@@ -181,13 +181,13 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           if (!where.ok) return failed(where.why);
           const dir = where.value.full;
           const info = await stat(dir).catch(() => null);
-          if (!info) return { text: 'That folder is empty or does not exist yet.', private: true, untrusted: true };
+          if (!info) return { text: 'That folder is empty or does not exist yet.' };
           if (!info.isDirectory()) return failed('That is a file, not a folder. Use file_read to read it.');
           const entries = (await readdir(dir, { withFileTypes: true }))
             .filter((entry) => !(where.value.parts.length === 0 && entry.name === VERSIONS))
             .sort((a, b) => a.name.localeCompare(b.name));
           const lines = entries.slice(0, LIST_MAX).map((entry) => (entry.isDirectory() ? `${entry.name}/` : entry.name));
-          if (!lines.length) return { text: 'Nothing here yet.', private: true, untrusted: true };
+          if (!lines.length) return { text: 'Nothing here yet.' };
           const more = entries.length > LIST_MAX ? `\n${entries.length - LIST_MAX} more not shown.` : '';
           return { text: `${lines.join('\n')}${more}`, private: true, untrusted: true };
         } catch (error) {

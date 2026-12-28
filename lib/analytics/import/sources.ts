@@ -6,6 +6,7 @@ import { localDay } from '../ledger';
 import type { ImportMeasure, ImportSourceId } from '../types';
 import { importHome } from './home';
 import { forEachMatchingLine } from './lines';
+import { databaseFiles, openReadOnly } from './sqlite';
 
 /**
  * One row of counts from another agent's log. `replyKey` is the agent's own id for one model reply, so a reply that its log
@@ -58,6 +59,53 @@ const dayOf = (timestamp: unknown): string | null => {
   const at = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
   return Number.isFinite(at) ? localDay(at) : null;
 };
+
+const dayOfMillis = (value: unknown): string | null => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? localDay(value) : null);
+
+/** A model name from a column that holds either a plain name or a small JSON object with an `id`. Only the name is kept. */
+function modelName(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return 'unknown';
+  const text = value.trim();
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === 'object' && typeof (parsed as { id?: unknown }).id === 'string') return ((parsed as { id: string }).id.trim() || 'unknown').slice(0, 120);
+  } catch {
+    // Not JSON: the value is already a plain model name.
+  }
+  return text.slice(0, 120);
+}
+
+/** A stored time as text ("2026-12-07 01:28:41.548963+00:00"). A zero placeholder (the year 0001) or anything unreadable gives null. */
+export function storedTime(value: unknown): number | null {
+  if (typeof value !== 'string') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:?\d{2})?$/.exec(value.trim());
+  if (!match) return null;
+  const [, y, mo, d, h, mi, s, fraction, zone] = match;
+  const at = Date.parse(`${y}-${mo}-${d}T${h}:${mi}:${s}.${(fraction ?? '0').slice(0, 3).padEnd(3, '0')}${zone ?? 'Z'}`);
+  return Number.isFinite(at) && at > 0 ? at : null;
+}
+
+/** The last folder of a workspace, given as a file address (or a JSON list of them, of which the first is used). */
+function folderOfWorkspace(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  let first: unknown = value.trim();
+  if (value.trim().startsWith('[')) {
+    try {
+      const list = JSON.parse(value) as unknown;
+      first = Array.isArray(list) ? list.find((item) => typeof item === 'string') : '';
+    } catch {
+      return '';
+    }
+  }
+  if (typeof first !== 'string' || !first.trim()) return '';
+  try {
+    const text = first.trim();
+    const location = text.startsWith('file:') ? new URL(text).pathname : text;
+    return path.basename(decodeURIComponent(location).replace(/\/+$/, ''));
+  } catch {
+    return '';
+  }
+}
 
 /** Walks a folder and keeps the files a test accepts. Symbolic links are not followed, so a link cannot send the scan elsewhere. */
 export async function walkFiles(dir: string, keep: (name: string, full: string) => boolean): Promise<LogFile[]> {
@@ -187,6 +235,76 @@ async function parseCursor(file: LogFile): Promise<{ rows: ImportRow[]; bytes: n
   return { rows: [{ replyKey: null, day, agent: 'cursor', model: 'unknown', project, session, replies: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }], bytes: 0 };
 }
 
+/**
+ * OpenCode: one row per session in its database, with cumulative token counts for the session. Its input figure leaves out what came
+ * from the cache (as the OpenCode adapter reads it), so cache reads and writes are added to input, as Claude Code's counts are. The
+ * session is placed on the day it was last updated, the only day the store keeps for it. Reasoning tokens are not in the figures.
+ */
+async function parseOpenCode(file: LogFile): Promise<{ rows: ImportRow[]; bytes: number }> {
+  const rows: ImportRow[] = [];
+  const db = openReadOnly(file.path);
+  try {
+    const sessions = db.prepare('SELECT id, directory, model, time_updated, tokens_input, tokens_output, tokens_cache_read, tokens_cache_write FROM session_v2').all() as Record<string, unknown>[];
+    for (const session of sessions) {
+      const fresh = num(session.tokens_input);
+      const output = num(session.tokens_output);
+      const cacheRead = num(session.tokens_cache_read);
+      const cacheWrite = num(session.tokens_cache_write);
+      if (fresh + cacheRead + cacheWrite + output === 0) continue;
+      const day = dayOfMillis(session.time_updated);
+      if (!day) continue;
+      rows.push({
+        replyKey: null,
+        day,
+        agent: 'opencode',
+        model: modelName(session.model),
+        project: folderName(session.directory),
+        session: typeof session.id === 'string' ? hashName(session.id) : hashName(file.path),
+        replies: 0,
+        input: fresh + cacheRead + cacheWrite,
+        output,
+        cacheRead,
+        cacheWrite,
+      });
+    }
+  } finally {
+    db.close();
+  }
+  return { rows, bytes: file.size };
+}
+
+/**
+ * Antigravity: one row per conversation in its summary database. The store keeps no token counts in any column, so the rows are
+ * sessions only, placed on the day each conversation last changed. A conversation with no readable time is left out.
+ */
+async function parseAntigravity(file: LogFile): Promise<{ rows: ImportRow[]; bytes: number }> {
+  const rows: ImportRow[] = [];
+  const db = openReadOnly(file.path);
+  try {
+    const conversations = db.prepare('SELECT conversation_id, last_modified_time, workspace_uris FROM conversation_summaries').all() as Record<string, unknown>[];
+    for (const conversation of conversations) {
+      const at = storedTime(conversation.last_modified_time);
+      if (at === null) continue;
+      rows.push({
+        replyKey: null,
+        day: localDay(at),
+        agent: 'antigravity',
+        model: 'unknown',
+        project: folderOfWorkspace(conversation.workspace_uris),
+        session: typeof conversation.conversation_id === 'string' ? hashName(conversation.conversation_id) : hashName(file.path),
+        replies: 0,
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+      });
+    }
+  } finally {
+    db.close();
+  }
+  return { rows, bytes: file.size };
+}
+
 const jsonlUnder = (sub: string) => (name: string, full: string) => name.endsWith('.jsonl') && full.includes(sub);
 
 export const SOURCES: readonly SourceDefinition[] = [
@@ -231,24 +349,23 @@ export const SOURCES: readonly SourceDefinition[] = [
   {
     id: 'opencode',
     name: 'OpenCode',
-    measure: 'none',
+    measure: 'tokens',
     folder: '.local/share/opencode',
-    supported: false,
-    unsupported: 'not_yet',
-    reason: 'OpenCode keeps its usage in a database. Codoptic does not read that database yet.',
-    find: async () => [],
-    parse: async () => ({ rows: [], bytes: 0 }),
+    supported: true,
+    find: (home) => databaseFiles([path.join(home, '.local', 'share', 'opencode', 'opencode.db')]),
+    parse: parseOpenCode,
   },
   {
     id: 'antigravity',
     name: 'Antigravity',
-    measure: 'none',
-    folder: '.gemini/antigravity/conversations',
-    supported: false,
-    unsupported: 'not_yet',
-    reason: 'Antigravity keeps its conversations in database files. Codoptic does not read those yet.',
-    find: async () => [],
-    parse: async () => ({ rows: [], bytes: 0 }),
+    measure: 'activity',
+    folder: '.gemini',
+    supported: true,
+    find: (home) => databaseFiles([
+      path.join(home, '.gemini', 'antigravity', 'conversation_summaries.db'),
+      path.join(home, '.gemini', 'antigravity-cli', 'conversation_summaries.db'),
+    ]),
+    parse: parseAntigravity,
   },
 ];
 

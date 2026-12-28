@@ -252,7 +252,9 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       async run(data, run, ctx) {
         const events = rows(await callApp(run, SCRIPTS.calendarEvents, data, ctx.signal));
         const lines = events.map((e) => `- ${local(str(e.start))} to ${local(str(e.end))} · ${str(e.title)}${str(e.location) ? ` · ${str(e.location)}` : ''} (id ${str(e.id)}, ${str(e.calendar)})`);
-        return { text: lines.length ? `${lines.length} event(s):\n${lines.join('\n')}` : 'No calendar events in that time.', private: true, untrusted: true };
+        return lines.length
+          ? { text: `${lines.length} event(s):\n${lines.join('\n')}`, private: true, untrusted: true }
+          : { text: 'No calendar events in that time.', private: true };
       },
     }, runner),
 
@@ -310,7 +312,9 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       async run(_data, run, ctx) {
         const items = rows(await callApp(run, SCRIPTS.remindersList, {}, ctx.signal));
         const lines = items.map((r) => `- ${str(r.title)}${r.due ? ` · due ${local(str(r.due))}` : ''} (id ${str(r.id)}, ${str(r.list)})`);
-        return { text: lines.length ? `${lines.length} open reminder(s):\n${lines.join('\n')}` : 'No open reminders.', private: true, untrusted: true };
+        return lines.length
+          ? { text: `${lines.length} open reminder(s):\n${lines.join('\n')}`, private: true, untrusted: true }
+          : { text: 'No open reminders.', private: true };
       },
     }, runner),
 
@@ -354,7 +358,9 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
           const phones = Array.isArray(p.phones) ? (p.phones as string[]).join(', ') : '';
           return `- ${str(p.name)}${str(p.organization) ? ` (${str(p.organization)})` : ''}${emails ? ` · ${emails}` : ''}${phones ? ` · ${phones}` : ''}`;
         });
-        return { text: lines.length ? lines.join('\n') : 'No one in Contacts matches that name.', private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: 'No one in Contacts matches that name.', private: true };
       },
     }, runner),
 
@@ -368,7 +374,9 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       async run(data, run, ctx) {
         const notes = rows(await callApp(run, SCRIPTS.notesSearch, data, ctx.signal));
         const lines = notes.map((n) => `- ${str(n.title)} (id ${str(n.id)}): ${str(n.excerpt).replace(/\s+/g, ' ')}`);
-        return { text: lines.length ? lines.join('\n') : 'No notes match that.', private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: 'No notes match that.', private: true };
       },
     }, runner),
 
@@ -395,7 +403,9 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       async run(data, run, ctx) {
         const found = rows(await callApp(run, SCRIPTS.mailSearch, data, ctx.signal));
         const lines = found.map((m) => `- ${local(str(m.date))} · ${str(m.sender)} · ${str(m.subject)} (id ${str(m.id)})`);
-        return { text: lines.length ? lines.join('\n') : `No mail from the last ${data.days} day(s) matches that.`, private: true, untrusted: true };
+        return lines.length
+          ? { text: lines.join('\n'), private: true, untrusted: true }
+          : { text: `No mail from the last ${data.days} day(s) matches that.`, private: true };
       },
     }, runner),
 
