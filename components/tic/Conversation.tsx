@@ -91,10 +91,10 @@ export function Conversation(props: ConversationProps) {
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
         <p className="mb-4 text-center text-[13px] leading-5 text-ink-400">{TRUST_LINE}</p>
         {empty ? (
-          <div className="mx-auto flex w-full max-w-sm flex-col items-center space-y-3 pt-6 text-center">
+          <div className="mx-auto flex w-full max-w-sm flex-col items-center space-y-2 pt-2 text-center">
             <Face state={face.state} colour={face.colour} look={face.look} size={64} name={name} />
             <p className="text-[18px] font-semibold leading-6 text-ink-100">{greeting}.</p>
-            <p className="text-[15px] leading-6 text-ink-300">Tic can remind you, keep a list, check things at set times and ask before it sends or buys anything.</p>
+            <p className="text-[15px] leading-6 text-ink-300">Tic can remind you, keep a list and check things, and asks before it sends or buys.</p>
             {props.settings && props.onSettings && (
               <Starters settings={props.settings} onFill={props.onSuggest} onSend={props.onChoose} onSettings={props.onSettings} />
             )}

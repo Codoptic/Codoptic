@@ -95,11 +95,25 @@ function checkTiming(value: unknown): Timing {
   return parsed.data;
 }
 
+/**
+ * "On Friday" once: the next such weekday at that time, as "YYYY-MM-DDTHH:MM". The date is worked out here so the model
+ * never has to, which is when it reaches for "weekly" instead.
+ */
+function nextDayAt(day: unknown, time: unknown, from = new Date()): string | undefined {
+  if (typeof day !== 'number' || !Number.isInteger(day) || day < 0 || day > 6) return undefined;
+  const clock = typeof time === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time) : null;
+  if (!clock) return undefined;
+  const at = new Date(from.getFullYear(), from.getMonth(), from.getDate() + ((day - from.getDay() + 7) % 7), Number(clock[1]), Number(clock[2]));
+  if (at.getTime() <= from.getTime()) at.setDate(at.getDate() + 7);
+  const two = (value: number) => String(value).padStart(2, '0');
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}T${two(at.getHours())}:${two(at.getMinutes())}`;
+}
+
 /** Builds a timing from the flat fields a model sends, keeping only those the kind uses. */
 function timingFrom(value: unknown): Timing {
   const raw = (value ?? {}) as Record<string, unknown>;
   const picked: Record<string, unknown> = { kind: raw.kind };
-  if (raw.kind === 'once') picked.at = raw.at;
+  if (raw.kind === 'once') picked.at = raw.at ?? nextDayAt(raw.day, raw.time);
   else if (raw.kind === 'every') picked.minutes = raw.minutes;
   else if (raw.kind === 'daily' || raw.kind === 'weekdays') picked.time = raw.time;
   else if (raw.kind === 'weekly') { picked.day = raw.day; picked.time = raw.time; }
@@ -540,7 +554,7 @@ export async function settleRoutineRuns(): Promise<void> {
 
 const TIMING_SCHEMA = {
   type: 'object',
-  description: 'When it runs, in the Mac\'s local time. kind: once (at "YYYY-MM-DDTHH:MM"), every (minutes, 5 to 10080), daily (time), weekdays (time), weekly (day: 0 Sunday to 6 Saturday, and time). Times are HH:MM, 24-hour.',
+  description: 'When it runs, in the Mac\'s local time. kind: once (at "YYYY-MM-DDTHH:MM", or day and time for the next such weekday), every (minutes, 5 to 10080), daily (time), weekdays (time), weekly (day: 0 Sunday to 6 Saturday, and time). Times are HH:MM, 24-hour.',
   properties: {
     kind: { type: 'string', enum: ['once', 'every', 'daily', 'weekdays', 'weekly'] },
     at: { type: 'string' },
@@ -580,7 +594,7 @@ export function routineTools(): TicTool[] {
   const reminder: TicTool = {
     spec: {
       name: 'create_reminder',
-      description: 'Remind the person. The reminder is only said to them at the time; nothing is done. Use for "remind me ...". Use kind "once" with a date and time unless they asked for it to repeat: "tomorrow at 9" or "on Friday" happens once.',
+      description: 'Remind the person. The reminder is only said to them at the time; nothing is done. Use for "remind me ...". A reminder happens once unless they say every or each: "tomorrow at 9" is once with a date; "on Friday" is once with day 5 and a time, never weekly.',
       inputSchema: object({ title: { type: 'string', description: 'What to remind them of, in plain words.' }, when: TIMING_SCHEMA }, ['title', 'when']),
     },
     describe(input) {

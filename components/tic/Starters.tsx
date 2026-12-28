@@ -17,8 +17,7 @@ export interface StartersProps {
 export function Starters({ settings, onFill, onSend, onSettings }: StartersProps) {
   return (
     <div className="w-full">
-      <p className="text-[13px] leading-5 text-ink-400">Start with one of these</p>
-      <ul className="mt-2 flex w-full flex-col gap-2">
+      <ul aria-label="Things to try" className="mt-1 flex w-full flex-col gap-2">
         {startersFor(settings).map((starter) => (
           <li key={starter.id}>
             <button

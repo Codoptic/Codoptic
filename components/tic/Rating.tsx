@@ -39,11 +39,12 @@ export function Rating({ feedback, onRate }: RatingProps) {
   };
 
   return (
-    <div className="flex w-full max-w-[86%] flex-col items-start">
+    // No box of its own: the two buttons sit in the reply's row of actions, and the reason opens on a line below.
+    <div className="contents">
       <div className="flex items-center">
         <IconButton icon={ThumbsUp} label="Good reply" tip={good ? 'Good reply. Tap to clear' : 'Good reply'} tone="good" pressed={good} className="!h-11 !w-11" onClick={markGood} />
         <IconButton icon={ThumbsDown} label="Bad reply" tip={bad ? 'Bad reply. Tap to clear' : 'Bad reply'} tone="stop" pressed={bad} className="!h-11 !w-11" onClick={markBad} />
-        {(good || bad) && <span className="px-1 text-[13px] leading-5 text-ink-400">{good ? 'Marked good' : 'Marked bad'}</span>}
+        <span role="status" className="sr-only">{good ? 'Marked good' : bad ? 'Marked bad' : ''}</span>
       </div>
       {asking && (
         <form
@@ -52,7 +53,7 @@ export function Rating({ feedback, onRate }: RatingProps) {
             setAsking(false);
             onRate('bad', words.trim() || undefined);
           }}
-          className="mt-2 w-full space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3"
+          className="mt-2 w-full basis-full space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3"
         >
           <label htmlFor={reasonId} className="block text-[13px] leading-5 text-ink-300">What was wrong? Optional. Kept on this Mac.</label>
           <textarea
@@ -70,7 +71,7 @@ export function Rating({ feedback, onRate }: RatingProps) {
         </form>
       )}
       {!asking && bad && feedback?.reason && (
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 px-1">
+        <div className="mt-1 flex basis-full flex-wrap items-center gap-x-2 px-1">
           <p className="text-[13px] leading-5 text-ink-300">
             <span className="text-ink-400">Your reason: </span>
             {feedback.reason}

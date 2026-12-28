@@ -115,10 +115,10 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
             )}
           </div>
         )}
+        {!yours && !actions.readOnly && actions.onRate && (
+          <Rating feedback={entry.feedback} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
+        )}
       </div>
-      {!yours && !actions.readOnly && actions.onRate && (
-        <Rating feedback={entry.feedback} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
-      )}
       {choices && <Choose choices={choices} onChoose={actions.onChoose} onOwnAnswer={actions.onOwnAnswer} />}
     </div>
   );

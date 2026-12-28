@@ -289,6 +289,17 @@ describe('creating routines', () => {
     expect(made?.kind).toBe('reminder');
     expect(made?.timing).toEqual({ kind: 'daily', time: '18:00' });
   });
+
+  it('works out the date for “on Friday”, so it happens once', async () => {
+    const tool = routineTools().find((item) => item.spec.name === 'create_reminder')!;
+    const outcome = await tool.run({ title: 'Power bill', when: { kind: 'once', day: 5, time: '09:00' } }, { ticId, via: 'phone' });
+    expect(outcome.failed).toBeUndefined();
+    const [made] = await listRoutines(ticId);
+    const at = new Date((made!.timing as { at: string }).at);
+    expect([made!.timing.kind, at.getDay(), at.getHours()]).toEqual(['once', 5, 9]);
+    expect(at.getTime()).toBeGreaterThan(Date.now());
+    expect(at.getTime() - Date.now()).toBeLessThanOrEqual(7 * 86_400_000);
+  });
 });
 
 describe('history', () => {
