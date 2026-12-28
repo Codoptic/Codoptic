@@ -1,8 +1,9 @@
 'use client';
 
-import { Loader2, RefreshCw, Send } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { Loader2, RefreshCw, Send, Square } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { Words } from './parts';
 
@@ -15,6 +16,15 @@ export function SideQuestion({ runId, onClose }: { runId: string; live?: boolean
   const [busy, setBusy] = useState(false);
   const [asked, setAsked] = useState<Array<{ question: string; answer: string | null; problem?: string }>>([]);
   const abort = useRef<AbortController | null>(null);
+  const lastAnswer = asked.at(-1)?.answer ?? '';
+  const progress = `${asked.length}:${lastAnswer.length}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!busy) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [busy, progress]);
   /** A question that failed is asked again in its place, with the same words. */
   const ask = async (question: string, again?: number) => {
     if (busy) return;
@@ -57,7 +67,10 @@ export function SideQuestion({ runId, onClose }: { runId: string; live?: boolean
       }
       if (!answer.trim()) throw new Error('No answer came back.');
     } catch (error) {
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted) {
+        setAsked((now) => now.map((item, index) => (index === (again ?? now.length - 1) ? { question, answer: null, problem: 'Stopped.' } : item)));
+        return;
+      }
       const problem = error instanceof Error ? error.message : 'No answer came back.';
       setAsked((now) => now.map((item, index) => (index === (again ?? now.length - 1) ? { question, answer: null, problem } : item)));
     } finally {
@@ -82,11 +95,12 @@ export function SideQuestion({ runId, onClose }: { runId: string; live?: boolean
                 <IconButton icon={RefreshCw} className="!h-11 !w-11" disabled={busy} onClick={() => void ask(item.question, index)} label="Ask again" tip="Ask again" />
               </div>
             ) : (
-              <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />Looking at the work…</p>
+              <p role="status" className="flex items-center gap-2 text-ink-400"><Loader2 size={18} aria-hidden className="animate-spin" />{takingAWhile ? 'The model is taking a while. You can stop it.' : 'Looking at the work…'}</p>
             )}
           </div>
         ))}
-        {busy && asked.at(-1)?.answer ? <p role="status" className="sr-only">The answer is still arriving.</p> : null}
+        {busy && asked.at(-1)?.answer ? <p role="status" className="sr-only">{takingAWhile ? 'The model is taking a while.' : 'The answer is still arriving.'}</p> : null}
+        {busy && <IconButton icon={Square} tone="stop" className="!h-11 !w-11" label="Stop this side answer" tip="Stop this side answer" onClick={() => abort.current?.abort()} />}
         <form className="space-y-3" onSubmit={(event) => { event.preventDefault(); sendNew(); }}>
           <label className="block">
             <span className="sr-only">Your side question</span>

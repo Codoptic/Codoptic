@@ -196,4 +196,26 @@ describe('SideQuestionPanel', () => {
     for (let index = 1; index <= 7; index++) await ask(`Question ${index}?`);
     for (let index = 1; index <= 7; index++) expect(container!.textContent).toContain(`Question ${index}?`);
   });
+
+  it('says a side answer is taking a while after 45 seconds with no new words', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    vi.useFakeTimers();
+    try {
+      render();
+      act(() => buttonWith('Ask about this run').click());
+      const input = container!.querySelector('input[type="text"]') as HTMLInputElement;
+      await act(async () => setInput(input, 'Why is it quiet?'));
+      await act(async () => {
+        container!.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(container!.textContent).toContain('Answering');
+      expect(container!.textContent).not.toContain('taking a while');
+      await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+      expect(container!.textContent).toContain('The model is taking a while');
+      expect(buttonWith('Stop this side answer')).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

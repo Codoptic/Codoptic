@@ -1,12 +1,13 @@
 'use client';
 
-import { ArrowUp, Check, CornerUpRight, Eraser, MessageCircleQuestion, MessageSquarePlus } from 'lucide-react';
+import { ArrowUp, Check, CornerUpRight, Eraser, MessageCircleQuestion, MessageSquarePlus, Square } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { IconButton } from '@/components/ui';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { useDiagramStore } from '@/lib/state/store';
 import { resolveApiKey, resolveModel } from './workspace/runProvider';
+import { SLOW_REPLY_MS } from './workspace/runStatus';
 
 /** One side question and its answer. The thread lives in this tab only; the server keeps nothing between questions. */
 interface SideItem {
@@ -47,6 +48,15 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
   const [items, setItems] = useState<SideItem[]>([]);
   const controllers = useRef(new Map<string, AbortController>());
   const box = useRef<HTMLInputElement>(null);
+  const streaming = items.find((item) => item.status === 'streaming');
+  const progress = `${streaming?.id ?? ''}:${streaming?.answer.length ?? 0}`;
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!streaming) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [streaming?.id, progress]);
 
   // The same key as a side chat in Claude. It opens the question box, or closes it when the box already has the caret.
   useEffect(() => {
@@ -220,8 +230,11 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
                 <li key={item.id}>
                   <p className="font-medium text-ink-100">{item.question}</p>
                   <div className="mt-1 text-ink-200" aria-busy={item.status === 'streaming'}>
-                    {item.status === 'done' && item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.answer || (item.status === 'streaming' ? 'Answering…' : ''))}
+                    {item.status === 'done' && item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.answer || (item.status === 'streaming' ? (takingAWhile && item.id === streaming?.id ? 'The model is taking a while. You can stop it.' : 'Answering…') : ''))}
                   </div>
+                  {item.status === 'streaming' && (
+                    <IconButton icon={Square} tone="stop" size="sm" label="Stop this side answer" tip="Stop this side answer" onClick={() => { controllers.current.get(item.id)?.abort(); patch(item.id, (current) => ({ ...current, status: 'error', error: 'Stopped.' })); }} />
+                  )}
                   {item.status === 'error' && <p role="alert" className="mt-1 text-danger">{item.error}</p>}
                   {item.source === 'saved' && <p className="mt-1 text-ink-400">The run has ended, so this answer uses the saved conversation.</p>}
                   {!!item.omittedMessages && <p className="mt-1 text-ink-400">Older messages were left out to fit the model&apos;s window.</p>}
