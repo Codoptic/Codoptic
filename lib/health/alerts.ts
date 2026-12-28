@@ -49,7 +49,7 @@ export async function checkEmailSignIn(deps: EmailDeps = defaultEmailDeps): Prom
       ...base,
       status: 'failed',
       found: 'Email alerts are on, but no mailbox is set up to send from.',
-      fix: 'Enter the mailbox and its app password in Settings, or set SMTP_HOST, SMTP_USER and SMTP_PASSWORD in .env.local.',
+      fix: 'Enter the mailbox and its app password in Settings, or set TIC_EMAIL_ADDRESS and TIC_EMAIL_APP_PASSWORD in .env.local.',
     };
   }
   try {

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { TaskDetail, TaskRow } from '@/lib/code-space/runtime/taskBoard';
 import { describeNetworkError } from '@/lib/code-space/client/networkError';
+import { followTaskDetail } from '@/lib/code-space/client/followTaskDetail';
 
 export interface Tasks {
   running: TaskRow[];
@@ -10,6 +11,8 @@ export interface Tasks {
   error: string | null;
   refresh: () => Promise<void>;
   read: (id: string) => Promise<TaskDetail>;
+  /** Live conversation for one task. Tests that stub `read` can omit this and keep polling. */
+  follow?: (id: string, onDetail: (detail: TaskDetail) => void, signal: AbortSignal) => Promise<'stream' | 'json'>;
   /** With no id, every task that can be stopped. */
   stop: (id?: string) => Promise<void>;
   message: (id: string, text: string) => Promise<string>;
@@ -71,11 +74,12 @@ export function useTasks(sessionId: string | undefined, runId: string | undefine
     ...rows,
     error,
     refresh,
-    read: useCallback((id) => get<TaskDetail>(`${whose}&task=${encodeURIComponent(id)}`), [get, whose]),
-    stop: useCallback(async (id) => {
+    read: useCallback((id: string) => get<TaskDetail>(`${whose}&task=${encodeURIComponent(id)}`), [get, whose]),
+    follow: useCallback((id: string, onDetail: (detail: TaskDetail) => void, signal: AbortSignal) => followTaskDetail(`/api/code-space/tasks?${whose}&task=${encodeURIComponent(id)}&stream=1`, onDetail, signal), [whose]),
+    stop: useCallback(async (id?: string) => {
       await post(id === undefined ? { action: 'stop-all' } : { action: 'stop', task: id }).catch((caught) => setError(describeNetworkError(caught)));
       await refresh();
     }, [post, refresh]),
-    message: useCallback(async (id, text) => (await post({ action: 'message', task: id, text })).text ?? 'Sent.', [post]),
+    message: useCallback(async (id: string, text: string) => (await post({ action: 'message', task: id, text })).text ?? 'Sent.', [post]),
   };
 }

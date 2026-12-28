@@ -1,6 +1,6 @@
 'use client';
 
-import { KeyRound, Trash2 } from 'lucide-react';
+import { Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { field } from '@/components/ui/Field';
@@ -37,7 +37,7 @@ export function SavedLogins({ logins, onView }: { logins: NonNullable<BrowsersVi
           <h3 id="saved-logins" className="text-sm font-medium text-ink-100">Sign-ins</h3>
           <p className="text-[13px] leading-5 text-ink-400">The agent signs in with what your browser fills in, or with one saved here. The model never sees passwords.</p>
         </div>
-        <Button icon={KeyRound} tone="go" onClick={() => { setProblem(null); setAdding(true); }}>Add</Button>
+        <IconButton icon={Plus} tone="go" label="Add a sign-in" tip="Add" onClick={() => { setProblem(null); setAdding(true); }} />
       </div>
       {logins.length > 0 && (
         <ul className="divide-y divide-ink-700 border-y border-ink-700">

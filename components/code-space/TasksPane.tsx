@@ -1,8 +1,8 @@
 'use client';
 
-import { ArrowUp, Bot, ChevronRight, CircleCheck, CircleSlash, CircleX, ListTodo, LoaderCircle, MessageSquare, SquareTerminal, Square, Unplug, Workflow, type LucideIcon } from 'lucide-react';
+import { ArrowUp, Bot, ChevronRight, CircleCheck, CircleSlash, CircleX, ExternalLink, ListTodo, LoaderCircle, MessageSquare, SquareTerminal, Square, Unplug, Workflow, type LucideIcon } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Button, ErrorLine, IconButton } from '@/components/ui';
+import { ErrorLine, IconButton } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { TaskDetail, TaskRow, TaskState } from '@/lib/code-space/runtime/taskBoard';
@@ -39,18 +39,27 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
   const [sentError, setSentError] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
-  const { read } = tasks;
+  const { read, follow: followTask } = tasks;
   const live = task.state === 'running';
   useEffect(() => {
     let gone = false;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setInterval> | undefined;
     const look = () => void read(task.id).then((next) => { if (!gone) { setDetail(next); setProblem(null); } }, (error: Error) => { if (!gone) setProblem(error.message); });
-    look();
-    const timer = live ? setInterval(look, 2_000) : undefined;
+    const startPoll = () => {
+      look();
+      timer = live ? setInterval(look, 500) : undefined;
+    };
+    if (followTask && live) {
+      void followTask(task.id, (next) => { if (!gone) { setDetail(next); setProblem(null); } }, abort.signal)
+        .then((kind) => { if (!gone && (kind === 'json' || live)) startPoll(); }, (error: Error) => { if (!gone && !abort.signal.aborted) { setProblem(error.message); startPoll(); } });
+    } else startPoll();
     return () => {
       gone = true;
+      abort.abort();
       clearInterval(timer);
     };
-  }, [read, task.id, live]);
+  }, [read, followTask, task.id, live]);
   useEffect(() => {
     if (box.current && live && follow.current) box.current.scrollTop = box.current.scrollHeight;
   }, [detail, live]);
@@ -71,11 +80,16 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
               <ol className="mt-3 space-y-2">
                 {detail.steps?.map((step, index) => (
                   <li key={index}>
-                    {step.kind === 'said' ? <p className="whitespace-pre-wrap break-words text-ink-100">{step.text}</p> : (
-                      <details>
-                        <summary className={`ui-row cursor-pointer break-words font-mono hover:text-ink-100 ${step.failed ? 'text-warn' : 'text-ink-400'}`}>{step.text}</summary>
-                        {step.detail && <pre className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 font-mono text-ink-400">{step.detail}</pre>}
-                      </details>
+                    {step.kind === 'said' ? <MarkdownRenderer markdown={step.text} className="text-ink-100" contentClassName="text-[13px] leading-5" /> : (
+                      <div>
+                        <p className={`break-words ${step.failed ? 'text-warn' : 'text-ink-400'}`}>{step.text}</p>
+                        {step.detail && (
+                          <details>
+                            <summary className="ui-row cursor-pointer text-ink-400 hover:text-ink-100">What it returned</summary>
+                            <pre className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 font-mono text-ink-400">{step.detail}</pre>
+                          </details>
+                        )}
+                      </div>
                     )}
                   </li>
                 ))}
@@ -86,7 +100,7 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
           ) : <pre className="whitespace-pre-wrap break-words font-mono text-ink-200">{detail.text?.trim() || (task.kind === 'run' ? 'It works in a conversation of its own.' : live ? 'Nothing yet.' : 'It left no output.')}</pre>}
         </div>
       )}
-      {task.kind === 'run' && task.sessionId && onOpenConversation && <Button tone="go" onClick={() => onOpenConversation(task.sessionId!)}>Open its conversation</Button>}
+      {task.kind === 'run' && task.sessionId && onOpenConversation && <IconButton icon={ExternalLink} tone="go" size="sm" label="Open its conversation" tip="Open its conversation" onClick={() => onOpenConversation(task.sessionId!)} />}
       {task.canMessage && (
         <form
           className="flex items-center gap-1 rounded-lg border border-ink-700 bg-ink-900 pl-3 pr-1 focus-within:border-accent"
@@ -98,7 +112,7 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
         >
           <MessageSquare size={16} aria-hidden className="shrink-0 text-accent-warm" />
           <input aria-label="Note for this task" value={note} maxLength={4000} onChange={(event) => setNote(event.target.value)} placeholder="Tell it something. It reads this at its next step" className="h-10 min-w-0 flex-1 bg-transparent px-1 text-ink-100 placeholder:text-ink-500 focus:outline-none" />
-          <IconButton icon={ArrowUp} type="submit" tone="go" size="sm" label="Send the note" disabled={!note.trim()} />
+          <IconButton icon={ArrowUp} type="submit" tone="go" size="sm" label="Send the note" tip="Send the note" disabled={!note.trim()} />
         </form>
       )}
       {sent && <p role="status" className="text-ink-400">{sent}</p>}
@@ -166,7 +180,7 @@ export function TasksPane({ tasks, onOpenConversation }: { tasks: Tasks; onOpenC
         <section aria-label="Running tasks">
           <div className="flex min-h-10 items-center justify-between pl-4 pr-2">
             <h3 className="font-medium text-ink-400">Running {running.length}</h3>
-            {stoppable > 1 && <Button tone="stop" onClick={() => setAsked(true)}>Stop all</Button>}
+            {stoppable > 1 && <IconButton icon={Square} tone="stop" size="sm" label="Stop all" tip="Stop every helper, command and run at work" onClick={() => setAsked(true)} />}
           </div>
           {list(running)}
         </section>

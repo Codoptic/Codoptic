@@ -43,7 +43,8 @@ function RunLine({ info, end }: { info: RunInfo; end: number }) {
   const span = Math.max(1000, end - info.startedAt);
   const x = (at: number) => Math.min(WIDTH, Math.max(0, ((at - info.startedAt) / span) * WIDTH));
   const lane = (id: RunLane) => LANES.find((item) => item.lane === id)!;
-  const stretches = info.stretches.map((item, index) => ({ ...item, end: info.stretches[index + 1]?.start ?? end }));
+  const held = info.stretches ?? [];
+  const stretches = held.map((item, index) => ({ ...item, end: held[index + 1]?.start ?? end }));
   if (!stretches.length) return null;
   return (
     <div className="mt-2 flex gap-2">
@@ -64,7 +65,7 @@ function RunLine({ info, end }: { info: RunInfo; end: number }) {
             );
           })}
         </svg>
-        {info.marks.map((item, index) => (
+        {(info.marks ?? []).map((item, index) => (
           <span
             key={`${item.at}:${index}`}
             title={item.text}
@@ -80,11 +81,12 @@ function RunLine({ info, end }: { info: RunInfo; end: number }) {
 /** The whole run in one thin bar: how much of it was planning, editing and testing, in order. */
 function LaneBar({ info, end }: { info: RunInfo; end: number }) {
   const span = Math.max(1000, end - info.startedAt);
-  if (!info.stretches.length) return null;
+  const stretches = info.stretches ?? [];
+  if (!stretches.length) return null;
   return (
     <div role="img" aria-label={describeLine(info, end)} className="mt-1.5 flex h-1 gap-px overflow-hidden rounded-full bg-ink-800">
-      {info.stretches.map((item, index) => (
-        <span key={`${item.start}:${index}`} style={{ width: `${(Math.max(0, (info.stretches[index + 1]?.start ?? end) - item.start) / span) * 100}%`, background: LANES.find((entry) => entry.lane === item.lane)!.color }} />
+      {stretches.map((item, index) => (
+        <span key={`${item.start}:${index}`} style={{ width: `${(Math.max(0, (stretches[index + 1]?.start ?? end) - item.start) / span) * 100}%`, background: LANES.find((entry) => entry.lane === item.lane)!.color }} />
       ))}
     </div>
   );
@@ -101,10 +103,11 @@ function timeSplit(info: RunInfo, end: number): string[] {
 
 function describeLine(info: RunInfo, end: number): string {
   const totals: Record<RunLane, number> = { plan: 0, edit: 0, test: 0 };
-  info.stretches.forEach((item, index) => {
-    totals[item.lane] += (info.stretches[index + 1]?.start ?? end) - item.start;
+  const stretches = info.stretches ?? [];
+  stretches.forEach((item, index) => {
+    totals[item.lane] += (stretches[index + 1]?.start ?? end) - item.start;
   });
-  const failed = info.marks.filter((item) => item.kind === 'failed').length;
+  const failed = (info.marks ?? []).filter((item) => item.kind === 'failed').length;
   return `Planning ${formatDuration(totals.plan)}, editing ${formatDuration(totals.edit)}, testing ${formatDuration(totals.test)}${failed ? `, ${failed} failed check${failed === 1 ? '' : 's'}` : ''}.`;
 }
 
@@ -114,16 +117,17 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
   const [open, setOpen] = useState(false);
   const logId = useId();
   const now = useNow(running);
-  const end = running ? Math.max(now, info.startedAt) : info.endedAt ?? info.stretches.at(-1)?.end ?? info.startedAt;
+  const stretches = info.stretches ?? [];
+  const end = running ? Math.max(now, info.startedAt) : info.endedAt ?? stretches.at(-1)?.end ?? info.startedAt;
   const log = [
-    ...info.marks.map((item) => ({ at: item.at, text: item.text })),
-    ...info.problems.map((item) => ({
+    ...(info.marks ?? []).map((item) => ({ at: item.at, text: item.text })),
+    ...(info.problems ?? []).map((item) => ({
       at: item.at,
       text: `${shortModel(item.model)} on ${item.provider} ${item.outcome === 'stalled' ? 'did not answer' : 'failed'} after ${formatDuration(item.ms)}${item.status ? ` (HTTP ${item.status})` : ''}${item.reason ? `: ${item.reason}` : ''}`,
     })),
   ].sort((a, b) => b.at - a.at);
 
-  const hasMore = log.length > 0 || info.stretches.length > 0;
+  const hasMore = log.length > 0 || stretches.length > 0;
 
   return (
     <section aria-label="Run" className="shrink-0 border-b border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-100">
@@ -137,7 +141,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
           ) : null}
           {formatDuration(end - info.startedAt)}
           <span className="text-ink-400"> · </span>
-          <span title={`${info.inputTokens.toLocaleString()} read, ${info.outputTokens.toLocaleString()} written`}>{formatTokens(info.inputTokens + info.outputTokens)} tokens</span>
+          <span title={`${(info.inputTokens ?? 0).toLocaleString()} read, ${(info.outputTokens ?? 0).toLocaleString()} written`}>{formatTokens((info.inputTokens ?? 0) + (info.outputTokens ?? 0))} tokens</span>
           {info.model ? (
             <>
               <span className="text-ink-400"> · </span>

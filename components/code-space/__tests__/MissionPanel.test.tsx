@@ -96,7 +96,7 @@ describe('MissionPanel', () => {
   it('opens the mission document in the editor', () => {
     const { container, onOpenFile } = render(goal());
     act(() => toggle(container).click());
-    const open = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.includes('Open the mission document'))!;
+    const open = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Open the mission document')!;
     act(() => open.click());
     expect(onOpenFile).toHaveBeenCalledWith('.codoptic/missions/2026-12-27-export.md');
   });

@@ -45,7 +45,7 @@ describe('PauseAllSwitch', () => {
     root = createRoot(container);
     act(() => root?.render(<PauseAllSwitch />));
     await flush();
-    const retry = Array.from(container.querySelectorAll('button')).find((button) => /try again/i.test(button.textContent ?? ''));
+    const retry = Array.from(container.querySelectorAll('button')).find((button) => /try again/i.test(button.getAttribute('aria-label') ?? button.textContent ?? ''));
     expect(retry).toBeDefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     await act(async () => retry!.click());

@@ -84,7 +84,7 @@ describe('LoopJournal', () => {
     const el = await render('retry');
     await act(async () => el.querySelector('button')!.click());
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Lost the connection.');
-    const retry = Array.from(el.querySelectorAll('button')).find((button) => button.textContent?.includes('Try again'))!;
+    const retry = Array.from(el.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Try again' || button.textContent?.includes('Try again'))!;
     await act(async () => retry.click());
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(el.querySelector('[role="alert"]')).toBeNull();

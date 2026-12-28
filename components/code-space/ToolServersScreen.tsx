@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { Download, List, LogIn, LogOut, Plus, Power, PowerOff, RefreshCw, Search, ShieldCheck, Trash2, X } from 'lucide-react';
 import type { PluginReport } from '@/lib/code-space/runtime/mcp/plugins';
 import { Button, ErrorLine, IconButton, Segmented } from '@/components/ui';
 import { field } from '@/components/ui/Field';
@@ -105,24 +105,18 @@ function ServerRow({ server, busy, onApprove, onSignIn, onSignOut, onToggle, onR
       {reading && approval && <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md border border-ink-700 p-2 font-mono text-[13px] text-ink-100">{approval.card}</pre>}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {approval && !reading && (
-          <Button icon={ShieldCheck} tone="go" onClick={() => setReading(true)}>
-            Review
-          </Button>
+          <IconButton icon={ShieldCheck} tone="go" label={`Review ${server.name}`} tip="Review" onClick={() => setReading(true)} />
         )}
         {approval && reading && (
           <>
             <Button icon={ShieldCheck} tone="go" busy={busy} onClick={() => onApprove(server.name, approval.fingerprint)}>
               Approve
             </Button>
-            <Button tone="plain" onClick={() => setReading(false)}>
-              Not now
-            </Button>
+            <IconButton icon={X} tone="plain" label={`Not now for ${server.name}`} tip="Not now" onClick={() => setReading(false)} />
           </>
         )}
         {remote && !approval && (needsSignIn || server.signedIn !== true) && !server.disabled && (
-          <Button icon={LogIn} tone="go" busy={busy} onClick={() => onSignIn(server.name)}>
-            Sign in
-          </Button>
+          <IconButton icon={LogIn} tone="go" label={`Sign in to ${server.name}`} tip="Sign in" busy={busy} onClick={() => onSignIn(server.name)} />
         )}
         {remote && server.signedIn === true && (
           <IconButton icon={LogOut} label={`Sign out of ${server.name}`} tip="Sign out" tone="plain" busy={busy} onClick={() => onSignOut(server.name)} />
@@ -208,8 +202,8 @@ function GitPluginAdd({ busy, run }: { busy: boolean; run: RunAction }) {
         <input className={field} value={ref} onChange={(event) => setRef(event.target.value)} placeholder="main" />
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button tone="go" busy={busy} disabled={!url.trim()} onClick={() => void look()}>Look up</Button>
-        <Button tone="plain" busy={busy} disabled={!url.trim()} onClick={() => void list()}>List a marketplace</Button>
+        <IconButton icon={Search} tone="go" label="Look up this plugin" tip="Look up" busy={busy} disabled={!url.trim()} onClick={() => void look()} />
+        <IconButton icon={List} tone="plain" label="List this marketplace" tip="List a marketplace" busy={busy} disabled={!url.trim()} onClick={() => void list()} />
       </div>
       {lookupError && <p className="text-[13px] text-warn">{lookupError}</p>}
       {found && (
@@ -228,7 +222,7 @@ function GitPluginAdd({ busy, run }: { busy: boolean; run: RunAction }) {
           {listing.plugins.map((item) => (
             <li key={item.source} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-ink-700 p-2">
               <span><span className="text-ink-100">{item.name}</span> <span className="text-ink-400">{item.description}</span></span>
-              <Button tone="plain" busy={busy} onClick={() => void run('plugin:git', () => addMarketplacePlugin(url.trim(), listing.commit, cleanRef, item.source), `Added ${item.name}. Approve it to use it.`)}>Add</Button>
+              <IconButton icon={Plus} tone="go" label={`Add ${item.name}`} tip="Add" busy={busy} onClick={() => void run('plugin:git', () => addMarketplacePlugin(url.trim(), listing.commit, cleanRef, item.source), `Added ${item.name}. Approve it to use it.`)} />
             </li>
           ))}
         </ul>
@@ -255,8 +249,8 @@ function GitPluginUpdate({ plugin, run }: { plugin: PluginReport; run: RunAction
     <div className="mt-2 text-sm">
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[13px] text-ink-400">{plugin.gitSource?.commit.slice(0, 12)}</span>
-        <Button tone="plain" onClick={() => void check()}>Check for update</Button>
-        {checked && checked.diff.digestChanged && <Button tone="go" onClick={() => void run(`plugin:${plugin.name}`, () => applyPluginUpdate(plugin.name, checked.commit), `Updated ${plugin.name}. It needs approving again.`).then((ok) => { if (ok) setChecked(null); })}>Update</Button>}
+        <IconButton icon={RefreshCw} label={`Check ${plugin.name} for an update`} tip="Check for update" tone="plain" onClick={() => void check()} />
+        {checked && checked.diff.digestChanged && <IconButton icon={Download} tone="go" label={`Update ${plugin.name}`} tip="Update" onClick={() => void run(`plugin:${plugin.name}`, () => applyPluginUpdate(plugin.name, checked.commit), `Updated ${plugin.name}. It needs approving again.`).then((ok) => { if (ok) setChecked(null); })} />}
       </div>
       {checkError && <p className="mt-1 text-[13px] text-warn">{checkError}</p>}
       {checked && (
@@ -285,9 +279,9 @@ function PluginRow({ plugin, busy, run, onApprove, onSaveOptions }: { plugin: Pl
           <p className="font-medium text-ink-100">{plugin.name}</p>
           <p className="text-[13px] text-ink-400">{plugin.source === 'user' ? 'Your plugin folder' : 'This project'} · {plugin.approved ? 'Approved' : 'Not approved'}</p>
         </div>
-        <Button tone={plugin.approved ? 'plain' : 'go'} busy={busy} onClick={() => onApprove(!plugin.approved)}>
-          {plugin.approved ? 'Turn off' : 'Approve'}
-        </Button>
+        {plugin.approved
+          ? <IconButton icon={PowerOff} tone="plain" label={`Turn off ${plugin.name}`} tip="Turn off" busy={busy} onClick={() => onApprove(false)} />
+          : <Button tone="go" busy={busy} onClick={() => onApprove(true)}>Approve</Button>}
       </div>
       <p className="mt-2 text-sm text-ink-300">{adds.length ? `Adds ${adds.join('; ')}.` : 'Adds nothing this build runs.'}</p>
       {plugin.problems.length > 0 && <ul className="mt-2 list-disc pl-5 text-[13px] text-warn">{plugin.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>}
@@ -467,9 +461,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
 
             {!adding ? (
               <div className="mt-3">
-                <Button icon={Plus} tone="go" onClick={() => setAdding(true)}>
-                  Add a server
-                </Button>
+                <IconButton icon={Plus} tone="go" label="Add a server" tip="Add a server" onClick={() => setAdding(true)} />
               </div>
             ) : (
               <form className="mt-3 space-y-3 rounded-md border border-ink-700 p-3" onSubmit={add}>
@@ -527,7 +519,7 @@ export function ToolServersScreen({ rootPath }: { rootPath: string | null }) {
             ))}
           </ul>
           <div className="mt-3">
-            {addingPlugin ? <GitPluginAdd busy={busyName === 'plugin:git'} run={run} /> : <Button icon={Plus} tone="go" onClick={() => setAddingPlugin(true)}>Add from git</Button>}
+            {addingPlugin ? <GitPluginAdd busy={busyName === 'plugin:git'} run={run} /> : <IconButton icon={Plus} tone="go" label="Add a plugin from git" tip="Add from git" onClick={() => setAddingPlugin(true)} />}
           </div>
         </section>
       )}

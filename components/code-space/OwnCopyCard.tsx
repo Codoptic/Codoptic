@@ -150,7 +150,7 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
             <button type="button" disabled={busy} onClick={() => void resolve()} className={BUTTON}><Bot size={16} aria-hidden />Resolve the conflicts</button>
           </Tooltip>
         )}
-        <button type="button" disabled={busy} onClick={() => void remove(false)} className={BUTTON}><Trash2 size={16} aria-hidden />Delete the copy</button>
+        <IconButton icon={Trash2} label="Delete the copy" tone="stop" disabled={busy} onClick={() => void remove(false)} />
       </div>
       {status && (
         <ul className="mt-2 space-y-0.5 tabular-nums text-ink-300">

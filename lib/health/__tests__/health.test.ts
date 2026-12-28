@@ -253,7 +253,7 @@ describe('email sign-in', () => {
   it('fails when alerts are on but no mailbox is set up', async () => {
     const result = await checkEmailSignIn(emailDeps(settingsWith({ enabled: true }), vi.fn(), false));
     expect(result.status).toBe('failed');
-    expect(result.fix).toMatch(/SMTP_HOST/);
+    expect(result.fix).toMatch(/TIC_EMAIL_ADDRESS/);
   });
 });
 

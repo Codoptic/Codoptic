@@ -177,8 +177,8 @@ export function ProviderConfigDialog({
       onClose={onClose}
       actions={
         <>
-          <Button icon={Import} onClick={onImportSetup}>Import from other agents</Button>
-          <Button icon={Plug} onClick={onAddPlugin}>Add a plugin</Button>
+          <IconButton icon={Import} label="Import from other agents" tip="Import from other agents" onClick={onImportSetup} />
+          <IconButton icon={Plug} tone="go" label="Add a plugin" tip="Add a plugin" onClick={onAddPlugin} />
         </>
       }
     >

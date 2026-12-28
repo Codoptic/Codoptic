@@ -554,6 +554,10 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       return;
     }
     case 'tool_result': {
+      const named = !event.error && event.tool === 'session_rename' && typeof event.output === 'string'
+        ? /^Named this conversation: (.+)$/.exec(event.output)?.[1]
+        : undefined;
+      if (named) deps.patchSession(deps.sessionId, (current) => ({ ...current, title: named, updatedAt: Date.now() }));
       const existingMessageId = state.liveToolMessageIds.get(event.toolCallId);
       const toolContent = event.error
         ? `Error in ${event.tool}: ${event.error}`

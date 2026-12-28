@@ -43,7 +43,7 @@ describe('FileTree', () => {
       );
     });
     expect(container.textContent).toContain('Could not open this folder.');
-    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent === 'Try again');
+    const retry = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Try again' || button.textContent === 'Try again');
     act(() => retry?.click());
     expect(loadTree).toHaveBeenCalledWith(project, 'src');
   });

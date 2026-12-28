@@ -42,7 +42,7 @@ export function FileTree(props: FileTreeProps) {
       return (
         <div className="flex flex-wrap items-center gap-x-3 py-1 text-[13px] text-danger" style={{ paddingLeft: 12 + depth * 14 }}>
           <span>Could not open this folder.</span>
-          <button type="button" onClick={() => void loadTree(project, folder)} className="ui-row inline-flex items-center rounded-md px-1 text-ink-100 underline underline-offset-4 hover:bg-ink-800">Try again</button>
+          <IconButton icon={RefreshCw} tone="warn" label="Try again" tip="Try again" onClick={() => void loadTree(project, folder)} />
         </div>
       );
     }

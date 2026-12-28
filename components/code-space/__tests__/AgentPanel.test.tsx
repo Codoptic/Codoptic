@@ -426,6 +426,21 @@ describe('AgentPanel', () => {
     expect(onEditPrompt).toHaveBeenCalledWith('user-1');
   });
 
+  it('offers to shorten the conversation up to a message or from it', async () => {
+    const session = createSession();
+    session.messages = [
+      { id: 'user-1', role: 'user', content: 'Refactor this prompt', createdAt: Date.now() },
+      { id: 'assistant-1', role: 'assistant', content: 'Working on it.', createdAt: Date.now() },
+    ];
+    const { container } = renderPanel(vi.fn(), { session, sessions: [session], projectRootPath: '/work/proj-open' });
+    expect(container.querySelectorAll('button[aria-label="Shorten up to here"]').length).toBeGreaterThan(0);
+    expect(container.querySelectorAll('button[aria-label="Shorten from here"]').length).toBeGreaterThan(0);
+    act(() => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Shorten up to here"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    });
+    expect(document.body.textContent).toContain('Shorten up to here?');
+  });
+
   describe('while a run is active', () => {
     const submit = (container: HTMLElement) =>
       act(() => {
@@ -470,6 +485,164 @@ describe('AgentPanel', () => {
       expect(onSteer).not.toHaveBeenCalled();
       expect(onSubmitPrompt).not.toHaveBeenCalled();
       expect(composerText(container)).not.toContain('/subtasks');
+    });
+
+    it('names the conversation from /rename and branches with the name from /branch', async () => {
+      const onFinishRename = vi.fn();
+      const onBranchFromMessage = vi.fn();
+      const named = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), onFinishRename, draftPrompt: '/rename Login work', draftPromptVersion: 1 });
+      submit(named.container);
+      await flush();
+      expect(onFinishRename).toHaveBeenCalledWith(expect.objectContaining({ id: 'session-1' }), 'Login work');
+      act(() => root?.unmount());
+      named.container.remove();
+      const session = {
+        ...createSession(),
+        messages: [
+          { id: 'user-1', role: 'user' as const, content: 'Plan this.', createdAt: Date.now() },
+          { id: 'msg-1', role: 'assistant' as const, content: 'Plan ready.', createdAt: Date.now() },
+        ],
+      };
+      const branched = renderPanel(vi.fn(), { session, sessions: [session], isRunning: true, onSteer: vi.fn(), onBranchFromMessage, draftPrompt: '/branch Try two', draftPromptVersion: 1 });
+      submit(branched.container);
+      await flush();
+      expect(onBranchFromMessage).toHaveBeenCalledWith('user-1', 'Try two');
+    });
+
+    it('opens the health checks from /doctor without running them', async () => {
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ results: [] }));
+      vi.stubGlobal('fetch', fetch);
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), draftPrompt: '/doctor', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(document.body.textContent).toContain('Not run yet');
+      expect(fetch.mock.calls.some((call) => String(call[0]).includes('/api/health'))).toBe(false);
+      vi.unstubAllGlobals();
+    });
+
+    it('opens the recap from /recap', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ conversations: [{ sessionId: 's1', runId: 'r1', projectRoot: '/p', projectName: 'shop', title: 'Fix login', request: 'Fix login', mode: 'code', state: 'done', startedAt: 1, updatedAt: 2 }] })));
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), draftPrompt: '/recap', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(document.body.textContent).toContain('Recap');
+      expect(document.body.textContent).toContain('Fix login');
+      vi.unstubAllGlobals();
+    });
+
+    it('opens the status dialog from /status', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ hooks: [], trusted: true, problem: null, unrun: [] })));
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), projectRootPath: '/work/proj-open', providerSummary: 'foundry/gpt-5-mini', draftPrompt: '/status', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(document.body.textContent).toContain('This conversation');
+      expect(document.body.textContent).toContain('/work/proj-open');
+      vi.unstubAllGlobals();
+    });
+
+    it('opens the sandbox, keybindings and debug dialogs from their commands', async () => {
+      vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+        if (String(url).includes('/sandbox')) return Response.json({ summary: 'Shell sandbox: on (macOS Seatbelt). Commands can write only in the project.', active: true, mode: 'on' });
+        if (String(url).includes('/review-eval')) return Response.json({ code: 2, output: 'Put past changes in .codoptic/review-eval/cases and recorded answers in .codoptic/review-eval/recordings.json.' });
+        return Response.json({ hooks: [], trusted: true, problem: null, unrun: [] });
+      }));
+      const sandbox = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), draftPrompt: '/sandbox', draftPromptVersion: 1 });
+      submit(sandbox.container);
+      await flush();
+      expect(document.body.textContent).toContain('Shell sandbox');
+      act(() => root?.unmount());
+      container?.remove();
+
+      const keys = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), draftPrompt: '/keybindings', draftPromptVersion: 1 });
+      submit(keys.container);
+      await flush();
+      expect(document.body.textContent).toContain('Ctrl+B');
+      expect(document.body.textContent).toContain('Ctrl+T');
+      act(() => root?.unmount());
+      container?.remove();
+
+      const debug = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), projectRootPath: '/work/proj-open', providerSummary: 'foundry/gpt-5-mini', draftPrompt: '/debug', draftPromptVersion: 1 });
+      submit(debug.container);
+      await flush();
+      expect(document.body.textContent).toContain('0.1.0');
+      expect(document.body.textContent).toContain('/work/proj-open');
+      act(() => root?.unmount());
+      container?.remove();
+
+      const scored = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), projectRootPath: '/work/proj-open', draftPrompt: '/eval-review', draftPromptVersion: 1 });
+      submit(scored.container);
+      await flush();
+      expect(document.body.textContent).toContain('.codoptic/review-eval/cases');
+      vi.unstubAllGlobals();
+    });
+
+    it('saves the conversation as JSON from /export json', async () => {
+      const clicks: string[] = [];
+      vi.stubGlobal('URL', { createObjectURL: () => 'blob:export', revokeObjectURL: () => undefined });
+      const create = document.createElement.bind(document);
+      vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+        const node = create(tag);
+        if (tag === 'a') node.click = () => { clicks.push((node as HTMLAnchorElement).download); };
+        return node;
+      });
+      const session = { ...createSession(), messages: [{ id: 'user-1', role: 'user' as const, content: 'Fix login', createdAt: 1 }, { id: 'msg-1', role: 'assistant' as const, content: 'Fixed.', createdAt: 2 }] };
+      const { container } = renderPanel(vi.fn(), { session, sessions: [session], draftPrompt: '/export json', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(clicks).toEqual(['plan-session.json']);
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    });
+
+    it('starts a security review from /security-review', async () => {
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ id: 'rev-1' }));
+      vi.stubGlobal('fetch', fetch);
+      const { container } = renderPanel(vi.fn(), { isRunning: false, projectRootPath: '/work/proj-open', draftPrompt: '/security-review', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      const review = fetch.mock.calls.find((call) => String(call[0]).includes('/api/code-space/reviews'));
+      expect(review).toBeTruthy();
+      expect(JSON.parse(String((review![1] as RequestInit).body))).toMatchObject({ source: { kind: 'uncommitted' }, focus: 'security' });
+      vi.unstubAllGlobals();
+    });
+
+    it('opens the hooks dialog from /hooks', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ hooks: [{ event: 'PreToolUse', command: './guard.sh' }], trusted: false, problem: null, unrun: [] })));
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), projectRootPath: '/work/proj-open', draftPrompt: '/hooks', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(document.body.textContent).toContain('Commands this project runs around the agent');
+      expect(document.body.textContent).toContain('./guard.sh');
+      vi.unstubAllGlobals();
+    });
+
+    it('asks the agent to move the run from /cd', async () => {
+      const onSteer = vi.fn().mockResolvedValue({ ok: true });
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer, projectRootPath: '/work/proj-open', draftPrompt: '/cd agent-copy', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(onSteer).toHaveBeenCalledWith(expect.stringMatching(/session_move to agent-copy/), 'queue');
+    });
+
+    it('starts a review from /code-review the same way as /review', async () => {
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({ id: 'rev-1' }));
+      vi.stubGlobal('fetch', fetch);
+      const { container } = renderPanel(vi.fn(), { isRunning: false, projectRootPath: '/work/proj-open', draftPrompt: '/code-review', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(fetch.mock.calls.some((call) => String(call[0]).includes('/api/code-space/reviews'))).toBe(true);
+      vi.unstubAllGlobals();
+    });
+
+    it('opens the helpers dialog from /agents instead of the tasks pane', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => Response.json({ agents: [], projectTrusted: false })));
+      const onShowTasks = vi.fn();
+      const { container } = renderPanel(vi.fn(), { isRunning: true, onSteer: vi.fn(), onShowTasks, draftPrompt: '/agents', draftPromptVersion: 1 });
+      submit(container);
+      await flush();
+      expect(onShowTasks).not.toHaveBeenCalled();
+      expect(document.body.textContent).toContain('Named helpers the agent can start');
+      vi.unstubAllGlobals();
     });
 
     it('turns /subtask into a request for a background helper', async () => {
@@ -536,7 +709,7 @@ describe('AgentPanel', () => {
       const lost = { ...createSession(), status: 'interrupted' as const, connectionLost: true };
       const onReconnect = vi.fn();
       const { container } = renderPanel(vi.fn(), { session: lost, sessions: [lost], onReconnect });
-      const button = Array.from(container.querySelectorAll('button')).find((b) => b.textContent === 'Try again');
+      const button = Array.from(container.querySelectorAll('button')).find((b) => b.getAttribute('aria-label') === 'Try again' || b.textContent === 'Try again');
       expect(button).toBeTruthy();
       expect(container.textContent).toContain('Connection lost. The task may still be running.');
       act(() => button!.click());
@@ -546,10 +719,35 @@ describe('AgentPanel', () => {
     it('does not offer Try again for a run the server no longer has, or while a run is live', () => {
       const gone = { ...createSession(), status: 'interrupted' as const };
       const noFlag = renderPanel(vi.fn(), { session: gone, sessions: [gone], onReconnect: vi.fn() });
-      expect(noFlag.container.textContent).not.toContain('Try again');
+      expect(noFlag.container.querySelector('button[aria-label="Try again"]')).toBeNull();
       const lost = { ...createSession(), status: 'interrupted' as const, connectionLost: true };
       const running = renderPanel(vi.fn(), { session: lost, sessions: [lost], isRunning: true, onReconnect: vi.fn() });
-      expect(running.container.textContent).not.toContain('Try again');
+      expect(running.container.querySelector('button[aria-label="Try again"]')).toBeNull();
+    });
+
+    it('stops a running agent on Escape', () => {
+      const onCancelRun = vi.fn();
+      renderPanel(vi.fn(), { isRunning: true, onCancelRun, session: { ...createSession(), runInfo: { startedAt: Date.now() } as never } });
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(onCancelRun).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves Escape to an open command list', () => {
+      const onCancelRun = vi.fn();
+      renderPanel(vi.fn(), { isRunning: true, onCancelRun, session: { ...createSession(), runInfo: { startedAt: Date.now() } as never } });
+      const list = document.body.appendChild(document.createElement('div'));
+      list.setAttribute('role', 'listbox');
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(onCancelRun).not.toHaveBeenCalled();
+      list.remove();
+    });
+
+    it('opens the rewind question after two Escapes when nothing is running', () => {
+      const session = { ...createSession(), messages: [{ id: 'user-1', role: 'user' as const, content: 'Fix login', createdAt: 1 }, { id: 'msg-1', role: 'assistant' as const, content: 'Fixed.', createdAt: 2 }] };
+      renderPanel(vi.fn(), { session, sessions: [session] });
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      act(() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(document.body.textContent).toContain('Go back to your last message?');
     });
 
     it('shows a distinct reconnecting state', () => {

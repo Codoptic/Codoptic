@@ -3,7 +3,7 @@
 import { NoAnswer } from './NoAnswer';
 import { SavedLogins } from './SavedLogins';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { Check, Copy, Download, ExternalLink, FlaskConical, FolderOpen, MoreHorizontal, Plug, Star, Unplug } from 'lucide-react';
+import { Check, ChevronDown, Copy, Download, ExternalLink, FlaskConical, FolderOpen, MoreHorizontal, Plug, Star, Unplug } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import type { BrowserId, BrowserStatus, BrowsersView } from '@/lib/browser-bridge/types';
 
@@ -86,7 +86,7 @@ export function BrowsersSettings() {
                     if (await send(browser.id, { do: 'connect', browser: browser.id })) setGuide(browser.id as Chromium);
                   }}>Connect</Button>
                 )}
-                {browser.setUp && browser.id !== 'safari' && (!browser.connected || browser.extension !== view.extensionVersion) && guide !== browser.id && <Button onClick={() => setGuide(browser.id as Chromium)}>Show steps</Button>}
+                {browser.setUp && browser.id !== 'safari' && (!browser.connected || browser.extension !== view.extensionVersion) && guide !== browser.id && <IconButton icon={ChevronDown} label={`Show steps for ${browser.name}`} tip="Show steps" onClick={() => setGuide(browser.id as Chromium)} />}
                 {browser.setUp && (browser.connected) && <IconButton icon={FlaskConical} tone="good" label={`Test ${browser.name}`} tip="Open and read a sample page" busy={busy === `${browser.id}:test`} onClick={() => void send(browser.id, { do: 'test', browser: browser.id })} />}
                 {browser.setUp && (
                   <Menu

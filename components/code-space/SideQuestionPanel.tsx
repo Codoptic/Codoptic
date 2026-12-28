@@ -1,7 +1,8 @@
 'use client';
 
-import { ArrowUp, Check, ChevronRight, CornerUpRight, Eraser, MessageCircleQuestion, MessageSquarePlus } from 'lucide-react';
+import { ArrowUp, Check, CornerUpRight, Eraser, MessageCircleQuestion, MessageSquarePlus } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { IconButton } from '@/components/ui';
 import { parseSideFrames, type SideStreamEvent } from '@/lib/code-space/sideQuestionStream';
 import { useDiagramStore } from '@/lib/state/store';
@@ -72,6 +73,13 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
     };
   }, [runId]);
 
+  // Closing the panel stops an answer still arriving, as the comment above says.
+  useEffect(() => {
+    if (open) return;
+    controllers.current.forEach((controller) => controller.abort());
+    controllers.current.clear();
+  }, [open]);
+
   const patch = (id: string, change: (item: SideItem) => SideItem) =>
     setItems((current) => current.map((item) => (item.id === id ? change(item) : item)));
 
@@ -87,7 +95,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
     const history = items
       .filter((item) => item.status === 'done')
       .slice(-HISTORY_TURNS)
-      .map((item) => ({ question: item.question, answer: item.answer }));
+      .map((item) => ({ question: item.question, answer: item.answer.slice(0, 2_000) }));
     setItems((current) => [...current, { id, question, answer: '', status: 'streaming' as const }]);
     const controller = new AbortController();
     controllers.current.set(id, controller);
@@ -118,11 +126,11 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
       let buffer = '';
       for (;;) {
         const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
+        buffer += done ? `${decoder.decode()}\n\n` : decoder.decode(value, { stream: true });
         const parsed = parseSideFrames(buffer);
         buffer = parsed.rest;
         for (const event of parsed.events) apply(id, event);
+        if (done) break;
       }
       patch(id, (item) => (item.status === 'error' ? item : { ...item, status: 'done' }));
     } catch (error) {
@@ -199,12 +207,8 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
   return (
     <section ref={section} aria-label="Side questions about this run" className="text-[13px] leading-5">
       <div className="-ml-1 flex items-center">
-        <button type="button" title="Ask on the side (⌘;)" aria-keyshortcuts="Meta+; Control+;" aria-expanded={open} onClick={() => setOpen((current) => !current)} className="ui-row flex min-h-8 items-center gap-2 rounded-md px-1 text-ink-400 hover:text-ink-100">
-          <MessageCircleQuestion size={16} aria-hidden className="text-accent" />
-          Ask about this run
-          <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-        </button>
-        {open && items.length > 0 && <IconButton icon={Eraser} label="Clear side questions" size="sm" className="ml-auto" onClick={() => setItems([])} />}
+        <IconButton icon={MessageCircleQuestion} label="Ask about this run" tip="Ask on the side" shortcut="⌘;" aria-keyshortcuts="Meta+; Control+;" aria-expanded={open} pressed={open} onClick={() => setOpen((current) => !current)} />
+        {open && items.length > 0 && <IconButton icon={Eraser} label="Clear side questions" tip="Clear side questions" size="sm" className="ml-auto" onClick={() => setItems([])} />}
       </div>
 
       {open && (
@@ -215,8 +219,8 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
               {items.map((item) => (
                 <li key={item.id}>
                   <p className="font-medium text-ink-100">{item.question}</p>
-                  <div className="mt-1 whitespace-pre-wrap text-ink-200" aria-busy={item.status === 'streaming'}>
-                    {item.answer || (item.status === 'streaming' ? 'Answering…' : '')}
+                  <div className="mt-1 text-ink-200" aria-busy={item.status === 'streaming'}>
+                    {item.status === 'done' && item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.answer || (item.status === 'streaming' ? 'Answering…' : ''))}
                   </div>
                   {item.status === 'error' && <p role="alert" className="mt-1 text-danger">{item.error}</p>}
                   {item.source === 'saved' && <p className="mt-1 text-ink-400">The run has ended, so this answer uses the saved conversation.</p>}
@@ -244,7 +248,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
               placeholder="For example: why did it change that file?"
               className="h-10 min-w-0 flex-1 bg-transparent text-ink-100 placeholder:text-ink-500 focus:outline-none"
             />
-            <IconButton icon={ArrowUp} type="submit" label="Ask" tone="go" size="sm" disabled={!draft.trim()} />
+            <IconButton icon={ArrowUp} type="submit" label="Ask" tip="Ask" tone="go" size="sm" disabled={!draft.trim()} />
           </form>
         </div>
       )}

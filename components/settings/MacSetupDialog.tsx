@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Circle, ExternalLink, LoaderCircle, RotateCcw, SkipForward } from 'lucide-react';
-import { Button, Dialog } from '@/components/ui';
+import { Button, Dialog, IconButton } from '@/components/ui';
 import type { MacControlView } from '@/lib/mac-control/helper';
 
 type Permission = 'accessibility' | 'screen';
@@ -105,7 +105,7 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
                   <div className="mt-2 grid gap-2">
                     <p className="text-[13px] leading-5 text-ink-200">Turn on <strong>Codoptic</strong> under {item.page}. Not listed? Press + and choose it in Applications. {item.what === 'screen' ? 'Then press I turned it on: it has to start again to notice.' : 'This step then ticks itself.'}</p>
                     <div className="-ml-3.5 flex flex-wrap gap-2">
-                      <Button icon={ExternalLink} tone="go" disabled={busy} onClick={() => void act({ do: 'allow', what: item.what })}>Open System Settings again</Button>
+                      <IconButton icon={ExternalLink} tone="go" disabled={busy} onClick={() => void act({ do: 'allow', what: item.what })} label="Open System Settings again" tip="Open System Settings again" />
                       {item.what === 'screen' && <Button icon={RotateCcw} tone="go" disabled={busy} onClick={() => void act({ do: 'restart' })}>I turned it on</Button>}
                     </div>
                   </div>
@@ -119,7 +119,7 @@ export function MacSetupDialog({ need, onDone, onClose }: { need?: Permission; o
       {error && (
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <p role="alert" className="min-w-0 flex-1 text-[13px] leading-5 text-danger">{error}</p>
-          <Button icon={RotateCcw} disabled={busy} onClick={() => void act({ do: 'on' })}>Try again</Button>
+          <IconButton icon={RotateCcw} tone="warn" label="Try again" tip="Add the Codoptic app again" disabled={busy} onClick={() => void act({ do: 'on' })} />
         </div>
       )}
     </Dialog>

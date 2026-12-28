@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, Copy, Eye, EyeOff, RefreshCw, Wifi } from 'lucide-react';
-import { Button, IconButton, Switch } from '@/components/ui';
+import { IconButton, Switch } from '@/components/ui';
 import { useDiagramStore } from '@/lib/state/store';
 import {
   DEFAULT_LOCAL_BASE_URL,
@@ -121,7 +121,7 @@ export function LocalModelSettings() {
       <div>
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
           <h4 className="text-sm font-medium text-ink-100">Servers found</h4>
-          <Button icon={RefreshCw} onClick={scan} disabled={scanning}>{scanning ? 'Looking…' : 'Scan again'}</Button>
+          <IconButton icon={RefreshCw} label="Scan again" tip="Scan again" busy={scanning} disabled={scanning} onClick={scan} />
         </div>
         {servers.length > 0 ? (
           <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -368,7 +368,7 @@ function Suggestions({ runtime, onUse }: { runtime: RuntimeId; onUse: (modelId: 
                 </p>
               </>
             )}
-            <Button icon={RefreshCw} onClick={load}>Try again</Button>
+            <IconButton icon={RefreshCw} tone="warn" label="Try again" tip="Try again" onClick={load} />
           </>
         )}
         {result?.ok && (

@@ -566,7 +566,7 @@ export function CodeSpaceWorkspace() {
   // Branch from here: a new conversation with the messages up to the chosen one, and the agent's saved memory cut
   // at the same point. Project files are not touched and the original conversation is left as it was.
   const handleBranchFromMessage = useCallback(
-    async (messageId: string, from: CodeSpaceAgentSession | null = activeSession) => {
+    async (messageId: string, from: CodeSpaceAgentSession | null = activeSession, name?: string) => {
       const original = from ? sessionStore.sessionsRef.current.find((item) => item.id === from.id) ?? from : null;
       if (!original) return;
       const plan = planBranch(original, messageId);
@@ -593,11 +593,14 @@ export function CodeSpaceWorkspace() {
         return;
       }
       const branch = buildBranchSession({ original, cutIndex: plan.cutIndex, id, now: Date.now(), carriedMemory });
+      const title = name?.trim();
+      if (title) branch.title = title;
       sessionStore.updateSession(branch);
+      if (title) void changeConversationList({ action: 'rename', sessionId: branch.id, title }).then(lookAgain, (err: Error) => setError(err.message));
       if (branch.projectId) setActiveProjectId(branch.projectId);
       setActiveSessionId(branch.id);
     },
-    [activeSession, sessionStore, setActiveProjectId, setActiveSessionId],
+    [activeSession, lookAgain, sessionStore, setActiveProjectId, setActiveSessionId],
   );
   const forkSession = (session: CodeSpaceAgentSession) => {
     const from = [...session.messages].reverse().find((message) => message.role === 'assistant' && planBranch(session, message.id).ok);
@@ -690,11 +693,15 @@ export function CodeSpaceWorkspace() {
         event.preventDefault();
         setBottomActiveTab('terminal');
         showWork('terminal');
+      } else if (key === 't' && event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault();
+        if (rightVisible && workTab === 'tasks') setRightVisible(false);
+        else showWork('tasks');
       }
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [saveActiveFile, showWork, toggleSessions]);
+  }, [rightVisible, saveActiveFile, showWork, toggleSessions, workTab]);
 
   const onEditorMount: OnMount = (editorInstance, monaco) => {
     editorRef.current = editorInstance as Monaco.editor.IStandaloneCodeEditor;
@@ -1032,7 +1039,7 @@ export function CodeSpaceWorkspace() {
           onRemoveQueued={agentRun.handleRemoveQueued}
           onClarifyingAnswersChange={handleClarifyingAnswersChange}
           onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
-          onBranchFromMessage={(messageId) => void handleBranchFromMessage(messageId)}
+          onBranchFromMessage={(messageId, name) => void handleBranchFromMessage(messageId, activeSession, name)}
           onCancelRun={() => void agentRun.handleCancelRun()}
           onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
           onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}

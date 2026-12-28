@@ -41,6 +41,12 @@
   /* The backgrounds of added and removed lines. */
   --rl-added: rgb(var(--accent-cool) / 0.16);
   --rl-removed: rgb(var(--danger) / 0.16);
+  /* The usage calendar: no use, then four steps of one green, as a contribution calendar reads. */
+  --heat-0: 36 41 57;
+  --heat-1: 14 68 41;
+  --heat-2: 0 109 50;
+  --heat-3: 38 166 65;
+  --heat-4: 57 211 83;
 }
 
 [data-theme='light'] {
@@ -72,6 +78,11 @@
   /* The backgrounds of added and removed lines. */
   --rl-added: rgb(var(--accent-cool) / 0.16);
   --rl-removed: rgb(var(--danger) / 0.16);
+  --heat-0: 228 231 238;
+  --heat-1: 155 233 168;
+  --heat-2: 64 196 99;
+  --heat-3: 48 161 78;
+  --heat-4: 33 110 57;
 }
 
 html,

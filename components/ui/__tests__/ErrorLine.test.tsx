@@ -39,7 +39,7 @@ describe('ErrorLine', () => {
     const onRetry = vi.fn();
     const el = render(<ErrorLine message="Could not load." onRetry={onRetry} />);
     const button = el.querySelector('button')!;
-    expect(button.textContent).toContain('Try again');
+    expect(button.getAttribute('aria-label')).toBe('Try again');
     act(() => button.click());
     expect(onRetry).toHaveBeenCalledTimes(1);
   });

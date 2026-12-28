@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import type { SearchSettingsView } from '@/lib/search/store';
-import { Check, CircleAlert, Download, FlaskConical, KeyRound, Play, Plus, Save, Send, Square, Trash2, X } from 'lucide-react';
+import { Check, CircleAlert, Download, FlaskConical, KeyRound, Play, Plus, Save, Square, Trash2, X } from 'lucide-react';
 import { Button, Field, IconButton, Switch, field } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 
@@ -242,9 +242,7 @@ export function SearchSettings() {
         />
         {view.duckduckgo && (
           <div className="flex flex-wrap items-center gap-3">
-            <Button icon={Send} disabled={busy !== null} busy={busy === 'duckduckgo'} onClick={() => void test('duckduckgo')}>
-              Test
-            </Button>
+            <IconButton icon={FlaskConical} busy={busy === 'duckduckgo'} label="Test DuckDuckGo with one search" disabled={busy !== null} onClick={() => void test('duckduckgo')} />
           </div>
         )}
         <Say result={result.duckduckgo ?? null} />

@@ -15,4 +15,11 @@ describe('live narration in the chat', () => {
     const feed = env.getSession().messages.map((m) => `${m.role}:${m.content}`);
     expect(feed).toEqual(['assistant:Reading the config.', 'tool:Started read_file: {\n "path": "a.ts"\n}', 'assistant:Fixed it.']);
   });
+
+  it('names the conversation when session_rename finishes', () => {
+    const env = makeEnv();
+    handleAgentEvent({ type: 'tool_start', toolCallId: 'r1', tool: 'session_rename', input: { title: 'Login work' } }, env.deps, env.state);
+    handleAgentEvent({ type: 'tool_result', toolCallId: 'r1', tool: 'session_rename', output: 'Named this conversation: Login work', durationMs: 4 }, env.deps, env.state);
+    expect(env.getSession().title).toBe('Login work');
+  });
 });

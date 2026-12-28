@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Eye, EyeOff, ShieldCheck } from 'lucide-react';
-import { Button, IconButton } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { useServerKeys } from './useServerKeys';
 import { LocalModelSettings } from './LocalModelSettings';
 import { getProviderDefaultModel, providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
@@ -127,9 +127,7 @@ export function ModelsSettings() {
           {shown.length === 0 && <li className="text-sm text-ink-400">No provider matches “{query}”.</li>}
         </ul>
         {!needle && onServer && others.length > 0 && (
-          <Button icon={showOthers ? ChevronUp : ChevronDown} aria-expanded={showOthers} onClick={() => setShowOthers((value) => !value)}>
-            {showOthers ? 'Show fewer' : `${others.length} more providers`}
-          </Button>
+          <IconButton icon={showOthers ? ChevronUp : ChevronDown} aria-expanded={showOthers} label={showOthers ? 'Show fewer providers' : `Show ${others.length} more providers`} tip={showOthers ? 'Show fewer' : `${others.length} more`} onClick={() => setShowOthers((value) => !value)} />
         )}
       </section>
 

@@ -149,8 +149,7 @@ describe('SideQuestionPanel', () => {
     act(() => buttonWith('Ask about this run').click());
     await ask('Still going?');
     expect(signal?.aborted).toBe(false);
-    act(() => root!.unmount());
-    root = null;
+    act(() => buttonWith('Ask about this run').click());
     expect(signal?.aborted).toBe(true);
   });
 

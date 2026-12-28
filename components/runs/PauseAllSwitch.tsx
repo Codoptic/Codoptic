@@ -1,8 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { Pause, Play, RotateCw } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
 
 /** Holds every run and schedule at a safe point. While it is on it says so in words, because nothing will move until it is off. */
 export function PauseAllSwitch() {
@@ -53,7 +53,7 @@ export function PauseAllSwitch() {
       {problem ? (
         <p role="alert" className="flex flex-wrap items-center gap-x-3 text-danger">
           <span>{problem}</span>
-          <Button onClick={read}>Try again</Button>
+          <IconButton icon={RotateCw} tone="warn" label="Try again" tip="Try again" onClick={read} />
         </p>
       ) : null}
     </div>

@@ -58,11 +58,11 @@ describe('TasksPane', () => {
     const open = vi.fn();
     await show(board({
       running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' }), row({ id: 'run:1', kind: 'run', title: 'Docs', sessionId: 's9' })],
-      read: async (id) => (id === 'helper:1' ? { text: 'Check links', steps: [{ kind: 'said', text: 'Reading the README.' }, { kind: 'did', text: 'read_file README.md', detail: 'hello' }] } : { text: 'Working' }),
+      read: async (id) => (id === 'helper:1' ? { text: 'Check links', steps: [{ kind: 'said', text: 'Reading the README.' }, { kind: 'did', text: 'Read README.md', detail: 'hello' }] } : { text: 'Working' }),
     }), open);
     await press('Check links');
     expect(container.textContent).toContain('Reading the README.');
-    expect(container.textContent).toContain('read_file README.md');
+    expect(container.textContent).toContain('Read README.md');
     await press('Docs');
     await press('Open its conversation');
     expect(open).toHaveBeenCalledWith('s9');

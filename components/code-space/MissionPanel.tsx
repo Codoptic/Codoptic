@@ -3,7 +3,7 @@
 import { ChevronDown, FileText } from 'lucide-react';
 import { useId, useState } from 'react';
 import { MissionSections } from '@/components/mission/MissionSections';
-import { Button } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { closedLine, pointCounts } from '@/lib/code-space/client/missionFacts';
 import { formatDuration, GOAL_STATUS_TEXT, type RunGoal } from '@/lib/code-space/runInfo';
 
@@ -40,7 +40,7 @@ export function MissionPanel({ goal, onOpenFile }: { goal: RunGoal; onOpenFile?:
         <div id={regionId} className="space-y-4 pt-2">
           <div className="flex flex-wrap items-center gap-2">
             {mission.file && onOpenFile ? (
-              <Button icon={FileText} onClick={() => onOpenFile(mission.file!)}>Open the mission document</Button>
+              <IconButton icon={FileText} tone="go" label="Open the mission document" tip="Open the mission document" onClick={() => onOpenFile(mission.file!)} />
             ) : (
               <p className="text-[13px] leading-5 text-ink-400">The mission is not in the project folder, so there is no document to open.</p>
             )}

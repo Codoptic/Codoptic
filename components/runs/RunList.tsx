@@ -234,7 +234,7 @@ export function FinishedRuns({ runs, now, busy, act }: { runs: BoardRun[]; now: 
           ))}
           {left > 0 && (
             <div className="border-t border-ink-700 pt-3">
-              <Button onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, left)} more</Button>
+              <IconButton icon={ChevronDown} label={`Show ${Math.min(PAGE, left)} more`} tip={`Show ${Math.min(PAGE, left)} more`} onClick={() => setShown(shown + PAGE)} />
             </div>
           )}
         </>

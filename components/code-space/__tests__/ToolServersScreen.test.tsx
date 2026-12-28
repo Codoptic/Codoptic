@@ -81,9 +81,9 @@ describe('ToolServersScreen', () => {
       return Response.json({ servers: [waiting], findings: [], plugins: [] });
     }));
     const screen = await render();
-    const button = (word: string) => Array.from(screen.querySelectorAll('button')).find((item) => item.textContent?.trim() === word);
+    const button = (word: string) => Array.from(screen.querySelectorAll('button')).find((item) => (item.getAttribute('aria-label') ?? item.textContent?.trim()) === word || item.textContent?.trim() === word);
     expect(button('Approve')).toBeUndefined();
-    await act(async () => button('Review')!.click());
+    await act(async () => button('Review desk')!.click());
     expect(screen.textContent).toContain('Command: node desk.mjs');
     await act(async () => button('Approve')!.click());
     expect(sent).toEqual([{ action: 'approve', projectRoot: '/work/project', name: 'desk', fingerprint: 'b'.repeat(64) }]);
@@ -92,7 +92,7 @@ describe('ToolServersScreen', () => {
   it('shows Sign in for a remote server that needs it, and Sign out for one that is signed in', async () => {
     const screen = await render();
     const buttons = Array.from(screen.querySelectorAll('button')).map((button) => button.getAttribute('aria-label') ?? button.textContent?.trim());
-    expect(buttons).toContain('Sign in');
+    expect(buttons).toContain('Sign in to wiki');
     expect(buttons).toContain('Sign out of docs');
   });
 
@@ -101,7 +101,7 @@ describe('ToolServersScreen', () => {
     vi.stubGlobal('open', open);
     const screen = await render();
     expect(open).not.toHaveBeenCalled();
-    const signIn = Array.from(screen.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Sign in' && button.closest('[data-state="needs_sign_in"]'));
+    const signIn = Array.from(screen.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Sign in to wiki' && button.closest('[data-state="needs_sign_in"]'));
     await act(async () => {
       signIn?.click();
     });
@@ -146,7 +146,7 @@ describe('ToolServersScreen', () => {
     expect(screen.textContent).not.toContain('None yet');
     const alert = screen.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('could not be read');
-    expect(Array.from(screen.querySelectorAll('button')).some((button) => button.textContent?.includes('Try again'))).toBe(true);
+    expect(Array.from(screen.querySelectorAll('button')).some((button) => button.getAttribute('aria-label') === 'Try again' || button.textContent?.includes('Try again'))).toBe(true);
   });
 
   it('says when the plugin list failed to load, instead of showing nothing', async () => {

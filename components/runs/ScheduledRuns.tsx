@@ -4,7 +4,7 @@ import { useId, useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ScheduleView } from '@/lib/code-space/runtime/schedules/store';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { useDiagramStore } from '@/lib/state/store';
-import { CalendarClock, CalendarPlus, CircleAlert, Pause, Pencil, Play, Trash2 } from 'lucide-react';
+import { CalendarClock, CalendarPlus, CircleAlert, Pause, Pencil, Play, RotateCw, Trash2 } from 'lucide-react';
 import { Button, Dialog, Field, IconButton, field } from '@/components/ui';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { createSchedule, deleteSchedule, readSchedules, runScheduleNow, updateSchedule, type ScheduleBody } from './schedulesApi';
@@ -163,7 +163,7 @@ export function ScheduledRuns({ projects, onAttention }: { projects: ProjectChoi
 
       {projects.length === 0 && <p className="text-[13px] text-ink-400">Open a project in Code Space first, then you can schedule runs for it.</p>}
       {(loadError || message) && (
-        <StatePanel Icon={CircleAlert} tone="danger" title={message ? 'That did not work' : 'The schedules could not be read'} action={<Button onClick={() => { setMessage(null); void reload(); }}>Try again</Button>}>
+        <StatePanel Icon={CircleAlert} tone="danger" title={message ? 'That did not work' : 'The schedules could not be read'} action={<IconButton icon={RotateCw} tone="warn" label="Try again" tip="Try again" onClick={() => { setMessage(null); void reload(); }} />}>
           {message ?? loadError}
         </StatePanel>
       )}

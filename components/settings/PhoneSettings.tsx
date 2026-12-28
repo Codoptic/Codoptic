@@ -87,7 +87,7 @@ export function PhoneSettings() {
         <li>What the phone shows passes through Cloudflare, which handles the encrypted connection.</li>
       </ul>
       {pairing && (
-        <Dialog title="Pair a phone" description={`Works once, until ${new Date(pairing.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}.`} onClose={() => setPairing(null)} width={420} actions={<Button icon={Copy} onClick={() => void navigator.clipboard.writeText(pairing.link).catch(() => setError('The link could not be copied.'))}>Copy the link</Button>}>
+        <Dialog title="Pair a phone" description={`Works once, until ${new Date(pairing.expiresAt).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' })}.`} onClose={() => setPairing(null)} width={420} actions={<IconButton icon={Copy} label="Copy the link" tip="Copy the link" onClick={() => void navigator.clipboard.writeText(pairing.link).catch(() => setError('The link could not be copied.'))} />}>
           <p className="mb-4 text-sm leading-6">Open the link on your phone. Whoever opens it first is paired.</p>
           <div role="img" aria-label="QR code with the pairing link" className="mx-auto w-full max-w-[280px] rounded-lg bg-white p-2 [&_svg]:block [&_svg]:h-auto [&_svg]:w-full" dangerouslySetInnerHTML={{ __html: pairing.qr }} />
         </Dialog>

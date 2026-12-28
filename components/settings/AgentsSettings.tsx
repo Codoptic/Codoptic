@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { Check, Copy, Plus, Trash2 } from 'lucide-react';
+import { Check, Copy, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { AgentMark } from '@/components/agents/AgentMark';
 import { AgeNote, WindowMeter } from '@/components/agents/AllowanceMeter';
 import { useAgentViews } from '@/components/agents/useAgentViews';
@@ -55,10 +55,10 @@ function AgentSection({ id, view, now, checking, recheck, remove }: { id: Outsid
           </div>
         </div>
       ) : null}
-      {needsSignIn || view.broken || !view.installed ? (
-        <Button tone="go" busy={checking} disabled={checking} onClick={() => void recheck()}>
-          {needsSignIn ? 'I signed in' : 'Check again'}
-        </Button>
+      {needsSignIn ? (
+        <Button tone="go" busy={checking} disabled={checking} onClick={() => void recheck()}>I signed in</Button>
+      ) : view.broken || !view.installed ? (
+        <IconButton icon={RefreshCw} tone="go" busy={checking} disabled={checking} label="Check again" tip="Ask the programs again" onClick={() => void recheck()} />
       ) : null}
 
       {view.allowance ? (
@@ -119,7 +119,7 @@ export function AgentsSettings() {
       {failed ? (
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-[13px] leading-5 text-danger">Codoptic could not check the programs.</p>
-          <Button busy={checking} disabled={checking} onClick={() => void recheck()}>Check again</Button>
+          <IconButton icon={RefreshCw} tone="go" busy={checking} disabled={checking} label="Check again" tip="Ask the programs again" onClick={() => void recheck()} />
         </div>
       ) : null}
       {!views && !failed ? <p className="text-[13px] leading-5 text-ink-400">Checking the programs. This can take a few seconds.</p> : null}
@@ -131,7 +131,7 @@ export function AgentsSettings() {
         <section aria-labelledby="missing-agents-heading" className="space-y-2 border-t border-ink-700 pt-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id="missing-agents-heading" className="text-sm font-medium text-ink-100">Not on this Mac</h3>
-            <Button busy={checking} disabled={checking} onClick={() => void recheck()}>Check again</Button>
+            <IconButton icon={RefreshCw} tone="go" busy={checking} disabled={checking} label="Check again" tip="Ask the programs again" onClick={() => void recheck()} />
           </div>
           <ul className="flex flex-wrap gap-x-1 gap-y-1">
             {missing.map((id) => (

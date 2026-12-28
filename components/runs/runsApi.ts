@@ -145,7 +145,7 @@ export const approveCall = (callId: string, scope: 'once' | 'session') => call(`
 export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
 export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
 export const changeWake = (sessionId: string, action: 'wake' | 'cancel') => call('/api/code-space/wakes', post({ sessionId, do: action }));
-export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
+export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice; focus?: 'security' }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
 export const stopReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { method: 'DELETE' });
 export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });
 export const readTryDiff = (comparisonId: string, index: number) => call<{ diff: string; cut: boolean }>(`/api/code-space/comparisons/${id(comparisonId)}?try=${index}`);

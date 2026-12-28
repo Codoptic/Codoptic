@@ -143,6 +143,11 @@ function AboutSection() {
     <div className="space-y-3 text-sm text-ink-300">
       <p>Runs on this computer. Repository files stay here.</p>
       <p>Code goes only to the model provider you chose. Alerts and the phone link send run text through the services you set up.</p>
+      <section aria-labelledby="about-authorship" className="space-y-1 border-t border-ink-700 pt-4">
+        <h3 id="about-authorship" className="text-sm font-semibold text-ink-100">Acknowledgement of authorship</h3>
+        <p>Codoptic is designed and built by Liam Le (Lelekhoa1812).</p>
+        <p>© 2026. Released under the MIT licence. The open-source packages it uses keep their own licences.</p>
+      </section>
     </div>
   );
 }

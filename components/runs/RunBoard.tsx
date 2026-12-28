@@ -1,9 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, CalendarClock, CircleAlert, FileSearch, GitCompare, ListChecks, Search, WifiOff } from 'lucide-react';
+import { Activity, BookOpen, CalendarClock, CircleAlert, FileSearch, FilterX, GitCompare, ListChecks, RotateCw, Search, WifiOff } from 'lucide-react';
 import { PauseAllSwitch } from './PauseAllSwitch';
-import { Button, Segmented, field } from '@/components/ui';
+import { IconButton, Segmented, field } from '@/components/ui';
 import { ComparisonsPanel } from './Comparisons';
 import { FinishedRuns, RunGroup, type Act } from './RunList';
 import { ReviewsPanel } from './Reviews';
@@ -161,7 +161,7 @@ export function RunBoard() {
       }
       if (loadError) {
         return (
-          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be read" action={<Button onClick={refresh}>Try again</Button>}>
+          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be read" action={<IconButton icon={RotateCw} tone="warn" label="Try again" tip="Try again" onClick={refresh} />}>
             {loadError}
           </StatePanel>
         );
@@ -184,12 +184,12 @@ export function RunBoard() {
           </p>
         )}
         {loadError && (
-          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be refreshed" action={<Button onClick={refresh}>Try again</Button>}>
+          <StatePanel Icon={CircleAlert} tone="danger" title="The board could not be refreshed" action={<IconButton icon={RotateCw} tone="warn" label="Try again" tip="Try again" onClick={refresh} />}>
             {loadError} The list below is the last one read.
           </StatePanel>
         )}
         {visible.length === 0 ? (
-          <StatePanel Icon={Search} title="No runs match these filters" action={<Button onClick={clearFilters}>Clear filters</Button>} />
+          <StatePanel Icon={Search} title="No runs match these filters" action={<IconButton icon={FilterX} label="Clear filters" tip="Clear filters" onClick={clearFilters} />} />
         ) : (
           <>
             <RunGroup title="Needs you" runs={waiting} now={now} busy={busy} act={act} />
@@ -199,7 +199,7 @@ export function RunBoard() {
         )}
         {filtering && visible.length > 0 && (
           <p className="text-[13px] text-ink-400">
-            Showing {visible.length} of {runs.length} runs. <button type="button" onClick={clearFilters} className="underline underline-offset-4 hover:text-ink-100">Clear filters</button>
+            Showing {visible.length} of {runs.length} runs. <IconButton icon={FilterX} size="sm" label="Clear filters" tip="Clear filters" onClick={clearFilters} />
           </p>
         )}
       </div>
