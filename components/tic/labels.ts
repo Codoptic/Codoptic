@@ -1,6 +1,72 @@
 /** Words and small helpers the Tic screens share. Plain, short words: these are read by the person. */
-import type { TicColour, Via } from '@/lib/tic/types';
+import type { ActionKind } from '@/lib/tic/policy';
+import type { AuditRow, TicColour, Via } from '@/lib/tic/types';
 import type { RoutineRun } from '@/lib/tic/types';
+
+/** The short label on an approval: what kind of thing it will do. */
+export const KIND_WORDS: Record<ActionKind, string> = {
+  send: 'Send',
+  delete: 'Delete',
+  buy: 'Buy',
+  share: 'Share',
+  reach: 'Open',
+  read: 'Run',
+  note: 'Run',
+  remember: 'Remember',
+  routine: 'Schedule',
+  change: 'Change',
+  never: 'Run',
+};
+
+export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
+  free: 'No ask needed',
+  rule: 'By a rule',
+  approval: 'Your yes',
+  refused: 'Refused',
+};
+
+const TOOL_WORDS: Record<string, string> = {
+  browse_click: 'Clicked on a web page',
+  browse_fill: 'Filled in a web form',
+  browse_open: 'Opened a web page',
+  browse_read: 'Read a web page',
+  calendar_add: 'Added a calendar event',
+  calendar_delete: 'Deleted a calendar event',
+  calendar_events: 'Looked at calendar events',
+  gcal_add: 'Added a calendar event',
+  gcal_delete: 'Deleted a calendar event',
+  gcal_events: 'Looked at calendar events',
+  contacts_find: 'Looked up a contact',
+  drive_read: 'Read a Drive file',
+  drive_search: 'Searched Drive',
+  gmail_draft: 'Wrote an email draft',
+  gmail_read: 'Read an email',
+  gmail_search: 'Searched email',
+  gmail_send: 'Sent an email',
+  mail_read: 'Read an email',
+  mail_search: 'Searched email',
+  mail_send: 'Sent an email',
+  mac_act: 'Used an app on this Mac',
+  mac_apps: 'Listed apps on this Mac',
+  mac_look: 'Looked at this Mac',
+  note_create: 'Made a note',
+  notes_search: 'Searched notes',
+  reminder_add: 'Set a reminder',
+  create_reminder: 'Set a reminder',
+  reminder_done: 'Marked a reminder done',
+  reminders_list: 'Looked at reminders',
+  create_routine: 'Set a routine',
+  list_routines: 'Looked at routines',
+  remove_routine: 'Removed a routine',
+};
+
+/** A tool's name in plain words. An unknown tool gets its name tidied, never shown raw with its underscores. */
+export function toolWords(tool: string): string {
+  const known = TOOL_WORDS[tool];
+  if (known) return known;
+  const words = tool.replace(/[_.]+/g, ' ').trim();
+  return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Did something';
+}
 
 export const COLOURS: Record<TicColour, { hex: string; word: string }> = {
   blue: { hex: '#7d95ff', word: 'Blue' },

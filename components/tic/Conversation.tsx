@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { Button } from '@/components/ui';
 import { Words } from '@/components/phone/parts';
 import type { Approval, Entry } from '@/lib/tic/types';
-import { clockOf, EXAMPLES, VIA_WORDS } from './labels';
+import { clockOf, EXAMPLES, KIND_WORDS, VIA_WORDS } from './labels';
 
 /** What the person sees above the box: who decides what. Shown on every Tic, so it is never a surprise. */
 export const TRUST_LINE = 'Tic asks before it acts. Private mail and messages are read only on this Mac.';
@@ -97,13 +97,20 @@ function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approv
   const lock = busy || disabled;
   return (
     <section role="group" aria-label="Waiting for your yes" className="rounded-2xl border border-warn/60 bg-warn/10 p-4">
-      <p className="text-[13px] font-semibold text-warn">Waiting for your yes</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-md border border-warn/60 px-2 py-0.5 text-[13px] font-semibold leading-5 text-warn">{KIND_WORDS[approval.kind]}</span>
+        <p className="text-[13px] font-semibold text-warn">Waiting for your yes</p>
+      </div>
       <p className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
       <p className="mt-2 text-[15px] leading-6 text-ink-300"><span className="font-medium text-ink-200">Why: </span>{approval.why}</p>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled} onClick={() => onAnswer(approval, true, false)}>Approve</Button>
         <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
-        {approval.canRemember && <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock} onClick={() => onAnswer(approval, true, true)}>Always for this</Button>}
+        {approval.canRemember && (
+          <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock} onClick={() => onAnswer(approval, true, true)}>
+            <span className="min-w-0 truncate">{approval.target ? `Always for ${approval.target}` : 'Always for this'}</span>
+          </Button>
+        )}
       </div>
     </section>
   );

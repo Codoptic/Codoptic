@@ -8,6 +8,7 @@ import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { detectServers } from '@/lib/local-models/probe';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { TicModel } from './loop';
+import { TIC_USAGE_PROJECT } from './types';
 
 /** Where this Mac's own model is served, if the person named one. */
 export interface LocalChoice { endpoint?: string; model?: string }
@@ -48,7 +49,7 @@ export function ticModel({ local, cloud, onDelta }: ModelChoice): TicModel {
     // Checked here too, not only where the session is found: private words never leave this Mac.
     if (!session || (facts.private && !LOOPBACK.test(session.endpoint ?? ''))) throw new NoLocalModel();
     let turn: AssistantTurn | null = null;
-    for await (const event of chatTurnWithToolsStream(session, messages, tools, { signal, usage: { kind: 'chat', agent: 'codoptic', project: 'Tic' } })) {
+    for await (const event of chatTurnWithToolsStream(session, messages, tools, { signal, usage: { kind: 'chat', agent: 'codoptic', project: TIC_USAGE_PROJECT } })) {
       if (event.type === 'text_delta') onDelta?.(event.delta);
       if (event.type === 'final') turn = event.turn;
     }

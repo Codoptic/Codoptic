@@ -383,7 +383,7 @@ async function pass(state: SchedulerState): Promise<number | null> {
   for (const tic of await listTics()) {
     try {
       const settings = await readSettings(tic.id);
-      const claimed = await claimDue(tic.id, now, paused, settings);
+      const claimed = await claimDue(tic.id, now, paused || Boolean(settings.paused), settings);
       for (const routine of claimed.launch) track(state, executeRun(tic.id, routine, state.run).then(() => undefined));
       if (claimed.wake !== null) wake = wake === null ? claimed.wake : Math.min(wake, claimed.wake);
     } catch (error) {

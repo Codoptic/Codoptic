@@ -9,6 +9,7 @@ import { appendEntry, inTurn, listTics, newId, readState, readThread, updateStat
 import type { TicTool, ToolAction } from './tool';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via } from './types';
 import { writeAudit } from './audit';
+import { readSettings } from './settings';
 
 export const MAX_STEPS = 16;
 
@@ -21,6 +22,8 @@ export interface TicDeps {
   now?: () => number;
   /** Told when something is waiting for the person, so it can reach their phone. */
   onWaiting?: (ticId: string, approval: Approval) => void;
+  /** Tokens Tic has used today. Checked against the person's daily limit before each model call. */
+  tokensToday?: () => number;
 }
 
 export interface Incoming {
@@ -72,20 +75,31 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal) {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string) {
   let outcome;
-  const held = factsOf(segment(await readThread(ticId))).private;
-  const before = held ? ids(await readState(ticId)) : null;
+  const facts = factsOf(segment(await readThread(ticId)));
+  const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: held, seen: action.seen });
+    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, seen: action.seen });
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
   }
-  // Whatever was written down while private data was in play is private, whether or not the tool said so.
-  if (before) await updateState(ticId, (state) => { for (const item of [...state.memory, ...state.tasks]) if (!before.has(item.id)) item.private = true; });
+  // Whatever was written down while private data was in play is private, and a memory written while other people's
+  // words were in play is from outside, whether or not the tool said so.
+  if (facts.private || facts.untrusted) {
+    await updateState(ticId, (state) => {
+      for (const item of [...state.memory, ...state.tasks]) if (!before.has(item.id) && facts.private) item.private = true;
+      for (const item of state.memory) if (!before.has(item.id) && facts.untrusted) item.origin = 'outside';
+    });
+  }
   // Looking leaves no record: the log is of what changed something or left this Mac.
-  if (action.kind !== 'read' && action.kind !== 'note') await writeAudit(ticId, { at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: !outcome.failed });
+  if (action.kind !== 'read' && action.kind !== 'note') {
+    await writeAudit(ticId, {
+      at: Date.now(), tool: tool.spec.name, kind: action.kind, target: action.target, by, digest: actionDigest(tool.spec.name, input), ok: !outcome.failed,
+      ...(by === 'approval' && approvalId ? { approvalId } : {}),
+    });
+  }
   return outcome;
 }
 
@@ -110,9 +124,15 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const facts = factsOf(talk);
     const state = await readState(ticId);
     // Memory and tasks that came from private things go only where private things may go.
-    const memory = state.memory.filter((item) => facts.private || !item.private);
+    // Memories from outside wait for the person to confirm them, so they are not put in the prompt.
+    const memory = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private));
     const tasks = state.tasks.filter((task) => facts.private || !task.private);
     const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks });
+    // A daily limit stops the model before it is called; approvals already given have run by now.
+    const { dailyTokens } = await readSettings(ticId);
+    if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
+      return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s limit of ${dailyTokens.toLocaleString('en-AU')} tokens, so it has stopped until it resets at midnight.` });
+    }
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     if (wordsOnly) turn.toolCalls = [];
     last = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
@@ -187,7 +207,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
-    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';

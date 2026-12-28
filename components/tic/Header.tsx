@@ -1,11 +1,11 @@
 'use client';
 
-import { CalendarClock, Brain, ChevronDown, ListChecks, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
+import { CalendarClock, Brain, ChevronDown, ListChecks, Pause, Play, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
 import { IconButton, Menu } from '@/components/ui';
 import type { TicProfile } from '@/lib/tic/types';
 import { COLOURS } from './labels';
 
-export type PanelTab = 'tasks' | 'routines' | 'memory' | 'settings';
+export type PanelTab = 'tasks' | 'routines' | 'memory' | 'settings' | 'activity';
 
 const PANELS: ReadonlyArray<{ id: PanelTab; label: string; icon: typeof ListChecks }> = [
   { id: 'tasks', label: 'Tasks', icon: ListChecks },
@@ -23,10 +23,15 @@ export interface HeaderProps {
   /** Starts a new conversation. Off while the Tic is working. */
   onFresh: () => void;
   busy: boolean;
+  paused: boolean;
+  /** Pauses the Tic, or resumes it when paused. */
+  onPause: () => void;
+  /** False while the Mac cannot be reached: the pause button says why it is off. */
+  live: boolean;
 }
 
-/** The Tic's name and colour, a switcher when there are several, and the four places behind the conversation. */
-export function Header({ tic, tics, onPick, onNew, onPanel, onFresh, busy }: HeaderProps) {
+/** The Tic's name and colour, a switcher when there are several, pause, and the places behind the conversation. */
+export function Header({ tic, tics, onPick, onNew, onPanel, onFresh, busy, paused, onPause, live }: HeaderProps) {
   const name = (
     <span className="flex min-w-0 items-center gap-2.5">
       <span aria-hidden className="h-3.5 w-3.5 shrink-0 rounded-full" style={{ background: COLOURS[tic.colour].hex }} />
@@ -54,10 +59,23 @@ export function Header({ tic, tics, onPick, onNew, onPanel, onFresh, busy }: Hea
       ) : (
         <div className="flex min-h-11 min-w-0 flex-1 items-center">{name}</div>
       )}
-      <IconButton icon={SquarePen} label="New conversation" tip="New conversation" disabled={busy} className="!h-11 !w-11 shrink-0" onClick={onFresh} />
-      {PANELS.map(({ id, label, icon }) => (
-        <IconButton key={id} icon={icon} label={label} tip={label} className="!h-11 !w-11 shrink-0" onClick={() => onPanel(id)} />
-      ))}
+      <div className="flex shrink-0 items-center">
+        <IconButton icon={SquarePen} label="New conversation" tip="New conversation" disabled={busy} className="!h-11 !w-11 shrink-0" onClick={onFresh} />
+        {/* Paused: the button shows as pressed, says Resume, and the screen shows a banner with the same action. */}
+        <IconButton
+          icon={paused ? Play : Pause}
+          label={paused ? 'Resume Tic' : 'Pause Tic'}
+          tip={!live ? 'Your Mac is not reachable' : paused ? 'Resume Tic' : 'Pause Tic'}
+          tone={paused ? 'go' : 'warn'}
+          pressed={paused}
+          disabled={!live}
+          className="!h-11 !w-11 shrink-0"
+          onClick={onPause}
+        />
+        {PANELS.map(({ id, label, icon }) => (
+          <IconButton key={id} icon={icon} label={label} tip={label} className="!h-11 !w-11 shrink-0" onClick={() => onPanel(id)} />
+        ))}
+      </div>
     </header>
   );
 }

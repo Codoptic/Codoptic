@@ -1,9 +1,9 @@
 'use client';
 
-import { X } from 'lucide-react';
+import { Play, X } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import type { Transcribe } from '@/components/code-space/voice/useVoiceInput';
-import { ErrorLine, IconButton } from '@/components/ui';
+import { Button, ErrorLine, IconButton } from '@/components/ui';
 import type { TicAction } from '@/lib/tic/api';
 import type { Approval } from '@/lib/tic/types';
 import { Composer } from './Composer';
@@ -36,6 +36,7 @@ export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, c
   const [notice, setNotice] = useState<string | null>(null);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const [making, setMaking] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
 
   const run = useCallback(async (action: TicAction) => {
@@ -54,6 +55,12 @@ export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, c
   }
 
   const tic = view.tic;
+  const paused = view.settings.paused === true;
+  const togglePause = async () => {
+    setPausing(true);
+    await run({ do: 'settings', tic: tic.id, change: { paused: !paused } });
+    setPausing(false);
+  };
   const sendText = async (text: string) => {
     setDraft('');
     const reply = await run({ do: 'say', tic: tic.id, text });
@@ -68,7 +75,24 @@ export function TicScreen({ endpoint, live = true, transcribe, onUnauthorised, c
 
   return (
     <section aria-label={tic.name} className={`flex min-h-0 flex-1 flex-col bg-ink-950 ${className}`}>
-      <Header tic={tic} tics={view.tics} onPick={setPicked} onNew={() => setMaking(true)} onPanel={setPanel} busy={view.busy} onFresh={() => void run({ do: 'fresh', tic: tic.id })} />
+      <Header
+        tic={tic}
+        tics={view.tics}
+        onPick={setPicked}
+        onNew={() => setMaking(true)}
+        onPanel={setPanel}
+        busy={view.busy}
+        onFresh={() => void run({ do: 'fresh', tic: tic.id })}
+        paused={paused}
+        onPause={() => void togglePause()}
+        live={live && !pausing}
+      />
+      {paused && (
+        <div role="status" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-warn/50 bg-warn/10 px-4 py-2.5">
+          <p className="min-w-0 flex-1 text-[15px] leading-6 text-ink-100"><span className="font-semibold">Tic is paused.</span> It does nothing by itself and answers nothing until you resume.</p>
+          <Button tone="go" filled icon={Play} className="min-h-11 shrink-0" busy={pausing} disabled={!live} onClick={() => void togglePause()}>Resume</Button>
+        </div>
+      )}
       {!live && <p role="status" className="shrink-0 border-b border-warn/50 bg-warn/10 px-4 py-2 text-[13px] leading-5 text-ink-100">Your Mac is not reachable. Messages wait until it is.</p>}
       {notice && (
         <div role="alert" className="flex shrink-0 items-start gap-2 border-b border-danger/50 bg-danger/10 px-4 py-2 text-[13px] leading-5 text-ink-100">

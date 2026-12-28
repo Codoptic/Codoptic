@@ -36,9 +36,14 @@ export async function readSettings(ticId: string): Promise<TicSettings> {
   }
 }
 
-export function saveSettings(ticId: string, change: Partial<TicSettings>): Promise<TicSettings> {
+/** A change to some settings; a null daily limit takes the limit off. */
+export type TicSettingsChange = Partial<Omit<TicSettings, 'dailyTokens'>> & { dailyTokens?: number | null };
+
+export function saveSettings(ticId: string, change: TicSettingsChange): Promise<TicSettings> {
   return inTurn(file(ticId), async () => {
-    const next = TicSettingsSchema.parse({ ...(await readSettings(ticId)), ...change });
+    const merged: Record<string, unknown> = { ...(await readSettings(ticId)), ...change };
+    if (merged.dailyTokens === null) delete merged.dailyTokens;
+    const next = TicSettingsSchema.parse(merged);
     await mkdir(path.dirname(file(ticId)), { recursive: true, mode: 0o700 });
     await writeFileAtomic(file(ticId), `${JSON.stringify(next, null, 2)}\n`, 0o600);
     return next;

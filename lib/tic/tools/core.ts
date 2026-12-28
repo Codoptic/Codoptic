@@ -3,8 +3,9 @@ import { assertPublicUrl } from '@/lib/research/publicUrl';
 import { readPlainPage } from '@/lib/research/pageReader';
 import { pushToPhones, type PushNote } from '@/lib/remote/push';
 import type { ToolSpec } from '@/lib/agent/providers/types';
-import { newId, readState, updateState } from '../store';
-import type { MemoryItem, Task } from '../types';
+import { segment } from '../context';
+import { newId, readState, readThread, updateState } from '../store';
+import type { Entry, MemoryItem, Task } from '../types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 
 export interface WebHit {
@@ -22,6 +23,25 @@ export interface CoreToolDeps {
 
 const MEMORY_MAX = 200;
 const PAGE_MAX = 12_000;
+const HISTORY_MAX = 10;
+const HISTORY_SNIPPET = 240;
+
+const ORIGIN_LABEL: Record<MemoryItem['origin'], string> = {
+  you: 'from the person',
+  tic: 'noted by Tic',
+  outside: 'from outside, not yet confirmed by the person',
+};
+
+const SPEAKER: Record<Entry['role'], string> = { you: 'the person', tic: 'Tic', tool: 'a tool', note: 'a note' };
+
+/** The words around the first word searched for, with line breaks flattened. */
+function snippetAround(text: string, word: string): string {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  const at = flat.toLowerCase().indexOf(word);
+  if (flat.length <= HISTORY_SNIPPET) return flat;
+  const start = Math.max(0, at - Math.floor(HISTORY_SNIPPET / 3));
+  return `${start > 0 ? '…' : ''}${flat.slice(start, start + HISTORY_SNIPPET)}${start + HISTORY_SNIPPET < flat.length ? '…' : ''}`;
+}
 
 const liveSearch: CoreToolDeps['search'] = async (query, signal) => {
   const outcome = await searchWeb({ query, wide: true, numResults: 8, readTop: 0, readMaxChars: 1000, contents: 'highlights' }, { signal });
@@ -114,7 +134,7 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
         try {
           const state = await readState(ticId);
           if (!state.memory.length) return { text: 'Nothing remembered yet.' };
-          const lines = state.memory.map((item) => `${item.id} · ${item.origin === 'you' ? 'from the person' : 'noted by Tic'}${item.private ? ' · private' : ''}: ${item.text}`);
+          const lines = state.memory.map((item) => `${item.id} · ${ORIGIN_LABEL[item.origin]}${item.private ? ' · private' : ''}: ${item.text}`);
           return { text: lines.join('\n'), private: state.memory.some((item) => item.private) };
         } catch (error) {
           return problem(error);
@@ -240,6 +260,38 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
           const count = await d.push({ title: 'Tic', body: message.slice(0, 600), path: '/phone?tab=tic', tag: `tic:${ticId}`, urgent: input.urgent === true });
           if (count === 0) return failed('No phone got it. None has phone alerts turned on.');
           return { text: `Sent to ${count} ${count === 1 ? 'phone' : 'phones'}.` };
+        } catch (error) {
+          return problem(error);
+        }
+      },
+    },
+    {
+      spec: spec(
+        'search_history',
+        'Search earlier words in this conversation for any words given, ignoring capitals. Gives up to 10 matches, newest first, with their dates. Use it to find what was said or read earlier here.',
+        { query: prop('string', 'Words to look for. Every word must appear in the entry.') },
+        ['query'],
+      ),
+      describe: (): ToolAction => ({ kind: 'read' }),
+      // Only this conversation is searched: nothing from before a fresh start is sent to a model, and this result is.
+      run: async (input, { ticId }) => {
+        const words = text(input.query, 300).toLowerCase().split(/\s+/).filter(Boolean);
+        if (!words.length) return failed('Say what to search for.');
+        try {
+          const found = segment(await readThread(ticId))
+            .filter((entry) => entry.text.trim() && words.every((word) => entry.text.toLowerCase().includes(word)))
+            .slice(-HISTORY_MAX)
+            .reverse();
+          if (!found.length) return { text: 'Nothing in this conversation matches.' };
+          const lines = found.map((entry) => {
+            const when = new Date(entry.at).toLocaleString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+            return `${when} · ${SPEAKER[entry.role]}: ${snippetAround(entry.text, words[0]!)}`;
+          });
+          return {
+            text: lines.join('\n'),
+            private: found.some((entry) => entry.private) || undefined,
+            untrusted: found.some((entry) => entry.untrusted) || undefined,
+          };
         } catch (error) {
           return problem(error);
         }

@@ -19,6 +19,13 @@ export function MemoryPanel({ tic, memory, live, act }: { tic: TicProfile; memor
   );
 }
 
+/** Where the memory came from, in the person's words. What Tic read elsewhere waits for a Keep. */
+function originWords(item: MemoryItem): string {
+  if (item.origin === 'you') return 'You told Tic';
+  if (item.origin === 'outside') return 'Tic read this in words someone else wrote';
+  return item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
+}
+
 function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem; live: boolean; act: Act }) {
   const [editing, setEditing] = useState(false);
   const [words, setWords] = useState(item.text);
@@ -37,6 +44,13 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
   const forget = async () => {
     setBusy(true);
     const reply = await act({ do: 'memory.forget', tic: tic.id, id: item.id });
+    setBusy(false);
+    if (!reply.ok) setProblem(reply.error);
+  };
+  // The person has read it and says it is right, which makes it their own.
+  const keep = async () => {
+    setBusy(true);
+    const reply = await act({ do: 'memory.confirm', tic: tic.id, id: item.id });
     setBusy(false);
     if (!reply.ok) setProblem(reply.error);
   };
@@ -59,9 +73,15 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
           <div className="min-w-0 flex-1">
             <p className="break-words text-base leading-6 text-ink-100">{item.text}</p>
             <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] leading-5 text-ink-400">
-              <span>{item.origin === 'you' ? 'You told Tic' : 'Tic noted this'}</span>
+              <span>{originWords(item)}</span>
               {item.private && <span className="inline-flex items-center gap-1"><Lock size={12} aria-hidden />Only read on this Mac</span>}
             </p>
+            {item.origin === 'outside' && (
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[13px] leading-5 text-ink-300">Tic ignores it until you keep it.</span>
+                <Button tone="good" filled className="min-h-11" busy={busy} disabled={!live} aria-label={`Keep: ${item.text}`} onClick={() => void keep()}>Keep</Button>
+              </div>
+            )}
           </div>
           <IconButton icon={Pencil} label={`Change: ${item.text}`} tip="Change" tone="change" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => { setWords(item.text); setEditing(true); }} />
           <IconButton icon={Trash2} label={`Forget: ${item.text}`} tip="Forget" tone="stop" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => setForgetting(true)} />

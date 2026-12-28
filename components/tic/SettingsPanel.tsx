@@ -10,6 +10,17 @@ import { ColourPick } from './ColourPick';
 import { Heading, type Act } from './shared';
 
 const WATCH_LIMIT = 20;
+const TOKEN_MIN = 1_000;
+
+type Alerts = NonNullable<TicSettings['notify']>;
+/** Every kind buzzes the phone until the person turns one off. */
+const alertsOf = (settings: TicSettings): Alerts => ({
+  briefs: settings.notify?.briefs ?? true,
+  checkins: settings.notify?.checkins ?? true,
+  reminders: settings.notify?.reminders ?? true,
+  approvals: settings.notify?.approvals ?? true,
+});
+const tokensOf = (settings: TicSettings): string => (settings.dailyTokens ? String(settings.dailyTokens) : '');
 
 export interface SettingsPanelProps {
   tic: TicProfile;
@@ -35,6 +46,8 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
   const [quietTo, setQuietTo] = useState(settings.quiet?.to ?? '07:00');
   const [watches, setWatches] = useState(settings.watches);
   const [watch, setWatch] = useState('');
+  const [alerts, setAlerts] = useState<Alerts>(() => alertsOf(settings));
+  const [tokens, setTokens] = useState(() => tokensOf(settings));
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -47,6 +60,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
     setCheckFrom(settings.checkin?.from ?? '08:00'); setCheckTo(settings.checkin?.to ?? '18:00');
     setQuietOn(settings.quiet !== null); setQuietFrom(settings.quiet?.from ?? '21:00'); setQuietTo(settings.quiet?.to ?? '07:00');
     setWatches(settings.watches);
+    setAlerts(alertsOf(settings)); setTokens(tokensOf(settings));
     // Only when the Tic changes: the poll brings fresh copies of the same settings.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tic.id]);
@@ -64,6 +78,8 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
     if (briefOn && !isClock(brief)) return setProblem('Give the morning brief time as HH:MM.');
     if (checkOn && !(isClock(checkFrom) && isClock(checkTo))) return setProblem('Give the check-in hours as HH:MM.');
     if (quietOn && !(isClock(quietFrom) && isClock(quietTo))) return setProblem('Give the quiet hours as HH:MM.');
+    const limit = tokens.trim();
+    if (limit && (!/^\d+$/.test(limit) || Number(limit) < TOKEN_MIN)) return setProblem('Give a daily token limit of at least 1,000, or leave it blank.');
     setBusy(true);
     setProblem(null);
     setSaved(false);
@@ -77,6 +93,8 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
         checkin: checkOn ? { everyMinutes: every, from: checkFrom, to: checkTo } : null,
         quiet: quietOn ? { from: quietFrom, to: quietTo } : null,
         watches,
+        notify: alerts,
+        ...(limit ? { dailyTokens: Number(limit) } : settings.dailyTokens ? { dailyTokens: null } : {}),
       },
     });
     setBusy(false);
@@ -86,7 +104,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
 
   const disabled = !live || busy;
   return (
-    <form onSubmit={(event) => void save(event)} className="space-y-6" aria-label="Tic settings">
+    <form noValidate onSubmit={(event) => void save(event)} className="space-y-6" aria-label="Tic settings">
       <section className="space-y-3" aria-labelledby="look-heading">
         <Heading id="look-heading">Name and look</Heading>
         <Field label="Name">
@@ -135,6 +153,23 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
             <Field label="Until"><input type="time" value={quietTo} onChange={(event) => setQuietTo(event.target.value)} className={`${field} min-h-11`} /></Field>
           </div>
         )}
+      </section>
+
+      <section className="space-y-3" aria-labelledby="alerts-heading">
+        <Heading id="alerts-heading">Phone alerts</Heading>
+        <p className="text-[13px] leading-5 text-ink-400">Which of Tic&apos;s messages may buzz your phone. Everything still shows in the app.</p>
+        <Switch label="Morning brief" hint="The day's list." checked={alerts.briefs} disabled={disabled} onChange={(on) => setAlerts((now) => ({ ...now, briefs: on }))} />
+        <Switch label="Check-ins" hint="When Tic has found something that matters." checked={alerts.checkins} disabled={disabled} onChange={(on) => setAlerts((now) => ({ ...now, checkins: on }))} />
+        <Switch label="Reminders" hint="When a reminder is due." checked={alerts.reminders} disabled={disabled} onChange={(on) => setAlerts((now) => ({ ...now, reminders: on }))} />
+        <Switch label="Approvals" hint="When Tic is waiting for your yes." checked={alerts.approvals} disabled={disabled} onChange={(on) => setAlerts((now) => ({ ...now, approvals: on }))} />
+      </section>
+
+      <section className="space-y-3" aria-labelledby="tokens-heading">
+        <Heading id="tokens-heading">Daily token limit</Heading>
+        <Field label="Most tokens Tic may use in a day">
+          <input type="number" inputMode="numeric" min={TOKEN_MIN} step={1000} value={tokens} placeholder="No limit" disabled={disabled} onChange={(event) => setTokens(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+        <p className="text-[13px] leading-5 text-ink-400">Leave it blank for no limit.</p>
       </section>
 
       <section className="space-y-3" aria-labelledby="watch-heading">

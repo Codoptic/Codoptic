@@ -1,6 +1,7 @@
 'use client';
 
 import { Dialog, Segmented } from '@/components/ui';
+import { ActivityPanel } from './ActivityPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { RoutinesPanel } from './RoutinesPanel';
@@ -15,6 +16,7 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
   { id: 'settings', label: 'Settings' },
+  { id: 'activity', label: 'Activity' },
 ];
 
 export interface TicPanelProps {
@@ -47,6 +49,7 @@ export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac }
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} history={view.history} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} />}
+        {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} />}
         {tab === 'settings' && (
           <>
             <SettingsPanel tic={tic} settings={view.settings} live={live} act={act} onNewTic={onNewTic} />

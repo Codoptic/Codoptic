@@ -13,7 +13,7 @@ import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { isAutomatic, parseHeaders, replyText, senderAddress } from '@/lib/alerts/replies';
 import type { MessageStructureObject } from 'imapflow';
 import { ask } from '../service';
-import { saveSettings } from '../settings';
+import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
 
@@ -283,7 +283,8 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
 
   const facts = quoted || forwarded ? { private: true, untrusted: true } : { private: true };
   const entry: Entry | null = await deps.ask(ticId, own, 'email', facts);
-  if (!entry?.text) return void (runtime.counts.failed += 1);
+  // A paused Tic has already said so once this hour; that is not a failure.
+  if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
 
   const subject = cleanLine(headers.find((header) => header.name === 'subject')?.value ?? '', 200);
   try {

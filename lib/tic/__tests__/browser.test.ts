@@ -6,7 +6,7 @@ import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { decide, type ThreadFacts } from '../policy';
-import { browserTools, playwrightPage, type Fingerprint, type Launch, type OpenWindow, type PageDriver } from '../tools/browser';
+import { browserTools, holdsIn, isCheckFrame, playwrightPage, type Fingerprint, type Launch, type OpenWindow, type PageDriver, type PageScan } from '../tools/browser';
 import type { TicTool, ToolAction } from '../tool';
 
 const ctx = { ticId: 't1', via: 'mac' as const };
@@ -276,7 +276,8 @@ describe.skipIf(!CHROMIUM)('Tic browser on real headless Chromium, on a local pa
     profile = await mkdtemp(path.join(os.tmpdir(), 'tic-browser-'));
   });
   afterEach(async () => {
-    await rm(profile, { recursive: true, force: true });
+    // The browser may still be writing as it closes.
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
 
   it('reads the controls, types into a text field, and refuses a password field', async () => {
@@ -299,12 +300,153 @@ describe.skipIf(!CHROMIUM)('Tic browser on real headless Chromium, on a local pa
     const passwordRef = /\[(e\d+)\] textbox: "Secret"/.exec(read.text)![1]!;
     expect(controls.length).toBeGreaterThanOrEqual(3);
     expect(await tool(tools, 'browse_fill').assess!({ ref: passwordRef, text: 'x' })).toMatchObject({ kind: 'never' });
-    expect(await tool(tools, 'browse_fill').assess!({ ref: nameRef, text: 'x' })).toMatchObject({ kind: 'reach' });
-    await tool(tools, 'browse_fill').assess!({ ref: nameRef, text: 'Ada' });
-    const typed = await tool(tools, 'browse_fill').run({ ref: nameRef, text: 'Ada' }, ctx);
+    // A page with a password field is a sign-in page: the person is handed over, so nothing else is typed here.
+    expect(read.text.startsWith('Needs the person: A sign-in form')).toBe(true);
+    expect(await tool(tools, 'browse_fill').assess!({ ref: nameRef, text: 'x' })).toMatchObject({ kind: 'read' });
+    const held = await tool(tools, 'browse_fill').run({ ref: nameRef, text: 'Ada' }, ctx);
+    expect(held.failed).toBe(true);
+    expect(held.text).toContain('browse_wait');
+  }, 90_000);
+
+  it('types into a text field on a real page with no sign-in, then reads it back', async () => {
+    const page = `<!doctype html><title>Search</title><form><input id="q" type="text" aria-label="Find things"><button>Go</button></form>`;
+    const launch: Launch = async (dir) => {
+      const context = await chromium.launchPersistentContext(dir, { headless: true, executablePath: CHROMIUM });
+      const tab = context.pages()[0] ?? (await context.newPage());
+      await tab.goto(`data:text/html,${encodeURIComponent(page)}`);
+      return { page: playwrightPage(tab), close: () => context.close() };
+    };
+    const tools = browserTools({ launch, profile: () => profile });
+    const read = await tool(tools, 'browse_read').run({}, ctx);
+    expect(read.text.startsWith('Needs the person')).toBe(false);
+    const findRef = /\[(e\d+)\] textbox: "Find things"/.exec(read.text)![1]!;
+    await tool(tools, 'browse_fill').assess!({ ref: findRef, text: 'Ada' });
+    const typed = await tool(tools, 'browse_fill').run({ ref: findRef, text: 'Ada' }, ctx);
     expect(typed.failed).toBeUndefined();
     const again = await tool(tools, 'browse_read').run({}, ctx);
-    const nameRefAgain = /\[(e\d+)\] textbox: "Your name"/.exec(again.text)![1]!;
-    expect(nameRefAgain).toBeDefined();
+    expect(again.text).toContain('[e1] textbox: "Find things"');
   }, 90_000);
+
+  it('holds for the person on a real page with a password field, and still refuses to type into it', async () => {
+    const page = `<!doctype html><title>Log in</title><form><input type="email" autocomplete="username"><input type="password" autocomplete="current-password"></form>`;
+    const launch: Launch = async (dir) => {
+      const context = await chromium.launchPersistentContext(dir, { headless: true, executablePath: CHROMIUM });
+      const tab = context.pages()[0] ?? (await context.newPage());
+      await tab.goto(`data:text/html,${encodeURIComponent(page)}`);
+      return { page: playwrightPage(tab), close: () => context.close() };
+    };
+    const tools = browserTools({ launch, profile: () => profile });
+    const read = await tool(tools, 'browse_read').run({}, ctx);
+    expect(read.text.startsWith('Needs the person: A sign-in form')).toBe(true);
+    expect(read.text).toContain('call browse_wait');
+  }, 90_000);
+});
+
+describe('Tic browser: hand-over to the person', () => {
+  const signIn: PageScan = { inputs: [{ type: 'email', autocomplete: 'username' }, { type: 'password', autocomplete: 'current-password' }], frames: [], widgets: 0 };
+  const twoStep: PageScan = { inputs: [{ type: 'text', autocomplete: 'one-time-code' }], frames: [], widgets: 0 };
+  const captcha: PageScan = { inputs: [], frames: [{ src: 'https://www.google.com/recaptcha/api2/anchor?k=1', visible: true, badge: false }], widgets: 0 };
+  const EMPTY: PageScan = { inputs: [], frames: [], widgets: 0 };
+
+  let launch: Launch;
+  let window: ReturnType<typeof fakeWindow>;
+  const start = (scan: () => PageScan, controls: Array<Partial<Fingerprint> & { ref: string }> = [], waitMs = 5_000) => {
+    window = fakeWindow('https://bank.example/login', 'Sign in', controls);
+    window.page.scan = async () => scan();
+    launch = async () => ({ page: window.page, close: () => window.close() });
+    return browserTools({ launch, pollMs: 1, waitMs });
+  };
+
+  it('sees a sign-in, a code and a check from field types, autocomplete and known check frames', () => {
+    expect(holdsIn(signIn)).toEqual(['sign_in']);
+    expect(holdsIn(twoStep)).toEqual(['code']);
+    expect(holdsIn(captcha)).toEqual(['check']);
+    expect(holdsIn({ inputs: [], frames: [], widgets: 1 })).toEqual(['check']);
+  });
+
+  it('does not hold for payment fields, a corner badge, a hidden frame or an ordinary frame', () => {
+    expect(holdsIn({ inputs: [{ type: 'text', autocomplete: 'section-pay cc-number' }, { type: 'text', autocomplete: 'cc-csc' }], frames: [], widgets: 0 })).toEqual([]);
+    expect(holdsIn({ inputs: [], frames: [{ src: 'https://www.google.com/recaptcha/api2/anchor', visible: true, badge: true }], widgets: 0 })).toEqual([]);
+    expect(holdsIn({ inputs: [], frames: [{ src: 'https://www.google.com/recaptcha/api2/anchor', visible: false, badge: false }], widgets: 0 })).toEqual([]);
+    expect(holdsIn({ inputs: [], frames: [{ src: 'https://player.example/embed', visible: true, badge: false }], widgets: 0 })).toEqual([]);
+  });
+
+  it('matches check frames by host and path, not by an address that only mentions one', () => {
+    expect(isCheckFrame('https://www.google.com/recaptcha/api2/anchor?k=1')).toBe(true);
+    expect(isCheckFrame('https://newassets.hcaptcha.com/captcha/v1/x')).toBe(true);
+    expect(isCheckFrame('https://challenges.cloudflare.com/cdn-cgi/x')).toBe(true);
+    expect(isCheckFrame('https://shop.example/?next=https://hcaptcha.com/')).toBe(false);
+    expect(isCheckFrame('https://www.google.com/maps')).toBe(false);
+    expect(isCheckFrame('not a url')).toBe(false);
+  });
+
+  it('browse_read says the person must do it in the Tic window, and to call browse_wait', async () => {
+    const tools = start(() => signIn);
+    const outcome = await tool(tools, 'browse_read').run({}, ctx);
+    expect(outcome.text.startsWith('Needs the person: A sign-in form')).toBe(true);
+    expect(outcome.text).toContain('ask the person to sign in in the Tic window');
+    expect(outcome.text).toContain('call browse_wait');
+  });
+
+  it('a check says the person must do it, and a code says the same', async () => {
+    expect((await tool(start(() => captcha), 'browse_read').run({}, ctx)).text).toContain('CAPTCHA');
+    expect((await tool(start(() => twoStep), 'browse_read').run({}, ctx)).text).toContain('enter it in the Tic window');
+  });
+
+  it('refuses to fill or press while the person must finish, and sends the model to browse_wait', async () => {
+    const tools = start(() => signIn, [
+      { ref: 'e1', tag: 'input', role: 'textbox', name: 'Email', inputType: 'email', autocomplete: 'username' },
+      { ref: 'e2', tag: 'button', role: 'button', name: 'Next', inForm: true },
+    ]);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const fill = tool(tools, 'browse_fill');
+    expect(await fill.assess!({ ref: 'e1', text: 'a@example.com' })).toMatchObject({ kind: 'read' });
+    expect((await fill.run({ ref: 'e1', text: 'a@example.com' }, ctx)).failed).toBe(true);
+    const click = tool(tools, 'browse_click');
+    expect((await click.assess!({ ref: 'e2' })).kind).toBe('read');
+    const pressed = await click.run({ ref: 'e2' }, ctx);
+    expect(pressed.failed).toBe(true);
+    expect(pressed.text).toContain('browse_wait');
+    expect(window.calls).toHaveLength(0);
+  });
+
+  it('browse_wait returns once the person has finished, and says to read the page again', async () => {
+    let scans = 2;
+    const tools = start(() => (scans-- > 0 ? signIn : EMPTY));
+    await tool(tools, 'browse_read').run({}, ctx);
+    const outcome = await tool(tools, 'browse_wait').run({}, ctx);
+    expect(outcome.failed).toBeUndefined();
+    expect(outcome.text).toContain('browse_read');
+  });
+
+  it('browse_wait gives up once the wait is over, and says so', async () => {
+    const tools = start(() => captcha, [], 30);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const outcome = await tool(tools, 'browse_wait').run({}, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toContain('five minutes');
+  });
+
+  it('browse_wait stops at once when the run is aborted', async () => {
+    const tools = start(() => captcha);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 10);
+    const outcome = await tool(tools, 'browse_wait').run({}, { ...ctx, signal: controller.signal });
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toContain('Stopped');
+  });
+
+  it('browse_wait says so when no page is open', async () => {
+    const outcome = await tool(start(() => EMPTY), 'browse_wait').run({}, ctx);
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toContain('No page is open');
+    expect(window.calls).toHaveLength(0);
+  });
+
+  it('browse_wait is only a read: it changes nothing and needs no yes', () => {
+    const wait = tool(start(() => EMPTY), 'browse_wait');
+    expect(wait.describe({})).toMatchObject({ kind: 'read' });
+    expect(decide({ tool: 'browse_wait', kind: 'read', input: {} }, { private: true, untrusted: true }).verdict).toBe('allow');
+  });
 });

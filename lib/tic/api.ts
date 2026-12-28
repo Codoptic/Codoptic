@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { createRoutine, removeRoutine, runRoutineNow, setRoutineEnabled } from './routines';
-import { answer, changeSettings, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticView } from './service';
+import { answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removeRule, removeTask, runRoutine, say, startFresh, stop, ticView } from './service';
 import { TicSettingsSchema } from './settings';
 import { removeTic, saveTic } from './store';
 import type { Via } from './types';
@@ -16,11 +16,12 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('fresh'), tic: id }).strict(),
   z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
   // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
-  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, email: true, google: true }).partial() }).strict(),
+  z.object({ do: z.literal('settings'), tic: id, change: TicSettingsSchema.omit({ telegram: true, email: true, google: true }).extend({ dailyTokens: TicSettingsSchema.shape.dailyTokens.unwrap().nullable() }).partial() }).strict(),
   z.object({ do: z.literal('saveTic'), tic: id.optional(), name: z.string().trim().min(1).max(40), colour, about: z.string().max(4_000) }).strict(),
   z.object({ do: z.literal('removeTic'), tic: id }).strict(),
   z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),
   z.object({ do: z.literal('memory.edit'), tic: id, id, text: z.string().trim().min(1).max(2_000) }).strict(),
+  z.object({ do: z.literal('memory.confirm'), tic: id, id }).strict(),
   z.object({ do: z.literal('task.done'), tic: id, id, done: z.boolean() }).strict(),
   z.object({ do: z.literal('task.remove'), tic: id, id }).strict(),
   z.object({ do: z.literal('rule.remove'), tic: id, tool: z.string().max(80), target: z.string().max(300) }).strict(),
@@ -48,6 +49,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'removeTic': await removeTic(action.tic); return { ok: true };
       case 'memory.forget': await forgetMemory(action.tic, action.id); return { ok: true };
       case 'memory.edit': await editMemory(action.tic, action.id, action.text); return { ok: true };
+      case 'memory.confirm': await confirmMemory(action.tic, action.id); return { ok: true };
       case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
       case 'task.remove': await removeTask(action.tic, action.id); return { ok: true };
       case 'rule.remove': await removeRule(action.tic, action.tool, action.target); return { ok: true };

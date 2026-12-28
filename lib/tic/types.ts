@@ -47,8 +47,11 @@ export interface MemoryItem {
   id: string;
   text: string;
   at: number;
-  /** 'you': the person said or confirmed it. 'tic': Tic noted it from a clean conversation. */
-  origin: 'you' | 'tic';
+  /**
+   * Set by code when it is written, from the conversation's facts: 'tic' when Tic noted it from a clean conversation,
+   * 'outside' when the conversation held other people's words. 'you' once the person edits or confirms it.
+   */
+  origin: 'you' | 'tic' | 'outside';
   /** Learned from the person's mail, messages or files, so it only goes to a model on this Mac. */
   private?: boolean;
 }
@@ -89,6 +92,8 @@ export interface AuditRow {
   target?: string;
   /** How it was allowed: without asking, by a standing rule, by approval, or refused. */
   by: 'free' | 'rule' | 'approval' | 'refused';
+  /** The approval this ran under, when `by` is 'approval'. */
+  approvalId?: string;
   digest: string;
   ok: boolean;
 }
@@ -125,6 +130,9 @@ export interface TicSettings {
   /** Let Tic use this Mac's apps, as Codoptic's own agent can. */
   mac?: { on: boolean };
 }
+
+/** The usage project every Tic model call is recorded under, so its tokens can be counted for the daily limit. */
+export const TIC_USAGE_PROJECT = 'Tic';
 
 export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, quiet: { from: '21:00', to: '07:00' }, watches: [] };
 
