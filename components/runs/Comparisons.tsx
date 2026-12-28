@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FileDiff, GitCompare, Square, Trash2, Check } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { actOnComparison, readTryDiff, type BoardComparison, type ComparisonTry, type ProjectChoice } from './runsApi';
 import type { Act } from './RunList';
@@ -84,6 +85,14 @@ function Try({ comparison, item, busy, act, onKeep }: { comparison: BoardCompari
 
 export function ComparisonItem({ comparison, busy, act }: { comparison: BoardComparison; busy: string | null; act: Act }) {
   const running = comparison.tries.some((item) => item.state === 'queued' || item.state === 'working');
+  const progress = comparison.tries.map((item) => `${item.state}:${item.files.length}:${item.summary?.length ?? 0}`).join('|');
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!running) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [running, progress]);
   const [keeping, setKeeping] = useState<ComparisonTry | null>(null);
   const [discarding, setDiscarding] = useState(false);
   const kept = keeping ? `${keeping.model || keeping.providerId}` : '';
@@ -100,6 +109,7 @@ export function ComparisonItem({ comparison, busy, act }: { comparison: BoardCom
             {comparison.projectName} · started {when(comparison.createdAt)}
             {comparison.discarded && ' · copies discarded'}
           </p>
+          {running && takingAWhile && <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>}
         </div>
         {!comparison.discarded &&
           (running ? (
