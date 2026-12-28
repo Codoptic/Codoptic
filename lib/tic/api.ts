@@ -1,15 +1,14 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
-import { createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
+import { addPolicy, answer, changeSettings, confirmMemory, editMemory, finishTask, forgetMemory, rateTic, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
 import { TIC_FILES_MAX } from '@/components/tic/attachFormat';
 import { removeTic, saveTic } from './store';
 import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
-import { rateReply } from './feedback';
 import { removeWatch } from './watches';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
@@ -47,6 +46,8 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('routine.enable'), tic: id, id, enabled: z.boolean() }).strict(),
   z.object({ do: z.literal('routine.remove'), tic: id, id }).strict(),
   z.object({ do: z.literal('routine.run'), tic: id, id }).strict(),
+  // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
+  z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
 ]);
 
@@ -71,7 +72,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via);
         return done.ok ? { ok: true } : { ok: false, error: done.why ?? 'It could not be done.' };
       }
-      case 'feedback': return rateReply(action.tic, action.entry, action.rating, action.reason);
+      case 'feedback': return rateTic(action.tic, action.entry, action.rating, action.reason);
       case 'settings': await changeSettings(action.tic, action.change); return { ok: true };
       case 'saveTic': return { ok: true, tic: (await saveTic({ id: action.tic, name: action.name, colour: action.colour, about: action.about })).id };
       case 'removeTic': await removeTic(action.tic); return { ok: true };
@@ -88,6 +89,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.enable': await setRoutineEnabled(action.tic, action.id, action.enabled); return { ok: true };
       case 'routine.remove': await removeRoutine(action.tic, action.id); return { ok: true };
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
+      case 'brief.preferences.clear': await clearBriefPreferences(action.tic, action.id); return { ok: true };
       case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
     }
   } catch (error) {

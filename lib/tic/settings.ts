@@ -20,6 +20,7 @@ export const TicSettingsSchema = z.object({
   apple: z.object({ on: z.boolean() }).strict().optional(),
   google: z.object({ on: z.boolean() }).strict().optional(),
   mac: z.object({ on: z.boolean() }).strict().optional(),
+  research: z.object({ topics: z.array(z.string().trim().min(1).max(200)).min(1).max(8), at: clock }).strict().nullable().optional(),
   learn: z.boolean().optional(),
   look: z.enum(['tick', 'orbit', 'pip']).optional(),
   paused: z.boolean().optional(),

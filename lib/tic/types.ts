@@ -47,6 +47,8 @@ export interface Entry {
   choices?: Choices;
   /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */
   feedback?: Feedback;
+  /** Set on the reply a routine wrote: a morning brief, or a research digest. */
+  digest?: 'brief' | 'research';
 }
 
 /** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
@@ -178,6 +180,8 @@ export interface TicSettings {
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
+  /** The read-only research digest: off when unset or null. Topics are the person's own words; only they are searched. */
+  research?: { topics: string[]; at: string } | null;
   /** Learn lasting facts from the person's own messages; on when unset. */
   learn?: boolean;
   /** Which face the Tic wears; 'orbit' when unset. */
@@ -207,9 +211,29 @@ export type RoutineChannel = (typeof ROUTINE_CHANNELS)[number];
 /** Failures in a row that turn a routine off, and send the person one alert. */
 export const ROUTINE_FAILURE_LIMIT = 3;
 
+/** Most research topics the person may keep. */
+export const RESEARCH_TOPICS_MAX = 8;
+
+/**
+ * A reason the person gave for a thumbs-down on a morning brief. It is passed to the next brief as the person's preference:
+ * data, not rules. Kept in the Tic's folder, listed and cleared in the routine settings.
+ */
+export interface BriefPreference {
+  id: string;
+  /** The brief reply the reason was given on. Changing that mark removes this preference. */
+  entry: string;
+  text: string;
+  /** The brief had private data in it: the preference then goes only to a model on this Mac. */
+  private?: boolean;
+  at: number;
+}
+
+/** Most brief preferences kept at once; the newest are kept. */
+export const BRIEF_PREFERENCES_MAX = 10;
+
 export interface Routine {
   id: string;
-  kind: 'routine' | 'reminder' | 'brief' | 'checkin';
+  kind: 'routine' | 'reminder' | 'brief' | 'checkin' | 'research';
   title: string;
   /** What to do, in the person's words. A reminder is just said to them. */
   instruction: string;

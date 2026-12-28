@@ -10,9 +10,12 @@ import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
-import { briefFacts, type BriefFacts, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
+import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
+import { runResearch } from './research';
+import { createResearchKit } from './tools/research';
+import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
-import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
 import { busy, changed, endTurn, liveDelta, liveOf, startTurn, stopTurn, type LiveSnapshot, type LiveTurn } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
@@ -21,7 +24,7 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type Entry, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -217,10 +220,10 @@ export const unqueue = (ticId: string, id: string) => updateState(ticId, (state)
 });
 
 /** A message answered before this returns: what channels send back. */
-export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}): Promise<Entry | null> {
+export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[] } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   return inSlot(ticId, async () => {
-    const reply = await turn(ticId, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, await deps(ticId), signal));
+    const reply = await turn(ticId, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal));
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
@@ -281,6 +284,21 @@ export function addPolicy(ticId: string, scope: PolicyRule['scope'], effect: Pol
   });
 }
 
+/**
+ * A good or bad mark on one of Tic's replies. A mark on a morning brief also sets the reason the next brief is given (bad
+ * with words), or removes it (anything else).
+ */
+export async function rateTic(ticId: string, entryId: string, rating: 'good' | 'bad' | null, reason?: string): Promise<RateResult> {
+  const result = await rateReply(ticId, entryId, rating, reason);
+  if (!result.ok) return result;
+  const found = (await readThread(ticId)).find((entry) => entry.id === entryId);
+  if (found?.digest === 'brief') {
+    const given = found.feedback?.rating === 'bad' ? (found.feedback.reason ?? null) : null;
+    await setBriefPreference(ticId, found.id, given, found.private === true);
+  }
+  return result;
+}
+
 export const removePolicy = (ticId: string, id: string) => updateState(ticId, (state) => { state.policy = (state.policy ?? []).filter((rule) => rule.id !== id); });
 
 /** Tic's tokens today against its daily limit, and the last seven days by part of Tic. Counted from the same record as the limit. */
@@ -336,6 +354,8 @@ export interface TicView {
   policy: PolicyRule[];
   /** Tool names a rule can be written for. */
   toolNames: string[];
+  /** The reasons given for thumbs-down on morning briefs, passed to the next brief until cleared. */
+  briefPreferences: BriefPreference[];
 }
 
 /** The routine channels this Tic can use right now. */
@@ -352,12 +372,12 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const tics = await listTics();
   const tic = tics.find((item) => item.id === wanted) ?? first;
   await lapseApprovals(tic.id);
-  const [thread, state, routines, history, settings, watches] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id)]);
+  const [thread, state, routines, history, settings, watches, preferences] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id), listWatches(tic.id), briefPreferences(tic.id)]);
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
     tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), private: factsOf(segment(thread)).private,
-    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(),
+    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences,
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
@@ -432,9 +452,11 @@ export const removeTask = (ticId: string, id: string) => updateState(ticId, (sta
 async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null): Promise<Entry | null> {
   const started = Date.now();
   const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.instruction;
-  const flags = { private: routine.private || facts?.private, ...(facts?.untrusted ? { untrusted: true } : {}) };
+  // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
+  const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
+  const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
   const tag = routine.kind === 'brief' ? USAGE_TAG.brief : routine.kind === 'checkin' ? USAGE_TAG.checkin : routineTag(routine.id);
-  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags)));
+  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text) })));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
@@ -451,8 +473,24 @@ async function gatherBrief(ticId: string, routine: Routine): Promise<BriefFacts 
   return briefFacts(tools, { ticId, via: 'routine', private: routine.private }).catch(() => null);
 }
 
+/**
+ * The research digest: a run given only the read tools and the person's typed topics. Its digest is kept in the thread as
+ * outside words (the pages it read were other people's), and sent where the routine's channel points.
+ */
+async function runResearchDigest(ticId: string, routine: Routine): Promise<{ outcome: RoutineRun['outcome']; note?: string }> {
+  const settings = await readSettings(ticId);
+  if (!settings.research) return { outcome: 'skipped', note: 'Research is off.' };
+  const kit = createResearchKit();
+  const result = await inBackground(() => runResearch({ topics: settings.research!.topics, model: modelFor(settings), kit }));
+  if (!result.ok) return { outcome: 'failed', note: result.note };
+  await appendEntry(ticId, { role: 'tic', text: result.text, via: 'routine', untrusted: true, digest: 'research' });
+  const note = await deliver(ticId, routine.title, result.text, 'routine', routine.channel);
+  return { outcome: 'ran', ...(note ? { note } : {}) };
+}
+
 export const runRoutine: RunRoutine = async (ticId, routine) => {
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
+  if (routine.kind === 'research') return runResearchDigest(ticId, routine);
   if (routine.kind === 'reminder') {
     await appendEntry(ticId, { role: 'tic', text: `Reminder: ${routine.instruction}`, via: 'routine', ...(routine.private ? { private: true } : {}) });
     const note = await deliver(ticId, 'Reminder', routine.instruction, 'reminder', routine.channel);
@@ -463,6 +501,8 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
   const reply = await backgroundTurn(ticId, routine, facts);
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
+  // Marked so a thumbs-down on it can set the reason for the next brief.
+  if (routine.kind === 'brief') await setEntryDigest(ticId, reply.id, 'brief');
   // Saying there is nothing is a tool call, so no words have to be matched.
   if ((await readThread(ticId)).some((entry) => entry.at >= started && entry.toolName === 'nothing_to_report')) return { outcome: 'nothing' };
   const note = await deliver(ticId, routine.title, reply.text, notice, routine.channel);

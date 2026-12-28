@@ -52,7 +52,7 @@ export function TicPanel({ tab, onTab, onClose, view, live, act, onNewTic, mac, 
           className="w-full"
         />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
-        {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} live={live} act={act} />}
+        {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
         {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} />}

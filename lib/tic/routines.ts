@@ -18,7 +18,7 @@ import { inTurn, listTics, newId, readState, readThread, ticFolder } from './sto
 import { readSettings } from './settings';
 import type { TicTool, ToolContext, ToolOutcome } from './tool';
 import { object, text } from './tool';
-import { ROUTINE_CHANNELS, ROUTINE_FAILURE_LIMIT, type Routine, type RoutineChannel, type RoutineRun, type TicSettings } from './types';
+import { BRIEF_PREFERENCES_MAX, ROUTINE_CHANNELS, ROUTINE_FAILURE_LIMIT, type BriefPreference, type Routine, type RoutineChannel, type RoutineRun, type TicSettings } from './types';
 import { shared } from './shared';
 
 /** What runs a routine: a turn of Tic's, or a note straight to the person for a plain reminder. */
@@ -52,7 +52,8 @@ export const FAILURE_LIMIT = ROUTINE_FAILURE_LIMIT;
 const USER_LIMIT = 10;
 const BRIEF_TITLE = 'Morning brief';
 const CHECKIN_TITLE = 'Check-ins';
-const BUILT_IN = new Set<Routine['kind']>(['brief', 'checkin']);
+const RESEARCH_TITLE = 'Research digest';
+const BUILT_IN = new Set<Routine['kind']>(['brief', 'checkin', 'research']);
 
 /**
  * A routine as stored: the public fields, the slot it is holding for quiet hours, and whether the current failing streak
@@ -64,6 +65,8 @@ const routinesFile = (ticId: string) => path.join(ticFolder(ticId), 'routines.js
 const historyFile = (ticId: string) => path.join(ticFolder(ticId), 'routine-history.jsonl');
 /** The digest of what each check-in last saw, by routine id. Only a digest: the words stay in the thread. */
 const looksFile = (ticId: string) => path.join(ticFolder(ticId), 'checkin-looks.json');
+/** The reasons given for thumbs-down on morning briefs, passed to the next brief. */
+const preferencesFile = (ticId: string) => path.join(ticFolder(ticId), 'brief-preferences.json');
 
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : 'It could not be done.');
 
@@ -170,6 +173,10 @@ function inSpan(minute: number, from: string, to: string): boolean {
 
 const watchList = (watches: string[]) => (watches.length ? watches.join('; ') : '');
 
+function researchInstruction(topics: string[]): string {
+  return `Research digest on: ${topics.join('; ')}`;
+}
+
 function briefInstruction(watches: string[]): string {
   const list = watchList(watches);
   return [
@@ -201,7 +208,7 @@ function sameDay(a: number, b: number): boolean {
 function catchUpAllowed(kind: Routine['kind'], due: number, now: number): boolean {
   if (kind === 'routine' || kind === 'reminder') return now - due < LATE_LIMIT_MS[kind];
   if (!sameDay(due, now)) return false;
-  if (kind === 'brief') return now - due < ON_TIME_MS || new Date(now).getHours() < BRIEF_CATCH_UP_BEFORE;
+  if (kind === 'brief' || kind === 'research') return now - due < ON_TIME_MS || new Date(now).getHours() < BRIEF_CATCH_UP_BEFORE;
   return true;
 }
 
@@ -398,16 +405,18 @@ export async function syncBuiltInRoutines(ticId: string): Promise<void> {
   const settings = await readSettings(ticId);
   const brief = settings.briefAt ? { kind: 'brief' as const, title: BRIEF_TITLE, instruction: briefInstruction(settings.watches), timing: checkTiming({ kind: 'daily', time: settings.briefAt }) } : null;
   const checkin = settings.checkin ? { kind: 'checkin' as const, title: CHECKIN_TITLE, instruction: checkinInstruction(settings.watches), timing: checkTiming({ kind: 'every', minutes: settings.checkin.everyMinutes }) } : null;
+  // Off unless the person turns it on: no research routine exists while the setting is null.
+  const research = settings.research ? { kind: 'research' as const, title: RESEARCH_TITLE, instruction: researchInstruction(settings.research.topics), timing: checkTiming({ kind: 'daily', time: settings.research.at }) } : null;
   await inTurn(routinesFile(ticId), async () => {
     const records = await readRecords(ticId);
     const now = Date.now();
-    const changed = [syncOne(records, 'brief', brief, now), syncOne(records, 'checkin', checkin, now)];
+    const changed = [syncOne(records, 'brief', brief, now), syncOne(records, 'checkin', checkin, now), syncOne(records, 'research', research, now)];
     if (changed.some(Boolean)) await writeRecords(ticId, records);
   });
   poke();
 }
 
-interface Built { kind: 'brief' | 'checkin'; title: string; instruction: string; timing: Timing }
+interface Built { kind: 'brief' | 'checkin' | 'research'; title: string; instruction: string; timing: Timing }
 
 /** Returns whether the records changed. A timing change restarts that routine's schedule; the same timing keeps it. */
 function syncOne(records: Stored[], kind: Built['kind'], want: Built | null, now: number): boolean {
@@ -436,6 +445,38 @@ function syncOne(records: Stored[], kind: Built['kind'], want: Built | null, now
     changed = true;
   }
   return changed;
+}
+
+/** The reasons given for thumbs-down on morning briefs, oldest first. */
+export async function briefPreferences(ticId: string): Promise<BriefPreference[]> {
+  try {
+    return JSON.parse(await readFile(preferencesFile(ticId), 'utf8')) as BriefPreference[];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+/**
+ * Sets the preference for one brief reply, or removes it when text is null (no reason, a good mark, or a cleared mark).
+ * The newest few are kept.
+ */
+export function setBriefPreference(ticId: string, entry: string, text: string | null, isPrivate: boolean): Promise<void> {
+  const file = preferencesFile(ticId);
+  return inTurn(file, async () => {
+    const kept = (await briefPreferences(ticId)).filter((item) => item.entry !== entry);
+    const next = text?.trim() ? [...kept, { id: newId('bp'), entry, text: text.trim(), ...(isPrivate ? { private: true } : {}), at: Date.now() }] : kept;
+    await writeFileAtomic(file, `${JSON.stringify(next.slice(-BRIEF_PREFERENCES_MAX), null, 2)}\n`, 0o600);
+  });
+}
+
+/** Clears one preference by id, or all of them when no id is given. */
+export function clearBriefPreferences(ticId: string, id?: string): Promise<void> {
+  const file = preferencesFile(ticId);
+  return inTurn(file, async () => {
+    const next = id === undefined ? [] : (await briefPreferences(ticId)).filter((item) => item.id !== id);
+    await writeFileAtomic(file, `${JSON.stringify(next, null, 2)}\n`, 0o600);
+  });
 }
 
 /**

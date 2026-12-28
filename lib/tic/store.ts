@@ -134,6 +134,19 @@ export function attachChoices(id: string, entryId: string, choices: Choices): Pr
   });
 }
 
+/** Marks a saved reply as one a routine wrote (a brief or a research digest). */
+export function setEntryDigest(id: string, entryId: string, digest: NonNullable<Entry['digest']>): Promise<void> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return;
+    entries[index] = { ...entries[index]!, digest };
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
+  });
+}
+
 /** Puts the person's rating on one saved reply, or takes it off with null. False when the reply is not there. */
 export function setEntryFeedback(id: string, entryId: string, feedback: Feedback | null): Promise<boolean> {
   const file = threadFile(id);

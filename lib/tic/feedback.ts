@@ -32,6 +32,8 @@ export function feedbackFacts(entries: readonly Entry[], { cloud }: { cloud: boo
     const entry = entries[index]!;
     const mark = entry.feedback;
     if (!mark || mark.rating !== 'bad' || !mark.reason) continue;
+    // A reason given on a morning brief goes to the next brief only, from its own list the person can clear.
+    if (entry.digest === 'brief') continue;
     if (cloud && entry.private) continue;
     const words = cleanReason(mark.reason);
     if (words && !reasons.includes(words)) reasons.push(words);

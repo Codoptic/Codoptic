@@ -7,6 +7,8 @@ import { FEEDBACK_REASON_MAX, type Feedback } from '@/lib/tic/types';
 
 export interface RatingProps {
   feedback?: Feedback;
+  /** On a morning brief: a reason is passed to the next brief, and kept until the person clears it. */
+  brief?: boolean;
   /** A tap on a pressed mark clears it (null). A bad mark may carry the person's reason. */
   onRate: (rating: 'good' | 'bad' | null, reason?: string) => void;
 }
@@ -15,7 +17,7 @@ export interface RatingProps {
  * Good and bad under one of Tic's replies. Bad is saved at once; then an optional short reason can be given. Kept on this
  * Mac beside the reply, and never sent to anyone else.
  */
-export function Rating({ feedback, onRate }: RatingProps) {
+export function Rating({ feedback, brief = false, onRate }: RatingProps) {
   const reasonId = useId();
   const [asking, setAsking] = useState(false);
   const [words, setWords] = useState(feedback?.reason ?? '');
@@ -55,7 +57,7 @@ export function Rating({ feedback, onRate }: RatingProps) {
           }}
           className="mt-2 w-full basis-full space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3"
         >
-          <label htmlFor={reasonId} className="block text-[13px] leading-5 text-ink-300">What was wrong? Optional. Kept on this Mac.</label>
+          <label htmlFor={reasonId} className="block text-[13px] leading-5 text-ink-300">{brief ? 'What was wrong? Optional. The next morning brief takes it into account. Kept on this Mac.' : 'What was wrong? Optional. Kept on this Mac.'}</label>
           <textarea
             id={reasonId}
             value={words}

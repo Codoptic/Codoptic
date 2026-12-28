@@ -28,6 +28,8 @@ export interface TicDeps {
   onWaiting?: (ticId: string, approval: Approval) => void;
   /** Tokens Tic has used today. Checked against the person's daily limit before each model call. */
   tokensToday?: () => number;
+  /** Preferences for this run only (a morning brief's). Put in the prompt, never saved in the thread. */
+  briefPreferences?: string[];
 }
 
 export interface Incoming {
@@ -151,7 +153,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback });
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];

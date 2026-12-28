@@ -5,7 +5,7 @@ import { useState, type FormEvent } from 'react';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { Button, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
-import type { Routine, RoutineChannel, RoutineRun, TicProfile, Watch } from '@/lib/tic/types';
+import { RESEARCH_TOPICS_MAX, type BriefPreference, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type Watch } from '@/lib/tic/types';
 import { CHANNEL_WORDS, failureWords, isClock, OUTCOME_WORDS, watchWords, whenOf } from './labels';
 import { EmptyNote, Heading, type Act } from './shared';
 
@@ -18,12 +18,17 @@ export interface RoutinesPanelProps {
   act: Act;
   /** Where results can go: the app, and each outside channel that is set up. Only these are offered. */
   channels?: RoutineChannel[];
+  /** The research digest setting: null while it is off. */
+  research?: TicSettings['research'];
+  /** Reasons given for thumbs-down on morning briefs, passed to the next brief until cleared. */
+  briefPreferences?: BriefPreference[];
 }
 
-/** Routines Tic runs by itself, the watches Codoptic checks, what they last did, and a form to add one. */
-export function RoutinesPanel({ tic, routines, watches = [], history, live, act, channels = ['app'] }: RoutinesPanelProps) {
+/** Routines Tic runs by itself, the research digest, the morning brief's preferences, the watches, what they last did, and a form to add one. */
+export function RoutinesPanel({ tic, routines, watches = [], history, live, act, channels = ['app'], research = null, briefPreferences = [] }: RoutinesPanelProps) {
   const [adding, setAdding] = useState(false);
   const now = Date.now();
+  const own = routines.filter((routine) => routine.kind !== 'research');
   return (
     <div className="space-y-6">
       {adding ? (
@@ -31,13 +36,15 @@ export function RoutinesPanel({ tic, routines, watches = [], history, live, act,
       ) : (
         <Button icon={Plus} tone="go" filled className="min-h-11 w-full justify-center" disabled={!live} onClick={() => setAdding(true)}>Add a routine</Button>
       )}
-      {routines.length === 0 ? (
+      {own.length === 0 ? (
         <EmptyNote>Nothing runs by itself yet. Try: “Every weekday at 8, tell me what needs me.”</EmptyNote>
       ) : (
         <ul aria-label="Routines" className="space-y-3">
-          {routines.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} channels={channels} />)}
+          {own.map((routine) => <RoutineRow key={routine.id} tic={tic} routine={routine} now={now} live={live} act={act} channels={channels} />)}
         </ul>
       )}
+      <ResearchSection tic={tic} research={research} live={live} act={act} />
+      <BriefPreferences tic={tic} preferences={briefPreferences} live={live} act={act} />
       <section aria-labelledby="watch-list" className="space-y-3">
         <Heading id="watch-list">Watches</Heading>
         {watches.length === 0 ? (
@@ -260,5 +267,94 @@ function RoutineForm({ tic, act, channels, onDone, onCancel }: { tic: TicProfile
         <Button type="submit" tone="go" filled icon={Plus} className="min-h-11" busy={busy}>Save routine</Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * The research digest: off until turned on. It searches only the topics typed here, reads only what it finds, and writes a
+ * digest with sources. It cannot change, send, share or buy anything.
+ */
+function ResearchSection({ tic, research, live, act }: { tic: TicProfile; research: TicSettings['research']; live: boolean; act: Act }) {
+  const [topicsText, setTopicsText] = useState((research?.topics ?? []).join('\n'));
+  const [at, setAt] = useState(research?.at ?? '07:00');
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const topics = topicsText.split('\n').map((line) => line.trim()).filter(Boolean);
+  const checked = topics.length > 0 && topics.length <= RESEARCH_TOPICS_MAX && isClock(at);
+
+  const save = async (value: TicSettings['research']) => {
+    setBusy(true);
+    const reply = await act({ do: 'settings', tic: tic.id, change: { research: value } });
+    setBusy(false);
+    setProblem(reply.ok ? null : reply.error);
+  };
+
+  const toggle = (on: boolean) => {
+    if (!on) { void save(null); return; }
+    if (!checked) { setProblem(topics.length > RESEARCH_TOPICS_MAX ? `Keep to ${RESEARCH_TOPICS_MAX} topics.` : topics.length ? 'Give the time as HH:MM.' : 'Type at least one topic.'); return; }
+    void save({ topics, at });
+  };
+
+  return (
+    <section aria-labelledby="research-digest" className="space-y-3 rounded-2xl border border-ink-700 p-3.5">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <Heading id="research-digest">Research digest</Heading>
+          <p className="text-sm leading-5 text-ink-300">Searches the web for the topics you type and writes a short digest with sources. It only reads: it cannot change, send, share or buy anything. Your mail, calendar and memory are never searched.</p>
+        </div>
+        <div className="shrink-0">
+          <Switch label="On" checked={research !== null} disabled={!live || busy} onChange={toggle} />
+        </div>
+      </div>
+      <Field label={`Topics, one per line (up to ${RESEARCH_TOPICS_MAX})`}>
+        <textarea value={topicsText} rows={3} maxLength={1600} disabled={!live || busy} onChange={(event) => setTopicsText(event.target.value)} placeholder={'Local council planning\nAustralian rental rules'} className={`${field} py-2`} />
+      </Field>
+      <Field label="Time each day">
+        <input type="time" value={at} disabled={!live || busy} onChange={(event) => setAt(event.target.value)} className={`${field} min-h-11`} />
+      </Field>
+      {research && <p className="text-[13px] leading-5 text-ink-400">{`Runs every day at ${research.at}: ${research.topics.join('; ')}.`}</p>}
+      {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+      {research && (
+        <div className="flex justify-end">
+          <Button tone="good" filled className="min-h-11" busy={busy} disabled={!live || !checked} onClick={() => void save({ topics, at })}>Save changes</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** The reasons given for thumbs-down on morning briefs. Each one is passed to the next brief until it is cleared here. */
+function BriefPreferences({ tic, preferences, live, act }: { tic: TicProfile; preferences: BriefPreference[]; live: boolean; act: Act }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const clear = async (id?: string) => {
+    setBusy(true);
+    const reply = await act({ do: 'brief.preferences.clear', tic: tic.id, ...(id ? { id } : {}) });
+    setBusy(false);
+    setProblem(reply.ok ? null : reply.error);
+  };
+  return (
+    <section aria-labelledby="brief-preferences" className="space-y-3">
+      <Heading id="brief-preferences">Morning brief preferences</Heading>
+      {preferences.length === 0 ? (
+        <EmptyNote>No reasons yet. Mark a morning brief with a thumbs-down and say what was wrong. The next brief takes it into account.</EmptyNote>
+      ) : (
+        <>
+          <p className="text-[13px] leading-5 text-ink-400">These are your words from thumbs-down reasons. The next brief takes them into account, where they fit. Clear one to stop it.</p>
+          <ul aria-label="Morning brief preferences" className="space-y-2">
+            {preferences.map((item) => (
+              <li key={item.id} className="flex items-start gap-2 rounded-2xl border border-ink-700 p-3">
+                <p className="min-w-0 flex-1 break-words text-[15px] leading-6 text-ink-200">{item.text}</p>
+                <IconButton icon={Trash2} label={`Clear this reason: ${item.text}`} tip="Clear" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void clear(item.id)} />
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end">
+            <Button tone="stop" className="min-h-11" busy={busy} disabled={!live} onClick={() => void clear()}>Clear all</Button>
+          </div>
+        </>
+      )}
+      {problem && <p role="alert" className="text-[13px] text-danger">{problem}</p>}
+    </section>
   );
 }
