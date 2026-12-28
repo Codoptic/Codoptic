@@ -55,9 +55,10 @@ export type TurnEvent =
   | { type: 'nothing-heard' }
   | { type: 'transcribe-failed'; note: string }
   | { type: 'sent'; turn: number; ok: boolean; error?: string; baseline: string | null }
-  | { type: 'live'; text: string }
-  | { type: 'reply'; id: string; text: string }
-  | { type: 'busy'; on: boolean }
+  /** `asked` is the person's message being answered, when the screen knows it. */
+  | { type: 'live'; text: string; asked?: string | null }
+  | { type: 'reply'; id: string; text: string; asked?: string | null }
+  | { type: 'busy'; on: boolean; asked?: string | null }
   | { type: 'said' }
   | { type: 'stop' }
   | { type: 'waiting'; on: boolean }
@@ -141,6 +142,10 @@ function queueReply(s: TurnState, text: string, final: boolean): TurnState {
   return { ...s, queue: chunk ? [...s.queue, chunk] : s.queue, readChars };
 }
 
+/** While an earlier message is still being answered, its words are not the answer to what was just said. */
+const answersAnother = (s: { words: string | null }, asked: string | null | undefined): boolean =>
+  asked !== undefined && s.words !== null && (asked ?? '').trim() !== s.words.trim();
+
 export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
   switch (event.type) {
     case 'start':
@@ -187,20 +192,21 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
     }
 
     case 'live': {
-      if (!s.awaitingReply || s.baseline === undefined) return s;
+      if (!s.awaitingReply || s.baseline === undefined || answersAnother(s, event.asked)) return s;
       const next = queueReply(s, event.text, false);
       return settle(next);
     }
 
     case 'reply': {
-      if (!s.awaitingReply || s.baseline === undefined || event.id === s.baseline) return s;
+      if (!s.awaitingReply || s.baseline === undefined || event.id === s.baseline || answersAnother(s, event.asked)) return s;
       const next = queueReply({ ...s, awaitingReply: false, gotReply: true }, event.text, true);
       return settle(next);
     }
 
     case 'busy': {
       if (event.on) return s.awaitingReply ? { ...s, busySeen: true } : s;
-      if (!s.awaitingReply || !s.busySeen) return s;
+      // Between an earlier turn and this one Tic is briefly idle: that is not the end of this wait.
+      if (!s.awaitingReply || !s.busySeen || answersAnother(s, event.asked)) return s;
       return settle({ ...s, awaitingReply: false });
     }
 

@@ -146,7 +146,7 @@ describe('streaming and live steps', () => {
     expect(steps?.textContent).toContain('Searched email, done');
     expect(steps?.textContent).toContain('Read a web page, in progress');
     expect(container.querySelector('header svg[data-state="working"]')).toBeTruthy();
-    expect(textOf()).toContain('Working on a step');
+    expect(textOf()).toContain('Working');
   });
 
   it('opens the stream while busy and adds streamed words in place', async () => {

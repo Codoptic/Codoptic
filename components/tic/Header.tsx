@@ -1,6 +1,6 @@
 'use client';
 
-import { CalendarClock, Brain, ChevronDown, ListChecks, Pause, Play, Plus, SlidersHorizontal } from 'lucide-react';
+import { AudioLines, Brain, CalendarClock, ChevronDown, Ellipsis, History, ListChecks, Pause, Play, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
 import { IconButton, Menu } from '@/components/ui';
 import type { TicProfile } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
@@ -21,6 +21,11 @@ export interface HeaderProps {
   onPick: (id: string) => void;
   onNew: () => void;
   onPanel: (tab: PanelTab) => void;
+  onTalk: () => void;
+  onHistory: () => void;
+  /** Starts a new conversation. Off while the Tic is working. */
+  onFresh: () => void;
+  busy: boolean;
   paused: boolean;
   /** Pauses the Tic, or resumes it when paused. */
   onPause: () => void;
@@ -32,8 +37,8 @@ export interface HeaderProps {
   status: string;
 }
 
-/** The face, the Tic's name and colour, a switcher when there are several, pause, and the places behind the conversation. */
-export function Header({ tic, tics, onPick, onNew, onPanel, paused, onPause, live, face, look, status }: HeaderProps) {
+/** The Tic's face and name, a switcher when there are several, then talk, new chat, history and a menu for the rest. */
+export function Header({ tic, tics, onPick, onNew, onPanel, onTalk, onHistory, onFresh, busy, paused, onPause, live, face, look, status }: HeaderProps) {
   const name = (
     <span className="flex min-w-0 items-center gap-2">
       <Face state={face} colour={COLOURS[tic.colour].hex} look={look} size={28} decorative />
@@ -65,20 +70,22 @@ export function Header({ tic, tics, onPick, onNew, onPanel, paused, onPause, liv
         <div className="flex min-h-11 min-w-0 flex-1 items-center">{name}</div>
       )}
       <div className="flex shrink-0 items-center">
-        {/* Paused: the button shows as pressed, says Resume, and the screen shows a banner with the same action. */}
-        <IconButton
-          icon={paused ? Play : Pause}
-          label={paused ? 'Resume Tic' : 'Pause Tic'}
-          tip={!live ? 'Your Mac is not reachable' : paused ? 'Resume Tic' : 'Pause Tic'}
-          tone={paused ? 'go' : 'warn'}
-          pressed={paused}
-          disabled={!live}
-          className="!h-11 !w-11 shrink-0"
-          onClick={onPause}
+        <IconButton icon={AudioLines} label="Talk" tip={!live ? 'Your Mac is not reachable' : paused ? 'Resume Tic to talk' : 'Talk'} tone="go" disabled={!live || paused} className="!h-11 !w-11 shrink-0" onClick={onTalk} />
+        <IconButton icon={SquarePen} label="New chat" tip="New chat" disabled={busy} className="!h-11 !w-11 shrink-0" onClick={onFresh} />
+        <IconButton icon={History} label="History" tip="History" className="!h-11 !w-11 shrink-0" onClick={onHistory} />
+        <Menu
+          label="More"
+          width={240}
+          items={[
+            ...PANELS.map(({ id, label, icon }) => ({ id, label, icon, onSelect: () => onPanel(id) })),
+            { id: 'pause', label: paused ? 'Resume Tic' : 'Pause Tic', icon: paused ? Play : Pause, separated: true, disabled: !live, onSelect: onPause },
+          ]}
+          trigger={(props) => (
+            <button {...props} type="button" aria-label="More" title="More" className="ui-target flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-ink-300">
+              <Ellipsis size={20} aria-hidden />
+            </button>
+          )}
         />
-        {PANELS.map(({ id, label, icon }) => (
-          <IconButton key={id} icon={icon} label={label} tip={label} className="!h-11 !w-11 shrink-0" onClick={() => onPanel(id)} />
-        ))}
       </div>
     </header>
   );

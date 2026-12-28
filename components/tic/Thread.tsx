@@ -68,20 +68,22 @@ function Bubble({ entry, tryAgain, choices, ...actions }: ThreadActions & { entr
         <span className="sr-only">{who}: </span>
         {yours ? entry.text : <Words text={entry.text} showAddress />}
       </div>
-      <p className="mt-1 flex items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
-        {entry.private && <Lock size={12} aria-hidden />}
-        <span>{meta}</span>
-      </p>
+      <div className={`flex max-w-full flex-wrap items-center gap-x-1 ${yours ? 'justify-end' : ''}`}>
+        <p className="flex min-w-0 items-center gap-1 px-1 text-[13px] leading-5 text-ink-400">
+          {entry.private && <Lock size={12} aria-hidden />}
+          <span>{meta}</span>
+        </p>
       {!actions.readOnly && (
-        <div className="mt-1 flex flex-wrap items-center gap-1">
+        <div className="flex flex-wrap items-center">
           <CopyButton text={entry.text} label={yours ? 'Copy message' : 'Copy reply'} />
           {yours && actions.onEdit && <IconButton icon={Pencil} label="Edit this message" tip="Edit" tone="change" className="!h-11 !w-11" onClick={() => actions.onEdit?.(entry.text)} />}
           {!yours && <ReadAloud text={entry.text} />}
           {!yours && tryAgain && actions.onRetry && (
-            <Button icon={RotateCw} tone="warn" className="min-h-11" onClick={() => actions.onRetry?.(tryAgain)}>Try again</Button>
+            <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
           )}
         </div>
       )}
+      </div>
       {choices && <Choose choices={choices} onChoose={actions.onChoose} onOwnAnswer={actions.onOwnAnswer} />}
     </div>
   );

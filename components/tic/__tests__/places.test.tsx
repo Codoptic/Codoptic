@@ -51,6 +51,8 @@ async function render() {
 
 const buttons = () => Array.from(container.querySelectorAll('button'));
 const button = (label: string) => buttons().find((item) => item.getAttribute('aria-label') === label || item.textContent?.trim() === label) as HTMLButtonElement | undefined;
+/** A row of the open More menu, which is drawn over the page. */
+const menuRow = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role^=menuitem]')).find((item) => item.textContent?.trim().startsWith(label));
 const press = async (element: HTMLElement | undefined) => {
   if (!element) throw new Error('control not found');
   await act(async () => { element.click(); });
@@ -83,7 +85,8 @@ describe('Tic screen: pause', () => {
   it('pauses from the header and says so in a banner with Resume', async () => {
     await render();
     expect(textOf()).not.toContain('Tic is paused');
-    await press(button('Pause Tic'));
+    await press(button('More'));
+    await press(menuRow('Pause Tic'));
     expect(posts('settings')).toHaveLength(1);
     expect(posts('settings')[0]!.body).toMatchObject({ tic: 'tic_1', change: { paused: true } });
   });
@@ -93,7 +96,6 @@ describe('Tic screen: pause', () => {
     await render();
     expect(textOf()).toContain('Tic is paused.');
     expect(textOf()).toContain('It does nothing by itself and answers nothing until you resume.');
-    expect(button('Resume Tic')?.getAttribute('aria-pressed')).toBe('true');
     await press(button('Resume'));
     expect(posts('settings').at(-1)!.body).toMatchObject({ change: { paused: false } });
   });
@@ -110,7 +112,8 @@ describe('Tic screen: activity', () => {
       ],
     });
     await render();
-    await press(button('Tasks'));
+    await press(button('More'));
+    await press(menuRow('Tasks'));
     await press(Array.from(container.querySelectorAll('[role="tab"]')).find((item) => item.textContent === 'Activity') as HTMLElement);
     const text = textOf();
     expect(text).toContain('Sent an email');
@@ -127,7 +130,8 @@ describe('Tic screen: activity', () => {
 
   it('says what is there when nothing has happened yet', async () => {
     await render();
-    await press(button('Tasks'));
+    await press(button('More'));
+    await press(menuRow('Tasks'));
     await press(Array.from(container.querySelectorAll('[role="tab"]')).find((item) => item.textContent === 'Activity') as HTMLElement);
     expect(textOf()).toContain('Nothing yet.');
   });
@@ -136,7 +140,8 @@ describe('Tic screen: activity', () => {
 describe('Tic settings: alerts and token limit', () => {
   async function openSettings() {
     await render();
-    await press(button('Settings'));
+    await press(button('More'));
+    await press(menuRow('Settings'));
   }
 
   it('turns one phone alert off and saves all four with the rest', async () => {
@@ -197,7 +202,8 @@ describe('Tic memory: where it came from and Keep', () => {
   it('says a memory came from someone else\'s words, and Keep confirms it as it is', async () => {
     view = viewOf({ memory: [{ id: 'm_1', text: 'Sam prefers mornings', at: NOW, origin: 'outside', private: true }] });
     await render();
-    await press(button('Memory'));
+    await press(button('More'));
+    await press(menuRow('Memory'));
     expect(textOf()).toContain('Tic read this in words someone else wrote');
     await press(button('Keep: Sam prefers mornings'));
     expect(posts('memory.confirm')[0]!.body).toMatchObject({ tic: 'tic_1', id: 'm_1' });
@@ -206,7 +212,8 @@ describe('Tic memory: where it came from and Keep', () => {
   it('shows no Keep for what the person told Tic', async () => {
     view = viewOf({ memory: [{ id: 'm_2', text: 'Likes tea', at: NOW, origin: 'you' }] });
     await render();
-    await press(button('Memory'));
+    await press(button('More'));
+    await press(menuRow('Memory'));
     expect(textOf()).toContain('You told Tic');
     expect(button('Keep: Likes tea')).toBeUndefined();
   });

@@ -165,7 +165,7 @@ describe('one turn at a time', () => {
 });
 
 describe('choices', () => {
-  it('attaches offered choices to the reply and lets the reply go on', async () => {
+  it('attaches offered choices to the written question and ends the reply there', async () => {
     const tic = await firstTic();
     let step = 0;
     hooks.run = async () => {
@@ -178,7 +178,7 @@ describe('choices', () => {
     const entries = await readThread(tic.id);
     const reply = entries.find((entry) => entry.text === 'Which one?');
     expect(reply?.choices).toEqual({ options: ['Tea', 'Coffee'], multi: false });
-    expect(entries.at(-1)?.text).toBe('Tea it is.');
+    expect(step).toBe(1);
   });
 
   it('refuses a single choice without stopping the reply', async () => {

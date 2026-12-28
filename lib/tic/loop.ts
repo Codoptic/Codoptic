@@ -8,7 +8,7 @@ import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_
 import { appendEntry, attachChoices, inTurn, listTics, newId, readState, readThread, updateState } from './store';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolOutcome } from './tool';
-import type { Approval, AuditRow, Entry, TicState, ToolCall, Via } from './types';
+import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
 
@@ -118,6 +118,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
   let wordsOnly = false;
+  /** Choices offered before the question was written: they go on the next words. */
+  let held: Choices | undefined;
   for (let step = 0; step < MAX_STEPS; step += 1) {
     signal?.throwIfAborted();
     const talk = segment(await readThread(ticId));
@@ -130,22 +132,30 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const tasks = state.tasks.filter((task) => facts.private || !task.private);
     const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks });
     // A daily limit stops the model before it is called; approvals already given have run by now.
-    const { dailyTokens } = await readSettings(ticId);
+    const { dailyTokens, paused } = await readSettings(ticId);
+    if (paused) return last;
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
       return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s limit of ${dailyTokens.toLocaleString('en-AU')} tokens, so it has stopped until it resets at midnight.` });
     }
     // A stop that came while the reads above were running is honoured before the model is called.
     signal?.throwIfAborted();
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
+    signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
     const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
     // The words are saved now, so the live copy is cleared: the same words never show twice.
     settleText(ticId);
     last = stepEntry;
+    if (held && (turn.text.trim() || !turn.toolCalls.length)) {
+      await attachChoices(ticId, stepEntry.id, held);
+      last = { ...stepEntry, choices: held };
+      held = undefined;
+    }
     if (!turn.toolCalls.length) return last;
     let waiting = false;
     // One result at a time: what one tool read tightens the judgement of the next.
     for (const [index, call] of turn.toolCalls.entries()) {
+      signal?.throwIfAborted();
       const tool = offered.find((item) => item.spec.name === call.name);
       stepStart(ticId, call.id, call.name);
       const reply = async (value: Omit<Entry, 'id' | 'at' | 'role' | 'toolCallId' | 'toolName'>) => {
@@ -170,11 +180,16 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
         const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
-        // The choices go on the reply this step belongs to; the step itself carries on as usual.
-        if (choices) await attachChoices(ticId, stepEntry.id, choices);
+        // Choices sit under the words that asked: this step's, or else the next ones.
+        if (choices && turn.text.trim()) {
+          await attachChoices(ticId, stepEntry.id, choices);
+          last = { ...stepEntry, choices };
+        } else if (choices) held = choices;
         await reply(outcome);
       }
     }
+    // A question with its choices is complete: another reply would only say it twice.
+    if (!waiting && turn.text.trim() && turn.toolCalls.every((call) => call.name === 'offer_choices') && last?.choices) return last;
     // With something waiting, one more step lets it say so, and no further.
     if (waiting) { wordsOnly = true; step = Math.max(step, MAX_STEPS - 2); }
   }

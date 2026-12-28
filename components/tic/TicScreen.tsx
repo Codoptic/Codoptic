@@ -1,6 +1,6 @@
 'use client';
 
-import { AudioLines, History as HistoryIcon, Play, RotateCw, SquarePen, X } from 'lucide-react';
+import { Play, RotateCw, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendToMac, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { plainSpeech } from '@/components/phone/parts';
@@ -169,6 +169,12 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     setAnswering(null);
   };
 
+  // Messages that were still waiting come back to the box, to send again or delete.
+  const stopTic = async () => {
+    const reply = await run({ do: 'stop', tic: tic.id });
+    if (reply.ok && reply.returned?.length) setDraft([draftNow.current, ...reply.returned].filter(Boolean).join('\n'));
+  };
+
   const editWords = (text: string) => {
     setDraft(text);
     box.current?.focus();
@@ -184,6 +190,10 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         onPanel={setPanel}
         paused={paused}
         onPause={() => void togglePause()}
+        onFresh={() => void run({ do: 'fresh', tic: tic.id })}
+        onTalk={() => setTalking(true)}
+        onHistory={() => setHistoryOpen(true)}
+        busy={view.busy}
         live={reachable && !pausing}
         face={faceState}
         look={look}
@@ -216,11 +226,6 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         <History name={tic.name} conversations={view.conversations ?? []} load={loadConversation} onClose={() => setHistoryOpen(false)} />
       ) : (
         <>
-          <div className="flex shrink-0 items-center justify-between gap-2 px-2 py-1">
-            <Button icon={HistoryIcon} tone="plain" className="min-h-11" onClick={() => setHistoryOpen(true)}>History</Button>
-            <Button icon={AudioLines} tone="go" className="min-h-11" disabled={!reachable || paused} onClick={() => setTalking(true)}>Talk</Button>
-            <Button icon={SquarePen} tone="plain" className="min-h-11" disabled={view.busy} onClick={() => void run({ do: 'fresh', tic: tic.id })}>New chat</Button>
-          </div>
           <Conversation
             name={tic.name}
             entries={entries}
@@ -241,7 +246,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onOwnAnswer={() => box.current?.focus()}
             onEdit={editWords}
             onRetry={(text) => void send(text, false)}
-            onStop={() => void run({ do: 'stop', tic: tic.id })}
+            onStop={() => void stopTic()}
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
@@ -254,7 +259,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             live={reachable}
             transcribe={transcribe}
             onSend={(text) => void send(text, true)}
-            onStop={() => void run({ do: 'stop', tic: tic.id })}
+            onStop={() => void stopTic()}
             onRecording={setRecording}
           />
         </>
@@ -267,6 +272,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             return reply.ok ? { ok: true } : { ok: false, error: reply.error };
           }}
           liveText={live?.text ?? null}
+          asked={entries.filter((entry) => entry.role === 'you').at(-1)?.text ?? null}
           reply={replyEntry ? { id: replyEntry.id, text: replyEntry.text } : null}
           busy={view.busy}
           waiting={asking}

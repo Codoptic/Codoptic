@@ -111,7 +111,7 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
     {
       spec: {
         name: 'offer_choices',
-        description: 'Show two to four tap-to-pick options under your reply. Use it whenever you ask the person to pick one or more things. Still write the question in your reply; this only adds the options. It does not end your reply.',
+        description: 'Show two to four tap-to-pick options under your reply. Use it whenever you ask the person to pick one or more things. In the same message as the call, write only the short question: do not list the options in words, they are shown as buttons. When you write the question with it, your turn ends there and you wait for their pick.',
         inputSchema: object({
           options: { type: 'array', items: { type: 'string' }, minItems: 2, maxItems: 4, description: 'The choices, a few words each.' },
           multi: prop('boolean', 'True when the person may pick more than one.'),

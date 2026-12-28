@@ -14,6 +14,8 @@ export interface VoiceModeProps {
   say: (text: string) => Promise<{ ok: boolean; error?: string }>;
   /** The reply being written, as it streams. Null when there is none. */
   liveText: string | null;
+  /** The person's message being answered now, so an earlier reply is not read as the answer. */
+  asked?: string | null;
   /** The newest finished reply. */
   reply: { id: string; text: string } | null;
   /** Tic is working. */
@@ -75,7 +77,7 @@ function stopMeter(mic: Mic) {
  * Hands-free talk with Tic on a full-screen sheet. It listens, ends the turn after a pause, sends the words to Tic and
  * reads the reply aloud sentence by sentence. The microphone is never open while Tic speaks.
  */
-export function VoiceMode({ transcribe, say, liveText, reply, busy, waiting, colour, look, onClose }: VoiceModeProps) {
+export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiting, colour, look, onClose }: VoiceModeProps) {
   const [s, dispatch] = useReducer(turnReducer, undefined, initialTurn);
   const latest = useRef({ transcribe, say, onClose });
   const mic = useRef<Mic | null>(null);
@@ -247,22 +249,26 @@ export function VoiceMode({ transcribe, say, liveText, reply, busy, waiting, col
   // Replies: live text first, then the finished reply, then whether Tic is still busy. Order matters: the rest of a
   // reply must be queued before a busy-off can end the turn.
   useEffect(() => {
-    if (liveText !== null) dispatch({ type: 'live', text: liveText });
-  }, [liveText]);
+    if (liveText !== null) dispatch({ type: 'live', text: liveText, asked });
+  }, [liveText, asked]);
   useEffect(() => {
     replyId.current = reply?.id ?? null;
-    if (reply) dispatch({ type: 'reply', id: reply.id, text: reply.text });
-  }, [reply]);
+    if (reply) dispatch({ type: 'reply', id: reply.id, text: reply.text, asked });
+  }, [reply, asked]);
   useEffect(() => {
-    dispatch({ type: 'busy', on: busy });
-  }, [busy]);
+    dispatch({ type: 'busy', on: busy, asked });
+  }, [busy, asked]);
   useEffect(() => {
     dispatch({ type: 'waiting', on: waiting });
   }, [waiting]);
 
   // Words go to Tic once; the result comes back for this turn only.
+  const sentTurn = useRef<number | null>(null);
   useEffect(() => {
     if (s.phase !== 'thinking' || !s.sending || s.words === null) return;
+    // Hiding the page and coming back must not send the same words a second time.
+    if (sentTurn.current === s.turn) return;
+    sentTurn.current = s.turn;
     const turn = s.turn;
     const baseline = replyId.current;
     void latest.current.say(s.words).then(

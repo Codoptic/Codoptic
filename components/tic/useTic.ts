@@ -7,7 +7,7 @@ import { applyDelta, mergeSnapshot } from './liveState';
 import type { ChatAction, ChoiceEntry, LiveTurn, StreamEvent, TicLiveView } from './liveTypes';
 import { followStream, pause, retryDelayMs } from './stream';
 
-export type TicReply = { ok: true; tic?: string; queued?: boolean } | { ok: false; error: string };
+export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[] } | { ok: false; error: string };
 
 /** Busy Tic is looked at every two seconds, idle Tic every fifteen. A press counts as busy for a little while, before the server says so. */
 export const FAST_MS = 2_000;
@@ -98,23 +98,23 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     try {
       const send = (body: unknown) => fetch(urlFor(action.tic), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       let response = await send(action);
-      if (response.status === 401) { unauthorised.current?.(); return { ok: false, error: 'Unlock Codoptic to go on.' }; }
+      if (response.status === 401) { unauthorised.current?.(); if (says) setSending((count) => count - 1); return { ok: false, error: 'Unlock Codoptic to go on.' }; }
       let body = (await response.json().catch(() => null)) as (TicReply & { code?: string }) | null;
       // Spending, deleting and opening new access need the passkey on the phone: ask, then send the same action again.
       if (body?.code === 'confirm' && asks.current && action.do !== 'unqueue') {
         const toolCallId = await confirmId(action as TicAction);
         const refused = await asks.current(toolCallId);
-        if (refused) return { ok: false, error: refused };
+        if (refused) { if (says) setSending((count) => count - 1); return { ok: false, error: refused }; }
         response = await send({ ...action, toolCallId });
         body = (await response.json().catch(() => null)) as TicReply | null;
       }
       reply = body && typeof body.ok === 'boolean' ? body : { ok: false, error: 'Tic did not answer. Nothing was changed.' };
     } catch {
       reply = { ok: false, error: "Can't reach Tic. Nothing was sent." };
-    } finally {
-      if (says) setSending((count) => count - 1);
     }
+    // The view is read first, so the live feed is not dropped and opened again between the two.
     await refresh();
+    if (says) setSending((count) => count - 1);
     return reply;
   }, [refresh, urlFor]);
 

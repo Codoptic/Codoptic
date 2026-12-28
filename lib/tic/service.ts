@@ -206,6 +206,8 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
     const reply = await turn(ticId, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
+    // Telegram and mail have no buttons, so the options are written out there.
+    if (reply?.choices) return { ...reply, text: `${reply.text}\n\n${reply.choices.options.map((option) => `- ${option}`).join('\n')}` };
     return reply;
   });
 }
@@ -220,8 +222,15 @@ export async function answer(ticId: string, approvalId: string, yes: boolean, re
   });
 }
 
-export function stop(ticId: string): void {
+/** Stops the running turn. Messages still waiting are not run: their words are handed back to be sent or dropped. */
+export async function stop(ticId: string): Promise<string[]> {
+  const waiting = await updateState(ticId, (state) => {
+    const texts = (state.queue ?? []).map((item) => item.text);
+    state.queue = [];
+    return texts;
+  });
   stopTurn(ticId);
+  return waiting;
 }
 
 /** A new conversation: what came before stays on screen but is no longer sent to a model. */
@@ -284,6 +293,8 @@ export async function ticConversation(wanted: string | undefined, conversationId
 
 export async function changeSettings(ticId: string, change: TicSettingsChange): Promise<TicSettings> {
   const next = await saveSettings(ticId, change);
+  // Pause means now, not after the reply that happens to be running.
+  if (change.paused === true) stopTurn(ticId);
   await syncBuiltInRoutines(ticId);
   // Unpausing lets the messages that waited for it run.
   if (change.paused === false) afterTurn(ticId);

@@ -10,6 +10,7 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import type { ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import type { TicModel } from './loop';
 import { readSettings } from './settings';
+import { factsOf, segment } from './context';
 import { inTurn, newId, readState, readThread, ticFolder, updateState } from './store';
 import type { Entry, MemoryItem, Via } from './types';
 
@@ -109,11 +110,14 @@ async function learn(ticId: string, deps: LearnDeps): Promise<LearnResult> {
   if ((settings as { learn?: boolean }).learn === false) return { learned: 0, skipped: 'off' };
 
   const mark = await readMark(ticId);
-  const fresh = newSince(await readThread(ticId), mark);
+  const thread = await readThread(ticId);
+  const fresh = newSince(thread, mark);
   if (fresh.length < 1) return { learned: 0, skipped: 'nothing new' };
   const batch = fresh.slice(-BATCH);
   const newest = batch[batch.length - 1]!;
-  const facts = { private: batch.some((entry) => entry.private) };
+  // The person's words may repeat what Tic just read, so private reading anywhere around them keeps this on the Mac.
+  const since = thread.slice(Math.max(0, thread.findIndex((entry) => entry.id === batch[0]!.id)));
+  const facts = { private: factsOf(segment(thread)).private || since.some((entry) => entry.private) };
 
   // Memory the model may see: never what came from outside, and private items only when this conversation is private too.
   const state = await readState(ticId);

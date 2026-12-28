@@ -56,8 +56,8 @@ export const STATUS_WORDS: Record<FaceState, string> = {
   idle: 'Ready',
   listening: 'Listening',
   thinking: 'Thinking',
-  working: 'Working on a step',
-  asking: 'Waiting for your answer',
+  working: 'Working',
+  asking: 'Needs you',
   done: 'Replied',
   asleep: 'Paused',
 };

@@ -33,14 +33,14 @@ export const TicActionSchema = z.discriminatedUnion('do', [
 ]);
 
 export type TicAction = z.infer<typeof TicActionSchema>;
-export type TicReply = { ok: true; tic?: string; queued?: boolean } | { ok: false; error: string };
+export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[] } | { ok: false; error: string };
 
 export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
   try {
     switch (action.do) {
       // Sent while Tic is busy, the message waits its turn: the reply says so.
       case 'say': return { ok: true, queued: (await say(action.tic, action.text, via)).queued };
-      case 'stop': stop(action.tic); return { ok: true };
+      case 'stop': return { ok: true, returned: await stop(action.tic) };
       case 'unqueue': await unqueue(action.tic, action.id); return { ok: true };
       case 'fresh': await startFresh(action.tic); return { ok: true };
       case 'answer': {
