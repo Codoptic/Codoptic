@@ -116,6 +116,12 @@ export interface TicSettings {
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
+  /** Tic does nothing by itself and answers nothing until turned back on. */
+  paused?: boolean;
+  /** Which of Tic's own messages may buzz the phone; all, when unset. */
+  notify?: { briefs: boolean; checkins: boolean; reminders: boolean; approvals: boolean };
+  /** The most tokens Tic may use in a day; no limit when unset. */
+  dailyTokens?: number;
   /** Let Tic use this Mac's apps, as Codoptic's own agent can. */
   mac?: { on: boolean };
 }

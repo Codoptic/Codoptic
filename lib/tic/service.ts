@@ -4,6 +4,7 @@ import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { mcpTools } from './connectors/mcp';
 import type { TicTool } from './tool';
+import { readAudit } from './audit';
 import { factsOf, segment } from './context';
 import { cloudSession, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
@@ -14,7 +15,7 @@ import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
-import type { Approval, Entry, Routine, RoutineRun, TicProfile, TicSettings, TicState, Via } from './types';
+import type { Approval, AuditRow, Entry, Routine, RoutineRun, TicProfile, TicSettings, TicState, Via } from './types';
 import { pushToPhones } from '@/lib/remote/push';
 
 const running = new Map<string, AbortController>();
@@ -123,6 +124,8 @@ export interface TicView {
   busy: boolean;
   /** This conversation holds private data, so it is read by the model on this Mac. */
   private: boolean;
+  /** What Tic did that changed something or left this Mac, newest first. */
+  activity: AuditRow[];
 }
 
 export async function ticView(wanted?: string): Promise<TicView> {
@@ -133,6 +136,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const [entries, state, routines, history, settings] = await Promise.all([readThread(tic.id), readState(tic.id), listRoutines(tic.id), readRoutineHistory(tic.id, 30), readSettings(tic.id)]);
   return {
     tics, tic, settings, routines, history, busy: busy(tic.id), private: factsOf(segment(entries)).private,
+    activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting.
     // A step that only used a tool said nothing, and notes written for the model show their short form.
     entries: entries.filter((entry) => entry.role !== 'tool' && (entry.shown ?? entry.text).trim())

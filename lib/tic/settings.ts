@@ -20,6 +20,9 @@ export const TicSettingsSchema = z.object({
   apple: z.object({ on: z.boolean() }).strict().optional(),
   google: z.object({ on: z.boolean() }).strict().optional(),
   mac: z.object({ on: z.boolean() }).strict().optional(),
+  paused: z.boolean().optional(),
+  notify: z.object({ briefs: z.boolean(), checkins: z.boolean(), reminders: z.boolean(), approvals: z.boolean() }).strict().optional(),
+  dailyTokens: z.number().int().min(1_000).max(1_000_000_000).optional(),
 }).strict();
 
 const file = (ticId: string) => path.join(ticFolder(ticId), 'settings.json');
