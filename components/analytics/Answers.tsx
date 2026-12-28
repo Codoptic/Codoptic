@@ -63,7 +63,7 @@ function Card({ icon: Icon, label, note, tone, cache, children }: { icon: typeof
         <Icon size={18} strokeWidth={1.9} aria-hidden className="text-accent" />
         {label}
       </p>
-      <div className="text-2xl leading-8">{children}</div>
+      <div className="text-2xl leading-8 tabular-nums">{children}</div>
       <p className="flex items-start gap-1.5 text-sm leading-5 text-ink-300">
         {Trend ? <Trend size={16} strokeWidth={2} aria-hidden className="mt-0.5 shrink-0" /> : null}
         <span>{note}</span>

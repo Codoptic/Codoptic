@@ -1,16 +1,18 @@
 'use client';
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Download, FileJson, FileSpreadsheet, ListTree } from 'lucide-react';
+import { Bot, CalendarDays, ChartColumn, Cpu, FileJson, FileSpreadsheet, Globe, ListTree, Shapes, User, type LucideIcon } from 'lucide-react';
 import type { BudgetSettings, BudgetUse, UsageReport } from '@/lib/analytics/types';
 import { agentName, type AgentId } from '@/lib/agents/outside/types';
-import { ErrorLine, Segmented, Tooltip } from '@/components/ui';
+import { ErrorLine, IconButton, Segmented, Tooltip } from '@/components/ui';
 import { field } from '@/components/ui/Field';
+import { AgentRow } from './AgentRow';
 import { Answers } from './Answers';
 import { AnalyticsStage } from './AnalyticsStage';
 import { AnalyticsTable } from './AnalyticsTable';
 import { DailyBars, ModelLines, type GroupBy } from './AnalyticsCharts';
 import { DayBreakdown } from './DayBreakdown';
+import { HeatGrid } from './HeatGrid';
 import { Limits } from './Limits';
 import { OtherAgents } from './OtherAgents';
 import { ThemePicker } from './ThemePicker';
@@ -34,11 +36,14 @@ const RANGES = [
 ] as const;
 type RangeId = (typeof RANGES)[number]['id'];
 
-const GROUPS: Array<{ id: GroupBy; label: string }> = [
-  { id: 'kind', label: 'Kind' },
-  { id: 'model', label: 'Model' },
-  { id: 'agent', label: 'Agent' },
+const GROUPS: Array<{ id: GroupBy; label: string; icon: LucideIcon }> = [
+  { id: 'kind', label: 'Kind', icon: Shapes },
+  { id: 'model', label: 'Model', icon: Cpu },
+  { id: 'agent', label: 'Agent', icon: Bot },
 ];
+
+/** Bars show each day's total by group; the calendar shows the same days as one square each, for a year at a glance. */
+type ChartView = 'bars' | 'calendar';
 
 /** What the page itself shows. The phone page sets its own theme, and the desktop's setting drew dark pictures on its light page. */
 const pageIsDark = () => document.documentElement.dataset.theme !== 'light';
@@ -78,6 +83,9 @@ export function AnalyticsView({
   const [themeId, setThemeId] = useState(DEFAULT_THEME_ID);
   const [reduced, setReduced] = useState(false);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  // The chart view the person picked; until they pick, the year is a calendar and every other range is bars.
+  const [viewPick, setViewPick] = useState<ChartView | null>(null);
+  const view: ChartView = viewPick ?? (range === '365' ? 'calendar' : 'bars');
   const [now, setNow] = useState(() => Date.now());
   const [sample, setSample] = useState(false);
 
@@ -164,14 +172,14 @@ export function AnalyticsView({
         </header>
       )}
 
-      <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 items-end gap-3 sm:grid-cols-3'}>
-        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : 'justify-between sm:col-span-3'}`}>
+      <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-x-3 gap-y-2'}>
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'col-span-2' : ''}`}>
           <Segmented label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
           {report?.elsewhere || scope === 'own' ? (
-            <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents' }, { id: 'own', label: 'Codoptic only' }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />
+            <Segmented label="Counted" value={scope} options={[{ id: 'all', label: 'All agents', icon: Globe }, { id: 'own', label: 'Codoptic only', icon: User }]} onChange={(next) => { setScope(next); setAgent(''); setModel(''); setProject(''); }} />
           ) : null}
         </div>
-        <label className={`${filterClass} ${phone ? 'col-span-2' : ''}`}>
+        <label className={`${filterClass} ${phone ? 'col-span-2' : 'w-44'}`}>
           {choiceLabel('Model')}
           <select className={`${field} h-11`} value={model} onChange={(e) => setModel(e.target.value)}>
             <option value="">All models</option>
@@ -182,7 +190,7 @@ export function AnalyticsView({
             ))}
           </select>
         </label>
-        <label className={filterClass}>
+        <label className={`${filterClass} ${phone ? '' : 'w-44'}`}>
           {choiceLabel('Agent')}
           <select className={`${field} h-11`} value={agent} onChange={(e) => setAgent(e.target.value)}>
             <option value="">All agents</option>
@@ -193,7 +201,7 @@ export function AnalyticsView({
             ))}
           </select>
         </label>
-        <label className={filterClass}>
+        <label className={`${filterClass} ${phone ? '' : 'w-44'}`}>
           {choiceLabel('Project')}
           <select className={`${field} h-11`} value={project} onChange={(e) => setProject(e.target.value)}>
             <option value="">All projects</option>
@@ -210,6 +218,7 @@ export function AnalyticsView({
       {loading ? <p className="text-sm text-ink-300">Loading the usage…</p> : null}
 
       {report && headline ? <Answers report={headline} /> : null}
+      {report ? <AgentRow report={report} value={agent} dark={dark} onChange={setAgent} /> : null}
 
       {report && budgetRead.data ? <Limits settings={budgetRead.data.settings} uses={budgetRead.data.uses} now={now} /> : null}
       {budgetRead.error ? <ErrorLine message={budgetRead.error} onRetry={budgetRead.retry} /> : null}
@@ -220,9 +229,19 @@ export function AnalyticsView({
             <h2 id="analytics-bars" className="text-base font-semibold text-ink-100">
               Daily use, {rangeWord}
             </h2>
-            <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} />
+            <div className="flex flex-wrap items-center gap-2">
+              {view === 'bars' ? <Segmented label="Group by" value={group} options={GROUPS} onChange={setGroup} /> : null}
+              <div role="group" aria-label="Chart type" className="flex gap-1">
+                <IconButton icon={ChartColumn} label="Show as bars" tip="Bars" pressed={view === 'bars'} onClick={() => setViewPick('bars')} />
+                <IconButton icon={CalendarDays} label="Show as a calendar" tip="Calendar" pressed={view === 'calendar'} onClick={() => setViewPick('calendar')} />
+              </div>
+            </div>
           </div>
-          <DailyBars report={chartReport} by={group} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
+          {view === 'calendar' ? (
+            <HeatGrid key={range} days={report.days} selected={selectedDay} onSelect={setSelectedDay} />
+          ) : (
+            <DailyBars report={chartReport} by={group} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
+          )}
           <ModelLines report={chartReport} dark={dark} chart={theme.chart} selected={chartIndex >= 0 ? chartIndex : null} onSelect={pickIndex} />
           {breakdownDay ? <DayBreakdown report={report} day={breakdownDay} /> : null}
           {report.totals.estimatedShare > 0 ? (
@@ -265,7 +284,7 @@ export function AnalyticsView({
             <h2 id="analytics-picture" className="text-base font-semibold text-ink-100">
               Picture
             </h2>
-            <p className="text-[13px] leading-5 text-ink-300">The same figures drawn as a picture. It is optional: every number in it is also in the chart and the table.</p>
+            <p className="text-[13px] leading-5 text-ink-300">Optional. Every figure in it is also in the chart and the table.</p>
           </div>
           <ThemePicker report={report} dark={dark} value={theme.id} onChange={chooseTheme} />
           <AnalyticsStage key={theme.id} report={report} theme={theme} dark={dark} phone={phone} reduced={reduced} rangeWord={rangeWord} />
