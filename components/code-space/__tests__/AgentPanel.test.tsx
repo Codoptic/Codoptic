@@ -266,7 +266,9 @@ describe('AgentPanel', () => {
     expect(container.textContent).toContain('example.ts');
     expect(container.querySelector('button[aria-label="Keep the change to example.ts"]')).toBeTruthy();
     expect(container.querySelector('button[aria-label="Undo the change to example.ts"]')).toBeTruthy();
-    expect(container.textContent).toContain('Review changes');
+    const review = container.querySelector('button[aria-label="Review changes"]');
+    expect(review).toBeTruthy();
+    expect(review?.textContent?.trim()).toBe('');
     expect(container.textContent).toContain('+1');
     expect(container.textContent).toContain('-1');
     expect(container.textContent).toContain('Show the change');

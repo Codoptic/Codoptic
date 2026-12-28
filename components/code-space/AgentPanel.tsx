@@ -1176,9 +1176,7 @@ export function AgentPanel({
       if (diffConfirmation && onDiffDecision) return null;
       return (
         <div key={item.id}>
-          <Button icon={FileDiff} tone="go" filled onClick={() => (onShowChanges ? onShowChanges() : pendingDiffs[0] && onOpenDiffFile?.(pendingDiffs[0].filePath))}>
-            Review changes
-          </Button>
+          <IconButton icon={FileDiff} label="Review changes" tip="Review changes" tone="go" onClick={() => (onShowChanges ? onShowChanges() : pendingDiffs[0] && onOpenDiffFile?.(pendingDiffs[0].filePath))} />
         </div>
       );
     }
