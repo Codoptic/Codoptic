@@ -46,10 +46,12 @@ describe('checkSearxngAddress', () => {
 
 describe('searxngSearch', () => {
   it('asks GET /search with format json and the time range, and maps the hits', async () => {
+    // Yesterday: a fixed date fell outside the two-day window once the calendar passed it (28 Dec 2026).
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
     const fetchImpl = vi.fn(async (_u: string | URL | Request, _i?: RequestInit) =>
       json({
         results: [
-          { url: 'https://a.test/x?utm_source=z', title: 'A', content: 'snip', publishedDate: '2026-12-25T10:00:00Z', engines: ['google', 'bing'] },
+          { url: 'https://a.test/x?utm_source=z', title: 'A', content: 'snip', publishedDate: `${yesterday}T10:00:00Z`, engines: ['google', 'bing'] },
           { url: 'javascript:alert(1)', title: 'bad' },
         ],
         unresponsive_engines: [['yahoo', 'timeout']],
@@ -63,7 +65,7 @@ describe('searxngSearch', () => {
     expect(called.searchParams.get('time_range')).toBe('month');
     expect(called.searchParams.get('language')).toBe('en');
     expect(out.results).toHaveLength(1);
-    expect(out.results[0]).toMatchObject({ title: 'A', url: 'https://a.test/x?utm_source=z', published_date: '2026-12-25', sources: ['SearXNG: google, bing'] });
+    expect(out.results[0]).toMatchObject({ title: 'A', url: 'https://a.test/x?utm_source=z', published_date: yesterday, sources: ['SearXNG: google, bing'] });
     expect(out.notes).toEqual(['SearXNG: did not answer: yahoo (timeout).']);
   });
 
