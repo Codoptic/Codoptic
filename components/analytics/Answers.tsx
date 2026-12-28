@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { CalendarDays, CalendarRange, Equal, Sun, TrendingDown, TrendingUp, Sparkles, Flame } from 'lucide-react';
+import { CalendarCheck, CalendarDays, CalendarRange, Equal, Sun, TrendingDown, TrendingUp, Sparkles, Flame } from 'lucide-react';
 import { agentName } from '@/lib/agents/outside/types';
 import type { UsageReport } from '@/lib/analytics/types';
 import { Amount } from './Amount';
@@ -10,7 +10,7 @@ import { changeWords, spendOf, weekChange, type WeekChange } from './figures';
 import { formatInt, formatShort } from './grid';
 
 /**
- * The first thing on the page: today, this week (with the change in words) and the last 30 days. Each figure is short, and the exact
+ * The first thing on the page: today, this week (with the change in words), the last 30 days and the last 12 months. Each figure is short, and the exact
  * count is one tap away. Each figure is everything added up; the part that was
  * re-read from cache is shown under it.
  */
@@ -19,14 +19,17 @@ export function Answers({ report }: { report: UsageReport }) {
   const today = days[days.length - 1];
   const todaySpend = spendOf(today ? [today] : []);
   const week = weekChange(days);
-  const month = spendOf(days);
-  const busiest = report.busiest;
+  const last30 = days.slice(-30);
+  const month = spendOf(last30);
+  const year = spendOf(days);
+  const daysUsed = days.filter((day) => day.tokens > 0).length;
+  const busiest = last30.reduce<(typeof days)[number] | undefined>((best, day) => (day.tokens > (best?.tokens ?? 0) ? day : best), undefined);
   return (
     <section aria-labelledby="answers-title" className="flex flex-col gap-2">
       <h2 id="answers-title" className="sr-only">
         The headline figures
       </h2>
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
         <Card icon={Sun} label="Today" note={`${formatInt(todaySpend.replies)} ${todaySpend.replies === 1 ? 'reply' : 'replies'}`} cache={todaySpend.cacheReads}>
           <Amount value={todaySpend.total} unit="tokens" />
         </Card>
@@ -35,6 +38,9 @@ export function Answers({ report }: { report: UsageReport }) {
         </Card>
         <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${dayWords(busiest.day, false)}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
           <Amount value={month.total} unit="tokens" />
+        </Card>
+        <Card icon={CalendarCheck} label="Last 12 months" note={`${formatInt(daysUsed)} ${daysUsed === 1 ? 'day' : 'days'} with use`} cache={year.cacheReads}>
+          <Amount value={year.total} unit="tokens" />
         </Card>
       </div>
       <p className="text-[13px] leading-5 text-ink-300">

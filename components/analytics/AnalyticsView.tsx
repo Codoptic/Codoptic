@@ -113,15 +113,15 @@ export function AnalyticsView({
     return q.toString();
   };
   const rangeUrl = sample ? null : `${endpoint}?${query(Number(range))}`;
-  const headlineUrl = sample || range === '30' ? null : `${endpoint}?${query(30)}`;
+  const headlineUrl = sample || range === '365' ? null : `${endpoint}?${query(365)}`;
   const rangeRead = useJson<UsageReport>(rangeUrl, 'The usage');
   const headlineRead = useJson<UsageReport>(headlineUrl, 'The usage');
   const budgetRead = useJson<BudgetsView>(sample ? null : budgetsEndpoint, 'The limits');
 
   const sampleReport = useMemo(() => (sample ? buildSampleReport({ days: Number(range) }) : null), [sample, range]);
   const report = sampleReport ?? rangeRead.data;
-  const sampleHeadline = useMemo(() => (sample ? buildSampleReport({ days: 30 }) : null), [sample]);
-  const headline = sampleHeadline ?? (range === '30' ? report : headlineRead.data);
+  const sampleHeadline = useMemo(() => (sample ? buildSampleReport({ days: 365 }) : null), [sample]);
+  const headline = sampleHeadline ?? (range === '365' ? report : headlineRead.data);
   const error = rangeRead.error;
   const loading = !report && !error;
 
@@ -141,8 +141,8 @@ export function AnalyticsView({
     setSelectedDay(index === null ? null : (chartReport.days[index]?.day ?? null));
   };
 
-  return (
-    <div className={`flex min-h-0 flex-col gap-5 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px] overflow-y-auto p-4 md:p-6'}`}>
+  const page = (
+    <div className={`flex flex-col gap-5 [&>*]:shrink-0 ${phone ? '' : 'mx-auto w-full max-w-[1100px] p-4 md:p-6'}`}>
       {!phone && (
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
@@ -273,5 +273,6 @@ export function AnalyticsView({
       ) : null}
     </div>
   );
+  // On the phone the screen around this scrolls. On the Mac the page scrolls itself: its parent clips what does not fit.
+  return phone ? page : <div className="h-full min-h-0 overflow-y-auto">{page}</div>;
 }
-
