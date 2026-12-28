@@ -339,6 +339,20 @@ function GoogleSection({ live }: { live: boolean }) {
     await route.load();
   };
 
+  // Set while a sign-in is waiting: the link is there if the tab was blocked, and coming back to this window reads the result.
+  const [signIn, setSignIn] = useState<string | null>(null);
+  const reload = route.load;
+  useEffect(() => {
+    if (!signIn) return;
+    const look = () => void reload();
+    window.addEventListener('focus', look);
+    document.addEventListener('visibilitychange', look);
+    return () => {
+      window.removeEventListener('focus', look);
+      document.removeEventListener('visibilitychange', look);
+    };
+  }, [signIn, reload]);
+
   const connect = async () => {
     setBusy(true);
     route.setProblem(null);
@@ -348,7 +362,8 @@ function GoogleSection({ live }: { live: boolean }) {
     if (!reply.ok) return route.setProblem(reply.error);
     // The address holds no secret: it is Google's sign-in page.
     window.open(reply.data.url, '_blank', 'noopener');
-    setNote('Sign-in opened in a new tab. Finish it there, then come back and check.');
+    setSignIn(reply.data.url);
+    setNote('Finish signing in on the Google tab. This updates when you come back.');
   };
 
   const disconnect = async () => {
@@ -397,7 +412,12 @@ function GoogleSection({ live }: { live: boolean }) {
           </div>
         </div>
       )}
-      {note && <p role="status" className="text-[13px] leading-5 text-ink-300">{note}</p>}
+      {signIn && route.state?.connected ? null : note && <p role="status" className="text-[13px] leading-5 text-ink-300">{note}</p>}
+      {signIn && !route.state?.connected && (
+        <a href={signIn} target="_blank" rel="noopener noreferrer" className="ui-target inline-flex min-h-11 items-center text-[15px] font-semibold text-accent underline underline-offset-2">
+          Open the Google sign-in page
+        </a>
+      )}
       <ErrorLine message={route.problem} />
     </section>
   );

@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildRawMessage, disconnectGoogle, googleStatus, googleTools, GoogleError, saveGoogleClient, startGoogleConnect, type GoogleSecrets } from '../connectors/google';
+import { adoptEnvGoogleClient, buildRawMessage, disconnectGoogle, googleStatus, googleTools, GoogleError, saveGoogleClient, startGoogleConnect, type GoogleSecrets } from '../connectors/google';
 import type { TicTool, ToolAction, ToolContext } from '../tool';
 
 const describeNow = (tool: TicTool, input: Record<string, unknown>) => tool.describe(input) as ToolAction;
@@ -297,5 +297,26 @@ describe('no secret in any error text', () => {
     expect(net.seen[0]?.url).toBe('https://oauth2.googleapis.com/revoke');
     expect(net.seen[0]?.body).toContain(`token=${REFRESH}`);
     expect(secrets.data.has(ACCOUNT.refresh)).toBe(false);
+  });
+});
+
+describe('the client from the env file', () => {
+  const keep = { id: process.env.TIC_GOOGLE_CLIENT_ID, secret: process.env.TIC_GOOGLE_CLIENT_SECRET };
+  afterEach(() => {
+    for (const [name, value] of [['TIC_GOOGLE_CLIENT_ID', keep.id], ['TIC_GOOGLE_CLIENT_SECRET', keep.secret]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  it('is saved when none is stored, and never replaces one the person saved', async () => {
+    process.env.TIC_GOOGLE_CLIENT_ID = CLIENT_ID;
+    process.env.TIC_GOOGLE_CLIENT_SECRET = CLIENT_SECRET;
+    const empty = fakeSecrets();
+    expect(await adoptEnvGoogleClient({ secrets: empty })).toBe(true);
+    expect(await googleStatus({ secrets: empty })).toMatchObject({ configured: true, connected: false });
+    const mine = connected();
+    expect(await adoptEnvGoogleClient({ secrets: mine })).toBe(false);
+    expect(await googleStatus({ secrets: mine })).toMatchObject({ connected: true });
   });
 });

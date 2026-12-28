@@ -495,4 +495,5 @@ export async function startTic(): Promise<void> {
     await (await import('./channels/telegram')).adoptEnvToken(tic.id).catch(() => false);
   }
   if (settings.email?.on) (await import('./channels/email')).startEmail(tic.id);
+  if (process.env.TIC_GOOGLE_CLIENT_ID) await (await import('./connectors/google')).adoptEnvGoogleClient().catch(() => false);
 }

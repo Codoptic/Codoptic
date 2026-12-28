@@ -342,6 +342,15 @@ export async function saveGoogleClient(input: { clientId: string; clientSecret: 
   await r.secrets.set(ACCOUNT.clientSecret, secret);
 }
 
+/** Saves the sign-in client from the env file when none is saved yet. It only saves the client; signing in stays with the person. */
+export async function adoptEnvGoogleClient(deps: GoogleDeps = {}): Promise<boolean> {
+  const clientId = process.env.TIC_GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = process.env.TIC_GOOGLE_CLIENT_SECRET?.trim();
+  if (!clientId || !clientSecret || (await googleStatus(deps)).configured) return false;
+  await saveGoogleClient({ clientId, clientSecret }, deps);
+  return true;
+}
+
 export async function googleStatus(deps: GoogleDeps = {}): Promise<{ configured: boolean; connected: boolean; email?: string }> {
   const r = resolve(deps);
   const configured = Boolean((await r.secrets.get(ACCOUNT.clientId)) && (await r.secrets.get(ACCOUNT.clientSecret)));
