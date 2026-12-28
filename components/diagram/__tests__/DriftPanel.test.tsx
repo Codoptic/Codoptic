@@ -55,4 +55,31 @@ describe('DriftPanel', () => {
     expect(again?.textContent?.trim()).toBe('');
     expect(container.textContent).toContain('Update 1');
   });
+
+  it('puts Add the new modules on an icon and keeps Update as words', async () => {
+    useDiagramStore.setState({
+      dslText: 'node Session',
+      generatedProjects: [{ id: 'p1', name: 'Demo', dsl: 'node Session', createdAt: 0, source: { root: '/Users/me/repo', commit: null } }],
+      activeProjectId: 'p1',
+    });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      ...report,
+      newModules: ['src/token.ts'],
+      preparedRequest: 'Add src/token.ts to the diagram.',
+    }), { status: 200, headers: { 'content-type': 'application/json' } })));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    act(() => root!.render(<DriftPanel />));
+    const first = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Check against the code');
+    expect(first).toBeTruthy();
+    await act(async () => {
+      first!.click();
+    });
+    const add = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Add the new modules' || button.textContent?.trim() === 'Add the new modules');
+    expect(add).toBeTruthy();
+    expect(add?.getAttribute('aria-label')).toBe('Add the new modules');
+    expect(add?.textContent?.trim()).toBe('');
+    expect(container.textContent).toContain('Update 1');
+  });
 });

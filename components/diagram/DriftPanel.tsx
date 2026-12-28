@@ -85,7 +85,7 @@ export function DriftPanel() {
           <Button icon={FileSearch} tone="go" filled busy={busy} disabled={busy} onClick={check}>Check against the code</Button>
         )}
         {report && report.updates.length > 0 && <Button icon={RefreshCw} tone="good" filled onClick={apply}>Update {report.updates.length}</Button>}
-        {report?.preparedRequest && <Button icon={Sparkles} tone="change" onClick={prepare}>Add the new modules</Button>}
+        {report?.preparedRequest && <IconButton icon={Sparkles} label="Add the new modules" tip="Add the new modules" tone="change" onClick={prepare} />}
       </div>
 
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
