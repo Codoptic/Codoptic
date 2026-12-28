@@ -6,7 +6,7 @@ import { webAddress } from '@/lib/security/webAddress';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
-import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, XCircle, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, X, XCircle, type LucideIcon } from 'lucide-react';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { useModelSettings } from '@/components/runs/StartForms';
@@ -431,9 +431,7 @@ function Detail({
 }) {
   const close = (
     <div className="flex justify-end">
-      <Button onClick={onClose} className="min-h-11">
-        Close
-      </Button>
+      <IconButton icon={X} label="Close" tip="Close" onClick={onClose} />
     </div>
   );
   if (openClaim !== null) {

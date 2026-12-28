@@ -27,7 +27,7 @@ export function PlanEditor({ questions, busy, onStart }: { questions: string[]; 
         ))}
       </ol>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Button icon={Plus} disabled={items.length >= 20} onClick={() => setItems((all) => [...all, { id: Math.max(-1, ...all.map((item) => item.id)) + 1, text: '' }])} className="min-h-11">Add a question</Button>
+        <IconButton icon={Plus} label="Add a question" tip="Add a question" disabled={items.length >= 20} onClick={() => setItems((all) => [...all, { id: Math.max(-1, ...all.map((item) => item.id)) + 1, text: '' }])} />
         <Button tone="go" filled icon={ArrowUp} busy={busy} disabled={!kept.length} onClick={() => onStart(kept)} className="min-h-11">Start research</Button>
       </div>
     </section>

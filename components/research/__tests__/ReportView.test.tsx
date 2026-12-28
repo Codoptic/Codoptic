@@ -68,6 +68,9 @@ describe('ReportView', () => {
     act(() => citation?.click());
     expect(el.textContent).toContain('Quoted in the report');
     expect(el.textContent).toContain('“Latency fell 40% after the change”');
+    const close = buttonNamed(el, 'Close');
+    expect(close).toBeTruthy();
+    expect(close?.textContent?.trim()).toBe('');
   });
 
   it('offers copy, download, print and a follow-up once the report is done, and no stop', () => {
