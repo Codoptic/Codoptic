@@ -45,13 +45,20 @@ export function isDocumentationOnlyChange(paths: string[]): boolean {
  */
 export async function gitChangedPaths(root: string): Promise<string[] | null> {
   try {
-    const { stdout } = await execFileAsync('git', ['status', '--porcelain', '-uall', '-z'], { cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 });
+    // Stay inside this project. A folder opened below a larger repository would otherwise list that repository's changes.
+    const git = { cwd: root, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' }, timeout: 30_000, maxBuffer: 16 * 1024 * 1024 };
+    const [{ stdout }, { stdout: prefixOut }] = await Promise.all([
+      execFileAsync('git', ['status', '--porcelain', '-uall', '-z', '--', '.'], git),
+      execFileAsync('git', ['rev-parse', '--show-prefix'], git),
+    ]);
+    const prefix = prefixOut.trim();
+    const relative = (file: string) => (prefix && file.startsWith(prefix) ? file.slice(prefix.length) : file);
     const entries = stdout.split('\0').filter(Boolean);
     const paths: string[] = [];
     for (let index = 0; index < entries.length; index += 1) {
       const entry = entries[index]!;
       const status = entry.slice(0, 2);
-      paths.push(entry.slice(3));
+      paths.push(relative(entry.slice(3)));
       // A rename or copy is followed by its source path.
       if (status.includes('R') || status.includes('C')) index += 1;
     }

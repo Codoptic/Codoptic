@@ -8,6 +8,7 @@ import { CODE_MODE_TOOL_SPECS } from './specs';
 import type { ToolHost } from './host';
 import { appendJobOutput, completeJob, jobControllers, startBackgroundJob } from '../backgroundJobs';
 import { askServerQuestion, takeRecordedAnswer, type QuestionDeps } from '../mcp/serverQuestion';
+import { loadUserHooks, runElicitationHooks, runElicitationResultHooks } from '../userHooks';
 import { approvalTimeoutMs, parkToolCall, waitForApproval } from '../pendingToolApproval';
 
 /** A tool call still running after this long carries on as a background job on the job board. */
@@ -137,7 +138,17 @@ export async function invokeMcp(
     signal: controller.signal,
     onProgress: (report) => void ctx.emitRuntime('mcp.call.progress', { toolCallId: call.id, tool: call.name, ...report }),
     // A form question the server asks during this call is put to the person as a waiting question from the server.
-    onQuestion: (request) => askServerQuestion({ server: parsed.server, message: request.message, schema: request.requestedSchema, runId: ctx.runId, signal: controller.signal }, questionDeps(parsed.server, ctx)),
+    onQuestion: async (request) => {
+      const hooks = await loadUserHooks(ctx.root).catch(() => undefined);
+      const asked = await runElicitationHooks(hooks, { root: ctx.root, runId: ctx.runId, server: parsed.server, message: request.message });
+      if (asked.block) {
+        await runElicitationResultHooks(hooks, { root: ctx.root, runId: ctx.runId, server: parsed.server, action: 'decline' });
+        return { action: 'decline' as const };
+      }
+      const outcome = await askServerQuestion({ server: parsed.server, message: request.message, schema: request.requestedSchema, runId: ctx.runId, signal: controller.signal }, questionDeps(parsed.server, ctx));
+      await runElicitationResultHooks(hooks, { root: ctx.root, runId: ctx.runId, server: parsed.server, action: outcome.action });
+      return outcome;
+    },
   });
   const timed = await raceWithin(pending, backgroundAfterMs);
   if (timed === TIMED_OUT) {

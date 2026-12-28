@@ -1,4 +1,4 @@
-import { createReadStream, promises as fs } from 'node:fs';
+import { createReadStream, promises as fs, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import path from 'node:path';
 import fg from 'fast-glob';
@@ -31,6 +31,69 @@ export function normalizeContextPath(filePath: string): string {
 export function isPathInside(root: string, relativePath: string): boolean {
   const target = path.resolve(root, relativePath);
   return target === root || target.startsWith(`${root}${path.sep}`);
+}
+
+/** Where a tool path sits: the project, or a folder the person added with /add-dir. */
+export interface ToolFilePlace {
+  root: string;
+  relative: string;
+  /** Ledger and read-set key. Project files stay relative; an added folder uses the absolute path. */
+  key: string;
+}
+
+/**
+ * Resolve a tool path against the project and any folders the person added. A relative path stays in the project.
+ * An absolute path is accepted when it sits in the project or in an added folder. Anything else is refused.
+ */
+export function locateToolFile(root: string, extraDirs: readonly string[] | undefined, raw: string): ToolFilePlace | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (path.isAbsolute(trimmed)) {
+    const resolved = realOf(trimmed);
+    const project = realOf(root);
+    if (resolved === project || resolved.startsWith(`${project}${path.sep}`)) {
+      const relative = path.relative(project, resolved).split(path.sep).join('/');
+      return { root: project, relative, key: relative };
+    }
+    for (const dir of extraDirs ?? []) {
+      const base = realOf(dir);
+      if (resolved === base || resolved.startsWith(`${base}${path.sep}`)) {
+        const relative = path.relative(base, resolved).split(path.sep).join('/');
+        return { root: base, relative, key: path.join(base, relative) };
+      }
+    }
+    return null;
+  }
+  const relative = normalizeContextPath(trimmed);
+  if (!relative || !isPathInside(root, relative)) return null;
+  return { root: path.resolve(root), relative, key: relative };
+}
+
+function realOf(target: string): string {
+  let probe = path.resolve(target);
+  const missing: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(probe);
+      return missing.length ? path.join(real, ...missing.reverse()) : real;
+    } catch {
+      const parent = path.dirname(probe);
+      if (parent === probe) return path.resolve(target);
+      missing.push(path.basename(probe));
+      probe = parent;
+    }
+  }
+}
+
+/** Keep an absolute extra-folder key; otherwise the usual project-relative form. */
+export function keepFileKey(filePath: string): string {
+  const trimmed = filePath.trim();
+  return path.isAbsolute(trimmed) ? realOf(trimmed) : normalizeContextPath(trimmed);
+}
+
+/** Disk place of a key already produced by locateToolFile. */
+export function diskPlaceOf(root: string, extraDirs: readonly string[] | undefined, key: string): ToolFilePlace | null {
+  return locateToolFile(root, extraDirs, key);
 }
 
 const FILE_LIST_TTL_MS = 2_000;
@@ -195,13 +258,20 @@ export async function resolvesToSecret(root: string, relativePath: string): Prom
   }
 }
 
-export async function safeReadTextFile(root: string, relativePath: string): Promise<string | null> {
-  const normalized = normalizeContextPath(relativePath);
+export async function safeReadTextFile(root: string, relativePath: string, extraDirs?: readonly string[]): Promise<string | null> {
+  const place = extraDirs?.length || path.isAbsolute(relativePath.trim())
+    ? locateToolFile(root, extraDirs, relativePath)
+    : (() => {
+      const normalized = normalizeContextPath(relativePath);
+      return normalized ? { root, relative: normalized, key: normalized } : null;
+    })();
+  if (!place) return null;
+  const normalized = place.relative;
   if (!normalized) return null;
   // The one reader every context path goes through: a traceback or @-mention naming config/secrets.json
   // must not put its contents in the prompt (audit C4).
-  if (isSecretFilePath(normalized)) return null;
-  const resolved = await resolveWorkspacePath(root, normalized);
+  if (isSecretFilePath(normalized) || isSecretFilePath(place.key)) return null;
+  const resolved = await resolveWorkspacePath(place.root, normalized);
   if (!resolved) return null;
   try {
     // M4: never pull a huge or binary file into memory or into the model prompt.

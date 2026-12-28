@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { annotationPhrases, readAnnotations } from '../mcp/annotations';
+import { annotationPhrases, mcpToolReadsOnly, readAnnotations } from '../mcp/annotations';
 import { mcpToolChangeCard } from '../mcp/approvalPrompt';
 
 // M4: a server's tool annotations are shown on the approval card as its own claim. They never grant anything.
@@ -18,6 +18,15 @@ describe('tool annotations', () => {
     expect(annotationPhrases({ readOnlyHint: true, destructiveHint: true })).toEqual(['says it only reads']);
     expect(annotationPhrases({})).toEqual([]);
   });
+
+  it('treats a tool as a read only when the server said so and did not also say it may delete', () => {
+    expect(mcpToolReadsOnly({ readOnlyHint: true })).toBe(true);
+    expect(mcpToolReadsOnly({ readOnlyHint: true, destructiveHint: true })).toBe(false);
+    expect(mcpToolReadsOnly({ destructiveHint: true })).toBe(false);
+    expect(mcpToolReadsOnly({})).toBe(false);
+    expect(mcpToolReadsOnly(undefined)).toBe(false);
+  });
+
 
   it('shows the claims on the held-tool card, labelled as the server own', () => {
     const card = mcpToolChangeCard(

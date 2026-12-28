@@ -60,6 +60,20 @@ describe('pinned reads in the wipe layer', () => {
     const wiped = wipeOldToolResults(threadWithRead('docs/spec.md', PINNED_CHARS_BUDGET + 1_000));
     expect(specResult(wiped)).toContain('wiped');
   });
+
+  it('keeps a git_show of a document the request names, the same way as a read', () => {
+    const messages: ChatMessage[] = [
+      { role: 'system', content: 'Contract.' },
+      { role: 'user', content: BRIEF },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'read-1', name: 'git_show', input: { path: 'docs/spec.md' } }] },
+      { role: 'tool', content: '', toolResults: [{ toolCallId: 'read-1', content: `docs/spec.md\n${'x'.repeat(5_000)}` }] },
+    ];
+    for (let index = 0; index < 6; index += 1) {
+      messages.push({ role: 'assistant', content: '', toolCalls: [{ id: `other-${index}`, name: 'read_file', input: { path: `other/${index}.ts` } }] });
+      messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: `other-${index}`, content: `other ${index}\n${'y'.repeat(400)}` }] });
+    }
+    expect(specResult(wipeOldToolResults(messages))).toContain('x'.repeat(5_000));
+  });
 });
 
 describe('pinned reads in the summary layer', () => {

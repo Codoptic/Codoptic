@@ -44,10 +44,12 @@ function read(file: string): AssistantTurn {
 
 let tmpDir: string;
 let runtimeEvents: Array<{ type: string; payload: unknown }>;
+let runSeq = 0;
 
 beforeEach(async () => {
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-subagent-continue-'));
   runtimeEvents = [];
+  runSeq += 1;
   mockedTurn.mockReset();
 });
 
@@ -58,7 +60,7 @@ afterEach(async () => {
 function makeParent(signal?: AbortSignal): CodeAgentContext {
   return {
     root: tmpDir,
-    runId: 'run-1',
+    runId: `run-${runSeq}`,
     projectId: 'proj-1',
     sessionId: 'sess-1',
     autonomy: 'auto_safe_tools',
@@ -205,6 +207,31 @@ describe('continuing a finished helper', () => {
     expect(stopped.success).toBe(false);
     expect(stopped.summary).toMatch(/run was stopped/);
     expect(mockedTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it('goes on with a finished helper after a restart', async () => {
+    const state = path.join(tmpDir, 'state');
+    const saved = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = state;
+    try {
+      await writeFile(path.join(tmpDir, 'src.ts'), 'export const x = 1;\n', 'utf8');
+      mockedTurn
+        .mockResolvedValueOnce(read('src.ts'))
+        .mockResolvedValueOnce(finish('src.ts exports x.'))
+        .mockResolvedValueOnce(finish('Checked y as well.'));
+      const first = runnerFor(makeParent());
+      expect((await first.spawn({ role: 'explorer', task: 'Inspect src.ts' })).helperId).toBe('h1');
+      first.dispose();
+      const again = runnerFor(makeParent());
+      const continued = await again.spawn({ role: 'explorer', task: 'Now check the exports of other.ts', continueFrom: 'h1' });
+      expect(continued.success).toBe(true);
+      expect(continued.helperId).toBe('h1');
+      expect(seenOnCall(2)).toContain('export const x = 1;');
+      expect(seenOnCall(2)).toContain('Inspect src.ts');
+    } finally {
+      if (saved === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = saved;
+    }
   });
 
   it('keeps every helper of a large swarm, so the first can still be continued', async () => {

@@ -92,7 +92,7 @@ describe('a run with a final tool it has not called', () => {
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: review');
     await loop.run({ ...context(), terminal } as never, {
-      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 2), tools: [{ ...verdictSpec, name: 'read_file' }, verdictSpec], evidenceGate: false,
+      session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 1), tools: [{ ...verdictSpec, name: 'read_file' }, verdictSpec], evidenceGate: false,
       finalTool: { name: 'record_verdict', done: () => false, note: 'Last turn.' },
     });
     const thread = JSON.stringify(loop.exportThread());

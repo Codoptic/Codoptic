@@ -99,6 +99,34 @@ describe('PostToolUse in the loop', () => {
   });
 });
 
+describe('PostToolUseFailure in the loop', () => {
+  it('adds the hook message after a call that ran and failed, and records it', async () => {
+    const runtime: Array<[string, unknown]> = [];
+    const ctx = await context({ PostToolUseFailure: [{ matcher: 'read_file', command: 'echo "the file is missing" >&2; exit 2' }] }, runtime);
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'read_file', input: { path: 'missing.txt' } }] }))
+      .mockResolvedValueOnce(done('t2'));
+    const { loop } = await run(ctx);
+    const toolMessage = loop.messages.find((m) => m.role === 'tool' && m.toolResults?.some((r) => r.toolCallId === 't1'));
+    const content = toolMessage?.toolResults?.find((r) => r.toolCallId === 't1')?.content ?? '';
+    expect(toolMessage?.toolResults?.find((r) => r.toolCallId === 't1')?.isError).toBe(true);
+    expect(content).toContain('[PostToolUseFailure hook] the file is missing');
+    expect(runtime.some(([type, payload]) => type === 'hook.feedback' && (payload as { event?: string }).event === 'PostToolUseFailure')).toBe(true);
+  });
+
+  it('does not run after a call that succeeded', async () => {
+    await writeFile(path.join(tmpDir, 'a.txt'), 'hello\n');
+    const runtime: Array<[string, unknown]> = [];
+    const marker = path.join(tmpDir, 'fail-ran');
+    const ctx = await context({ PostToolUseFailure: [{ command: `touch ${marker}` }] }, runtime);
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 't1', name: 'read_file', input: { path: 'a.txt' } }] }))
+      .mockResolvedValueOnce(done('t2'));
+    await run(ctx);
+    await expect(import('node:fs/promises').then((fs) => fs.stat(marker))).rejects.toThrow();
+  });
+});
+
 describe('Stop in the loop', () => {
   it('sends the run back to work with the reason, then lets it finish once the hook is satisfied', async () => {
     const runtime: Array<[string, unknown]> = [];

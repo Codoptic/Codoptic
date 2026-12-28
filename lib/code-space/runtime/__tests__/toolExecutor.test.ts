@@ -826,6 +826,16 @@ describe('read_file limits', () => {
     const page = await new ToolExecutor().execute(call('read_file', { path: 'long.ts' }), makeContext([]));
     expect(page.content).toMatch(/continue with startLine=2001/);
   });
+
+  it('reads up to 16 files in one call and names how many were left', async () => {
+    const names = Array.from({ length: 17 }, (_, i) => `f${i}.ts`);
+    for (const name of names) await writeFile(path.join(tmpDir, name), `export const ${name.replace('.', '_')} = 1;\n`, 'utf8');
+    const result = await new ToolExecutor().execute(call('read_file', { paths: names }), makeContext([]));
+    expect(result.content).toContain('export const f0_ts = 1');
+    expect(result.content).toContain('export const f15_ts = 1');
+    expect(result.content).not.toContain('export const f16_ts = 1');
+    expect(result.content).toContain('1 more not read: at most 16 files per call');
+  });
 });
 
 describe('run_command shell lines', () => {

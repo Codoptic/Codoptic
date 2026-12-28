@@ -53,3 +53,6 @@ mcp.json
 
 # Bench results and recorded frames stay local (scripts/agent-bench/README.md).
 scripts/agent-bench/results/
+
+# Goal-loop journals and contracts stay local, as the continuous-refine-loop skill asks.
+.goal-loop/

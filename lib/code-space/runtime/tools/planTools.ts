@@ -11,6 +11,7 @@ import type { ToolHost } from './host';
 import { MODEL_SPAWN_ROLES, parseSubagentRole } from '../subagentRoles';
 import { agentSpawnRequest } from '../customAgents';
 import { frameSubagentResult } from '../helperBoard';
+import { runTaskCreatedHooks } from '../userHooks';
 
 /**
  * Normalize a model-supplied clarifying question into the richer schema.
@@ -58,7 +59,7 @@ export function parseClarifyingQuestion(
   };
 }
 
-/** A background helper's wall-clock limit: 30 s to an hour, 15 minutes when the call names none. */
+/** A background helper's wall-clock limit: at least 30 s when the call names one. Unnamed, there is no limit. */
 const HELPER_TIMEOUT_MIN_SECONDS = 30;
 /** One wait_subagents call returns after this long at most; the helpers go on and can be waited for again. */
 const WAIT_MAX_SECONDS = 3600;
@@ -68,9 +69,11 @@ export function helperTimeoutMs(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(HELPER_TIMEOUT_MIN_SECONDS, value) * 1000 : undefined;
 }
 
-/** The fields a background spawn adds to any request. A foreground spawn gets none, so its request is unchanged. */
-function backgroundFields(call: ToolCall): { background: true; timeoutMs?: number; callId: string } | Record<string, never> {
-  return call.input.background === true ? { background: true, timeoutMs: helperTimeoutMs(call.input.timeout_seconds), callId: call.id } : {};
+/** A named time limit, and the background fields when the helper is started in the background. */
+function spawnFields(call: ToolCall): { timeoutMs?: number; background?: true; callId?: string } {
+  const timeoutMs = helperTimeoutMs(call.input.timeout_seconds);
+  if (call.input.background === true) return { background: true, timeoutMs, callId: call.id };
+  return timeoutMs !== undefined ? { timeoutMs } : {};
 }
 
 /** Code-mode: delegate a subtask to an isolated subagent (wired by the runtime). */
@@ -91,7 +94,7 @@ export async function spawnSubagentTool(
       role: '',
       task,
       continueFrom: continueId,
-      ...backgroundFields(call),
+      ...spawnFields(call),
     });
     return frameSubagentResult(continued);
   }
@@ -116,7 +119,7 @@ export async function spawnSubagentTool(
     const spawned = await ctx.spawnSubagent({
       ...base,
       disallowedTools: [...(base.disallowedTools ?? []), ...extraDenied],
-      ...backgroundFields(call),
+      ...spawnFields(call),
     });
     return frameSubagentResult(spawned);
   }
@@ -147,7 +150,7 @@ export async function spawnSubagentTool(
     disallowedTools,
     isolation,
     ...(requested === 'implementer' && !isolation ? { ownedFiles: files } : {}),
-    ...backgroundFields(call),
+    ...spawnFields(call),
   });
   // The child's text is data. It is framed so the parent weighs it rather than obeys it, and the child cannot end the
   // frame early by writing the closing tag (audit M-04, T-S6). A verdict is not read from this text (audit H-05).
@@ -286,12 +289,20 @@ export function writePlanArtifactTool(
   return { content: 'Plan artifact recorded. Stop now — do not call any more tools.' };
 }
 
-export function todoWrite(
+export async function todoWrite(
   host: ToolHost,
   call: ToolCall,
   ctx: CodeAgentContext,
-): ToolExecutionResult {
+): Promise<ToolExecutionResult> {
   const todos = Array.isArray(call.input.todos) ? call.input.todos : [];
+  const texts = todos
+    .filter((item): item is { text: string } => Boolean(item && typeof item === 'object' && 'text' in item))
+    .map((item) => String(item.text));
+  if (ctx.userHooks?.hooks?.TaskCreated?.length) {
+    const hooked = await runTaskCreatedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, texts });
+    if (hooked.notice) await ctx.emitRuntime('hook.notice', { event: 'TaskCreated', message: hooked.notice });
+    if (hooked.block) return { content: `The task list was not written: ${hooked.reason ?? 'a TaskCreated hook refused it.'}`, isError: true, recoverable: true };
+  }
   const written =
     ctx.todoBoard?.write(
       todos

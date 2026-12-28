@@ -167,6 +167,7 @@ describe('isReadOnlyShellLine', () => {
       'sort -u names.txt | uniq -c',
       "git log --format='%h %s' -5",
       'git log -p -3 -- src/a.ts',
+      'git worktree list --porcelain',
     ]) {
       expect(isReadOnlyShellLine(line), line).toBe(true);
     }
@@ -176,6 +177,7 @@ describe('isReadOnlyShellLine', () => {
     for (const line of [
       'echo hi > out.txt',
       'git checkout main',
+      'git worktree add ../copy',
       'git branch feature',
       'git tag v1',
       'git log --output=x.txt',

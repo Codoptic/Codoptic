@@ -443,6 +443,21 @@ export function mapForeignToolCall(name: string, input: Record<string, unknown>)
       if (pick(input, 'artifactId', 'artifact_id', 'id') !== undefined || path === undefined) return { name, input };
       return key === 'read_artifact' ? { name: 'read_file', input: { ...input, path } } : { name: 'search_text', input: { ...input, path, query: pick(input, 'query', 'pattern', 'regex'), mode: 'content' } };
     }
+    case 'notebookedit':
+    case 'notebook_edit': {
+      const notebook = pick(input, 'path', 'notebook_path', 'file_path', 'filePath');
+      return {
+        name: 'edit_notebook',
+        input: {
+          path: notebook,
+          do: pick(input, 'do', 'edit_mode', 'editMode') ?? 'replace',
+          cell: pick(input, 'cell', 'cell_number', 'cellNumber', 'cell_idx'),
+          cell_id: pick(input, 'cell_id', 'cellId'),
+          source: pick(input, 'source', 'new_source', 'newSource'),
+          cellType: pick(input, 'cellType', 'cell_type'),
+        },
+      };
+    }
     case 'todo_update':
       return input.id === undefined && input.todos !== undefined ? { name: 'todo_write', input } : { name, input };
     case 'todowrite':

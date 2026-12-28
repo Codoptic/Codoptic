@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { approvedPluginTexts } from './mcp/plugins';
 import { SUPERPOWERS_SKILLS } from './skills';
+import { instructionHash, isWorkspaceTrusted } from './workspaceTrust';
 import {
   MAX_SKILL_FILE_BYTES,
   SKILL_NAME_PATTERN,
@@ -218,15 +219,46 @@ export async function scanUserSkills(userRoot: string, label = '~/.codoptic/skil
  * The skills the model may use. Built-in skills always win by name; a trusted project skill shadows a user skill
  * of the same name; an untrusted workspace contributes no project skills. Every shadowed or refused skill is reported.
  */
+/** Folders between a read file and its home, so a skill beside that file can be found. */
+function foldersAlong(home: string, filePath: string): string[] {
+  const base = path.resolve(home);
+  const abs = path.resolve(path.isAbsolute(filePath) ? filePath : path.join(base, filePath));
+  if (abs !== base && !abs.startsWith(base + path.sep)) return [];
+  const folders: string[] = [];
+  let dir = path.dirname(abs);
+  while (dir !== base && dir.startsWith(base + path.sep)) {
+    folders.push(dir);
+    dir = path.dirname(dir);
+  }
+  return folders;
+}
+
 export async function resolveDiskSkills(options: {
   projectRoot: string;
   projectTrusted: boolean;
   userRoot: string;
+  extraDirs?: string[];
+  readFiles?: string[];
 }): Promise<{ skills: DiskSkill[]; findings: string[] }> {
   const builtin = new Set(SUPERPOWERS_SKILLS.map((skill) => skill.id));
   const findings: string[] = [];
   const projectScan = options.projectTrusted ? await scanProjectSkills(options.projectRoot) : { files: [], findings: [] };
   findings.push(...projectScan.findings);
+  if (options.projectTrusted) {
+    const seen = new Set(projectScan.files.map((file) => file.id));
+    const nested = new Set((options.readFiles ?? []).flatMap((file) => foldersAlong(options.projectRoot, file)));
+    for (const folder of [...nested].sort()) {
+      const nestedScan = await scanProjectSkills(folder);
+      findings.push(...nestedScan.findings);
+      for (const file of nestedScan.files) {
+        if (seen.has(file.id)) findings.push(`${file.path}: not used, as a skill of the same name is already listed`);
+        else {
+          seen.add(file.id);
+          projectScan.files.push(file);
+        }
+      }
+    }
+  }
   const project: DiskSkill[] = projectScan.files.map((file) => ({
     id: file.id,
     origin: 'project',
@@ -239,6 +271,19 @@ export async function resolveDiskSkills(options: {
   const userScan = await scanUserSkills(options.userRoot);
   const user = userScan.skills;
   findings.push(...userScan.findings);
+  for (const extra of options.extraDirs ?? []) {
+    const extraScan = await scanUserSkills(path.join(extra, PROJECT_SKILL_DIR), `${extra}/${PROJECT_SKILL_DIR}`);
+    const claudeScan = await scanUserSkills(path.join(extra, CLAUDE_SKILL_DIR), `${extra}/${CLAUDE_SKILL_DIR}`);
+    user.push(...extraScan.skills, ...claudeScan.skills);
+    findings.push(...extraScan.findings, ...claudeScan.findings);
+    const nested = new Set((options.readFiles ?? []).flatMap((file) => foldersAlong(extra, file)));
+    for (const folder of [...nested].sort()) {
+      const nestedOwn = await scanUserSkills(path.join(folder, PROJECT_SKILL_DIR), `${folder}/${PROJECT_SKILL_DIR}`);
+      const nestedClaude = await scanUserSkills(path.join(folder, CLAUDE_SKILL_DIR), `${folder}/${CLAUDE_SKILL_DIR}`);
+      user.push(...nestedOwn.skills, ...nestedClaude.skills);
+      findings.push(...nestedOwn.findings, ...nestedClaude.findings);
+    }
+  }
 
   const projectIds = new Set<string>();
   const kept: DiskSkill[] = [];
@@ -279,7 +324,20 @@ export async function resolveDiskSkills(options: {
  * The skills for one run. A workspace is trusted when its instruction trust unit (instruction files plus project
  * skill files) is trusted, so the same flag gates both (skills.md section 2).
  */
-export async function resolveRunSkills(projectRoot: string, loaded: Array<{ trusted?: boolean }>): Promise<DiskSkill[]> {
-  const projectTrusted = loaded.some((item) => item.trusted === true);
-  return (await resolveDiskSkills({ projectRoot, projectTrusted, userRoot: userSkillsRoot() })).skills;
+export async function resolveRunSkills(projectRoot: string, loaded: Array<{ trusted?: boolean }>, extraDirs: string[] = [], readFiles: string[] = []): Promise<DiskSkill[]> {
+  // An empty instruction set is still a trusted workspace when the person approved that empty set. Nested skills
+  // are not in the top-level load, so a project with only nested skills would otherwise never count as trusted.
+  const projectTrusted = loaded.some((item) => item.trusted === true)
+    || (loaded.length === 0 && await isWorkspaceTrusted(projectRoot, instructionHash([])));
+  return (await resolveDiskSkills({ projectRoot, projectTrusted, userRoot: userSkillsRoot(), extraDirs, readFiles })).skills;
+}
+
+const skillKey = (skills: DiskSkill[] | undefined) => (skills ?? []).map((skill) => `${skill.id}\0${skill.description}\0${skill.body}`).join('\n');
+
+/** Re-reads the skills a live run may use. A new project skill stays out until the person trusts the new set. */
+export async function refreshRunSkills(ctx: { root: string; diskSkills?: DiskSkill[]; extraDirs?: string[]; readFiles?: Set<string> }, loaded: Array<{ trusted?: boolean }>): Promise<boolean> {
+  const next = await resolveRunSkills(ctx.root, loaded, ctx.extraDirs ?? [], [...(ctx.readFiles ?? [])]);
+  const changed = skillKey(ctx.diskSkills) !== skillKey(next);
+  ctx.diskSkills = next;
+  return changed;
 }

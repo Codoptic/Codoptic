@@ -1,9 +1,10 @@
 import { othersNote } from '../othersWork';
-import { loadKnowledgeGraph } from '../knowledgeGraph';
+import { isKnowledgeGraphStale, loadKnowledgeGraph } from '../knowledgeGraph';
 import { newTypeErrorsInImporters, formatImporterTypeIssues } from '@/lib/code-space/agent/typeDiagnostics';
 import { type ToolCall } from '@/lib/agent/providers';
 import {
   normalizeContextPath,
+  locateToolFile,
   isSecretFilePath,
   resolvesToSecret,
   safeReadTextFile,
@@ -151,8 +152,10 @@ export async function readFile(
   const attached = await attachedFile(target);
   if (attached) return readFile(host, { ...call, input: { ...call.input, path: path.basename(attached), file_path: undefined, file: undefined } }, { ...ctx, root: path.dirname(attached), proposedLedger: new Map(), readFiles: new Set() });
   call = { ...call, input: { ...call.input, ...normaliseReadRange(call.input) } };
-  const normalized = normalizeContextPath(target);
-  if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
+  const place = locateToolFile(ctx.root, ctx.extraDirs, target);
+  if (!place) return { content: `Cannot read ${target}: it is outside the project or does not exist.`, isError: true, recoverable: true };
+  const normalized = place.key;
+  if (isSecretFilePath(place.relative) || isSecretFilePath(normalized) || (await resolvesToSecret(place.root, place.relative))) {
     // Root Cause vs Logic: reading .env or key files sent live secrets into the model prompt and
     // run transcripts. Secrets stay on disk; the agent can read the *.example template instead.
     return {
@@ -164,7 +167,7 @@ export async function readFile(
   // A PDF or an image is not text. A PDF's text is read here on this machine. An image goes to the model as a picture when
   // the model takes images (ctx.imageInput), and is described in words otherwise.
   if (isPdfPath(normalized) || isImagePath(normalized)) {
-    const absolute = await resolveWorkspacePath(ctx.root, target);
+    const absolute = await resolveWorkspacePath(place.root, place.relative);
     if (!absolute) return { content: `Cannot read ${target}: it is outside the project or does not exist.`, isError: true, recoverable: true };
     await ctx.emitRuntime('file.read', { path: target });
     const result = isPdfPath(normalized)
@@ -177,12 +180,12 @@ export async function readFile(
   // Overlay: if this run already proposed (but did not write) changes to this file, serve the
   // pending proposed content so the model stacks subsequent edits onto its own latest proposal.
   const proposed = ctx.proposedLedger.get(normalized);
-  const content = proposed ? proposed.afterContent : await safeReadTextFile(ctx.root, target);
+  const content = proposed ? proposed.afterContent : await safeReadTextFile(place.root, place.relative);
   const isNotebook = /\.ipynb$/i.test(normalized);
   if (content == null && isNotebook) {
     // A notebook is cells, not lines: streaming its raw JSON by line range would hand the model markup.
     return {
-      content: `Cannot read ${target}: ${await describeUnreadableFile(ctx.root, target)}.`,
+      content: `Cannot read ${target}: ${await describeUnreadableFile(place.root, place.relative)}.`,
       isError: true,
       recoverable: true,
     };
@@ -194,7 +197,7 @@ export async function readFile(
     // Files too big to load whole are streamed in smaller pages that fit the generic output cap.
     const LARGE_FILE_WINDOW = 400;
     const wantEnd = typeof call.input.endLine === 'number' ? Math.max(wantStart, Math.floor(call.input.endLine)) : wantStart + LARGE_FILE_WINDOW - 1;
-    const range = await readLargeTextRange(ctx.root, target, wantStart, Math.min(wantEnd, wantStart + LARGE_FILE_WINDOW * 5 - 1));
+    const range = await readLargeTextRange(place.root, place.relative, wantStart, Math.min(wantEnd, wantStart + LARGE_FILE_WINDOW * 5 - 1));
     if (range) {
       ctx.readFiles.add(normalized);
       await ctx.emitRuntime('file.read', { path: target, range: [range.from, range.to] });
@@ -218,7 +221,7 @@ export async function readFile(
       };
     }
     return {
-      content: `Cannot read ${target}: ${await describeUnreadableFile(ctx.root, target)}.`,
+      content: `Cannot read ${target}: ${await describeUnreadableFile(place.root, place.relative)}.`,
       isError: true,
       recoverable: true,
     };
@@ -425,7 +428,7 @@ async function importersNote(ctx: CodeAgentContext, file: string): Promise<strin
   ctx.importersShown ??= new Set();
   if (ctx.importersShown.has(file)) return '';
   ctx.importersShown.add(file);
-  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.worktreeHome ?? ctx.root)
     .then((graph) => {
       if (!graph) return null;
       const map = new Map<string, string[]>();
@@ -447,7 +450,16 @@ export async function listFiles(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const rel = normalizeContextPath(str(call.input.path) || '.');
+  const named = str(call.input.path);
+  if (named && path.isAbsolute(named)) {
+    const place = locateToolFile(ctx.root, ctx.extraDirs, named);
+    if (!place) return { content: `Path "${named}" is outside the project and any folder added with /add-dir.`, isError: true, recoverable: true };
+    if (place.root !== path.resolve(ctx.root) && place.root !== ctx.root) {
+      const listed = await listFiles(host, { ...call, input: { ...call.input, path: place.relative || '.' } }, { ...ctx, root: place.root, extraDirs: undefined });
+      return listed.isError ? listed : { ...listed, content: nameExtraPaths(place.root, listed.content) };
+    }
+  }
+  const rel = normalizeContextPath(named || '.');
   const recursive = call.input.recursive === true;
   if (recursive) {
     const all = await listRepositoryFiles(ctx.root);
@@ -505,19 +517,26 @@ export async function globFiles(
   void host;
   const pattern = str(call.input.pattern);
   if (!pattern) return { content: 'glob requires "pattern", for example "src/**/*.test.ts".', isError: true, recoverable: true };
-  const base = normalizeContextPath(str(call.input.path) || '.');
+  const named = str(call.input.path);
+  if (named && path.isAbsolute(named)) {
+    const place = locateToolFile(ctx.root, ctx.extraDirs, named);
+    if (!place) return { content: `Path "${named}" is outside the project and any folder added with /add-dir.`, isError: true, recoverable: true };
+    if (place.root !== path.resolve(ctx.root) && place.root !== ctx.root) {
+      const found = await globFiles(host, { ...call, input: { ...call.input, path: place.relative || '.' } }, { ...ctx, root: place.root, extraDirs: undefined });
+      return found.isError ? found : { ...found, content: nameExtraPaths(place.root, found.content) };
+    }
+  }
+  const base = normalizeContextPath(named || '.');
   const prefix = base === '.' || base === '' ? '' : `${base.replace(/\/+$/, '')}/`;
   const limit = Math.max(1, Math.min(GLOB_MAX_LIMIT, Math.floor(Number(call.input.limit ?? GLOB_DEFAULT_LIMIT)) || GLOB_DEFAULT_LIMIT));
   const offset = Math.max(0, Math.floor(Number(call.input.offset ?? 0)) || 0);
   // Any file that is not ignored or secret, so a pattern such as **/*.svg is not limited to the context file types (search F4).
-  const all = await listAllProjectFiles(ctx.root);
-  const hits = all.filter(
-    (file) => (!prefix || file.startsWith(prefix)) && !isSecretFilePath(file) && matchesGlob(prefix ? file.slice(prefix.length) : file, pattern),
-  );
+  const hits = await globHits(ctx.root, prefix, pattern, false);
+  if (!named && ctx.extraDirs?.length) {
+    for (const dir of ctx.extraDirs) hits.push(...await globHits(dir, '', pattern, true));
+  }
   if (!hits.length) return { content: `No files match "${pattern}"${prefix ? ` under ${base}` : ''}.` };
-  const stamped = await Promise.all(
-    hits.map(async (file) => ({ file, mtime: (await fs.stat(path.join(ctx.root, file)).catch(() => null))?.mtimeMs ?? 0 })),
-  );
+  const stamped = hits;
   stamped.sort((a, b) => b.mtime - a.mtime || a.file.localeCompare(b.file));
   // Keep whole paths within the output cap, so the continuation offset is the first path not shown.
   // A cut that landed inside the note used to lose the files after it (audit SR-3).
@@ -534,6 +553,39 @@ export async function globFiles(
       `${page.join('\n')}${more > 0 ? `\n…[${more} more; call glob again with offset=${offset + page.length}]` : ''}`,
     ),
   };
+}
+
+async function globHits(root: string, prefix: string, pattern: string, absolute: boolean): Promise<Array<{ file: string; mtime: number }>> {
+  const all = await listAllProjectFiles(root);
+  const hits = all.filter(
+    (file) => (!prefix || file.startsWith(prefix)) && !isSecretFilePath(file) && matchesGlob(prefix ? file.slice(prefix.length) : file, pattern),
+  );
+  return Promise.all(
+    hits.map(async (file) => ({
+      file: absolute ? path.join(root, file) : file,
+      mtime: (await fs.stat(path.join(root, file)).catch(() => null))?.mtimeMs ?? 0,
+    })),
+  );
+}
+
+/** Files in an added folder are named by absolute path, as /add-dir tells the model. */
+function nameExtraPaths(root: string, content: string): string {
+  return content.split('\n').map((line) => {
+    if (!line || line.startsWith('…') || line.startsWith('[') || line.startsWith('(') || line.startsWith('No ') || line.startsWith('Directory') || line.startsWith('Path ') || line.startsWith('Listing ')) return line;
+    const dir = line.endsWith('/');
+    const name = dir ? line.slice(0, -1) : line;
+    if (path.isAbsolute(name)) return line;
+    const abs = path.join(root, name);
+    return dir ? `${abs}/` : abs;
+  }).join('\n');
+}
+
+function nameExtraSearch(root: string, content: string): string {
+  return content.split('\n').map((line) => {
+    const file = /^(.+?)(:\d+:| \(\d+\)|: \d+)/.exec(line)?.[1] ?? (line.endsWith(':') ? line.slice(0, -1) : '');
+    if (!file || path.isAbsolute(file) || file.startsWith('No ') || file.startsWith('[')) return line;
+    return `${path.join(root, file)}${line.slice(file.length)}`;
+  }).join('\n');
 }
 
 /** Up to this many matches, a search with no mode shows the lines themselves. */
@@ -562,7 +614,16 @@ export async function searchText(
     };
   }
   const page = searchPage(call.input);
-  const rawPath = normalizeContextPath(str(call.input.path));
+  const named = str(call.input.path);
+  if (named && path.isAbsolute(named)) {
+    const place = locateToolFile(ctx.root, ctx.extraDirs, named);
+    if (!place) return { content: `Path "${named}" is outside the project and any folder added with /add-dir.`, isError: true, recoverable: true };
+    if (place.root !== path.resolve(ctx.root) && place.root !== ctx.root) {
+      const found = await searchText(host, { ...call, input: { ...call.input, path: place.relative || '.' } }, { ...ctx, root: place.root, extraDirs: undefined });
+      return found.isError ? found : { ...found, content: nameExtraSearch(place.root, found.content) };
+    }
+  }
+  const rawPath = normalizeContextPath(named);
   const searchPath = rawPath && rawPath !== '.' ? rawPath : '';
   if (searchPath) {
     const resolved = await resolveWorkspacePath(ctx.root, searchPath);
@@ -928,7 +989,7 @@ export async function git(
   host: ToolHost,
   args: string[],
   ctx: CodeAgentContext,
-  options: { allowRisky?: boolean; requireRepo?: boolean } = {},
+  options: { allowRisky?: boolean; requireRepo?: boolean; clipOutput?: boolean } = {},
 ): Promise<ToolExecutionResult> {
   const probe: TerminalCommand = {
     kind: 'explore',
@@ -972,7 +1033,137 @@ export async function git(
     ctx.signal,
     { allowRisky: options.allowRisky },
   );
-  return { content: clip(result.output || '(no output)'), isError: result.status !== 'passed' };
+  const output = result.output || '(no output)';
+  return { content: options.clipOutput === false ? output : clip(output), isError: result.status !== 'passed' };
+}
+
+const lineNo = (value: unknown): number | undefined => {
+  const n = typeof value === 'string' && value.trim() ? Number(value) : value;
+  return typeof n === 'number' && Number.isInteger(n) && n > 0 ? n : undefined;
+};
+
+/** Who last changed each line of a tracked file. Read-only; secrets stay unread. */
+export async function gitBlame(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const raw = str(call.input.path) || str(call.input.file) || str(call.input.file_path);
+  if (!raw) return { content: 'git_blame requires path.', isError: true, recoverable: true };
+  const normalized = normalizeContextPath(raw);
+  if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
+    return { content: `Refusing to blame ${normalized}: it holds secrets.`, isError: true, recoverable: true };
+  }
+  if (!(await resolveWorkspacePath(ctx.root, normalized, { allowMissing: true }))) {
+    return { content: `Cannot blame ${raw}: it is outside the project.`, isError: true, recoverable: true };
+  }
+  const start = lineNo(call.input.start_line) ?? lineNo(call.input.startLine);
+  const end = lineNo(call.input.end_line) ?? lineNo(call.input.endLine);
+  if ((call.input.start_line !== undefined || call.input.startLine !== undefined) && start === undefined) {
+    return { content: 'git_blame start_line must be a positive whole number.', isError: true, recoverable: true };
+  }
+  if ((call.input.end_line !== undefined || call.input.endLine !== undefined) && end === undefined) {
+    return { content: 'git_blame end_line must be a positive whole number.', isError: true, recoverable: true };
+  }
+  if (start && end && end < start) return { content: 'git_blame end_line must not be before start_line.', isError: true, recoverable: true };
+  const range = start ? ['-L', end ? `${start},${end}` : `${start},+40`] : [];
+  return git(host, ['blame', '--date=short', ...range, '--', normalized], ctx, { requireRepo: true });
+}
+
+/** Recent commits, optionally for one path. */
+export async function gitLog(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const raw = str(call.input.path) || str(call.input.file);
+  const asked = lineNo(call.input.limit) ?? 20;
+  const limit = Math.min(100, asked);
+  if (raw) {
+    const normalized = normalizeContextPath(raw);
+    if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
+      return { content: `Refusing to log ${normalized}: it holds secrets.`, isError: true, recoverable: true };
+    }
+    if (!(await resolveWorkspacePath(ctx.root, normalized, { allowMissing: true }))) {
+      return { content: `Cannot log ${raw}: it is outside the project.`, isError: true, recoverable: true };
+    }
+    return git(host, ['log', '--oneline', '-n', String(limit), '--', normalized], ctx, { requireRepo: true });
+  }
+  return git(host, ['log', '--oneline', '-n', String(limit)], ctx, { requireRepo: true });
+}
+
+const GIT_REF = /^[A-Za-z0-9._/~^@{}+-]+$/;
+
+function gitRef(value: unknown): string | null {
+  const raw = str(value).trim() || 'HEAD';
+  if (raw.startsWith('-') || raw.includes(':') || !GIT_REF.test(raw)) return null;
+  return raw;
+}
+
+function secretInNames(names: string): string | null {
+  for (const line of names.split('\n')) {
+    const file = line.trim();
+    if (file && isSecretFilePath(file)) return file;
+  }
+  return null;
+}
+
+/** One commit's message and patch. Secrets stay unread, including when the commit itself holds one. */
+export async function gitShow(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const ref = gitRef(call.input.ref ?? call.input.commit ?? call.input.sha);
+  if (!ref) return { content: 'git_show ref must be a commit name, not a flag or a path.', isError: true, recoverable: true };
+  const raw = str(call.input.path) || str(call.input.file);
+  if (raw) {
+    const normalized = normalizeContextPath(raw);
+    if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
+      return { content: `Refusing to show ${normalized}: it holds secrets.`, isError: true, recoverable: true };
+    }
+    if (!(await resolveWorkspacePath(ctx.root, normalized, { allowMissing: true }))) {
+      return { content: `Cannot show ${raw}: it is outside the project.`, isError: true, recoverable: true };
+    }
+    return git(host, ['show', '--end-of-options', ref, '--', normalized], ctx, { requireRepo: true });
+  }
+  // Names are scanned unclipped: a secret after the usual clip would otherwise slip through an unscoped show.
+  const names = await git(host, ['show', '--pretty=format:', '--name-only', '--end-of-options', ref], ctx, { requireRepo: true, clipOutput: false });
+  if (names.isError) return names;
+  const secret = secretInNames(names.content);
+  if (secret) return { content: `Refusing to show ${ref}: it holds a secret file (${secret}). Name a path that is not a secret.`, isError: true, recoverable: true };
+  return git(host, ['show', '--end-of-options', ref], ctx, { requireRepo: true });
+}
+
+/** Cached project knowledge graph: hubs, or one file and its neighbours. Does not build the graph. */
+export async function knowledgeGraphTool(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const raw = str(call.input.path) || str(call.input.file);
+  if (raw) {
+    const normalized = normalizeContextPath(raw);
+    if (isSecretFilePath(normalized) || (await resolvesToSecret(ctx.root, normalized))) {
+      return { content: `Refusing to look up ${normalized}: it holds secrets.`, isError: true, recoverable: true };
+    }
+    if (!(await resolveWorkspacePath(ctx.root, normalized, { allowMissing: true }))) {
+      return { content: `Cannot look up ${raw}: it is outside the project.`, isError: true, recoverable: true };
+    }
+  }
+  const graphRoot = ctx.worktreeHome ?? ctx.root;
+  const graph = await loadKnowledgeGraph(graphRoot);
+  if (!graph) return { content: 'The knowledge graph is not built yet. Use repo_map, search_text or read_file until it is.' };
+  const stale = (ctx.worktreeHome != null && ctx.root !== ctx.worktreeHome) || (await isKnowledgeGraphStale(graphRoot, graph.generatedAt));
+  const head = `Knowledge graph: ${graph.metrics.fileCount} files, ${graph.metrics.edgeCount} edges, ${graph.metrics.communityCount} communities${stale ? '. Stale: project files changed after it was built.' : '.'}`;
+  if (raw) {
+    const normalized = normalizeContextPath(raw);
+    const node = graph.nodes.find((item) => item.path === normalized || item.id === normalized);
+    if (!node) return { content: `${head}\n${normalized} is not in the graph.` };
+    const neighbours = graph.edges
+      .filter((edge) => edge.from === node.id || edge.to === node.id)
+      .map((edge) => (edge.from === node.id ? `${edge.type} → ${edge.to}` : `${edge.type} ← ${edge.from}`))
+      .filter((line) => {
+        const other = line.replace(/^.*(?:→|←) /, '');
+        return !isSecretFilePath(other);
+      })
+      .slice(0, 40);
+    const symbols = node.symbols?.length ? `\nSymbols: ${node.symbols.slice(0, 20).join(', ')}` : '';
+    return { content: clip(`${head}\n${node.path} (${node.language}, degree ${node.degree}${node.isGod ? ', hub' : ''})${symbols}\n${neighbours.join('\n') || 'No neighbours.'}`) };
+  }
+  const hubs = (graph.godNodes.length ? graph.godNodes : [...graph.nodes].sort((a, b) => b.degree - a.degree).slice(0, 12).map((node) => node.id))
+    .filter((id) => !isSecretFilePath(id))
+    .slice(0, 20);
+  return { content: clip(`${head}\nHubs:\n${hubs.join('\n') || '(none)'}`) };
+}
+
+/** The worktrees of this repository. Read-only: it lists them and does not add or remove one. */
+export async function worktreeList(host: ToolHost, _call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  return git(host, ['worktree', 'list', '--porcelain'], ctx, { requireRepo: true });
 }
 
 export function toolScript(host: ToolHost, ...segments: string[]): string {
@@ -1212,7 +1403,7 @@ async function importerTypeLines(ctx: CodeAgentContext, files: string[]): Promis
     ([file, entry]) => (!files.length || files.includes(file)) && !entry.deleted && entry.existedBefore && /\.[cm]?tsx?$/.test(file),
   );
   if (!changed.length) return [];
-  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.worktreeHome ?? ctx.root)
     .then((graph) => {
       if (!graph) return null;
       const map = new Map<string, string[]>();

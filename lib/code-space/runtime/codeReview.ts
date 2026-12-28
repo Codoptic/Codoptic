@@ -199,7 +199,7 @@ export function stopReview(id: string): boolean {
 }
 
 export async function startReview(
-  input: { projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number },
+  input: { projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number; focus?: 'security' },
   ask: AskReviewer = askReviewer,
 ): Promise<{ review: CodeReview; finished: Promise<void> }> {
   const { projectRoot: root, projectName, source, session } = input;
@@ -207,17 +207,19 @@ export async function startReview(
   if (!target.diffs.length) throw new Error('There is nothing to review: no file differs.');
   const { shares, left } = shareOut(target.diffs);
   if (!shares.length) throw new Error(`Every changed file is too large to review here: ${left.slice(0, 5).join(', ')}.`);
+  const lenses = input.focus === 'security' ? LENSES.filter((lens) => lens.name === 'safety') : LENSES;
   const id = newRecordId();
   const now = Date.now();
+  const title = input.focus === 'security' ? `Security review: ${target.title}` : target.title;
   const review: CodeReview = {
-    id, projectRoot: root, projectName, source, title: target.title, ...(target.url ? { url: target.url } : {}), state: 'working', stage: 'Reading the change',
-    createdAt: now, updatedAt: now, pid: process.pid, files: target.diffs.map((item) => item.file), notReviewed: left, reviewers: { asked: shares.length * LENSES.length, answered: 0 }, findings: [],
+    id, projectRoot: root, projectName, source, title, ...(target.url ? { url: target.url } : {}), state: 'working', stage: 'Reading the change',
+    createdAt: now, updatedAt: now, pid: process.pid, files: target.diffs.map((item) => item.file), notReviewed: left, reviewers: { asked: shares.length * lenses.length, answered: 0 }, findings: [],
   };
   await store.create(review);
   const abort = new AbortController();
   running.set(id, abort);
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(input.maxMs ?? 30 * 60_000)]);
-  const finished = work(review, target, shares, session, signal, ask)
+  const finished = work(review, { ...target, title }, shares, session, signal, ask, lenses)
     .catch(async (error: unknown) => {
       await store.update(id, (record) => Object.assign(record, signal.aborted ? { state: 'stopped' } : { state: 'failed', error: (error instanceof Error ? error.message : String(error)).slice(0, 600) }, { endedAt: Date.now() }));
     })
@@ -240,6 +242,8 @@ export interface ReviewPass {
   ask: AskReviewer;
   /** A rule the team wants the reviewers to apply to this change. The review eval sets it; the app does not. */
   rule?: string;
+  /** Which kinds of problem to look for. A security review uses the safety lens only. */
+  lenses?: ReadonlyArray<(typeof LENSES)[number]>;
   /** Told as reviewers answer and as the checker rules, with what is known so far. */
   onProgress?: (progress: { answered: number; checking: boolean; findings: CheckedFinding[] }) => Promise<void> | void;
 }
@@ -250,8 +254,9 @@ export interface ReviewPass {
  */
 export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> {
   const { root, projectName, title, shares, session, signal, ask, rule } = pass;
+  const lenses = pass.lenses ?? LENSES;
   const ruleLine = rule ? ` A rule for this change, from the team: ${rule}` : '';
-  const jobs = shares.flatMap((share) => LENSES.map((lens) => ({ share, lens })));
+  const jobs = shares.flatMap((share) => lenses.map((lens) => ({ share, lens })));
   const found: ReviewFinding[] = [];
   let lastFailure: unknown;
   let answered = 0;
@@ -300,7 +305,7 @@ export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> 
   return findings;
 }
 
-async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarget['diffs'][], session: ProviderSession, signal: AbortSignal, ask: AskReviewer): Promise<void> {
+async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarget['diffs'][], session: ProviderSession, signal: AbortSignal, ask: AskReviewer, lenses: ReadonlyArray<(typeof LENSES)[number]> = LENSES): Promise<void> {
   const { id, projectRoot, projectName } = review;
   const worktreeId = `review-${id}`;
   let root = projectRoot;
@@ -312,7 +317,7 @@ async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarg
   }
   try {
     const findings = await reviewShares({
-      root, projectName, title: target.title, shares, session, signal, ask,
+      root, projectName, title: target.title, shares, session, signal, ask, lenses,
       onProgress: async ({ answered, checking, findings: known }) => {
         await store.update(id, (record) => {
           record.reviewers.answered = answered;

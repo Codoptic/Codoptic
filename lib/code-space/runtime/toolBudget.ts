@@ -23,6 +23,12 @@ const READ_ONLY_TOOLS = new Set([
   'lsp',
   'git_status',
   'git_diff',
+  'git_blame',
+  'git_log',
+  'git_show',
+  'worktree_list',
+  'knowledge_graph',
+  'simulator_screenshot',
   'research_web',
   'web_search',
   'fetch_url',
@@ -54,7 +60,7 @@ const READ_ONLY_TOOLS = new Set([
 ]);
 
 /** They change other conversations or this one's timing, never a file of the project, so a check made before them still holds. */
-const OUTSIDE_THE_FILES = new Set(['message_run', 'start_run', 'manage_schedule', 'wait_for']);
+const OUTSIDE_THE_FILES = new Set(['message_run', 'start_run', 'manage_schedule', 'wait_for', 'loop_journal', 'tell_main', 'todo_claim', 'session_rename']);
 
 export function isReadOnlyTool(name: string): boolean {
   return READ_ONLY_TOOLS.has(name);

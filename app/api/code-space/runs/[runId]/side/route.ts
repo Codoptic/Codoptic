@@ -29,7 +29,7 @@ export const runtime = 'nodejs';
 const Body = z.object({
   question: z.string().trim().min(1).max(SIDE_QUESTION_CHARS),
   history: z
-    .array(z.object({ question: z.string().max(SIDE_QUESTION_CHARS), answer: z.string().max(SIDE_ANSWER_CHARS) }))
+    .array(z.object({ question: z.string().max(SIDE_QUESTION_CHARS), answer: z.string().max(20_000).transform((text) => text.slice(0, SIDE_ANSWER_CHARS)) }))
     .max(SIDE_HISTORY_TURNS)
     .optional()
     .default([]),

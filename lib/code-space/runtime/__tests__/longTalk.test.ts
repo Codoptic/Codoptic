@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
 import { withoutRepeats } from '../repeatedReply';
+import { LONG_WRITE_END, LONG_WRITE_START } from '../tools/editTools';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -86,6 +87,30 @@ it('lets the third long reply in a row finish, and never stops one that may answ
   script.push(talk(60_000, final({ text: 'x'.repeat(60_000), stopReason: 'end_turn' })));
   await run(false);
   expect(sent).toBe(60_000);
+});
+
+it('stops a file that copies the same line, keeps one copy, and asks to continue', async () => {
+  script.push(
+    async function* () {
+      yield final({ toolCalls: [{ id: 'c', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const start = 1;\n', reason: 'start', more: true }] } }] });
+    },
+    async function* () {
+      yield { type: 'text_delta', delta: `${LONG_WRITE_START}\n${'const line = 1;\n'.repeat(40)}` };
+      yield done;
+    },
+    async function* () {
+      yield { type: 'text_delta', delta: `${LONG_WRITE_END}\n` };
+      yield final({ text: `${LONG_WRITE_END}\n`, stopReason: 'end_turn' });
+    },
+    async function* () {
+      yield done;
+    },
+  );
+  await run();
+  const file = await readFile(path.join(tmpDir, 'a.js'), 'utf8');
+  expect(file.trimEnd()).toBe('const start = 1;\nconst line = 1;');
+  expect(file.split('const line = 1;').length - 1).toBeLessThan(30);
+  expect(seen.some((messages) => messages.some((message) => /repeated the same lines/.test(message.content)))).toBe(true);
 });
 
 it('never stops a file written out as plain text', async () => {
@@ -182,4 +207,18 @@ it("shows a helper's words as a line that changes now and then, not one saved li
   await loop.run(context, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), evidenceGate: false });
   expect(lines.length).toBeGreaterThan(0);
   expect(lines.length).toBeLessThan(5);
+});
+
+it("streams a helper's words as chat text, the same way the main session does", async () => {
+  const words = async function* (): AsyncIterable<ChatWithToolsStreamEvent> {
+    yield { type: 'text_delta', delta: 'Reading the README.' };
+    yield done;
+  };
+  script.push(words);
+  const deltas: string[] = [];
+  const loop = new CodeAgentLoop();
+  loop.seed('System contract.', 'Task: test it');
+  const context = { ...makeContext(), isSubagent: true, emit: (event: { type: string; delta?: string }) => { if (event.type === 'text_delta' && event.delta) deltas.push(event.delta); } } as unknown as CodeAgentContext;
+  await loop.run(context, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 10), evidenceGate: false });
+  expect(deltas.join('')).toContain('Reading the README.');
 });

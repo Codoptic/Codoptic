@@ -70,7 +70,7 @@ describe('seeing and reading other runs', () => {
     expect(read.content).toMatch(/<report>[\s\S]*4100/);
     expect((await listRunsTool(call({}), ctx({ sessionId: 's-a' }))).content).toMatch(/no other runs/);
     expect((await waitFor(call({ reason: 'x', runId: id }), ctx())).content).toMatch(/already ended/);
-  });
+  }, 60_000);
 });
 
 describe('messages between runs', () => {

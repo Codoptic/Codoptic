@@ -215,7 +215,7 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
 
 export interface ContinueMore {
   /** What the person chose for this message and those after it. `agent` null: back to Codoptic's own; absent: the saved agent goes on. */
-  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId'>> & { agent?: RunAgent | null };
+  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId' | 'autonomy'>> & { agent?: RunAgent | null };
   /** The conversation was just taken back to before the run `to`; `from` was its newest run until then. */
   wentBack?: { to: string; from: string };
 }
@@ -270,7 +270,7 @@ export async function continueSession(sessionId: string, runId: string, say?: st
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
     // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
-    void start({ ...kept, ...setup, ...(agent ? { agent } : {}), autonomy: clampAutonomy(record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...kept, ...setup, ...(agent ? { agent } : {}), autonomy: clampAutonomy(setup.autonomy ?? record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

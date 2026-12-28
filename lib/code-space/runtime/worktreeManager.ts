@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { HIDDEN_FOLDER_NAMES } from '@/lib/agent/repo/ignoreDefaults';
@@ -50,6 +50,7 @@ export function addWorktree(root: string, packageId: string, ref = 'HEAD'): { ok
   const dest = worktreePath(root, packageId);
   // A project folder inside a larger repository would get a worktree of the whole repository, with the wrong root.
   if (!isRepositoryTop(root)) return { ok: false, path: dest, output: 'The project folder is not the top of a git repository.' };
+  mkdirSync(path.dirname(dest), { recursive: true });
   spawnSync('git', ['worktree', 'prune'], { cwd: root });
   const result = spawnSync('git', ['worktree', 'add', '--detach', dest, ref], { cwd: root, encoding: 'utf8' });
   if (result.status === 0) linkDependencies(root, dest);

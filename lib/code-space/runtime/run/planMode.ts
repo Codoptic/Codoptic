@@ -2,6 +2,8 @@ import { skillHint } from '../skills';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
+import { mergeExtraDirs } from '../extraDirs';
+import { loadExtraDirs } from '../sessionExtraDirs';
 import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
 import { type LoadedInstruction } from '../instructionLoader';
@@ -101,10 +103,13 @@ export async function finishPlan(
   }
 
 
-  const diskSkills = await resolveRunSkills(root, loadedInstructions);
+  const extraDirs = mergeExtraDirs(request.sessionId ? await loadExtraDirs(request.sessionId, root) : [], request.extraDirs);
+  const diskSkills = await resolveRunSkills(root, loadedInstructions, extraDirs);
   const ctx: CodeAgentContext = {
     diskSkills,
+    liveSkills: true,
     root,
+    extraDirs,
     runId,
     projectId: request.projectName,
     sessionId: request.sessionId,

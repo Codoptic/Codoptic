@@ -1,4 +1,5 @@
-import { beginHelperWork } from './helperWork';
+import { beginHelperWork, noteHelperDraft } from './helperWork';
+import { loadRetainedHelpers, persistRetainedHelper } from './helperRetain';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { WriterSlots } from './writerSchedule';
@@ -54,6 +55,7 @@ import { requirementsBrief } from './workTracker';
 import { REPORT_PREAMBLE, emitHelperSignal, frameHelperNote, frameHelperReport, helperViewsFromEvents, onHelperSignal, registerHelpers, unregisterHelpers, type HelperActionResult, type HelperControls, type HelperNote, type HelperNoteKind, type HelperState, type HelperView } from './helperBoard';
 import { hasPendingSteer, onSteerArrival } from './steerQueue';
 import { clip } from './tools/shared';
+import { runPromptHooks, runTeammateIdleHooks } from './userHooks';
 import { registerTodoBoard, unregisterTodoBoard } from './todoBoard';
 import { claimFiles, claimedElsewhere, releaseFiles } from './fileClaims';
 
@@ -112,7 +114,7 @@ export interface SubagentSpawnRequest {
    * finishes, and wait_subagents collects it. A background helper is stopped by stop_subagent, its time limit, or the run's Stop.
    */
   background?: boolean;
-  /** A wall-clock limit for a background helper, when the call sets one. When it passes, the helper ends with the work it had done so far. */
+  /** A wall-clock limit, when the call sets one. When it passes, the helper ends with the work it had done so far. */
   timeoutMs?: number;
   /** The model's tool call id. A retried call with the same id starts no second helper. */
   callId?: string;
@@ -155,10 +157,10 @@ function specByName(name: string): ToolSpec | undefined {
 
 /** Role-scoped tool allow-list. Read-only roles never receive mutating tools. */
 /** Tools only the main agent may use: a helper cannot start, wait for, message or stop another helper. */
-const MAIN_ONLY_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent']);
+const MAIN_ONLY_TOOLS = new Set(['spawn_subagent', 'wait_subagents', 'message_subagent', 'stop_subagent', 'worktree_create', 'worktree_remove', 'worktree_enter', 'worktree_leave', 'session_move', 'session_rename']);
 
 /** A helper's own tools that are not in the role's list: it can tell the main agent something, and claim a task from the shared list. */
-const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update'] as const;
+const HELPER_TOOLS = ['tell_main', 'todo_claim', 'todo_update', 'loop_journal', 'wait_for'] as const;
 
 /** A helper with no step for this long is shown as quiet, and the main agent is told once. Nothing is stopped by it. */
 export const QUIET_AFTER_MS = 5 * 60_000;
@@ -175,13 +177,16 @@ function resolveRoleTools(role: SubagentRole, readOnly: boolean, allowedTools?: 
       if (ownsFiles && name === 'run_command') continue;
       // A helper cannot rewrite the run's list: the main agent writes it, and a helper claims and updates its own items.
       if (name === 'todo_write') continue;
+      if (MAIN_ONLY_TOOLS.has(name)) continue;
       const spec = specByName(name);
       if (spec) specs.push(spec);
     }
   }
   for (const name of HELPER_TOOLS) {
     const spec = specByName(name);
-    if (spec && !specs.some((existing) => existing.name === name)) specs.push(spec);
+    if (spec && !specs.some((existing) => existing.name === name)) {
+      specs.push(name === 'wait_for' ? { ...spec, description: HELPER_WAIT_DESCRIPTION } : spec);
+    }
   }
   // A reviewer runs tests and checks where the operating system holds the project read-only, and nowhere else. So does a
   // writer that owns files: its edits go through the edit tools, where ownership is checked, never through the shell.
@@ -203,6 +208,9 @@ const WRITER_SHELL_DESCRIPTION =
 
 const READ_ONLY_SHELL_DESCRIPTION =
   'Run a shell command line to check the work: run its tests, load a module and print its exports, call a function with sample input. The project is read-only to the command (any write to it fails), the network is off, and it runs in the foreground. Temporary folders are writable.';
+
+const HELPER_WAIT_DESCRIPTION =
+  'Wait in place for up to 4 minutes, a background job, or a file change. A longer wait is refused: tell the agent that started you. This does not put the conversation to sleep. Do not poll or run sleep.';
 
 /**
  * What a read-only helper is told about its tools. It used to get the main agent's suggest-only text, which names run_command
@@ -233,8 +241,8 @@ function buildSubagentSystemPrompt(role: SubagentRole, projectName: string, read
     ownedFiles?.length ? writerGuidance(toolNames.includes('run_command')) : '',
     // A critic's verdict is what the gate reads; in re-bench sys18 critics called attempt_completion eight times instead.
     roleDefinition(role).criticVerdict
-      ? 'Work until the subtask is done. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
-      : 'Work until the subtask is done. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
+      ? 'Work until the subtask is done. A reply that calls no tool does not finish. After eight turns Codoptic opens your own loop journal when you can run a command; record each stage and do not record a verdict while that round is still open. wait_for can wait in place for up to 4 minutes, a background job, or a file change; it does not put the conversation to sleep. When finished, call record_verdict: it is your answer, and nothing else you write is read.'
+      : 'Work until the subtask is done. A reply that calls no tool does not finish. Keep going until the subtask is finished, not until the first plausible answer. After eight turns Codoptic opens your own loop journal when you can run a command; record each stage and do not finish while that round is still open. wait_for can wait in place for up to 4 minutes, a background job, or a file change; it does not put the conversation to sleep. After a source edit, run a check before you finish when the project has one. When finished, call attempt_completion with a concise, factual summary (success=false only if blocked).',
   ].filter(Boolean).join('\n');
 }
 
@@ -260,7 +268,7 @@ function writerGuidance(shell: boolean): string {
     'Match the language, module format and conventions the project already uses: its manifest (package.json, pyproject.toml and the like) and the files beside yours. A warning from your own check about the module type or the package is a failure to fix.',
     shell
       ? 'After writing, check each file: load it and print its exports, and run the tests that cover it if there are any. Fix what fails. Then call attempt_completion with what you wrote: each file, its exports with their signatures, and the checks you ran with their results.'
-      : 'Then call attempt_completion with what you wrote: each file, its exports with their signatures, and what you could not check.',
+      : 'Then call attempt_completion with what you wrote: each file, its exports with their signatures, and what you could not check. After a source edit, a successful finish is held until a check has passed when the project has one.',
   ].join('\n');
 }
 
@@ -290,7 +298,7 @@ export const WRITER_TURNS_BEFORE_WRITING = 3;
 
 /**
  * Finished helpers whose conversation is kept, so the main agent can go on with one (spawn_subagent continue). Kept in memory
- * for this run only. Past this many characters the oldest go first, and a dropped one is named as dropped when asked for.
+ * and on disk, so a restart can still go on with them. Past this many characters the oldest go first, and a dropped one is named as dropped when asked for.
  */
 export const MAX_RETAINED_CHARS = 200_000_000;
 
@@ -331,6 +339,10 @@ interface HelperRunOptions {
   signal?: AbortSignal;
   /** For a continued helper: what changed on disk among the files it read, said before its new task. */
   changedNote?: string;
+  /** A foreground helper's time limit, when the call named one. */
+  timeoutMs?: number;
+  /** True once a foreground helper's time limit has ended it. */
+  timedOut?: () => boolean;
 }
 
 /** A time limit as the person reads it: whole seconds, or one decimal under ten seconds, so 400 ms is not "0 s". */
@@ -434,6 +446,36 @@ export class SubagentRunner implements HelperControls {
     if (parentCtx.helpers === this) registerHelpers(parentCtx.runId, this);
     if (parentCtx.todoBoard) registerTodoBoard(parentCtx.runId, parentCtx.todoBoard);
     if (options.loadEvents) void this.syncPriorRuns();
+    this.restoreRetained();
+  }
+
+  /** Finished helpers of this run, kept on disk so a restart can still go on with them. */
+  private restoreRetained(): void {
+    for (const saved of loadRetainedHelpers(this.parentCtx.runId)) {
+      if (this.helpers.has(saved.id)) continue;
+      const number = /^h(\d+)$/.exec(saved.id)?.[1];
+      if (number) this.helperSeq = Math.max(this.helperSeq, Number(number));
+      const tools = resolveRoleTools(saved.role, saved.readOnly, saved.toolNames, undefined, Boolean(saved.ownedFiles?.length));
+      this.helpers.set(saved.id, {
+        id: saved.id,
+        role: saved.role,
+        owner: saved.owner,
+        readOnly: saved.readOnly,
+        ownedFiles: saved.ownedFiles,
+        tools,
+        root: saved.root,
+        autonomy: saved.autonomy,
+        writeAllowlist: saved.writeAllowlist,
+        ownership: saved.ownership,
+        verdictEvidence: saved.verdictEvidence,
+        model: saved.model,
+        readFiles: new Set(saved.readFiles),
+        readHashes: new Map(saved.readHashes),
+        thread: saved.thread,
+        size: JSON.stringify(saved.thread).length,
+        busy: false,
+      });
+    }
   }
 
   /** Resolves once the helpers of an earlier process of this run are known, so views() lists them. */
@@ -670,6 +712,7 @@ export class SubagentRunner implements HelperControls {
     const note: HelperNote = { kind: 'quiet', text: `${record.id} (${record.role}) has had no step for ${minutes} min. Nothing has been stopped; check it with wait_subagents or message it.`, at: Date.now() };
     record.notes.push(note);
     record.undelivered.push(note);
+    void runTeammateIdleHooks(this.parentCtx.userHooks, { root: this.parentCtx.root, runId: this.parentCtx.runId, helper: record.id, role: record.role }).catch(() => undefined);
   }
 
   private halt(record: TrackedHelper, reason: 'stopped' | 'timed_out'): void {
@@ -971,22 +1014,52 @@ export class SubagentRunner implements HelperControls {
       this.dropped.add(id);
       total -= other.size;
     }
+    if (this.helpers.has(helper.id)) {
+      persistRetainedHelper(this.parentCtx.runId, {
+        id: helper.id,
+        role: helper.role,
+        owner: helper.owner,
+        readOnly: helper.readOnly,
+        ownedFiles: helper.ownedFiles,
+        toolNames: helper.tools.map((spec) => spec.name),
+        root: helper.root,
+        autonomy: helper.autonomy,
+        writeAllowlist: helper.writeAllowlist,
+        ownership: helper.ownership,
+        verdictEvidence: helper.verdictEvidence,
+        model: helper.model,
+        readFiles: [...helper.readFiles],
+        readHashes: [...helper.readHashes],
+        thread: helper.thread,
+      });
+    }
     return this.helpers.has(helper.id);
   }
 
   private helperContext(helper: RetainedHelper, signal: AbortSignal | undefined): CodeAgentContext {
     const ledger = new Map<string, LedgerEntry>();
     let progressSize = 0;
+    const parent = this.parentCtx;
     return {
       root: helper.root,
+      diskSkills: this.parentCtx.diskSkills,
+      liveSkills: this.parentCtx.liveSkills,
+      extraDirs: this.parentCtx.extraDirs,
       ownership: helper.ownership,
       runId: this.parentCtx.runId,
       projectId: this.parentCtx.projectId,
       sessionId: this.parentCtx.sessionId,
+      // A helper keeps its own journal and command record. Sharing the parent session would load the parent's journal.
+      journalId: `${this.parentCtx.sessionId ?? this.parentCtx.runId}/helper/${helper.id}`,
       autonomy: helper.autonomy,
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
+        // Helper chat stays in the helper pane. Forwarding words or tool lines would write the helper into the main conversation.
+        if (event.type === 'text_delta') {
+          noteHelperDraft(this.parentCtx.runId, helper.id, event.delta, Boolean(event.newMessage));
+          return;
+        }
         // What it has changed is written to the run's events at the step after a change, so a restart can name it.
         if (event.type === 'tool_start' && ledger.size !== progressSize) {
           progressSize = ledger.size;
@@ -994,6 +1067,7 @@ export class SubagentRunner implements HelperControls {
           if (record) record.changedFiles = [...ledger.keys()];
           void this.parentCtx.emitRuntime('subagent.progress', { helperId: helper.id, changedFiles: [...ledger.keys()] });
         }
+        if (event.type === 'tool_start' || event.type === 'tool_result') return;
         return this.parentCtx.emit(event);
       },
       // A background helper ignores a steer message: it is for the main agent, and the helper is not ended by it.
@@ -1008,6 +1082,7 @@ export class SubagentRunner implements HelperControls {
       todoBoard: this.parentCtx.todoBoard,
       emitRuntime: this.parentCtx.emitRuntime,
       isSubagent: true,
+      get mission() { return parent.mission; },
       ledger,
       patchHistory: [],
       implementationContract: this.parentCtx.implementationContract,
@@ -1114,7 +1189,7 @@ export class SubagentRunner implements HelperControls {
       busy: true,
     };
     const system = buildSubagentSystemPrompt(role, this.projectName, readOnly, tools.map((spec) => spec.name), request.brief && request.agentName ? { name: request.agentName, brief: request.brief } : undefined, ownedFiles);
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, reference: request.reference, system, continued: false, isolation, signal, timeoutMs: request.timeoutMs });
   }
 
   /** A finished helper goes on with a new instruction. Only its task applies: role, tools, files and write access stay as they were. */
@@ -1122,7 +1197,7 @@ export class SubagentRunner implements HelperControls {
     const signal = this.helperSignal(request, helper.id);
     // The changed-files note is worked out before the helper's context is built, so it reflects the disk at this moment.
     const note = await changedReadsNote(helper);
-    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, signal });
+    return this.execute(helper, this.helperContext(helper, signal), { task: request.task, continued: true, changedNote: note, isolation: null, signal, timeoutMs: request.timeoutMs });
   }
 
   /**
@@ -1139,9 +1214,24 @@ export class SubagentRunner implements HelperControls {
       if (!(await claimFiles(this.parentCtx.root, holder, label, files, opts.signal))) return this.notStarted(helper);
     }
     this.startClock(helper.id);
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let signal = opts.signal;
+    // A background helper's limit is on its tracked record. A foreground helper is not tracked, so its limit is kept here.
+    if (!this.live(helper.id) && opts.timeoutMs !== undefined) {
+      const clock = new AbortController();
+      timer = setTimeout(() => {
+        timedOut = true;
+        clock.abort();
+      }, opts.timeoutMs);
+      timer.unref?.();
+      signal = signal ? AbortSignal.any([signal, clock.signal]) : clock.signal;
+      childCtx.signal = childCtx.signal ? AbortSignal.any([childCtx.signal, clock.signal]) : clock.signal;
+    }
     try {
-      return await this.runHelper(helper, childCtx, opts);
+      return await this.runHelper(helper, childCtx, { ...opts, signal, timedOut: () => timedOut });
     } finally {
+      clearTimeout(timer);
       if (files.length) releaseFiles(this.parentCtx.root, holder);
     }
   }
@@ -1156,16 +1246,22 @@ export class SubagentRunner implements HelperControls {
     const budget = new ToolBudget();
     const loop = new CodeAgentLoop(new ToolExecutor(childCtx.registry, childCtx.permission));
     const finishTool = roleDefinition(role).criticVerdict ? 'record_verdict' : 'attempt_completion';
+    // SubagentStart can add context for the helper. It cannot stop the helper from starting (Claude Code parity).
+    const started = childCtx.userHooks?.hooks?.SubagentStart?.length
+      ? await runPromptHooks(childCtx.userHooks, 'SubagentStart', { root: childCtx.root, runId: childCtx.runId, prompt: opts.task, source: role })
+      : { block: false as const };
+    if (started.notice) await this.parentCtx.emitRuntime('hook.notice', { event: 'SubagentStart', message: started.notice });
+    const hookNote = started.context ? `\n\n[SubagentStart hook]\n${started.context}` : '';
     if (opts.continued) {
       loop.importThread(helper.thread);
-      loop.appendUserMessage([opts.changedNote ?? '', '', 'New subtask (your earlier conversation and reads still hold):', opts.task, '', `Use your tools to complete this subtask, then call ${finishTool}.`].join('\n'));
+      loop.appendUserMessage([opts.changedNote ?? '', '', 'New subtask (your earlier conversation and reads still hold):', opts.task, hookNote, '', `Use your tools to complete this subtask, then call ${finishTool}.`].join('\n'));
     } else {
       // A writer that starts after its file was written (by another helper or run) is told so: it must check its subtask against it (audit F4).
       const present = (ownedFiles ?? []).filter((file) => existsSync(path.join(childCtx.root, file)));
       const task = present.length
         ? `${opts.task}\n\nThese files of yours already exist, written before you started: ${present.join(', ')}. Check your subtask against them, and say in your summary whether they already cover it.`
         : opts.task;
-      loop.seed(opts.system ?? '', buildSubagentSeedMessage(task, [opts.reference, requirementsBrief(this.parentCtx.work?.contract)].filter(Boolean).join('\n\n') || undefined, ownedFiles));
+      loop.seed(opts.system ?? '', `${buildSubagentSeedMessage(task, [opts.reference, requirementsBrief(this.parentCtx.work?.contract)].filter(Boolean).join('\n\n') || undefined, ownedFiles)}${hookNote}`);
     }
 
     const record = this.live(helper.id);
@@ -1198,12 +1294,13 @@ export class SubagentRunner implements HelperControls {
       const writeBy = toWrite.length
         ? {
             turns: WRITER_TURNS_BEFORE_WRITING,
-            tools: ['create_files', 'edit_file', 'attempt_completion'],
+            tools: ['create_files', 'edit_file', 'edit_notebook', 'attempt_completion'],
             done: () => toWrite.every((file) => childCtx.ledger.has(file)),
-            note: `Write now: ${toWrite.join(', ')}. Only create_files, edit_file and attempt_completion work until each exists; reading and checking open again afterwards.`,
+            note: `Write now: ${toWrite.join(', ')}. Only create_files, edit_file, edit_notebook and attempt_completion work until each exists; reading and checking open again afterwards.`,
           }
         : undefined;
-      result = await loop.run(childCtx, { session, budget, signal, tools, evidenceGate: false, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      // A helper that changed source is held until a check has passed, the same way the main run is. Read-only helpers never edit, so the gate is a no-op for them.
+      result = await loop.run(childCtx, { session, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
     } catch (error) {
       seen.end(seen.signal.aborted ? 'stopped' : 'failed', error instanceof Error ? error.message : String(error));
       throw error;
@@ -1230,9 +1327,10 @@ export class SubagentRunner implements HelperControls {
     let summary = agentMessageText(result.summary) || result.summary;
     // Ended by a stop or its time limit: the report is what it had done, not the aborted run's message.
     const byPerson = seen.signal.aborted;
-    if (record?.stopReason || byPerson) {
-      const why = byPerson ? 'The person stopped it. Start it again only if they ask.' : record?.stopReason === 'timed_out'
-        ? `It reached its time limit (${secondsText(record?.timeoutMs ?? 0)}) and was ended.`
+    const timedOut = record?.stopReason === 'timed_out' || opts.timedOut?.() === true;
+    if (record?.stopReason || byPerson || timedOut) {
+      const why = byPerson ? 'The person stopped it. Start it again only if they ask.' : timedOut
+        ? `It reached its time limit (${secondsText(record?.timeoutMs ?? opts.timeoutMs ?? 0)}) and was ended.`
         : 'The main agent stopped it.';
       // The loop's own message ("Run aborted.") says nothing the person can use; the files it left are the work that counts.
       const changed = Array.from(childCtx.ledger.keys());
@@ -1247,7 +1345,7 @@ export class SubagentRunner implements HelperControls {
         summary += '\n\nThis helper worked in its own copy and changed no files.';
       }
     }
-    const state: HelperState = record?.stopReason ?? (byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
+    const state: HelperState = record?.stopReason ?? (timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
     seen.end(state, summary);
     await this.parentCtx.emitRuntime('subagent.completed', { role, success, summary: sanitizeAgentDisplayText(summary) || summary, helperId: helper.id, state });
 

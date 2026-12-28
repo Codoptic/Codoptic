@@ -5,8 +5,8 @@ import type { SlashCommand } from './commandRequests';
  * never sent to the agent as text, so they also work while it is busy. `/goal` and `/review` are read elsewhere.
  */
 export type AppCommandName =
-  | 'btw' | 'tasks' | 'agents' | 'subtask' | 'compact' | 'context' | 'usage' | 'clear' | 'resume' | 'rename' | 'branch' | 'rewind' | 'export' | 'copy'
-  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'thinking' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help';
+  | 'btw' | 'tasks' | 'agents' | 'hooks' | 'status' | 'doctor' | 'subtask' | 'compact' | 'context' | 'usage' | 'clear' | 'resume' | 'rename' | 'branch' | 'rewind' | 'export' | 'copy'
+  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'thinking' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help' | 'add-dir' | 'cd' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review';
 
 interface AppCommand extends SlashCommand {
   name: AppCommandName;
@@ -18,27 +18,37 @@ const command = (name: AppCommandName, description: string, more: { aliases?: st
 export const APP_COMMANDS: readonly AppCommand[] = [
   command('btw', 'Ask on the side. The agent is not disturbed', { argumentHint: '<question>' }),
   command('tasks', 'What runs in the background: helpers, commands and other runs', { aliases: ['subtasks', 'bashes'] }),
-  command('agents', 'Your helpers and what each is doing, with the other tasks'),
+  command('agents', 'Named helpers you can start, and make or edit them'),
+  command('hooks', 'The commands this project runs around the agent'),
+  command('status', 'This conversation: project, model, and whether hooks are trusted'),
+  command('sandbox', 'Whether commands run in the shell sandbox'),
+  command('keybindings', 'The keyboard shortcuts this page uses'),
+  command('debug', 'Version, project, model, sandbox and hooks, with no keys'),
+  command('eval-review', 'Score a review rule on this project’s past cases'),
+  command('doctor', 'Check whether Codoptic can store runs, reach its models and send alerts', { aliases: ['checkup'] }),
   command('subtask', 'Give a job to a background helper', { argumentHint: '<job>' }),
   command('compact', 'Shorten the conversation so there is room to go on', { argumentHint: '[what to keep]' }),
   command('context', 'How full the conversation is, and what fills it'),
   command('usage', 'Time, replies and tokens this run has used', { aliases: ['cost', 'stats'] }),
+  command('recap', 'What finished, failed or needs an answer'),
   command('clear', 'Start a new conversation. This one is kept', { aliases: ['new', 'reset'] }),
   command('resume', 'Go back to an earlier conversation', { aliases: ['continue'] }),
-  command('rename', 'Name this conversation'),
-  command('branch', 'New conversation from here. Files stay as they are', { aliases: ['fork'] }),
+  command('rename', 'Name this conversation', { argumentHint: '[name]' }),
+  command('branch', 'New conversation from here. Files stay as they are', { aliases: ['fork'], argumentHint: '[name]' }),
   command('rewind', 'Go back to your last message and edit it', { aliases: ['undo', 'checkpoint'] }),
-  command('export', 'Save the conversation as Markdown', { argumentHint: '[file name]' }),
+  command('export', 'Save the conversation as Markdown, or as JSON when the name ends in .json', { argumentHint: '[file name]' }),
   command('copy', 'Copy the last answer, or an earlier one', { argumentHint: '[2 for the one before]' }),
   command('diff', 'Show what changed'),
   command('plan', 'Plan first, change nothing', { argumentHint: '[task]' }),
   command('init', 'Write the project instructions (AGENTS.md)'),
   command('memory', 'The instructions and notes the agent reads'),
+  command('add-dir', 'Let this conversation read and edit another folder', { argumentHint: '<path>' }),
+  command('cd', 'Move this run into a worktree of this project, or back home', { argumentHint: '<id or folder>' }),
   command('model', 'Choose the model'),
   command('thinking', 'Let the model think before each step', { argumentHint: '[on or off]' }),
   command('permissions', 'What the agent may do without asking', { aliases: ['allowed-tools'] }),
-  command('mcp', 'Tool servers and plugins'),
-  command('skills', 'Your skills, and the ones Claude has'),
+  command('mcp', 'Tool servers and plugins', { aliases: ['plugin', 'reload-plugins'] }),
+  command('skills', 'Your skills, and the ones Claude has', { aliases: ['reload-skills'] }),
   command('schedule', 'Runs that start by themselves', { aliases: ['routines'] }),
   command('loop', 'Do something again and again until you stop it', { argumentHint: '[5m] <what to do>' }),
   command('simplify', 'Tidy the changed code without changing what it does', { argumentHint: '[where]' }),
@@ -61,6 +71,7 @@ export function parseAppCommand(message: string, taken: readonly string[] = []):
 export const INIT_REQUEST = 'Read this project and write an AGENTS.md for it, or improve the one it has: how to build, test and run it, how it is organised, and the conventions its code follows. Keep it under 80 lines.';
 export const subtaskRequest = (job: string) => `${job}\n\n(Give this to a background helper: spawn_subagent, background: true. Carry on meanwhile, and tell me what it found.)`;
 export const simplifyRequest = (where: string) => `Review ${where || 'the code changed in this project and not committed yet'} for repetition, needless complexity and wasted work, then tidy it. Its behaviour must stay the same: run the tests before and after. If nothing is worth changing, say so.`;
+export const cdRequest = (where: string) => `Move this run with session_move to ${where}. Stay if that is not a worktree of this project or the folder this run left.`;
 
 const UNITS = { s: ['second', 1 / 60], m: ['minute', 1], h: ['hour', 60], d: ['day', 1440] } as const;
 

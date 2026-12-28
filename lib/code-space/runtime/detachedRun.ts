@@ -7,7 +7,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 
 /**
  * Starts a run that no browser or client holds open, the way a scheduled run starts: no key in the request (the server's
- * own key settings supply it), the server's default autonomy, and the operator's ceiling. It resolves with the run id once
+ * own key settings supply it), review or safe as the phone stored it, and the operator's ceiling. It resolves with the run id once
  * the run exists. The run is not tied to the request that started it, so it keeps going when the caller goes away, and
  * it is not on a headless lease (runClients.ts), which would cancel it after a minute with no client attached.
  */
@@ -32,6 +32,8 @@ export interface DetachedRunInput {
   copyFrom?: string;
   /** Another agent on this Mac that does the work. */
   agent?: RunAgent;
+  /** Review each change (`suggest_only`) or keep safe edits (`auto_safe_tools`). Unset keeps the server default. */
+  autonomy?: 'suggest_only' | 'auto_safe_tools';
 }
 
 export type DetachedStart = { ok: true; runId: string } | { ok: false; error: string; refusal?: RunRefusal; offerOwnCopy?: boolean };
@@ -54,7 +56,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         import('@/lib/code-space/runtime/autonomyCeiling'),
         import('@/lib/code-space/runtime/runTimeLimit'),
       ]);
-      // The autonomy is never read from the caller: the server's default, clamped to the operator's ceiling.
+      // Full access is never taken from the caller. Review or safe may be set by the phone's own stored choice.
       const request = AgentRuntimeRequestSchema.parse({
         sessionId: `mcp-${Date.now()}-${randomBytes(4).toString('hex')}`,
         projectRoot: input.projectRoot,
@@ -62,7 +64,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         messages: [{ role: 'user', content: input.prompt }],
         apiKey: '',
         mode: input.mode,
-        autonomy: clampAutonomy('auto_safe_tools').value,
+        autonomy: clampAutonomy(input.autonomy ?? 'auto_safe_tools').value,
         goal: input.goal,
         startedBy: input.startedBy,
         ...(input.ownCopy ? { ownCopy: true } : {}),

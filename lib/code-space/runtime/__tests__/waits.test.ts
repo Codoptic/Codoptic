@@ -92,6 +92,14 @@ describe('wait_for', () => {
     expect(isFallingAsleep('run-w')).toBe(false);
   });
 
+  it('lets a helper wait in place without putting the conversation to sleep', async () => {
+    const result = await ask({ reason: 'a moment', minutes: 0.001 }, { isSubagent: true });
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/have passed/);
+    expect(isFallingAsleep('run-w')).toBe(false);
+    expect(await listWakes()).toEqual([]);
+  });
+
   it('returns as soon as the person writes', async () => {
     const waiting = ask({ reason: 'x', minutes: 3 });
     setTimeout(() => enqueueSteer('run-w', 'stop waiting'), 50);

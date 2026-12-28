@@ -43,6 +43,24 @@ it('writes nothing when a file changed since, and names it', async () => {
   expect(existsSync(path.join(root, 'quote.test.js'))).toBe(false);
 });
 
+it('writes the rest of a file after one hunk was kept, and undoes that hunk with the rest', async () => {
+  const lines = Array.from({ length: 40 }, (_, i) => `line ${i}`);
+  const before = `${lines.join('\n')}\n`;
+  const after = before.replace('line 3\n', 'three\n').replace('line 30\n', 'thirty\n');
+  const keptOne = before.replace('line 30\n', 'thirty\n');
+  writeFileSync(path.join(root, 'quote.js'), keptOne);
+  const pending: PendingValidationRecord = {
+    runId: 'run:keep', sessionId: 's', projectRoot: root, projectName: 'p', prompt: '', instructionPaths: [], isGit: false, unifiedDiff: '', createdAt: 1, proposed: true,
+    files: [{ path: 'quote.js', beforeContent: before, afterContent: after, deleted: false, existedBefore: true, hunkStatus: { 'hunk:1': 'accepted' } }],
+  };
+  const kept = await keepProposals(pending, []);
+  expect(kept.ok).toBe(true);
+  expect(read('quote.js')).toBe(after);
+  writeFileSync(path.join(root, 'quote.js'), keptOne);
+  const { revert, left } = await proposalsToRevert(pending);
+  expect([revert.map((file) => file.path), left]).toEqual([['quote.js'], []]);
+});
+
 it('undoes only what holds the proposed text, never an edit made since', async () => {
   writeFileSync(path.join(root, 'quote.js'), 'mine\n');
   writeFileSync(path.join(root, 'quote.test.js'), 'test\n');

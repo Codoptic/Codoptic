@@ -70,6 +70,10 @@ export const AgentRuntimeRequestSchema = z.object({
   ownCopy: z.boolean().optional(),
   /** The branch the run's own copy starts from, so the copy is stacked on it. The project folder stays on its own branch. */
   copyFrom: z.string().trim().min(1).max(200).optional(),
+  /** Folders besides the project that this run may read and edit, named by the CLI's --add-dir. */
+  extraDirs: z.array(z.string().trim().min(1).max(1_000)).max(8).optional(),
+  /** The final answer must be JSON matching this schema (`codoptic exec --json-schema`). */
+  jsonSchema: z.record(z.string(), z.unknown()).optional(),
   mode: z.enum(['ask', 'plan', 'code']).optional().default('code'),
   /** The most changes the run may make, when the caller sets one (the CLI's --max-tool-calls). None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),

@@ -42,6 +42,36 @@ describe('the two events are known and run', () => {
     expect(parsed.problem).toBeUndefined();
     expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
   });
+
+  it('accepts SubagentStart and SessionEnd and reports neither as not run', () => {
+    expect(HOOK_EVENTS).toEqual(expect.arrayContaining(['SubagentStart', 'SessionEnd']));
+    const parsed = parseHooksFile(JSON.stringify({ hooks: { SubagentStart: [{ command: 'true' }], SessionEnd: [{ command: 'true' }] } }));
+    expect(parsed.problem).toBeUndefined();
+    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
+  });
+});
+
+describe('SubagentStart', () => {
+  it('turns what the command prints into context, and gives it the helper role and the event on stdin', async () => {
+    const config = await trusted({ SubagentStart: [{ command: 'node -e "let d=\'\';process.stdin.on(\'data\',c=>d+=c).on(\'end\',()=>{const j=JSON.parse(d);console.log(\'role=\'+j.agent_type+\' event=\'+j.event)})"' }] });
+    const result = await runPromptHooks(config, 'SubagentStart', { runId: 'r', root: repo, prompt: 'Inspect src.ts', source: 'explorer' });
+    expect(result).toEqual({ block: false, context: 'role=explorer event=SubagentStart' });
+  });
+
+  it('cannot stop a helper: exit 2 is a notice, and the helper still starts', async () => {
+    const config = await trusted({ SubagentStart: [{ command: 'echo "do not spawn" >&2; exit 2' }] });
+    const result = await runPromptHooks(config, 'SubagentStart', { runId: 'r', root: repo, prompt: 'Inspect', source: 'explorer' });
+    expect(result.block).toBe(false);
+    expect(result.notice).toMatch(/SubagentStart hook exited with code 2/);
+  });
+});
+
+describe('SessionEnd', () => {
+  it('runs for its effect and adds no context', async () => {
+    const config = await trusted({ SessionEnd: [{ command: 'echo leftover' }] });
+    const result = await runPromptHooks(config, 'SessionEnd', { runId: 'r', root: repo, source: 'other' });
+    expect(result).toEqual({ block: false });
+  });
 });
 
 describe('UserPromptSubmit', () => {

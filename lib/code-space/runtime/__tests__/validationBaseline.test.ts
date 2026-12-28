@@ -189,6 +189,15 @@ describe('changedOnlyDocumentation', () => {
     await writeFile(path.join(root, 'package.json'), '{}\n', 'utf8');
     expect(await changedOnlyDocumentation(root, ['SPEC.md'])).toBe(false);
   });
+  it('ignores changes outside a project folder that sits inside a larger repository', async () => {
+    const project = path.join(root, 'project');
+    await mkdir(project);
+    await writeFile(path.join(root, 'package.json'), '{}\n', 'utf8');
+    await writeFile(path.join(project, 'SPEC.md'), '# x\n', 'utf8');
+    expect(await changedOnlyDocumentation(project, ['SPEC.md'])).toBe(true);
+    await writeFile(path.join(project, 'app.ts'), 'export {};\n', 'utf8');
+    expect(await changedOnlyDocumentation(project, ['SPEC.md'])).toBe(false);
+  });
 });
 
 describe('Supervisor', () => {

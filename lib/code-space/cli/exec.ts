@@ -14,9 +14,11 @@
  * Exit codes: 0 completed, 1 failed, 130 cancelled, 2 usage error, 3 an approval was declined, 4 server unreachable
  * or refused the request, 5 a question was asked again after the default answer, 124 timed out.
  */
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { approvalHoldsRun, untrustedKind } from '../approvalKinds';
 import { IN_PROCESS_ORIGIN } from './inProcessFetch';
+import { jsonSchemaProblem, parseResultJson } from './jsonSchema';
 
 export const EXIT = { ok: 0, failed: 1, usage: 2, approval: 3, connection: 4, question: 5, cancelled: 130, timeout: 124 } as const;
 
@@ -47,6 +49,14 @@ export interface ExecOptions {
   trustWorkspace: boolean;
   /** Run in this process with no server (--no-server). Used by CI, where nothing else is running. */
   noServer: boolean;
+  /** Folders besides the project the run may read and edit (`--add-dir`, repeatable). */
+  extraDirs: string[];
+  /** Run in the project's own git worktree (`--worktree`). */
+  worktree: boolean;
+  /** `--json-schema` as given: JSON text, or a file that holds it. */
+  jsonSchemaRaw?: string;
+  /** The schema after it was read, set by the command before the run. */
+  jsonSchema?: Record<string, unknown>;
 }
 
 export type ParseResult = { ok: true; options: ExecOptions } | { ok: false; error: string } | { ok: false; help: true };
@@ -61,6 +71,9 @@ Runs one prompt against a running Codoptic server and prints the result.
 
 Options:
   --cwd <dir>              Project folder (default: the current folder)
+  --add-dir <dir>          Also let the run read and edit this folder (repeatable)
+  --worktree               Run in this project's own git worktree, so another run does not clash
+  --json-schema <schema>   Require the final answer to be JSON matching this schema (text or a file)
   --mode <ask|plan|code>   ask reads only, plan writes a plan, code edits (default: code)
   --autonomy <level>       suggest_only, approval_required, auto_safe_tools, sandbox_autonomy or full_access_local
   --output-format <fmt>    text (default), json, or stream-json (one JSON object per line)
@@ -118,6 +131,8 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
     verbose: false,
     trustWorkspace: false,
     noServer: false,
+    extraDirs: [],
+    worktree: false,
   };
   const words: string[] = [];
   let readStdin = false;
@@ -158,6 +173,21 @@ export function parseExecArgs(argv: string[], env: Record<string, string | undef
         const v = value();
         if (!v) return { ok: false, error: '--cwd needs a folder.' };
         options.cwd = path.resolve(cwd, v);
+        break;
+      }
+      case '--add-dir': {
+        const v = value();
+        if (!v) return { ok: false, error: '--add-dir needs a folder.' };
+        options.extraDirs.push(path.resolve(cwd, v));
+        break;
+      }
+      case '--worktree':
+        options.worktree = true;
+        break;
+      case '--json-schema': {
+        const v = value();
+        if (!v) return { ok: false, error: '--json-schema needs a JSON schema or a file.' };
+        options.jsonSchemaRaw = v;
         break;
       }
       case '--mode': {
@@ -410,6 +440,8 @@ export interface ResultSummary {
   skipped_untrusted: Array<{ kind: 'instructions' | 'hooks' | 'mcp_server'; reason?: string }>;
   /** Skills the agent wrote that wait for a person to approve them; they are not loaded. Names only (QA pass 3 X-08). */
   pending_skills: string[];
+  /** The parsed JSON answer, when --json-schema was given and the answer matched. */
+  structured_output?: unknown;
   /** Set when the run stopped to ask: what it asked, with the options for each. Answer with `codoptic exec "<answer>" --session <session_id>`. */
   questions?: AskedQuestion[];
   /** Questions that were answered with the default answer, because nobody was there to answer them. */
@@ -470,13 +502,25 @@ export function summarise(state: ExecState, options: ExecOptions, outcome: 'done
   // The run stopped to ask: the result is the questions with how to answer them, after anything the agent said first. The server's
   // "pick an answer below" line points at a browser panel, which a headless run does not have.
   const prose = state.text.replace(PICK_AN_ANSWER, '').trim();
-  const result = subtype === 'needs_answer' ? [prose, formatQuestions(state.questions, options.sessionId)].filter(Boolean).join('\n\n') : subtype === 'success' ? prose : [message, prose].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
+  let result = subtype === 'needs_answer' ? [prose, formatQuestions(state.questions, options.sessionId)].filter(Boolean).join('\n\n') : subtype === 'success' ? prose : [message, prose].filter(Boolean).join('\n\n') || (subtype === 'approval_required' ? 'The run needs an approval that cannot be given in a headless run.' : 'The run did not finish.');
+  let structured: unknown;
+  if (options.jsonSchema && subtype === 'success') {
+    structured = parseResultJson(result);
+    const problem = structured === undefined ? 'The answer is not JSON.' : jsonSchemaProblem(structured, options.jsonSchema);
+    if (problem) {
+      subtype = 'error';
+      exit = EXIT.failed;
+      result = `${problem}\n\n${result}`;
+      structured = undefined;
+    }
+  }
   return {
     type: 'result',
     subtype,
     is_error: exit !== EXIT.ok,
     result,
     exit_code: exit,
+    ...(structured !== undefined ? { structured_output: structured } : {}),
     run_id: state.runId,
     session_id: options.sessionId,
     duration_ms: now - startedAt,
@@ -534,7 +578,29 @@ async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RawEve
   }
 }
 
+async function loadJsonSchema(raw: string, cwd: string): Promise<Record<string, unknown> | { error: string }> {
+  const text = raw.trim().startsWith('{') || raw.trim().startsWith('[')
+    ? raw
+    : await readFile(path.resolve(cwd, raw), 'utf8').catch(() => '');
+  if (!text) return { error: `--json-schema could not read ${raw}.` };
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { error: '--json-schema must be a JSON object.' };
+    return parsed as Record<string, unknown>;
+  } catch {
+    return { error: '--json-schema is not valid JSON.' };
+  }
+}
+
 export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<number> {
+  if (options.jsonSchemaRaw && !options.jsonSchema) {
+    const loaded = await loadJsonSchema(options.jsonSchemaRaw, options.cwd);
+    if ('error' in loaded) {
+      deps.stderr(`codoptic: ${loaded.error}\n`);
+      return EXIT.usage;
+    }
+    options.jsonSchema = loaded;
+  }
   const startedAt = deps.now();
   const state = new ExecState();
   const emitLine = (value: unknown) => {
@@ -661,6 +727,9 @@ export async function runExec(options: ExecOptions, deps: ExecDeps): Promise<num
     mode: options.mode,
     maxToolCalls: options.maxToolCalls,
     ...(options.autonomy ? { autonomy: options.autonomy } : {}),
+    ...(options.extraDirs.length ? { extraDirs: options.extraDirs } : {}),
+    ...(options.worktree ? { ownCopy: true } : {}),
+    ...(options.jsonSchema ? { jsonSchema: options.jsonSchema } : {}),
   });
 
   try {

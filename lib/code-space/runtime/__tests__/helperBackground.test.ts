@@ -197,6 +197,17 @@ describe('background helpers: start, wait and concurrency', () => {
     expect(names).not.toContain('wait_subagents');
     expect(names).not.toContain('message_subagent');
     expect(names).not.toContain('stop_subagent');
+    expect(names).not.toContain('session_move');
+    expect(names).not.toContain('session_rename');
+  });
+
+  it('tells a helper that wait_for stays in place, not that it can sleep for weeks', async () => {
+    mockedTurn.mockResolvedValue(finish('done'));
+    const runner = runnerFor(makeParent());
+    await runner.spawn({ role: 'explorer', task: 'FAST-W look' });
+    const wait = (mockedTurn.mock.calls[0]?.[2] ?? []).find((tool) => tool.name === 'wait_for');
+    expect(wait?.description).toMatch(/up to 4 minutes/);
+    expect(wait?.description).not.toMatch(/minutes to weeks/);
   });
 });
 
@@ -261,6 +272,27 @@ describe('background helpers: stop, time limit and failure', () => {
     expect(helperTimeoutMs(undefined)).toBeUndefined();
     expect(helperTimeoutMs(5)).toBe(30_000);
     expect(helperTimeoutMs(99_999)).toBe(99_999_000);
+  });
+
+  it('ends a foreground helper at its time limit with the work it had done so far', async () => {
+    mockedTurn.mockImplementation(NEVER);
+    const runner = runnerFor(makeParent());
+    const result = await runner.spawn({ role: 'explorer', task: 'STUCK-F look', timeoutMs: 40 });
+    expect(result.success).toBe(false);
+    expect(result.summary).toContain('reached its time limit');
+    expect(runner.views()).toEqual([]);
+  });
+
+  it('passes timeout_seconds on a foreground spawn', async () => {
+    const parent = makeParent();
+    const spawned: Array<{ timeoutMs?: number; background?: boolean }> = [];
+    parent.spawnSubagent = async (request) => {
+      spawned.push({ timeoutMs: request.timeoutMs, background: request.background });
+      return { role: 'explorer', summary: 'ok', success: true, toolCalls: 0 };
+    };
+    const started = await spawnSubagentTool({} as ToolHost, { id: 'c1', name: 'spawn_subagent', input: { role: 'explorer', task: 'look', timeout_seconds: 45 } }, parent);
+    expect(started.isError).toBeFalsy();
+    expect(spawned).toEqual([{ timeoutMs: 45_000, background: undefined }]);
   });
 });
 

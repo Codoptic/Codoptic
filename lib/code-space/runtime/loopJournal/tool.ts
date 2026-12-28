@@ -15,8 +15,7 @@ const numberOf = (value: unknown): number | undefined => (typeof value === 'numb
  */
 export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const input = call.input;
-  if (ctx.isSubagent) return refuse('A helper does not keep the loop journal. Report its findings to the agent that started you.');
-  const sessionId = ctx.sessionId;
+  const sessionId = ctx.journalId ?? ctx.sessionId;
   if (!sessionId) return refuse('This run has no conversation to keep a journal in.');
   const action = str(input.do);
   const now = Date.now();

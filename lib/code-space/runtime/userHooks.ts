@@ -5,15 +5,42 @@
  * to a digest of hooks.json and of the files each command names (workspaceTrust.ts). The digest is checked again
  * before every command runs, so a script changed after trust does not run (fail closed).
  *
- * Three events run:
+ * Events that run:
  *   - PreToolUse, before a call. It can stop the call: exit 2, a `{"decision":"block"}` on stdout, or any failure
  *     (fail closed) blocks it.
  *   - PostToolUse, after a call that ran. The call cannot be undone, so the hook can only talk back: exit 2 stderr or
  *     a block reason is added to the tool result for the model. A hook that fails says so, and the call stands.
+ *   - PostToolUseFailure, after a call that ran and failed. Same talk-back rules as PostToolUse.
+ *   - PermissionRequest, when a call is about to ask the person. A deny refuses the call. An allow does not skip
+ *     Codoptic's own approval: the person is still asked.
+ *   - Notification, for side effects when a permission prompt is shown. The exit code is ignored.
+ *   - FileChanged, after a successful write. The matcher is the file path. Side effects only.
+ *   - CwdChanged, after this run enters or leaves a worktree. Side effects only.
+ *   - PermissionDenied, after a call is refused. Side effects only.
+ *   - PostToolBatch, after the tool calls of one turn have all answered. Printed text is added for the model.
+ *   - TaskCompleted, when the run is about to finish. Exit 2 or a block decision sends it back to work, capped like Stop.
+ *   - PostCompact, after a conversation is shortened. Side effects only.
+ *   - WorktreeCreate, after a worktree is made. Side effects only.
+ *   - WorktreeRemove, after a worktree is removed. Side effects only.
+ *   - TaskCreated, before a task is written. Exit 2 refuses the write.
+ *   - TeammateIdle, when a helper has had no step for a while. Side effects only.
+ *   - DirectoryAdded, after a folder is added to the conversation. Side effects only.
+ *   - InstructionsLoaded, after the project instructions are read. Printed text is added for the model.
+ *   - StopFailure, when a run fails. Side effects only.
+ *   - Interrupt, when the person stops a run. Side effects only.
+ *   - Setup, when a conversation begins, before SessionStart. Printed text is added for the model.
+ *   - UserPromptExpansion, after a slash command or skill fills in the prompt. Exit 2 stops the prompt.
+ *   - PreModelSwitch, when this conversation's model changes. Exit 2 refuses the switch.
+ *   - PostModelSwitch, after that switch is accepted. Side effects only.
+ *   - MessageDisplay, when a finished answer is shown. Side effects only.
+ *   - Elicitation, when a tool server asks a form question. Exit 2 declines it.
+ *   - ElicitationResult, after that question is answered or declined. Side effects only.
+ *   - ConfigChange, after a settings file is written. The matcher is the settings source. Side effects only.
  *   - Stop, when the agent says it is done. Exit 2 or a block decision sends it back to work with the reason, at
  *     most MAX_STOP_BLOCKS times a run so a hook cannot hold a run forever. A hook that itself fails or times out
  *     does not trap the run.
  * PreCompact hooks run before an automatic compaction; exit 2 or a block decision postpones it once (codeAgentLoop.ts).
+ * SessionStart, SessionEnd, SubagentStart, SubagentStop and UserPromptSubmit also run.
  *
  * The command gets the event as JSON on stdin, runs in the project root, and sees a scrubbed environment (no
  * caller variables such as tokens). Its output is shown to the model as data, capped in size.
@@ -28,12 +55,7 @@ import { isHookTrusted } from './workspaceTrust';
 import { safeReadTextFile } from './repoMap';
 import { substituteUserConfig } from './mcp/plugins';
 
-/**
- * Claude's events that this version does not fire. They are accepted in the file, so a Claude hook file loads, and are reported
- * at the start of a run as not run, never silently skipped.
- */
-const CLAUDE_EVENTS_NOT_RUN = ['Notification', 'PostToolUseFailure', 'PermissionRequest', 'SessionEnd', 'SubagentStart'] as const;
-export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PreCompact', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SubagentStop', ...CLAUDE_EVENTS_NOT_RUN] as const;
+export const HOOK_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Notification', 'FileChanged', 'CwdChanged', 'ConfigChange', 'PostToolBatch', 'TaskCreated', 'TaskCompleted', 'TeammateIdle', 'PreCompact', 'PostCompact', 'WorktreeCreate', 'WorktreeRemove', 'DirectoryAdded', 'InstructionsLoaded', 'Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit', 'UserPromptExpansion', 'Setup', 'SessionStart', 'SessionEnd', 'SubagentStart', 'SubagentStop', 'PreModelSwitch', 'PostModelSwitch', 'MessageDisplay', 'Elicitation', 'ElicitationResult'] as const;
 export type UserHookEvent = (typeof HOOK_EVENTS)[number];
 
 export interface UserHookDecision {
@@ -74,7 +96,7 @@ export interface UserHooksConfig {
  * The events the file declares that this version does not run. They are reported to the user at the start of a run,
  * so a configured guard that never runs is visible, not silent (audit H-01).
  */
-const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'Stop', 'UserPromptSubmit', 'SessionStart', 'PreCompact', 'SubagentStop'];
+const RUN_EVENTS: readonly UserHookEvent[] = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'PermissionDenied', 'Notification', 'FileChanged', 'CwdChanged', 'ConfigChange', 'PostToolBatch', 'TaskCreated', 'TaskCompleted', 'TeammateIdle', 'PostCompact', 'WorktreeCreate', 'WorktreeRemove', 'DirectoryAdded', 'InstructionsLoaded', 'Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit', 'UserPromptExpansion', 'Setup', 'SessionStart', 'SessionEnd', 'SubagentStart', 'PreCompact', 'SubagentStop', 'PreModelSwitch', 'PostModelSwitch', 'MessageDisplay', 'Elicitation', 'ElicitationResult'];
 export function unrunHookEvents(config: UserHooksConfig): UserHookEvent[] {
   return HOOK_EVENTS.filter((event) => !RUN_EVENTS.includes(event) && (config.hooks?.[event]?.length ?? 0) > 0);
 }
@@ -270,13 +292,20 @@ async function namedFiles(root: string, command: string): Promise<Array<{ path: 
   const pinnedDirs = new Set<string>();
   const realRootForTrees = await fs.realpath(root).catch(() => path.resolve(root));
   const realRoot = await fs.realpath(root).catch(() => path.resolve(root));
-  for (const token of command.split(/[\s;&|()<>]+/)) {
-    const word = token.replace(/^["']+|["']+$/g, '');
-    if (!word || word.startsWith('-')) continue;
+  const words = command.split(/[\s;&|()<>]+/).map((token) => token.replace(/^["']+|["']+$/g, '')).filter(Boolean);
+  const runners = new Set(['node', 'bash', 'sh', 'zsh', 'python', 'python3', 'tsx', 'bun']);
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index]!;
+    if (word.startsWith('-')) continue;
     const expanded = word.startsWith('~/') ? path.join(os.homedir(), word.slice(2)) : word;
     const abs = path.resolve(realRoot, expanded);
     const rel = path.relative(realRoot, abs);
     if (!rel) continue;
+    // Pin a file the command runs. A path the command only writes, such as `touch out`, must not join the digest:
+    // the file appears when the hook runs, and the next hook would then look changed and refuse to run.
+    const previous = words[index - 1] ?? '';
+    const ran = index === 0 || runners.has(path.basename(previous)) || /\.(?:[cm]?js|ts|sh|py)$/i.test(word);
+    if (!ran) continue;
     const outside = rel.startsWith('..') || path.isAbsolute(rel);
     try {
       const stat = await fs.stat(abs);
@@ -399,6 +428,23 @@ export function describeHooks(config: UserHooksConfig): string[] {
   return allEntries(config.hooks).map((entry) => `${entry.matcher ? `${entry.matcher}: ` : ''}${entry.command}`);
 }
 
+export interface ListedHook {
+  event: UserHookEvent;
+  command: string;
+  matcher?: string;
+  plugin?: string;
+}
+
+/** Every hook this project would run, including plugin hooks, for `/hooks`. */
+export function listedHooks(config: UserHooksConfig): ListedHook[] {
+  return HOOK_EVENTS.flatMap((event) => (config.hooks?.[event] ?? []).map((entry) => ({
+    event,
+    command: entry.command,
+    ...(entry.matcher ? { matcher: entry.matcher } : {}),
+    ...(entry.plugin ? { plugin: entry.plugin } : {}),
+  })));
+}
+
 /** Only these variables reach a hook: no tokens, keys or other secrets from the caller's environment. */
 function scrubbedEnv(event: UserHookEvent): NodeJS.ProcessEnv {
   return {
@@ -493,6 +539,8 @@ export interface HookOutput {
   decision?: 'block' | 'approve';
   reason?: string;
   permissionDecision?: 'allow' | 'deny' | 'ask';
+  /** PermissionRequest: deny refuses the question; allow is ignored so Codoptic still asks. */
+  permissionBehavior?: 'allow' | 'deny';
   additionalContext?: string;
 }
 
@@ -512,6 +560,13 @@ export function parseHookOutput(stdout: string): HookOutput {
   if (specific && typeof specific === 'object' && !Array.isArray(specific)) {
     const item = specific as Record<string, unknown>;
     if (item.permissionDecision === 'allow' || item.permissionDecision === 'deny' || item.permissionDecision === 'ask') out.permissionDecision = item.permissionDecision;
+    const nested = item.decision;
+    if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
+      const behavior = (nested as { behavior?: unknown }).behavior;
+      if (behavior === 'allow' || behavior === 'deny') out.permissionBehavior = behavior;
+      const message = typeof (nested as { message?: unknown }).message === 'string' ? cleanText((nested as { message: string }).message) : '';
+      if (message && !out.reason) out.reason = message;
+    }
     const reason = typeof item.permissionDecisionReason === 'string' ? cleanText(item.permissionDecisionReason) : '';
     if (reason && !out.reason) out.reason = reason;
     if (typeof item.additionalContext === 'string') out.additionalContext = stripControl(item.additionalContext).slice(0, ADDITIONAL_CONTEXT_CHARS);
@@ -601,23 +656,24 @@ export interface PostToolUseResult {
  */
 export async function runPostToolUseHooks(
   config: UserHooksConfig | undefined,
-  call: { root: string; runId: string; tool: string; toolInput: Record<string, unknown>; output: string; isError: boolean },
+  call: { root: string; runId: string; tool: string; toolInput: Record<string, unknown>; output: string; isError: boolean; event?: 'PostToolUse' | 'PostToolUseFailure' },
   opts: { timeoutMs?: number } = {},
 ): Promise<PostToolUseResult> {
-  const found = await hooksToRun(config, 'PostToolUse', call.root, call.tool);
+  const event = call.event ?? 'PostToolUse';
+  const found = await hooksToRun(config, event, call.root, call.tool);
   if (!found) return {};
-  if ('changed' in found) return { feedback: `${CHANGED_MESSAGE('PostToolUse')}; they did not run.` };
+  if ('changed' in found) return { feedback: `${CHANGED_MESSAGE(event)}; they did not run.` };
   const truncated = call.output.length > POST_OUTPUT_LIMIT_CHARS;
   const body = { tool: call.tool, input: call.toolInput, output: truncated ? call.output.slice(0, POST_OUTPUT_LIMIT_CHARS) : call.output, outputTruncated: truncated, isError: call.isError, cwd: call.root, runId: call.runId };
-  const input = capStdin('PostToolUse', body, { ...body, input: { truncated: true }, output: body.output.slice(0, 2_000) });
+  const input = capStdin(event, body, { ...body, input: { truncated: true }, output: body.output.slice(0, 2_000) });
   const messages: string[] = [];
   for (const entry of found.entries) {
     const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
-    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PostToolUse', OUTPUT_LIMIT_BYTES, entry.env);
+    const result = await runShell(entry.command, call.root, input, timeoutMs, event, OUTPUT_LIMIT_BYTES, entry.env);
     if (result.timedOut) {
-      messages.push(`PostToolUse hook timed out after ${Math.round(timeoutMs / 1000)} s; the tool call had already run.`);
+      messages.push(`${event} hook timed out after ${Math.round(timeoutMs / 1000)} s; the tool call had already run.`);
     } else if (result.error) {
-      messages.push(`PostToolUse hook could not start (${cleanText(result.error)}); the tool call had already run.`);
+      messages.push(`${event} hook could not start (${cleanText(result.error)}); the tool call had already run.`);
     } else if (result.code === 0) {
       const out = parseHookOutput(result.stdout);
       if (out.decision === 'block' && out.reason) messages.push(out.reason);
@@ -626,7 +682,7 @@ export async function runPostToolUseHooks(
       const message = cleanText(result.stderr || result.stdout);
       if (message) messages.push(message);
     } else {
-      messages.push(`PostToolUse hook exited with code ${result.code ?? 'unknown'}; the tool call had already run.`);
+      messages.push(`${event} hook exited with code ${result.code ?? 'unknown'}; the tool call had already run.`);
     }
   }
   return messages.length ? { feedback: messages.join('\n') } : {};
@@ -679,7 +735,7 @@ export async function runStopHooks(
 const PROMPT_CONTEXT_CHARS = 8_000;
 
 export interface PromptHookResult {
-  /** UserPromptSubmit only: a hook stopped the prompt before any model call. `reason` says why. */
+  /** UserPromptSubmit and UserPromptExpansion: a hook stopped the prompt before any model call. `reason` says why. */
   block: boolean;
   reason?: string;
   /** What the hooks printed, joined. It is added to this run's task as context. */
@@ -690,20 +746,21 @@ export interface PromptHookResult {
 
 /**
  * Run the UserPromptSubmit commands when the person sends a prompt, or the SessionStart commands when a conversation begins
- * (Claude Code parity), or the PreCompact commands just before the thread is summarised (they run for their effect and add no context). Plain text on a clean exit is added to the run as context; a JSON `{"decision":"block"}` or exit 2
- * stops a UserPromptSubmit prompt (a SessionStart hook cannot stop anything: its exit 2 is a notice). Like a Stop hook, one
+ * (Claude Code parity), or the PreCompact commands just before the thread is summarised (they run for their effect and add no context),
+ * or SubagentStart when a helper is spawned (context only), or SessionEnd when a run ends (side effects only). Plain text on a clean exit is added to the run as context; a JSON `{"decision":"block"}` or exit 2
+ * stops a UserPromptSubmit or UserPromptExpansion prompt (a Setup, SessionStart, SubagentStart or SessionEnd hook cannot stop anything: its exit 2 is a notice). Like a Stop hook, one
  * that fails, times out or changed after trust never holds the run.
  */
 export async function runPromptHooks(
   config: UserHooksConfig | undefined,
-  event: 'UserPromptSubmit' | 'SessionStart' | 'PreCompact',
+  event: 'UserPromptSubmit' | 'UserPromptExpansion' | 'Setup' | 'SessionStart' | 'PreCompact' | 'SubagentStart' | 'SessionEnd',
   call: { root: string; runId: string; prompt?: string; source?: string },
   opts: { timeoutMs?: number } = {},
 ): Promise<PromptHookResult> {
-  const found = await hooksToRun(config, event, call.root, null);
+  const found = await hooksToRun(config, event, call.root, event === 'SubagentStart' ? (call.source ?? null) : null);
   if (!found) return { block: false };
   if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE(event)}; they did not run.` };
-  const input = capStdin(event, { prompt: (call.prompt ?? '').slice(0, 8_000), source: call.source, cwd: call.root, runId: call.runId }, { prompt: '', source: call.source, cwd: call.root, runId: call.runId });
+  const input = capStdin(event, { prompt: (call.prompt ?? '').slice(0, 8_000), source: call.source, agent_type: event === 'SubagentStart' ? call.source : undefined, cwd: call.root, runId: call.runId }, { prompt: '', source: call.source, agent_type: event === 'SubagentStart' ? call.source : undefined, cwd: call.root, runId: call.runId });
   const notices: string[] = [];
   const parts: string[] = [];
   let cut = false;
@@ -717,21 +774,21 @@ export async function runPromptHooks(
     } else if (result.code === 0) {
       const decision = parseHookOutput(result.stdout);
       if (decision.decision === 'block') {
-        if (event === 'UserPromptSubmit') return { block: true, reason: decision.reason ?? 'A UserPromptSubmit hook stopped this prompt.' };
+        if (event === 'UserPromptSubmit' || event === 'UserPromptExpansion') return { block: true, reason: decision.reason ?? `A ${event} hook stopped this prompt.` };
         // A PreCompact block postpones the compaction once (codeAgentLoop.ts holds it); the caller decides.
         if (event === 'PreCompact') return { block: true, reason: decision.reason ?? 'A PreCompact hook asked to wait.' };
         notices.push(`${event} hook answered "block", which a ${event} hook cannot do.`);
       } else if (decision.additionalContext) {
         parts.push(decision.additionalContext);
-      } else if (decision.decision || decision.permissionDecision || event === 'PreCompact') {
-        // An "approve" decision carries no context, and a PreCompact hook runs for what it does (saving notes), not for what it prints.
+      } else if (decision.decision || decision.permissionDecision || event === 'PreCompact' || event === 'SessionEnd') {
+        // An "approve" decision carries no context, and a PreCompact or SessionEnd hook runs for what it does, not for what it prints.
       } else {
         const text = stripControl(result.stdout).trim();
         if (text.length > PROMPT_CONTEXT_CHARS) cut = true;
         if (text) parts.push(text.slice(0, PROMPT_CONTEXT_CHARS));
       }
-    } else if (result.code === 2 && event === 'UserPromptSubmit') {
-      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A UserPromptSubmit hook stopped this prompt.' };
+    } else if (result.code === 2 && (event === 'UserPromptSubmit' || event === 'UserPromptExpansion')) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || `A ${event} hook stopped this prompt.` };
     } else if (result.code === 2 && event === 'PreCompact') {
       return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A PreCompact hook asked to wait.' };
     } else if (result.code === 2) {
@@ -753,4 +810,438 @@ export async function runPromptHooks(
 function stripControl(value: string): string {
   // eslint-disable-next-line no-control-regex
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '');
+}
+
+export interface PermissionRequestResult {
+  deny: boolean;
+  reason?: string;
+  notice?: string;
+}
+
+/**
+ * Run PermissionRequest hooks when a call is about to ask the person. A deny refuses the call. An allow does not skip
+ * Codoptic's own approval: the person is still asked. Exit 2 is not a decision on this event (Claude Code parity).
+ */
+export async function runPermissionRequestHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; tool: string; toolInput: Record<string, unknown> },
+  opts: { timeoutMs?: number } = {},
+): Promise<PermissionRequestResult> {
+  const found = await hooksToRun(config, 'PermissionRequest', call.root, call.tool);
+  if (!found) return { deny: false };
+  if ('changed' in found) return { deny: false, notice: `${CHANGED_MESSAGE('PermissionRequest')}; they did not run.` };
+  const input = capStdin('PermissionRequest', { tool: call.tool, input: call.toolInput, cwd: call.root, runId: call.runId }, { tool: call.tool, input: { truncated: true }, cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PermissionRequest', OUTPUT_LIMIT_BYTES, entry.env);
+    if (result.timedOut) {
+      notices.push(`PermissionRequest hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not decide.`);
+    } else if (result.error) {
+      notices.push(`PermissionRequest hook could not start (${cleanText(result.error)}), so it did not decide.`);
+    } else if (result.code === 0) {
+      const out = parseHookOutput(result.stdout);
+      if (out.permissionBehavior === 'deny' || out.permissionDecision === 'deny') {
+        return { deny: true, reason: out.reason ?? 'A PermissionRequest hook denied this call.', ...(notices.length ? { notice: notices.join(' ') } : {}) };
+      }
+    } else {
+      notices.push(`PermissionRequest hook exited with code ${result.code ?? 'unknown'}, so it did not decide.`);
+    }
+  }
+  return { deny: false, ...(notices.length ? { notice: notices.join(' ') } : {}) };
+}
+
+/**
+ * Run Notification hooks. They are for side effects: the exit code is ignored, and a failure is not shown to the model.
+ */
+export async function runNotificationHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; type: string; message: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'Notification', call.root, call.type);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('Notification', { notification_type: call.type, message: call.message.slice(0, 2_000), cwd: call.root, runId: call.runId }, { notification_type: call.type, message: '', cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'Notification', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run FileChanged hooks after a successful write. They are for side effects: the exit code is ignored.
+ * The matcher is the file path.
+ */
+export async function runFileChangedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; path: string; tool: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'FileChanged', call.root, call.path);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('FileChanged', { file_path: call.path, tool: call.tool, cwd: call.root, runId: call.runId }, { file_path: call.path, tool: call.tool, cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'FileChanged', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run CwdChanged hooks after this run enters or leaves a worktree. Side effects only.
+ */
+export async function runCwdChangedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; cwd: string; previous: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'CwdChanged', call.root, call.cwd);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('CwdChanged', { cwd: call.cwd, previous_cwd: call.previous, runId: call.runId }, { cwd: call.cwd, previous_cwd: call.previous, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'CwdChanged', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run PermissionDenied hooks after a call is refused. Side effects only: the exit code is ignored.
+ */
+export async function runPermissionDeniedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; tool: string; reason: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'PermissionDenied', call.root, call.tool);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('PermissionDenied', { tool: call.tool, reason: call.reason.slice(0, 2_000), cwd: call.root, runId: call.runId }, { tool: call.tool, reason: '', cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'PermissionDenied', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run PostToolBatch hooks after every call of one turn has answered. Printed text is added for the model.
+ * A failure is a notice; it does not undo the calls.
+ */
+export async function runPostToolBatchHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; tools: string[] },
+  opts: { timeoutMs?: number } = {},
+): Promise<PromptHookResult> {
+  const found = await hooksToRun(config, 'PostToolBatch', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('PostToolBatch')}; they did not run.` };
+  const tools = call.tools.slice(0, 40);
+  const input = capStdin('PostToolBatch', { tools, cwd: call.root, runId: call.runId }, { tools: [], cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  const parts: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PostToolBatch', PROMPT_CONTEXT_CHARS + 1, entry.env);
+    if (result.timedOut) {
+      notices.push(`PostToolBatch hook timed out after ${Math.round(timeoutMs / 1000)} s, so it added nothing.`);
+    } else if (result.error) {
+      notices.push(`PostToolBatch hook could not start (${cleanText(result.error)}), so it added nothing.`);
+    } else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.additionalContext) parts.push(decision.additionalContext);
+      else if (!decision.decision && !decision.permissionDecision) {
+        const text = stripControl(result.stdout).trim();
+        if (text) parts.push(text.slice(0, PROMPT_CONTEXT_CHARS));
+      }
+    } else {
+      notices.push(`PostToolBatch hook exited with code ${result.code ?? 'unknown'}, so it added nothing.`);
+    }
+  }
+  const context = parts.join('\n').slice(0, PROMPT_CONTEXT_CHARS);
+  return { block: false, ...(context ? { context } : {}), ...(notices.length ? { notice: notices.join(' ') } : {}) };
+}
+
+/**
+ * Run TaskCompleted hooks when the run is about to finish. Exit 2 or a block decision sends it back to work.
+ * A hook that fails, times out or changed after trust does not trap the run.
+ */
+export async function runTaskCompletedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; summary: string; success: boolean; taskHookActive: boolean },
+  opts: { timeoutMs?: number } = {},
+): Promise<StopHookResult> {
+  const found = await hooksToRun(config, 'TaskCompleted', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('TaskCompleted')}; they did not run.` };
+  const input = capStdin('TaskCompleted', { summary: call.summary.slice(0, 4_000), success: call.success, taskHookActive: call.taskHookActive, cwd: call.root, runId: call.runId }, { summary: '', success: call.success, taskHookActive: call.taskHookActive, cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'TaskCompleted', OUTPUT_LIMIT_BYTES, entry.env);
+    if (result.timedOut) {
+      notices.push(`TaskCompleted hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this run.`);
+    } else if (result.error) {
+      notices.push(`TaskCompleted hook could not start (${cleanText(result.error)}), so it did not check this run.`);
+    } else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') return { block: true, reason: decision.reason ?? 'A TaskCompleted hook sent this run back to work.' };
+    } else if (result.code === 2) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A TaskCompleted hook sent this run back to work.' };
+    } else {
+      notices.push(`TaskCompleted hook exited with code ${result.code ?? 'unknown'}, so it did not check this run.`);
+    }
+  }
+  return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
+}
+
+/**
+ * Run PostCompact hooks after a conversation is shortened. Side effects only.
+ */
+export async function runPostCompactHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; source: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'PostCompact', call.root, call.source);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('PostCompact', { source: call.source, cwd: call.root, runId: call.runId }, { source: call.source, cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'PostCompact', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run WorktreeCreate hooks after a worktree is made. Side effects only. The matcher is the worktree id.
+ */
+export async function runWorktreeCreateHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; id: string; path: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'WorktreeCreate', call.root, call.id);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('WorktreeCreate', { worktree_id: call.id, path: call.path, cwd: call.root, runId: call.runId }, { worktree_id: call.id, path: call.path, cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'WorktreeCreate', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/**
+ * Run WorktreeRemove hooks after a worktree is removed. Side effects only. The matcher is the worktree id.
+ */
+export async function runWorktreeRemoveHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; id: string; path: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, 'WorktreeRemove', call.root, call.id);
+  if (!found || 'changed' in found) return;
+  const input = capStdin('WorktreeRemove', { worktree_id: call.id, path: call.path, cwd: call.root, runId: call.runId }, { worktree_id: call.id, path: call.path, cwd: call.root, runId: call.runId });
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, call.root, input, timeoutMs, 'WorktreeRemove', OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+async function runSideEffectHooks(
+  config: UserHooksConfig | undefined,
+  event: 'TeammateIdle' | 'DirectoryAdded' | 'StopFailure' | 'Interrupt' | 'PostModelSwitch' | 'MessageDisplay' | 'ElicitationResult' | 'ConfigChange',
+  root: string,
+  matcher: string | null,
+  body: Record<string, unknown>,
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const found = await hooksToRun(config, event, root, matcher);
+  if (!found || 'changed' in found) return;
+  const input = capStdin(event, body, body);
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    await runShell(entry.command, root, input, timeoutMs, event, OUTPUT_LIMIT_BYTES, entry.env);
+  }
+}
+
+/** Run TaskCreated hooks before a task is written. Exit 2 or a block decision refuses the write. */
+export async function runTaskCreatedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; texts: string[] },
+  opts: { timeoutMs?: number } = {},
+): Promise<StopHookResult> {
+  const found = await hooksToRun(config, 'TaskCreated', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('TaskCreated')}; they did not run.` };
+  const input = capStdin('TaskCreated', { tasks: call.texts.slice(0, 40), cwd: call.root, runId: call.runId }, { tasks: [], cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'TaskCreated', OUTPUT_LIMIT_BYTES, entry.env);
+    if (result.timedOut) notices.push(`TaskCreated hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this write.`);
+    else if (result.error) notices.push(`TaskCreated hook could not start (${cleanText(result.error)}), so it did not check this write.`);
+    else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') return { block: true, reason: decision.reason ?? 'A TaskCreated hook refused this task list.' };
+    } else if (result.code === 2) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A TaskCreated hook refused this task list.' };
+    } else notices.push(`TaskCreated hook exited with code ${result.code ?? 'unknown'}, so it did not check this write.`);
+  }
+  return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
+}
+
+export async function runTeammateIdleHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; helper: string; role: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'TeammateIdle', call.root, call.role, { helper: call.helper, role: call.role, cwd: call.root, runId: call.runId }, opts);
+}
+
+export async function runDirectoryAddedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; path: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'DirectoryAdded', call.root, call.path, { directory: call.path, cwd: call.root, runId: call.runId }, opts);
+}
+
+export async function runStopFailureHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; message: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'StopFailure', call.root, null, { message: call.message.slice(0, 2_000), cwd: call.root, runId: call.runId }, opts);
+}
+
+export async function runInterruptHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'Interrupt', call.root, null, { cwd: call.root, runId: call.runId }, opts);
+}
+
+/** Run InstructionsLoaded hooks after the project instructions are read. Printed text is added for the model. */
+export async function runInstructionsLoadedHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; files: string[] },
+  opts: { timeoutMs?: number } = {},
+): Promise<PromptHookResult> {
+  const found = await hooksToRun(config, 'InstructionsLoaded', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('InstructionsLoaded')}; they did not run.` };
+  const input = capStdin('InstructionsLoaded', { files: call.files.slice(0, 40), cwd: call.root, runId: call.runId }, { files: [], cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  const parts: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'InstructionsLoaded', PROMPT_CONTEXT_CHARS + 1, entry.env);
+    if (result.timedOut) notices.push(`InstructionsLoaded hook timed out after ${Math.round(timeoutMs / 1000)} s, so it added nothing.`);
+    else if (result.error) notices.push(`InstructionsLoaded hook could not start (${cleanText(result.error)}), so it added nothing.`);
+    else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.additionalContext) parts.push(decision.additionalContext);
+      else if (!decision.decision && !decision.permissionDecision) {
+        const text = stripControl(result.stdout).trim();
+        if (text) parts.push(text.slice(0, PROMPT_CONTEXT_CHARS));
+      }
+    } else notices.push(`InstructionsLoaded hook exited with code ${result.code ?? 'unknown'}, so it added nothing.`);
+  }
+  const context = parts.join('\n').slice(0, PROMPT_CONTEXT_CHARS);
+  return { block: false, ...(context ? { context } : {}), ...(notices.length ? { notice: notices.join(' ') } : {}) };
+}
+
+/** Run PreModelSwitch hooks when this conversation's model changes. Exit 2 or a block decision refuses the switch. */
+export async function runPreModelSwitchHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; from: string; to: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<StopHookResult> {
+  const found = await hooksToRun(config, 'PreModelSwitch', call.root, null);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('PreModelSwitch')}; they did not run.` };
+  const input = capStdin('PreModelSwitch', { from: call.from, to: call.to, cwd: call.root, runId: call.runId }, { from: call.from, to: call.to, cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'PreModelSwitch', OUTPUT_LIMIT_BYTES, entry.env);
+    if (result.timedOut) notices.push(`PreModelSwitch hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this switch.`);
+    else if (result.error) notices.push(`PreModelSwitch hook could not start (${cleanText(result.error)}), so it did not check this switch.`);
+    else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') return { block: true, reason: decision.reason ?? 'A PreModelSwitch hook refused this model.' };
+    } else if (result.code === 2) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'A PreModelSwitch hook refused this model.' };
+    } else notices.push(`PreModelSwitch hook exited with code ${result.code ?? 'unknown'}, so it did not check this switch.`);
+  }
+  return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
+}
+
+export async function runPostModelSwitchHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; from: string; to: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'PostModelSwitch', call.root, null, { from: call.from, to: call.to, cwd: call.root, runId: call.runId }, opts);
+}
+
+export async function runMessageDisplayHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; message: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'MessageDisplay', call.root, null, { message: call.message.slice(0, 2_000), cwd: call.root, runId: call.runId }, opts);
+}
+
+/** Run Elicitation hooks when a tool server asks a form question. Exit 2 or a block decision declines it. */
+export async function runElicitationHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; server: string; message: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<StopHookResult> {
+  const found = await hooksToRun(config, 'Elicitation', call.root, call.server);
+  if (!found) return { block: false };
+  if ('changed' in found) return { block: false, notice: `${CHANGED_MESSAGE('Elicitation')}; they did not run.` };
+  const input = capStdin('Elicitation', { server: call.server, message: call.message.slice(0, 2_000), cwd: call.root, runId: call.runId }, { server: call.server, message: '', cwd: call.root, runId: call.runId });
+  const notices: string[] = [];
+  for (const entry of found.entries) {
+    const timeoutMs = opts.timeoutMs ?? entry.timeoutMs ?? HOOK_TIMEOUT_MS;
+    const result = await runShell(entry.command, call.root, input, timeoutMs, 'Elicitation', OUTPUT_LIMIT_BYTES, entry.env);
+    if (result.timedOut) notices.push(`Elicitation hook timed out after ${Math.round(timeoutMs / 1000)} s, so it did not check this question.`);
+    else if (result.error) notices.push(`Elicitation hook could not start (${cleanText(result.error)}), so it did not check this question.`);
+    else if (result.code === 0) {
+      const decision = parseHookOutput(result.stdout);
+      if (decision.decision === 'block') return { block: true, reason: decision.reason ?? 'An Elicitation hook declined this question.' };
+    } else if (result.code === 2) {
+      return { block: true, reason: cleanText(result.stderr || result.stdout) || 'An Elicitation hook declined this question.' };
+    } else notices.push(`Elicitation hook exited with code ${result.code ?? 'unknown'}, so it did not check this question.`);
+  }
+  return notices.length ? { block: false, notice: notices.join(' ') } : { block: false };
+}
+
+const CONFIG_SOURCES: Record<string, string> = {
+  '.claude/settings.json': 'project_settings',
+  '.claude/settings.local.json': 'local_settings',
+  '.agent/hooks.json': 'project_settings',
+  '.mcp.json': 'project_settings',
+};
+
+/** The settings source a written path belongs to, or null when the file is not a settings file. */
+export function configSourceOf(filePath: string): string | null {
+  return CONFIG_SOURCES[filePath.replace(/\\/g, '/')] ?? null;
+}
+
+/** Run ConfigChange hooks after a settings file is written. Side effects only. */
+export async function runConfigChangeHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; path: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  const source = configSourceOf(call.path);
+  if (!source) return;
+  await runSideEffectHooks(config, 'ConfigChange', call.root, source, { source, file_path: call.path, cwd: call.root, runId: call.runId }, opts);
+}
+
+export async function runElicitationResultHooks(
+  config: UserHooksConfig | undefined,
+  call: { root: string; runId: string; server: string; action: string },
+  opts: { timeoutMs?: number } = {},
+): Promise<void> {
+  await runSideEffectHooks(config, 'ElicitationResult', call.root, call.server, { server: call.server, action: call.action, cwd: call.root, runId: call.runId }, opts);
 }

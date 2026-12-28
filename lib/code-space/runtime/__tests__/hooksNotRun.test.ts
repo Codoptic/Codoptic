@@ -23,4 +23,10 @@ describe('declared hooks that do not run are reported (H-01)', () => {
     const parsed = parseHooksFile(JSON.stringify({ hooks: { PreToolUse: [{ command: 'node guard.mjs' }] } }));
     expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
   });
+
+  it('no longer names PostToolUseFailure as not run', () => {
+    const parsed = parseHooksFile(JSON.stringify({ hooks: { PostToolUseFailure: [{ command: 'node after-fail.mjs' }] } }));
+    expect(parsed.problem).toBeUndefined();
+    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
+  });
 });

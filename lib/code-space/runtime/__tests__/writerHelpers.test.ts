@@ -87,6 +87,22 @@ describe('an implementer that owns files (re-bench sysC3: 87/199 from one long c
     expect(events.find((event) => event.type === 'subagent.started')?.payload).toMatchObject({ role: 'implementer', files: ['services/a.js'] });
   });
 
+  it('holds a writer that changed source until a check has passed', async () => {
+    await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }), 'utf8');
+    const results: string[] = [];
+    mockedTurn.mockImplementation(async (...args: unknown[]) => {
+      const messages = args[1] as Array<{ toolResults?: Array<{ content: string }> }>;
+      const last = messages.at(-1)?.toolResults?.[0]?.content;
+      if (last) results.push(last);
+      if (!results.length) return turn({ toolCalls: [{ id: 'a', name: 'create_files', input: { files: [{ path: 'services/a.js', content: 'module.exports = { a: 1 };\n', reason: 'a' }] } }] });
+      return turn({ toolCalls: [{ id: 'c', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote services/a.js.' } }] });
+    });
+    const runner = new SubagentRunner(makeParent(), { id: 'openai', model: 'test', apiKey: '' }, 'demo');
+    const result = await runner.spawn({ role: 'implementer', task: 'Write services/a.js.', ownedFiles: ['services/a.js'] });
+    expect(results.some((text) => /no test, typecheck, lint or build has passed/.test(text))).toBe(true);
+    expect(result.success).toBe(true);
+  });
+
   it('runs writers with different files together, and two that own the same file one after the other', async () => {
     let now = 0;
     const most: Record<string, number> = {};
@@ -141,7 +157,7 @@ describe('a writer that keeps reading (re-bench sysC14: eleven minutes, no line 
     await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
 
     expect(offered[2]).toContain('list_files');
-    expect(offered[3]!.sort()).toEqual(['attempt_completion', 'create_files', 'edit_file']);
+    expect(offered[3]!.sort()).toEqual(['attempt_completion', 'create_files', 'edit_file', 'edit_notebook']);
     expect(results[4]).toMatch(/list_files is closed until your files are written/);
     expect(offered[5]).toContain('list_files');
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('module.exports = 1;\n');
@@ -179,7 +195,7 @@ describe('a writer that keeps reading (re-bench sysC14: eleven minutes, no line 
     await runner.spawn({ role: 'implementer', task: 'write it', ownedFiles: ['a.js'] });
 
     expect(offered[2]).toContain('list_files');
-    expect([...offered[3]!].sort()).toEqual(['attempt_completion', 'create_files', 'edit_file']);
+    expect([...offered[3]!].sort()).toEqual(['attempt_completion', 'create_files', 'edit_file', 'edit_notebook']);
     expect(results[4]).toMatch(/list_files is closed until your files are written/);
     expect(offered[5]).toContain('list_files');
     expect(await readFile(path.join(tmpDir, 'a.js'), 'utf8')).toBe('module.exports = 1;\n');

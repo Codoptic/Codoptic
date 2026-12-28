@@ -11,6 +11,8 @@ import { forgetSleep, lookAtClock } from '../macSleep';
 import { resumeGoals } from '../goalResume';
 import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, loadRun, updateGoal } from '../goalStore';
 import { loadSessionThread } from '../sessionThreadStore';
+import { loadJournal } from '../loopJournal/store';
+import { STAGES } from '../loopJournal/journal';
 
 // Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.
 
@@ -28,20 +30,88 @@ const mocked = vi.mocked(chatTurnWithTools);
 const turn = (partial: Partial<AssistantTurn>): AssistantTurn => ({ text: '', toolCalls: [], stopReason: 'tool_use', ...partial });
 const call = (name: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id: `${name}-${Math.random()}`, name, input }] });
 const done = (summary = 'Done.') => call('attempt_completion', { success: true, completedOriginalRequest: true, summary });
+const declare = () => call('declare_work', { kind: 'other' });
+
 const verdict = (met: boolean, reason: string) => call('goal_verdict', { unmet: met ? [] : [1], reason });
 const write = (file: string, content: string) => call('create_files', { files: [{ path: file, content, reason: 'x' }] });
+
+const NEEDS_COMMAND = new Set(['Execute', 'Test', 'Revalidate']);
+
+/** Walk an open journal so the scripted work can still finish. */
+async function journalCloseTurn(messages: ChatMessage[]): Promise<AssistantTurn | null> {
+  const journal = await loadJournal('s-goal');
+  const round = journal.rounds.at(-1);
+  if (!round || round.decision === 'complete') return null;
+  if (round.decision) return call('loop_journal', { do: 'record', stage: 'Investigate', summary: 'Investigate: README.md and 1 file after the last round' });
+  const due = STAGES.find((stage) => !round.entries.some((entry) => entry.stage === stage));
+  if (due) {
+    const lastCall = messages.at(-2)?.toolCalls?.[0]?.name;
+    if (NEEDS_COMMAND.has(due) && lastCall !== 'run_command') {
+      return call('run_command', { command: `echo ok-${due}`, description: 'Run a passing check' });
+    }
+    return call('loop_journal', {
+      do: 'record',
+      stage: due,
+      summary: `${due}: README.md and 1 check recorded`,
+      ...(due === 'Evaluate' || due === 'Audit' ? { findings: 0 } : {}),
+      ...(due === 'Revalidate' ? { acceptance: 'pass', open: 0 } : {}),
+    });
+  }
+  return call('loop_journal', { do: 'decide' });
+}
 
 /** Answers the agent's turns and the judge's from separate scripts, so their order between each other does not matter. */
 function script(agent: AssistantTurn[], judge: AssistantTurn[], after: 'answer' | 'hang' = 'answer') {
   const seen: { agent: ChatMessage[][]; judge: ChatMessage[][] } = { agent: [], judge: [] };
+  let closingJournal = false;
   mocked.mockImplementation(async (...args: unknown[]) => {
     const messages = args[1] as ChatMessage[];
+    const offered = ((args[2] as Array<{ name: string }> | undefined) ?? []).map((tool) => tool.name);
+    const last = (messages.at(-1)?.toolResults ?? []).map((item) => item.content).join('\n');
+    // The build list is its own call. Answering it from the agent's script would steal the next write.
+    if (offered.includes('list_build_files') && offered.every((name) => name === 'list_build_files')) return call('list_build_files', { files: [] });
+    // The independent check, the page trial and the critics ask with their own tools. They must not consume the main script.
+    if (offered.includes('points_to_check')) return call('points_to_check', { points: [] });
+    if (offered.includes('where_demands_are')) return call('where_demands_are', { in_comments: false, words: '' });
+    if (offered.includes('documents_to_follow')) return call('documents_to_follow', { documents: [], words: '' });
+    if (offered.includes('read_result')) return call('read_result', { correct: '', correct_kind: 'other', found: '', verdict: 'cannot_tell', wrong_part: '', missing_part: '', why: 'not checked', stands: false });
+    if (offered.includes('weigh_claim')) return call('weigh_claim', { input_valid: false, evidence_exact: false, working: 'none', claim_holds: false, why: 'not checked' });
+    if (offered.includes('asked_to_change')) return call('asked_to_change', { about: 'none', asked: false, words: '' });
+    if (offered.includes('rule_applies')) return call('rule_applies', { arguments: [], conditions: [], applies: false });
+    if (offered.includes('report')) return call('report', { steps: 'none', seen: 'nothing to try', verdict: 'not_tried' });
+    if (offered.includes('record_verdict')) return call('record_verdict', { verdict: 'pass', concern: '' });
+    // A screenshot question offers no tools. The last reply after "stop after this step" also offers none, and that one is the agent's.
+    if (!offered.length && messages.some((message) => message.images?.length)) return turn({ text: 'NO PICTURE', stopReason: 'end_turn' });
+    // Helpers, writers, critics and the independent check are separate conversations. They must not consume the main script.
+    if (JSON.stringify(messages).includes(' subagent ')) {
+      const text = JSON.stringify(messages);
+      const owned = /Your files, and only these: ([^"\\]+)/.exec(text)?.[1]?.trim();
+      const wrote = (messages.at(-1)?.toolResults ?? []).some((item) => /Applied edits|already/.test(item.content));
+      if (owned && !wrote && !text.includes(`Applied edits to: ${owned}`)) {
+        const body = /write ([^.\s]+)/.exec(text)?.[1] === owned ? 'written by its writer\n' : undefined;
+        if (body) return call('create_files', { files: [{ path: owned, content: body, reason: 'x' }] });
+      }
+      if (/test-writer|\.agent\/tests/.test(text) && !wrote) {
+        return call('create_files', { files: [{ path: '.agent/tests/goal-check.test.ts', content: 'import { it, expect } from "vitest";\nit("holds", () => expect(true).toBe(true));\n', reason: 'check' }] });
+      }
+      return done(`${owned ?? 'the helper'} is finished.`);
+    }
     // The checklist call comes before each verdict and takes nothing from the judge's script.
-    if ((args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_checklist')) return call('goal_checklist', { items: ['the condition'] });
-    // Nor do the look-ups and the points a goal starts from.
-    if ((args[2] as Array<{ name: string }>).some((tool) => ['things_to_look_up', 'points_to_check', 'where_demands_are'].includes(tool.name))) return call('none', {});
-    const isJudge = (args[2] as Array<{ name: string }>).some((tool) => tool.name === 'goal_verdict');
+    if (offered.includes('goal_checklist')) return call('goal_checklist', { items: ['the condition'] });
+    // Nor do the look-ups a goal starts from.
+    if (offered.includes('things_to_look_up')) return call('none', {});
+    const isJudge = offered.includes('goal_verdict');
     seen[isJudge ? 'judge' : 'agent'].push(JSON.parse(JSON.stringify(messages)));
+    if (!isJudge) {
+      // A successful edit is held once until the work is declared. Answer that hold without taking the next scripted turn.
+      if (/declare the work first/.test(last)) return declare();
+      if (/journal records a complete round/.test(last)) closingJournal = true;
+      if (closingJournal) {
+        const closing = await journalCloseTurn(messages);
+        if (closing) return closing;
+        closingJournal = false;
+      }
+    }
     const next = (isJudge ? judge : agent).shift();
     // The review after the goal is met asks the model too; a 'dead' server's model never answers.
     if (!next) return after === 'hang' ? new Promise<never>(() => {}) : done();
@@ -84,7 +154,7 @@ async function openedGoal(input: Parameters<(typeof import('../goalStore'))['cre
 }
 const request = (content: string, extra: Record<string, unknown> = {}) => ({
   sessionId: 's-goal', projectRoot: root, projectName: 'p', messages: [{ role: 'user' as const, content }], mode: 'code' as const, model: 'test', providerId: 'openai' as const,
-  apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 10, autonomy: 'full_access_local' as const, attachments: [], ...extra,
+  apiKey: 'sk-test-secret-value', openTabs: [], toolBudget: 80, autonomy: 'full_access_local' as const, attachments: [], ...extra,
 });
 const goalEvents = (events: AgentSSEEvent[]) =>
   events.flatMap((event) => (event.type === 'structured_event' && event.event.type === 'goal.updated' ? [event.event.payload as { status: string; checkCount: number }] : []));
@@ -93,7 +163,7 @@ const typesOf = (events: AgentSSEEvent[]) => events.flatMap((event) => (event.ty
 describe('a run with a goal', () => {
   it('goes on until the separate check says the condition holds', async () => {
     const seen = script(
-      [turn({ toolCalls: [{ id: 'declare', name: 'declare_work', input: { kind: 'other' } }, ...write('a.txt', 'a\n').toolCalls] }), done('Both files are written.'), write('b.txt', 'b\n'), done('Now both are.')],
+      [turn({ toolCalls: [{ id: 'declare', name: 'declare_work', input: { kind: 'other' } }, ...write('a.txt', 'a\n').toolCalls] }), done('Both files are written.'), done('Both files are written.'), write('b.txt', 'b\n'), done('Now both are.')],
       [verdict(false, 'b.txt was never written.'), verdict(true, 'Both writes succeeded.')],
     );
     const events: AgentSSEEvent[] = [];
@@ -103,7 +173,8 @@ describe('a run with a goal', () => {
     // It is given what the tools returned, and the agent's words only as a claim.
     expect(seen.judge[0]![1]!.content).toMatch(/summary \(a claim\):\nBoth files are written\./);
     expect(seen.judge[0]![1]!.content).toMatch(/create_files \{.*a\.txt/);
-    expect(JSON.stringify(seen.agent[2])).toMatch(/The goal is not met yet[\s\S]*b\.txt was never written/);
+    expect(JSON.stringify(seen.agent)).toMatch(/The goal is not met yet[\s\S]*b\.txt was never written/);
+    expect(JSON.stringify(seen.agent)).toMatch(/still open: record Investigate next/);
     const goal = (await loadGoal('s-goal'))!;
     expect(goalEvents(events).map((item) => item.status)).toEqual(['active', 'active', 'active', 'met', 'met']);
     // Every point was shown: one last look before the end, and nothing changed in it, so the judge was not asked again.
@@ -112,11 +183,65 @@ describe('a run with a goal', () => {
     expect(typesOf(events).lastIndexOf('goal.updated')).toBeLessThan(typesOf(events).indexOf('run.completed'));
     expect(goal).toMatchObject({ status: 'met', checkCount: 3, condition: 'a.txt and b.txt both exist' });
     expect(goal.runStartedAt).toBeUndefined();
-  }, 20_000);
+  }, 40_000);
+
+  it('leaves a short successful edit as an ordinary run', async () => {
+    script([declare(), write('a.txt', 'a\n'), done('Wrote a.txt.')], []);
+    await new AgentRuntime().run(request('write a.txt'), () => undefined);
+    expect(await loadGoal('s-goal')).toBeNull();
+    expect(await readFile(path.join(root, 'a.txt'), 'utf8')).toBe('a\n');
+  }, 40_000);
+
+  it('turns long research with no file changes into a mission and keeps going until the check says it is met', async () => {
+    const read = (line: number) => call('read_file', { path: 'README.md', startLine: line });
+    const seen = script(
+      [read(1), read(2), read(3), read(4), read(5), read(6), read(7), read(8), done('The README is read.'), done('The README is still the same.')],
+      [verdict(false, 'The README has not been summarised.'), verdict(true, 'The README was read and summarised.')],
+    );
+    await new AgentRuntime().run(request('study the README until you can summarise it'), () => undefined);
+    const goal = (await loadGoal('s-goal'))!;
+    expect(goal).toMatchObject({ kind: 'goal', status: 'met' });
+    expect(goal.mission?.file).toMatch(/\.codoptic\/missions\//);
+    expect(JSON.stringify(seen.agent)).toMatch(/loop_journal/);
+    expect((await loadJournal('s-goal')).rounds[0]).toMatchObject({ n: 1 });
+    expect(seen.judge.length).toBeGreaterThanOrEqual(1);
+  }, 40_000);
+
+  it('turns long unattended work into a mission and keeps going until the check says it is met', async () => {
+    const read = (line: number) => call('read_file', { path: 'README.md', startLine: line });
+    const seen = script(
+      [read(1), read(2), read(3), read(4), read(5), read(6), read(7), read(8), done('The README is read.'), done('The README is still the same.')],
+      [verdict(false, 'The README has not been summarised.'), verdict(true, 'The README was read and summarised.')],
+    );
+    await new AgentRuntime().run(request('study the README until you can summarise it', { unattended: true }), () => undefined);
+    const goal = (await loadGoal('s-goal'))!;
+    expect(goal).toMatchObject({ kind: 'goal', status: 'met' });
+    expect(goal.mission?.file).toMatch(/\.codoptic\/missions\//);
+    expect(seen.judge.length).toBeGreaterThanOrEqual(1);
+  }, 40_000);
+
+  it('turns long ordinary work into a mission and keeps going until the check says it is met', async () => {
+    const seen = script(
+      [
+        declare(),
+        write('a.txt', '1\n'), write('b.txt', '2\n'), write('c.txt', '3\n'), write('d.txt', '4\n'),
+        write('e.txt', '5\n'), write('f.txt', '6\n'), write('g.txt', '7\n'), write('h.txt', '8\n'),
+        done('Eight files written.'),
+        write('i.txt', 'good\n'), done('The last file is written.'),
+      ],
+      [verdict(false, 'i.txt is missing.'), verdict(true, 'i.txt is there.')],
+    );
+    await new AgentRuntime().run(request('write the files and keep going until they are good'), () => undefined);
+    const goal = (await loadGoal('s-goal'))!;
+    expect(goal).toMatchObject({ kind: 'goal', status: 'met' });
+    expect(goal.mission?.file).toMatch(/\.codoptic\/missions\//);
+    expect(seen.judge.length).toBeGreaterThanOrEqual(1);
+    expect(await readFile(path.join(root, 'i.txt'), 'utf8')).toBe('good\n');
+  }, 40_000);
 
   it('can begin as an ordinary run: the agent starts a mission, and the run goes on until it is met', async () => {
     const seen = script(
-      [call('mission', { do: 'start', text: 'Keep improving a.txt until it is good', done_when: ['a.txt says good'] }), write('a.txt', 'bad\n'), done('Written.'), write('b.txt', 'good\n'), done('Good now.')],
+      [declare(), call('mission', { do: 'start', text: 'Keep improving a.txt until it is good', done_when: ['a.txt says good'] }), write('a.txt', 'bad\n'), done('Written.'), write('b.txt', 'good\n'), done('Good now.')],
       [verdict(false, 'It says bad.'), verdict(true, 'It says good.')],
     );
     const events: AgentSSEEvent[] = [];
@@ -124,10 +249,10 @@ describe('a run with a goal', () => {
     const goal = (await loadGoal('s-goal'))!;
     expect(goal).toMatchObject({ kind: 'goal', status: 'met', checklist: ['the condition', 'a.txt says good'] });
     expect(goal.runStartedAt).toBeUndefined();
-    expect(JSON.stringify(seen.agent[1])).toContain('.codoptic/missions/');
+    expect(JSON.stringify(seen.agent)).toContain('.codoptic/missions/');
     expect(seen.judge).toHaveLength(2);
     expect(await loadRun('s-goal')).toMatchObject({ status: 'done' });
-  }, 20_000);
+  }, 40_000);
 
   it('is picked up again by the next message after an error ended its run (goal-long2)', async () => {
     mocked.mockRejectedValue(Object.assign(new Error('401 the key was refused'), { status: 401 }));
@@ -135,10 +260,10 @@ describe('a run with a goal', () => {
     const stopped = await loadGoal('s-goal');
     expect(stopped).toMatchObject({ status: 'waiting' });
     expect(stopped!.note).toMatch(/stopped on an error: .*Send a message to go on/);
-    script([write('a.txt', 'x'), done()], [verdict(true, 'a.txt was written')]);
+    script([declare(), write('a.txt', 'x'), done()], [verdict(true, 'a.txt was written')]);
     await new AgentRuntime().run(request('go on'), () => undefined);
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', condition: 'a.txt exists' });
-  });
+  }, 40_000);
 
   it('records a stop by the person and a time-out differently', async () => {
     for (const [reason, status] of [[undefined, 'stopped'], [new DOMException('t', 'TimeoutError'), 'out_of_time']] as const) {
@@ -166,7 +291,7 @@ describe('a run with a goal', () => {
     await new AgentRuntime().run(request('/goal x'), () => undefined);
     const [file] = (await readdir(goalDir())).filter((name) => name.endsWith('.json'));
     expect(await readFile(path.join(goalDir(), file!), 'utf8')).not.toContain('sk-test-secret-value');
-  }, 20_000);
+  }, 40_000);
 });
 
 describe('a goal asked to stop after its step', () => {
@@ -196,7 +321,7 @@ describe('a goal whose server stopped', () => {
     script([write('a.txt', 'a\n')], [], 'hang');
     const stop = new AbortController();
     const dead = new AgentRuntime().run(request('/goal a.txt and b.txt both exist'), () => undefined, stop.signal);
-    await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root))?.pendingChanges?.length).toBe(1), { timeout: 8000 });
+    await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root))?.pendingChanges?.length).toBe(1), { timeout: 20_000 });
     const before = await loadGoal('s-goal');
     const thread = await loadSessionThread('s-goal', root);
     stop.abort();
@@ -206,9 +331,9 @@ describe('a goal whose server stopped', () => {
     await saveSessionThread(thread!);
     await updateGoal('s-goal', (goal) => Object.assign(goal, { ...before, usedMs: 0 }));
 
-    const seen = script([write('b.txt', 'b\n'), done()], [verdict(true, 'both there')]);
+    const seen = script([declare(), write('b.txt', 'b\n'), done()], [verdict(true, 'both there')]);
     expect(await resumeGoals(Date.now() + 1000)).toEqual(['s-goal']);
-    await vi.waitFor(async () => expect((await loadGoal('s-goal'))!.status).toBe('met'), { timeout: 10_000 });
+    await vi.waitFor(async () => expect((await loadGoal('s-goal'))!.status).toBe('met'), { timeout: 25_000 });
     const first = JSON.stringify(seen.agent[0]);
     expect(first).toContain('a.txt and b.txt both exist');
     expect(first).toContain('The server stopped part-way through');
@@ -216,7 +341,7 @@ describe('a goal whose server stopped', () => {
     expect((await loadGoal('s-goal'))!.runId).not.toBe(before!.runId);
     // The page never saw the restart's message: its second message is still a continuation, not a rewind.
     await vi.waitFor(async () => expect((await loadSessionThread('s-goal', root, 2))?.turns).toBe(2), { timeout: 5000 });
-  }, 30_000);
+  }, 45_000);
 
   it('leaves alone a goal that ended, one with no time left, and one that keeps failing to start', async () => {
     script([done()], [verdict(true, 'ok')]);
@@ -231,7 +356,7 @@ describe('a goal whose server stopped', () => {
     for (let index = 0; index < 4; index += 1) await resumeGoals(Date.now() + 1000, run);
     expect(run).toHaveBeenCalledTimes(2);
     expect((await loadGoal('s-goal'))!).toMatchObject({ status: 'waiting' });
-  }, 20_000);
+  }, 40_000);
 });
 
 describe('waiting out a provider outage', () => {

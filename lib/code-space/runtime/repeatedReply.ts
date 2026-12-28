@@ -12,21 +12,37 @@ const SHORT_LINE_WORDS = 16;
 /** Each different word is used this many times on average. A numbered list brings a new one on every line. */
 const TIMES_USED = 2.5;
 
+/** Lines of a reply, without a last line that is still arriving. */
+function replyLines(text: string): Array<{ text: string; end: number }> {
+  const lines = [...text.matchAll(/(?:(?![.!?:]\p{Lu})[^\n])*[^\n]?/gu)].filter((match) => match[0].trim()).map((match) => ({ text: match[0].trim(), end: match.index + match[0].length }));
+  if (!text.endsWith('\n')) lines.pop();
+  return lines;
+}
+
+/**
+ * The same line, or the same few lines, copied at least 24 times. Used while a file is being written, because the
+ * looser word check treats a barrel of `export` lines as stuck. Returns the text through the first copy.
+ */
+export function withoutExactRepeats(text: string): string | undefined {
+  const lines = replyLines(text);
+  for (let group = 1; group <= LONGEST_GROUP; group += 1) {
+    let from = lines.length;
+    while (from > group && lines[from - 1]!.text === lines[from - 1 - group]!.text) from -= 1;
+    if (lines.length - from >= REPEATED_LINES) return text.slice(0, lines[from - 1]!.end);
+  }
+  return undefined;
+}
+
 /**
  * A model can fall into writing the same line or two until its output limit ("Let me run lint:", 91,841 characters and 187 s
  * in re-bench proof-dls-2, then four more such replies). When the end of `text` is only that, returns the text up to the end
  * of the first copy; otherwise undefined. It compares lines with each other and knows no phrases.
  */
 export function withoutRepeats(text: string): string | undefined {
+  const exact = withoutExactRepeats(text);
+  if (exact !== undefined) return exact;
   // Said over and over it can also run on in one line, with nothing between the copies: "Let me read the log.Let me read the log."
-  const lines = [...text.matchAll(/(?:(?![.!?:]\p{Lu})[^\n])*[^\n]?/gu)].filter((match) => match[0].trim()).map((match) => ({ text: match[0].trim(), end: match.index + match[0].length }));
-  // The last line may still be arriving.
-  if (!text.endsWith('\n')) lines.pop();
-  for (let group = 1; group <= LONGEST_GROUP; group += 1) {
-    let from = lines.length;
-    while (from > group && lines[from - 1]!.text === lines[from - 1 - group]!.text) from -= 1;
-    if (lines.length - from >= REPEATED_LINES) return text.slice(0, lines[from - 1]!.end);
-  }
+  const lines = replyLines(text);
   // The same thing in changing words: "Let me call edit_file:", "OK enough, calling edit_file now:", and no call. In 351 long replies of
   // one day 62 ended so, a third of all they wrote. The wordings differ, the words do not. Numbers count, or a table would match.
   const wordsOf = (line: string) => line.toLowerCase().match(/[\p{L}\p{N}_'.]+/gu) ?? [];

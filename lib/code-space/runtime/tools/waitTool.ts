@@ -35,7 +35,7 @@ const refuse = (content: string): ToolExecutionResult => ({ content, isError: tr
 export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const { minutes, pattern } = call.input;
   const [reason, at, jobId, file, forRunId] = ['reason', 'at', 'jobId', 'path', 'runId'].map((name) => str(call.input[name]).trim()) as [string, string, string, string, string];
-  if (ctx.isSubagent) return refuse('A helper cannot wait. Report what you are waiting for, and the agent that started you will wait for it.');
+  if (ctx.isSubagent && call.input.cancel === true) return refuse('A helper cannot call off the conversation wait. Tell the agent that started you.');
   if (call.input.cancel === true) {
     const wake = await cancelWake(ctx.sessionId, ctx.runId);
     return { content: wake ? `Called off. This conversation no longer wakes for: ${wake.reason}` : 'Nothing was going to wake this conversation.' };
@@ -61,7 +61,11 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     // An asleep run goes on by itself, so it has not ended for whoever waits for it.
     if (hasEnded(run.state) && run.state !== 'asleep') return { content: `Run ${id} has already ended (${run.state}). Read it with read_run.` };
   }
+  // A helper waiting on a file with no minutes waits here for up to 4 minutes, then reports.
+  if (ctx.isSubagent && file && ms === undefined && !jobId) ms = IN_PLACE_MS;
   const longest = Math.min(ms ?? EVENT_WAIT_MS, LONGEST_WAIT_MS);
+  // A helper may wait here. Sleeping would put the conversation that started it to sleep.
+  if (ctx.isSubagent && longest > IN_PLACE_MS && !jobId) return refuse('A helper can wait in place for up to 4 minutes, a background job, or a file change. For a longer wait, tell the agent that started you.');
   const until = now + longest;
   const jobFrom = job ? (job.totalChars ?? job.output.length) : undefined;
   const stamp = file ? await stampOf(ctx.root, file) : undefined;
@@ -72,6 +76,7 @@ export async function waitFor(call: ToolCall, ctx: CodeAgentContext): Promise<To
     if (ctx.signal?.aborted) return refuse('Stopped.');
     if (longest <= IN_PLACE_MS) return { content: `${duration(longest)} have passed.${job ? ` Job ${jobId} is still running.` : ''}` };
   }
+  if (ctx.isSubagent) return { content: `${job ? `Job ${jobId} is still running.` : 'Still waiting.'} Tell the agent that started you if this needs a longer wait.` };
   const wake: Wake = {
     version: 1, sessionId: ctx.sessionId, runId: ctx.runId, projectRoot: ctx.root, projectName: ctx.projectId, reason: reason.slice(0, 600),
     armedAt: now, dueAt: until, count: 1, quiet: 0,

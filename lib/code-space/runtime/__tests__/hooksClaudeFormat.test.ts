@@ -74,10 +74,10 @@ describe('hook file formats', () => {
     expect(matcherCovers(undefined, 'anything')).toBe(true);
   });
 
-  it('reports the Claude events it does not fire as not run, and accepts them without refusing the file', () => {
+  it('accepts Notification without refusing the file, and no longer reports it as not run', () => {
     const parsed = parseHooksFile(JSON.stringify({ hooks: { Notification: [{ hooks: [{ command: 'notify.sh' }] }] } }));
     expect(parsed.problem).toBeUndefined();
-    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual(['Notification']);
+    expect(unrunHookEvents({ hooks: parsed.hooks })).toEqual([]);
   });
 });
 

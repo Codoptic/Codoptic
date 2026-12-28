@@ -13,8 +13,18 @@ export function conversationMarkdown(title: string, messages: readonly CodeSpace
   return `# ${title.replace(/\s+/g, ' ').trim() || 'Conversation'}\n\n${parts.join('\n\n')}\n`;
 }
 
+/** A conversation as JSON a person or another tool can keep. Thinking is left out, the same as the Markdown file. */
+export function conversationJson(title: string, messages: readonly CodeSpaceMessage[]): string {
+  return `${JSON.stringify({
+    title: title.replace(/\s+/g, ' ').trim() || 'Conversation',
+    messages: messages
+      .filter((message) => message.role !== 'reasoning' && message.content.trim())
+      .map((message) => ({ role: message.role, content: message.content.trim(), createdAt: message.createdAt })),
+  }, null, 2)}\n`;
+}
+
 /** A file name that any system accepts. */
-export function conversationFileName(title: string): string {
+export function conversationFileName(title: string, ext: 'md' | 'json' = 'md'): string {
   const stem = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
-  return `${stem || 'conversation'}.md`;
+  return `${stem || 'conversation'}.${ext}`;
 }

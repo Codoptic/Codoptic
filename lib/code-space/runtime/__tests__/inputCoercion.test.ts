@@ -103,6 +103,14 @@ describe('mapForeignToolCall', () => {
     });
     expect(mapForeignToolCall('Grep', { pattern: 'foo' })).toMatchObject({ name: 'search_text', input: { query: 'foo' } });
     expect(mapForeignToolCall('LS', {})).toMatchObject({ name: 'list_files', input: { path: '.' } });
+    expect(mapForeignToolCall('NotebookEdit', { notebook_path: 'a.ipynb', cell_number: 1, new_source: 'print(2)', edit_mode: 'replace' })).toEqual({
+      name: 'edit_notebook',
+      input: { path: 'a.ipynb', do: 'replace', cell: 1, cell_id: undefined, source: 'print(2)', cellType: undefined },
+    });
+    expect(mapForeignToolCall('NotebookEdit', { notebook_path: 'a.ipynb', cell_id: 'abc', new_source: 'print(3)', edit_mode: 'replace' })).toMatchObject({
+      name: 'edit_notebook',
+      input: { path: 'a.ipynb', cell_id: 'abc', source: 'print(3)' },
+    });
   });
 
   it('wraps a flat create_files call and leaves our own calls alone', () => {

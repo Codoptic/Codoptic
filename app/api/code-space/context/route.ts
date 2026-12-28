@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { ProviderIdSchema } from '@/lib/agent/providers/schema';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
-import { ALREADY_SHORT, askToCompact, compactSavedThread, contextUse, takeCompactRequest } from '@/lib/code-space/runtime/contextControl';
+import { ALREADY_SHORT, askToCompact, compactSavedThread, contextUse, takeCompactRequest, type CompactCut } from '@/lib/code-space/runtime/contextControl';
 import { SHORTEST_COMPACTED } from '@/lib/code-space/runtime/compactionEngine';
 import { getLiveRunThread } from '@/lib/code-space/runtime/liveRunThreads';
 import { clientMessage } from '@/lib/code-space/runtime/publicErrors';
@@ -19,6 +19,7 @@ const Body = z.object({
   projectRoot: z.string().min(1).max(4_096),
   runId: z.string().max(80).optional(),
   focus: z.string().trim().max(2_000).optional(),
+  cut: z.object({ side: z.enum(['upTo', 'from']), role: z.enum(['user', 'assistant']), text: z.string().min(1).max(20_000) }).optional(),
   providerId: ProviderIdSchema.optional(),
   model: z.string().max(200).optional().default(''),
   apiKey: z.string().max(1_000).optional().default(''),
@@ -42,6 +43,7 @@ export async function POST(req: Request): Promise<Response> {
     return messages ? Response.json(contextUse(messages, running?.model ?? body.model)) : Response.json({ error: 'This conversation has nothing in it yet.' }, { status: 404 });
   }
   if (running) {
+    if (body.cut) return Response.json({ error: 'Stop the agent first, then shorten from a message.' }, { status: 409 });
     // Too few messages for the loop to fold: say so rather than promise it.
     if (running.exportThread().length < SHORTEST_COMPACTED) return Response.json({ error: ALREADY_SHORT }, { status: 409 });
     askToCompact(running.sessionId, body.focus);
@@ -57,6 +59,7 @@ export async function POST(req: Request): Promise<Response> {
       sessionId: body.sessionId,
       root: guarded.resolved,
       focus: body.focus,
+      cut: body.cut as CompactCut | undefined,
       session: { id: providerId, model: body.model, endpoint: credentials.endpoint, apiKey: credentials.apiKey || 'local' },
       isBusy,
       signal: req.signal,

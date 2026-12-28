@@ -98,9 +98,23 @@ describe('a mission', () => {
     const mission = await open();
     await pkg({ test: 'exit 0' });
     ctx.ledger.set('package.json', { beforeContent: '', afterContent: '', existedBefore: true } as never);
-    expect((await mission.check('a')).problem).toContain('was agreed when it ran `exit 1`. It now runs `exit 0`');
+    expect((await mission.check('a')).problem).toMatch(/put back|was agreed when it ran `exit 1`/);
+    expect(JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).scripts.test).toBe('exit 1');
     ctx.ledger.clear();
+    await pkg({ test: 'exit 0' });
     expect(await mission.check('b')).toEqual({ problem: '', failed: [] });
+  });
+
+  it('freezes a file a check reads, refuses a change, and puts it back after a command', async () => {
+    await writeFile(path.join(root, 'check.js'), 'process.exit(1)\n');
+    const mission = await open();
+    await use({ do: 'check', text: 'node check.js' });
+    expect(await mission.holds('check.js')).toBe(true);
+    await writeFile(path.join(root, 'check.js'), 'process.exit(0)\n');
+    ctx.ledger.set('check.js', { beforeContent: 'process.exit(1)\n', afterContent: 'process.exit(0)\n', existedBefore: true } as never);
+    expect(await mission.guard()).toContain('check.js');
+    expect(await readFile(path.join(root, 'check.js'), 'utf8')).toBe('process.exit(1)\n');
+    expect((await mission.check('a')).failed).toEqual(['node check.js']);
   });
 
   it('lets the agent add but not take away, and puts back what a command changed', async () => {

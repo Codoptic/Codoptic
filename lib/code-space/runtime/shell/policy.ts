@@ -545,6 +545,7 @@ function isReadOnlyCommand(cmd: SimpleCommand, unquotedGlob: boolean): boolean {
     if (!sub || args.indexOf(sub) !== 0) return false; // no global options before the subcommand
     const rest = args.slice(1);
     if (sub === 'branch' || sub === 'tag') return rest.every((arg) => /^(-a|-r|-v|-vv|-l|--list|--all|--remotes|--show-current)$/.test(arg));
+    if (sub === 'worktree') return rest[0] === 'list' && rest.slice(1).every((arg) => arg === '--porcelain' || arg === '-v' || arg === '--verbose');
     return READ_ONLY_GIT.has(sub);
   }
   if (program === 'find') return !args.some((arg) => FIND_ACTIONS.has(arg));

@@ -131,7 +131,7 @@ export async function streamSideAnswer(input: StreamSideAnswerInput): Promise<st
       input.onDelta(text);
     }
   }
-  return text.trim();
+  return text.trim().slice(0, SIDE_ANSWER_CHARS);
 }
 
 const inFlight = processShared('sideQuestion.inFlight', () => new Map<string, number>());

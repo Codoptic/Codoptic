@@ -8,7 +8,7 @@ import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
 import { instructionPaths } from '../instructionLoader';
-import { resolveRunSkills } from '../skillLoader';
+import { refreshRunSkills, resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
 import { requestMcpToolChangeApproval } from '../mcp/approvalPrompt';
 import { isFullAccess } from '../fullAccess';
@@ -65,9 +65,14 @@ import { formatConstitution } from '../contextAssembler';
 import { SubagentRunner } from '../subagentRunner';
 import { getEventStore } from '../eventStore';
 import { loadSessionThread, saveSessionThread, threadDigest, type TurnMark } from '../sessionThreadStore';
+import { extraDirNote, mergeExtraDirs } from '../extraDirs';
+import { jsonSchemaNote } from '@/lib/code-space/cli/jsonSchema';
+import { loadExtraDirs, saveExtraDirs } from '../sessionExtraDirs';
 import { CoalescedSave } from '../coalescedSave';
 import { RunWorker } from '../runWorker';
 import { addWorktree, handOffWorktree } from '../worktreeManager';
+import { finishEnteredWorktree, resumeEnteredWorktree } from '../tools/vcsTools';
+import { changeJournal } from '../loopJournal/store';
 import { recordRewindSnapshot } from '../rewindStore';
 import { shareRunChanges } from '../workspaceLock';
 import { takeRunSnapshot } from '../snapshots/runSnapshot';
@@ -99,6 +104,28 @@ import { noteSessionAgent, sessionAgents } from '@/lib/agents/outside/conversati
 import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { outsideAgent } from '@/lib/agents/outside/registry';
 import { missedWords, OutsideLoop } from './outsideLoop';
+
+/** Ordinary Code-mode work that used this many model turns is kept going as a mission, including research that changed no files. */
+export const LONG_WORK_TURNS = 8;
+const MISSION_JOURNAL = 'Round 1 of the loop journal is already open. Call loop_journal with do "next", record each stage with evidence, and decide only after Revalidate. This run cannot finish until the journal records a complete round. Run the project\'s checks before you finish.';
+
+function offerMissionJournal(ctx: CodeAgentContext): void {
+  ctx.loadedTools ??= new Set();
+  ctx.loadedTools.add('loop_journal');
+}
+
+/** A mission starts with its journal open, so the first stage is due without the model having to invent the loop. */
+async function startMissionJournal(ctx: CodeAgentContext): Promise<void> {
+  offerMissionJournal(ctx);
+  const sessionId = ctx.sessionId;
+  if (!sessionId) return;
+  await changeJournal(sessionId, (journal) => {
+    if (journal.rounds.length) return;
+    const now = Date.now();
+    journal.rounds.push({ n: 1, startedAt: now, entries: [] });
+    journal.updatedAt = now;
+  });
+}
 
 /**
  * Note where the user turn just appended starts in the thread, so a fork can cut the thread there. A restarted goal
@@ -151,7 +178,10 @@ export async function finishCode(...args: CodeRunArgs) {
   const saveThread = async (pendingChanges: CodeRunHolder['pendingChanges']) => {
     const messages = holder.loop?.exportThread() ?? [];
     if (!request.sessionId || messages.length < 2) return;
-    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges, turnMarks: holder.turnMarks });
+    const worktreeId = holder.readWorktree?.();
+    const extraDirs = holder.readExtraDirs?.();
+    if (extraDirs?.length) await saveExtraDirs(request.sessionId, root, extraDirs).catch(() => undefined);
+    await saveSessionThread({ sessionId: request.sessionId, root, messages, savedAt: Date.now(), turns: (holder.turnsBefore ?? 0) + 1, userMessageCount, pendingChanges, turnMarks: holder.turnMarks, ...(worktreeId ? { worktreeId } : {}), ...(extraDirs?.length ? { extraDirs } : {}) });
   };
   // The thread used to be saved only when the run ended, so a server that stopped mid-run lost the user's message and hours
   // of work, while the run's record said the conversation was saved. It is saved at the start of every turn, with the files
@@ -193,6 +223,8 @@ export async function finishCode(...args: CodeRunArgs) {
           userMessageCount,
           pendingChanges: previous.pendingChanges,
           turnMarks: previous.turnMarks,
+          worktreeId: previous.worktreeId,
+          extraDirs: previous.extraDirs,
         }).catch(reportSaveFailure);
       }
     }
@@ -259,6 +291,9 @@ interface CodeRunHolder {
   cleanup?: () => Promise<void>;
   /** Files changed before the run paused to ask the user, carried into the run the answer starts. */
   pendingChanges?: Array<{ path: string; beforeContent: string; existedBefore: boolean }>;
+  /** The worktree this run is in, read when the conversation is saved. */
+  readWorktree?: () => string | undefined;
+  readExtraDirs?: () => string[] | undefined;
 }
 
 /** Delete this run's helper test folder, then .agent/tests and .agent themselves if nothing else is left. */
@@ -350,7 +385,8 @@ async function runCode(
     });
   };
 
-  const diskSkills = await resolveRunSkills(root, loadedInstructions);
+  const extraDirs = mergeExtraDirs(request.sessionId ? await loadExtraDirs(request.sessionId, root) : [], request.extraDirs);
+  const diskSkills = await resolveRunSkills(root, loadedInstructions, extraDirs);
   /** On record for the run, and as a line the person sees: a server that is missing changes what the agent can do. */
   const serverFailed = async (server: string, reason: string) => {
     await emitRuntime('mcp.server.failed', { server, reason });
@@ -380,8 +416,10 @@ async function runCode(
     runStartedAt: Date.now(),
     goesOnByItself: Boolean(options.resumed || request.wakes),
     diskSkills,
+    liveSkills: true,
     mcp: runMcp.manager,
     root,
+    extraDirs,
     mainRoot: request.projectRoot,
     runId,
     projectId: request.projectName,
@@ -562,6 +600,12 @@ async function runCode(
   const outside = request.agent ? await openOutside(executor, request, root) : null;
   const loop = outside ?? new CodeAgentLoop(executor);
   holder.changes = () => Array.from(ledger.entries()).map(([path, entry]) => ({ path, beforeContent: entry.beforeContent, existedBefore: entry.existedBefore }));
+  holder.readWorktree = () => ctx.worktreeId;
+  holder.readExtraDirs = () => ctx.extraDirs;
+  const settleWorktree = () => {
+    const note = finishEnteredWorktree(ctx);
+    if (note) loop.appendNote(note);
+  };
   // Helper test scripts must sit inside the project to import it; they are removed when the run ends.
   holder.cleanup = async () => {
     // The run has ended: its background helpers stop with it.
@@ -593,9 +637,9 @@ async function runCode(
   // A configuration file the app could not read (an invalid entry, a refused plugin) is named the same way, so the model knows why a
   // server is missing (audit F10). These lines are the app's own words, not a server's.
   const offlineNotes = [...runMcp.manager.signInNotices(), ...runMcp.findings.map((finding) => `Configuration not used: ${finding.replace(/\s+/g, ' ').slice(0, 200)}`)];
-  const systemPromptWithMcp = offlineNotes.length
-    ? `${systemPrompt}\n\nMCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}`
-    : systemPrompt;
+  const extraNote = extraDirNote(ctx.extraDirs ?? []);
+  const schemaNote = request.jsonSchema ? jsonSchemaNote(request.jsonSchema) : '';
+  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, offlineNotes.length ? `MCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   const priorThread = request.sessionId
     ? await loadSessionThread(
         request.sessionId,
@@ -618,9 +662,14 @@ async function runCode(
     loop.replaceSystemPrompt(systemPromptWithMcp);
     // A run that paused to ask had already changed files; this run owns them now, so they are
     // reported and checked with its own changes (the before-state is the one from before the pause).
-    await restorePendingChanges(ledger, root, priorThread.pendingChanges);
+    if (priorThread.worktreeId) resumeEnteredWorktree(ctx, priorThread.worktreeId);
+    ctx.extraDirs = mergeExtraDirs(mergeExtraDirs(ctx.extraDirs, priorThread.extraDirs), request.extraDirs);
+    const added = extraDirNote(ctx.extraDirs ?? []);
+    if (added && !systemPromptWithMcp.includes(added)) loop.replaceSystemPrompt(`${systemPromptWithMcp}\n\n${added}`);
+    await refreshRunSkills(ctx, loadedInstructions);
+    await restorePendingChanges(ledger, ctx.root, priorThread.pendingChanges);
     loop.appendUserMessage(
-      outside ? prompt : `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, diskSkills)}`,
+      outside ? prompt : `${prompt}\n\n(This is the person's newest message, and it is the work to do now. What came before is background: if this asks for something new, do that, however finished the earlier work is. Files may have changed since your last turn, by you or the user: re-read a file before editing it.)${skillHint(prompt, ctx.diskSkills ?? diskSkills)}`,
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
     await emitRuntime('plan.updated', {
@@ -647,7 +696,7 @@ async function runCode(
         delegationReport,
         contextLedger.summarize(),
         request.autonomy,
-      ) + skillHint(prompt, diskSkills),
+      ) + skillHint(prompt, ctx.diskSkills ?? diskSkills),
       prompt,
     );
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
@@ -659,7 +708,7 @@ async function runCode(
   // already has both in its conversation.
   if (goal) ctx.goalEvidence = await GoalEvidence.open(goal, ledger);
   // Work that turns out to need many rounds becomes a goal while it runs. The driver takes over when the loop next stops.
-  if (!goal && request.sessionId && request.autonomy !== 'suggest_only' && !request.unattended && options.adoptGoal) {
+  if (!goal && request.sessionId && request.autonomy !== 'suggest_only' && options.adoptGoal) {
     ctx.startMission = async (condition, doneWhen) => {
       const started = await options.adoptGoal!(condition);
       if (!started) return 'A mission could not be started here. Do the work as it is.';
@@ -668,7 +717,8 @@ async function runCode(
       ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
       ctx.goalEvidence = await GoalEvidence.open(started, ledger);
       ctx.mission = await Mission.open(ctx, started, { session, prompt, signal, doneWhen });
-      return `The mission has started and this run goes on until all of it is shown. Its document:\n\n${await ctx.mission.text()}`;
+      await startMissionJournal(ctx);
+      return `The mission has started and this run goes on until all of it is shown. ${MISSION_JOURNAL}\n\nIts document:\n\n${await ctx.mission.text()}`;
     };
   }
   if (request.autonomy !== 'suggest_only') ctx.checkAhead = new CheckAhead(ctx, { session, prompt, signal });
@@ -685,7 +735,8 @@ async function runCode(
   if (goal && request.autonomy !== 'suggest_only') {
     const fresh = !goal.mission;
     ctx.mission = await Mission.open(ctx, goal, { session, prompt, signal });
-    if (fresh) loop.appendNote(`The mission document of this goal, written before the work begins. Codoptic keeps it up to date and runs its checks after each round; add to it with the mission tool.\n\n${await ctx.mission.text()}`);
+    await startMissionJournal(ctx);
+    if (fresh) loop.appendNote(`The mission document of this goal, written before the work begins. Codoptic keeps it up to date and runs its checks after each round; add to it with the mission tool. ${MISSION_JOURNAL}\n\n${await ctx.mission.text()}`);
   }
 
   // A goal needs edits to land: when each one waits for the person, the condition cannot hold before they answer.
@@ -701,7 +752,22 @@ async function runCode(
     ? await driveToGoal({ goal, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) })
     : request.unattended ? await loop.run(ctx, loopOptions) : await waitOut();
   // Assigned by the mission tool while the loop ran, which the compiler does not see.
-  const adopted = goal as GoalRecord | undefined;
+  let adopted = goal as GoalRecord | undefined;
+  // Long ordinary work becomes a mission even when the model never called start, including research that changed no files.
+  // A short successful edit stays ordinary, so a one-file change does not wait on a judge.
+  if (!options.goal && !adopted && request.sessionId && request.autonomy !== 'suggest_only' && options.adoptGoal && loopOptions.budget.turnsUsed >= LONG_WORK_TURNS) {
+    const started = await options.adoptGoal(clipGoal(prompt) || prompt);
+    if (started) {
+      goal = started;
+      adopted = started;
+      ctx.startMission = undefined;
+      ctx.approvalTimeoutMs = goalApprovalTimeoutMs();
+      ctx.goalEvidence = await GoalEvidence.open(started, ledger);
+      ctx.mission = await Mission.open(ctx, started, { session, prompt, signal });
+      await startMissionJournal(ctx);
+      loop.appendNote(`This work ran long enough to become a mission. Codoptic keeps going until the mission is shown. ${MISSION_JOURNAL}\n\n${await ctx.mission.text()}`);
+    }
+  }
   if (!options.goal && adopted) {
     loopResult = await driveToGoal({ goal: (await loadGoal(adopted.sessionId)) ?? adopted, first: loopResult, loop, ctx, options: loopOptions, session, prompt, signal, newBudget, tellStuck: async (id, note) => (await import('@/lib/alerts/service')).alertNoProgress(id, note) });
   }
@@ -737,6 +803,7 @@ async function runCode(
   if (loopResult.stopReason === 'user_finish') {
     await streamAnswer(loopResult.summary, emit, emitRuntime);
     await finishCancelled(ctx, emit, emitRuntime, signal);
+    settleWorktree();
     return;
   }
 
@@ -802,6 +869,7 @@ async function runCode(
 
   if (loopResult.stopReason === 'aborted' || signal?.aborted) {
     await finishCancelled(ctx, emit, emitRuntime, signal);
+    settleWorktree();
     return;
   }
 
@@ -827,11 +895,11 @@ async function runCode(
       deleted: false,
       existedBefore: entry.existedBefore,
     }));
-    const diffReport = await buildAggregatedDiff(root, proposalEntries);
+    const diffReport = await buildAggregatedDiff(ctx.root, proposalEntries);
     await savePendingValidation({
       runId,
       sessionId: request.sessionId,
-      projectRoot: root,
+      projectRoot: ctx.root,
       projectName: request.projectName,
       prompt,
       instructionPaths: instructionPaths(loadedInstructions),
@@ -901,6 +969,7 @@ async function runCode(
       filesChanged: directoriesChanged,
     });
     emit({ type: 'agent_done', summary: answer, filesChanged: directoriesChanged });
+    settleWorktree();
     return;
   }
 
@@ -911,6 +980,7 @@ async function runCode(
     await streamAnswer(answer, emit, emitRuntime);
     await emitRuntime('run.completed', { status: 'verified', phase: 'answered', filesChanged: [] });
     emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    settleWorktree();
     return;
   }
 
@@ -946,6 +1016,7 @@ async function runCode(
       output: 'Code mode produced no applied files after recall/repair gates.',
     });
     emit({ type: 'agent_done', summary: answer, filesChanged: [] });
+    settleWorktree();
     return;
   }
 
@@ -954,7 +1025,7 @@ async function runCode(
   // runtime continues into validation/repair and only completes after supervisor reconciliation.
   // Review-gated autonomy still persists the pending record and pauses for /runs/validate.
   const diffReport = await buildAggregatedDiff(
-    root,
+    ctx.root,
     Array.from(ctx.ledger.entries()).map(([filePath, entry]) => ({
       path: filePath,
       beforeContent: entry.beforeContent,
@@ -1005,7 +1076,7 @@ async function runCode(
     await savePendingValidation({
       runId,
       sessionId: request.sessionId,
-      projectRoot: root,
+      projectRoot: ctx.root,
       projectName: request.projectName,
       prompt,
       instructionPaths: instructionPaths(loadedInstructions),
@@ -1037,11 +1108,11 @@ async function runCode(
 
   await runValidationPhase(host, {
     projectName: request.projectName,
-    root,
+    root: ctx.root,
     prompt,
     runId,
     todos,
-    validationCommands: await host.validation.detectValidationCommands(root, filesChanged),
+    validationCommands: await host.validation.detectValidationCommands(ctx.root, filesChanged),
     ctx,
     loop,
     loopOptions,
@@ -1053,4 +1124,5 @@ async function runCode(
     emitRuntime,
     signal,
   });
+  settleWorktree();
 }

@@ -84,6 +84,35 @@ describe('a run with an open journal round', () => {
     expect((await loadJournal(SESSION)).rounds.at(-1)!.decision).toBe('complete');
   }, 30_000);
 
+  it('does not finish while round 1 is open and still has no decision', async () => {
+    await changeJournal(SESSION, (journal) => {
+      journal.rounds = [{ n: 1, startedAt: Date.now(), entries: [] }];
+      journal.updatedAt = Date.now();
+    });
+    const seen: string[] = [];
+    let calls = 0;
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      calls += 1;
+      seen.push(JSON.stringify(args[1]));
+      if (calls === 2) {
+        await changeJournal(SESSION, (journal) => {
+          const round = journal.rounds.at(-1)!;
+          round.decision = 'complete';
+          round.decisionNote = 'Round 1 passed: every check ran and exited 0.';
+        });
+      }
+      return done('It is done.');
+    });
+    const events: AgentSSEEvent[] = [];
+    await new AgentRuntime().run({
+      sessionId: SESSION, projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'Keep working until the checks pass' }], mode: 'code', model: 'test', providerId: 'openai',
+      openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
+    } as never, (event) => void events.push(event));
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect(seen.join('\n')).toMatch(/still open: record Investigate next/);
+    expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'run.completed')).toBe(true);
+  }, 30_000);
+
   it('lets a question asked after the round be answered: reminded once, then it may end', async () => {
     await openRoundOnJournal('continue');
     await new Promise((resolve) => setTimeout(resolve, 20));

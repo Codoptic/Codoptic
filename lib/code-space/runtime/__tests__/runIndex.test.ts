@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createAgentEvent, type AgentEventType } from '../events';
 import { askedFor, RESTART_HEADING } from '@/lib/code-space/clarificationAnswers';
-import { listRunRecords, RunRecorder, wentOn } from '../runIndex';
+import { copyRunRecord, listRunRecords, readRunRecord, RunRecorder, wentOn } from '../runIndex';
 
 let dir: string;
 const saved = process.env.CODOPTIC_STATE_DIR;
@@ -91,6 +91,17 @@ describe('run records are never dropped by age', () => {
     expect(all.some((run) => run.sessionId === 'oldest')).toBe(true);
     expect(await readdir(path.join(dir, '_runs'))).toHaveLength(305);
   });
+});
+
+it('copies a finished run onto another conversation', async () => {
+  const run = recorder('run:from');
+  send(run, 'run.created');
+  send(run, 'run.completed', { status: 'verified' });
+  await run.close(false);
+  const saved = (await readRunRecord('run:from', () => false))!;
+  await copyRunRecord(saved, 'run:copy', 's-fork');
+  expect(await readRunRecord('run:copy', () => false)).toMatchObject({ runId: 'run:copy', sessionId: 's-fork', title: saved.title, state: 'done' });
+  expect(await readRunRecord('run:from', () => false)).toMatchObject({ runId: 'run:from', sessionId: 's' });
 });
 
 it('records that a run worked in its conversation\'s own copy', async () => {

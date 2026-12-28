@@ -7,7 +7,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
 
-const Body = z.object({ projectRoot: z.string().min(1).max(4_096), projectName: z.string().min(1).max(200), source: ReviewSourceSchema, model: ModelTargetSchema });
+const Body = z.object({ projectRoot: z.string().min(1).max(4_096), projectName: z.string().min(1).max(200), source: ReviewSourceSchema, model: ModelTargetSchema, focus: z.literal('security').optional() });
 
 /** Starts a review of a pull request, a branch or the uncommitted changes. Answers as soon as it is started. */
 export async function POST(req: Request) {
@@ -17,14 +17,14 @@ export async function POST(req: Request) {
   if (!body.success) return Response.json({ error: 'Say what to review: uncommitted changes, a branch, or a pull request number.' }, { status: 400 });
   const repeated = refuseRepeatedSubmission(req);
   if (repeated) return repeated;
-  const { projectRoot, projectName, source, model } = body.data;
+  const { projectRoot, projectName, source, model, focus } = body.data;
   const checked = checkTargets(projectRoot, [model]);
   if (!checked.ok) return Response.json({ error: checked.error }, { status: 400 });
   try {
     // Refuses to send a key kept on the server to an address the page chose.
     const credentials = await resolveProviderCredentials(checked.root, { providerId: model.providerId, apiKey: model.apiKey ?? '', endpoint: model.endpoint });
     const { review } = await startReview({
-      projectRoot: checked.root, projectName, source,
+      projectRoot: checked.root, projectName, source, ...(focus ? { focus } : {}),
       session: { id: model.providerId, model: model.model, apiKey: credentials.apiKey || 'local', endpoint: credentials.endpoint },
     });
     return Response.json({ id: review.id }, { status: 202 });

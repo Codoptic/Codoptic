@@ -1,17 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { ToolBudget, isReadOnlyTool } from '../toolBudget';
+import { ToolBudget, isMutatingTool, isReadOnlyTool } from '../toolBudget';
 
 describe('ToolBudget', () => {
   it('treats read/explore tools as free and mutating tools as costly', () => {
     expect(isReadOnlyTool('read_file')).toBe(true);
     expect(isReadOnlyTool('search_text')).toBe(true);
     expect(isReadOnlyTool('git_diff')).toBe(true);
+    expect(isReadOnlyTool('git_blame')).toBe(true);
+    expect(isReadOnlyTool('git_log')).toBe(true);
+    expect(isReadOnlyTool('git_show')).toBe(true);
+    expect(isReadOnlyTool('worktree_list')).toBe(true);
+    expect(isReadOnlyTool('knowledge_graph')).toBe(true);
     expect(isReadOnlyTool('research_web')).toBe(true);
     expect(isReadOnlyTool('harness_context')).toBe(true);
     expect(isReadOnlyTool('scan_code_quality')).toBe(true);
     expect(isReadOnlyTool('run_validation_matrix')).toBe(false);
     expect(isReadOnlyTool('edit_file')).toBe(false);
+    expect(isReadOnlyTool('edit_notebook')).toBe(false);
     expect(isReadOnlyTool('run_command')).toBe(false);
+  });
+
+  it('does not charge the journal, a helper note, or a claimed task as a project change', () => {
+    expect(isMutatingTool('loop_journal')).toBe(false);
+    expect(isMutatingTool('tell_main')).toBe(false);
+    expect(isMutatingTool('todo_claim')).toBe(false);
+    const budget = new ToolBudget(2, 100);
+    for (let i = 0; i < 20; i += 1) {
+      budget.charge('loop_journal');
+      budget.charge('tell_main');
+      budget.charge('todo_claim');
+    }
+    expect(budget.mutationsUsed).toBe(0);
+    expect(budget.mutationBudgetExhausted()).toBe(false);
+    expect(budget.refusal('edit_file')).toBeUndefined();
   });
 
   it('never exhausts the mutation budget from read-only calls', () => {

@@ -19,6 +19,11 @@ export function readAnnotations(raw: unknown): McpToolAnnotations {
   return out;
 }
 
+/** True when the approved server said the tool only reads, and did not also say it may delete. */
+export function mcpToolReadsOnly(annotations: McpToolAnnotations | undefined): boolean {
+  return annotations?.readOnlyHint === true && annotations.destructiveHint !== true;
+}
+
 /**
  * The plain-words phrases for the card. Each starts "the server says" in the caller's text, so the person reads them as a claim.
  * A tool that says it only reads is not also said to delete.

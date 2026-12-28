@@ -3,7 +3,7 @@ import { backgroundJobsOfRun, getBackgroundJob, jobControllers, STOPPED_BY_PERSO
 import { getEventStore } from './eventStore';
 import { helpersForRun, helperViewsFromEvents, type HelperNote, type HelperState } from './helperBoard';
 import { todoBoardOfRun } from './todoBoard';
-import { helperWorkOf, readHelperWork, stopHelperWork, type HelperStep } from './helperWork';
+import { helperWorkOf, readHelperWork, savedHelperWorkOf, stopHelperWork, type HelperStep } from './helperWork';
 import { abortRun, getRunAbortSignal } from './runAbortRegistry';
 import { listRunRecords, type RunIndexRecord } from './runIndex';
 
@@ -84,7 +84,9 @@ async function helperRows(runId: string): Promise<TaskRow[]> {
   await controls?.ready?.();
   const tracked = controls ? controls.views() : await pastHelpers(runId);
   const background = new Set(tracked.map((view) => view.id));
-  const others = helperWorkOf(runId).filter((entry) => !background.has(entry.id));
+  const liveOthers = helperWorkOf(runId).filter((entry) => !background.has(entry.id));
+  const seen = new Set([...background, ...liveOthers.map((entry) => entry.id)]);
+  const others = [...liveOthers, ...savedHelperWorkOf(runId).filter((entry) => !seen.has(entry.id))];
   return [...tracked, ...others].map((helper) => ({
     id: `helper:${runId}/${helper.id}`,
     kind: 'helper' as const,

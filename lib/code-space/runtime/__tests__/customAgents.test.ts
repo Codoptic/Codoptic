@@ -1,10 +1,10 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
-import { agentIndexLines, agentSpawnRequest, parseAgentFile, resolveAgents, scanProjectAgents } from '../customAgents';
+import { agentEditable, agentIndexLines, agentSpawnRequest, parseAgentFile, resolveAgents, saveCustomAgent, scanProjectAgents } from '../customAgents';
 import { InstructionLoader } from '../instructionLoader';
 import { SubagentRunner } from '../subagentRunner';
 import { createDefaultToolRegistry } from '../toolRegistry';
@@ -155,6 +155,37 @@ describe('a custom agent can name its model', () => {
     expect(parsed).toMatchObject({ ok: true, model: 'nvidia/nemotron-3.5:free' });
     expect(agentSpawnRequest({ name: 'a', origin: 'user', description: 'd', brief: 'b', path: 'p', model: 'x/y' }, 'task').model).toBe('x/y');
     expect(parseAgentFile('---\ndescription: d\nmodel: two words\n---\nbody').ok).toBe(false);
+  });
+});
+
+describe('saving a named helper', () => {
+  it('writes a user helper the resolver can start, and refuses a bad name', async () => {
+    const saved = await saveCustomAgent({ name: 'Reviewer', description: 'Reviews a diff', brief: 'Be blunt.', tools: ['read_file'], origin: 'user', userRoot });
+    expect(saved.ok).toBe(true);
+    if (!saved.ok) return;
+    expect(await readFile(saved.path, 'utf8')).toContain('description: Reviews a diff');
+    const listed = await resolveAgents({ projectRoot: root, projectTrusted: false, userRoot });
+    expect(listed.agents).toContainEqual(expect.objectContaining({ name: 'reviewer', origin: 'user', brief: 'Be blunt.', tools: ['read_file'] }));
+    expect(await saveCustomAgent({ name: 'Not Valid', description: 'x', brief: 'y', origin: 'user', userRoot })).toMatchObject({ ok: false });
+  });
+});
+
+describe('which helpers the person may edit', () => {
+  it('allows Codoptic files and refuses Claude files that share the same origin', async () => {
+    expect(agentEditable('.codoptic/agents/reviewer.md')).toBe(true);
+    expect(agentEditable('~/.codoptic/agents/reviewer.md')).toBe(true);
+    expect(agentEditable('.claude/agents/reviewer.md')).toBe(false);
+    expect(agentEditable('/tmp/plugin/agents/reviewer.md')).toBe(false);
+    await put('ours', '---\ndescription: Ours\n---\nOurs.');
+    await mkdir(path.join(root, '.claude', 'agents'), { recursive: true });
+    await put('theirs', '---\ndescription: Theirs\n---\nTheirs.', path.join(root, '.claude', 'agents'));
+    const listed = await resolveAgents({ projectRoot: root, projectTrusted: true, userRoot });
+    const ours = listed.agents.find((agent) => agent.name === 'ours');
+    const theirs = listed.agents.find((agent) => agent.name === 'theirs');
+    expect(ours?.origin).toBe('project');
+    expect(theirs?.origin).toBe('project');
+    expect(agentEditable(ours?.path ?? '')).toBe(true);
+    expect(agentEditable(theirs?.path ?? '')).toBe(false);
   });
 });
 

@@ -5,6 +5,7 @@ import { isReadOnlyTool } from './toolBudget';
 /** Registry tools that may run under suggest_only but only emit proposals (no user source writes). */
 export const SUGGEST_ONLY_PROPOSE_REGISTRY_TOOLS = new Set([
   'edit_file',
+  'edit_notebook',
   'propose_edit_blocks',
   'propose_patch',
   'create_files',
@@ -38,7 +39,7 @@ export function isAutonomyPolicyFailureRecoverable(autonomy: AutonomyLevel, perm
 
 const SUGGEST_ONLY_BLOCKED_ALTERNATIVES: Record<string, string> = {
   run_command:
-    'use read_file, search_text, git_status, git_diff, harness_context, or scan_code_quality for inspection; use edit_file to propose source changes.',
+    'use read_file, search_text, git_status, git_diff, git_blame, git_log, git_show, worktree_list, knowledge_graph, harness_context, or scan_code_quality for inspection; use edit_file to propose source changes.',
   terminal_start:
     'use read-only repository tools instead of an interactive terminal; propose edits with edit_file.',
   terminal_write:
@@ -94,7 +95,7 @@ export function formatAutonomyToolGuidance(autonomy: AutonomyLevel): string {
   if (autonomy !== 'suggest_only') return '';
   return [
     'Autonomy policy (Confirm / suggest_only — user reviews patches before anything hits source files):',
-    '- Inspect freely: read_file, list_files, glob, search_text, repo_map, dependency_trace, git_status, git_diff, harness_context, web_search, fetch_url, scan_code_quality, read_artifact, grep_artifact.',
+    '- Inspect freely: read_file, list_files, glob, search_text, repo_map, dependency_trace, git_status, git_diff, git_blame, git_log, git_show, worktree_list, knowledge_graph, harness_context, web_search, fetch_url, scan_code_quality, read_artifact, grep_artifact.',
     '- Propose user-source edits with edit_file and new files with create_files. Proposals enter the review queue; disk source stays unchanged until the user accepts.',
     '- Selective writes allowed: edit_file may write ephemeral verification scripts under .agent/tests/ only.',
     '- Propose durable memories with propose_memory_update (does not write /memories until approved).',

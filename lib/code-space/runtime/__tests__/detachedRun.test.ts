@@ -43,6 +43,13 @@ describe('startDetachedRun', () => {
     finish!();
   });
 
+  it('reviews each change when the phone asked for that', async () => {
+    script = 'created';
+    await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'code', autonomy: 'suggest_only' });
+    expect(calls.at(-1)!.request.autonomy).toBe('suggest_only');
+    finish!();
+  });
+
   it('reports a failure that happens before the run exists', async () => {
     script = 'error-first';
     const started = await startDetachedRun({ projectRoot: '/tmp/project', projectName: 'project', prompt: 'Add a test', mode: 'ask' });

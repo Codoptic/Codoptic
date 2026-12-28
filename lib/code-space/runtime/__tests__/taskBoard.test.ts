@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
 import { appendJobOutput, completeJob, jobControllers, resetBackgroundJobs, startBackgroundJob } from '../backgroundJobs';
-import { beginHelperWork, helperSteps } from '../helperWork';
+import { beginHelperWork, forgetHelperWorkMemory, helperSteps, noteHelperDraft, readHelperWork } from '../helperWork';
 import { registerRunAbort, clearRunAbort } from '../runAbortRegistry';
 import { withoutEndMark, withoutEndMarkIn } from '../tools/editTools';
 import { leavesProcessBehind, withoutTrailingAmpersand } from '../tools/terminalTools';
@@ -42,7 +42,7 @@ describe('the tasks of a conversation', () => {
     appendJobOutput(job.jobId, 'ready on 3000\n');
     const { running } = await listTasks('s', RUN);
     expect(running.map((task) => [task.kind, task.title, task.canStop])).toEqual([['helper', 'Check the links.', true], ['command', 'npm run dev', true]]);
-    expect((await readTask('s', RUN, running[0]!.id))?.steps).toEqual([{ kind: 'said', text: 'Reading the README first.' }, { kind: 'did', text: 'read_file README.md', detail: 'No such file', failed: true }]);
+    expect((await readTask('s', RUN, running[0]!.id))?.steps).toEqual([{ kind: 'said', text: 'Reading the README first.' }, { kind: 'did', text: 'Read README.md', detail: 'No such file', failed: true }]);
     expect((await readTask('s', RUN, running[1]!.id))?.text).toContain('ready on 3000');
     helper.end('done', 'All links work. sk-abcdefghijklmnopqrstuvwxyz1234567890');
     completeJob(job.jobId, { exitCode: 1 });
@@ -77,6 +77,36 @@ describe('the tasks of a conversation', () => {
   it('keeps secrets out of what is shown', () => {
     const steps = helperSteps([{ role: 'assistant', content: 'key sk-abcdefghijklmnopqrstuvwxyz1234567890', toolCalls: [] }]);
     expect(steps[0]?.text).not.toContain('abcdefghijklmnopqrstuvwxyz1234567890');
+  });
+
+  it('shows the words a helper is still writing, before the turn is saved', async () => {
+    beginHelperWork({ runId: RUN, id: 'h-live', role: 'explorer', task: 'Look', read: () => [] });
+    noteHelperDraft(RUN, 'h-live', 'Still reading', true);
+    noteHelperDraft(RUN, 'h-live', ' the README.');
+    expect(readHelperWork(RUN, 'h-live')?.steps).toEqual([{ kind: 'said', text: 'Still reading the README.' }]);
+  });
+
+  it('still opens a finished helper after its conversation is gone from memory', async () => {
+    const helper = beginHelperWork({ runId: RUN, id: 'h1', role: 'explorer', task: 'Check the links.\nAll of them.', read: () => thread });
+    helper.end('done', 'All links work.');
+    forgetHelperWorkMemory();
+    expect(readHelperWork(RUN, 'h1')?.report).toBe('All links work.');
+    const { finished } = await listTasks('s', RUN);
+    expect(finished.map((task) => [task.kind, task.title, task.state])).toEqual([['helper', 'Check the links.', 'done']]);
+    expect((await readTask('s', RUN, `helper:${RUN}/h1`))?.steps).toEqual([{ kind: 'said', text: 'Reading the README first.' }, { kind: 'did', text: 'Read README.md', detail: 'No such file', failed: true }]);
+    expect((await readTask('s', RUN, `helper:${RUN}/h1`))?.report).toBe('All links work.');
+  });
+
+  it('keeps an earlier helper after later helpers fill the in-memory cap', async () => {
+    const first = beginHelperWork({ runId: RUN, id: 'h1', role: 'explorer', task: 'First look', read: () => thread });
+    first.end('done', 'First report');
+    for (let n = 2; n <= 81; n += 1) {
+      const helper = beginHelperWork({ runId: RUN, id: `h${n}`, role: 'explorer', task: `Look ${n}`, read: () => [] });
+      helper.end('done', `Report ${n}`);
+    }
+    expect(readHelperWork(RUN, 'h1')?.report).toBe('First report');
+    expect((await readTask('s', RUN, `helper:${RUN}/h1`))?.report).toBe('First report');
+    expect((await readTask('s', RUN, `helper:${RUN}/h1`))?.steps?.[0]).toEqual({ kind: 'said', text: 'Reading the README first.' });
   });
 });
 

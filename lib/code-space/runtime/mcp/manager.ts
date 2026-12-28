@@ -9,7 +9,7 @@ import { expandServerSpec, type HttpServerSpec, type McpServerSpec } from './con
 import { resolveSecretHeaders } from './secretRefs';
 import type { TokenStore } from './oauth';
 import { McpSession, type CallOptions, type DiscoveredTool } from './session';
-import { annotationPhrases, type McpToolAnnotations } from './annotations';
+import { annotationPhrases, mcpToolReadsOnly, type McpToolAnnotations } from './annotations';
 import { rememberOffers } from './serverOffers';
 import type { FetchLike } from '@modelcontextprotocol/client';
 import type { OAuthClientProvider } from '@modelcontextprotocol/client';
@@ -367,6 +367,17 @@ export class McpManager {
       .filter(([, entry]) => !entry.changed)
       .map(([key, entry]) => ({ name: key, description: entry.description, inputSchema: entry.inputSchema }));
   }
+
+  /**
+   * Approved MCP tools whose server said they only read. The hint grants nothing: a call still asks or follows the run's
+   * access. It only lets those calls start together with other reads of the same turn.
+   */
+  readOnlyToolNames(): Set<string> {
+    return new Set([...this.catalogue.entries()]
+      .filter(([, entry]) => !entry.changed && !entry.builtin && mcpToolReadsOnly(entry.annotations))
+      .map(([key]) => key));
+  }
+
 
   /**
    * The text the approval card shows for one server. It names the command or address, the environment or header names,

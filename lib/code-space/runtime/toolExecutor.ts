@@ -5,6 +5,7 @@ import { noteRunCommand } from './loopJournal/evidence';
 import { sleepHint } from './loopJournal/sleepHint';
 import { listRunsTool, manageScheduleTool, messageRunTool, readRunTool, startRunTool } from './tools/runsTools';
 import { neverAsks } from './fullAccess';
+import { runNotificationHooks, runPermissionDeniedHooks, runPermissionRequestHooks } from './userHooks';
 import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
@@ -27,10 +28,17 @@ import {
 } from './autonomyPolicy';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { CodeAgentContext, ToolExecutionResult } from './tools/context';
+import { mergeExtraDirs } from './extraDirs';
+import { loadExtraDirs } from './sessionExtraDirs';
 import { str } from './tools/shared';
 import {
   dependencyTrace,
   git,
+  gitBlame,
+  gitLog,
+  gitShow,
+  worktreeList,
+  knowledgeGraphTool,
   grepArtifactTool,
   harnessContext,
   listFiles,
@@ -51,7 +59,7 @@ import { reverseCompare, reverseFieldRefusal, reverseInspect, reverseNative, rev
 import { recordVerdict } from './tools/verdictTools';
 import { reportFindings, ruleOnFindings } from './tools/reviewTools';
 import { holdsRunSlot, releaseRunSlot, runsWaitingForSlot, tryReserveRunSlot, waitForRunSlot } from './runCapacity';
-import { createDirectory, createFiles, editFile, mayHandToWriters, restoreCheckpoint } from './tools/editTools';
+import { createDirectory, createFiles, editFile, editNotebook, mayHandToWriters, restoreCheckpoint } from './tools/editTools';
 import {
   runCommand,
   jobOutput,
@@ -89,9 +97,10 @@ import {
 } from './tools/planTools';
 import { helperTodoUpdate, helperTodoWriteRefused, tellMainTool, todoClaimTool } from './tools/helperTools';
 import { computer } from './tools/computerTool';
+import { simulatorScreenshot } from './tools/simulatorTool';
 import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
-import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview } from './tools/vcsTools';
+import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview, sessionMove, sessionRename, worktreeCreate, worktreeEnter, worktreeLeave, worktreeRemove } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
@@ -184,7 +193,7 @@ export function unknownToolMessage(name: string, known: readonly string[] = []):
 /** Tools that never change the file set, so the cached file list stays valid after them. */
 const READ_ONLY_TOOLS = new Set(['compile_diagram', 'read_file', 'list_files', 'glob', 'search_text', 'repo_map', 'dependency_trace', 'lsp', 'read_artifact', 'grep_artifact', 'job_output', 'job_list', 'load_tools', 'run_script']);
 
-const MAX_PATHS_PER_READ = 8;
+const MAX_PATHS_PER_READ = 16;
 const MIN_SHARED_READ = 16_000;
 
 /**
@@ -267,6 +276,10 @@ export class ToolExecutor implements ToolHost {
 
   /** Execute one tool call against the workspace. Never throws for tool-level failures. */
   async execute(rawCall: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+    if (ctx.sessionId) {
+      const saved = await loadExtraDirs(ctx.sessionId, ctx.mainRoot ?? ctx.root).catch(() => [] as string[]);
+      if (saved.length) ctx.extraDirs = mergeExtraDirs(ctx.extraDirs, saved);
+    }
     const call = this.repairToolName(rawCall);
     const several = call.name === 'read_file' && Array.isArray(call.input?.paths) ? [...new Set(call.input.paths.filter((path): path is string => typeof path === 'string' && Boolean(path)))] : [];
     if (several.length) return this.readSeveral(call, several, ctx);
@@ -281,7 +294,7 @@ export class ToolExecutor implements ToolHost {
       // Always a scope of its own: a call made inside another (a script's, a helper's) must not inherit the outer call's allowance.
       const result = await ruleScope.run({ allowed: Boolean(gate.allowed) }, run);
       // A foreground command's exit status is the evidence a loop journal record is checked against (loopJournal/evidence.ts).
-      if (call.name === 'run_command' && result.command && !call.input?.background && ctx.sessionId && !ctx.isSubagent) noteRunCommand(ctx.sessionId, result.command, result.exitCode ?? null);
+      if (call.name === 'run_command' && result.command && !call.input?.background && (ctx.journalId ?? ctx.sessionId)) noteRunCommand(ctx.journalId ?? ctx.sessionId, result.command, result.exitCode ?? null);
       if (call.name === 'run_command' && !result.isError && !call.input?.background && !ctx.isSubagent) {
         const hint = sleepHint(ctx.sessionId, str(call.input?.command));
         if (hint) return { ...result, content: `${result.content}${hint}` };
@@ -420,6 +433,28 @@ export class ToolExecutor implements ToolHost {
             ['diff', ...(str(call.input.path) ? ['--', str(call.input.path)] : [])],
             ctx,
           );
+        case 'git_blame':
+          return await gitBlame(this, call, ctx);
+        case 'git_log':
+          return await gitLog(this, call, ctx);
+        case 'git_show':
+          return await gitShow(this, call, ctx);
+        case 'worktree_list':
+          return await worktreeList(this, call, ctx);
+        case 'worktree_create':
+          return await worktreeCreate(this, call, ctx);
+        case 'worktree_remove':
+          return await worktreeRemove(this, call, ctx);
+        case 'worktree_enter':
+          return await worktreeEnter(this, call, ctx);
+        case 'worktree_leave':
+          return await worktreeLeave(this, call, ctx);
+        case 'session_move':
+          return await sessionMove(this, call, ctx);
+        case 'session_rename':
+          return await sessionRename(this, call, ctx);
+        case 'knowledge_graph':
+          return await knowledgeGraphTool(this, call, ctx);
         case 'research_web':
           return await executeResearchWeb(call, ctx, this.freeRouterHost);
         case 'harness_context':
@@ -442,6 +477,8 @@ export class ToolExecutor implements ToolHost {
           return await searchSessionsTool(this, call, ctx);
         case 'edit_file':
           return await editFile(this, call, ctx);
+        case 'edit_notebook':
+          return await editNotebook(this, call, ctx);
         case 'create_files':
           return await createFiles(this, call, ctx);
         case 'create_directory':
@@ -501,6 +538,8 @@ export class ToolExecutor implements ToolHost {
           return await browserConsole(this, call, ctx);
         case 'computer':
           return await computer(this, call, ctx);
+        case 'simulator_screenshot':
+          return await simulatorScreenshot(call, ctx);
         case 'user_browser':
           return await userBrowser(this, call, ctx);
         case 'browser_close':
@@ -535,7 +574,7 @@ export class ToolExecutor implements ToolHost {
           return await missionTool(call, ctx);
         // A helper claims from the run's list and updates only its own item; the main agent writes the list.
         case 'todo_write':
-          return ctx.isSubagent ? helperTodoWriteRefused() : todoWrite(this, call, ctx);
+          return ctx.isSubagent ? helperTodoWriteRefused() : await todoWrite(this, call, ctx);
         case 'todo_update':
           return ctx.isSubagent ? helperTodoUpdate(call, ctx) : todoUpdate(this, call, ctx);
         case 'todo_claim':
@@ -665,9 +704,23 @@ export class ToolExecutor implements ToolHost {
     const input = call.input as Record<string, unknown>;
     // The same act in a browser or an app, declined a moment ago: the answer stands for this run, and the person is not asked again.
     const asked = sessionApprovalKey(name, input, ctx.runId);
-    if (options.everyTime && declinedActs.get(ctx)?.has(asked))
+    if (options.everyTime && declinedActs.get(ctx)?.has(asked)) {
+      await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: 'already declined in this run' }).catch(() => undefined);
       return { refused: 'rejected', content: 'The person already said no to exactly this in this run, so they were not asked again and nothing was done. Go on without it, or finish and say what is left for them to decide.', isError: true, recoverable: true };
+    }
     if (!options.everyTime && !options.yours && isApprovedForSession(asked)) return null;
+    // PermissionRequest can deny. An allow from a hook does not skip the person's own answer.
+    if (ctx.userHooks?.hooks?.PermissionRequest?.length) {
+      const hooked = await runPermissionRequestHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, toolInput: input });
+      if (hooked.notice) await ctx.emitRuntime('hook.notice', { event: 'PermissionRequest', message: hooked.notice });
+      if (hooked.deny) {
+        await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: hooked.reason ?? 'a PermissionRequest hook denied this call' }).catch(() => undefined);
+        return { refused: 'rejected', content: `${name} was not run: ${hooked.reason ?? 'a PermissionRequest hook denied this call.'}`, isError: true, recoverable: true };
+      }
+    }
+    if (ctx.userHooks?.hooks?.Notification?.length) {
+      await runNotificationHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, type: 'permission_prompt', message: `${name}: ${reason}` }).catch(() => undefined);
+    }
     // "Always allow" is offered only where an allow rule would lift this very approval: a shell policy question,
     // a protected file or a sandbox escalation is not something a saved rule answers.
     const suggestedRule = !options.everyTime && !options.yours && isRuleOfferable(name) && this.decide(name, ctx.autonomy).permission === 'approval_required' ? suggestRuleFor(name, input, ctx.root) : undefined;
@@ -717,6 +770,7 @@ export class ToolExecutor implements ToolHost {
     }
     if (verdict === 'timeout') {
       await ctx.emitRuntime('tool.approval.timeout', { toolCallId: call.id, tool: name });
+      await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: 'nobody answered' }).catch(() => undefined);
       return {
         refused: 'unanswered',
         content: `${name} did not run: nobody answered within ${Math.max(1, Math.round(timeoutMs / 60_000))} minute(s), so it counts as declined. Do not ask for it again. Reach the result another way, or go on with work that does not need it; the user is shown a list of what was declined.`,
@@ -731,6 +785,7 @@ export class ToolExecutor implements ToolHost {
       const content = reason
         ? `User rejected ${name}. They wrote:\n${reason}\nThis is their decision, not a tool failure: follow what they wrote, change approach, or ask before trying it again.`
         : `User rejected ${name}. This is their decision, not a tool failure: change approach or ask before trying it again.`;
+      await runPermissionDeniedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: name, reason: reason || 'declined' }).catch(() => undefined);
       return { refused: 'rejected', content, isError: true, recoverable: true };
     }
     // Stopped between the answer and the run: the tool does not start (QA P-2).

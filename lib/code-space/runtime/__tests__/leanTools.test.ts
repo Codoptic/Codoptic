@@ -34,6 +34,14 @@ describe('lean core tools with on-demand loading', () => {
   it('lists every on-demand tool in the prompt, gives one identity, and offers the skill index once', () => {
     const catalog = formatOnDemandToolCatalog();
     expect(catalog).toMatch(/Git and pull requests: .*git_diff/);
+    expect(catalog).toMatch(/Git and pull requests: .*worktree_list/);
+    expect(catalog).toMatch(/Git and pull requests: .*worktree_create/);
+    expect(catalog).toMatch(/Git and pull requests: .*worktree_enter/);
+    expect(catalog).toMatch(/Git and pull requests: .*session_move/);
+    expect(catalog).toMatch(/session_rename/);
+    expect(catalog).toMatch(/knowledge_graph/);
+    expect(catalog).toMatch(/edit_notebook/);
+    expect(catalog).toMatch(/simulator_screenshot/);
     expect(catalog).toMatch(/- semantic_search: Find the code most relevant to a natural-language question \(e\.g\. /);
     const prompt = buildCodeSystemPrompt('demo', ['AGENTS.md'], 'full_access_local');
     expect(prompt.match(/You are /g)).toHaveLength(1);

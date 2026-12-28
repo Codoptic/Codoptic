@@ -1,8 +1,12 @@
 import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 import { type ToolCall } from '@/lib/agent/providers';
 import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { activeProjectRoots } from '../worktreeCleanup';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
+import { addWorktree, handOffWorktree, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
 import { describeExcluded, planCommit } from '../commitSafety';
 import { clipHeadTail } from '../outputClip';
 import { abortMerge, continueMerge, mergeBranch, mergeStatus, mergeTouchedPaths, type ConflictFile, type MergeOutcome } from '../branchMerge';
@@ -10,6 +14,8 @@ import { asExternalData, failedRunLog, FAILING_CONCLUSIONS, parsePullRequestUrl,
 import { openPullRequestRecord } from '../pullRequests/watcher';
 import { git, runValidationMatrix } from './readTools';
 import { CodeAgentContext, ToolExecutionResult } from './context';
+import { runCwdChangedHooks, runWorktreeCreateHooks, runWorktreeRemoveHooks } from '../userHooks';
+import { renameConversation } from '../conversationList';
 import { str } from './shared';
 import type { ToolHost } from './host';
 
@@ -56,6 +62,8 @@ export async function gitCommit(
   if (parked) return parked;
   const probe = await git(host, ['rev-parse', '--is-inside-work-tree'], ctx, { requireRepo: true });
   if (probe.isError) return probe;
+  const style = commitStyleProblem(ctx.root, message);
+  if (style) return { content: style, isError: true, recoverable: true };
   const named = namedFiles(call.input.files);
   if (named?.some((file) => file.startsWith('-'))) return { content: 'git_commit: a file name cannot start with "-".', isError: true };
   // Files the caller names are committed as given; otherwise secret-looking files are left out and named back.
@@ -69,6 +77,16 @@ export async function gitCommit(
   const merging = spawnSync('git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { cwd: ctx.root }).status === 0;
   const committed = await git(host, merging ? ['commit', '-m', message] : ['commit', '-m', message, '--only', '--', ...plan.files], ctx, { requireRepo: true });
   return note ? { ...committed, content: `${committed.content}\n${note}` } : committed;
+}
+
+const CONVENTIONAL = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^)]+\))?!?: /;
+
+/** When recent commits use Conventional Commits, a new message has to as well. */
+function commitStyleProblem(root: string, message: string): string | null {
+  const recent = (spawnSync('git', ['log', '-12', '--format=%s'], { cwd: root, encoding: 'utf8' }).stdout ?? '').split('\n').map((line) => line.trim()).filter(Boolean);
+  const conventional = recent.filter((subject) => CONVENTIONAL.test(subject));
+  if (conventional.length < 3 || CONVENTIONAL.test(message.split('\n')[0] ?? '')) return null;
+  return `This repository's recent commits use Conventional Commits, such as "${conventional[0]}". Write the message that way, for example "fix: keep the last item". Nothing was committed.`;
 }
 
 function currentBranch(root: string): string {
@@ -303,4 +321,198 @@ export async function mergeBranchTool(host: ToolHost, call: ToolCall, ctx: CodeA
   const inUse = await activeProjectRoots();
   const outcome = mergeBranch(ctx.root, branch, { resolve: call.input.resolve === true, inUse });
   return formatMerge(outcome, branch);
+}
+
+const WORKTREE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+const WORKTREE_REF = /^[A-Za-z0-9._/~^@{}+-]+$/;
+
+function worktreeId(value: unknown): string | null {
+  const id = str(value).trim();
+  if (!WORKTREE_ID.test(id) || id.startsWith('helper-')) return null;
+  return id;
+}
+
+/** The repository this run's worktrees belong to: the folder left behind when the run entered one. */
+function worktreeRepo(ctx: CodeAgentContext): string {
+  return ctx.worktreeHome ?? ctx.root;
+}
+
+function helperWorktreeBlock(ctx: CodeAgentContext): ToolExecutionResult | null {
+  return ctx.isSubagent ? { content: 'A helper cannot make, enter, leave or remove a worktree. The main run owns worktrees.', isError: true, recoverable: true } : null;
+}
+
+/** Make a detached worktree of this repository under the project's state folder. */
+export async function worktreeCreate(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const id = worktreeId(call.input.id ?? call.input.name);
+  if (!id) return { content: 'worktree_create id must be letters, digits, "-" or "_", and must not start with helper-.', isError: true, recoverable: true };
+  const blocked = helperWorktreeBlock(ctx);
+  if (blocked) return blocked;
+  const rawRef = str(call.input.ref).trim() || 'HEAD';
+  if (rawRef.startsWith('-') || rawRef.includes(':') || !WORKTREE_REF.test(rawRef)) {
+    return { content: 'worktree_create ref must be a commit name, not a flag or a path.', isError: true, recoverable: true };
+  }
+  const parked = await gateWrite(host, call, ctx, `Make a worktree named ${id}.`);
+  if (parked) return parked;
+  const repo = worktreeRepo(ctx);
+  try {
+    if (existsSync(worktreePath(repo, id))) return { content: `A worktree named ${id} already exists.`, isError: true, recoverable: true };
+  } catch (error) {
+    return { content: error instanceof Error ? error.message : 'Invalid worktree id.', isError: true, recoverable: true };
+  }
+  const made = addWorktree(repo, id, rawRef);
+  if (made.ok) void runWorktreeCreateHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, id, path: made.path }).catch(() => undefined);
+  return made.ok
+    ? { content: `Made worktree ${id} at ${made.path}. Call worktree_enter or session_move with that id to work in it. The project folder stays as it is until then.` }
+    : { content: made.output.trim() || `Could not make worktree ${id}.`, isError: true, recoverable: true };
+}
+
+/** Move this run into a worktree it made, so later reads, edits and commands use that folder. */
+export async function worktreeEnter(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const id = worktreeId(call.input.id ?? call.input.name);
+  if (!id) return { content: 'worktree_enter id must be letters, digits, "-" or "_", and must not start with helper-.', isError: true, recoverable: true };
+  const blocked = helperWorktreeBlock(ctx);
+  if (blocked) return blocked;
+  if (ctx.worktreeHome) return { content: 'This run is already in a worktree. Call worktree_leave before entering another.', isError: true, recoverable: true };
+  const parked = await gateWrite(host, call, ctx, `Work in the worktree named ${id}.`);
+  if (parked) return parked;
+  let dest: string;
+  try {
+    dest = worktreePath(ctx.root, id);
+  } catch (error) {
+    return { content: error instanceof Error ? error.message : 'Invalid worktree id.', isError: true, recoverable: true };
+  }
+  if (!existsSync(dest)) return { content: `There is no worktree named ${id}. Make it with worktree_create first.`, isError: true, recoverable: true };
+  const previous = ctx.root;
+  ctx.worktreeHome = ctx.root;
+  ctx.worktreeId = id;
+  ctx.root = dest;
+  ctx.shellCwd = undefined;
+  void runCwdChangedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, cwd: dest, previous }).catch(() => undefined);
+  return { content: `This run now works in worktree ${id}. Call worktree_leave to return to the folder it left.` };
+}
+
+/** Re-enter a worktree a paused conversation was in. No approval: the person already allowed the enter. */
+export function resumeEnteredWorktree(ctx: CodeAgentContext, id: string): boolean {
+  if (ctx.worktreeHome || ctx.isSubagent) return false;
+  try {
+    const dest = worktreePath(ctx.root, id);
+    if (!existsSync(dest)) return false;
+    const previous = ctx.root;
+    ctx.worktreeHome = ctx.root;
+    ctx.worktreeId = id;
+    ctx.root = dest;
+    ctx.shellCwd = undefined;
+    void runCwdChangedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, cwd: dest, previous }).catch(() => undefined);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Save the entered worktree on a branch and return to the folder the run left. A worktree with no changes is removed.
+ * If the save fails, the run stays in the worktree so the files are not lost.
+ */
+export function finishEnteredWorktree(ctx: CodeAgentContext): string | null {
+  if (!ctx.worktreeHome) return null;
+  const home = ctx.worktreeHome;
+  const id = ctx.worktreeId || path.basename(ctx.root);
+  const handed = handOffWorktree(home, id, `codoptic/agent-${id}`, `Worktree ${id}`);
+  if (handed.problem && !handed.branch) return handed.problem;
+  const previous = ctx.root;
+  ctx.root = home;
+  ctx.worktreeHome = undefined;
+  ctx.worktreeId = undefined;
+  ctx.shellCwd = undefined;
+  void runCwdChangedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, cwd: home, previous }).catch(() => undefined);
+  if (handed.problem) return `${handed.problem}${handed.branch ? ` Branch ${handed.branch} holds what could be saved.` : ''}`;
+  if (handed.branch) return `Worktree ${id} is saved on branch ${handed.branch}. Merge it with merge_branch.`;
+  return `Left worktree ${id}. It had no changes.`;
+}
+
+/** Return this run to the folder it left when it entered a worktree, saving any work on a branch. */
+export async function worktreeLeave(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const blocked = helperWorktreeBlock(ctx);
+  if (blocked) return blocked;
+  if (!ctx.worktreeHome) return { content: 'This run is not in a worktree it entered.', isError: true, recoverable: true };
+  const parked = await gateWrite(host, call, ctx, 'Leave the worktree and return to the folder this run came from.');
+  if (parked) return parked;
+  const note = finishEnteredWorktree(ctx);
+  if (ctx.worktreeHome) return { content: note || 'Could not leave the worktree. The files are still there.', isError: true, recoverable: true };
+  return { content: note || 'This run is back in the folder it left.' };
+}
+
+function sameFolder(left: string, right: string): boolean {
+  return path.resolve(left) === path.resolve(right);
+}
+
+/** Name this conversation. Helpers cannot, because the main run owns the name. */
+export async function sessionRename(_host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  if (ctx.isSubagent) return { content: 'A helper cannot name the conversation. The main run owns it.', isError: true, recoverable: true };
+  const title = str(call.input.title ?? call.input.name).trim();
+  if (!title) return { content: 'session_rename needs a title.', isError: true, recoverable: true };
+  if (title.length > 200) return { content: 'session_rename title must be at most 200 characters.', isError: true, recoverable: true };
+  await renameConversation(ctx.sessionId, title);
+  return { content: `Named this conversation: ${title}` };
+}
+
+/** Move this run into a worktree of this project, or back to the folder it left. */
+export async function sessionMove(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const blocked = helperWorktreeBlock(ctx);
+  if (blocked) return { ...blocked, content: 'A helper cannot move the session. The main run owns worktrees.' };
+  const raw = str(call.input.directory ?? call.input.path ?? call.input.id).trim();
+  if (!raw) return { content: 'session_move needs a directory: a worktree id, its folder, or the folder this run left.', isError: true, recoverable: true };
+  const home = worktreeRepo(ctx);
+  const named = worktreeId(raw);
+  let target = named ? '' : (path.isAbsolute(raw) ? path.resolve(raw) : path.resolve(ctx.root, raw));
+  if (named) {
+    try {
+      target = worktreePath(home, named);
+    } catch (error) {
+      return { content: error instanceof Error ? error.message : 'Invalid worktree id.', isError: true, recoverable: true };
+    }
+  }
+  if (sameFolder(ctx.root, target)) return { content: 'This run is already in that folder.' };
+  if (sameFolder(home, target)) {
+    if (!ctx.worktreeHome) return { content: 'This run is already in the project folder.' };
+    return worktreeLeave(host, call, ctx);
+  }
+  let id = named;
+  if (!id) {
+    const trees = path.resolve(projectStatePath(home, 'worktrees'));
+    const rel = path.relative(trees, path.resolve(target));
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel) && !rel.includes(path.sep)) id = worktreeId(rel);
+  }
+  if (!id) return { content: 'session_move only moves this run into a worktree of this project, or back to the folder it left.', isError: true, recoverable: true };
+  if (ctx.worktreeHome) return { content: 'This run is already in a worktree. Move it back to the folder it left before entering another.', isError: true, recoverable: true };
+  return worktreeEnter(host, { ...call, input: { ...call.input, id } }, ctx);
+}
+
+/** Remove a worktree this project made. A dirty one is kept unless force is true. A helper still at work is never removed. */
+export async function worktreeRemove(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const id = worktreeId(call.input.id ?? call.input.name);
+  if (!id) return { content: 'worktree_remove id must be letters, digits, "-" or "_", and must not start with helper-.', isError: true, recoverable: true };
+  const blocked = helperWorktreeBlock(ctx);
+  if (blocked) return blocked;
+  const parked = await gateWrite(host, call, ctx, `Remove the worktree named ${id}.`);
+  if (parked) return parked;
+  const repo = worktreeRepo(ctx);
+  let dest: string;
+  try {
+    dest = worktreePath(repo, id);
+  } catch (error) {
+    return { content: error instanceof Error ? error.message : 'Invalid worktree id.', isError: true, recoverable: true };
+  }
+  if (!existsSync(dest)) return { content: `There is no worktree named ${id}.`, isError: true, recoverable: true };
+  if (ctx.worktreeHome && ctx.root === dest) return { content: `This run is working in worktree ${id}. Call worktree_leave before removing it.`, isError: true, recoverable: true };
+  if (isHeldWorktree(dest)) return { content: `Worktree ${id} is still held by a helper. Wait until that helper hands its work over.`, isError: true, recoverable: true };
+  const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: dest, encoding: 'utf8' });
+  if (dirty.status === 0 && dirty.stdout.trim() && call.input.force !== true) {
+    return { content: `Worktree ${id} has uncommitted changes. Pass force true to remove it anyway.`, isError: true, recoverable: true };
+  }
+  const gone = removeWorktree(repo, id);
+  if (gone) void runWorktreeRemoveHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, id, path: dest }).catch(() => undefined);
+  return gone
+    ? { content: `Removed worktree ${id}.` }
+    : { content: `Could not remove worktree ${id}.`, isError: true, recoverable: true };
 }

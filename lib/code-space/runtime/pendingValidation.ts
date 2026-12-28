@@ -19,6 +19,8 @@ export interface PendingValidationFile {
   afterContent: string;
   deleted: boolean;
   existedBefore: boolean;
+  /** Hunks kept or turned down on their own. Keep and check writes the ones not turned down. */
+  hunkStatus?: Record<string, 'accepted' | 'rejected'>;
 }
 
 export interface PendingValidationRecord {

@@ -57,11 +57,15 @@ describe('a provider outage during an ordinary run', () => {
       return done('Done after the outage.');
     });
     const events: AgentSSEEvent[] = [];
+    let finished = false;
     const run = new AgentRuntime().run({
       sessionId: 's-outage', projectRoot: root, projectName: 'p', messages: [{ role: 'user', content: 'Check the project' }], mode: 'code', model: 'test', providerId: 'openai',
       openTabs: [], toolBudget: 10, autonomy: 'full_access_local', attachments: [],
-    } as never, (event) => void events.push(event));
-    for (let step = 0; step < 240; step += 1) {
+    } as never, (event) => void events.push(event)).finally(() => {
+      finished = true;
+    });
+    // Startup and the growing outage waits both sit on timers. Keep advancing until the run ends.
+    for (let step = 0; step < 800 && !finished; step += 1) {
       await vi.advanceTimersByTimeAsync(60_000);
       await settle();
     }

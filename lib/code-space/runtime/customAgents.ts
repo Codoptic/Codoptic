@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import { convertClaudeAgentFile } from './claudeAgentFile';
-import { scanMarkdownDir, withClaudeFiles, type ProjectCommandFile } from './customCommands';
+import { COMMAND_NAME_PATTERN, scanMarkdownDir, withClaudeFiles, type ProjectCommandFile } from './customCommands';
 import { approvedPluginTexts } from './mcp/plugins';
 import type { SubagentSpawnRequest } from './subagentRunner';
 import { promises as fs } from 'node:fs';
@@ -25,7 +25,12 @@ const DESCRIPTION_CHARS = 160;
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
 
 export function userAgentsRoot(): string {
-  return path.join(os.homedir(), '.codoptic', 'agents');
+  return process.env.CODOPTIC_AGENTS_DIR?.trim() || path.join(os.homedir(), '.codoptic', 'agents');
+}
+
+/** True when this file is one Codoptic itself writes: `.codoptic/agents` or `~/.codoptic/agents`. Claude and plugin files are not. */
+export function agentEditable(filePath: string): boolean {
+  return filePath.startsWith(`${PROJECT_AGENT_DIR}/`) || filePath.startsWith('~/.codoptic/agents/');
 }
 
 export interface CustomAgent {
@@ -185,4 +190,37 @@ export function agentSpawnRequest(agent: CustomAgent, task: string): SubagentSpa
 /** One line per agent for the system prompt. */
 export function agentIndexLines(agents: CustomAgent[]): string[] {
   return agents.map((agent) => `- ${agent.name}: ${agent.description}`);
+}
+
+/** The markdown file for a named helper. */
+export function agentFileText(description: string, brief: string, tools?: string[]): string {
+  // eslint-disable-next-line no-control-regex
+  const line = description.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, DESCRIPTION_CHARS);
+  const toolLine = tools?.length ? `tools: ${tools.join(', ')}\n` : '';
+  return `---\ndescription: ${line}\n${toolLine}---\n${brief.trim()}\n`;
+}
+
+/** Writes a helper the person named. Project helpers go in `.codoptic/agents`; others in the user folder. */
+export async function saveCustomAgent(options: {
+  name: string;
+  description: string;
+  brief: string;
+  tools?: string[];
+  origin: 'project' | 'user';
+  projectRoot?: string;
+  userRoot?: string;
+}): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+  const name = options.name.trim().toLowerCase();
+  if (!COMMAND_NAME_PATTERN.test(name)) return { ok: false, reason: 'Name a helper with lowercase letters, digits and hyphens, starting with a letter.' };
+  const text = agentFileText(options.description, options.brief, options.tools);
+  const parsed = parseAgentFile(text);
+  if (!parsed.ok) return { ok: false, reason: parsed.reason };
+  const dir = options.origin === 'project'
+    ? options.projectRoot ? path.join(options.projectRoot, PROJECT_AGENT_DIR) : ''
+    : options.userRoot ?? userAgentsRoot();
+  if (!dir) return { ok: false, reason: 'Open a project first.' };
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, `${name}.md`);
+  await fs.writeFile(file, text, 'utf8');
+  return { ok: true, path: file };
 }

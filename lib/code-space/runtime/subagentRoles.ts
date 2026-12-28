@@ -52,7 +52,7 @@ export const ROLE_DEFINITIONS: Record<SubagentRole, RoleDefinition> = {
   },
   'test-writer': {
     brief: 'Write focused, runnable test scripts under the .agent/tests/ folder for the changes, run them, and report results honestly. Do not modify source files.',
-    readOnly: false, writeTools: ['edit_file', 'create_files', 'run_command'], lane: 'explore', spawnable: true,
+    readOnly: false, writeTools: ['edit_file', 'edit_notebook', 'create_files', 'run_command'], lane: 'explore', spawnable: true,
   },
   verifier: {
     brief: 'Verify the changes by running validation commands when available and inspecting output. Report exact failures. Do not modify source files.',
@@ -64,7 +64,7 @@ export const ROLE_DEFINITIONS: Record<SubagentRole, RoleDefinition> = {
   },
   implementer: {
     brief: 'Implement a tightly scoped package only when explicitly allowed tools include edit_file. Report every changed file and validation needed.',
-    readOnly: false, writeTools: ['edit_file', 'create_files', 'run_command'], lane: 'implement', spawnable: false,
+    readOnly: false, writeTools: ['edit_file', 'edit_notebook', 'create_files', 'run_command'], lane: 'implement', spawnable: false,
   },
   refactorer: {
     brief: 'Analyze refactor blast radius, call sites, imports, and compatibility risks. Do not edit anything unless explicitly allowed.',

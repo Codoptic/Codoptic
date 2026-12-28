@@ -106,6 +106,7 @@ const RecordSchema = z.object({
     checks: z.array(z.object({ command: z.string(), by: z.enum(['project', 'agent', 'person']), script: z.string().optional(), last: z.object({ at: z.number(), result: z.enum(['passed', 'failed', 'failed before too', 'not run']) }).optional() })),
     items: z.array(z.object({ text: z.string(), state: z.enum(['open', 'done', 'dropped']), why: z.string().optional() })),
     rounds: z.array(z.object({ n: z.number(), at: z.number(), ms: z.number(), shown: z.number(), of: z.number(), failed: z.array(z.string()), files: z.number(), note: z.string() })),
+    frozen: z.record(z.string(), z.object({ hash: z.string(), body: z.string() })).optional(),
   }).optional(),
   restartsWithoutProgress: z.number(),
   request: AgentRuntimeRequestSchema.omit({ apiKey: true }),

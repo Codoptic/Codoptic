@@ -47,6 +47,11 @@ const UNUSABLE_WAITS_MIN = [1, 5];
 /** Runs of the independent check in a row that may not settle before the goal ends for a person to look at. */
 export const CHECK_ATTEMPTS = 2;
 
+/** A check refused for now: a rate limit, a busy gateway, or a timeout. It can settle later, so the goal rests and asks again. */
+export function transientCheck(reason: string): boolean {
+  return /\b429\b|too many requests|rate limit|\b503\b|timed? ?out/i.test(reason);
+}
+
 /** The same other failure in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
 const MAX_OTHER_FAILURES = 3;
 /** Any other failures in a row, however different. */
@@ -347,6 +352,18 @@ export async function driveToGoal(input: {
       if (!agreed && made?.length) {
         ctx.agreedPoints = made;
         await updateGoal(goal.sessionId, (current) => { if (current.runId === ctx.runId) current.points ??= made; });
+      }
+      if (outcome.kind === 'unsettled') {
+        // A 429 is not a failed check. The live mission stopped for a person after two of them, though the same check can run later.
+        for (let rest = 0; outcome.kind === 'unsettled' && transientCheck(outcome.reason) && rest < OUTAGE_WAITS_MIN.length && !signal?.aborted; rest += 1) {
+          const minutes = OUTAGE_WAITS_MIN[rest]!;
+          await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The independent check was refused. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
+          await abortableSleep(minutes * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
+          if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+          second = await runCheck(true);
+          if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+          outcome = checkVerdict(second, agreed, ctx.autonomy);
+        }
       }
       if (outcome.kind === 'faults' && second) {
         sendBack = `${checked.met ? '' : `The goal is not met yet. A separate check of what your tools returned found: ${checked.reason}\n\n`}${faultsForAgent(second.result)}`;

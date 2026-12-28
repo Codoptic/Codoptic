@@ -272,7 +272,7 @@ describe('the shared task list: claims, dependencies and release', () => {
     const release = gate();
     mockedTurn.mockImplementation(async (_session, messages) => {
       if (!marked(messages, 'CLAIM-A')) throw new Error('unexpected model call');
-      if (!JSON.stringify(messages).includes('CLAIMED-NOW')) {
+      if (!JSON.stringify(messages).includes('Claimed t1')) {
         return turn({ toolCalls: [{ id: 'claim-1', name: 'todo_claim', input: { id: 't1' } }] });
       }
       await release.wait;

@@ -15,6 +15,8 @@ const ALLOW_NAMES = new Set(['SSH_AUTH_SOCK', 'GPG_TTY']);
 
 export function isSecretEnvName(name: string): boolean {
   if (ALLOW_NAMES.has(name)) return false;
+  // Git reads these as a numbered list. Dropping KEY_n because the name contains KEY leaves COUNT set and every git call fails.
+  if (/^GIT_CONFIG_(?:COUNT|KEY_\d+|VALUE_\d+)$/.test(name)) return false;
   return SECRET_NAME.test(name);
 }
 

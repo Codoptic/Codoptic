@@ -52,6 +52,10 @@ export interface SessionThread {
   pendingChanges?: Array<{ path: string; beforeContent: string; existedBefore: boolean }>;
   /** Where each user turn starts in `messages`; see TurnMark. */
   turnMarks?: TurnMark[];
+  /** The worktree this conversation entered and has not left. The next message re-enters it. */
+  worktreeId?: string;
+  /** Folders the person added with /add-dir. */
+  extraDirs?: string[];
 }
 
 /** Longer than the longest wait (wait_for), so a conversation that slept for months still knows what it was doing. */
@@ -204,7 +208,7 @@ export async function moveSessionThread(sessionId: string, root: string): Promis
   const thread = await readThread(sessionId).catch(() => null);
   if (!thread || !Array.isArray(thread.messages) || path.resolve(thread.root) === path.resolve(root)) return;
   const note: ChatMessage = { role: 'user', harness: 'note', content: `This conversation was moved to another project. It worked in ${thread.root} until now; from here on it works in ${root}. File paths and contents above are of the old folder: look at the new one before you rely on them.` };
-  await saveSessionThread({ ...thread, root, messages: [...thread.messages, note], pendingChanges: undefined });
+  await saveSessionThread({ ...thread, root, messages: [...thread.messages, note], pendingChanges: undefined, worktreeId: undefined, extraDirs: undefined });
 }
 
 /**

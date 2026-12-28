@@ -143,6 +143,13 @@ describe('a goal and its independent check', () => {
     expect(goal?.note).toContain('Needs a look');
   });
 
+  it('rests and asks again when the check is refused with 429, and is met once it settles', async () => {
+    const refused = () => state({ status: 'unavailable', points: [], held: [], open: [], note: '429 Too Many Requests' });
+    const { goal, calls } = await drive((call) => (call < 4 ? refused() : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
+    expect(calls).toBe(4);
+    expect(goal).toMatchObject({ status: 'met' });
+  });
+
   it('is met when a retry settles the check and every point holds', async () => {
     const { goal, calls } = await drive((call) => (call === 1 ? state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'] }) : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
     expect(calls).toBe(2);

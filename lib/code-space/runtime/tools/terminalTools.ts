@@ -12,6 +12,7 @@ import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
 import { changedStateHash, checkCacheKey, lookupCheck, storeCheck } from '../checkCache';
 import { waitForJob, backgroundJobsOfRun, jobControllers, STOPPED_BY_PERSON, stopJobsOf, type BackgroundJob } from '../backgroundJobs';
+import { armForegroundDetach, clearForegroundDetach } from '../foregroundDetach';
 
 const BACKGROUND_MAX_TIMEOUT_MS = 3_600_000;
 import { createFileCheckpoint } from '../checkpointManager';
@@ -227,7 +228,7 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
     { kind: 'shell', command: agentShell(), args: ['-c', line], cwd, reason: str(call.input.description) || 'Reviewer check.', timeoutMs, display: line },
     ctx.root,
     ctx.signal,
-    { allowRisky: true, readOnlyProject: true, ...(tempDir ? { tempDir } : {}) },
+    { allowRisky: true, readOnlyProject: true, extraDirs: ctx.extraDirs, ...(tempDir ? { tempDir } : {}) },
   );
   const status = ran.status === 'passed' ? 'Exit code 0' : ran.status === 'skipped' ? 'Not run' : `Failed (${ran.status})`;
   return {
@@ -314,11 +315,12 @@ export async function runCommand(
   const related = !background && !deleted && call.input.force !== true ? relatedTestsLine(requested, Array.from(ctx.ledger.keys())) : null;
   const line = related ?? requested;
   const cwdInput = str(call.input.cwd);
-  const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && isInsideRoot(ctx.root, ctx.shellCwd) ? ctx.shellCwd : ctx.root;
+  const cwd = cwdInput ? path.resolve(ctx.root, cwdInput) : ctx.shellCwd && (isInsideRoot(ctx.root, ctx.shellCwd) || ctx.extraDirs?.some((dir) => isInsideRoot(dir, ctx.shellCwd!))) ? ctx.shellCwd : ctx.root;
   // A working folder outside the project is refused here, as terminal_start does: the rest of the shell policy measures what a
   // command writes against the project root (QA C-4).
-  if (cwdInput && !isInsideRoot(ctx.root, cwd)) {
-    return { content: `Command skipped: cwd "${cwdInput.slice(0, 120)}" is outside the project. Run it from a folder inside the project.`, isError: true, recoverable: true };
+  const inExtra = Boolean(ctx.extraDirs?.some((dir) => isInsideRoot(dir, cwd)));
+  if (cwdInput && !isInsideRoot(ctx.root, cwd) && !inExtra) {
+    return { content: `Command skipped: cwd "${cwdInput.slice(0, 120)}" is outside the project. Run it from a folder inside the project, or add that folder with /add-dir.`, isError: true, recoverable: true };
   }
 
   if (ctx.readOnlyShell) return runReadOnlyShell(call, ctx, line, cwd);
@@ -521,6 +523,7 @@ export async function runCommand(
         sandbox: escalate ? false : undefined,
         ...(offline ? { offline } : {}),
         protectProject: ctx.autonomy !== 'full_access_local',
+        extraDirs: ctx.extraDirs,
         ...(tempDir ? { tempDir } : {}),
         detachOnTimeout: {
           maxTotalMs: BACKGROUND_MAX_TIMEOUT_MS,
@@ -536,9 +539,11 @@ export async function runCommand(
         },
         // A command that prints nothing for 15 s after its first 30 s is taken to be a server or a watcher, and moves to the background then.
         detachWhenQuiet: QUIET_HANDOVER,
+        ...(ctx.runId && !ctx.isSubagent ? { detachNow: armForegroundDetach(ctx.runId) } : {}),
       },
     );
   } finally {
+    if (ctx.runId) clearForegroundDetach(ctx.runId);
     live.finish();
     // A detached job keeps its stop with the run until it ends (finishJob releases it), as a background job does.
     if (!detachedJob) ctx.signal?.removeEventListener('abort', stopOnRunAbort);

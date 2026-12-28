@@ -40,6 +40,8 @@ export interface GoalMission {
   unmet?: number[];
   /** The last look before the end was taken, and nothing was added since. */
   looked?: boolean;
+  /** Files a check reads, as they were when the check was agreed. A change by this work is put back. */
+  frozen?: Record<string, { hash: string; body: string }>;
 }
 
 const ROUNDS_SHOWN = 40;

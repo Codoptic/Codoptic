@@ -235,6 +235,51 @@ export function createDefaultToolRegistry(): ToolRegistry {
   );
   registry.register(
     baseTool({
+      name: 'git_blame',
+      description: 'Read who last changed each line of a tracked file.',
+      inputSchema: objectSchema({ path: { type: 'string' }, start_line: { type: 'number' }, end_line: { type: 'number' } }, ['path']),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'git_log',
+      description: 'Read recent commits, optionally for one path.',
+      inputSchema: objectSchema({ path: { type: 'string' }, limit: { type: 'number' } }),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'git_show',
+      description: 'Read one commit, optionally for one path.',
+      inputSchema: objectSchema({ ref: { type: 'string' }, path: { type: 'string' }, keep: { type: 'boolean' } }),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'worktree_list',
+      description: 'List the git worktrees of this repository.',
+      inputSchema: objectSchema({}),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'knowledge_graph',
+      description: 'Read the cached project knowledge graph.',
+      inputSchema: objectSchema({ path: { type: 'string' } }),
+      riskLevel: 'safe',
+      permission: 'auto',
+    }),
+  );
+  registry.register(
+    baseTool({
       name: 'research_web',
       description: 'Fetch and summarize current web pages or GitHub repository metadata for up-to-date documentation, best practices, and OSS project research. Network use is explicit and opt-in.',
       inputSchema: objectSchema({
@@ -313,6 +358,27 @@ export function createDefaultToolRegistry(): ToolRegistry {
           replace_all: { type: 'boolean' },
         },
         ['path', 'old_string', 'new_string'],
+      ),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+      timeoutMs: 60_000,
+      observationCompression: 'summarize',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'edit_notebook',
+      description: 'Change one cell of a Jupyter notebook. Cells are numbered from 0, as read_file shows them.',
+      inputSchema: objectSchema(
+        {
+          path: { type: 'string' },
+          do: { type: 'string' },
+          cell: { type: 'integer' },
+          cell_id: { type: 'string' },
+          source: { type: 'string' },
+          cellType: { type: 'string' },
+        },
+        ['path'],
       ),
       riskLevel: 'medium',
       permission: 'approval_required',
@@ -785,6 +851,13 @@ export function createDefaultToolRegistry(): ToolRegistry {
     { name: 'consult_advisor', description: 'Ask a second model for advice. Sends the question out of the workspace.', riskLevel: 'medium', permission: 'auto' },
     { name: 'read_lints', description: 'Read lint diagnostics for the workspace.', riskLevel: 'safe', permission: 'auto' },
     { name: 'git_commit', description: 'Create a git commit of the staged changes.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'worktree_create', description: 'Make a detached git worktree of this repository.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'worktree_remove', description: 'Remove a git worktree this project made.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'worktree_enter', description: 'Move this run into a worktree it made.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'worktree_leave', description: 'Return this run to the folder it left when it entered a worktree.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'session_move', description: 'Move this run into a worktree of this project, or back to the folder it left.', riskLevel: 'high', permission: 'approval_required' },
+    { name: 'session_rename', description: 'Name this conversation.', riskLevel: 'safe', permission: 'auto' },
+    { name: 'simulator_screenshot', description: 'Take a picture of the booted iOS Simulator.', riskLevel: 'safe', permission: 'auto' },
     { name: 'create_pull_request', description: 'Open a pull request for the current branch.', riskLevel: 'high', permission: 'approval_required' },
     { name: 'pull_request_status', description: 'Read a pull request: checks, merge conflicts and review threads.', riskLevel: 'safe', permission: 'auto' },
     { name: 'check_logs', description: 'Read the failing steps of a GitHub Actions run.', riskLevel: 'safe', permission: 'auto' },

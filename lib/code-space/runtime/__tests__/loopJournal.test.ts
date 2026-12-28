@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { CodeAgentContext } from '../tools/context';
 import { commandsSince, forgetRunCommands, noteRunCommand } from '../loopJournal/evidence';
-import { decideRound, dueStage, emptyJournal, hasEvidence, journalDigest, nextAnswer, recordEntry, STAGES, type Journal } from '../loopJournal/journal';
+import { decideRound, dueStage, emptyJournal, hasEvidence, journalDigest, loopHoldNote, nextAnswer, recordEntry, STAGES, type Journal } from '../loopJournal/journal';
 import { loopJournalTool } from '../loopJournal/tool';
 import { changeJournal, loadJournal } from '../loopJournal/store';
 
@@ -103,6 +103,16 @@ describe('evidence', () => {
 });
 
 describe('completion and repeated failures', () => {
+  it('holds an open round that has no decision yet, and lets a complete round finish', () => {
+    const open = emptyJournal(SESSION, NOW);
+    open.rounds = [{ n: 1, startedAt: NOW, entries: [] }];
+    expect(loopHoldNote(open)).toMatch(/still open: record Investigate next/);
+    const passing = fullRound(emptyJournal(SESSION, NOW), NOW);
+    expect(loopHoldNote(passing)).toMatch(/still open: decide this round/);
+    const done = (decideRound(passing, NOW) as { value: { journal: Journal } }).value.journal;
+    expect(loopHoldNote(done)).toBeNull();
+  });
+
   it('completes only with a passing Revalidate in the same round', () => {
     const noRound = decideRound(emptyJournal(SESSION, NOW), NOW);
     expect(noRound.ok).toBe(false);
@@ -145,8 +155,16 @@ describe('the tool, on disk', () => {
     expect(shown.content).toMatch(/\| 1 \| Investigate \|/);
   });
 
-  it('refuses a helper and an unknown action', async () => {
-    expect((await call({ do: 'next' }, { isSubagent: true })).isError).toBe(true);
+  it('lets a helper keep its own journal, and refuses an unknown action', async () => {
+    const helper = { isSubagent: true, journalId: `${SESSION}/helper/h1` };
+    const next = await call({ do: 'next' }, helper);
+    expect(next.isError).toBeFalsy();
+    expect(next.content).toMatch(/Investigate/);
+    noteRunCommand(helper.journalId, 'npm test', 0, Date.now());
+    const recorded = await call({ do: 'record', stage: 'Investigate', summary: summary('Investigate') }, helper);
+    expect(recorded.isError).toBeFalsy();
+    expect((await loadJournal(helper.journalId)).rounds[0]!.entries.map((entry) => entry.stage)).toEqual(['Investigate']);
+    expect((await loadJournal(SESSION)).rounds).toEqual([]);
     expect((await call({ do: 'dance' })).isError).toBe(true);
   });
 

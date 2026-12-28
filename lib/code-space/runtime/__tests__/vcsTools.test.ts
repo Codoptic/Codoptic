@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -113,6 +113,25 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     expect(await headSubject()).toBe('initial');
   });
 
+  it('asks for a Conventional Commits message when recent commits use that style', async () => {
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'two\n', 'utf8');
+    await git(tmpDir, 'commit', '-q', '-am', 'fix: first');
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'three\n', 'utf8');
+    await git(tmpDir, 'commit', '-q', '-am', 'fix: second');
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'four\n', 'utf8');
+    await git(tmpDir, 'commit', '-q', '-am', 'feat: third');
+    await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
+    const before = await commitCount();
+    const refused = await new ToolExecutor().execute(call('git_commit', { message: 'add new file' }), makeContext(tmpDir, 'full_access_local'));
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toMatch(/Conventional Commits/);
+    expect(await commitCount()).toBe(before);
+    expect(await porcelain()).toContain('new.txt');
+    const kept = await new ToolExecutor().execute(call('git_commit', { message: 'feat: add new file' }), makeContext(tmpDir, 'full_access_local'));
+    expect(kept.isError).toBeFalsy();
+    expect(await headSubject()).toBe('feat: add new file');
+  });
+
   it('rejects a missing message without touching git', async () => {
     await writeFile(path.join(tmpDir, 'new.txt'), 'hello\n', 'utf8');
     const result = await new ToolExecutor().execute(
@@ -175,6 +194,259 @@ describe('vcsTools.gitCommit (dispatched through ToolExecutor)', () => {
     ).rejects.toThrow(/abort/i);
     expect(await git(tmpDir, 'log', '--oneline')).not.toContain('should wait');
     expect(await git(tmpDir, 'status', '--porcelain')).toContain('pending.txt');
+  });
+});
+
+describe('git_blame, git_log, git_show and worktree_list (dispatched through ToolExecutor)', () => {
+  it('names who last changed a tracked line', async () => {
+    const result = await new ToolExecutor().execute(
+      call('git_blame', { path: 'tracked.txt' }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/VCS Test/);
+    expect(result.content).toMatch(/one/);
+  });
+
+  it('limits blame to the lines asked for', async () => {
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'one\ntwo\nthree\n', 'utf8');
+    await git(tmpDir, 'add', '-A');
+    await git(tmpDir, 'commit', '-q', '-m', 'three lines');
+    const result = await new ToolExecutor().execute(
+      call('git_blame', { path: 'tracked.txt', start_line: 2, end_line: 2 }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toMatch(/two/);
+    expect(result.content).not.toMatch(/three/);
+  });
+
+  it('refuses a path outside the project and a secret file', async () => {
+    const outside = await new ToolExecutor().execute(
+      call('git_blame', { path: '../tracked.txt' }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(outside.isError).toBe(true);
+    await writeFile(path.join(tmpDir, '.env'), 'SECRET=1\n', 'utf8');
+    const secret = await new ToolExecutor().execute(
+      call('git_blame', { path: '.env' }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(secret.isError).toBe(true);
+    expect(secret.content).toMatch(/secret/i);
+  });
+
+  it('lists recent commits, optionally for one file', async () => {
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'two\n', 'utf8');
+    await git(tmpDir, 'add', '-A');
+    await git(tmpDir, 'commit', '-q', '-m', 'second change');
+    const all = await new ToolExecutor().execute(call('git_log', { limit: 5 }), makeContext(tmpDir, 'full_access_local'));
+    expect(all.isError).toBeFalsy();
+    expect(all.content).toMatch(/second change/);
+    expect(all.content).toMatch(/initial/);
+    const one = await new ToolExecutor().execute(
+      call('git_log', { path: 'tracked.txt', limit: 5 }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(one.isError).toBeFalsy();
+    expect(one.content).toMatch(/second change/);
+  });
+
+  it('says so when the workspace is not a git repository', async () => {
+    const outside = await mkdtemp(path.join(os.tmpdir(), 'vcs-nogit-blame-'));
+    extraDirs.push(outside);
+    await writeFile(path.join(outside, 'a.txt'), 'x\n', 'utf8');
+    const blame = await new ToolExecutor().execute(call('git_blame', { path: 'a.txt' }), makeContext(outside, 'full_access_local'));
+    const log = await new ToolExecutor().execute(call('git_log', {}), makeContext(outside, 'full_access_local'));
+    expect(blame.isError).toBe(true);
+    expect(log.isError).toBe(true);
+    expect(blame.content).toMatch(/not a git repository/);
+    expect(log.content).toMatch(/not a git repository/);
+  });
+
+  it('shows a commit, optionally for one file', async () => {
+    await writeFile(path.join(tmpDir, 'tracked.txt'), 'two\n', 'utf8');
+    await git(tmpDir, 'add', '-A');
+    await git(tmpDir, 'commit', '-q', '-m', 'second change');
+    const all = await new ToolExecutor().execute(call('git_show', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(all.isError).toBeFalsy();
+    expect(all.content).toMatch(/second change/);
+    expect(all.content).toMatch(/two/);
+    const one = await new ToolExecutor().execute(
+      call('git_show', { path: 'tracked.txt' }),
+      makeContext(tmpDir, 'full_access_local'),
+    );
+    expect(one.isError).toBeFalsy();
+    expect(one.content).toMatch(/two/);
+  });
+
+  it('refuses git_show of a secret path, a path outside the project, and a flag-shaped ref', async () => {
+    await writeFile(path.join(tmpDir, '.env'), 'SECRET=1\n', 'utf8');
+    const secret = await new ToolExecutor().execute(call('git_show', { path: '.env' }), makeContext(tmpDir, 'full_access_local'));
+    expect(secret.isError).toBe(true);
+    expect(secret.content).toMatch(/secret/i);
+    const outside = await new ToolExecutor().execute(call('git_show', { path: '../tracked.txt' }), makeContext(tmpDir, 'full_access_local'));
+    expect(outside.isError).toBe(true);
+    const flag = await new ToolExecutor().execute(call('git_show', { ref: '--output=/tmp/x' }), makeContext(tmpDir, 'full_access_local'));
+    expect(flag.isError).toBe(true);
+  });
+
+  it('refuses an unscoped git_show when the commit holds a secret file', async () => {
+    await writeFile(path.join(tmpDir, '.env'), 'SECRET=1\n', 'utf8');
+    await git(tmpDir, 'add', '-f', '.env');
+    await git(tmpDir, 'commit', '-q', '-m', 'secret file');
+    const shown = await new ToolExecutor().execute(call('git_show', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(shown.isError).toBe(true);
+    expect(shown.content).toMatch(/secret/i);
+  });
+
+  it('still refuses an unscoped git_show when the secret file is named after the usual output clip', async () => {
+    await mkdir(path.join(tmpDir, 'bulk'), { recursive: true });
+    for (let i = 0; i < 1800; i += 1) {
+      await writeFile(path.join(tmpDir, 'bulk', `file-${String(i).padStart(4, '0')}.txt`), 'x\n', 'utf8');
+    }
+    await writeFile(path.join(tmpDir, '.env'), 'SECRET=1\n', 'utf8');
+    await git(tmpDir, 'add', '-A');
+    await git(tmpDir, 'add', '-f', '.env');
+    await git(tmpDir, 'commit', '-q', '-m', 'many files and a secret');
+    const shown = await new ToolExecutor().execute(call('git_show', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(shown.isError).toBe(true);
+    expect(shown.content).toMatch(/secret/i);
+  });
+
+  it('lists the worktrees of the repository', async () => {
+    const listed = await new ToolExecutor().execute(call('worktree_list', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(listed.isError).toBeFalsy();
+    expect(listed.content).toMatch(/worktree /);
+  });
+});
+
+describe('worktree_create and worktree_remove (dispatched through ToolExecutor)', () => {
+  it('makes a worktree, lists it, and removes it', async () => {
+    const made = await new ToolExecutor().execute(call('worktree_create', { id: 'agent-copy' }), makeContext(tmpDir, 'full_access_local'));
+    expect(made.isError).toBeFalsy();
+    expect(made.content).toMatch(/agent-copy/);
+    const listed = await new ToolExecutor().execute(call('worktree_list', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(listed.content).toMatch(/agent-copy/);
+    const gone = await new ToolExecutor().execute(call('worktree_remove', { id: 'agent-copy' }), makeContext(tmpDir, 'full_access_local'));
+    expect(gone.isError).toBeFalsy();
+    const after = await new ToolExecutor().execute(call('worktree_list', {}), makeContext(tmpDir, 'full_access_local'));
+    expect(after.content).not.toMatch(/agent-copy/);
+  });
+
+  it('refuses a path-shaped id, a helper id, and a dirty remove without force', async () => {
+    const bad = await new ToolExecutor().execute(call('worktree_create', { id: '../escape' }), makeContext(tmpDir, 'full_access_local'));
+    expect(bad.isError).toBe(true);
+    const helper = await new ToolExecutor().execute(call('worktree_create', { id: 'helper-steal' }), makeContext(tmpDir, 'full_access_local'));
+    expect(helper.isError).toBe(true);
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-dirty' }), makeContext(tmpDir, 'full_access_local'));
+    const { worktreePath } = await import('../worktreeManager');
+    await writeFile(path.join(worktreePath(tmpDir, 'agent-dirty'), 'scratch.txt'), 'keep me\n', 'utf8');
+    const refused = await new ToolExecutor().execute(call('worktree_remove', { id: 'agent-dirty' }), makeContext(tmpDir, 'full_access_local'));
+    expect(refused.isError).toBe(true);
+    expect(refused.content).toMatch(/uncommitted|dirty|force/i);
+    const forced = await new ToolExecutor().execute(call('worktree_remove', { id: 'agent-dirty', force: true }), makeContext(tmpDir, 'full_access_local'));
+    expect(forced.isError).toBeFalsy();
+  });
+
+  it('is blocked under suggest_only', async () => {
+    const made = await new ToolExecutor().execute(call('worktree_create', { id: 'agent-blocked' }), makeContext(tmpDir, 'suggest_only'));
+    expect(made.isError).toBe(true);
+  });
+
+  it('lets the run work in a worktree after enter, and returns after leave', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    const made = await new ToolExecutor().execute(call('worktree_create', { id: 'agent-enter' }), ctx);
+    expect(made.isError).toBeFalsy();
+    const before = await new ToolExecutor().execute(call('read_file', { path: 'tracked.txt' }), ctx);
+    expect(before.content).toMatch(/one/);
+    const entered = await new ToolExecutor().execute(call('worktree_enter', { id: 'agent-enter' }), ctx);
+    expect(entered.isError).toBeFalsy();
+    expect(ctx.root).not.toBe(tmpDir);
+    await writeFile(path.join(ctx.root, 'tracked.txt'), 'in the worktree\n', 'utf8');
+    const inside = await new ToolExecutor().execute(call('read_file', { path: 'tracked.txt' }), ctx);
+    expect(inside.content).toMatch(/in the worktree/);
+    const home = await git(tmpDir, 'show', 'HEAD:tracked.txt');
+    expect(home).toBe('one');
+    const left = await new ToolExecutor().execute(call('worktree_leave', {}), ctx);
+    expect(left.isError).toBeFalsy();
+    expect(ctx.root).toBe(tmpDir);
+    const after = await new ToolExecutor().execute(call('read_file', { path: 'tracked.txt' }), ctx);
+    expect(after.content).toMatch(/one/);
+    expect(after.content).not.toMatch(/in the worktree/);
+    expect(left.content).toMatch(/codoptic\/agent-agent-enter/);
+    expect(await git(tmpDir, 'show', 'codoptic/agent-agent-enter:tracked.txt')).toBe('in the worktree');
+  });
+
+  it('refuses enter of a missing worktree, and remove of the worktree the run is in', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    const missing = await new ToolExecutor().execute(call('worktree_enter', { id: 'no-such' }), ctx);
+    expect(missing.isError).toBe(true);
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-busy' }), ctx);
+    await new ToolExecutor().execute(call('worktree_enter', { id: 'agent-busy' }), ctx);
+    const removed = await new ToolExecutor().execute(call('worktree_remove', { id: 'agent-busy', force: true }), ctx);
+    expect(removed.isError).toBe(true);
+    expect(removed.content).toMatch(/leave/i);
+    await new ToolExecutor().execute(call('worktree_leave', {}), ctx);
+  });
+
+  it('re-enters a saved worktree without asking again', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-resume' }), ctx);
+    const { resumeEnteredWorktree } = await import('../tools/vcsTools');
+    expect(resumeEnteredWorktree(ctx, 'agent-resume')).toBe(true);
+    expect(ctx.root).not.toBe(tmpDir);
+    expect(ctx.worktreeHome).toBe(tmpDir);
+    expect(ctx.worktreeId).toBe('agent-resume');
+    await writeFile(path.join(ctx.root, 'tracked.txt'), 'resumed\n', 'utf8');
+    const inside = await new ToolExecutor().execute(call('read_file', { path: 'tracked.txt' }), ctx);
+    expect(inside.content).toMatch(/resumed/);
+  });
+
+  it('moves the run into a worktree folder and back to the folder it left', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-move' }), ctx);
+    const { worktreePath } = await import('../worktreeManager');
+    const dest = worktreePath(tmpDir, 'agent-move');
+    const moved = await new ToolExecutor().execute(call('session_move', { directory: dest }), ctx);
+    expect(moved.isError).toBeFalsy();
+    expect(ctx.root).toBe(dest);
+    expect(ctx.worktreeId).toBe('agent-move');
+    const home = await new ToolExecutor().execute(call('session_move', { directory: tmpDir }), ctx);
+    expect(home.isError).toBeFalsy();
+    expect(ctx.root).toBe(tmpDir);
+    expect(ctx.worktreeId).toBeUndefined();
+  });
+
+  it('refuses session_move into a folder that is not a worktree of this project', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    const refused = await new ToolExecutor().execute(call('session_move', { directory: path.join(tmpDir, 'elsewhere') }), ctx);
+    expect(refused.isError).toBe(true);
+    expect(ctx.root).toBe(tmpDir);
+  });
+
+  it('moves the run by worktree id, and refuses a helper or a suggest-only run', async () => {
+    const ctx = makeContext(tmpDir, 'full_access_local');
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-id' }), ctx);
+    const moved = await new ToolExecutor().execute(call('session_move', { directory: 'agent-id' }), ctx);
+    expect(moved.isError).toBeFalsy();
+    expect(ctx.worktreeId).toBe('agent-id');
+    await new ToolExecutor().execute(call('session_move', { directory: tmpDir }), ctx);
+    const helper = await new ToolExecutor().execute(call('session_move', { directory: 'agent-id' }), { ...ctx, isSubagent: true });
+    expect(helper.isError).toBe(true);
+    expect(helper.content).toMatch(/helper/i);
+    const blocked = await new ToolExecutor().execute(call('session_move', { directory: 'agent-id' }), makeContext(tmpDir, 'suggest_only'));
+    expect(blocked.isError).toBe(true);
+  });
+
+  it('refuses a helper that tries to make or enter a worktree', async () => {
+    const ctx = { ...makeContext(tmpDir, 'full_access_local'), isSubagent: true };
+    const made = await new ToolExecutor().execute(call('worktree_create', { id: 'helper-no' }), ctx);
+    expect(made.isError).toBe(true);
+    expect(made.content).toMatch(/helper/i);
+    const entered = await new ToolExecutor().execute(call('worktree_enter', { id: 'agent-copy' }), ctx);
+    expect(entered.isError).toBe(true);
+    expect(entered.content).toMatch(/helper/i);
   });
 });
 

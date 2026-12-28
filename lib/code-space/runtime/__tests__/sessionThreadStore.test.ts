@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ChatMessage } from '@/lib/agent/providers';
-import { clearSessionThread, loadSessionThread, saveSessionThread } from '../sessionThreadStore';
+import { clearSessionThread, loadSessionThread, moveSessionThread, saveSessionThread } from '../sessionThreadStore';
 
 let dir = '';
 beforeEach(() => {
@@ -34,6 +34,24 @@ describe('sessionThreadStore', () => {
     expect(results[0]!.content).not.toMatch(/prior tool result wiped/);
     expect(results.at(-1)!.content).toMatch(/result 9$/);
     expect(loaded?.pendingChanges).toEqual(pendingChanges);
+  });
+
+  it('keeps the worktree a paused conversation was in, so the next message can re-enter it', async () => {
+    await saveSessionThread({ sessionId: 's-wt', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1, worktreeId: 'agent-enter' });
+    expect((await loadSessionThread('s-wt', '/proj'))?.worktreeId).toBe('agent-enter');
+  });
+
+  it('keeps the folders added with /add-dir', async () => {
+    await saveSessionThread({ sessionId: 's-dir', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1, extraDirs: ['/other'] });
+    expect((await loadSessionThread('s-dir', '/proj'))?.extraDirs).toEqual(['/other']);
+  });
+
+  it('drops the worktree when the conversation moves to another project', async () => {
+    await saveSessionThread({ sessionId: 's-move', root: '/proj', messages: thread(), savedAt: Date.now(), turns: 1, worktreeId: 'agent-enter' });
+    await moveSessionThread('s-move', '/other');
+    const moved = await loadSessionThread('s-move', '/other');
+    expect(moved?.root).toBe('/other');
+    expect(moved?.worktreeId).toBeUndefined();
   });
 
   it('shortens old tool output only when the thread is too large to keep whole', async () => {

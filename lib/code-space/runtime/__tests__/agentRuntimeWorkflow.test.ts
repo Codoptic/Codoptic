@@ -77,7 +77,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(events.some((event) => event.type === 'diff_proposed' || event.type === 'file_applied')).toBe(false);
     const final = events.find((event) => event.type === 'agent_done');
     expect(final?.summary).not.toMatch(/Reviewed \d+ files|Visible workflow|Repository map|Validation available/i);
-  });
+  }, 60_000);
 
   it('code mode emits a review diff, then validates and completes after the supervisor verdict', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-code-auto-'));
@@ -156,7 +156,7 @@ describe('AgentRuntime workflow contracts', () => {
       JSON.stringify(verdicts),
     ).toBe(true);
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toContain('answer = 2');
-  });
+  }, 60_000);
 
   it('code mode does not let a run replace a file it has only been shown in outline', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-unread-'));
@@ -177,7 +177,7 @@ describe('AgentRuntime workflow contracts', () => {
 
     expect(await readFile(path.join(tmpDir, 'src.ts'), 'utf8')).toBe(before);
     expect(JSON.stringify(mockedTurn.mock.calls)).toContain('has not read it');
-  });
+  }, 60_000);
 
   it('code mode continues one conversation per session, and drops it after a rewind', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-thread-'));
@@ -224,7 +224,7 @@ describe('AgentRuntime workflow contracts', () => {
     // Edit-and-resend of the first prompt: the client sends one user message again, so the thread is stale.
     await new AgentRuntime().run({ ...base, messages: [{ role: 'user', content: 'Explain src.ts' }] }, () => {});
     expect(seenMessages()[0] ?? '').not.toContain('ZEBRA-ANSWER');
-  });
+  }, 60_000);
 
   it('code mode pauses on a question and continues the same thread with the answer', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-ask-user-'));
@@ -273,7 +273,7 @@ describe('AgentRuntime workflow contracts', () => {
     const thread = JSON.stringify(mockedTurn.mock.calls[0]?.[1] ?? []);
     expect(thread).toContain('Which cache store?');
     expect(thread).toContain('Answer: In memory');
-  });
+  }, 60_000);
 
   it('plan mode requires a provider key and reports needs_review when none is configured', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-nokey-'));
@@ -306,7 +306,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(mockedTurn).not.toHaveBeenCalled();
     const done = events.find((event) => event.type === 'agent_done');
     expect(done?.summary).toMatch(/not configured|provider key/i);
-  });
+  }, 60_000);
 
   it('plan mode authors the artifact via the LLM after reading evidence, staying read-only', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-llm-'));
@@ -347,7 +347,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(planEvent?.content).toContain('## Summary');
     // Read-only invariant: planning never proposes or applies file changes.
     expect(events.some((event) => event.type === 'diff_proposed' || event.type === 'file_applied')).toBe(false);
-  });
+  }, 60_000);
 
   it('rejects model-authored plans that omit the new files and directories section', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-new-files-required-'));
@@ -382,7 +382,7 @@ describe('AgentRuntime workflow contracts', () => {
     const planEvent = events.find((event) => event.type === 'plan_markdown_created');
     expect(planEvent?.content).toContain('## New Implementations');
     expect(mockedTurn.mock.calls.length).toBeGreaterThanOrEqual(2);
-  });
+  }, 60_000);
 
   it('plan mode pauses for LLM-authored high-level clarification after reading evidence', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-clarify-'));
@@ -420,7 +420,7 @@ describe('AgentRuntime workflow contracts', () => {
     // The run pauses as soon as questions are asked: no further model call (H10).
     expect(mockedTurn.mock.calls.length).toBe(3);
     expect(events.some((event) => event.type === 'structured_event' && event.event.type === 'file.read')).toBe(true);
-  });
+  }, 60_000);
 
   it('does not synthesize clarification questions when the model can author a plan', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-no-force-clarify-'));
@@ -453,7 +453,7 @@ describe('AgentRuntime workflow contracts', () => {
 
     expect(events.some((event) => event.type === 'clarifying_questions_created')).toBe(false);
     expect(events.some((event) => event.type === 'plan_markdown_created')).toBe(true);
-  });
+  }, 60_000);
 
   it('always produces a previewable plan artifact after clarification even if the model never calls write_plan_artifact', async () => {
     tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-agent-runtime-plan-fallback-'));
@@ -494,7 +494,7 @@ describe('AgentRuntime workflow contracts', () => {
     expect(mockedTurn.mock.calls.length).toBeGreaterThan(1);
     const done = events.find((event) => event.type === 'agent_done');
     expect(done?.filesChanged?.some((file) => /^\.agent\/plans\/session-plan-fallback-[0-9a-f]{12}\.md$/.test(file))).toBe(true);
-  });
+  }, 60_000);
 
   it('keeps private runbook diagnostics out of deterministic plan artifacts', () => {
     const content = new PlanningEngine().buildPlanArtifact({

@@ -272,6 +272,14 @@ export async function listRunRecords(isLive: (runId: string) => boolean, limit =
   return (await allRunRecords()).slice(0, limit).map((record) => settleRecord(record, isLive));
 }
 
+/** A finished run copied onto another conversation, so a fork can be listed and opened. */
+export async function copyRunRecord(record: RunIndexRecord, runId: string, sessionId: string): Promise<void> {
+  const next = { ...record, runId, sessionId };
+  await fs.mkdir(indexDir(), { recursive: true, mode: 0o700 });
+  await writeFileAtomic(recordPath(runId), JSON.stringify(next));
+  parsedByFile.delete(recordPath(runId));
+}
+
 /** One run's record, or null when there is none. Settled the same way as the list, so both agree on a run's state. */
 export async function readRunRecord(runId: string, isLive: (id: string) => boolean): Promise<RunIndexRecord | null> {
   try {

@@ -57,6 +57,18 @@ describe('what is reviewed', () => {
     expect(() => resolveReviewTarget(repo, { kind: 'branch', branch: '--output=x' })).toThrow(/no branch/);
   });
 
+  it('compares a stacked branch with the branch it sits on, so only its own files show', async () => {
+    await featureBranch();
+    git('checkout', '-q', '-b', 'stacked', 'feature');
+    await writeFile(path.join(repo, 'b.js'), 'x\n');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'stack');
+    git('checkout', '-q', 'main');
+    expect(resolveReviewTarget(repo, { kind: 'branch', branch: 'stacked', base: 'feature' }).diffs.map((item) => item.file)).toEqual(['b.js']);
+    expect(resolveReviewTarget(repo, { kind: 'branch', branch: 'stacked' }).diffs.map((item) => item.file).sort()).toEqual(['a.js', 'b.js']);
+  });
+
+
   it('names the files that are too large instead of leaving them out silently', () => {
     const { shares, left } = shareOut([{ file: 'small', diff: 'x' }, { file: 'huge', diff: 'x'.repeat(100_000) }]);
     expect(shares.flat().map((item) => item.file)).toEqual(['small']);
@@ -95,6 +107,21 @@ describe('a review', () => {
     const some = await start(async () => { count += 1; if (count > 1) throw new Error('x'); return { findings: [] }; });
     await some.finished;
     expect(await loadReview(some.review.id)).toMatchObject({ state: 'done', reviewers: { asked: 3, answered: 1 }, findings: [] });
+  });
+
+  it('asks only the safety reviewer when the review is a security review', async () => {
+    await featureBranch();
+    const briefs: string[] = [];
+    const ask: AskReviewer = async ({ system, tool }) => {
+      if (tool.name === 'report_findings') briefs.push(system);
+      return tool.name === 'report_findings' ? { findings: [] } : { rulings: [] };
+    };
+    const { review, finished } = await startReview({ projectRoot: repo, projectName: 'p', source: { kind: 'branch', branch: 'feature' }, session, focus: 'security' }, ask);
+    await finished;
+    expect(review.title).toMatch(/^Security review:/);
+    expect((await loadReview(review.id))!.reviewers.asked).toBe(1);
+    expect(briefs).toHaveLength(1);
+    expect(briefs[0]).toMatch(/Harm:/);
   });
 
   it('stops when asked, and refuses when nothing changed', async () => {

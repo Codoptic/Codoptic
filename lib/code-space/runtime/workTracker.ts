@@ -19,7 +19,7 @@ import { commandResult, printedCodes, provenCommands, validationRuns, type RanLi
  */
 
 export const TASK_KINDS: readonly TaskKind[] = ['bug_fix', 'feature', 'refactor', 'docs', 'other'];
-export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks']);
+export const EDIT_TOOLS: ReadonlySet<string> = new Set(['edit_file', 'edit_notebook', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks']);
 /**
  * Tools whose use can be the very thing a requirement asks for ("watch it", "tell me", "open a pull request"). No command or
  * file shows those, so finished work ended as not verified (live, 27 Dec 2026). A changed source file beside one still needs its check. Reading, editing and running are left out:

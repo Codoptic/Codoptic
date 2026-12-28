@@ -109,6 +109,8 @@ export interface CodeAgentContext {
   nestedRuleTexts?: Map<string, string>;
   /** Skills loaded from disk for this run, already gated by workspace trust (skills.md Phase 1). */
   diskSkills?: DiskSkill[];
+  /** When set, each turn re-reads the skills so a skill added or trusted during the run can be used. */
+  liveSkills?: boolean;
   /** The run's MCP servers and tool catalogue. Absent means no MCP tool can run (MCP audit Phase 3). */
   mcp?: McpManager;
   /** Set on a governed helper: edits outside it are refused at the write path (audit M-05). */
@@ -132,9 +134,17 @@ export interface CodeAgentContext {
   mainRoot?: string;
   /** Where run_command's shell was left by the previous command (cd persists, as in Claude Code). */
   shellCwd?: string;
+  /** The folder this run left when it entered a worktree. Unset: the run is not inside a worktree it entered. */
+  worktreeHome?: string;
+  /** The id of the worktree this run entered. Saved with the conversation so a pause can re-enter it. */
+  worktreeId?: string;
+  /** Folders the person added with /add-dir. Files there are named by absolute path. */
+  extraDirs?: string[];
   runId: string;
   projectId: string;
   sessionId: string;
+  /** The loop journal this run keeps. A helper has its own, so it does not load or hold the parent conversation's journal. Unset: the session id. */
+  journalId?: string;
   autonomy: AutonomyLevel;
   emit: (event: AgentSSEEvent) => void | Promise<void>;
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
@@ -216,6 +226,7 @@ export interface CodeAgentContext {
   fileTextFollows?: boolean;
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */
   stopHookBlocks?: number;
+  taskHookBlocks?: number;
   /** Code mode: spawn an isolated subagent (wired by the runtime). Absent in subagent contexts. */
   spawnSubagent?: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
   /**

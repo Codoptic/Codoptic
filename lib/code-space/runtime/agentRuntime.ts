@@ -32,7 +32,7 @@ import { isRepositoryTop } from './worktreeManager';
 import { loadPendingValidation } from './pendingValidation';
 import { PublicError } from './publicErrors';
 import { redactSecretText } from '@/lib/security/secrets';
-import { readRunRecord, RunRecorder, titleOf } from './runIndex';
+import { allRunRecords, readRunRecord, RunRecorder, titleOf } from './runIndex';
 import { releaseRunSlot, tryReserveRunSlot } from './runCapacity';
 import { createAgentEvent, type AgentEventType } from './events';
 import { loadKnowledgeGraph, knowledgeGraphSignals } from './knowledgeGraph';
@@ -61,11 +61,13 @@ import { pausedPlanPrompt } from './planThreadStore';
 import { checkPlanVersionCurrent, isSafePlanPath } from './planVersions';
 import { unregisterLiveRunThread } from './liveRunThreads';
 import { requestHookTrust, requestWorkspaceTrust } from './trustPrompt';
-import { describeHooks, loadUserHooks, runPromptHooks, unrunHookEvents } from './userHooks';
+import { describeHooks, loadUserHooks, runInstructionsLoadedHooks, runInterruptHooks, runMessageDisplayHooks, runPostModelSwitchHooks, runPreModelSwitchHooks, runPromptHooks, runStopFailureHooks, unrunHookEvents } from './userHooks';
 import { expandSlashCommands, userCommandsRoot } from './customCommands';
 import { mcpWorkspaceTrusted } from './mcp/runtime';
 import { expandServerPrompt, expandServerResources } from './mcp/serverPrompts';
 import { resolveRunSkills } from './skillLoader';
+import { mergeExtraDirs } from './extraDirs';
+import { loadExtraDirs } from './sessionExtraDirs';
 import { listSkillCatalog } from './skills';
 import { instructionHash } from './workspaceTrust';
 import { disposeRunPtySessions } from './ptySessionManager';
@@ -203,6 +205,10 @@ export class AgentRuntime implements RuntimeHost {
         if (event.event.type !== 'message.assistant.delta') pageLog.flush();
         recorder?.event(event.event);
       } else pageLog.note(event);
+      if (event.type === 'agent_done' && typeof event.summary === 'string' && pending) {
+        const hooks = await loadUserHooks(pending.projectRoot).catch(() => undefined);
+        await runMessageDisplayHooks(hooks, { root: pending.projectRoot, runId: request.runId, message: event.summary }).catch(() => undefined);
+      }
       return emit(event);
     };
     try {
@@ -294,7 +300,8 @@ export class AgentRuntime implements RuntimeHost {
         const loadedForSlash = await this.instructions.loadProjectInstructions(root);
         const projectTrusted = loadedForSlash.some((item) => item.trusted === true);
         // A skill can be called by name too (`/systematic-debugging the test is flaky`): the run's own catalogue, so a project skill counts only in a trusted workspace.
-        const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
+        const extraDirs = mergeExtraDirs(request.sessionId ? await loadExtraDirs(request.sessionId, root) : [], request.extraDirs);
+        const skills = listSkillCatalog(mode, await resolveRunSkills(root, loadedForSlash, extraDirs)).map((entry) => ({ id: entry.id, description: entry.description, origin: entry.origin ?? ('builtin' as const), argumentHint: entry.argumentHint, modelOnly: entry.modelOnly }));
         const typed = withoutGoal(latestUserMessage.content);
         // A prompt of a connected server is used only when no command or skill of that name exists.
         return (
@@ -400,6 +407,7 @@ export class AgentRuntime implements RuntimeHost {
     await ensureAgentStateExcluded(root);
     // What an answer or a follow-up sent from away would continue (sessionContinuation.ts). One try of a comparison has none.
     let continuationSaved = options.comparisonId !== undefined;
+    let runFailed = false;
     let planPath: string | undefined;
     const keepContinuation = async (questions?: CodeSpaceClarifyingQuestion[]) => {
       if (continuationSaved) return;
@@ -417,6 +425,10 @@ export class AgentRuntime implements RuntimeHost {
     emit = async (event) => {
       if (event.type === 'clarifying_questions_created') await keepContinuation(event.questions);
       if (event.type === 'plan_markdown_created') planPath = event.filePath;
+      if (event.type === 'agent_done' && typeof event.summary === 'string') {
+        const hooks = await loadUserHooks(root).catch(() => undefined);
+        await runMessageDisplayHooks(hooks, { root, runId, message: event.summary }).catch(() => undefined);
+      }
       const shown = toPage(event);
       pageLog.note(event);
       await shown;
@@ -534,13 +546,40 @@ export class AgentRuntime implements RuntimeHost {
       }
       const notRun = unrunHookEvents(hooksAtStart);
       if (notRun.length) {
-        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version. PreToolUse, PostToolUse, Stop, UserPromptSubmit and SessionStart hooks run.` });
+        await emitRuntime('hooks.not_run', { events: notRun, reason: `${notRun.join(', ')} hooks are declared but not run in this version.` });
       }
-      // UserPromptSubmit runs on every prompt and SessionStart on the first one of a conversation (Claude Code parity). What they
-      // print is added to this run's task; a UserPromptSubmit block ends the run before any model call. Same trust as the other hooks.
+      if (request.sessionId) {
+        const previous = (await allRunRecords().catch(() => [])).find((record) => record.sessionId === request.sessionId && record.runId !== runId && record.model);
+        if (previous?.model && previous.model !== request.model) {
+          const switched = await runPreModelSwitchHooks(hooksAtStart, { root, runId, from: previous.model, to: request.model });
+          if (switched.notice) await emitRuntime('hook.notice', { event: 'PreModelSwitch', message: switched.notice });
+          if (switched.block) {
+            const reason = switched.reason ?? 'no reason given';
+            await emitRuntime('hook.prompt_blocked', { event: 'PreModelSwitch', reason });
+            await emitRuntime('run.cancelled', { status: 'cancelled', reason: 'hook', filesChanged: [] });
+            emit({ type: 'agent_done', summary: `A PreModelSwitch hook stopped this run: ${reason}`, filesChanged: [] });
+            return;
+          }
+          await runPostModelSwitchHooks(hooksAtStart, { root, runId, from: previous.model, to: request.model });
+        }
+      }
+      // Setup and SessionStart run on the first prompt of a conversation. UserPromptExpansion runs when a slash command filled the prompt in.
+      // UserPromptSubmit runs on every prompt. What they print is added to this run's task; a UserPromptSubmit or UserPromptExpansion block ends the run before any model call.
       const hookContext: string[] = [];
       const firstPrompt = request.messages.filter((message) => message.role === 'user').length <= 1;
-      for (const event of firstPrompt ? (['SessionStart', 'UserPromptSubmit'] as const) : (['UserPromptSubmit'] as const)) {
+      if (slash) {
+        const expanded = await runPromptHooks(hooksAtStart, 'UserPromptExpansion', { root, runId, prompt: slash.expanded, source: slash.origin });
+        if (expanded.notice) await emitRuntime('hook.notice', { event: 'UserPromptExpansion', message: expanded.notice });
+        if (expanded.block) {
+          const reason = expanded.reason ?? 'no reason given';
+          await emitRuntime('hook.prompt_blocked', { event: 'UserPromptExpansion', reason });
+          await emitRuntime('run.cancelled', { status: 'cancelled', reason: 'hook', filesChanged: [] });
+          emit({ type: 'agent_done', summary: `A UserPromptExpansion hook stopped this prompt before the agent ran: ${reason}`, filesChanged: [] });
+          return;
+        }
+        if (expanded.context) hookContext.push(expanded.context);
+      }
+      for (const event of firstPrompt ? (['Setup', 'SessionStart', 'UserPromptSubmit'] as const) : (['UserPromptSubmit'] as const)) {
         const ran = await runPromptHooks(hooksAtStart, event, { root, runId, prompt: userText, source: 'startup' });
         if (ran.notice) await emitRuntime('hook.notice', { event, message: ran.notice });
         if (ran.block) {
@@ -553,6 +592,11 @@ export class AgentRuntime implements RuntimeHost {
         if (ran.context) hookContext.push(ran.context);
       }
       if (hookContext.length) prompt = `${prompt}\n\n[Context added by this project's hooks, which the person trusted]\n${hookContext.join('\n')}`;
+      if (hooksAtStart.hooks?.InstructionsLoaded?.length) {
+        const loaded = await runInstructionsLoadedHooks(hooksAtStart, { root, runId, files: loadedInstructions.map((item) => item.path) });
+        if (loaded.notice) await emitRuntime('hook.notice', { event: 'InstructionsLoaded', message: loaded.notice });
+        if (loaded.context) prompt = `${prompt}\n\n[Context added by this project's hooks, which the person trusted]\n${loaded.context}`;
+      }
       // MCP servers that are not approved yet are asked about here, without holding the run (MCP audit F24).
       for (const item of await unapprovedMcpServers(root)) {
         await requestMcpServerApproval({ root, spec: item.spec, card: item.card, emitRuntime: (type, payload) => emitRuntime(type, payload) });
@@ -680,11 +724,20 @@ export class AgentRuntime implements RuntimeHost {
       const display = sandbox ? formatSandboxDenied(sandbox, message) : describeProviderFailure(message, request.model);
       await setPhase('failed', { message: display });
       // kind is set only for a provider outage, read from the error's fields (see providerFailureKind).
+      runFailed = true;
       await emitRuntime('run.failed', { message: display, kind: providerFailureKind(error) });
       // A model that cannot be reached at all is said so structurally, so a scheduled run can wait and try again.
       await emit({ type: 'agent_error', message: display, recoverable: true, ...(isOutage(error) ? { refusal: 'model_unreachable' as const } : {}) });
     } finally {
       pageLog.end();
+      // SessionEnd runs for its effect when the run ends. It cannot hold or change the ending.
+      const hooksAtEnd = await loadUserHooks(root).catch(() => null);
+      if (combinedSignal?.aborted) await runInterruptHooks(hooksAtEnd ?? undefined, { root, runId }).catch(() => undefined);
+      else if (runFailed) await runStopFailureHooks(hooksAtEnd ?? undefined, { root, runId, message: 'The run failed.' }).catch(() => undefined);
+      if (hooksAtEnd?.hooks?.SessionEnd?.length) {
+        const ended = await runPromptHooks(hooksAtEnd, 'SessionEnd', { root, runId, source: combinedSignal?.aborted ? 'prompt_input_exit' : 'other' }).catch(() => null);
+        if (ended?.notice) await emitRuntime('hook.notice', { event: 'SessionEnd', message: ended.notice }).catch(() => undefined);
+      }
       // What the person allowed for this run ends first, whatever goes wrong below.
       browserRunEnded(runId);
       // A run that ends mid-phase (Stop, an error, a crash) must not leave the coworking view on 'executing' or

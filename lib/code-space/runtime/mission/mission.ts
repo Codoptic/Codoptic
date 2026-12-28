@@ -18,6 +18,8 @@ const CHECK_LIMIT_MS = 10 * 60_000;
 const OUTPUT_CHARS = 2_500;
 const ROUNDS_KEPT = 200;
 const MAX_CHECKS = 20;
+const FREEZE_MAX = 200_000;
+const RUNNER_CONFIGS = ['vitest.config.ts', 'vitest.config.js', 'vitest.config.mts', 'jest.config.js', 'jest.config.ts', 'pytest.ini', 'pyproject.toml'];
 
 export interface CheckOutcome {
   /** What to send back to the agent; empty when nothing of its own fails. */
@@ -31,6 +33,33 @@ type Runner = Pick<ValidationRunner, 'detectValidationCommands' | 'runValidation
 const shell = (root: string, command: string): TerminalCommand => ({ kind: 'script', command: 'bash', args: ['-c', command], cwd: root, reason: 'A check of the mission.', timeoutMs: CHECK_LIMIT_MS, maxTimeoutMs: CHECK_LIMIT_MS });
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim().toLowerCase() === b.replace(/\s+/g, ' ').trim().toLowerCase();
+
+async function isFile(root: string, rel: string): Promise<boolean> {
+  const stat = await fs.lstat(path.join(root, rel)).catch(() => null);
+  return Boolean(stat?.isFile());
+}
+
+/** Files a check reads: the package script, a path named in the command, and the runner config when the check is a test. */
+async function filesBehind(root: string, command: string): Promise<string[]> {
+  const files = new Set<string>();
+  const folder = /^cd (\S+) && /.exec(command)?.[1];
+  const pkg = folder ? `${folder}/package.json` : 'package.json';
+  if (/^(?:cd \S+ && )?(?:npm|pnpm|yarn|bun)\b/.test(command) && (await isFile(root, pkg))) files.add(pkg);
+  for (const token of command.split(/\s+/)) {
+    const cleaned = token.replace(/^['"]|['"]$/g, '');
+    if (!cleaned || cleaned.startsWith('-') || cleaned.includes('..') || cleaned.includes('\0')) continue;
+    const rel = folder && !cleaned.includes('/') && !cleaned.startsWith('.') ? `${folder}/${cleaned}` : cleaned;
+    if (rel.startsWith('.codoptic/') || path.isAbsolute(rel)) continue;
+    if (await isFile(root, rel)) files.add(rel);
+  }
+  if (/\b(vitest|jest|pytest)\b/.test(command) || /(?:npm|pnpm|yarn|bun) (?:run )?test\b/.test(command)) {
+    for (const name of RUNNER_CONFIGS) {
+      const rel = folder ? `${folder}/${name}` : name;
+      if (await isFile(root, rel)) files.add(rel);
+    }
+  }
+  return [...files];
+}
 
 /** What `npm run test` stands for in the package.json of the folder it runs in. */
 async function scriptBehind(root: string, command: string): Promise<string | undefined> {
@@ -65,6 +94,7 @@ export class Mission {
     const mission = new Mission(ctx, goal, input.runner ?? new ValidationRunner());
     if (goal.mission) {
       await mission.readEdits();
+      await mission.freezeChecks();
       return mission;
     }
     const files = await listRepositoryFiles(ctx.root).catch(() => [] as string[]);
@@ -80,6 +110,7 @@ export class Mission {
       if (doneWhen.length) record.checklist ??= doneWhen;
       Object.assign(own, { file, checks });
     });
+    await mission.freezeChecks();
     return mission;
   }
 
@@ -159,6 +190,7 @@ export class Mission {
       own.looked = false;
     });
     this.checkedAt = '';
+    await this.freezeChecks();
     const [added, gone] = [edited, before].map((mine, index, both) => (['doneWhen', 'checks', 'outOfScope'] as const).flatMap((key) => mine[key].filter((item) => !both[1 - index]![key].includes(item)).map((item) => `- ${{ doneWhen: 'Done when', checks: 'Check', outOfScope: 'Out of scope' }[key]}: ${item}`)));
     this.news = `The person changed the mission document. This holds now.${added!.length ? `\nAdded:\n${added!.join('\n')}` : ''}${gone!.length ? `\nTaken out:\n${gone!.join('\n')}` : ''}`;
   }
@@ -169,14 +201,77 @@ export class Mission {
     return news;
   }
 
+  /** True when this path is a file a check reads, frozen when the check was agreed. */
+  async holds(filePath: string): Promise<boolean> {
+    const own = (await this.own())?.own;
+    return Boolean(own?.frozen?.[filePath]);
+  }
+
+  /** Snapshot the files each check reads. Called when the mission opens and when its checks change. */
+  private async freezeChecks(): Promise<void> {
+    const now = await this.own();
+    if (!now) return;
+    const frozen: NonNullable<GoalMission['frozen']> = {};
+    const kept = now.own.frozen ?? {};
+    for (const check of now.own.checks) {
+      for (const file of await filesBehind(this.ctx.root, check.command)) {
+        if (frozen[file]) continue;
+        if (kept[file]) {
+          frozen[file] = kept[file]!;
+          continue;
+        }
+        const body = await fs.readFile(path.join(this.ctx.root, file), 'utf8').catch(() => null);
+        if (body === null || body.length > FREEZE_MAX) continue;
+        frozen[file] = { hash: digest(body), body };
+      }
+    }
+    await this.change((_record, own) => {
+      own.frozen = frozen;
+    });
+  }
+
+  /**
+   * A frozen check file this work changed is put back. A change by someone else becomes the new freeze.
+   * Returns what to tell the agent, or null when nothing of its own moved.
+   */
+  private async holdFrozen(): Promise<string | null> {
+    const now = await this.own();
+    const frozen = now?.own.frozen;
+    if (!now || !frozen) return null;
+    const putBack: string[] = [];
+    const taken: Record<string, { hash: string; body: string }> = {};
+    for (const [file, snap] of Object.entries(frozen)) {
+      const body = await fs.readFile(path.join(this.ctx.root, file), 'utf8').catch(() => null);
+      if (body === snap.body) continue;
+      if (this.ctx.ledger.has(file) || body === null) {
+        await fs.mkdir(path.dirname(path.join(this.ctx.root, file)), { recursive: true }).catch(() => undefined);
+        await writeFileAtomic(path.join(this.ctx.root, file), snap.body).catch(() => undefined);
+        putBack.push(file);
+      } else if (body.length <= FREEZE_MAX) {
+        taken[file] = { hash: digest(body), body };
+      }
+    }
+    if (Object.keys(taken).length) {
+      await this.change((_record, own) => {
+        own.frozen = { ...own.frozen, ...taken };
+      });
+    }
+    return putBack.length ? `This work changed ${putBack.join(', ')}, which a check reads, and ${putBack.length === 1 ? 'it was' : 'they were'} put back. Do not loosen a check: fix the work so the check passes as it is.` : null;
+  }
+
   /** The document is not the agent's to rewrite. Called after each command it ran: a command can write what the edit tools refuse. */
   async guard(): Promise<string | null> {
+    const notes = [await this.holdFrozen()];
     const now = await this.own();
-    if (!now?.own.file || !now.own.written) return null;
-    const text = await this.onDisk(now.own);
-    if (text === now.own.written) return null;
-    await writeFileAtomic(path.join(this.ctx.root, now.own.file), now.own.written).catch(() => undefined);
-    return `This command changed the mission document ${now.own.file}, and it was put back. Add to it with the mission tool; only the person removes or loosens what is there.`;
+    if (now?.own.file && now.own.written) {
+      const text = await this.onDisk(now.own);
+      if (text !== now.own.written) {
+        await writeFileAtomic(path.join(this.ctx.root, now.own.file), now.own.written).catch(() => undefined);
+        notes.push(`This command changed the mission document ${now.own.file}, and it was put back. Add to it with the mission tool; only the person removes or loosens what is there.`);
+      }
+    }
+    const said = notes.filter(Boolean).join('\n');
+    return said || null;
   }
 
   /**
@@ -185,9 +280,11 @@ export class Mission {
    */
   async check(mark: string, signal?: AbortSignal): Promise<CheckOutcome> {
     await this.readEdits();
+    const held = await this.holdFrozen();
+    if (held) this.checkedAt = '';
     const now = await this.own();
     if (!now || (mark && mark === this.checkedAt)) return this.outcome;
-    const problems: string[] = [];
+    const problems: string[] = held ? [held] : [];
     const failed: string[] = [];
     const results = new Map<string, MissionCheck['last']>();
     const scripts = new Map<string, string>();
@@ -230,6 +327,9 @@ export class Mission {
         problems.push(`\`${check.command}\` fails:\n${output}`);
       }
     }
+    // A baseline puts the run's files back, including a check file this work loosened. Freeze holds again after that.
+    const heldAgain = await this.holdFrozen();
+    if (heldAgain && !problems.includes(heldAgain)) problems.unshift(heldAgain);
     await this.change((_record, own) => {
       for (const check of own.checks) {
         check.last = results.get(check.command) ?? check.last;
@@ -307,6 +407,7 @@ For anything their words ask for that falls short, call mission with "found", qu
         if (own.checks.length >= MAX_CHECKS) return { ok: false, text: `A mission has at most ${MAX_CHECKS} checks. Put several in one script.` };
         const script = await scriptBehind(this.ctx.root, text);
         await this.change((_goal, mission) => void mission.checks.push({ command: text, by: 'agent', ...(script ? { script } : {}) }));
+        await this.freezeChecks();
         this.checkedAt = '';
         return { ok: true, text: 'Added. Codoptic runs it after each round, and the goal is not met while it fails.' };
       }

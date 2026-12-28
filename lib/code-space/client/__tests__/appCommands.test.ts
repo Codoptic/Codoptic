@@ -5,6 +5,24 @@ import { filterCommands } from '../slashPicker';
 describe('commands of the app', () => {
   it('reads a command and its words, also under its other names', () => {
     expect(parseAppCommand('/btw why that file?')).toEqual({ name: 'btw', rest: 'why that file?' });
+    expect(parseAppCommand('/add-dir /tmp/other')).toEqual({ name: 'add-dir', rest: '/tmp/other' });
+    expect(parseAppCommand('/rename Login work')).toEqual({ name: 'rename', rest: 'Login work' });
+    expect(parseAppCommand('/branch Try two')).toEqual({ name: 'branch', rest: 'Try two' });
+    expect(parseAppCommand('/agents')).toEqual({ name: 'agents', rest: '' });
+    expect(parseAppCommand('/hooks')).toEqual({ name: 'hooks', rest: '' });
+    expect(parseAppCommand('/status')).toEqual({ name: 'status', rest: '' });
+    expect(parseAppCommand('/doctor')).toEqual({ name: 'doctor', rest: '' });
+    expect(parseAppCommand('/recap')).toEqual({ name: 'recap', rest: '' });
+    expect(parseAppCommand('/sandbox')).toEqual({ name: 'sandbox', rest: '' });
+    expect(parseAppCommand('/keybindings')).toEqual({ name: 'keybindings', rest: '' });
+    expect(parseAppCommand('/debug')).toEqual({ name: 'debug', rest: '' });
+    expect(parseAppCommand('/eval-review')).toEqual({ name: 'eval-review', rest: '' });
+    expect(parseAppCommand('/fork')).toEqual({ name: 'branch', rest: '' });
+    expect(parseAppCommand('/checkup')).toEqual({ name: 'doctor', rest: '' });
+    expect(parseAppCommand('/plugin')).toEqual({ name: 'mcp', rest: '' });
+    expect(parseAppCommand('/reload-plugins')).toEqual({ name: 'mcp', rest: '' });
+    expect(parseAppCommand('/reload-skills')).toEqual({ name: 'skills', rest: '' });
+    expect(parseAppCommand('/cd agent-copy')).toEqual({ name: 'cd', rest: 'agent-copy' });
     expect(parseAppCommand(' /subtasks ')).toEqual({ name: 'tasks', rest: '' });
     expect(parseAppCommand('/subtask check\nthe links')).toEqual({ name: 'subtask', rest: 'check\nthe links' });
   });

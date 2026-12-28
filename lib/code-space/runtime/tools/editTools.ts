@@ -12,7 +12,7 @@ import {
   type EditBlockDiagnostic,
   type EditBlock,
 } from '@/lib/code-space/agent/editBlocks';
-import { normalizeContextPath, isUnderPath, safeReadTextFile } from '../repoMap';
+import { keepFileKey, locateToolFile, diskPlaceOf, isUnderPath, isSecretFilePath, resolvesToSecret, safeReadTextFile } from '../repoMap';
 import { isOwnedPath } from '../pathOwnership';
 import { type PatchHistoryEntry } from '@/lib/code-space/core';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -40,6 +40,15 @@ import type { ToolHost } from './host';
 import { writerReference } from '../buildList';
 import { copiesIn, copyFiles, isNotText, notTextRefusal } from './copyFiles';
 
+function diskOf(ctx: CodeAgentContext, key: string) {
+  return diskPlaceOf(ctx.root, ctx.extraDirs, key) ?? { root: ctx.root, relative: key, key };
+}
+
+function readDisk(ctx: CodeAgentContext, key: string) {
+  const place = diskOf(ctx, key);
+  return safeReadTextFile(place.root, place.relative);
+}
+
 export function formatEditDiagnostics(diagnostics: EditBlockDiagnostic[]): string {
   return diagnostics
     .map(
@@ -61,13 +70,13 @@ export function recordEditFailures(
   failures: EditFailure[],
 ): void {
   if (!failures.length) return;
-  const normalized = normalizeContextPath(filePath);
+  const normalized = keepFileKey(filePath);
   const existing = ctx.editFailures.get(normalized) ?? [];
   ctx.editFailures.set(normalized, [...existing, ...failures]);
 }
 
 export function clearEditFailures(ctx: CodeAgentContext, filePath: string): void {
-  ctx.editFailures.delete(normalizeContextPath(filePath));
+  ctx.editFailures.delete(keepFileKey(filePath));
 }
 
 export function buildReadWindow(
@@ -126,9 +135,9 @@ export function buildEditFailureResponse(
   const primary = diagnostics[0];
   if (!primary) return `${headline}\n${detail}`;
 
-  const normalized = normalizeContextPath(primary.path);
+  const normalized = keepFileKey(primary.path);
   const content = currentFiles[normalized] ?? '';
-  const relatedEdit = edits.find((edit) => normalizeContextPath(edit.path) === normalized);
+  const relatedEdit = edits.find((edit) => keepFileKey(edit.path) === normalized);
   const failureCode = toEditFailureCode(primary.code) ?? 'SYNTAX_ERROR';
   const failure: EditFailure = {
     code: failureCode,
@@ -269,11 +278,19 @@ async function notYours(filePath: string, ctx: CodeAgentContext): Promise<ToolEx
       recoverable: true,
     };
   }
+  // A file a mission check reads is frozen: loosening it would make the gate pass without the work.
+  if (await ctx.mission?.holds(filePath)) {
+    return {
+      content: `${filePath} is frozen while this mission runs: a check reads it. Put it back if you changed it, and fix the work so the check passes as it is.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   // A frozen test that exists cannot be changed by anyone, including a test-writer helper (audit H-04, T-S1).
   // A helper on the write allowlist may still create a new file in the folder; nobody else may.
   if (ctx.frozenTestRoots?.some((rootPath) => isUnderPath(filePath, rootPath))) {
     const mayCreate = ctx.writeAllowlist?.some((allowed) => isUnderPath(filePath, allowed)) ?? false;
-    const exists = await workspaceFileExists(ctx.root, filePath);
+    const exists = await workspaceFileExists(diskOf(ctx, filePath).root, diskOf(ctx, filePath).relative);
     if (exists || !mayCreate) {
       return {
         content: frozenTestMessage(filePath, exists, mayCreate),
@@ -364,7 +381,12 @@ export async function editFile(
   // Build current content per file. Overlay: when this run already proposed (but did not write)
   // changes to a file, baseline new edits off the latest proposed content so sequential proposals
   // to the same file stack cumulatively instead of each baselining off the original disk.
-  const uniquePaths = Array.from(new Set(edits.map((edit) => normalizeContextPath(edit.path))));
+  for (const edit of edits) {
+    const place = locateToolFile(ctx.root, ctx.extraDirs, edit.path);
+    if (!place) return { content: `${edit.path} is outside the project and any folder added with /add-dir. Nothing was changed.`, isError: true, recoverable: true };
+    edit.path = place.key;
+  }
+  const uniquePaths = Array.from(new Set(edits.map((edit) => keepFileKey(edit.path))));
   const currentFiles: Record<string, string> = {};
   const existedBefore: Record<string, boolean> = {};
   const changedSinceRead: string[] = [];
@@ -375,11 +397,11 @@ export async function editFile(
     // such a check belongs. It used to be refused unless the request held its exact name, so "a root script called
     // verify-tax" cost a turn (keyword-gate audit #4); the name is a hint, not a reason to refuse.
     if (
-      edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === '') &&
+      edits.some((edit) => keepFileKey(edit.path) === filePath && edit.search === '') &&
       !(ctx.scratchNoticed ??= new Set()).has(filePath) &&
       looksLikeScratchFile(filePath) &&
       !ctx.proposedLedger.has(filePath) &&
-      !(await workspaceFileExists(ctx.root, filePath))
+      !(await workspaceFileExists(diskOf(ctx, filePath).root, diskOf(ctx, filePath).relative))
     ) {
       ctx.scratchNoticed.add(filePath);
       scratchLike.push(filePath);
@@ -390,11 +412,11 @@ export async function editFile(
       existedBefore[filePath] = true;
       continue;
     }
-    const disk = await safeReadTextFile(ctx.root, filePath);
+    const disk = await readDisk(ctx, filePath);
     if (disk == null) {
       // safeReadTextFile also returns null for binary and oversized files; saying "does not exist"
       // sent models into recreating a file that was there.
-      const info = await fs.stat(path.join(ctx.root, filePath)).catch(() => null);
+      const info = await fs.stat(path.join(diskOf(ctx, filePath).root, diskOf(ctx, filePath).relative)).catch(() => null);
       if (info?.isFile()) {
         return {
           content: `${filePath} exists but is binary or too large to edit as text (${info.size} bytes). Leave it unchanged or change it another way.`,
@@ -424,7 +446,7 @@ export async function editFile(
       // The words to replace are there once each, so the edit names what the file holds now, whatever else changed in it (often the
       // run's own formatter or script). Sent back, it cost a read and the same edit again; that was half of all refused calls.
       // A whole file written anew names all it holds, and would take the change out: that one is refused.
-      const wanted = edits.filter((edit) => normalizeContextPath(edit.path) === filePath);
+      const wanted = edits.filter((edit) => keepFileKey(edit.path) === filePath);
       // Each is looked for in what the ones before it leave.
       let text = disk ?? '';
       const clear = wanted.every((edit) => {
@@ -462,7 +484,7 @@ export async function editFile(
         },
       ]);
     }
-    const primaryPath = normalizeContextPath(grouped.diagnostics[0]?.path ?? '');
+    const primaryPath = keepFileKey(grouped.diagnostics[0]?.path ?? '');
     const repeatedFailureCount = primaryPath ? (ctx.editFailures.get(primaryPath)?.length ?? 0) : 0;
     return {
       content: buildEditFailureResponse(
@@ -483,18 +505,18 @@ export async function editFile(
   // A SEARCH that matched only nearly is applied, and the result says where and how it differed.
   for (const preview of grouped.previews) formatNotes.push(...(preview.notes ?? []));
   for (const preview of grouped.previews) {
-    const outcome = await formatForProject(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
+    const outcome = await formatForProject(diskOf(ctx, keepFileKey(preview.path)).root, diskOf(ctx, keepFileKey(preview.path)).relative, preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent);
     if (outcome.formatter && outcome.content !== preview.afterContent) {
       preview.afterContent = outcome.content;
-      preview.unifiedDiff = unifiedDiff(normalizeContextPath(preview.path), preview.beforeContent, outcome.content);
-      formatNotes.push(`Formatted ${normalizeContextPath(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
+      preview.unifiedDiff = unifiedDiff(keepFileKey(preview.path), preview.beforeContent, outcome.content);
+      formatNotes.push(`Formatted ${keepFileKey(preview.path)} with ${outcome.formatter} (the project's own formatter; the file was already formatted, so only your change was reshaped).`);
     }
   }
 
   // A comment that takes the place of lines the change removes is refused before anything is written: it parses, so the syntax
   // check below would pass it, and the code it stands for would be gone from disk. The same change sent again goes through.
   for (const preview of grouped.previews) {
-    const filePath = normalizeContextPath(preview.path);
+    const filePath = keepFileKey(preview.path);
     const standIn = findStandInEdit(filePath, preview.afterContent, preview.beforeExists === false ? undefined : preview.beforeContent);
     const refusal = standIn ? standInRefusal(filePath, standIn, preview.afterContent, ctx.runId) : null;
     if (refusal) return refusal;
@@ -512,7 +534,7 @@ export async function editFile(
   );
 
   // Codoptic's own trust and token state is never written by the agent, whatever the autonomy level (Phase 2, test 43).
-  const deniedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isDeniedWritePath);
+  const deniedTargets = grouped.previews.map((preview) => keepFileKey(preview.path)).filter(isDeniedWritePath);
   if (deniedTargets.length) {
     return {
       content: `Refused: ${deniedTargets.join(', ')} is Codoptic's own trust or token state, which the agent never writes.`,
@@ -523,13 +545,13 @@ export async function editFile(
 
   // A skill the agent writes waits in quarantine for a person to approve it; it never goes straight into the live skills folder.
   for (const preview of grouped.previews) {
-    const refusal = liveSkillWriteRefusal(normalizeContextPath(preview.path));
+    const refusal = liveSkillWriteRefusal(keepFileKey(preview.path));
     if (refusal) return { content: refusal, isError: true, recoverable: true };
   }
 
   let decision = host.decide('edit_file', ctx.autonomy);
   // Files that steer later runs or the tools always need the user's approval, even at full access (audit SK-1).
-  const protectedTargets = grouped.previews.map((preview) => normalizeContextPath(preview.path)).filter(isProtectedWritePath);
+  const protectedTargets = grouped.previews.map((preview) => keepFileKey(preview.path)).filter(isProtectedWritePath);
   if (protectedTargets.length && decision.permission === 'auto') {
     decision = {
       permission: 'approval_required',
@@ -549,7 +571,7 @@ export async function editFile(
   // (re-bench sys5). Only an edit that would become a proposal for the user to accept is still refused, since a
   // proposal that does not parse cannot be applied.
   const refusedSyntax = syntaxDiagnostics.filter((diagnostic) => {
-    const normalized = normalizeContextPath(diagnostic.path);
+    const normalized = keepFileKey(diagnostic.path);
     return !(applyToDisk || isSuggestOnlySelectiveWritePath(normalized));
   });
   const drafted = refusedSyntax.length ? keepSyntaxDrafts(ctx, currentFiles, draftEdits, grouped.previews, refusedSyntax) : [];
@@ -567,7 +589,7 @@ export async function editFile(
     // A refused whole-file write is told about its draft first, and shown the broken lines of that draft, which it cannot
     // read with read_file: the generic message (re-read the file, copy its lines into a smaller SEARCH) described a file
     // that does not exist, and the model resent 22 KB files whole (re-bench sys4).
-    if (drafted.length && drafted.length === new Set(refusedSyntax.map((diagnostic) => normalizeContextPath(diagnostic.path))).size) {
+    if (drafted.length && drafted.length === new Set(refusedSyntax.map((diagnostic) => keepFileKey(diagnostic.path))).size) {
       return { content: draftRefusal(ctx, refusedSyntax), isError: true, recoverable: true };
     }
     return {
@@ -576,7 +598,7 @@ export async function editFile(
         refusedSyntax,
         Object.fromEntries(
           grouped.previews.map((preview) => [
-            normalizeContextPath(preview.path),
+            keepFileKey(preview.path),
             preview.beforeContent,
           ]),
         ),
@@ -588,17 +610,17 @@ export async function editFile(
       recoverable: true,
     };
   }
-  for (const preview of grouped.previews) ctx.syntaxDrafts?.delete(normalizeContextPath(preview.path));
+  for (const preview of grouped.previews) ctx.syntaxDrafts?.delete(keepFileKey(preview.path));
 
   // Root Cause vs Logic (H8): each file used to be written by its own applyPatchFiles call, so a
   // conflict on the second file returned an error after the first was already on disk. Every
   // file this call writes now goes through one all-or-nothing apply before any bookkeeping.
   const writePreviews = grouped.previews.filter((preview) => {
-    const normalized = normalizeContextPath(preview.path);
+    const normalized = keepFileKey(preview.path);
     return applyToDisk || isSuggestOnlySelectiveWritePath(normalized);
   });
   // Another conversation's lines are not this run's to tidy away. Held before anything is written; sent again, it is meant.
-  const taken = notYetTold(ctx, writePreviews.flatMap((preview) => takesOut(ctx, normalizeContextPath(preview.path), preview.beforeContent, preview.afterContent)));
+  const taken = notYetTold(ctx, writePreviews.flatMap((preview) => takesOut(ctx, keepFileKey(preview.path), preview.beforeContent, preview.afterContent)));
   if (taken.length) {
     return {
       content: `Held once, nothing was written: this edit takes out work that is not yours.\n${takenOutMessage(taken)}\nKeep those lines and make your change beside them. Only if the person's request needs them gone, send the same edit again; it then goes through.`,
@@ -607,16 +629,21 @@ export async function editFile(
     };
   }
   if (writePreviews.length) {
-    const writePaths = writePreviews.map((preview) => normalizeContextPath(preview.path));
+    const writePaths = writePreviews.map((preview) => keepFileKey(preview.path));
+    const places = writePaths.map((key) => diskOf(ctx, key));
+    const writeRoot = places[0]?.root ?? ctx.root;
+    if (places.some((place) => place.root !== writeRoot)) {
+      return { content: 'edit_file writes one folder at a time. Split the project files from a folder added with /add-dir.', isError: true, recoverable: true };
+    }
     try {
       const result = await applyPatchFiles({
-        root: ctx.root,
+        root: writeRoot,
         projectId: ctx.projectId,
         runId: ctx.runId,
         patchId: `patch:${ctx.runId}:${writePaths.join(',')}`,
         allowSyntaxErrors: true,
-        files: writePreviews.map((preview) => ({
-          path: normalizeContextPath(preview.path),
+        files: writePreviews.map((preview, index) => ({
+          path: places[index]!.relative,
           beforeContent: preview.beforeContent,
           afterContent: preview.afterContent,
           existedBefore: preview.beforeExists,
@@ -675,7 +702,7 @@ export async function editFile(
 
   const applied: string[] = [];
   for (const preview of grouped.previews) {
-    const normalized = normalizeContextPath(preview.path);
+    const normalized = keepFileKey(preview.path);
     const stats = diffStats(preview.unifiedDiff);
     const patch = createPatchHistoryEntry(ctx, {
       filePath: normalized,
@@ -783,18 +810,18 @@ export async function editFile(
     };
   }
   const windows = grouped.previews
-    .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+    .filter((preview) => applied.includes(keepFileKey(preview.path)))
     .map((preview) =>
       windowAroundChange(preview.path, preview.afterContent, preview.beforeContent),
     );
   const typeNotes = grouped.previews
-    .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+    .filter((preview) => applied.includes(keepFileKey(preview.path)))
     .map((preview) =>
       formatTypeIssues(
-        normalizeContextPath(preview.path),
+        keepFileKey(preview.path),
         newTypeErrors(
           ctx.root,
-          normalizeContextPath(preview.path),
+          keepFileKey(preview.path),
           preview.beforeExists === false ? undefined : preview.beforeContent,
           preview.afterContent,
         ),
@@ -806,19 +833,19 @@ export async function editFile(
   // Errors the project's own linter reports for what this edit added. Started now so it runs beside the language server.
   const lintPromise = Promise.all(
     grouped.previews
-      .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+      .filter((preview) => applied.includes(keepFileKey(preview.path)))
       .map((preview) =>
-        lintNoteForEdit(ctx.root, normalizeContextPath(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent),
+        lintNoteForEdit(ctx.root, keepFileKey(preview.path), preview.beforeExists === false ? undefined : preview.beforeContent, preview.afterContent),
       ),
   );
   const languageNotes = (
     await Promise.all(
       grouped.previews
-        .filter((preview) => applied.includes(normalizeContextPath(preview.path)))
+        .filter((preview) => applied.includes(keepFileKey(preview.path)))
         .map((preview) =>
           lspNoteForEdit(
             ctx.root,
-            normalizeContextPath(preview.path),
+            keepFileKey(preview.path),
             preview.beforeExists === false ? undefined : preview.beforeContent,
             preview.afterContent,
           ),
@@ -826,14 +853,14 @@ export async function editFile(
     )
   ).filter(Boolean);
   const lintNotes = (await lintPromise).filter(Boolean);
-  const importerNotes = await importerTypeNotes(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
+  const importerNotes = await importerTypeNotes(ctx, grouped.previews.filter((preview) => applied.includes(keepFileKey(preview.path))));
   const exportNotes = [
     ...applied.flatMap((file) => lostExportsNote(ctx, file)),
     ...changedSinceRead.map((file) => `${file} had changed on disk since you last read it. Your edit went into what is there now; read the file again before you rely on the rest of it.`),
   ];
   const allNotes = [...formatNotes, ...exportNotes, ...typeNotes, ...importerNotes, ...languageNotes, ...lintNotes];
   const typeBlock = allNotes.length ? `\n\n${allNotes.join('\n')}` : '';
-  const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(normalizeContextPath(preview.path))));
+  const syntaxBlock = writtenSyntaxReport(ctx, grouped.previews.filter((preview) => applied.includes(keepFileKey(preview.path))));
   const scratchBlock = scratchLike.filter((file) => applied.includes(file)).map(scratchFileMessage).join('\n');
   return {
     content: (scratchBlock ? `${scratchBlock}\n\n` : '') + syntaxBlock + clip(`Applied edits to: ${applied.join(', ')}\n\n${windows.join('\n\n')}${typeBlock}`),
@@ -862,7 +889,7 @@ function lostExportsNote(ctx: CodeAgentContext, file: string): string[] {
 async function importerTypeNotes(ctx: CodeAgentContext, previews: Array<{ path: string; beforeContent: string; beforeExists?: boolean; afterContent: string }>): Promise<string[]> {
   const changed = previews.filter((preview) => preview.beforeExists !== false && publicInterface(preview.path, preview.beforeContent) !== publicInterface(preview.path, preview.afterContent));
   if (!changed.length) return [];
-  ctx.importersByFile ??= loadKnowledgeGraph(ctx.root)
+  ctx.importersByFile ??= loadKnowledgeGraph(ctx.worktreeHome ?? ctx.root)
     .then((graph) => {
       if (!graph) return null;
       const map = new Map<string, string[]>();
@@ -876,7 +903,7 @@ async function importerTypeNotes(ctx: CodeAgentContext, previews: Array<{ path: 
   const graph = await ctx.importersByFile;
   const notes: string[] = [];
   for (const preview of changed) {
-    const file = normalizeContextPath(preview.path);
+    const file = keepFileKey(preview.path);
     const importers = graph?.get(file) ?? [];
     if (!importers.length) continue;
     const result = newTypeErrorsInImporters(ctx.root, file, preview.beforeContent, preview.afterContent, importers);
@@ -895,7 +922,7 @@ function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, s
   if (!ctx.syntaxDrafts?.size) return edits;
   const byPath = new Map<string, EditBlock[]>();
   for (const edit of edits) {
-    const filePath = normalizeContextPath(edit.path);
+    const filePath = keepFileKey(edit.path);
     byPath.set(filePath, [...(byPath.get(filePath) ?? []), edit]);
   }
   const rewritten = new Map<string, EditBlock>();
@@ -912,7 +939,7 @@ function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, s
   if (!rewritten.size) return edits;
   const out: EditBlock[] = [];
   for (const edit of edits) {
-    const filePath = normalizeContextPath(edit.path);
+    const filePath = keepFileKey(edit.path);
     const whole = rewritten.get(filePath);
     if (!whole) out.push(edit);
     else if (out.every((item) => item !== whole)) out.push(whole);
@@ -924,7 +951,7 @@ function applySyntaxDrafts(ctx: CodeAgentContext, currentFiles: Record<string, s
 function syntaxSections(diagnostics: Array<{ path: string; line?: number; message: string }>, textOf: (filePath: string) => string | undefined): { paths: string[]; text: string } {
   const byPath = new Map<string, Array<{ line?: number; message: string }>>();
   for (const diagnostic of diagnostics) {
-    const filePath = normalizeContextPath(diagnostic.path);
+    const filePath = keepFileKey(diagnostic.path);
     byPath.set(filePath, [...(byPath.get(filePath) ?? []), diagnostic]);
   }
   const sections = Array.from(byPath, ([filePath, items]) => {
@@ -962,7 +989,7 @@ function draftRefusal(ctx: CodeAgentContext, diagnostics: Array<{ path: string; 
  */
 function writtenSyntaxReport(ctx: CodeAgentContext, previews: Array<{ path: string; afterContent: string; beforeContent: string; beforeExists?: boolean }>): string {
   const diagnostics = previews.flatMap((preview) => {
-    const filePath = normalizeContextPath(preview.path);
+    const filePath = keepFileKey(preview.path);
     const entry = ctx.ledger.get(filePath);
     const base = entry ? (entry.existedBefore === false ? undefined : entry.beforeContent) : preview.beforeExists === false ? undefined : preview.beforeContent;
     return validateSyntaxLightweight(filePath, preview.afterContent, base);
@@ -971,7 +998,7 @@ function writtenSyntaxReport(ctx: CodeAgentContext, previews: Array<{ path: stri
   for (const diagnostic of diagnostics) {
     recordEditFailures(ctx, diagnostic.path, [{ code: 'SYNTAX_ERROR', message: diagnostic.message, line: diagnostic.line, at: Date.now() }]);
   }
-  const contents = new Map(previews.map((preview) => [normalizeContextPath(preview.path), preview.afterContent]));
+  const contents = new Map(previews.map((preview) => [keepFileKey(preview.path), preview.afterContent]));
   const { paths, text } = syntaxSections(diagnostics, (filePath) => contents.get(filePath));
   return [
     `Written, but ${paths.join(', ')} does not parse. Fix the lines below with edit_file (> marks the line each error is on). The run cannot finish while a file it changed does not parse.`,
@@ -995,13 +1022,13 @@ function keepSyntaxDrafts(
   previews: Array<{ path: string; afterContent: string }>,
   diagnostics: Array<{ path: string }>,
 ): string[] {
-  const failing = new Set(diagnostics.map((diagnostic) => normalizeContextPath(diagnostic.path)));
+  const failing = new Set(diagnostics.map((diagnostic) => keepFileKey(diagnostic.path)));
   const kept: string[] = [];
   for (const preview of previews) {
-    const filePath = normalizeContextPath(preview.path);
+    const filePath = keepFileKey(preview.path);
     const current = currentFiles[filePath];
     if (!failing.has(filePath) || current === undefined) continue;
-    const whole = edits.some((edit) => normalizeContextPath(edit.path) === filePath && edit.search === current);
+    const whole = edits.some((edit) => keepFileKey(edit.path) === filePath && edit.search === current);
     if (!whole) continue;
     (ctx.syntaxDrafts ??= new Map()).set(filePath, { content: preview.afterContent, base: current });
     kept.push(filePath);
@@ -1029,13 +1056,18 @@ export async function createFiles(
     return { ...written, content: `${copied.content}\n\n${written.content}` };
   }
   const rawFiles = listed;
+  for (const file of rawFiles) {
+    if (file && typeof file === 'object' && str((file as Record<string, unknown>).path) && !locateToolFile(ctx.root, ctx.extraDirs, str((file as Record<string, unknown>).path))) {
+      return { content: `${str((file as Record<string, unknown>).path)} is outside the project and any folder added with /add-dir. Nothing was changed.`, isError: true, recoverable: true };
+    }
+  }
   const entries = rawFiles
     .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
     .map((file) => ({
-      path: normalizeContextPath(str(file.path)),
+      path: locateToolFile(ctx.root, ctx.extraDirs, str(file.path))?.key ?? '',
       content: withoutEndMark(str(file.content)),
       reason: str(file.reason) || 'Create file',
-      uses: Array.isArray(file.uses) ? file.uses.map((used) => normalizeContextPath(str(used))).filter(Boolean) : [],
+      uses: Array.isArray(file.uses) ? file.uses.map((used) => keepFileKey(str(used))).filter(Boolean) : [],
       // A file too long for one reply is written in parts: the first part creates it, each later part is appended.
       append: file.append === true || file.append === 'true',
       // The rest of this file follows as the model's plain replies (see LONG_WRITE_END).
@@ -1060,6 +1092,8 @@ export async function createFiles(
   for (const file of files) {
     const holder = ctx.heldByHelper?.(file.path);
     if (holder) return heldRefusal(file.path, holder);
+    const refused = await notYours(file.path, ctx);
+    if (refused) return refused;
   }
   // Text held from plain replies whose file was not named becomes the start of the first file listed without content.
   const heldFor = ctx.heldWrite ? files.find((file) => file.textFollows) : undefined;
@@ -1078,7 +1112,7 @@ export async function createFiles(
     ? files.filter((file) => !file.append && !isAgentScratchPath(file.path) && !ctx.ledger.has(file.path) && !ctx.proposedLedger.has(file.path))
     : [];
   const newDelegated: typeof files = [];
-  for (const file of candidates) if ((await safeReadTextFile(ctx.root, file.path)) == null) newDelegated.push(file);
+  for (const file of candidates) if ((await readDisk(ctx, file.path)) == null) newDelegated.push(file);
   const enough = () => newDelegated.length > 0 && newDelegated.length + newFilesThisRun(ctx) >= WRITER_FANOUT_MIN && partOfBuild(newDelegated.map((file) => file.path), ctx);
   // Writers work at the same time only on files listed together, so the whole build is listed before the first start.
   // Also asked when a single new file is about to be written in plain replies: a model that names a build's files one at
@@ -1093,7 +1127,7 @@ export async function createFiles(
           if (!listed.uses.length) listed.uses = found.uses;
           continue;
         }
-        if (ctx.ledger.has(found.path) || ctx.proposedLedger.has(found.path) || (await safeReadTextFile(ctx.root, found.path)) != null) continue;
+        if (ctx.ledger.has(found.path) || ctx.proposedLedger.has(found.path) || (await readDisk(ctx, found.path)) != null) continue;
         const added = { path: found.path, content: '', reason: found.reason, uses: found.uses, append: false, more: false, textFollows: true };
         files.push(added);
         newDelegated.push(added);
@@ -1124,7 +1158,7 @@ export async function createFiles(
   // through the same freshness check, ledger, checkpoint and review as any edit.
   const current = new Map<string, string>();
   for (const file of files) {
-    const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await safeReadTextFile(ctx.root, file.path));
+    const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await readDisk(ctx, file.path));
     if (existing == null) continue;
     // An empty file holds nothing a rewrite could lose, so it needs no read first.
     if (!existing.length) ctx.readFiles.add(file.path);
@@ -1344,7 +1378,7 @@ export function mayHandToWriters(call: ToolCall, ctx: CodeAgentContext): boolean
     files
       .filter((file): file is Record<string, unknown> => Boolean(file) && typeof file === 'object')
       .filter((file) => file.append !== true && file.append !== 'true')
-      .map((file) => normalizeContextPath(str(file.path)))
+      .map((file) => keepFileKey(str(file.path)))
       .filter((filePath) => filePath && !isAgentScratchPath(filePath) && !ctx.ledger.has(filePath) && !ctx.proposedLedger.has(filePath)),
   );
   const textFollows = files.some((file) => Boolean(file) && typeof file === 'object' && (file as { content?: unknown }).content == null);
@@ -1398,7 +1432,7 @@ async function writeThroughWriters(files: Array<{ path: string; reason: string; 
   await runInDependencyOrder(files, write);
   const reports = files.map((file) => ended.get(file.path)!);
   // An empty file is not a written one: a writer can create it and end before its text arrives.
-  const written = await Promise.all(reports.map(async (report) => ({ ...report, exists: Boolean((await safeReadTextFile(ctx.root, report.path))?.trim()) })));
+  const written = await Promise.all(reports.map(async (report) => ({ ...report, exists: Boolean((await readDisk(ctx, report.path))?.trim()) })));
   const lines = written.map((report) => `- ${report.path}: ${report.exists ? (report.success ? 'written' : 'written, writer stopped early') : 'NOT written'} (${report.turns} turns). ${reportText(report.summary, 4_000)}`);
   const missing = written.filter((report) => !report.exists).length;
   return {
@@ -1457,7 +1491,7 @@ export async function createDirectory(
   call: ToolCall,
   ctx: CodeAgentContext,
 ): Promise<ToolExecutionResult> {
-  const target = normalizeContextPath(str(call.input.path));
+  const target = keepFileKey(str(call.input.path));
   if (!target || target === '.')
     return {
       content: 'create_directory requires a non-root workspace-relative path.',
@@ -1544,8 +1578,8 @@ export async function restoreCheckpoint(
   beginWrite();
   const files = await restoreFileCheckpoint(ctx.root, loaded);
   for (const file of files) {
-    const normalized = normalizeContextPath(file);
-    const snapshot = loaded.files.find((entry) => normalizeContextPath(entry.path) === normalized);
+    const normalized = keepFileKey(file);
+    const snapshot = loaded.files.find((entry) => keepFileKey(entry.path) === normalized);
     const start = ctx.restoredStarts?.get(normalized);
     // A file a command had put back as it was at the start left the ledger; restoring a checkpoint changes it again.
     const existing = ctx.ledger.get(normalized) ?? (start ? { beforeContent: start.content, afterContent: start.content, deleted: !start.existed, existedBefore: start.existed } : undefined);
@@ -1596,4 +1630,115 @@ export function frozenTestMessage(filePath: string, exists: boolean, mayCreate: 
 /** A flag a model sends as a boolean or as the word "true", "yes" or "1". "false", a missing value and anything else are off. */
 function isTrue(value: unknown): boolean {
   return value === true || (typeof value === 'string' && /^(true|yes|1)$/i.test(value.trim()));
+}
+
+const NOTEBOOK_CELL_TYPES = new Set(['code', 'markdown', 'raw']);
+
+/** Jupyter stores a cell's source as a string or as lines that keep their newlines. Always write the line form. */
+function notebookLines(text: string): string[] {
+  if (!text) return [];
+  return text.split(/(?<=\n)/);
+}
+
+function cellIndex(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value)) return value;
+  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) return Number(value.trim());
+  return null;
+}
+
+/**
+ * Change one notebook cell by the 0-based index read_file shows. The file is rewritten through edit_file, so the
+ * change is checkpointed, syntax-checked as JSON, and proposed in Confirm mode the same way as any other edit.
+ */
+export async function editNotebook(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const filePath = keepFileKey(str(call.input.path) || str(call.input.file_path) || str(call.input.notebook_path));
+  if (!filePath) return { content: 'edit_notebook needs a path. Nothing was changed.', isError: true, recoverable: true };
+  if (!/\.ipynb$/i.test(filePath)) {
+    return { content: `${filePath} is not a notebook. Use edit_file for other files. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  if (isSecretFilePath(filePath) || (await resolvesToSecret(ctx.root, filePath))) {
+    return { content: `${filePath} looks like a secret file, so it is not edited. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  const action = str(call.input.do) || str(call.input.action) || str(call.input.edit_mode) || 'replace';
+  if (action !== 'replace' && action !== 'insert' && action !== 'delete') {
+    return { content: 'edit_notebook do must be replace, insert or delete. Nothing was changed.', isError: true, recoverable: true };
+  }
+  const proposed = ctx.proposedLedger.get(filePath);
+  const current = proposed ? proposed.afterContent : await readDisk(ctx, filePath);
+  if (current == null) {
+    return { content: `Cannot read ${filePath}. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  if (!ctx.readFiles.has(filePath) && !ctx.ledger.has(filePath) && !proposed) {
+    return { content: `Read ${filePath} with read_file before editing it, so the edit is based on what the file holds now. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  let notebook: { cells?: unknown };
+  try {
+    notebook = JSON.parse(current) as { cells?: unknown };
+  } catch {
+    return { content: `${filePath} is not valid notebook JSON. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  if (!Array.isArray(notebook.cells)) {
+    return { content: `${filePath} has no cells list. Nothing was changed.`, isError: true, recoverable: true };
+  }
+  const cells = notebook.cells as Array<Record<string, unknown>>;
+  const named = str(call.input.cell_id) || str(call.input.cellId);
+  let index = cellIndex(call.input.cell ?? call.input.cell_number ?? call.input.cellNumber);
+  if (index == null && named) {
+    const found = cells.findIndex((cell) => cell.id === named);
+    if (found < 0) return { content: `${filePath} has no cell with id ${named}. Nothing was changed.`, isError: true, recoverable: true };
+    index = found;
+  }
+  if (action !== 'insert' && index == null) {
+    return { content: 'edit_notebook needs cell, the 0-based index read_file shows, or cell_id. Nothing was changed.', isError: true, recoverable: true };
+  }
+  if (action === 'insert' && index == null && ((call.input.cell != null && call.input.cell !== '') || named)) {
+    return { content: 'edit_notebook cell must be a whole number, or cell_id of a cell that exists. Nothing was changed.', isError: true, recoverable: true };
+  }
+  if (action === 'insert') {
+    const after = index == null ? -1 : index;
+    if (after < -1 || after >= cells.length) {
+      return { content: `${filePath} has cells 0-${Math.max(cells.length - 1, 0)}. Insert after one of those, or after -1 to put a cell first. Nothing was changed.`, isError: true, recoverable: true };
+    }
+    const cellType = str(call.input.cellType) || str(call.input.cell_type) || 'code';
+    if (!NOTEBOOK_CELL_TYPES.has(cellType)) {
+      return { content: 'cellType must be code, markdown or raw. Nothing was changed.', isError: true, recoverable: true };
+    }
+    const inserted = typeof call.input.source === 'string' ? call.input.source : typeof call.input.new_source === 'string' ? call.input.new_source : null;
+    if (inserted == null) {
+      return { content: 'edit_notebook insert needs source. Nothing was changed.', isError: true, recoverable: true };
+    }
+    const created: Record<string, unknown> = { cell_type: cellType, metadata: {}, source: notebookLines(inserted) };
+    if (cellType === 'code') {
+      created.outputs = [];
+      created.execution_count = null;
+    }
+    cells.splice(after + 1, 0, created);
+  } else {
+    if (index! < 0 || index! >= cells.length) {
+      return { content: `${filePath} has no cell ${index}. Cells are numbered from 0, as read_file shows them. Nothing was changed.`, isError: true, recoverable: true };
+    }
+    if (action === 'delete') {
+      cells.splice(index!, 1);
+    } else {
+      const replaced = typeof call.input.source === 'string' ? call.input.source : typeof call.input.new_source === 'string' ? call.input.new_source : null;
+      if (replaced == null) {
+        return { content: 'edit_notebook replace needs source. Nothing was changed.', isError: true, recoverable: true };
+      }
+      const cell = cells[index!]!;
+      const nextType = str(call.input.cellType) || str(call.input.cell_type);
+      if (nextType && !NOTEBOOK_CELL_TYPES.has(nextType)) {
+        return { content: 'cellType must be code, markdown or raw. Nothing was changed.', isError: true, recoverable: true };
+      }
+      if (nextType) cell.cell_type = nextType;
+      cell.source = notebookLines(replaced);
+      if (cell.cell_type === 'code') {
+        cell.outputs = [];
+        cell.execution_count = null;
+      }
+    }
+  }
+  const next = `${JSON.stringify(notebook, null, 1)}\n`;
+  const written = await editFile(host, { ...call, name: 'edit_file', input: { path: filePath, search: current, replace: next } }, ctx);
+  if (written.isError) return written;
+  return { ...written, content: `${action === 'insert' ? 'Inserted' : action === 'delete' ? 'Deleted' : 'Replaced'} a cell in ${filePath}.\n${written.content}` };
 }

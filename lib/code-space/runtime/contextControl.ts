@@ -1,10 +1,11 @@
 import { chatTurnWithToolsStream, type ChatMessage, type ProviderSession } from '@/lib/agent/providers';
 import { processShared } from '@/lib/processShared';
 import { carryPersonMessages } from './personMessageLog';
-import { applyLayeredCompact, buildWorkState, compactThresholdTokens, estimateThreadTokens, structuredCompactSummary } from './compactionEngine';
+import { applyLayeredCompact, buildWorkState, compactThresholdTokens, estimateThreadTokens, SHORTEST_COMPACTED, structuredCompactSummary } from './compactionEngine';
 import { contextWindowForModel } from './contextWindowManager';
 import { loadSessionThread, saveSessionThread, threadDigest } from './sessionThreadStore';
 import { buildSideSnapshot, sideSnapshotBudget } from './sideQuestion';
+import { loadUserHooks, runPostCompactHooks } from './userHooks';
 
 /**
  * The person's own hand on a conversation's memory: how full it is, and shortening it now (`/context` and `/compact`) rather than
@@ -83,31 +84,54 @@ async function summarise(session: ProviderSession, messages: ChatMessage[], focu
 }
 
 export const ALREADY_SHORT = 'It is short already, so it was left as it is.';
+export const CUT_MISSING = 'That message is no longer in the conversation.';
 
 export type CompactOutcome = { ok: true; before: number; after: number; byModel: boolean } | { ok: false; reason: string };
 
+/** Where a person asked to fold the conversation: up to this message, or from this message on. */
+export interface CompactCut {
+  side: 'upTo' | 'from';
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+function cutAt(messages: readonly ChatMessage[], cut: CompactCut): number {
+  return messages.findIndex((message) => message.role === cut.role && !message.harness && message.content === cut.text);
+}
+
 /** Shortens the saved conversation of a session that has no run going. `isBusy` is asked again before it is saved. */
-export async function compactSavedThread(args: { sessionId: string; root: string; session: ProviderSession; focus?: string; isBusy: () => boolean; signal?: AbortSignal }): Promise<CompactOutcome> {
+export async function compactSavedThread(args: { sessionId: string; root: string; session: ProviderSession; focus?: string; cut?: CompactCut; isBusy: () => boolean; signal?: AbortSignal }): Promise<CompactOutcome> {
   const thread = await loadSessionThread(args.sessionId, args.root);
   if (!thread) return { ok: false, reason: 'There is nothing to shorten yet.' };
   const focus = args.focus?.trim() ?? '';
-  const words = await summarise(args.session, thread.messages, focus, args.signal).catch(() => '');
+  const at = args.cut ? cutAt(thread.messages, args.cut) : -1;
+  if (args.cut && at < 0) return { ok: false, reason: CUT_MISSING };
+  const folding = args.cut?.side === 'upTo' ? thread.messages.slice(0, at) : args.cut?.side === 'from'
+    ? (thread.messages[0]?.role === 'system' ? [thread.messages[0], ...thread.messages.slice(at)] : thread.messages.slice(at))
+    : thread.messages;
+  if (args.cut && folding.length < SHORTEST_COMPACTED) return { ok: false, reason: ALREADY_SHORT };
+  const words = await summarise(args.session, folding, focus, args.signal).catch(() => '');
   const first = thread.messages.find((message) => message.role === 'user' && !message.harness)?.content ?? '';
-  const work = buildWorkState(thread.messages);
-  work.userMessages = (await carryPersonMessages(args.root, args.sessionId, thread.messages)).summary;
+  const work = buildWorkState(folding);
+  work.userMessages = (await carryPersonMessages(args.root, args.sessionId, folding)).summary;
   const facts = structuredCompactSummary({ task: first.slice(0, 1_000), workState: work });
-  const compacted = applyLayeredCompact(thread.messages, [facts, focus ? `The person asked to keep: ${focus}` : '', words ? `Summary of the conversation so far:\n${words}` : ''].filter(Boolean).join('\n\n'));
+  const summary = [facts, focus ? `The person asked to keep: ${focus}` : '', words ? `Summary of the conversation so far:\n${words}` : ''].filter(Boolean).join('\n\n');
+  const compacted = applyLayeredCompact(folding, summary, undefined, args.cut ? { keepTail: 0 } : {});
+  const messages = !args.cut ? compacted.messages
+    : args.cut.side === 'upTo' ? [...compacted.messages, ...thread.messages.slice(at)]
+    : [...thread.messages.slice(0, at), ...compacted.messages.filter((message) => message.role !== 'system' || thread.messages[0]?.role !== 'system')];
   const before = estimateThreadTokens(thread.messages);
-  const after = estimateThreadTokens(compacted.messages);
+  const after = estimateThreadTokens(messages);
   if (compacted.layer !== 'summary' || after >= before) return { ok: false, reason: ALREADY_SHORT };
   if (args.isBusy()) return { ok: false, reason: 'The agent started working again, so nothing was changed. Try once more while it works.' };
   // A run that began while the summary was written has saved what it added; that is never overwritten with the older copy.
   if ((await loadSessionThread(args.sessionId, args.root))?.savedAt !== thread.savedAt) return { ok: false, reason: 'The conversation went on meanwhile, so nothing was changed. Try once more.' };
   // A turn that is still there word for word can still be branched from; the ones now in the summary cannot.
   const turnMarks = thread.turnMarks?.flatMap((mark) => {
-    const index = compacted.messages.findIndex((message) => message.role === 'user' && !message.harness && threadDigest(message.content) === mark.digest);
+    const index = messages.findIndex((message) => message.role === 'user' && !message.harness && threadDigest(message.content) === mark.digest);
     return index < 0 ? [] : [{ ...mark, index }];
   });
-  await saveSessionThread({ ...thread, messages: compacted.messages, turnMarks, savedAt: Date.now() });
+  await saveSessionThread({ ...thread, messages, turnMarks, savedAt: Date.now() });
+  void loadUserHooks(args.root).then((hooks) => runPostCompactHooks(hooks, { root: args.root, runId: args.sessionId, source: 'manual' })).catch(() => undefined);
   return { ok: true, before, after, byModel: Boolean(words) };
 }

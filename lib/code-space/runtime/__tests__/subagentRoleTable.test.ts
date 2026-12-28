@@ -9,7 +9,7 @@ describe('the subagent role table (Phase 4)', () => {
       'explorer', 'critic', 'docs-reader', 'planner', 'refactorer', 'ui-reviewer', 'security-reviewer', 'integration-owner',
     ]);
     expect(MODEL_SPAWN_ROLES).toEqual(['explorer', 'critic', 'docs-reader', 'test-writer', 'verifier']);
-    expect(ROLE_DEFINITIONS['test-writer'].writeTools).toEqual(['edit_file', 'create_files', 'run_command']);
+    expect(ROLE_DEFINITIONS['test-writer'].writeTools).toEqual(['edit_file', 'edit_notebook', 'create_files', 'run_command']);
     expect(ROLE_DEFINITIONS.verifier.writeTools).toEqual(['run_command']);
     expect(ROLE_DEFINITIONS.critic.criticVerdict).toBe(true);
   });

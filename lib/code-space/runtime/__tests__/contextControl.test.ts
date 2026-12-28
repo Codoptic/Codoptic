@@ -81,6 +81,30 @@ describe('/compact between runs', () => {
     expect((await loadSessionThread('s', dir))!.messages).toHaveLength(long().length);
     expect(await compactSavedThread({ sessionId: 's', root: dir, session, isBusy: () => false })).toMatchObject({ ok: true, byModel: false });
   });
+
+  it('shortens up to a message and keeps that message and what follows word for word', async () => {
+    await save(long());
+    vi.mocked(chatTurnWithTools).mockResolvedValue({ text: 'The login page uses a cookie.', toolCalls: [], stopReason: 'end_turn' } as AssistantTurn);
+    const outcome = await compactSavedThread({ sessionId: 's', root: dir, session, cut: { side: 'upTo', role: 'user', text: 'Now add a logout button.' }, isBusy: () => false });
+    expect(outcome).toMatchObject({ ok: true });
+    const kept = (await loadSessionThread('s', dir, 3))!;
+    const text = kept.messages.map((message) => message.content).join('\n');
+    expect(text).toContain('Now add a logout button.');
+    expect(text).toContain('Added it.');
+    expect(kept.messages.at(-1)?.content).toBe('Added it.');
+    expect(kept.messages.length).toBeLessThan(long().length);
+  });
+
+  it('shortens from a message and keeps what came before it word for word', async () => {
+    await save(long());
+    vi.mocked(chatTurnWithTools).mockResolvedValue({ text: 'The login page uses a cookie.', toolCalls: [], stopReason: 'end_turn' } as AssistantTurn);
+    const outcome = await compactSavedThread({ sessionId: 's', root: dir, session, cut: { side: 'from', role: 'user', text: 'Build the login page.' }, isBusy: () => false });
+    expect(outcome).toMatchObject({ ok: true });
+    const kept = (await loadSessionThread('s', dir, 3))!;
+    expect(kept.messages[0]?.content).toBe('Rules.');
+    expect(kept.messages.some((message) => message.harness === 'note')).toBe(true);
+    expect(kept.messages.length).toBeLessThan(long().length);
+  });
 });
 
 describe('/compact when a message is sent meanwhile', () => {

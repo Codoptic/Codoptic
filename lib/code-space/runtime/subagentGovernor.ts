@@ -3,7 +3,7 @@ import type { SubagentRole } from './subagentRunner';
 import type { GovernedWorkPackage, RolePolicy, SubagentDeliverable } from './coworkingTypes';
 import type { WorkGraph, WorkPackage } from './agentOrchestrator';
 
-const READ_TOOLS = ['run_script', 'read_file', 'list_files', 'glob', 'search_text', 'semantic_search', 'repo_map', 'dependency_trace', 'lsp', 'git_status', 'git_diff', 'read_artifact', 'grep_artifact'];
+const READ_TOOLS = ['run_script', 'read_file', 'list_files', 'glob', 'search_text', 'semantic_search', 'repo_map', 'dependency_trace', 'lsp', 'git_status', 'git_diff', 'git_blame', 'git_log', 'git_show', 'worktree_list', 'knowledge_graph', 'read_artifact', 'grep_artifact'];
 const WEB_TOOLS = ['research_web', 'web_search', 'fetch_url'];
 const REVIEW_TOOLS = [...READ_TOOLS, 'run_command', 'browser_open', 'browser_screenshot', 'browser_console'];
 
@@ -11,7 +11,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   planner: {
     role: 'planner',
     allowedTools: [...READ_TOOLS, ...WEB_TOOLS, 'harness_context'],
-    forbiddenTools: ['edit_file', 'restore_checkpoint'],
+    forbiddenTools: ['edit_file', 'edit_notebook', 'restore_checkpoint'],
     expectedOutputs: ['status', 'evidence', 'handoffNotes', 'confidence'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['ambiguous scope', 'missing product decision', 'dependency conflict'],
@@ -20,7 +20,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   explorer: {
     role: 'explorer',
     allowedTools: READ_TOOLS,
-    forbiddenTools: ['edit_file', 'run_command'],
+    forbiddenTools: ['edit_file', 'edit_notebook', 'run_command'],
     expectedOutputs: ['status', 'evidence', 'handoffNotes', 'confidence'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['missing files', 'unreadable dependency'],
@@ -29,7 +29,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   critic: {
     role: 'critic',
     allowedTools: READ_TOOLS,
-    forbiddenTools: ['edit_file'],
+    forbiddenTools: ['edit_file', 'edit_notebook'],
     expectedOutputs: ['status', 'evidence', 'blockers', 'confidence'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['unreviewed risk', 'partial implementation'],
@@ -38,7 +38,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   'docs-reader': {
     role: 'docs-reader',
     allowedTools: [...READ_TOOLS, ...WEB_TOOLS, 'harness_context'],
-    forbiddenTools: ['edit_file'],
+    forbiddenTools: ['edit_file', 'edit_notebook'],
     expectedOutputs: ['status', 'evidence', 'handoffNotes'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['conflicting docs', 'missing instructions'],
@@ -46,7 +46,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   },
   'test-writer': {
     role: 'test-writer',
-    allowedTools: [...READ_TOOLS, 'edit_file', 'run_command'],
+    allowedTools: [...READ_TOOLS, 'edit_file', 'edit_notebook', 'run_command'],
     forbiddenTools: ['restore_checkpoint'],
     expectedOutputs: ['status', 'changedFiles', 'evidence', 'validationRequested'],
     maxAutonomy: 'auto_safe_tools',
@@ -56,7 +56,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   verifier: {
     role: 'verifier',
     allowedTools: REVIEW_TOOLS,
-    forbiddenTools: ['edit_file', 'restore_checkpoint'],
+    forbiddenTools: ['edit_file', 'edit_notebook', 'restore_checkpoint'],
     expectedOutputs: ['status', 'evidence', 'blockers', 'validationRequested'],
     maxAutonomy: 'auto_safe_tools',
     escalationTriggers: ['validation cannot run', 'same failure repeated'],
@@ -64,7 +64,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   },
   implementer: {
     role: 'implementer',
-    allowedTools: [...READ_TOOLS, 'edit_file', 'run_command'],
+    allowedTools: [...READ_TOOLS, 'edit_file', 'edit_notebook', 'run_command'],
     forbiddenTools: ['restore_checkpoint'],
     expectedOutputs: ['status', 'changedFiles', 'evidence', 'handoffNotes'],
     maxAutonomy: 'auto_safe_tools',
@@ -74,7 +74,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   refactorer: {
     role: 'refactorer',
     allowedTools: READ_TOOLS,
-    forbiddenTools: ['edit_file'],
+    forbiddenTools: ['edit_file', 'edit_notebook'],
     expectedOutputs: ['status', 'evidence', 'blockers', 'handoffNotes'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['large blast radius', 'public API change'],
@@ -83,7 +83,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   'ui-reviewer': {
     role: 'ui-reviewer',
     allowedTools: REVIEW_TOOLS,
-    forbiddenTools: ['edit_file'],
+    forbiddenTools: ['edit_file', 'edit_notebook'],
     expectedOutputs: ['status', 'evidence', 'blockers'],
     maxAutonomy: 'auto_safe_tools',
     escalationTriggers: ['missing browser evidence', 'accessibility regression'],
@@ -92,7 +92,7 @@ export const ROLE_POLICIES: Record<SubagentRole, RolePolicy> = {
   'security-reviewer': {
     role: 'security-reviewer',
     allowedTools: READ_TOOLS,
-    forbiddenTools: ['edit_file', 'run_command'],
+    forbiddenTools: ['edit_file', 'edit_notebook', 'run_command'],
     expectedOutputs: ['status', 'evidence', 'blockers'],
     maxAutonomy: 'suggest_only',
     escalationTriggers: ['secret exposure', 'unsafe command', 'permission expansion'],

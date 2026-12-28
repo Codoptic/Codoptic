@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { redactSecretText } from '@/lib/security/secrets';
-import { listAllProjectFilesFresh, safeReadTextFile } from './repoMap';
+import { isSecretFilePath, listAllProjectFilesFresh, safeReadTextFile } from './repoMap';
 import { scanProjectAgents } from './customAgents';
 import { scanProjectCommands } from './customCommands';
 import { scanProjectSkills } from './skillLoader';
@@ -35,12 +35,12 @@ export class InstructionLoader {
     const loaded: LoadedInstruction[] = [];
     for (const [index, file] of INSTRUCTION_FILES.entries()) {
       const content = await safeReadTextFile(root, file);
-      if (content) loaded.push(toInstruction(file, 3 + index, content));
+      if (content) loaded.push(...(await withImports(root, file, 3 + index, content)));
     }
     // `.cursor/rules` is a directory of *.mdc / *.md rule files, not a file; the single-file read above misses it.
     for (const file of await listCursorRules(root)) {
       const content = await safeReadTextFile(root, file);
-      if (content) loaded.push(toInstruction(file, 20, content));
+      if (content) loaded.push(...(await withImports(root, file, 20, content)));
     }
     // Project skill files join the trust unit: a change to one re-asks for trust, like a change to an instruction file.
     for (const skill of (await scanProjectSkills(root)).files) {
@@ -59,7 +59,7 @@ export class InstructionLoader {
     // the model is not told about them as top-level instructions.
     for (const file of await listNestedInstructionFiles(root)) {
       const content = await safeReadTextFile(root, file);
-      if (content) loaded.push({ ...toInstruction(file, 30, content), kind: 'skill' });
+      if (content) loaded.push(...(await withImports(root, file, 30, content)).map((item) => ({ ...item, kind: 'skill' as const })));
     }
     if (!loaded.length) return loaded;
     const trusted = await isWorkspaceTrusted(root, instructionHash(loaded));
@@ -134,10 +134,37 @@ export async function loadNestedInstructions(root: string, relativePath: string,
       // Marked only once read: a file that could not be read yet is tried again on the next read (audit H3).
       if (!content) continue;
       seen.add(file);
-      found.push(toInstruction(file, 30 + depth, content));
+      found.push(...(await withImports(root, file, 30 + depth, content)));
     }
   }
   return found;
+}
+
+const IMPORT_LINE = /(^|[\s([{"'])@((?:\.\.?\/)?(?:[\w.-]+\/)*[\w.-]+\.[\w.-]+)/g;
+const MAX_IMPORTS = 16;
+const MAX_IMPORT_DEPTH = 5;
+
+/** Claude-style `@path` imports. Only files inside the project are read, and a secret file is left out. */
+async function withImports(root: string, filePath: string, precedence: number, content: string, seen = new Set<string>(), depth = 0): Promise<LoadedInstruction[]> {
+  seen.add(filePath);
+  const extras: LoadedInstruction[] = [];
+  let expanded = content;
+  if (depth < MAX_IMPORT_DEPTH) {
+    const matches = [...content.matchAll(IMPORT_LINE)];
+    for (const match of matches) {
+      if (extras.length >= MAX_IMPORTS) break;
+      const named = match[2]!;
+      const from = path.posix.dirname(filePath.replace(/\\/g, '/'));
+      const relative = path.posix.normalize(path.posix.join(from === '.' ? '' : from, named));
+      if (!relative || relative.startsWith('..') || path.isAbsolute(relative) || isSecretFilePath(relative) || seen.has(relative)) continue;
+      const imported = await safeReadTextFile(root, relative);
+      if (!imported) continue;
+      const nested = await withImports(root, relative, precedence, imported, seen, depth + 1);
+      extras.push(...nested.map((item) => ({ ...item, kind: 'skill' as const })));
+      expanded = expanded.replace(match[0], `${match[1] ?? ''}\n\n--- ${relative} ---\n${nested[0]?.content ?? imported}\n`);
+    }
+  }
+  return [toInstruction(filePath, precedence, expanded), ...extras];
 }
 
 function toInstruction(filePath: string, precedence: number, content: string): LoadedInstruction {

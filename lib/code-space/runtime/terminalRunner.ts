@@ -40,11 +40,16 @@ export function clampCommandTimeout(value?: number, max: number = MAX_COMMAND_TI
 }
 
 /** Resolve a command's cwd and refuse any that leaves the project root. */
-export function resolveCommandCwd(root: string, cwd?: string): string | null {
+export function resolveCommandCwd(root: string, cwd?: string, extraDirs: readonly string[] = []): string | null {
   const base = path.resolve(root);
   if (!cwd) return base;
   const target = path.resolve(base, cwd);
-  return target === base || target.startsWith(`${base}${path.sep}`) ? target : null;
+  if (target === base || target.startsWith(`${base}${path.sep}`)) return target;
+  for (const dir of extraDirs) {
+    const extra = path.resolve(dir);
+    if (target === extra || target.startsWith(`${extra}${path.sep}`)) return target;
+  }
+  return null;
 }
 
 /**
@@ -101,7 +106,7 @@ function groupCpuSeconds(pid: number | undefined): Promise<number | undefined> {
 }
 
 export class TerminalRunner {
-  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; tempDir?: string } = {}): Promise<TerminalRunResult> {
+  async run(command: TerminalCommand, root: string, signal?: AbortSignal, options: { allowRisky?: boolean; sandbox?: boolean; protectProject?: boolean; readOnlyProject?: boolean; offline?: boolean; tempDir?: string; extraDirs?: readonly string[] } = {}): Promise<TerminalRunResult> {
     return this.runStreaming(command, root, undefined, signal, options);
   }
 
@@ -117,6 +122,7 @@ export class TerminalRunner {
       readOnlyProject?: boolean;
       offline?: boolean;
       tempDir?: string;
+      extraDirs?: readonly string[];
       onSpawn?: (pid: number) => void;
       /**
        * At its time limit the command is not killed: the call returns with status 'running' and the process keeps going
@@ -131,6 +137,8 @@ export class TerminalRunner {
        * piped through tail, a build), is left to finish or to reach the limit.
        */
       detachWhenQuiet?: { afterMs: number; quietMs: number };
+      /** The person asked to send this command to the background (Ctrl+B). */
+      detachNow?: AbortSignal;
     } = {},
   ): Promise<TerminalRunResult> {
     const startedAt = Date.now();
@@ -161,7 +169,7 @@ export class TerminalRunner {
     }
 
     if (options.tempDir) await mkdir(options.tempDir, { recursive: true, mode: 0o700 }).catch(() => undefined);
-    const cwd = resolveCommandCwd(root, command.cwd);
+    const cwd = resolveCommandCwd(root, command.cwd, options.extraDirs);
     if (!cwd) {
       return {
         command: displayCommand,
@@ -241,11 +249,20 @@ export class TerminalRunner {
         limit = setTimeout(kill, Math.max(0, detach.maxTotalMs - (Date.now() - startedAt)));
         limit.unref?.();
       };
+      let settled = false;
       let limit: NodeJS.Timeout | undefined = setTimeout(() => {
         const detach = options.detachOnTimeout;
         if (!detach) return kill();
         handOver(detach);
       }, timeoutMs);
+      const onDetachNow = () => {
+        if (settled || detached || !options.detachOnTimeout) return;
+        handOver(options.detachOnTimeout);
+      };
+      if (options.detachNow) {
+        if (options.detachNow.aborted) onDetachNow();
+        else options.detachNow.addEventListener('abort', onDetachNow, { once: true });
+      }
       let quietTimer: NodeJS.Timeout | undefined;
       const quiet = options.detachOnTimeout && options.detachWhenQuiet ? options.detachWhenQuiet : undefined;
       let cpuBefore: number | undefined;
@@ -283,6 +300,7 @@ export class TerminalRunner {
       // After the shell exits, output still arriving (a large buffer draining) restarts the grace period,
       // so only a pipe that stays quiet is treated as held by a background process.
       let exitCode: number | null | undefined;
+      let orphanTimer: NodeJS.Timeout | undefined;
       const armOrphanTimer = () => {
         if (exitCode === undefined || settled) return;
         if (orphanTimer) clearTimeout(orphanTimer);
@@ -298,8 +316,6 @@ export class TerminalRunner {
         armOrphanTimer();
       });
 
-      let settled = false;
-      let orphanTimer: NodeJS.Timeout | undefined;
       const seconds = () => ((Date.now() - startedAt) / 1000).toFixed(1);
       const finish = (code: number | null, orphaned: boolean) => {
         if (settled) return;

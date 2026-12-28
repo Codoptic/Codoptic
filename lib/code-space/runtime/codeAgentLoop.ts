@@ -2,7 +2,7 @@ import { withToday } from './today';
 import { isFallingAsleep } from './tools/waitTool';
 import { pageHeld } from '@/lib/browser-bridge/session';
 import { loadWake } from './wakes/store';
-import { withoutRepeats } from './repeatedReply';
+import { withoutExactRepeats, withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
@@ -48,6 +48,8 @@ import { allocateContextBudget, ContextOverflowError, isContextLimitError, learn
 import { formatMemoryContext, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
+import { refreshRunSkills } from './skillLoader';
+import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
@@ -59,9 +61,9 @@ import { clip } from './tools/shared';
 import { finishRequested } from './finishRequest';
 import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival } from './steerQueue';
 import { noteShownText } from './streamedText';
-import { MAX_STOP_BLOCKS, matcherCovers, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks } from './userHooks';
+import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
-import { loadJournal } from './loopJournal/store';
+import { changeJournal, loadJournal } from './loopJournal/store';
 import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
 import { callIdentity, duplicateToolCallIds } from './toolCallIdentity';
@@ -96,6 +98,11 @@ const PARALLEL_SAFE_TOOLS = new Set([
   'lsp',
   'git_status',
   'git_diff',
+  'git_blame',
+  'git_log',
+  'git_show',
+  'worktree_list',
+  'knowledge_graph',
   'read_artifact',
   'grep_artifact',
   'semantic_search',
@@ -137,11 +144,11 @@ export interface CodeAgentLoopOptions {
   task?: string;
   /** The durable mission record this run keeps current. Its block is re-read after every compaction and on resume. */
   mission?: { projectRoot: string; missionId: string; limits?: MissionLimits };
-  /** Hold a successful completion back, once, until a check has passed since the last edit. Default on; helper subagents turn it off. */
+  /** Hold a successful completion back, once, until a check has passed since the last edit. Default on, including helper subagents. */
   evidenceGate?: boolean;
   /**
    * The run ends only through attempt_completion (or a question to the user, or a pause). A reply with no tool call is sent back,
-   * up to twice in a row, instead of ending the run. Code mode sets it: there a text-only reply is a model narrating its next step
+   * twice in a row for the main run, and for a helper until it finishes or its turns run out, instead of ending the run. Code mode sets it: there a text-only reply is a model narrating its next step
    * ("Let me write SPEC.md.") and stopping, not a finished answer. Ask and plan modes answer in text and leave it off.
    */
   requireCompletionCall?: boolean;
@@ -230,7 +237,7 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
 /** Fractions of the hard limit a request is shrunk to after each overflow (audit H5). */
 const OVERFLOW_SHRINK_STEPS: readonly number[] = [0.85, 0.7, 0.5, 0.35];
 
-const EDIT_TOOLS = new Set(['edit_file', 'create_files', 'apply_patch']);
+const EDIT_TOOLS = new Set(['edit_file', 'edit_notebook', 'create_files', 'apply_patch']);
 
 /** Output tokens beyond what a turn shows (text and tool inputs) at which its thinking is taken to be running away. */
 export const HIDDEN_THINKING_LIMIT = 6_000;
@@ -376,6 +383,23 @@ export class CodeAgentLoop {
     }
     if (blocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { event, blocks });
     if (check.notice) await ctx.emitRuntime('hook.notice', { event, message: check.notice });
+    return { block: false };
+  }
+
+  /** A TaskCompleted hook may send the run back to work, capped like a Stop hook. Helpers finish through SubagentStop. */
+  private async taskCompletedGate(ctx: CodeAgentContext, summary: string, success: boolean): Promise<{ block: true; reason: string } | { block: false }> {
+    if (ctx.isSubagent || !ctx.userHooks?.hooks?.TaskCompleted?.length) return { block: false };
+    const blocks = ctx.taskHookBlocks ?? 0;
+    const check = blocks < MAX_STOP_BLOCKS
+      ? await runTaskCompletedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, summary, success, taskHookActive: blocks > 0 })
+      : { block: false as const, notice: undefined };
+    if (check.block) {
+      ctx.taskHookBlocks = blocks + 1;
+      await ctx.emitRuntime('hook.stop_blocked', { event: 'TaskCompleted', reason: check.reason, attempt: ctx.taskHookBlocks, of: MAX_STOP_BLOCKS });
+      return { block: true, reason: check.reason ?? 'a TaskCompleted hook blocked this' };
+    }
+    if (blocks >= MAX_STOP_BLOCKS) await ctx.emitRuntime('hook.stop_limit', { event: 'TaskCompleted', blocks });
+    if (check.notice) await ctx.emitRuntime('hook.notice', { event: 'TaskCompleted', message: check.notice });
     return { block: false };
   }
 
@@ -673,17 +697,42 @@ export class CodeAgentLoop {
   private personSpokeAt?: number;
   /** The run was already sent back once although the person wrote after the round was decided. */
   private heldPastPerson = false;
+  /** A helper was already told that its own journal is open. */
+  private helperJournalTold = false;
 
   /**
-   * What the loop journal still holds open for this run, or null. A helper keeps no journal. The person's word outranks an
+   * What the loop journal still holds open for this run, or null. A helper keeps its own journal under journalId. The person's word outranks an
    * earlier decision: once they have written after it (a question, or "stop"), the run is reminded once and may then end.
    */
-  private async journalHold(ctx: CodeAgentContext): Promise<string | null> {
-    if (!ctx.sessionId || ctx.isSubagent) return null;
+  /** Opens a helper's own journal once it has worked as long as a run that becomes a mission. */
+  private async openHelperJournal(ctx: CodeAgentContext, turnsUsed: number): Promise<void> {
+    if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= 8)) return;
+    // Execute, Test and Revalidate need a command this helper ran. A helper that cannot run one would be held forever.
+    if (ctx.allowedToolNames && !ctx.allowedToolNames.has('run_command')) return;
+    let opened = false;
+    await changeJournal(ctx.journalId, (journal) => {
+      if (journal.rounds.length) return;
+      const now = Date.now();
+      journal.rounds.push({ n: 1, startedAt: now, entries: [] });
+      journal.updatedAt = now;
+      opened = true;
+    });
+    if (opened && !this.helperJournalTold) {
+      this.helperJournalTold = true;
+      this.messages.push({ role: 'user', harness: 'note', content: 'Round 1 of your loop journal is already open. Call loop_journal with do "next", record each stage with evidence, and decide only after Revalidate. This helper cannot finish until the journal records a complete round.' });
+    }
+  }
+
+  private async journalHold(ctx: CodeAgentContext, turnsUsed = 0): Promise<string | null> {
+    const journalKey = ctx.journalId ?? ctx.sessionId;
+    if (!journalKey) return null;
     this.personSpokeAt ??= ctx.goesOnByItself ? 0 : ctx.runStartedAt ?? 0;
-    const journal = await loadJournal(ctx.sessionId);
+    await this.openHelperJournal(ctx, turnsUsed);
+    const journal = await loadJournal(journalKey);
     const note = loopHoldNote(journal);
-    if (!note || (journal.rounds.at(-1)?.entries.at(-1)?.at ?? 0) >= this.personSpokeAt) return note;
+    const round = journal.rounds.at(-1);
+    const lastAt = round?.entries.at(-1)?.at ?? round?.startedAt ?? 0;
+    if (!note || lastAt >= this.personSpokeAt) return note;
     if (this.heldPastPerson) return null;
     this.heldPastPerson = true;
     return `${note} The person has written since. If they asked you to stop, finish now. If they only asked something, answer it, then go on with the next round, or call wait_for to pick it up later.`;
@@ -919,7 +968,8 @@ export class CodeAgentLoop {
           workState: afresh ? { ...work, lastNote: '' } : work,
         });
         // The person's messages and the task list are in the summary already: a second copy of them grew with every compaction.
-        const journal = ctx.isSubagent || !ctx.sessionId ? '' : journalDigest(await loadJournal(ctx.sessionId));
+        const journalKey = ctx.journalId ?? ctx.sessionId;
+        const journal = !journalKey ? '' : journalDigest(await loadJournal(journalKey));
         const kept = [journal, focus ? `The person asked to keep: ${focus}` : ''].filter(Boolean).join('\n\n');
         const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
@@ -943,6 +993,7 @@ export class CodeAgentLoop {
           this.messages.push(...tail);
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
+          void runPostCompactHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, source: focus !== undefined ? 'manual' : 'auto' }).catch(() => undefined);
           this.summaryFloor = Math.ceil(estimateThreadTokens(this.messages) * countRatio * 1.1);
         }
       }
@@ -966,7 +1017,13 @@ export class CodeAgentLoop {
         });
       }
 
-      opts.budget.recordTurn();
+      if (ctx.liveSkills && ctx.root) {
+        const loaded = await new InstructionLoader().loadProjectInstructions(ctx.root).catch(() => null);
+        if (loaded && (await refreshRunSkills(ctx, loaded).catch(() => false))) {
+          const listed = formatSkillCatalog(listSkillCatalog('code', ctx.diskSkills ?? []));
+          this.messages.push({ role: 'user', harness: 'note', content: listed ? `The skills this run may use have changed. Call read_skill before applying one:\n${listed}` : 'The skills this run may use have changed. None are listed now.' });
+        }
+      }
       // Each overflow shrinks the thread and tries again, until a step fits or the four steps are spent (audit H5).
       let turn: AssistantTurn | undefined;
       // While a file is being written as plain replies (create_files with more: true), the model is offered no tools.
@@ -1081,6 +1138,7 @@ export class CodeAgentLoop {
           // The provider said the request was too long, so the current turn's own results must shrink too.
           fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
           opts.budget.recordTurn();
+          await this.openHelperJournal(ctx, opts.budget.turnsUsed);
           attemptTools = ctx.longWrite || lastWord ? [] : tools;
         }
       }
@@ -1091,6 +1149,9 @@ export class CodeAgentLoop {
       }
 
       this.transientTurnRetries = 0;
+      // A turn is a reply that arrived. A provider failure that is asked again is not work, so it does not push a short run into a mission.
+      opts.budget.recordTurn();
+      await this.openHelperJournal(ctx, opts.budget.turnsUsed);
       // Overflows are counted within one request: a reply that got through means the thread fits again (audit H5).
       this.contextPruneCount = 0;
       // A long reply that ended inside the time earns half the cut back, so one overrun does not shrink the rest of the run. That
@@ -1240,8 +1301,8 @@ export class CodeAgentLoop {
           continue;
         }
         // The loop journal's own decision says the loop goes on: a reply without a tool call does not finish it, however often.
-        const held = opts.requireCompletionCall && !ctx.isSubagent && (turn.stopReason === 'end_turn' || (!turn.text.trim() && turn.stopReason !== 'refusal')) && !opts.budget.turnsExhausted()
-          ? await this.journalHold(ctx)
+        const held = opts.requireCompletionCall && (turn.stopReason === 'end_turn' || (!turn.text.trim() && turn.stopReason !== 'refusal')) && !opts.budget.turnsExhausted()
+          ? await this.journalHold(ctx, opts.budget.turnsUsed)
           : null;
         if (held) {
           this.mustAct = true;
@@ -1250,28 +1311,31 @@ export class CodeAgentLoop {
         }
         // A reply without a tool call does not end a run that must finish through attempt_completion: models narrate the next step
         // ("Now I have the picture. Let me write SPEC.md.") and stop, and the run used to end there having written nothing (re-bench r1,
-        // writer-score phase A: 13 reads, 247 s, empty SPEC.md). Structural, not a phrase match: any such reply goes back, twice in a row at most.
+        // writer-score phase A: 13 reads, 247 s, empty SPEC.md). Structural, not a phrase match: any such reply goes back. The main run
+        // gets two send-backs in a row; a helper is sent back until it finishes or its turns run out, so a long helper task is not ended by narrated next steps.
         if (
           opts.requireCompletionCall &&
-          (turn.stopReason === 'end_turn' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
-          !ctx.isSubagent &&
-          this.textOnlyTurnBacks < 2 &&
+          (turn.stopReason === 'end_turn' || turn.stopReason === 'max_tokens' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
+          (ctx.isSubagent || this.textOnlyTurnBacks < 2) &&
           !opts.budget.turnsExhausted()
         ) {
           this.textOnlyTurnBacks += 1;
           // The next reply is asked for as a tool call, so the same text is not sent back again.
           this.mustAct = true;
+          const finish = opts.finalTool?.name ?? 'attempt_completion';
           this.messages.push({
             role: 'user',
             harness: 'note',
             content: [
               'Your reply called no tool, so nothing was done and the run has not finished.',
               'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
-              'If the task is finished, call attempt_completion with your summary; for a question, put the full answer in the summary.',
-              // The page waits for the person: they are asked there, not in the chat.
-              pageHeld(ctx.runId)
-                ? 'If the open page needs the person (a code, password, check or payment), call user_browser with action "hand_over", its tab, and text saying what to do.'
-                : 'If you need the user to decide something, call ask_clarifying_questions.',
+              `If the task is finished, call ${finish} with your summary; for a question, put the full answer in the summary.`,
+              // Helpers report to the main agent; they do not ask the person.
+              ctx.isSubagent
+                ? `If you are blocked, call ${finish} with success false and say what is missing.`
+                : pageHeld(ctx.runId)
+                  ? 'If the open page needs the person (a code, password, check or payment), call user_browser with action "hand_over", its tab, and text saying what to do.'
+                  : 'If you need the user to decide something, call ask_clarifying_questions.',
             ].join(' '),
           });
           continue;
@@ -1284,6 +1348,11 @@ export class CodeAgentLoop {
           const stopped = await this.stopHookGate(ctx, turn.text, true);
           if (stopped.block) {
             this.messages.push({ role: 'user', harness: 'note', content: `A Stop hook sent this run back to work: ${stopped.reason}\nFix that, then finish again.` });
+            continue;
+          }
+          const tasked = await this.taskCompletedGate(ctx, turn.text, true);
+          if (tasked.block) {
+            this.messages.push({ role: 'user', harness: 'note', content: `A TaskCompleted hook sent this run back to work: ${tasked.reason}\nFix that, then finish again.` });
             continue;
           }
         }
@@ -1523,13 +1592,17 @@ export class CodeAgentLoop {
     const tail = holds.split('\n').slice(-6).join('\n').trimEnd();
     // What is already written, so a continuation does not start the document again (re-bench sys15).
     const outline = isMarkdownPath(write.path) ? outlineNote(holds) : '';
-    notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+    const repeated = this.fileRepeated ? 'That reply was stopped because it repeated the same lines; the first copy was kept. ' : '';
+    this.fileRepeated = false;
+    notes.push(`${cut ? 'That reply reached the length limit; its complete lines were kept. ' : ''}${repeated}${write.path} now has ${lines} lines and ends with:\n${tail || '(nothing yet)'}\n\n${outline ? `${outline}\n\n` : ''}Continue it from exactly there, in plain text: do not repeat what is written, and add no commentary. If the file is already complete, reply with only the line ${LONG_WRITE_END}. End the reply that finishes the file with the line ${LONG_WRITE_END}.${write.queue?.length ? ` Still to follow after it: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
   }
 
   /** The last reply was stopped for talking past LONG_TALK_CHARS, and how many were in a row. */
   private talkedTooLong = false;
   /** That reply was stopped because its end only repeated the same lines. */
   private repeating = false;
+  /** A file being written repeated the same lines. The first copy stays in the file, and the write goes on. */
+  private fileRepeated = false;
   /** The next reply must be a tool call: the last one was stopped for not making one. */
   private mustAct = false;
   /** The failed checks last shown to the model, and how many replies in a row called no tool after that. */
@@ -1572,6 +1645,7 @@ export class CodeAgentLoop {
     let acting = false;
     this.talkedTooLong = false;
     this.repeating = false;
+    this.fileRepeated = false;
     // Asked for in words, the next reply could talk again. A run that may answer in words is never forced.
     const mustAct = this.mustAct && tools.length > 0;
     this.mustAct = false;
@@ -1622,8 +1696,9 @@ export class CodeAgentLoop {
               });
             }
           } else if (ctx.isSubagent) {
-            // A helper's narration is not the conversation: show it as a status line only. Not at every token: each line is saved, and
-            // one run with testers wrote 26,566 of them while the model waited (re-eve1).
+            // The helper pane reads these as chat. The main feed still gets a throttled status line: each line is saved, and
+            // one run with testers wrote 26,566 of them while the model waited (re-eve1). helperContext keeps the deltas off the main chat.
+            await ctx.emit({ type: 'text_delta', delta: first ? event.delta.trimStart() : event.delta, newMessage: first || undefined });
             const sentence = Date.now() - saidAt >= HELPER_LINE_MS && latestProgressSentence(streamedText);
             if (sentence) {
               saidAt = Date.now();
@@ -1638,12 +1713,14 @@ export class CodeAgentLoop {
           }
           // A file written out as plain text is work, not talk, whether or not create_files asked for it first.
           if (!acting && streamedText.length > talkLimit && !streamedText.includes(LONG_WRITE_START)) enough.abort();
-          // A named file may hold the same line many times. Anything else that only repeats itself is stuck, however often it was stopped before.
-          else if (!acting && !ctx.longWrite?.path && (tools.length || ctx.longWrite) && streamedText.length - checkedAt >= 400) {
+          // A named file may hold similar lines (`export` after `export`), so only an exact copy of the same lines stops it.
+          // Anything else that only repeats itself is stuck, however often it was stopped before.
+          else if (!acting && (tools.length || ctx.longWrite) && streamedText.length - checkedAt >= 400) {
             checkedAt = streamedText.length;
-            const kept = withoutRepeats(streamedText);
+            const kept = ctx.longWrite?.path ? withoutExactRepeats(streamedText) : withoutRepeats(streamedText);
             if (kept !== undefined) {
-              this.repeating = true;
+              if (ctx.longWrite?.path) this.fileRepeated = true;
+              else this.repeating = true;
               streamedText = kept;
               enough.abort();
               break;
@@ -1675,7 +1752,7 @@ export class CodeAgentLoop {
       if (!enough.signal.aborted || signal?.aborted) throw err;
       this.talkedTooLong = true;
     }
-    if (this.repeating) this.talkedTooLong = true;
+    if (this.repeating || this.fileRepeated) this.talkedTooLong = true;
     if (this.talkedTooLong) {
       finalTurn = { text: streamedText, toolCalls: [], stopReason: 'end_turn' };
       this.mustAct = Boolean(opts.requireCompletionCall);
@@ -1691,12 +1768,12 @@ export class CodeAgentLoop {
       provider: answered?.provider ?? (this.talkedTooLong ? this.lastTurnStats?.provider : undefined) ?? opts.session.id,
       model: answered?.servedBy ?? answered?.model ?? (this.talkedTooLong ? this.lastTurnStats?.model : undefined) ?? opts.session.model,
     };
-    if (!ctx.isSubagent && !ctx.longWrite) {
-      // A provider that does not stream deltas still gets its text shown once.
+    if (!ctx.longWrite) {
+      // A provider that does not stream deltas still gets its text shown once. Helpers show it in their own pane.
       if (!streamedText.trim() && finalTurn.text.trim()) {
         await ctx.emit({ type: 'text_delta', delta: finalTurn.text.trim(), newMessage: true });
       }
-      noteShownText(ctx.emit, streamedText.trim() ? streamedText : finalTurn.text);
+      if (!ctx.isSubagent) noteShownText(ctx.emit, streamedText.trim() ? streamedText : finalTurn.text);
     }
     return finalTurn;
   }
@@ -1709,7 +1786,7 @@ export class CodeAgentLoop {
     const toolResults: ChatMessage['toolResults'] = [];
     let completion: CodeAgentLoopResult | null = null;
     const tools = opts.tools ?? CODE_MODE_TOOL_SPECS;
-    const canMutateSource = tools.some((tool) => ['edit_file', 'create_files', 'create_directory', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(tool.name));
+    const canMutateSource = tools.some((tool) => ['edit_file', 'edit_notebook', 'create_files', 'create_directory', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(tool.name));
     // Root Cause vs Logic (H15): when the model hit max_tokens mid tool call, the cut-off JSON was
     // parsed to {} and executed (edit_file {} or run_command with no command). Never execute calls
     // from a truncated turn; tell the model to retry with smaller output instead.
@@ -1765,11 +1842,18 @@ export class CodeAgentLoop {
           });
           continue;
         }
-        if (call.name === 'attempt_completion') {
+        if (call.name === 'attempt_completion' || call.name === 'record_verdict' || call.name === 'report_findings' || call.name === 'rule_on_findings') {
           // The journal's own decision holds the run open: an attempt to finish is answered with what is still open.
-          const held = await this.journalHold(ctx);
+          const held = await this.journalHold(ctx, opts.budget.turnsUsed);
           if (held) {
-            toolResults.push({ toolCallId: call.id, isError: true, content: `Cannot complete yet. ${held}` });
+            const cannot = call.name === 'attempt_completion' ? 'Cannot complete yet' : call.name === 'record_verdict' ? 'Cannot record a verdict yet' : 'Cannot finish this review yet';
+            toolResults.push({ toolCallId: call.id, isError: true, content: `${cannot}. ${held}` });
+            continue;
+          }
+          if (call.name !== 'attempt_completion') {
+            const done = await this.runOneCall(call, ctx, opts, prefetched, salvage);
+            toolResults.push({ toolCallId: call.id, content: done.result.content, isError: done.result.isError, ...(done.result.refused ? { refused: done.result.refused } : {}) });
+            ctx.goalEvidence?.note(call, { content: done.result.content, isError: done.result.isError }, ctx.ledger);
             continue;
           }
           const pendingSyntax = ctx.autonomy === 'suggest_only'
@@ -1931,6 +2015,15 @@ export class CodeAgentLoop {
             });
             continue;
           }
+          const tasked = await this.taskCompletedGate(ctx, summary || '', success);
+          if (tasked.block) {
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content: `A TaskCompleted hook sent this run back to work: ${tasked.reason}\nFix that, then call attempt_completion again.`,
+            });
+            continue;
+          }
           const baseSummary = summary || (success ? 'Task completed.' : 'Task could not be completed.');
           const workNote = ctx.work?.summaryNote();
           completion = { completed: true, success, summary: this.withRefusedNote(workNote ? `${baseSummary} ${workNote}` : baseSummary), stopReason: 'completed' };
@@ -1951,7 +2044,7 @@ export class CodeAgentLoop {
         }
 
         const identity = callIdentity(call);
-        const readOnly = PARALLEL_SAFE_TOOLS.has(call.name);
+        const readOnly = this.parallelSafe(call.name, ctx);
         const answeredAbove = readOnly ? batchReads.get(identity) : undefined;
         if (answeredAbove !== undefined) {
           const content = `Same call as ${answeredAbove} earlier in this reply, with the same result: it is above. Use that result; this call was not run again.`;
@@ -1992,6 +2085,11 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
+    if (turn.toolCalls.length && ctx.userHooks?.hooks?.PostToolBatch?.length) {
+      const batched = await runPostToolBatchHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tools: turn.toolCalls.map((call) => call.name) });
+      if (batched.notice) await ctx.emitRuntime('hook.notice', { event: 'PostToolBatch', message: batched.notice });
+      if (batched.context) this.messages.push({ role: 'user', harness: 'note', content: batched.context });
+    }
     this.keepLatestImages(MAX_IMAGES_IN_THREAD);
     if (truncated && turn.toolCalls.length) {
       await ctx.emitRuntime('tool.failed', { tool: 'truncated_turn', recoverable: true, command: 'max_tokens' });
@@ -2148,7 +2246,7 @@ export class CodeAgentLoop {
         opts.budget.charge(call.name);
         // A helper charges its parent now, so the parent's budget stops the helper before it overspends (audit M2).
         if (!isCommandTool(call.name)) ctx.onMutationCharged?.();
-        if (!result.isError && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
+        if (!result.isError && ['edit_file', 'edit_notebook', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) this.mutationEpoch += 1;
       }
     }
 
@@ -2162,6 +2260,21 @@ export class CodeAgentLoop {
       if (after.feedback) {
         result = { ...result, content: `${result.content}\n\n[PostToolUse hook] ${after.feedback}` };
         await ctx.emitRuntime('hook.feedback', { event: 'PostToolUse', tool: call.name, message: after.feedback });
+      }
+    }
+    // FileChanged: after a successful write. Side effects only; the write already stands.
+    if (!hookDecision.block && !repeatBlocked && !result.isError && ['edit_file', 'edit_notebook', 'create_files', 'apply_patch'].includes(call.name)) {
+      for (const file of pathsOfCall(call.name, call.input)) {
+        if (ctx.userHooks?.hooks?.FileChanged?.length) await runFileChangedHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, path: file, tool: call.name }).catch(() => undefined);
+        if (ctx.userHooks?.hooks?.ConfigChange?.length) await runConfigChangeHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, path: file }).catch(() => undefined);
+      }
+    }
+    // PostToolUseFailure: only for a call that ran and failed. Same talk-back as PostToolUse.
+    if (!hookDecision.block && !repeatBlocked && result.isError && ctx.userHooks?.hooks?.PostToolUseFailure?.length) {
+      const failed = await runPostToolUseHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, tool: call.name, toolInput: call.input, output: result.content, isError: true, event: 'PostToolUseFailure' });
+      if (failed.feedback) {
+        result = { ...result, content: `${result.content}\n\n[PostToolUseFailure hook] ${failed.feedback}` };
+        await ctx.emitRuntime('hook.feedback', { event: 'PostToolUseFailure', tool: call.name, message: failed.feedback });
       }
     }
 
@@ -2196,7 +2309,7 @@ export class CodeAgentLoop {
       if (surprising.length) result = { ...result, content: `${result.content}\n\n[Note: You created ${surprising.join(', ')}, and the request named ${namedFilesOf(opts.task || '').filter((file) => !file.startsWith('.agent/')).join(', ')} as where the change goes. Put the change in the named file and remove the new one, unless the request needs a separate file.]` };
     }
     if (!repeatBlocked && !result.isError && !maskedFailure) {
-      if (mutating && ['edit_file', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
+      if (mutating && ['edit_file', 'edit_notebook', 'create_files', 'apply_patch', 'propose_patch', 'propose_edit_blocks'].includes(call.name)) { const edited = pathsOfCall(call.name, call.input); this.evidence.noteEdit(edited); for (const file of edited) this.evidence.noteEditedPath(file); }
       else if (call.name === 'run_validation_matrix' || (result.command && isValidationCommand(result.command))) {
         // A run that found no tests exited 0 and checked nothing: it does not clear the gate (F3).
         if (call.name === 'run_validation_matrix' || !ranNoTests(result.content)) this.evidence.noteValidationPassed();
@@ -2251,9 +2364,15 @@ export class CodeAgentLoop {
     return { result, stuck };
   }
 
+  /** A built-in read, or an approved MCP tool whose server said it only reads. The hint grants no access. */
+  private parallelSafe(name: string, ctx: CodeAgentContext): boolean {
+    return PARALLEL_SAFE_TOOLS.has(name) || Boolean(ctx.mcp?.readOnlyToolNames().has(name));
+  }
+
   /**
    * Start every side-effect-free read of this turn at once. Only tools in PARALLEL_SAFE_TOOLS
-   * qualify: they neither mutate, pause, nor depend on an earlier call's result in the same turn.
+   * qualify, plus approved MCP tools whose server said they only read: they neither mutate, pause,
+   * nor depend on an earlier call's result in the same turn.
    */
   private prefetchReads(turn: AssistantTurn, ctx: CodeAgentContext, tools: ToolSpec[]): Map<string, Promise<ToolExecutionResult>> {
     const started = new Map<string, Promise<ToolExecutionResult>>();
@@ -2263,9 +2382,9 @@ export class CodeAgentLoop {
     const lead = turn.toolCalls;
     // From the first call that can change something on, each call waits for the ones before it: a read sent after an edit has to
     // see that edit, and started early it showed the file as it was.
-    const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !PARALLEL_SAFE_TOOLS.has(call.name));
+    const stop = lead.findIndex((call) => call.name !== 'spawn_subagent' && !this.parallelSafe(call.name, ctx));
     const eligible = (stop === -1 ? lead : lead.slice(0, stop))
-      .filter((call) => PARALLEL_SAFE_TOOLS.has(call.name) && !hooked(call.name) && tools.some((tool) => tool.name === call.name));
+      .filter((call) => this.parallelSafe(call.name, ctx) && !hooked(call.name) && tools.some((tool) => tool.name === call.name));
     // Helpers asked for in one turn work at the same time, which spawn_subagent promises the model. Only those with nothing
     // but reads and other helpers before them: a helper sent after an edit must see that edit. A read after a helper waits.
     const helpers = (stop === -1 ? lead : lead.slice(0, stop)).filter((call) => call.name === 'spawn_subagent' && !hooked(call.name) && tools.some((tool) => tool.name === call.name));

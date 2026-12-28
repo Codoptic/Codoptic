@@ -29,6 +29,9 @@ describe('arguments', () => {
   it('accepts options before or after the prompt, and --name=value', () => {
     const options = ok(['--mode=ask', 'what is this', '--output-format', 'stream-json', '--cwd', '../other', '--autonomy', 'sandbox_autonomy', '--timeout', '60', '--max-tool-calls', '5', '--on-approval', 'wait', '--verbose']);
     expect(options).toMatchObject({ prompt: 'what is this', mode: 'ask', outputFormat: 'stream-json', cwd: '/work/other', autonomy: 'sandbox_autonomy', timeoutSeconds: 60, maxToolCalls: 5, onApproval: 'wait', verbose: true });
+    expect(ok(['--add-dir', '../lib', '--add-dir=/tmp/docs', 'look']).extraDirs).toEqual(['/work/lib', '/tmp/docs']);
+    expect(ok(['--worktree', 'look']).worktree).toBe(true);
+    expect(ok(['--json-schema', '{"type":"object"}', 'look']).jsonSchemaRaw).toBe('{"type":"object"}');
   });
 
   it('refuses what it does not understand instead of guessing', () => {
@@ -129,6 +132,22 @@ describe('codoptic exec against a server', () => {
     expect(h.calls[0]!.headers).toMatchObject({ 'x-codoptic-client': 'headless', Authorization: 'Bearer test-token' });
     expect(h.calls[0]!.body).toMatchObject({ projectRoot: '/work/proj', projectName: 'proj', mode: 'code', model: 'test-model', providerId: 'freerouter', messages: [{ role: 'user', content: 'say hi' }] });
     expect(h.calls[0]!.body).not.toHaveProperty('autonomy');
+  });
+
+  it('runs in its own copy when --worktree is given', async () => {
+    const h = harness(() => sse([structured('run.completed')]));
+    await runExec(ok(['--worktree', 'look']), h.deps);
+    expect(h.calls[0]!.body).toMatchObject({ ownCopy: true });
+  });
+
+  it('asks for JSON matching --json-schema, and fails when the answer does not', async () => {
+    const schema = '{"type":"object","required":["ok"],"properties":{"ok":{"type":"boolean"}}}';
+    const good = harness(() => sse([{ type: 'text_delta', delta: '{"ok":true}' }, structured('run.completed')]));
+    expect(await runExec(ok(['--json-schema', schema, '--output-format', 'json', 'q']), good.deps)).toBe(0);
+    expect(good.calls[0]!.body).toMatchObject({ jsonSchema: { type: 'object', required: ['ok'] } });
+    expect(JSON.parse(good.out.join(''))).toMatchObject({ structured_output: { ok: true } });
+    const bad = harness(() => sse([{ type: 'text_delta', delta: 'not json' }, structured('run.completed')]));
+    expect(await runExec(ok(['--json-schema', schema, 'q']), bad.deps)).toBe(EXIT.failed);
   });
 
   it('tells the caller which run it was, so `codoptic rewind` can go back to its start', async () => {

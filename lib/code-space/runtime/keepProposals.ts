@@ -1,5 +1,6 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import { intendedAfter, isPartialApply } from '@/lib/code-space/hunkApply';
 import type { FileCheckpoint } from './checkpointManager';
 import { applyPatchFiles, PatchApplyError } from './patchApply';
 import type { PendingValidationFile, PendingValidationRecord } from './pendingValidation';
@@ -14,8 +15,10 @@ export async function textOnDisk(root: string, filePath: string): Promise<string
   }
 }
 
+const wanted = (file: PendingValidationFile) => (file.deleted ? '' : intendedAfter(file.path, file.beforeContent, file.afterContent, file.hunkStatus));
 const isUntouched = (file: PendingValidationFile, now: string | null) => (file.existedBefore ? now === file.beforeContent : now === null);
-const isWritten = (file: PendingValidationFile, now: string | null) => (file.deleted ? now === null : now === file.afterContent);
+const isWritten = (file: PendingValidationFile, now: string | null) => (file.deleted ? now === null : now === wanted(file));
+const isPartial = (file: PendingValidationFile, now: string | null) => !file.deleted && isPartialApply(file.path, file.beforeContent, file.afterContent, now);
 
 /** Records saved before `proposed` existed are read from the disk: a proposal is one where no file was written. */
 export async function wasOnlyProposed(record: PendingValidationRecord): Promise<boolean> {
@@ -42,7 +45,7 @@ export async function keepProposals(record: PendingValidationRecord, decided: re
       continue;
     }
     files.push(file);
-    if (!isWritten(file, now)) waiting.push(file);
+    if (!isWritten(file, now)) waiting.push(isPartial(file, now) && now !== null ? { ...file, beforeContent: now, afterContent: wanted(file), existedBefore: true } : { ...file, afterContent: wanted(file) });
   }
   if (!waiting.length) return { ok: true, files, checkpoint: null };
   try {
@@ -75,7 +78,7 @@ export async function proposalsToRevert(record: PendingValidationRecord): Promis
   const left: string[] = [];
   for (const file of record.files) {
     const now = await textOnDisk(record.projectRoot, file.path);
-    if (isWritten(file, now)) revert.push(file);
+    if (isWritten(file, now) || isPartial(file, now)) revert.push(file);
     else if (!isUntouched(file, now)) left.push(file.path);
   }
   return { revert, left };

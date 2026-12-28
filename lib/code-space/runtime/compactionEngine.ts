@@ -18,9 +18,11 @@ export const PINNED_CHARS_BUDGET = 32_000 * 4;
 
 /** A read the agent marked keep, or one of a document the person's request names. Matched by path, never by wording. */
 function isPinnableCall(name: string, input: Record<string, unknown>, brief: string): boolean {
-  if (name !== 'read_file') return false;
+  if (name !== 'read_file' && name !== 'git_show') return false;
+  const paths = pathsOfCall(name, input);
+  if (!paths.length) return false;
   if (input.keep === true) return true;
-  return pathsOfCall(name, input).some((path) => namedIn(brief, path));
+  return paths.some((path) => namedIn(brief, path));
 }
 
 /** Whether a text names this path itself: "a.ts" is not named by "data.ts". A folder before it may be how the person wrote the same place. */
