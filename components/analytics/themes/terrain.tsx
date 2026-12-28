@@ -5,7 +5,7 @@ import { formatInt } from '../grid';
 import { inkFor, kindHue } from '../palette';
 import { seeded } from '../sample';
 import { dayLabel } from './paint';
-import { projectDay, projectPoint, smooth, terrainLayout, TERRAIN_COLS, type TerrainLayout } from './terrainLayout';
+import { projectDay, projectPoint, restScroll, smooth, terrainLayout, TERRAIN_COLS, type TerrainLayout } from './terrainLayout';
 import type { TerrainHandle } from './terrain3d';
 import type { AnalyticsTheme, StageProps } from './types';
 import { useStage, type Frame } from './useStage';
@@ -36,7 +36,9 @@ export function flightRows(rows: number, t: number): number {
   return (span * (1 - Math.cos((2 * Math.PI * t) / FLIGHT_PERIOD))) / 2;
 }
 
-function TerrainStage({ report, dark, reduced, phone, preview, picked, onPick, replayToken }: StageProps) {
+function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayToken }: StageProps) {
+  // Dusk in both page themes: on a pale sunrise the ridges washed out and the days could not be read.
+  const dark = true;
   const layout: TerrainLayout = useMemo(() => terrainLayout(report.days), [report.days]);
   const [mode, setMode] = useState<'loading' | '3d' | 'fallback'>('loading');
   const host = useRef<HTMLDivElement>(null);
@@ -51,10 +53,10 @@ function TerrainStage({ report, dark, reduced, phone, preview, picked, onPick, r
   // The 2D drawing. It is the stage itself when there is no WebGL, and it sizes the stage in both modes.
   const draw = useCallback(
     (f: Frame) => {
-      const { ctx, w, h, p, t, dark: isDark, phone: isPhone, preview: isPreview } = f;
-      const scroll = reduced ? 0 : flightRows(layout.rows, t);
+      const { ctx, w, h, p, t, phone: isPhone, preview: isPreview } = f;
+      const scroll = reduced ? restScroll(layout) : flightRows(layout.rows, t);
       scrollNow.current = scroll;
-      drawScene2d(ctx, w, h, p, t, isDark, isPhone, isPreview, layout, scroll, picked, report.days);
+      drawScene2d(ctx, w, h, p, t, dark, isPhone, isPreview, layout, scroll, picked, report.days);
     },
     [layout, picked, reduced, report.days],
   );
@@ -182,12 +184,15 @@ function drawScene2d(
 ) {
   const ink = inkFor(dark);
   const horizon = h * 0.4;
+  // The land below the horizon is painted first, so the sun can sit over the horizon with its stripes as before.
+  ctx.fillStyle = dark ? '#07030f' : '#e3c2d6';
+  ctx.fillRect(0, horizon, w, h - horizon);
   const sky = ctx.createLinearGradient(0, 0, 0, horizon);
   sky.addColorStop(0, dark ? '#05020e' : '#f6d9e8');
   sky.addColorStop(0.7, dark ? '#1a0a33' : '#ffe7d6');
   sky.addColorStop(1, dark ? '#3a1452' : '#ffd6c4');
   ctx.fillStyle = sky;
-  ctx.fillRect(0, 0, w, h);
+  ctx.fillRect(0, 0, w, horizon);
 
   if (dark && !preview) {
     const rand = seeded(17);
@@ -230,10 +235,10 @@ function drawScene2d(
   }
   ctx.restore();
 
-  // Ground: every row of weeks, far to near, each a strip of seven ridges with a bright outline, then the column lines across them.
+  // Ground: every row of weeks, far to near, each a strip of seven ridges with a bright outline, and the column lines across them.
   const rise = smooth(p);
   const heightAt = (k: number) => (layout.level[k] ?? 0) * rise;
-  const groundFill = dark ? '#07030f' : '#f6e6ee';
+  const groundFill = dark ? '#07030f' : '#e3c2d6';
   const fadeFar = (depth: number) => Math.max(0, 1 - depth / (layout.rows + 4));
   const rowsDrawn: { row: number; pts: { x: number; y: number }[] }[] = [];
   for (let row = layout.rows - 1; row >= 0; row--) {
@@ -256,22 +261,39 @@ function drawScene2d(
     for (let j = base.length - 1; j >= 0; j--) ctx.lineTo(base[j]!.x, base[j]!.y);
     ctx.closePath();
     ctx.fill();
-    // The ridge outline, each column in its own kind's colour.
-    ctx.lineWidth = Math.max(0.8, (phone ? 1.2 : 1.6) * (0.6 + 0.4 * fade));
+    // Each used day is a solid block from the ground up to its ridge, in its kind's colour, with a bright edge along the top. Empty days
+    // stay flat, with a faint outline, so the used ones are what the eye finds.
     for (let c = 0; c < TERRAIN_COLS; c++) {
       const k = row * TERRAIN_COLS + c;
-      ctx.strokeStyle = kindHue(layout.kind[k] ?? 'other', dark);
+      const hue = kindHue(layout.kind[k] ?? 'other', dark);
+      const used = (layout.level[k] ?? 0) > 0;
+      if (used) {
+        ctx.globalAlpha = 0.6 + 0.4 * fade;
+        ctx.fillStyle = hue;
+        ctx.beginPath();
+        ctx.moveTo(pts[c]!.x, pts[c]!.y);
+        ctx.lineTo(pts[c + 1]!.x, pts[c + 1]!.y);
+        ctx.lineTo(base[c + 1]!.x, base[c + 1]!.y);
+        ctx.lineTo(base[c]!.x, base[c]!.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      ctx.strokeStyle = used ? (dark ? '#ffffff' : '#2a0c2e') : hue;
+      ctx.lineWidth = used ? Math.max(1.2, (phone ? 1.6 : 2.2) * (0.6 + 0.4 * fade)) : 0.8;
+      ctx.globalAlpha = used ? 1 : 0.5;
       ctx.beginPath();
       ctx.moveTo(pts[c]!.x, pts[c]!.y);
       ctx.lineTo(pts[c + 1]!.x, pts[c + 1]!.y);
       ctx.stroke();
+      ctx.globalAlpha = 1;
     }
     ctx.globalAlpha = 1;
     rowsDrawn.push({ row, pts });
   }
   // Column lines across the rows, the wireframe.
   ctx.lineWidth = 0.6;
-  ctx.strokeStyle = dark ? 'rgba(255,127,176,0.35)' : 'rgba(176,36,107,0.3)';
+  ctx.strokeStyle = dark ? 'rgba(255,127,176,0.4)' : 'rgba(107,31,87,0.42)';
   for (let j = 0; j <= TERRAIN_COLS; j++) {
     ctx.beginPath();
     rowsDrawn.forEach(({ pts }, i) => {

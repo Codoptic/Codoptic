@@ -16,8 +16,17 @@ export const MIN_ROWS = 9;
 const NEAR = 1.4;
 const HORIZON = 0.4;
 /** A ridge of level 1 is this high in the fallback, in camera units. */
-const FALLBACK_RIDGE = 0.4;
+const FALLBACK_RIDGE = 0.72;
 const PAD = 12;
+/**
+ * The lowest a used day stands, on the 0 to 1 scale, and how a day's use is scaled: a square root, so a day with a tenth of the
+ * busiest day's tokens is still a clear ridge rather than a flat line. Empty days stay at 0.
+ */
+export const ACTIVE_FLOOR = 0.22;
+export function ridgeLevel(cellLevel: number, active: boolean): number {
+  if (!active) return 0;
+  return ACTIVE_FLOOR + (1 - ACTIVE_FLOOR) * Math.sqrt(Math.min(1, Math.max(0, cellLevel)));
+}
 
 export interface TerrainLayout {
   rows: number;
@@ -25,7 +34,7 @@ export interface TerrainLayout {
   rowOffset: number;
   /** Per cell (row-major: row * 7 + col): index into `report.days`, or -1 for ground with no day. */
   dayAt: Int32Array;
-  /** 0 to 1 per cell, linear in the day's tokens against the busiest day. */
+  /** 0 to 1 per cell: a used day stands at least `ACTIVE_FLOOR` high, and the busiest day at 1 (see `ridgeLevel`). */
   level: Float32Array;
   /** The main kind of each cell's day. */
   kind: UsageKind[];
@@ -56,10 +65,26 @@ export function terrainLayout(days: UsageDay[]): TerrainLayout {
     const day = days[cell.index];
     const k = (cell.col + rowOffset) * TERRAIN_COLS + cell.row;
     dayAt[k] = cell.index;
-    level[k] = cell.level;
+    level[k] = ridgeLevel(cell.level, (day?.tokens ?? 0) > 0);
     if (day) kind[k] = dominantKind(day);
   }
   return { rows, rowOffset, dayAt, level, kind, max: grid.max };
+}
+
+/**
+ * How far the flight has gone, in rows, when the picture is still (reduced motion): the busiest week sits in view, three rows ahead of
+ * the camera, so the used days are near enough to read. Never beyond the end of the flight.
+ */
+export function restScroll(layout: TerrainLayout): number {
+  let best = 0;
+  let row = 0;
+  for (let k = 0; k < layout.level.length; k++) {
+    if ((layout.level[k] ?? 0) > (layout.level[best] ?? 0)) {
+      best = k;
+      row = Math.floor(k / TERRAIN_COLS);
+    }
+  }
+  return Math.min(Math.max(0, layout.rows - 4), Math.max(0, row - 3));
 }
 
 /** Index into the layout's cells for a column (weekday) and row (week within the layout). */

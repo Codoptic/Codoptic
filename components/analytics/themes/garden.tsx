@@ -1,9 +1,10 @@
 'use client';
 
-import { useCallback, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
 import { formatInt, formatShort } from '../grid';
-import { inkFor } from '../palette';
+import { inkFor, mixHex } from '../palette';
+import { spanWords } from '../dates';
 import type { AnalyticsTheme, StageProps } from './types';
 import { dayLabel, noise } from './paint';
 import { useStage, type Frame } from './useStage';
@@ -11,7 +12,8 @@ import { useStage, type Frame } from './useStage';
 /**
  * Pixel Garden. The whole picture is drawn on a grid of logical pixels and scaled up by a whole number of screen pixels, with smoothing
  * off, so every pixel is crisp. A day is a raised bed with a plant: a sprout, a young plant, a bud or a bloom, by its strength, each its
- * own 12 by 14 sprite. Quiet days are bare soil, or a seed. Beside the beds: a signpost with the month, a watering can and a pond with a
+ * own 12 by 14 sprite. A day with no use is a flat, faint patch of soil. The garden starts at the first day with use (and never later
+ * than the last eight weeks), and its footer says which days it shows. Beside the beds: a signpost, a watering can and a pond with a
  * fish. A gardener walks the path and a bee flies over the beds; the plants grow as the gardener passes. Petals drift from the blooms.
  * The picker's preview is the last eight days, in two rows, filling its height.
  */
@@ -25,7 +27,12 @@ const PATH = 4;
 const ROW_STEP = CELL_H + PATH;
 const SKY_MIN = 22;
 const DECOR_W = 40;
-const FOOT_CSS = 30;
+const FOOT_CSS = 44;
+/** The tallest the picture may stand: a taller one gives the plants a larger pixel. */
+const MAX_H = 800;
+const MAX_H_PHONE = 520;
+/** The garden never starts later than this many days before its end (eight weeks), so the last weeks are always shown. */
+const FRAME_DAYS = 56;
 const MIN_H = 260;
 const MIN_H_PHONE = 240;
 export const PREVIEW_H = 64;
@@ -165,18 +172,25 @@ export function gardenGrid(days: UsageDay[], w: number, phone = false): GardenGr
   for (let lp = start; lp >= 1; lp--) {
     const gw = Math.max(40, Math.floor(w / lp));
     const { decor, avail } = plot(gw);
-    const colsMax = Math.max(1, Math.floor(avail / (SPR_W + 6)));
+    const colsMax = Math.max(1, Math.floor(avail / (SPR_W + 4)));
     const first = Math.max(1, Math.min(count, target, colsMax));
     for (let cols = first; cols >= 1; cols--) {
       const rows = Math.ceil(count / cols);
       const height = (SKY_MIN + 9 + rows * ROW_STEP + 14) * lp + FOOT_CSS;
-      if (height <= 520 || lp === 1) {
+      if (height <= (phone ? MAX_H_PHONE : MAX_H) || lp === 1) {
         const cw = Math.min(40, Math.floor(avail / cols));
         return { lp, gw, cols, rows, cw, bedX: decor + 4 };
       }
     }
   }
   return { lp: 1, gw: Math.max(40, w), cols: 1, rows: count, cw: 18, bedX: 4 };
+}
+
+/** Where the garden starts in `days`: its first day with use, or the last eight weeks when that is later. */
+export function gardenFrom(days: UsageDay[]): number {
+  const latest = Math.max(0, days.length - FRAME_DAYS);
+  const first = days.findIndex((d) => d.tokens > 0);
+  return first < 0 ? latest : Math.min(first, latest);
 }
 
 interface Prepared {
@@ -370,8 +384,14 @@ function drawPlant(g: CanvasRenderingContext2D, pixels: Pixel[], plotX: number, 
   }
 }
 
-function drawBed(g: CanvasRenderingContext2D, cellX: number, rowY: number, cw: number, dark: boolean) {
+function drawBed(g: CanvasRenderingContext2D, cellX: number, rowY: number, cw: number, dark: boolean, quiet: boolean) {
   const c = scenePalette(dark);
+  if (quiet) {
+    // A day with no use is bare soil, flat and faint, so it does not compete with the plants.
+    g.fillStyle = mixHex(c.lawn, c.soil, 0.5);
+    g.fillRect(cellX + 2, rowY + SPR_H, cw - 4, 3);
+    return;
+  }
   // Raised bed: soil inside a wooden edge.
   g.fillStyle = c.wood;
   g.fillRect(cellX + 1, rowY + SPR_H, cw - 2, 5);
@@ -428,9 +448,9 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
     const cellX = bedX + col * cw;
     const rowY = bedTop + r * ROW_STEP;
     if (rowY + CELL_H > bedBottom) break;
-    drawBed(g, cellX, rowY, cw, dark);
-    const plotX = cellX + Math.floor(cw / 2);
     const day = days[i]!;
+    drawBed(g, cellX, rowY, cw, dark, day.tokens <= 0);
+    const plotX = cellX + Math.floor(cw / 2);
     if (picked === i) {
       g.fillStyle = dark ? '#7d95ff' : '#1f3fe0';
       g.fillRect(cellX, rowY - 1, cw, 1);
@@ -438,11 +458,7 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       g.fillRect(cellX, rowY - 1, 1, CELL_H + 1);
       g.fillRect(cellX + cw - 1, rowY - 1, 1, CELL_H + 1);
     }
-    if (day.tokens <= 0) {
-      // Quiet days: bare soil, and a seed on some of them.
-      if (noise(i + 0.5) > 0.55) drawPlant(g, STAGES[0]![0]!, plotX, rowY, 1, 0);
-      continue;
-    }
+    if (day.tokens <= 0) continue;
     const stage = prep.stage[i]!;
     const grow = prog >= 1 ? 1 : Math.max(0, Math.min(1, (prog * 1.3 - (i / Math.max(1, days.length)) * 0.3) / 0.7));
     if (grow <= 0) continue;
@@ -504,9 +520,9 @@ function drawPreview(ctx: CanvasRenderingContext2D, days: UsageDay[], w: number,
     const col = i % cols;
     const cellX = col * cw;
     const rowY = r * rowH + 1;
-    drawBed(g, cellX, rowY, cw, dark);
-    const plotX = cellX + Math.floor(cw / 2);
     const idx = days.length - pick.length + i;
+    drawBed(g, cellX, rowY, cw, dark, days[idx]!.tokens <= 0);
+    const plotX = cellX + Math.floor(cw / 2);
     const day = days[idx]!;
     if (day.tokens <= 0) continue;
     const sway = Math.round(Math.sin(t * 1.4 + i) * (stage[idx]! >= 3 ? 1 : 0));
@@ -516,8 +532,11 @@ function drawPreview(ctx: CanvasRenderingContext2D, days: UsageDay[], w: number,
   ctx.drawImage(scratch!, 0, 0, gw, gh, 0, 0, gw * lp, gh * lp);
 }
 
-function GardenStage({ report, dark, reduced, phone, picked, onPick, replayToken, preview }: StageProps) {
-  const days = report.days;
+function GardenStage({ report, dark, reduced, phone, picked: pickedInReport, onPick, replayToken, preview }: StageProps) {
+  // The garden draws from its first day with use (see gardenFrom). Picks are numbered in the report, so the offset is kept at the edges.
+  const from = preview ? 0 : gardenFrom(report.days);
+  const days = useMemo(() => (from > 0 ? report.days.slice(from) : report.days), [report.days, from]);
+  const picked = pickedInReport === null || pickedInReport < from ? null : pickedInReport - from;
   const cache = useRef<{ w: number; phone: boolean; days: UsageDay[]; prep: Prepared } | null>(null);
   const prepFor = (w: number): Prepared => {
     const c = cache.current;
@@ -558,16 +577,6 @@ function GardenStage({ report, dark, reduced, phone, picked, onPick, replayToken
       ctx.fillStyle = f.dark ? 'rgba(17,19,28,0.92)' : 'rgba(244,245,249,0.92)';
       ctx.fillRect(0, f.h - FOOT_CSS, f.w, FOOT_CSS);
       ctx.imageSmoothingEnabled = true;
-      const sign = days[days.length - 1]?.day ?? '';
-      const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-      const month = monthNames[Number(sign.slice(5, 7)) - 1] ?? '';
-      if (month && prep.grid.bedX > 8) {
-        ctx.font = '600 13px Inter, system-ui, sans-serif';
-        ctx.fillStyle = f.dark ? '#f4f0dc' : '#5a3a18';
-        ctx.textBaseline = 'middle';
-        ctx.textAlign = 'left';
-        ctx.fillText(month, 3 * lp + 3, (fenceYOf(prep, f.h) + 9) * lp);
-      }
       if (picked !== null && days[picked]) {
         const r = Math.floor(picked / prep.grid.cols);
         const col = picked % prep.grid.cols;
@@ -583,11 +592,16 @@ function GardenStage({ report, dark, reduced, phone, picked, onPick, replayToken
       ctx.fillStyle = ink.text;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.fillText(`Grew ${formatShort(total)} tokens`, 14, f.h - 15);
+      ctx.fillText(`Grew ${formatShort(total)} tokens`, 14, f.h - 29);
       ctx.font = '13px Inter, system-ui, sans-serif';
       ctx.fillStyle = ink.muted;
       ctx.textAlign = 'right';
-      ctx.fillText(`${active} of ${days.length} active ${days.length === 1 ? 'day' : 'days'}`, f.w - 14, f.h - 15);
+      ctx.fillText(`${active} of ${days.length} active ${days.length === 1 ? 'day' : 'days'}`, f.w - 14, f.h - 29);
+      // The days the garden shows, in words, so a reader knows where it starts.
+      if (days.length > 0) {
+        ctx.textAlign = 'left';
+        ctx.fillText(`Showing ${spanWords(days[0]?.day, days[days.length - 1]?.day)}`, 14, f.h - 11);
+      }
       ctx.textAlign = 'left';
     },
     // prepFor reads the cache; the data and the picked day are what change the picture.
@@ -615,7 +629,7 @@ function GardenStage({ report, dark, reduced, phone, picked, onPick, replayToken
     const c = Math.floor((gx - bedX) / prep.grid.cw);
     const r = Math.floor((gy - bedTop) / ROW_STEP);
     const i = r * prep.grid.cols + c;
-    if (c >= 0 && c < prep.grid.cols && r >= 0 && i < days.length && gy - bedTop - r * ROW_STEP < CELL_H) onPick(i);
+    if (c >= 0 && c < prep.grid.cols && r >= 0 && i < days.length && gy - bedTop - r * ROW_STEP < CELL_H) onPick(i + from);
     else if (tap) onPick(null);
   };
 

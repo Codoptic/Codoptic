@@ -7,17 +7,20 @@ import { inkFor, kindHue } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow } from './paint';
 import { useStage, type Frame } from './useStage';
+import { monthSpan } from '../dates';
 
 /**
  * Isometric Skyline. A city on a street grid, one block for each day. A busy day is a tower: its height is its strength and its
- * faces are stacked by kind. Lit windows are the day's replies and switch on one by one as the tower rises. Quiet days are low plots
- * with grass or a tree. A year folds into four districts of about fourteen weeks, set as a 2 by 2 city with an avenue between them,
- * where cars run and the light pools. Drawn back to front. The picker's preview shows the last fourteen days, filling its height.
+ * faces are stacked by kind, and its height follows the square root of its use against the busiest day, so a small day still stands
+ * beside a big one. Lit windows are the day's replies and switch on one by one as the tower rises. Quiet days are flat, faint plots,
+ * so the buildings carry the picture. A year folds into four districts of about fourteen weeks, set as a 2 by 2 city with an avenue
+ * between them, named by their months and read clockwise from the back, where cars run and the light pools. Drawn back to front.
+ * The picker's preview shows the last fourteen days, filling its height.
  */
 
 const MIN_H = 320;
 const MIN_H_PHONE = 240;
-const TOWER_TILES = 2.2;
+const TOWER_TILES = 2.8;
 const AERIAL_TILES = 0.8;
 /** Height of the picker's preview, in px. */
 export const PREVIEW_H = 64;
@@ -50,12 +53,24 @@ export interface IsoLayout {
   weeks: number;
 }
 
+/** Districts run clockwise from the back of the city (top, right, bottom, left), so a reader can follow the year round it. */
+const DISTRICT_SLOTS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0],
+  [1, 0],
+  [1, 1],
+  [0, 1],
+];
+
+/** Where district `d` sits in the 2 by 2 city, as (across, down). */
+export function districtSlot(d: number): readonly [number, number] {
+  return DISTRICT_SLOTS[d % 4] ?? [0, 0];
+}
+
 /** Tile position of a day: its district and its place on the city, in tiles. */
 export function isoTile(L: IsoLayout, col: number, row: number): { u: number; v: number; d: number } {
   const d = Math.floor(col / L.perD);
   const c = col - d * L.perD;
-  const dc = d % L.dCols;
-  const dr = Math.floor(d / L.dCols);
+  const [dc, dr] = districtSlot(d);
   return { u: dc * (L.perD + (L.dCols > 1 ? AVENUE : 0)) + c, v: dr * (7 + (L.dRows > 1 ? AVENUE : 0)) + row, d };
 }
 
@@ -102,10 +117,8 @@ export function isoCellPoint(L: IsoLayout, cell: Pick<GridCell, 'col' | 'row'>) 
 }
 
 function towerHeight(L: IsoLayout, level: number): number {
-  return (0.12 + 0.88 * level) * L.tw * TOWER_TILES;
+  return level * L.tw * TOWER_TILES;
 }
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 function dominantKind(day: UsageDay): string {
   let best = 'chat';
@@ -153,28 +166,31 @@ interface Prepared {
   L: IsoLayout;
   kinds: string[];
   cars: Car[];
-  strength: Uint8Array;
+  /** Tower height of each day, 0 to 1 of the tallest: 0 for a quiet day, 0.2 to 1 for a day with use (square root scale). */
+  scale: Float32Array;
   /** Index into the days by (col, row), so a frame can find the day on a tile without a search. */
   dayAt: Int32Array;
-  /** The first day (index) of each district, for its month label. */
-  districtFirst: (number | undefined)[];
+  /** The first and last day (index) of each district, for its name. */
+  districtSpan: Array<{ first: number; last: number } | undefined>;
 }
 
 function prepare(days: UsageDay[], w: number, phone: boolean, dark: boolean, kinds: string[]): Prepared {
   const L = layoutIso(days, w, phone);
   const dayAt = new Int32Array(L.weeks * 7).fill(-1);
   for (const c of L.cells) dayAt[c.col * 7 + c.row] = c.index;
-  const active = days.map((d) => d.tokens).filter((t) => t > 0).sort((a, b) => a - b);
-  const quarter = (k: number) => active[Math.floor((active.length - 1) * k)] ?? 0;
-  const bounds = [quarter(0.25), quarter(0.5), quarter(0.75)];
-  const strength = new Uint8Array(days.length);
-  for (let i = 0; i < days.length; i++) strength[i] = 1 + bounds.filter((b) => days[i]!.tokens > b).length;
-  const districtFirst: (number | undefined)[] = [undefined, undefined, undefined, undefined];
+  // The square root of each day's share of the busiest: a small day is still a clear building beside the big one.
+  const busiest = days.reduce((m, d) => Math.max(m, d.tokens), 0);
+  const scale = new Float32Array(days.length);
+  for (let i = 0; i < days.length; i++) scale[i] = days[i]!.tokens > 0 && busiest > 0 ? 0.2 + 0.8 * Math.sqrt(days[i]!.tokens / busiest) : 0;
+  // Cells come oldest first, so a district's first cell is its first day and its last cell is its last.
+  const districtSpan: Array<{ first: number; last: number } | undefined> = [undefined, undefined, undefined, undefined];
   for (const c of L.cells) {
     const d = Math.floor(c.col / L.perD);
-    if (d < 4 && (districtFirst[d] === undefined || c.index < districtFirst[d]!)) districtFirst[d] = c.index;
+    if (d >= 4) continue;
+    const span = districtSpan[d];
+    districtSpan[d] = span ? { first: span.first, last: c.index } : { first: c.index, last: c.index };
   }
-  return { L, kinds, cars: carsFor(L, dark), strength, dayAt, districtFirst };
+  return { L, kinds, cars: carsFor(L, dark), scale, dayAt, districtSpan };
 }
 
 function diamond(ctx: CanvasRenderingContext2D, x: number, y: number, hw: number, hh: number) {
@@ -206,7 +222,7 @@ function face(ctx: CanvasRenderingContext2D, x: number, y: number, fw: number, f
 
 function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, day: UsageDay, x: number, y: number, grow: number, dark: boolean, t: number, prog: number) {
   const { L } = p;
-  const level = p.strength[index]! / 4;
+  const level = p.scale[index]!;
   const H = towerHeight(L, level) * grow;
   const fw = L.tw * 0.3;
   const fh = L.tw * 0.15;
@@ -261,7 +277,7 @@ function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, da
     }
     ctx.globalAlpha = 1;
   }
-  if (level >= 0.66 && grow > 0.9) {
+  if (level >= 0.7 && grow > 0.9) {
     const hgt = L.tw * AERIAL_TILES;
     ctx.strokeStyle = dark ? '#c8cde0' : '#4a5168';
     ctx.lineWidth = Math.max(1, L.tw * 0.03);
@@ -276,13 +292,6 @@ function drawTower(ctx: CanvasRenderingContext2D, p: Prepared, index: number, da
     ctx.arc(x, y - H - fh - hgt, Math.max(1.4, L.tw * 0.05), 0, Math.PI * 2);
     ctx.fill();
   }
-}
-
-function drawTree(ctx: CanvasRenderingContext2D, L: IsoLayout, x: number, y: number, dark: boolean) {
-  const r = L.tw * 0.2;
-  ctx.fillStyle = dark ? '#5a3d28' : '#7b5a3a';
-  ctx.fillRect(x - r * 0.12, y - r * 0.2, r * 0.24, r * 0.9);
-  ball(ctx, x, y - r * 0.9, r, dark ? '#3fb37a' : '#3c9a5a');
 }
 
 function drawCar(ctx: CanvasRenderingContext2D, L: IsoLayout, car: Car, x: number, y: number, dark: boolean) {
@@ -389,7 +398,8 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       const tile = isoTile(L, col, row);
       const q = project(L, tile.u, tile.v);
       const isOn = days[index]!.tokens > 0;
-      ctx.fillStyle = isOn ? (dark ? '#262c44' : '#eef2f9') : dark ? '#2f6446' : '#a9dc92';
+      // Plots stay calm: a faint tile for every day, a shade stronger for a day with use, so the buildings carry the picture.
+      ctx.fillStyle = isOn ? (dark ? '#2a3150' : '#dfe5f1') : dark ? '#1b2033' : '#eef1f7';
       diamond(ctx, q.x, q.y, hw, hh);
       ctx.fill();
     }
@@ -397,8 +407,9 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
   // Districts: a kerb around each, and light pools on the avenue crossings.
   if (L.dCols > 1 || L.dRows > 1) {
     for (let d = 0; d < 4; d++) {
-      const du = (d % 2) * (L.perD + AVENUE);
-      const dv = Math.floor(d / 2) * (7 + AVENUE);
+      const [dc, dr] = districtSlot(d);
+      const du = dc * (L.perD + AVENUE);
+      const dv = dr * (7 + AVENUE);
       const corners = [project(L, du - 0.5, dv - 0.5), project(L, du + L.perD - 0.5, dv - 0.5), project(L, du + L.perD - 0.5, dv + 6.5), project(L, du - 0.5, dv + 6.5)];
       ctx.strokeStyle = dark ? 'rgba(160,175,230,0.28)' : 'rgba(40,60,110,0.22)';
       ctx.lineWidth = 1;
@@ -424,7 +435,7 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       if (dark) glow(ctx, q.x, q.y, L.tw * 2.2, '#ffd58a', 0.34);
     }
   }
-  // Soft shadows, cast right and down, under every tower and tree.
+  // Soft shadows, cast right and down, under every tower.
   const shadowAt = (col: number, row: number, height: number) => {
     const tile = isoTile(L, col, row);
     const q = project(L, tile.u, tile.v);
@@ -435,12 +446,11 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       const index = prep.dayAt[col * 7 + row] ?? -1;
       if (index < 0) continue;
       const grow = growOf(p, col, weeks);
-      if (days[index]!.tokens > 0) shadowAt(col, row, towerHeight(L, prep.strength[index]! / 4) * grow);
-      else if (noise(index) > 0.5) shadowAt(col, row, L.tw * 0.25);
+      if (days[index]!.tokens > 0) shadowAt(col, row, towerHeight(L, prep.scale[index]!) * grow);
     }
   }
 
-  // Towers, trees and cars, back to front by their tile (u + v).
+  // Towers and cars, back to front by their tile (u + v).
   const items: { depth: number; draw: (c: CanvasRenderingContext2D) => void }[] = [];
   for (let col = 0; col < weeks; col++) {
     for (let row = 0; row < 7; row++) {
@@ -453,8 +463,6 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       if (day.tokens > 0) {
         const grow = growOf(p, col, weeks);
         items.push({ depth, draw: (c) => drawTower(c, prep, index, day, q.x, q.y, grow, dark, t, p) });
-      } else if (noise(index) > 0.5) {
-        items.push({ depth, draw: (c) => drawTree(c, L, q.x, q.y, dark) });
       }
     }
   }
@@ -477,22 +485,23 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       ctx.lineWidth = 2;
       diamond(ctx, q.x, q.y, hw + 1, hh + 1);
       ctx.stroke();
-      const topY = q.y - towerHeight(L, prep.strength[picked]! / 4) - L.tw * 0.3;
+      const topY = q.y - towerHeight(L, prep.scale[picked]!) - L.tw * 0.3;
       dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, q.x, topY, w, ink);
     }
   }
 
-  // Each district is named by its first month.
+  // Each district is named by the months it covers, in clockwise order from the back, so the year reads round the city.
   if (L.dCols > 1 || L.dRows > 1) {
     ctx.font = '600 13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.text;
     ctx.textBaseline = 'middle';
     ctx.textAlign = 'left';
     for (let d = 0; d < 4; d++) {
-      const first = prep.districtFirst[d];
-      if (first === undefined) continue;
-      const q = project(L, (d % 2) * (L.perD + AVENUE) - 0.5, Math.floor(d / 2) * (7 + AVENUE) - 0.5);
-      const text = MONTHS[Number(days[first]!.day.slice(5, 7)) - 1] ?? '';
+      const span = prep.districtSpan[d];
+      if (!span) continue;
+      const [dc, dr] = districtSlot(d);
+      const q = project(L, dc * (L.perD + AVENUE) - 0.5, dr * (7 + AVENUE) - 0.5);
+      const text = monthSpan(days[span.first]?.day, days[span.last]?.day);
       const lx = q.x + 4;
       const ly = q.y - L.tw * 0.9;
       const tw = ctx.measureText(text).width + 14;
@@ -538,13 +547,15 @@ function drawPreview(ctx: CanvasRenderingContext2D, days: UsageDay[], w: number,
   for (let i = 0; i < pick.length; i++) {
     const day = pick[i]!;
     const x = 6 + pitch * (i + 0.5);
-    const level = top > 0 ? day.tokens / top : 0;
-    const H = day.tokens > 0 ? (0.22 + 0.78 * level) * (h - 14) : 0;
-    shadow(ctx, x + fw * 0.6, base + 1, fw * 1.6, dark ? 0.45 : 0.2, 3);
+    const level = top > 0 ? Math.sqrt(day.tokens / top) : 0;
+    const H = day.tokens > 0 ? (0.2 + 0.8 * level) * (h - 14) : 0;
     if (H <= 0) {
-      drawTree(ctx, { tw: pitch * 1.6 } as IsoLayout, x, base, dark);
+      // A quiet day is a flat, faint plot.
+      ctx.fillStyle = dark ? '#1b2033' : '#eef1f7';
+      ctx.fillRect(x - pitch * 0.36, base - 2, pitch * 0.72, 3);
       continue;
     }
+    shadow(ctx, x + fw * 0.6, base + 1, fw * 1.6, dark ? 0.45 : 0.2, 3);
     const kind = dominantKind(day);
     const col = kindHue(kind, dark);
     const left = shade(col, 0.14);

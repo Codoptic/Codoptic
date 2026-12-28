@@ -161,8 +161,8 @@ export function AnalyticsView({
         </header>
       )}
 
-      <div className={phone ? 'grid grid-cols-2 gap-2' : 'flex flex-wrap items-end gap-3'}>
-        <Segmented className={phone ? 'col-span-2' : ''} label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
+      <div className={phone ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-3 items-end gap-3'}>
+        <Segmented className={phone ? 'col-span-2' : 'col-span-3 justify-self-start'} label="Range" value={range} options={RANGES.map((r) => ({ id: r.id, label: r.label }))} onChange={setRange} />
         <label className={`${filterClass} ${phone ? 'col-span-2' : ''}`}>
           {choiceLabel('Model')}
           <select className={`${field} h-11`} value={model} onChange={(e) => setModel(e.target.value)}>

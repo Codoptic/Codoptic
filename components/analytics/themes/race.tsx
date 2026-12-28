@@ -60,8 +60,10 @@ export interface RaceGeo {
   tilt: number;
   /** Size of drawn things (cars, trees, stands) relative to a desktop stage. */
   sc: number;
-  /** The leaderboard sits in a panel over the track (desktop) or below it (phone). */
+  /** The leaderboard sits in its own panel beside the track (desktop) or below it (phone). It never covers the track. */
   side: boolean;
+  /** Where the standings panel is, or null for the picker's preview, which has none. */
+  board: Board | null;
   /** Top of the grass: the sky is above it. */
   horizon: number;
   /** The width the track may use; the scoreboard panel sits over the rest on the desktop. */
@@ -76,11 +78,32 @@ export function raceHeight(w: number, phone: boolean, preview: boolean): number 
   return Math.round(Math.min(520, Math.max(320, w * 0.42)));
 }
 
-export function raceGeo(w: number, h: number, phone: boolean, preview: boolean): RaceGeo {
+/** The standings panel: a box beside the track on a desktop, and a strip under it on a phone. */
+export interface Board {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rowH: number;
+  fs: number;
+}
+
+/** Where the standings panel sits for `rows` racers. The track is laid out in the room it leaves, so the panel never covers it. */
+export function boardBox(w: number, h: number, phone: boolean, rows: number): Board {
+  const rowH = phone ? 20 : 22;
+  const fs = phone ? 13 : 14;
+  const ph = 34 + rows * rowH + 30;
+  if (phone) return { x: 12, y: h - ph - 10, w: w - 24, h: ph, rowH, fs };
+  const pw = Math.min(250, Math.max(190, w * 0.28));
+  return { x: w - pw - 12, y: 12, w: pw, h: ph, rowH, fs };
+}
+
+export function raceGeo(w: number, h: number, phone: boolean, preview: boolean, rows = MAX_RACERS): RaceGeo {
   const side = !phone && !preview;
   const tilt = preview ? 0.55 : phone ? 0.6 : 0.5;
-  const areaW = w;
-  const areaH = preview ? h : phone ? h * 0.7 : h;
+  const board = preview ? null : boardBox(w, h, phone, rows);
+  const areaW = board && side ? board.x - 16 : w;
+  const areaH = board && phone ? board.y - 10 : h;
   const pad = preview ? 3 : phone ? 10 : 18;
   const rx = Math.max(8, Math.min((areaW / 2 - pad) / REACH, (areaH / 2 - pad) / (REACH * tilt)));
   const ry = rx * tilt;
@@ -89,7 +112,7 @@ export function raceGeo(w: number, h: number, phone: boolean, preview: boolean):
   const sc = preview ? 0.5 : phone ? 0.75 : 1;
   const edgeY = cy - ry * (bend(START) + HALF_TRACK + KERB) * nearness(START);
   const horizon = Math.max(0, edgeY - (preview ? 4 : 96 * sc));
-  return { w, h, cx, cy, rx, ry, tilt, sc, side, horizon, areaW, areaH };
+  return { w, h, cx, cy, rx, ry, tilt, sc, side, board, horizon, areaW, areaH };
 }
 
 /** A point on the track: `u` is across it, in unit-circle units (0 is the racing line). */
@@ -145,8 +168,39 @@ function strengths(days: UsageDay[]): Uint8Array {
   return out;
 }
 
+/**
+ * The names the cars and standings show. The part every racer shares (a vendor's prefix such as `nemotron-`) is cut, so the parts that
+ * tell models apart are what is left. Left as it is when that would leave a name too short to read.
+ */
+export function distinguishingNames(names: string[]): string[] {
+  if (names.length < 2) return names;
+  let shared = names[0]!;
+  for (const n of names) {
+    let i = 0;
+    while (i < shared.length && i < n.length && shared[i] === n[i]) i++;
+    shared = shared.slice(0, i);
+  }
+  const cut = Math.max(shared.lastIndexOf('-'), shared.lastIndexOf('_'), shared.lastIndexOf('.'), shared.lastIndexOf('/'), shared.lastIndexOf(' ')) + 1;
+  const stripped = names.map((n) => n.slice(cut));
+  return stripped.every((n) => n.length >= 2) ? stripped : names;
+}
+
+/** `text` shortened to `room` pixels, keeping its start and its end (the end is often the part that tells two names apart). */
+export function fitMiddle(ctx: CanvasRenderingContext2D, text: string, room: number): string {
+  if (ctx.measureText(text).width <= room) return text;
+  for (let n = text.length - 1; n >= 3; n--) {
+    const head = Math.ceil(n / 2);
+    const tail = n - head;
+    const cand = `${text.slice(0, head)}…${tail > 0 ? text.slice(text.length - tail) : ''}`;
+    if (ctx.measureText(cand).width <= room) return cand;
+  }
+  return '…';
+}
+
 interface Prepared {
   kinds: UsageKind[];
+  /** Display name of each racer, by its place in the top few models (`mi`). */
+  labels: string[];
   strength: Uint8Array;
   /** Running tokens per racer, one entry per day. */
   cum: Float64Array[];
@@ -164,6 +218,7 @@ function prepare(report: UsageReport): Prepared {
   });
   const leader = Math.max(1, ...racers.map((m) => m.tokens));
   return {
+    labels: distinguishingNames(racers.map((m) => shortModel(m.model))),
     kinds: report.days.map(mainKind),
     strength: strengths(report.days),
     cum,
@@ -516,7 +571,7 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
     (f: Frame) => {
       const { ctx, w, h, p, t, dark: isDark, phone: isPhone, preview: isPreview } = f;
       const ink = inkFor(isDark);
-      const g = raceGeo(w, h, isPhone, isPreview);
+      const g = raceGeo(w, h, isPhone, isPreview, prep.racers.length);
       drawScene(ctx, g, isDark, t, isPhone, isPreview);
       const n = days.length;
       drawTrack(ctx, g, days, prep, isDark, isPreview ? null : picked, ink);
@@ -583,46 +638,41 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
         const d = days[picked]!;
         dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens`, at0.x, at0.y - 4, w, ink);
       }
-      // The scoreboard: a small dark panel with the standings, and the total under them. The same in both modes, so it always reads.
-      const ranked = [...racers].sort((a, b) => b.pos - a.pos).slice(0, MAX_RACERS);
-      const rowH = isPhone ? 18 : 22;
-      const fs = isPhone ? 13 : 14;
-      const pw = isPhone ? w - 24 : Math.min(236, w * 0.27);
-      const ph = 34 + ranked.length * rowH + 30;
-      const px = isPhone ? 12 : w - pw - 14;
-      const py = isPhone ? g.areaH + 8 : 14;
-      ctx.fillStyle = 'rgba(6,8,16,0.88)';
+      // The standings: their own panel, beside the track or under it, so they never cover a tile or a car.
+      const b = g.board;
+      if (!b) return;
+      const ranked = [...racers].sort((a, b2) => b2.pos - a.pos).slice(0, MAX_RACERS);
+      ctx.fillStyle = 'rgba(6,8,16,0.92)';
       ctx.strokeStyle = 'rgba(255,255,255,0.16)';
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.roundRect(px, py, pw, ph, 8);
+      ctx.roundRect(b.x, b.y, b.w, b.h, 8);
       ctx.fill();
       ctx.stroke();
-      ctx.font = `600 ${fs}px Inter, system-ui, sans-serif`;
+      ctx.font = `600 ${b.fs}px Inter, system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
+      ctx.textAlign = 'left';
       ctx.fillStyle = '#b4bdd2';
-      ctx.fillText('Standings: share of tokens', px + 12, py + 17);
-      ctx.font = `${fs}px Inter, system-ui, sans-serif`;
+      const heading = ctx.measureText('Standings: share of tokens').width <= b.w - 24 ? 'Standings: share of tokens' : 'Standings';
+      ctx.fillText(heading, b.x + 12, b.y + 17);
+      ctx.font = `${b.fs}px Inter, system-ui, sans-serif`;
+      const shareWidth = ctx.measureText('100%').width;
       ranked.forEach((r, rank) => {
-        const y = py + 34 + rank * rowH + rowH / 2;
+        const y = b.y + 34 + rank * b.rowH + b.rowH / 2;
         ctx.fillStyle = modelHue(r.mi, isDark);
-        ctx.fillRect(px + 12, y - 5, 10, 10);
+        ctx.fillRect(b.x + 12, y - 5, 10, 10);
         ctx.fillStyle = '#f2f5fb';
         ctx.textAlign = 'left';
-        // The part that tells models apart, cut to the room left of its share.
-        const room = pw - 40 - ctx.measureText('100%').width - 8;
-        let name = `${rank + 1}. ${shortModel(r.m.model)}`;
-        if (ctx.measureText(name).width > room) {
-          while (name.length > 4 && ctx.measureText(`${name}…`).width > room) name = name.slice(0, -1);
-          name = `${name}…`;
-        }
-        ctx.fillText(name, px + 28, y);
+        // The name that tells this model apart, kept whole where it fits and shortened from the middle where it does not.
+        const room = b.w - 28 - 12 - shareWidth - 10;
+        const name = fitMiddle(ctx, `${rank + 1}. ${prep.labels[r.mi] ?? ''}`, room);
+        ctx.fillText(name, b.x + 28, y);
         ctx.textAlign = 'right';
-        ctx.fillText(`${prep.shares[r.mi] ?? 0}%`, px + pw - 12, y);
+        ctx.fillText(`${prep.shares[r.mi] ?? 0}%`, b.x + b.w - 12, y);
       });
       ctx.textAlign = 'left';
       ctx.fillStyle = '#f2f5fb';
-      ctx.fillText(`${formatShort(prep.total)} tokens`, px + 12, py + ph - 15);
+      ctx.fillText(`${formatShort(prep.total)} tokens`, b.x + 12, b.y + b.h - 15);
     },
     // The painting reads the report, the picked day and the layout, and nothing else.
     [days, prep, picked, enterSec],
@@ -636,7 +686,7 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
     const y = e.clientY - rect.top;
     const { w, h } = size.current;
     if (w <= 0 || days.length === 0) return;
-    const g = raceGeo(w, h, phone, Boolean(preview));
+    const g = raceGeo(w, h, phone, Boolean(preview), prep.racers.length);
     const day = raceDayAt(g, days.length, x, y);
     onPick(day);
   };

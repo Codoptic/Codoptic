@@ -55,4 +55,13 @@ export function modelHue(index: number, dark: boolean): string {
   return dark ? hue.dark : hue.light;
 }
 
+/** `a` moved towards `b` by `k` (0 is a, 1 is b). Used to tint a cell by how much was used, without a second palette. */
+export function mixHex(a: string, b: string, k: number): string {
+  const t = Math.min(1, Math.max(0, k));
+  const pa = parseInt(a.slice(1), 16);
+  const pb = parseInt(b.slice(1), 16);
+  const ch = (shift: number) => Math.round(((pa >> shift) & 255) + ((((pb >> shift) & 255) - ((pa >> shift) & 255)) * t));
+  return `rgb(${ch(16)},${ch(8)},${ch(0)})`;
+}
+
 export const KINDS_IN_ORDER: readonly UsageKind[] = USAGE_KINDS;

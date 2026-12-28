@@ -30,11 +30,13 @@ export interface TerrainOptions {
 }
 
 /** Height of a full day in world units. The camera sits at about 1.8, so the busiest ridges rise above the eye. */
-const RIDGE = 2.4;
+const RIDGE = 4.4;
 /** Seconds for one out-and-back of the flight, and the seconds the entrance takes to raise the land. */
 const FLIGHT_PERIOD = 70;
 const RISE_MS = 4200;
 const EYE = 1.8;
+/** Height of the still picture's camera, high enough to see the whole year's ridges. */
+const REST_EYE = 7.5;
 
 function sampleLevel(layout: TerrainLayout, u: number, v: number): number {
   const fu = u - 0.5;
@@ -144,7 +146,7 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
   }
 
   // Colour by height and by the kind of the day: dark ground with a glow up the ridges; pale ground and pink lines at sunrise.
-  const low = new THREE.Color(dark ? '#07030f' : '#f6e6ee');
+  const low = new THREE.Color(dark ? '#07030f' : '#e3c2d6');
   const white = new THREE.Color('#ffffff');
   const deepInk = new THREE.Color('#2a0c2e');
   const hue = new THREE.Color();
@@ -159,11 +161,13 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
       const outside = u < 0 || u > cols || v < 0 || v > rows;
       hue.set(outside ? (dark ? '#5b2a86' : '#c98bb4') : kindHue(layout.kind[rr * cols + cc] ?? 'other', dark));
       const t = smooth(level);
-      // Surface: the ground, lit a little by its height.
-      tint.copy(low).lerp(hue, dark ? 0.02 + 0.1 * t * t : 0.04 + 0.16 * t * t);
+      // Surface: a used day is painted in its kind's colour, strong enough to read against the ground in both modes; the flat land
+      // stays close to its own colour.
+      const lift = smooth(Math.min(1, level * 2.2));
+      tint.copy(low).lerp(hue, dark ? 0.05 + 0.8 * lift : 0.1 + 0.85 * lift);
       surfaceColours.setXYZ(at(ix, iz), tint.r, tint.g, tint.b);
       // Wireframe: the kind's colour, brighter on the high ridges.
-      tint.copy(hue).lerp(dark ? white : deepInk, dark ? 0.04 + 0.3 * t : 0.25);
+      tint.copy(hue).lerp(dark ? white : deepInk, dark ? 0.1 + 0.4 * t : 0.18 + 0.2 * t);
       lineColours.setXYZ(at(ix, iz), tint.r, tint.g, tint.b);
     }
   }
@@ -327,11 +331,12 @@ export function mountTerrain(container: HTMLElement, options: TerrainOptions): T
       writeHeights(grow);
     }
     const t = reduced ? FLIGHT_PERIOD / 4 : elapsed / 1000;
-    const z = reduced ? flightZ(FLIGHT_PERIOD / 4) : flightZ(t);
+    // Still (reduced motion): a high look down the whole year, so every used day shows at once. Moving: the low flight.
+    const z = reduced ? 3 : flightZ(t);
     const x = reduced ? 0 : 0.9 * Math.sin(t * 0.23);
-    const eye = EYE + (1 - grow) * 5.2;
+    const eye = reduced ? REST_EYE : EYE + (1 - grow) * 5.2;
     camera.position.set(x, eye + (reduced ? 0 : 0.12 * Math.sin(t * 0.6)), z);
-    camera.lookAt(x * 0.5, 1.0, z - 10);
+    camera.lookAt(x * 0.5, reduced ? 0 : 1.0, z - (reduced ? 22 : 10));
     renderer.render(scene, camera);
     placePost();
     if (!reduced && visible && !document.hidden) raf = requestAnimationFrame(render);

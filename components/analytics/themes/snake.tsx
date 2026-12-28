@@ -3,7 +3,7 @@
 import { useCallback, useRef } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
 import { formatInt, formatShort } from '../grid';
-import { inkFor, kindHue } from '../palette';
+import { inkFor, kindHue, mixHex } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow, tile } from './paint';
 import { useStage, type Frame } from './useStage';
@@ -35,8 +35,8 @@ interface Prepared {
   daysThrough: Int32Array;
   /** Intro length in seconds. */
   introSec: number;
-  /** How busy each day was, 1 to 4, against the other active days. */
-  strength: Uint8Array;
+  /** How much each day was used, 0.3 to 1 for a day with use (the square root of its share of the busiest day); 0 when unused. */
+  fill: Float32Array;
 }
 
 function prepare(days: UsageDay[], w: number, phone: boolean): Prepared {
@@ -46,12 +46,10 @@ function prepare(days: UsageDay[], w: number, phone: boolean): Prepared {
   const dayAt = new Int32Array(n).fill(-1);
   const tokensThrough = new Float64Array(n);
   const daysThrough = new Int32Array(n);
-  const strength = new Uint8Array(days.length);
-  // By quarters of the active days, as on GitHub: one very busy day does not make all the others look alike.
-  const active = days.map((d) => d.tokens).filter((tokens) => tokens > 0).sort((a, b) => a - b);
-  const quarter = (k: number) => active[Math.floor((active.length - 1) * k)] ?? 0;
-  const bounds = [quarter(0.25), quarter(0.5), quarter(0.75)];
-  for (let i = 0; i < days.length; i++) strength[i] = 1 + bounds.filter((bound) => days[i]!.tokens > bound).length;
+  // The square root of each day's share of the busiest: a very busy day does not flatten the rest into one colour, and a small day still shows.
+  const fill = new Float32Array(days.length);
+  const busiest = days.reduce((m, d) => Math.max(m, d.tokens), 0);
+  for (let i = 0; i < days.length; i++) fill[i] = days[i]!.tokens > 0 && busiest > 0 ? 0.3 + 0.7 * Math.sqrt(days[i]!.tokens / busiest) : 0;
   let tokens = 0;
   let count = 0;
   for (let s = 0; s < n; s++) {
@@ -65,7 +63,7 @@ function prepare(days: UsageDay[], w: number, phone: boolean): Prepared {
     tokensThrough[s] = tokens;
     daysThrough[s] = count;
   }
-  return { layout, n, dayAt, tokensThrough, daysThrough, introSec: introMs(days.length) / 1000, strength };
+  return { layout, n, dayAt, tokensThrough, daysThrough, introSec: introMs(days.length) / 1000, fill };
 }
 
 /** Where the head is on the path, and which way it faces. Intro: forward once, then it patrols back and forth. */
@@ -163,8 +161,13 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
     const day = prep.dayAt[st]!;
     if (day < 0) continue;
     const c = cellAtStep(l, st);
-    // A sunken square: dark along its upper edge, light along the lower one.
-    ctx.fillStyle = dark ? '#1c2136' : '#dfe4f1';
+    const d = days[day]!;
+    const active = d.tokens > 0;
+    const k = prep.fill[day]!;
+    const colour = kindHue(dominantKind(d) ?? 'chat', dark);
+    // A sunken square: dark along its upper edge, light along the lower one. A day with use is filled with its colour, deeper for more use.
+    const base = dark ? '#1c2136' : '#dfe4f1';
+    ctx.fillStyle = active ? mixHex(base, colour, 0.25 + 0.6 * k) : base;
     ctx.beginPath();
     ctx.roundRect(c.x - size / 2, c.y - size / 2, size, size, size * 0.24);
     ctx.fill();
@@ -173,19 +176,17 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
       ctx.lineWidth = 1;
       ctx.stroke();
     }
-    const d = days[day]!;
-    if (d.tokens <= 0) continue;
-    const level = prep.strength[day]!;
-    const colour = kindHue(dominantKind(d) ?? 'chat', dark);
+    if (!active) continue;
     if (st <= eatenUpTo) {
       // What it leaves behind: a tile that drops into the square, larger and stronger for a busier day.
       const landed = p < 1 ? easeOut((reach - st) / 2.2) : 1;
-      if (dark && level >= 3) glow(ctx, c.x, c.y, size * 0.95, colour, 0.34 * landed);
-      tile(ctx, c.x, c.y, size * (0.52 + 0.12 * level) * (1.25 - 0.25 * landed), colour, (0.5 + 0.125 * level) * landed);
+      if (dark && k >= 0.7) glow(ctx, c.x, c.y, size * 0.95, colour, 0.34 * landed);
+      tile(ctx, c.x, c.y, size * (0.6 + 0.2 * k) * (1.25 - 0.25 * landed), colour, (0.6 + 0.4 * k) * landed);
       continue;
     }
     const bob = Math.sin(t * 2.4 + st * 0.8) * size * 0.04;
-    const r = size * (0.17 + 0.055 * level);
+    // The fruit is the strong mark on an active square: large enough to read at the year's scale, and deeper for more use.
+    const r = size * (0.24 + 0.12 * k);
     shadow(ctx, c.x + r * 0.15, c.y + size * 0.3, r * 1.1, dark ? 0.5 : 0.22, r * 0.45);
     glow(ctx, c.x, c.y + bob, r * 2.5, colour, dark ? 0.6 : 0.3);
     ball(ctx, c.x, c.y + bob, r, colour);
@@ -229,7 +230,7 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
   // The snake: one tube of overlapping lit balls from tail to head, banded, with a wave that runs down it as it moves.
   const eaten = prep.daysThrough[Math.max(0, Math.min(prep.n - 1, Math.floor(reach)))]!;
   const length = Math.min(MAX_BODY, 4 + eaten * 0.45, Math.max(3.5, prep.n * 0.42));
-  const wide = size * 0.36;
+  const wide = size * 0.42;
   const step = Math.max(0.02, (wide * 0.1) / cell);
   const line = bodyLine(l, prep.n, s, dir, length, step);
   const count = Math.max(0, line.length - 1);

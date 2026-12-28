@@ -4,6 +4,7 @@ import type { ReactNode } from 'react';
 import { CalendarDays, CalendarRange, Equal, Sun, TrendingDown, TrendingUp, Sparkles, Flame } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { Amount } from './Amount';
+import { dayWords } from './dates';
 import { changeWords, spendOf, weekChange, type WeekChange } from './figures';
 import { formatShort } from './grid';
 
@@ -31,7 +32,7 @@ export function Answers({ report }: { report: UsageReport }) {
         <Card icon={CalendarDays} label="This week" note={changeWords(week.change)} tone={week.change.kind} cache={week.thisWeek.cacheReads}>
           <Amount value={week.thisWeek.total} unit="tokens" />
         </Card>
-        <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${busiest.day}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
+        <Card icon={CalendarRange} label="Last 30 days" note={busiest ? `Busiest day ${dayWords(busiest.day, false)}: ${formatShort(busiest.tokens)} tokens` : 'No busiest day yet'} cache={month.cacheReads}>
           <Amount value={month.total} unit="tokens" />
         </Card>
       </div>

@@ -5,7 +5,7 @@ import { Play } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { IconButton } from '@/components/ui';
 import { formatInt, formatShort, summaryLine } from './grid';
-import { shortDay } from './AnalyticsCharts';
+import { spanWords } from './dates';
 import type { AnalyticsTheme } from './themes';
 
 export interface StageViewProps {
@@ -80,8 +80,7 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
 /** The key to the picture in words: its days and its peak, so the marks have an axis even where none is drawn. */
 export function axisLine(report: UsageReport): string {
   if (report.days.length === 0) return 'No days in this range.';
-  const first = shortDay(report.days[0]?.day);
-  const last = shortDay(report.days[report.days.length - 1]?.day);
+  const span = spanWords(report.days[0]?.day, report.days[report.days.length - 1]?.day);
   const peak = report.days.reduce((m, d) => Math.max(m, d.tokens), 0);
-  return peak > 0 ? `Each mark is one day, from ${first} to ${last}. The busiest day used ${formatShort(peak)} tokens.` : `Each mark is one day, from ${first} to ${last}. No day has use yet.`;
+  return peak > 0 ? `Each mark is one day, from ${span}. The busiest day used ${formatShort(peak)} tokens.` : `Each mark is one day, from ${span}. No day has use yet.`;
 }
