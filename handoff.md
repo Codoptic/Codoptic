@@ -1,15 +1,89 @@
-# Handoff: Codoptic (production quality, browser and Mac control)
+# Handoff: Codoptic (merge the other agent's work, then close open items)
 
-_Written: 28 December 2026. Updates the 27 December handoff (in git history). Focus: general continuation._
+_Written: 28 December 2026, 19:40. Focus: get the other agent's uncommitted work and this session's work onto `origin/main` together._
 
-**Start here:** the five features of 27 December (Analytics, other coding agents, their gaps, coding quality, long missions) are built and live; decisions are in `.goal-loop/five-features-contract.md`. What is left is in section 6.
+**Start here:** `origin/main` holds all of this session's work (code at `98f0fb43`, live on port 3230). Another agent (Cursor, started by the user) is still editing about 130 files in this checkout, uncommitted. If you are that agent, follow "Merge steps" below. If you are not, leave those files alone and build from a clean copy.
 
 ## 1. Goal & Scope
+- Commercial quality for Codoptic: Code, Diagrams, Analytics, the phone page and Tic (personal assistant).
+- Now: merge the uncommitted work without losing tonight's features, then the open items.
+- Out of scope: paid-model tests (user: "don't test on paid models now").
+
+## 2. Current State & Changes Made
+- Pushed tonight (`git log --oneline 4dd0cca5..98f0fb43`): usage by part of Tic and export, saved skills, activity view with "Change direction", research digest, Analytics polish, and a fix for check-ins that messaged the user with nothing to say (`98f0fb43`).
+- Check-in fix confirmed: on a throwaway Tic with the real local model, nothing open sent nothing and an overdue task sent one line; the 19:27 check-in on the real app recorded `nothing`.
+- Removed 18 helper branches and 5 worktrees already on main. 19 `worktree-agent-*` branches stay: they hold commits whose subjects are not on main (unverified whether later commits replaced them). One worktree, `.claude/worktrees/agent-a724dd85e7a8068f1`, has an uncommitted test change.
+- Long mission: restarted after the laptop rebooted at about 19:07, and it resumed by itself. Server on port 3208, state `~/Downloads/codoptic-agent-bench/goal3-state`, project `goal-long3`, about an hour of 6 used by 19:25. Progress: `goal3-state/_goals/*.json`, log `tools/goal3-server.log`. `tools/goal3-events.jsonl` stopped at the reboot.
+- The user's app runs from `.claude/launch.json` entry `codoptic-3230`.
+
+### The uncommitted work (not this session's)
+- Contents, from the diff: run hooks and permission hooks, version-control and read tools, a task stream, notebook edits, a knowledge graph tool, goal mode for Tic's `code_task`, a phone side-question route, icon buttons on phone, settings, runs and Tic screens, and new tests. `.gitignore` adds `.goal-loop/`.
+- Tested as it stood at 19:12, on a clean copy over `98f0fb43`: **type check failed (5 errors), tests 30 failed and 8,314 passed, build failed.** It has been edited since (last at 19:34), so measure again.
+  - Type errors: `components/code-space/useTasks.ts:78` (three implicit `any` parameters); `lib/code-space/runtime/__tests__/completionContract.test.ts:378` and `:421` (`note` missing).
+  - Rerun alone, 21 tests still failed, in `lib/code-space/runtime/__tests__/`: `goalMode`, `completionContract`, `subagentGuards`, `subagentRoleTable`, `writerHelpers`, `helperTalk`, `outageKeepsRun`. These passed at `98f0fb43` apart from known load flakes.
+  - Passed when rerun alone (load flakes): `runsTools`, `planRevisionRun`, `runClientsEndToEnd`, `runReliability`, `wakeNotLost`.
+- Secret scan of its diff at 19:12 found nothing shaped like a key.
+
+## 3. Key Decisions & Rationale
+- The other agent's files stay with that agent. Why: the user answered "Still working" when asked who should commit them.
+- The mission was left running (user's choice, 28 December).
+- A cleaned handoff is committed because the repository is public: keep addresses, bot names and private hosts out of it.
+- Earlier decisions are under "Reference" below (3. Key Decisions) and still hold.
+
+## 4. Failed Attempts & Gotchas
+- Full tests on a busy Mac fail timing tests. Before calling a failure real, rerun that file alone with `--maxWorkers=1`.
+- `check-main.sh` and `check-snapshot.sh` share the folder `wt-qa`: never run both at once.
+- Never `git add -A`, `git add lib` or `git commit -a`: unrelated files sit in this checkout. No bare `git stash`.
+- Never run `next build` in this checkout while the app serves from `.next`.
+- Unverified: the old run record `run:1798441663706:mk64at` in `goal3-state/_runs/` still says `working` (last update 19:05) although the goal moved to `run:1798445545823:5pqhvg` after the reboot.
+
+## 5. Next Steps
+
+### Merge steps (for the agent that owns the uncommitted work)
+1. Finish editing, then test committed plus uncommitted work on a clean copy: `bash ~/Downloads/codoptic-agent-bench/tools/check-snapshot.sh`. Logs are `tools/snap-*.log`.
+2. Fix the type errors and the failing tests. Do not delete or weaken a test to pass; where a behaviour change is intended, say so in the commit message.
+3. Keep tonight's behaviour. You edited these files that also carry it: `components/analytics/AnalyticsTable.tsx` and its test (newest first, 14 rows, "All N days"), `components/tic/{Composer,Conversation,MemoryPanel,Rating,SkillsPanel,TicScreen}.tsx` (redirect, export, skills, thumbs reasons), `lib/tic/routines.ts` (research digest, brief preferences). A spot check saw text buttons become icon buttons with the same handlers.
+4. Commit in logical groups, staging by name. Leave uncommitted: `AGENTS.md`, `docs/architecture/agent-bench.md`, `next-env.d.ts`, `reports/`, `research_notes/`, `scripts/agent-bench/results/`, `scripts/agent-probes/results/`, `scripts/live/.tmp-*`, `lib/layout/__tests__/zz.tmp.test.ts`, `.vitest/`.
+5. No attribution trailers. Check `git log origin/main..HEAD --format=%B` and remove any your tool added.
+6. Test the commits: `bash ~/Downloads/codoptic-agent-bench/tools/check-main.sh` (tests local `main` on a clean copy). It prints a code for each part: every one must be 0. Its own exit status is only the build's.
+7. `git fetch`, then `git push origin main`. Your base already includes this handoff, so it should be a fast-forward. If `origin/main` has moved, rebase onto it and test again. Never force-push.
+8. Go live, only when no run is working (it locks the phone): stop the `codoptic-3230` server; `rsync -a --delete --exclude /dev --exclude /cache` from `wt-qa/.next/` to `.next/`; replace the `wt-qa` path with this folder's in `.next/required-server-files.json` and `.js`; start the server; check `/`, `/code`, `/diagram`, `/runs`, `/settings`, `/analytics`, `/tic` and `/phone` return 200.
+
+### Then
+1. Grade the mission when it ends: `npx tsx scripts/agent-bench/re-bench.ts grade-b writer-system ~/Downloads/codoptic-agent-bench/goal-long3` (best before 102/199; Claude Code 180/199), then stop the server on port 3208. If it died with this session, its restart command is below.
+2. Long writes have no repetition guard: `lib/code-space/runtime/codeAgentLoop.ts:1680` skips `withoutRepeats` when `ctx.longWrite?.path` is set. In the mission, `services/topics.js` took a 116,007-character reply over 689 s for a 134-line file. The saved reply was not found in the state folder. Code repeats by nature, so test any limit against real files first.
+3. Slow NVIDIA replies are not detected; the Analytics filters take one row each on a narrow window; the per-theme visual pass is open.
+4. Ask the user before deleting the 19 kept branches, after checking each is replaced on main.
+5. The user's own, when they choose: try Tic on the phone again; sign in to Cursor and Grok Build.
+
+Mission restart:
+```bash
+B=$HOME/Downloads/codoptic-agent-bench; S=$B/goal3-state; cd $B/wt-bench && FREE_ROUTER_MODEL=fr-code CODOPTIC_API_TOKEN_FILE=$S/api-token CODE_SPACE_EVENT_STORE_DIR=$S/events CODOPTIC_BROWSER_SUPPORT_DIR=$B/goal2-support CODOPTIC_STATE_DIR=$S node scripts/local-server.mjs start -H 127.0.0.1 -p 3208
+```
+
+Definition of done: the other agent's work is on `origin/main` with type check, tests and build passing on a clean copy, the live app serves it, tonight's features still work, and the mission is graded.
+
+## 6. Relevant Files & Skills
+- Inspect first: `git status`, `lib/code-space/runtime/codeAgentLoop.ts`, `lib/tic/service.ts`, `.goal-loop/tic-journal.jsonl`.
+- Skills: `liam-skills:concurrent-agent-safety` before touching a shared checkout; `liam-skills:qa-tester` after the merge.
+
+---
+
+## Reference: earlier notes
+_History from this and earlier sessions. Where it differs from the sections above, the sections above are right._
+
+### 1. Goal & Scope
 - Bring Codoptic to commercial quality, measured against Claude Code and Codex CLI, and let its agent use real browsers and Mac apps. No built-in browser.
 - Contracts and journal: `.goal-loop/production-contract.md`, `.goal-loop/production-journal.jsonl`, `.goal-loop/browser-contract.md`.
 - Working rules: push finished work to `origin/main` without asking; no attribution trailers; stage by name (another session works on local models in this checkout); ask before each FreeRouter production deploy and before downloading anything not yet approved.
 
-## 2. Current State
+### 2. Current State
+
+#### 28 December: Tic, Telegram, Analytics
+- Tic (`lib/tic`, `components/tic`, Tic tab on phone, own menu place on Mac): chat, voice, reminders, routines, watches without a model, memory that learns by itself, private data to the local model only (`lib/tic/localServer.ts` starts it on port 8097), asks before send, share, delete and every purchase, rules page, private chats, routine failure alert, per-routine channel, brief with calendar and unread mail.
+- Connected by the user: Telegram (paired; token in `.env.local` as `TIC_TELEGRAM_BOT_TOKEN`, then Keychain), Apple apps, Google and Tic's own mailbox (several of the user's own addresses are accepted). The user confirmed email and the phone work.
+- Analytics: headline totals count everything, with cache re-reads shown under each (user's choice). Other agents' usage (Claude Code, Codex, Cursor sessions only, OpenCode, Antigravity sessions only) is opt-in per agent, read only, counts only. The user wants every animated theme kept and made easier to read; the per-theme visual pass is the open part.
+- Open then: per-theme visual pass; the user's own test of Tic on the phone; coding speed; DeepSeek free quota; Cursor and Grok sign-in (user chose Later).
 - Since the last handoff: conversation-first Code Space, four-place menu, requirement checklist, bugs reproduced first, screen checks, background helpers, crash recovery, pause all, health check, sqlite store, phone decisions through ntfy, stacked slash skills, folder and branch menus, voice input.
 - Browser control: extension in `extensions/browser`, helper `extensions/browser-host.mjs`, server side `lib/browser-bridge`, tool `user_browser`, Settings > Browsers with a picture guide and a zip download. Proof: `npx tsx --tsconfig tsconfig.json scripts/live/browser-probe.ts chrome|edge|brave`, 48 checks each on hostile and awkward local pages. The user's own Chrome is connected and has run a task; Safari passed 10 live checks (`scripts/live/safari-probe.ts`; no pictures there, by design). One full journey with a real model: it read the page, ignored a planted instruction, asked before the click, and nothing happened when declined.
 - Mac apps: `extensions/mac-helper/main.swift` (built on the Mac by `swiftc`), `lib/mac-control`, tool `computer`, Settings > Mac apps. Installed as `Codoptic` in Applications. Live in TextEdit: every check of `mac-probe.ts --use` passed twice, and the user's Esc-twice stopped it. For shortcuts, clicks and greyed-out menu items the app comes to the front for a moment, because macOS switches those off for apps behind another.
@@ -22,7 +96,7 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - Every code run is checked by an independent tester that sees the request, not the agent's tests (`lib/code-space/runtime/independentTests`).
 - A goal starts from its facts and a checklist. When it is stuck, it starts again from a summary and is told which tests fail (`run/goalDriver.ts`, `startAfresh` in `codeAgentLoop.ts`). Unit-tested only; no live goal has used it yet.
 
-### 27 December: the seven-part request
+#### 27 December: the seven-part request
 - Phone (`components/phone`): sessions by their own names with search and archive, a new session that opens as a chat (folder explorer over the Mac, new project, branch, mode, model), slash commands, research reports. Live; the user said it works well.
 - Agent: worktrees and pull requests, deep research run by Codoptic with claims checked against sources, reverse engineering (`own readers`, then REA), helpers with lanes that report and ask, tool servers with sign-in and plugins, a live browser view, monitors, a loop journal and waits that survive a restart.
 - The person's own messages are kept in the app's state (`personMessageLog.ts`) and copied into `.agent/` only when a summary has no room for them. Removing a session from the phone deletes its history for good; archiving keeps it.
@@ -35,7 +109,7 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - Going back to a message uses `POST /api/code-space/sessions/<id>/rewind`, so the agent's memory is cut with the files, and the mission, requirements, to-dos, person's messages and loop journal go back too (`sessionRecords.ts`). Tried in the page across a server restart: the agent named only the request that was left.
 - A skill from the person's own folder is used from a temporary copy, because the shell may not touch `~/.codoptic`.
 
-### 27 December, evening: the phone does what the laptop does
+#### 27 December, evening: the phone does what the laptop does
 - The user's decisions: a terminal with no check beyond unlocking; every file action; commit, push and pull requests (never forced, the default branch asks first); models, alerts, schedules, tools and API keys. Browser and Mac-app settings, and adding or approving anything that runs code, stay on the Mac.
 - Questions: all of a run's questions in one sheet, in any order, with own words or "You decide", checked before one Send (`QuestionSheet.tsx`, act `answers`). The session then shows the answers, not the request again (`said` on the run record).
 - Sessions: go back and edit, branch, queued messages, copy, share, pin, `/` commands and skills, `@` files, mode, model and thinking for the next message, notes to helpers, approvals for the rest of a run or always (`lib/remote/goBack.ts`, `components/phone/RunScreen.tsx`).
@@ -45,14 +119,14 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - Going back on the Mac also cuts the copy that a phone or email reply goes on from. It did not before.
 - Tried live on simulated phones (390 dark, 360 light): questions, queue, going back, branching, edit and save, a suggested commit message, commit, terminal, each settings page. A push to a throwaway remote works from the phone and asks before the main branch. Not tried live: saving a key, a real iPhone keyboard in the terminal.
 
-### 27 December, night: plans, copies, research, tool servers
+#### 27 December, night: plans, copies, research, tool servers
 - Plans on the phone and Mac: comment on one step or all, send the comments, get a revised plan, build it, also in its own copy of the project. A copy is merged or dropped from the session; once merged it is no longer offered (`toMerge`). Pins are shared by Mac and phone. The whole path was run live at 390 dark and 360 light (`tools/plan-photos.mjs`).
 - Research (`lib/research`): "Sources disagree" lists values that measure the same thing and differ (`checkedConflicts`); a report cut off by a restart carries on by itself, at most three times, and an older one has "Carry on". Nemotron sometimes sends its answer twice in one reply: the last whole report is kept (`oneReport`), and the first whole JSON object (`parseJsonObject`). Before, the page showed the report twice and the comparison was lost.
 - Tool servers use `@modelcontextprotocol/client` 2.6.0 (2026-07-28 and 2025-11-25). Their prompts are in the `/` list on Mac and phone once a run has connected them; `@server:uri` can be typed. A server is approved on its row in Tool servers, after its configuration is shown, for exactly that configuration (`approveShownMcpServer`). Before, a card missed during a run never came back. The phone says where to approve it.
 - The first question of a run is checked once against the person's own message before it is put to them (`askChecked`).
 - A requirement can cite `npm test` when it ran as `NODE_OPTIONS=... npm test` or inside an earlier pipe of the line (`commandProof.ts`). Before, a rebuild with every check passing was refused 18 times and ended "needs review". A failure in an earlier pipe of a line is now seen as a failure.
 
-### 27 December, late: several agents at once, reviews, desktop
+#### 27 December, late: several agents at once, reviews, desktop
 - A pull request was opened from a simulated phone on a real private GitHub repository (`codoptic-pr-test`, PR 1, the user's to delete). The list shows only what the branch adds.
 - Desktop: the first page lists sessions to pick up; Tool servers has two tabs; the work panel stays closed until it has something; Skills can be searched; a run's name on Runs opens its conversation.
 - Helpers asked for in one turn ran one after another, because a check for the person's hooks was true for everyone (`prefetchReads`). Ten helpers on ten modules: 587 s before, 326 s after, 8 and 10 of 10 right (one run each).
@@ -66,7 +140,7 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - An edit to a file that changed since it was read is applied when its words are there exactly once. A whole-file rewrite is still refused.
 - Live since 20:45: `8f0380c`, 6,692 tests passed, 2 skipped.
 
-### 28 December: Analytics, other coding agents, missions, coding quality
+#### 28 December: Analytics, other coding agents, missions, coding quality
 - Analytics (`components/analytics`, `lib/analytics`): a fifth place on the Mac and under More on the phone. Eight themes, Basic first in the list, Snake Crawl on first opening. All show the same counts, with a table. Counts outlive a deleted session; money shows only where a price is known.
 - Other agents (`lib/agents/outside`): Claude Code, Codex, Antigravity and OpenCode have their own adapters; Cursor, Grok Build, Copilot, Gemini, Goose, Kilo and others share one for the Agent Client Protocol (`acp.ts`, table in `acpPrograms.ts`). The person adds any other by its command in Settings > Agents, on the Mac only. The first four each did a whole live run; a session passed from Claude Code to Codex and kept its context. Cursor and Grok Build: signed out, so not tried live (user: later). Copilot and Kilo: opened only.
 - Each agent works in its own copy of the project. Full Access covers them too (user's choice); otherwise guarded. Codoptic never reads a sign-in.
@@ -78,7 +152,7 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - A conversation started on the phone with another agent kept its name on the Mac but went on with Codoptic. Fixed (`sessionFromElsewhere`).
 - Live: `01ea892`, 7,309 tests passed, 3 skipped.
 
-### 28 December, late morning: speed, the check and loop guards
+#### 28 December, late morning: speed, the check and loop guards
 - Live and on `origin/main`: `1c0997aa`. 7,362 tests passed, 3 skipped; type check and build clean.
 - NVIDIA refused about 80% of requests to Nemotron 3.5 Super VL that morning. Qwen4 35B (same keys) answered every one. The model order is unchanged: one benchmark with Qwen first was not clearly better. `FREE_ROUTER_MODEL_LADDER` sets it for a test server.
 - The independent check: probes use real example calls from the spec and project (`knownCalls.ts`), and points from the request carry the spec's own section. False findings on six saved rebuilds went from 8 of 15 to 2 of 5. Trial: `codoptic-agent-bench/tools/spec-tester/trial.sh <label> <model>`.
@@ -87,7 +161,37 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - Committed after going live, so not live yet: `26165a25` (Lap Race standings names).
 - Gap audits are in `research_notes/Gap round 5/`. Checked and still open: an outside agent's process survives a Codoptic crash; an outside agent that reports no usage looks unused; a changed test expectation only reminds the agent.
 
-## 3. Key Decisions
+#### 28 December, afternoon: benchmark proof-10, phone Analytics, Tic started
+- **proof-10** (live build 1c0997aa, Qwen first; writer/15, dls/19, fretboard/122): writer 0 (the model wrote and ran `regex1.js` … `regex404.js` until time ran out), dls 16 (four replies took 23 of the 30 minutes: NVIDIA streamed them very slowly), fretboard 99 (best so far; 74–82 before; Claude Haiku 107). Order of models unchanged.
+- **Fixed and live (ea050b55):** commands that differ only in their numbers and give the same result are warned at 5 and blocked at 10; Analytics has a card at the top of the phone's More and a button on Sessions; an open phone app offers "Update" when the Mac runs a newer build; a date-bomb search test.
+- **Open:** slow NVIDIA replies are not detected (no safe rule yet: NVIDIA buffers whole tool calls, so a long write looks the same as a stall).
+- **Tic** (personal assistant): contract `.goal-loop/tic-contract.md`, report `reports/Tic personal assistant parity.md`, journal `.goal-loop/tic-journal.jsonl`.
+  - Code: `lib/tic/` (core: `policy.ts` judges every tool call, `loop.ts`, `context.ts`, `service.ts`; `tools/`, `channels/`, `connectors/`), screens `components/tic/`, routes `app/api/tic/*` (Mac) and `app/api/phone/tic` (phone).
+  - Rules that must stay: private data goes only to a loopback model; a conversation stays tainted until "New conversation" or 12 h of silence; send/share/buy/delete ask; a standing rule never covers a new address; Full Access does not apply to Tic.
+  - Local model: Strata Qwen4 35B compact on 8097, started on demand (`lib/tic/localServer.ts`), ~60 tokens/s.
+  - **28 December, evening (live at 4dd0cca5):** Telegram, Apple apps, Google (a desktop client; a Testing app signs out every 7 days) and Tic's mailbox are connected; secrets are in `.env.local` (`TIC_*`) and adopted once at start. The mailbox obeys a list of the user's addresses, edited in Tic's Settings (the first is where Tic writes unprompted). Tic's state is one per process (`lib/tic/shared.ts`): before, start-up and request code each had their own queues and channel readers.
+  - Mac apps from Tic still need Codoptic's helper permissions. The user has since confirmed that mail to Tic and the phone work.
+  - Not possible: WhatsApp (bars general assistants), iMessage (no public API), phone calls (paid telephony), working while the Mac sleeps, native phone widgets.
+  - The rival-study list (usage, saved skills, activity view, research digest, thumbs) was built the same night.
+
+#### 28 December, evening: proof-11, Analytics across agents
+- **proof-11** (4ed47775, the app's own model order; one run each; the Mac was loaded by other jobs): writer 15/15 in 996 s, dls 19/19 in 1,659 s, fretboard not loadable (stray `</tool_call>` lines written into a module, then a second copy of one function). Claude Haiku earlier the same day: 15/15 256 s, 19/19 344 s, 107/122 770 s; Codex 93 s, 212 s, 61/122.
+- **Fixed (fc129ef2):** closing tags with no opening tag are removed from long writes; a reply of nothing else ends the file.
+- Time goes on the model's own writing (50–66 tokens/s, one tool call in about 8 replies of 10) and on NVIDIA 429s spread evenly over the six working keys (keys 7–9 rejected). No cheap speed gain left in the harness was found.
+- **Analytics (487771fd):** the headline and charts count every agent the user turned on (all five are on), "Codoptic only" switches back, the logs are re-read when the page is opened and the last read is over 10 minutes old, and a session Codoptic ran is counted once (runs before 28 December may count twice).
+- `FREE_ROUTER_BASE_URL` in `.env.local` was moved at 17:03 (not by this session) to a hosted address that answers, so no local FreeRouter is started. `~/Downloads/projects/free-router` has uncommitted work.
+- Full checks under heavy load fail a few timing tests in `goalMode`, `waits`, `outageKeepsRun`, `runClientsEndToEnd`, `runReliability`, `userHooks`; each passed alone.
+
+#### 28 December, night: Tic's gaps, Analytics polish, check-in fault
+- Merged, live and pushed: usage by part of Tic and a Markdown export; saved skills (kept only on Keep, "/" runs one); Activity tab with live steps and "Change direction"; a read-only research digest (off by default) and briefs that learn from thumbs-down reasons; Analytics agent row, year calendar, figures table that starts with 14 days.
+- **Fault found on screen and fixed (98f0fb43):** all five check-ins so far were sent to the user's phone, Telegram and email although there was nothing to say, because the local model wrote a sentence instead of calling `nothing_to_report`. A check-in now reaches them only through `checkin_report`. Since watched: the 19:27 check-in on the real app recorded `nothing`.
+- Last full check (56d0b72c): 16 tests failed under a load average of 63; all 78 tests in those 8 files passed alone. Later commits: tsc, Tic and Analytics tests (1,095) and the build passed on a clean copy.
+- Found in the long mission: a long write has no repetition guard (see Next Steps at the top).
+- The long mission is described at the top of this file.
+- The user said no paid-model tests for now.
+- Small: on a narrow desktop window the Analytics filters take one row each.
+
+### 3. Key Decisions
 - Full Access is agreed to once and then never asks (`~/.codoptic/access.json`). Outside it, only big deletions and risky steps ask. A few commands are always refused.
 - A goal or self-waking run ends when the work is done, not on a time or budget. Paid providers keep their dollar limits. Messages between runs are delivered at once and can approve nothing.
 - Search: the user's own keys, FreeRouter, SearXNG in Docker (`codoptic-searxng`, this Mac only) and DuckDuckGo, which is on by the user's choice. On this network DuckDuckGo's hosts time out. Never work around a bot check. Measured: FreeRouter 20 of 20 questions (2.6 s), SearXNG 17 of 20 (0.4 s).
@@ -104,7 +208,7 @@ _Written: 28 December 2026. Updates the 27 December handoff (in git history). Fo
 - Brave reads the helper file from Chrome's folder, not its own, so the two share one file (`lib/browser-bridge/paths.ts`).
 - Codoptic may not be shown inside another site's page (`next.config.mjs`), and the extension will not read or use Codoptic's own page: approvals are given there.
 
-## 4. Benchmarks (rebuild from the pooled spec)
+### 4. Benchmarks (rebuild from the pooled spec)
 
 Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" is `b99f4da`; "after 2" is `1a20743`, with the silence limit.
 
@@ -129,7 +233,7 @@ Codoptic on Nemotron Super VL, two tasks at a time, 30-minute limit. "After 1" i
 
 Quality is level on the small modules and between Codex and Claude on the large one. Time is still 2 to 6 times Claude's.
 
-## 5. Gotchas and open items
+### 5. Gotchas and open items
 - **A check of ours damaged a real project (26 December, `dls`).** The independent check listed "demands" read out of function names, and the agent changed `statValue` and pushed it. Undone with the user's approval (`dls` 8c62a9d; two players shown again). Since `d224eda` every point must quote the request (`saidIn`, checked in code) and a fault the code already had counts only when the request asks for that to change (`asBefore`). Replaying the same request finds nothing to check, twice. Still imperfect: on the MusicXML mission one of two faults it reported looked mistaken.
 - The browser trial (`screenCheck/useFeature.ts`) gives each thing asked for its own page and about 16 steps, and "works" needs the result on record. Three copies of one project: both planted faults found, nothing wrong said of the good one.
 - After a restart a run knows which tests it wrote (`createdFiles` from the ledger). Before, a goal stopped to ask about its own failing tests.
@@ -156,13 +260,13 @@ Quality is level on the small modules and between Codex and Claude on the large 
 
 - The independent check may not run beside the reviewers: it writes its probes into the project and puts the original files back for a moment (`asBefore`).
 
-## 6. Next Steps
+### 6. Next Steps
 1. Speed. Read a trace turn by turn before changing anything: on 26 December that showed searches without their lines, inputs dropped over a capital letter, scratch files sent to a writer, and remarks saved as source (`6fe862e`).
 2. When DeepSeek answers again, run `fretboard-guards` three times (`scripts/agent-bench/re-bench.ts run --spec-from cmp1-pooled`).
 3. Prove one run longer than two hours.
 Definition of done: `fretboard-guards` level with Claude Code (116/122) inside 45 minutes.
 
-### Background tasks, Claude's commands and Claude's skills (26 December, side chat)
+#### Background tasks, Claude's commands and Claude's skills (26 December, side chat)
 - **Tasks tab** (`components/code-space/TasksPane.tsx`, `useTasks.ts`; `lib/code-space/runtime/taskBoard.ts`, `helperWork.ts`; `/api/code-space/tasks`): helpers, background commands and runs a conversation started, live. Open one for its steps or output, send a helper a note, stop one or all. It replaces `HelpersPanel`. A task the person stops is reported to the agent as stopped by them, so it is not started again.
 - **App commands** (`lib/code-space/client/appCommands.ts`, `runAppCommand` in `AgentPanel.tsx`): `/btw /tasks /agents /subtasks /subtask /compact /context /usage /clear /resume /rename /branch /rewind /export /copy /diff /plan /init /memory /model /effort /permissions /mcp /skills /schedule /loop /simplify /config /stop /help`. They act at once and are never sent as text. A project or personal command of the same name wins.
 - **Compaction by hand** (`contextControl.ts`, `/api/code-space/context`): between runs a model writes the summary; during a run the loop shortens at its next step.
@@ -174,6 +278,6 @@ Definition of done: `fretboard-guards` level with Claude Code (116/122) inside 4
 - **Measured against Claude Code (haiku), five jobs, 18 checks:** both 18/18, measured just before the last two small fixes (`/loop`, a trailing `& echo $!`). Codoptic took 19 to 123 s a job, Claude 11 to 20 s. One run each, so times vary.
 - **Not done:** a task list on the phone page; the side chat as a saved pane; sending a running command to the background by hand (Ctrl+B); going on with a finished helper after a restart; making or editing agents from `/agents`; `/rename <name>` and `/branch <name>` with the name given; `/add-dir`.
 
-## 7. Relevant Files & Skills
+### 7. Relevant Files & Skills
 - Inspect first: `lib/code-space/runtime/codeAgentLoop.ts`, `lib/agent/providers/openaiCompatibleProvider.ts`, `scripts/agent-bench/`.
 - Skills: `continuous-refine-loop`, `qa-tester`.
