@@ -119,7 +119,7 @@ describe('Connections on the Mac', () => {
     expect(fieldFor('Bot token').value).toBe('');
   });
 
-  it('shows a large pairing code with the send-/start line', async () => {
+  it('shows a large pairing code and says to send it', async () => {
     answers = (url, method, body) => {
       if (url === '/api/tic/telegram' && method === 'GET') return { ...telegramOff, configured: true };
       if (url === '/api/tic/telegram' && body?.do === 'pair') return { ok: true, code: 'K7Q2MX', expiresAt: Date.now() + 3_600_000 };
@@ -128,7 +128,7 @@ describe('Connections on the Mac', () => {
     await render();
     await act(async () => { buttonNamed('Get a pairing code').click(); });
     await flush();
-    expect(textOf()).toContain('Send /start K7Q2MX to your bot.');
+    expect(textOf()).toContain('Send this code to your bot.');
   });
 
   it('opens the Google address in a new tab without a referrer or opener', async () => {

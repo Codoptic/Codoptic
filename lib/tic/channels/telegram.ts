@@ -297,12 +297,24 @@ const approvalKeyboard = (approvalId: string) => ({
   ]],
 });
 
-/** "/start CODE" from a private chat, checked against the pending code. The code is the only way to set or change the owner. */
+/** The code as sent: after /start (the app's link does this), or on its own, as people type it. */
+function codeIn(text: string): string | null {
+  const parts = text.trim().split(/\s+/);
+  if (parts[0] === '/start') return parts.length === 2 ? parts[1]!.toUpperCase() : null;
+  const alone = parts.length === 1 ? parts[0]!.toUpperCase() : '';
+  return alone.length === CODE_LENGTH && [...alone].every((letter) => CODE_ALPHABET.includes(letter)) ? alone : null;
+}
+
+/** A code from a private chat, checked against the pending one. The code is the only way to set or change the owner. */
 async function tryPairing(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps, quiet: boolean): Promise<void> {
-  const parts = (message.text ?? '').trim().split(/\s+/);
-  if (parts[0] !== '/start' || parts.length !== 2) return;
+  const code = codeIn(message.text ?? '');
   const chatId = message.chat.id;
-  const verdict = await checkPairing(ticId, parts[1] ?? '', chatId, deps);
+  if (code === null) {
+    // Pressing Start with no code, before anyone is paired, gets told what to send.
+    if (!quiet && message.text?.trim() === '/start') await sendText(deps, token, chatId, 'Send me the pairing code from Tic’s settings.');
+    return;
+  }
+  const verdict = await checkPairing(ticId, code, chatId, deps);
   if (verdict === 'ok') {
     await saveSettings(ticId, { telegram: { on: true, chatId } });
     await sendText(deps, token, chatId, 'Paired. Tic will answer here.');

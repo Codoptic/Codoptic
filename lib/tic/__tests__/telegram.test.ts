@@ -351,3 +351,16 @@ describe('a token from the environment file', () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe('pairing by the code alone', () => {
+  it('pairs when the code is sent on its own, in any case, as people type it', async () => {
+    const d = deps({ telegram: servingBatches([]) });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const { code } = await startPairing(TIC, d);
+    const next = deps({ telegram: servingBatches([[privateMessage(90, OWNER, code.toLowerCase())]]) });
+    await next.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, next));
+    await until(() => next.telegram.of('sendMessage').length > 0);
+    expect(String(next.telegram.of('sendMessage')[0]!.body.text)).toContain('Paired');
+  });
+});

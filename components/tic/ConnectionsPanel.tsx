@@ -263,7 +263,12 @@ function TelegramSection({ live }: { live: boolean }) {
         <div className="space-y-2 rounded-2xl border border-ink-600 p-4">
           <p className="text-[13px] text-ink-300">Valid until {clock(pairing.expiresAt)}.</p>
           <p className="select-all font-mono text-[28px] font-semibold leading-9 tracking-[0.15em] text-ink-100">{pairing.code}</p>
-          <p className="text-[15px] leading-6 text-ink-200">Send /start {pairing.code} to your bot.</p>
+          <p className="text-[15px] leading-6 text-ink-200">Send this code to your bot.</p>
+          {status?.username && (
+            <a href={`https://t.me/${encodeURIComponent(status.username)}?start=${encodeURIComponent(pairing.code)}`} target="_blank" rel="noreferrer noopener" className="ui-target inline-flex min-h-11 items-center text-[15px] font-semibold text-accent underline underline-offset-2">
+              Or open the bot and press Start
+            </a>
+          )}
         </div>
       )}
       <ErrorLine message={route.problem} />
