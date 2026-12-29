@@ -60,10 +60,18 @@ const AuditSchema = z.object({
   previousId: z.string().optional(),
   gone: z.array(z.object({ key: z.string(), title: z.string(), file: z.string(), severity: z.enum(['high', 'medium', 'low']), part: z.string().optional() })),
 });
+/** The approval setting a fix runs under. Only these two: a fix never gets full access. */
+export const FixAutonomySchema = z.enum(['suggest_only', 'auto_safe_tools']);
+export type FixAutonomy = z.infer<typeof FixAutonomySchema>;
+
 /** One fixing run for this review. It is read from the run's own record, so it survives a reload and a restart. */
 const FixSchema = z.object({
   state: z.enum(['working', 'done', 'failed']),
   runId: z.string().optional(),
+  /** The conversation the run's own session is in, so the review can open it. */
+  sessionId: z.string().optional(),
+  /** The approval setting the run was started with, fixed when the fix was asked for. */
+  autonomy: FixAutonomySchema.optional(),
   /** The findings it was given, by their place in the list. */
   indexes: z.array(z.number().int().nonnegative()),
   startedAt: z.number(),
@@ -85,6 +93,8 @@ const ReviewSchema = z.object({
   sessionId: z.string().optional(),
   /** `--fix` was typed: the fixing run starts by itself when the review ends, with the defaults. */
   fixOnFinish: z.boolean().optional(),
+  /** The approval setting for a fix of this review, taken from where the review was started (phone or conversation). */
+  autonomy: FixAutonomySchema.optional(),
   fix: FixSchema.optional(),
   audit: AuditSchema.optional(),
 });
@@ -242,7 +252,11 @@ export function stopReview(id: string): boolean {
 }
 
 export async function startReview(
-  input: { projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number; focus?: 'security'; sessionId?: string; fixOnFinish?: boolean },
+  input: {
+    projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number; focus?: 'security'; sessionId?: string; fixOnFinish?: boolean; autonomy?: FixAutonomy;
+    /** Called on the server once the review has finished (not when it fails or stops). A `--fix` review starts its fix here. */
+    afterDone?: (id: string) => Promise<unknown>;
+  },
   ask: AskReviewer = askReviewer,
 ): Promise<{ review: CodeReview; finished: Promise<void> }> {
   const { projectRoot: root, projectName, source, session } = input;
@@ -258,13 +272,15 @@ export async function startReview(
   const review: CodeReview = {
     id, projectRoot: root, projectName, source, title, ...(target.url ? { url: target.url } : {}), state: 'working', stage: 'Reading the change',
     createdAt: now, updatedAt: now, pid: process.pid, files: target.diffs.map((item) => item.file), notReviewed: left, reviewers: { asked: shares.length * lenses.length, answered: 0 }, findings: [],
-    ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.fixOnFinish ? { fixOnFinish: true } : {}),
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.fixOnFinish ? { fixOnFinish: true } : {}), ...(input.autonomy ? { autonomy: input.autonomy } : {}),
   };
   await store.create(review);
   const abort = new AbortController();
   running.set(id, abort);
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(input.maxMs ?? 30 * 60_000)]);
   const finished = work(review, { ...target, title }, shares, session, signal, ask, lenses)
+    // Only a review that finished starts what follows it (a --fix). A failed or stopped one does not.
+    .then(async () => { await input.afterDone?.(id).catch(() => undefined); })
     .catch(async (error: unknown) => {
       await store.update(id, (record) => Object.assign(record, signal.aborted ? { state: 'stopped' } : { state: 'failed', error: (error instanceof Error ? error.message : String(error)).slice(0, 600) }, { endedAt: Date.now() }));
     })

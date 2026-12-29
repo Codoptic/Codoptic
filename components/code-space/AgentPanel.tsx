@@ -833,6 +833,8 @@ export function AgentPanel({
       ...(request.focus ? { focus: request.focus } : {}),
       ...(request.fix ? { fix: true as const } : {}),
       ...(session?.id ? { sessionId: session.id } : {}),
+      // The conversation's own approval setting, so a fix from this review runs the way the conversation does.
+      autonomy: executionPolicy === 'auto' ? 'auto_safe_tools' : 'suggest_only',
       model: {
         providerId: provider.provider,
         model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider),

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ReviewSourceSchema, startReview } from '@/lib/code-space/runtime/codeReview';
-import { listReviewViews, loadReviewView } from '@/lib/code-space/runtime/reviewFix';
+import { autoFixAfterReview, listReviewViews } from '@/lib/code-space/runtime/reviewFix';
+import { phoneAutonomy } from '@/lib/remote/phonePolicy';
 import { saidPlainly } from '@/lib/code-space/runtime/modelTarget';
 import { readRunRecord } from '@/lib/code-space/runtime/runIndex';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
@@ -68,16 +69,16 @@ export async function POST(req: Request) {
   const chosen = model || FREE_ROUTER_MODELS[0]!;
   try {
     const credentials = await resolveProviderCredentials(projectRoot, { providerId: 'freerouter', apiKey: '', model: chosen });
-    const { review, finished } = await startReview({
+    const { review } = await startReview({
       projectRoot,
       projectName,
       source,
       ...(parsed.data.focus ? { focus: parsed.data.focus } : {}),
       ...(sessionId ? { sessionId } : {}),
       ...(parsed.data.fix ? { fixOnFinish: true } : {}),
+      autonomy: phoneAutonomy(), afterDone: autoFixAfterReview,
       session: { id: 'freerouter', model: chosen, apiKey: credentials.apiKey || 'local', endpoint: credentials.endpoint },
     });
-    void finished.then(() => loadReviewView(review.id));
     return Response.json({ id: review.id }, { status: 202 });
   } catch (error) {
     return Response.json({ error: saidPlainly(error, 'The review could not be started.') }, { status: 400 });

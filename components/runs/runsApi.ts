@@ -163,7 +163,7 @@ export const approveCall = (callId: string, scope: 'once' | 'session') => call(`
 export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
 export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
 export const changeWake = (sessionId: string, action: 'wake' | 'cancel') => call('/api/code-space/wakes', post({ sessionId, do: action }));
-export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice; focus?: 'security'; fix?: true; sessionId?: string }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
+export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice; focus?: 'security'; fix?: true; sessionId?: string; autonomy?: 'suggest_only' | 'auto_safe_tools' }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
 export const stopReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { method: 'DELETE' });
 /** Starts one coding run that fixes the findings left ticked. */
 export const startReviewFix = (reviewId: string) => call<{ runId: string }>(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ fix: true }) });
