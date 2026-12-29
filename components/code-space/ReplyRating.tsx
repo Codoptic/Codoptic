@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, ThumbsDown, ThumbsUp } from 'lucide-react';
-import { useId, useState } from 'react';
+import React, { useId, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { REPLY_REASON_MAX, type ReplyFeedback } from '@/lib/code-space/core';
 
@@ -11,13 +11,15 @@ export interface ReplyRatingProps {
   onRate: (rating: 'good' | 'bad' | null, reason?: string) => void;
   /** Offers a bad reason as a lesson for the project. Nothing is kept until the person approves it in Learning. */
   onKeep?: (reason: string) => Promise<string>;
+  /** The reply's other buttons, on the same row. */
+  children?: React.ReactNode;
 }
 
 /**
  * Good and bad under a finished reply, the same as Tic's. Bad is saved at once; a short reason can follow. The mark stays on
  * this Mac, beside the reply.
  */
-export function ReplyRating({ mark, onRate, onKeep }: ReplyRatingProps) {
+export function ReplyRating({ mark, onRate, onKeep, children }: ReplyRatingProps) {
   const reasonId = useId();
   const [asking, setAsking] = useState(false);
   const [words, setWords] = useState(mark?.reason ?? '');
@@ -42,6 +44,7 @@ export function ReplyRating({ mark, onRate, onKeep }: ReplyRatingProps) {
       <div className="-ml-2 flex items-center">
         <IconButton icon={ThumbsUp} label="Good reply" tip={good ? 'Good reply. Tap to clear' : 'Good reply'} tone="good" pressed={good} size="sm" onClick={() => { setAsking(false); setKept(null); onRate(good ? null : 'good'); }} />
         <IconButton icon={ThumbsDown} label="Bad reply" tip={bad ? 'Bad reply. Tap to clear' : 'Bad reply'} tone="stop" pressed={bad} size="sm" onClick={markBad} />
+        {children}
         <span role="status" className="sr-only">{good ? 'Marked good' : bad ? 'Marked bad' : ''}{kept ?? ''}</span>
       </div>
       {asking && (

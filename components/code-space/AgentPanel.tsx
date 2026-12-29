@@ -1209,15 +1209,17 @@ export function AgentPanel({
       // Only the last reply of a turn can start a branch; the button appears for that one alone.
       const canBranch = Boolean(onBranchFromMessage && session && item.messageId && planBranch(session, item.messageId).ok);
       if (!session || !projectRootPath) return text;
+      const actions = (
+        <>
+        <IconButton icon={Minimize2} label="Shorten up to here" tip="Shorten up to here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'upTo', role: 'assistant', text: item.content })} />
+        <IconButton icon={FoldVertical} label="Shorten from here" tip="Shorten from here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'from', role: 'assistant', text: item.content })} />
+        {canBranch && onBranchFromMessage && item.messageId && <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />}
+        </>
+      );
       return (
         <div key={item.id} className="group">
           {text}
-          <div className="-ml-2 mt-0.5 flex">
-            <IconButton icon={Minimize2} label="Shorten up to here" tip="Shorten up to here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'upTo', role: 'assistant', text: item.content })} />
-            <IconButton icon={FoldVertical} label="Shorten from here" tip="Shorten from here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'from', role: 'assistant', text: item.content })} />
-            {canBranch && onBranchFromMessage && item.messageId && <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />}
-          </div>
-          {!isRunning && item.messageId && onRateReply && (
+          {!isRunning && item.messageId && onRateReply ? (
             <ReplyRating
               mark={session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
               onRate={(rating, reason) => {
@@ -1228,7 +1230,11 @@ export function AgentPanel({
                 const response = await fetch('/api/code-space/learning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath: projectRootPath, runId: session.messages.find((message) => message.id === item.messageId)?.metadata?.runId ?? session.id, reason }) }).catch(() => null);
                 return response?.ok ? 'Sent to Learning. Nothing is kept until you approve it there.' : 'That could not be sent. Try again.';
               }}
-            />
+            >
+              {actions}
+            </ReplyRating>
+          ) : (
+            <div className="-ml-2 mt-0.5 flex">{actions}</div>
           )}
         </div>
       );
@@ -1415,7 +1421,7 @@ export function AgentPanel({
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
               {projectRootPath && (
                 <div className="mt-6 space-y-4">
-                  <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} />
+                  <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />
                   <MergeQueuePanel projectRoot={projectRootPath} />
                 </div>
               )}
@@ -1453,7 +1459,7 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
-              {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} />}
+              {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
               {session?.copyBranch && !isRunning && projectRootPath && (
                 <OwnCopyCard projectRoot={projectRootPath} sessionId={session.id} branch={session.copyBranch} problem={session.copyEnd?.problem} removed={session.copyEnd?.removed} />

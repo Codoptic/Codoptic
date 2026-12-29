@@ -48,10 +48,10 @@ export function ModePicker({ value, disabled = false, onChange }: ChoiceProps<Co
 }
 
 const EFFORTS: Record<EffortLevel, Choice> = {
-  off: { label: EFFORT_LABELS.off, hint: 'Off. The model answers without a thinking setting.', icon: Brain, tone: 'plain' },
-  low: { label: EFFORT_LABELS.low, hint: 'Low. Quick replies; the model thinks a little.', icon: Brain, tone: 'good' },
-  medium: { label: EFFORT_LABELS.medium, hint: 'Medium. The model thinks before each step.', icon: Brain, tone: 'go' },
-  high: { label: EFFORT_LABELS.high, hint: 'High. The model thinks the most. Replies are slowest.', icon: Brain, tone: 'warn' },
+  off: { label: EFFORT_LABELS.off, hint: 'The model answers without a thinking setting.', icon: Brain, tone: 'plain' },
+  low: { label: EFFORT_LABELS.low, hint: 'Quick replies; the model thinks a little.', icon: Brain, tone: 'good' },
+  medium: { label: EFFORT_LABELS.medium, hint: 'The model thinks before each step.', icon: Brain, tone: 'go' },
+  high: { label: EFFORT_LABELS.high, hint: 'The model thinks the most. Replies are slowest.', icon: Brain, tone: 'warn' },
 };
 
 /** How hard the model thinks for a run. Only the levels this model takes are offered (effortChoices). */
