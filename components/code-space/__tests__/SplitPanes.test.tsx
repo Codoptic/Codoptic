@@ -46,17 +46,19 @@ interface PaneProps {
   onCancelRun?: () => void;
   draftPrompt?: string;
   draftPromptVersion?: number;
-  onOpenBeside?: () => void;
+  onOpenBeside?: (sessionId: string | null) => void;
+  conversations?: () => Array<{ id: string; title: string; project: string; updatedAt: number }>;
 }
+
+const projectOf = (id: string) => (id === 'two' ? 'p2' : 'p1');
 
 /** Renders the two panels the way the workspace does: the active one gets the live props, the other its own state. */
 function renderPair(left: PaneProps, right: PaneProps) {
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  const sessions = [session('one', 'p1'), session('two', 'p2')];
   const pane = (props: PaneProps) => {
-    const current = sessions.find((item) => item.id === props.id)!;
+    const current = session(props.id, projectOf(props.id));
     return (
       <AgentPanel
         session={current}
@@ -65,6 +67,7 @@ function renderPair(left: PaneProps, right: PaneProps) {
         isRunning={!!props.running}
         onCancelRun={props.onCancelRun ?? vi.fn()}
         onOpenBeside={props.onOpenBeside}
+        conversations={props.conversations}
         toolBudget={50}
         pendingDiffs={[]}
         appliedDiffs={[]}
@@ -88,17 +91,20 @@ function renderPair(left: PaneProps, right: PaneProps) {
       />
     );
   };
-  act(() => {
-    root!.render(
-      <div>
-        <div data-testid="left">{pane(left)}</div>
-        <div data-testid="right">{pane(right)}</div>
-      </div>,
-    );
-  });
+  const draw = (l: PaneProps, r: PaneProps) =>
+    act(() => {
+      root!.render(
+        <div>
+          <div data-testid="left">{pane(l)}</div>
+          <div data-testid="right">{pane(r)}</div>
+        </div>,
+      );
+    });
+  draw(left, right);
   return {
     left: host.querySelector<HTMLElement>('[data-testid="left"]')!,
     right: host.querySelector<HTMLElement>('[data-testid="right"]')!,
+    rerender: (l: PaneProps, r: PaneProps) => draw(l, r),
   };
 }
 
@@ -123,7 +129,7 @@ describe('two conversation panes', () => {
     expect(onLeft).not.toHaveBeenCalled();
   });
 
-  it('shows each pane its own run state, not the other conversation\'s', () => {
+  it("shows each pane its own run state, not the other conversation's", () => {
     const { left, right } = renderPair({ id: 'one', active: false, running: false }, { id: 'two', active: true, running: true });
     expect(right.querySelector('[role="status"]')?.textContent).toBe('Agent is working.');
     expect(left.querySelector('[role="status"]')?.textContent ?? '').not.toContain('Agent is working.');
@@ -135,12 +141,41 @@ describe('two conversation panes', () => {
     expect(composerText(right)).toBe('');
   });
 
-  it('offers Open beside in each pane header when the workspace provides it', () => {
+  it('keeps an unsent draft with its conversation when another one replaces the pane', () => {
+    const view = renderPair({ id: 'one', active: true, draftPrompt: 'unsent words', draftPromptVersion: 1 }, { id: 'two', active: false });
+    expect(composerText(view.left)).toContain('unsent words');
+    // The pane now shows a different conversation: the words of 'one' are not carried into it.
+    view.rerender({ id: 'three', active: true }, { id: 'two', active: false });
+    expect(composerText(view.left)).toBe('');
+    // Showing 'one' again brings its words back.
+    view.rerender({ id: 'one', active: true }, { id: 'two', active: false });
+    expect(composerText(view.left)).toContain('unsent words');
+  });
+
+  it('keeps the draft of a pane that is closed and reopened on its conversation', () => {
+    const view = renderPair({ id: 'one', active: true, draftPrompt: 'keep me', draftPromptVersion: 1 }, { id: 'two', active: false });
+    view.rerender({ id: 'two', active: true }, { id: 'two', active: false });
+    view.rerender({ id: 'one', active: true }, { id: 'two', active: false });
+    expect(composerText(view.left)).toContain('keep me');
+  });
+
+  it('the header menu offers a new conversation and the most recent ones, and opens the chosen one', () => {
     const onOpenBeside = vi.fn();
-    const { left } = renderPair({ id: 'one', active: true, onOpenBeside }, { id: 'two', active: false });
-    const button = left.querySelector<HTMLButtonElement>('button[aria-label="Open a conversation beside this one"]');
-    expect(button).not.toBeNull();
-    act(() => button!.click());
-    expect(onOpenBeside).toHaveBeenCalledTimes(1);
+    const conversations = () => [
+      { id: 'one', title: 'Current', project: 'Alpha', updatedAt: 9 },
+      { id: 'two', title: 'Billing fix', project: 'Beta', updatedAt: 8 },
+    ];
+    const { left } = renderPair({ id: 'one', active: true, onOpenBeside, conversations }, { id: 'two', active: false });
+    const trigger = left.querySelector<HTMLButtonElement>('button[aria-label="Open a conversation beside this one"]');
+    expect(trigger).not.toBeNull();
+    act(() => trigger!.click());
+    const items = Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
+    const labels = items.map((item) => item.textContent ?? '');
+    expect(labels.some((label) => label.includes('New conversation'))).toBe(true);
+    expect(labels.some((label) => label.includes('Billing fix'))).toBe(true);
+    // The conversation already in view is not offered again.
+    expect(labels.some((label) => label.includes('Current'))).toBe(false);
+    act(() => items.find((item) => item.textContent?.includes('Billing fix'))!.click());
+    expect(onOpenBeside).toHaveBeenCalledWith('two');
   });
 });

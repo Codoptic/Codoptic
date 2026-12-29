@@ -20,6 +20,8 @@ export const DIVIDER_PX = 8;
 /** The conversation area has to be at least this wide for both panes. */
 export const SPLIT_MIN_WIDTH_PX = MIN_PANE_PX * 2 + DIVIDER_PX;
 export const SPLIT_KEY_STEP = 0.02;
+/** The drag type for a conversation row dragged onto the conversation area. */
+export const SESSION_DRAG_TYPE = 'application/x-codoptic-session';
 export const SPLIT_STORAGE_KEY = 'codoptic:code-space:split:v1';
 
 export const isSplit = (split: SplitState | null): split is SplitState & { slots: { a: string; b: string } } =>
@@ -62,6 +64,24 @@ export function openBeside(split: SplitState | null, sessionId: string, currentS
   if (!split.slots.b) return { ...split, slots: { ...split.slots, b: sessionId }, active: 'b' };
   const target: SplitSlot = split.active === 'a' ? 'b' : 'a';
   return { ...split, slots: { ...split.slots, [target]: sessionId }, active: target };
+}
+
+export type DropSide = 'left' | 'right';
+
+/** Which half of the conversation area a pointer is over. */
+export function sideFor(x: number, width: number): DropSide {
+  return x < width / 2 ? 'left' : 'right';
+}
+
+/**
+ * Opens a conversation dropped on one side. Right is the same as openBeside. Left puts it in the left pane and moves the
+ * conversation in view to the right, so the drop lands where it was aimed.
+ */
+export function openBesideOn(split: SplitState | null, sessionId: string, currentSessionId: string | null, side: DropSide): SplitState {
+  const next = openBeside(split, sessionId, currentSessionId);
+  if (side === 'right' || next.slots.a === sessionId || !next.slots.b) return next;
+  if (next.slots.b !== sessionId) return next;
+  return { ...next, slots: { a: next.slots.b, b: next.slots.a }, active: 'a' };
 }
 
 /** Makes a slot the active one. A slot with no conversation is ignored. */

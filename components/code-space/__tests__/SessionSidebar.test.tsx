@@ -153,3 +153,24 @@ it('shows the name field in place of the row while it is being renamed', () => {
   act(() => field!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
   expect(on.onFinishRename).toHaveBeenCalledWith(mine, mine.title);
 });
+
+it('drags a conversation row with its id, on the desktop only', () => {
+  show({ onOpenBeside: vi.fn() });
+  const row = one('button[title="src/index.ts"]').closest('li')!;
+  expect(row.getAttribute('draggable')).toBe('true');
+  const setData = vi.fn();
+  const event = new Event('dragstart', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'dataTransfer', { value: { setData, effectAllowed: '' } });
+  act(() => row.dispatchEvent(event));
+  expect(setData).toHaveBeenCalledWith('application/x-codoptic-session', 'mine');
+  cleanup();
+  show();
+  expect(one('button[title="src/index.ts"]').closest('li')!.getAttribute('draggable')).toBe('false');
+});
+
+it('offers Open beside in the row menu, which opens the conversation beside the one in view', () => {
+  const openBeside = vi.fn();
+  show({ onOpenBeside: openBeside });
+  choose('src/index.ts', 'Open beside');
+  expect(openBeside).toHaveBeenCalledWith(mine);
+});
