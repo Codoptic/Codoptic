@@ -39,6 +39,8 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 
 ## How to run things
 
+**Repeat CI on this Mac before spending a run.** Use a `node:22-bookworm` container with `--init --cpus 4`, the repository in a normal user's home folder (not root's), plus `ripgrep`, `lsof` and Playwright's Chromium. Then `npm test`, `npm run build`, `npm run test:e2e`. As root, or without `--init`, about 26 tests fail for reasons that are not faults.
+
 **Put a build live** (only when no run is working):
 1. In a separate worktree at `origin/main`: `npm ci` if dependencies changed, then `npm run build`.
 2. Update the main checkout, with `npm ci` there too if dependencies changed.
