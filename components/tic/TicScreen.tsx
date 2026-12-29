@@ -69,6 +69,11 @@ export function nextCheckWords(routines: readonly Routine[], now: number): strin
 /** Tic's own screen: the conversation, the box, approvals, history and the places behind them. Shared by the Mac page and the phone. */
 export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnauthorised, confirm, className = '' }: TicScreenProps) {
   const [picked, setPicked] = useState<string | null>(null);
+  // A link from another Tic's reply (/tic?tic=…) opens that Tic's chat.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('tic');
+    if (wanted && /^[a-z0-9_-]{1,64}$/i.test(wanted)) setPicked(wanted);
+  }, []);
   const { view, live, error, refresh, act, loadConversation } = useTic(endpoint, picked, onUnauthorised, confirm);
   const [draft, setDraftText] = useState('');
   const draftNow = useRef('');

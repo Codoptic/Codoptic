@@ -29,6 +29,13 @@ export interface ToolOutcome {
   choices?: Choices;
 }
 
+/** A task this Tic may hand on to another of the person's Tics. The flags come from the conversation, never from the model. */
+export interface HandRequest {
+  to: string;
+  task: string;
+  context?: string;
+}
+
 export interface ToolContext {
   /** What the person was shown a moment ago, as the tool marked it: it must still be that when the step runs. */
   seen?: string;
@@ -41,6 +48,8 @@ export interface ToolContext {
   untrusted?: boolean;
   /** A private chat: nothing is remembered or learned from it, so memory tools refuse to write. */
   incognito?: boolean;
+  /** Handing a task to another Tic. `chain` is the Tics that already hold this task, ending with this one. */
+  handoff?: { chain: string[]; hand: (request: HandRequest) => Promise<ToolOutcome> };
 }
 
 export interface TicTool {

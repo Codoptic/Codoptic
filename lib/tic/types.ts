@@ -15,7 +15,20 @@ export interface TicProfile {
 }
 
 /** Where a message of the person's came from, or what woke Tic. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin';
+/** 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
+export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin' | 'tic';
+
+/** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
+export interface HandedFrom {
+  /** The Tic that handed it on: where the result goes back. */
+  from: string;
+  fromName: string;
+  /** The Tics that have held the task, in order, ending with the one it was handed to. */
+  chain: string[];
+  /** The asking conversation held private data, so the task and its result stay on this Mac. */
+  private: boolean;
+  task: string;
+}
 
 export type ToolCall = AssistantTurn['toolCalls'][number];
 
@@ -88,6 +101,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** A task another Tic handed over, which reports its result back when it runs. */
+  handed?: HandedFrom;
   /** Sent by "Change direction": it runs next, ahead of the others. */
   redirect?: boolean;
   /** The how-to chosen for this message, copied when it was sent. */
