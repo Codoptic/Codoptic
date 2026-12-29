@@ -18,6 +18,8 @@ const WORD: Record<QueueItem['status'], string> = {
 };
 /** Other parts of the app say the queue changed (a copy was added) by dispatching this event. */
 export const MERGE_QUEUE_CHANGED = 'codoptic-merge-queue-changed';
+/** The command as the person reads it: the approval also carries a fingerprint of the script, which is not shown. */
+const shownOf = (key: string) => key.replace(/ #[0-9a-f]{12}$/, '');
 const CHECK_NOTE = 'Each check stops after 5 minutes.';
 
 async function ask(projectRoot: string, body: Record<string, unknown>): Promise<Reply> {
@@ -114,7 +116,7 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
             )}
             {item.hold === 'approval' && item.pending && (
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <button type="button" className={TEXT} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${item.pending}`}</button>
+                <button type="button" className={TEXT} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${shownOf(item.pending)}`}</button>
                 <span className="text-ink-400">Runs only this command, once.</span>
               </div>
             )}

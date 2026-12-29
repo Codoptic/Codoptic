@@ -176,7 +176,7 @@ describe('running the queue', () => {
     await first;
   });
 
-  it('finds a copy that was running when the app stopped as held, and retry puts it back in line', async () => {
+  it('finds a copy that was running when the app stopped waiting again, and retry puts it back in line', async () => {
     await copyWith('s-a', 'a.txt', 'a-copy\n');
     addToQueue(repo, 's-a');
     const saved = readQueue(repo);
@@ -184,7 +184,8 @@ describe('running the queue', () => {
     const file = projectStatePath(repo, 'merge-queue.json');
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify({ paused: false, items: saved.items.map((item) => ({ ...item, status: 'running' })) }));
-    expect(readQueue(repo).items[0]).toMatchObject({ status: 'held', hold: 'other' });
+    // Waiting again: the next run checks it from the start. Retry is still there for a copy that is held.
+    expect(readQueue(repo).items[0]).toMatchObject({ status: 'waiting' });
     expect(changeHeld(repo, saved.items[0]!.id, 'retry')).toEqual({ ok: true });
     expect(readQueue(repo).items[0]!.status).toBe('waiting');
   });
@@ -201,7 +202,7 @@ describe('running the queue', () => {
     await copyWith('s-a', 'a.txt', 'a-copy\n');
     addToQueue(repo, 's-a');
     const id = readQueue(repo).items[0]!.id;
-    const needs: QueueDeps = { inUse: async () => false, checks: async () => ({ status: 'needs_approval', command: 'npm run deploy' }) };
+    const needs: QueueDeps = { inUse: async () => false, checks: async () => ({ status: 'needs_approval', command: 'npm run deploy', key: 'npm run deploy' }) };
     await runQueue(repo, 'all', needs);
     expect(readQueue(repo).items[0]).toMatchObject({ status: 'held', hold: 'approval', pending: 'npm run deploy' });
     expect(readQueue(repo).items[0]!.reason).toContain('Needs your OK to run npm run deploy');

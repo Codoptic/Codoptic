@@ -34,7 +34,10 @@ export async function POST(req: Request) {
   const root = guarded.resolved;
   const { action, sessionId, id, order, mode, command } = parsed.data;
   if (action === 'list') return Response.json({ ok: true, queue: readQueue(root), progress: queueProgress(root) });
-  if (action === 'stop') return Response.json({ ...stopQueue(root), queue: readQueue(root), progress: queueProgress(root) }, { status: 409 });
+  if (action === 'stop') {
+    const stopped = stopQueue(root);
+    return Response.json({ ...stopped, queue: readQueue(root), progress: queueProgress(root) }, { status: stopped.ok ? 200 : 409 });
+  }
   if (action === 'agent') {
     const item = readQueue(root).items.find((entry) => entry.id === id);
     if (!item?.failure) return Response.json({ ok: false, reason: 'That copy has no failed check to fix.', queue: readQueue(root) }, { status: 409 });
