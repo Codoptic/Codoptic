@@ -35,3 +35,18 @@ describe('keepIntrawordStarsLiteral', () => {
     expect(words(source)).toBe(text);
   });
 });
+
+describe('scripts written without spaces', () => {
+  it.each([
+    ['中文**粗体**中文', '中文粗体中文'],
+    ['日本語**太字**テキスト', '日本語太字テキスト'],
+    ['한국어**굵게**텍스트', '한국어굵게텍스트'],
+    ['ภาษาไทย**ตัวหนา**ข้อความ', 'ภาษาไทยตัวหนาข้อความ'],
+  ])('still makes bold in %s', (source, text) => {
+    expect(words(source)).toBe(text);
+  });
+
+  it('still keeps stars between Latin letters in a line of Chinese as typed', () => {
+    expect(words('中文a*b*c中文')).toBe('中文a*b*c中文');
+  });
+});

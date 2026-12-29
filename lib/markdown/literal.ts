@@ -7,7 +7,8 @@
  */
 import type { Nodes, PhrasingContent } from 'mdast';
 
-const WORD = /[\p{L}\p{N}]/u;
+/** A letter or digit of a script that puts spaces between its words. */
+const WORD = /^(?![\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}])[\p{L}\p{N}]$/u;
 
 /** Replaces emphasis or strong nodes whose stars sit inside a word with the characters as typed. Mutates `tree`. */
 export function keepIntrawordStarsLiteral(tree: Nodes, source: string): void {
