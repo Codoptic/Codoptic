@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it } from 'vitest';
-import { ASIDE_LIMIT, FoldedAside, longAsides } from '../FoldedAside';
+import { ASIDE_LIMIT, FoldedAside, longAsides, answersOf } from '../FoldedAside';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const long = 'x'.repeat(ASIDE_LIMIT + 1);
@@ -35,4 +35,9 @@ it('keeps every word and opens on request', () => {
   act(() => button.click());
   expect(button.getAttribute('aria-expanded')).toBe('true');
   act(() => root.unmount());
+});
+
+it('takes the last thing said in each turn for its answer, and nothing said between the steps', () => {
+  const items = [['a', 'person'], ['b', 'agent'], ['c', 'other'], ['d', 'agent'], ['e', 'other'], ['f', 'person'], ['g', 'agent']].map(([id, said]) => ({ id: id!, said: said as 'person' }));
+  expect([...answersOf(items)]).toEqual(['d', 'g']);
 });

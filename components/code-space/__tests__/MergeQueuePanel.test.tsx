@@ -64,3 +64,12 @@ it('says why the queue waits when nothing could be merged', async () => {
   expect(host.textContent).toContain('Nothing was merged.');
   expect(host.textContent).not.toContain('0 merged');
 });
+
+it('reads the queue again when another panel changed it, and not for its own change', async () => {
+  const lists = () => asked.filter((action) => action === 'list').length;
+  const before = lists();
+  await press('Pause the queue');
+  expect(lists()).toBe(before);
+  await act(async () => { window.dispatchEvent(new Event('codoptic-merge-queue-changed')); });
+  expect(lists()).toBe(before + 1);
+});

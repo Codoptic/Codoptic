@@ -10,7 +10,7 @@ import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import type { CodeSpaceAgentSession, CodeSpaceMessage, ReplyFeedback } from '@/lib/code-space/core';
 import { ReplyRating } from './ReplyRating';
 import { UndoLine } from '@/components/ui/UndoLine';
-import { FoldedAside, longAsides } from '@/components/ui/FoldedAside';
+import { answersOf, FoldedAside, longAsides } from '@/components/ui/FoldedAside';
 import { undoProjectMemoryChange } from './memoryRequests';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
@@ -821,10 +821,10 @@ export function AgentPanel({
     () => buildAgentTimeline({ session, pendingDiffs, appliedDiffs }),
     [appliedDiffs, pendingDiffs, session],
   );
-  const asides = useMemo(
-    () => longAsides(agentTimeline.map((item) => ({ id: item.id, said: item.kind === 'user_prompt' ? 'person' : item.kind === 'assistant_text' ? 'agent' : 'other', text: item.kind === 'assistant_text' ? item.content : undefined }))),
-    [agentTimeline],
-  );
+  const turns = useMemo(() => {
+    const items = agentTimeline.map((item) => ({ id: item.id, said: item.kind === 'user_prompt' ? 'person' as const : item.kind === 'assistant_text' ? 'agent' as const : 'other' as const, text: item.kind === 'assistant_text' ? item.content : undefined }));
+    return { asides: longAsides(items), answers: answersOf(items) };
+  }, [agentTimeline]);
 
   // New content is followed only while the reader is at the end; someone reading further up is never pulled away.
   const chatRef = useRef<HTMLDivElement>(null);
@@ -1226,7 +1226,7 @@ export function AgentPanel({
           componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
         />
       );
-      if (asides.has(item.id)) return <FoldedAside key={item.id}>{text}</FoldedAside>;
+      if (turns.asides.has(item.id)) return <FoldedAside key={item.id}>{text}</FoldedAside>;
       // Only the last reply of a turn can start a branch; the button appears for that one alone.
       const canBranch = Boolean(onBranchFromMessage && session && item.messageId && planBranch(session, item.messageId).ok);
       if (!session || !projectRootPath) return text;
@@ -1240,7 +1240,7 @@ export function AgentPanel({
       return (
         <div key={item.id} className="group">
           {text}
-          {!isRunning && item.messageId && onRateReply ? (
+          {!isRunning && item.messageId && onRateReply && turns.answers.has(item.id) ? (
             <ReplyRating
               mark={session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
               onRate={(rating, reason) => {
@@ -1255,7 +1255,7 @@ export function AgentPanel({
               {actions}
             </ReplyRating>
           ) : (
-            <div className="-ml-2 mt-0.5 flex">{actions}</div>
+            <div className="-ml-2 mt-0.5 flex transition-opacity focus-within:opacity-100 group-hover:opacity-100 [@media(hover:hover)]:opacity-0">{actions}</div>
           )}
         </div>
       );

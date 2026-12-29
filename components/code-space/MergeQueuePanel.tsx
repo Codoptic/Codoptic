@@ -1,7 +1,7 @@
 'use client';
 
 import { ArrowDown, ArrowUp, Pause, Play, RotateCw, SkipForward, Trash2, Workflow } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { QueueItem, QueueState } from '@/lib/code-space/runtime/mergeQueue';
 
@@ -28,6 +28,7 @@ async function ask(projectRoot: string, body: Record<string, unknown>): Promise<
 }
 
 export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
+  const me = useId();
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [progress, setProgress] = useState<Progress>(null);
   const [note, setNote] = useState<string | null>(null);
@@ -52,18 +53,24 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
     const isRun = name === 'next' || name === 'all';
     if (isRun) setRunning(name);
     else if (name !== 'list') setBusy(name);
-    const reply = await ask(projectRoot, body).catch(() => ({ ok: false, reason: 'Your Mac did not answer. Nothing was changed.' }) as Reply);
+    // The queue can be on screen twice, once in each half of the split view. The other one reads it again, now and when this ends.
+    const told = () => { if (name !== 'list') window.dispatchEvent(new CustomEvent(MERGE_QUEUE_CHANGED, { detail: me })); };
+    const answer = ask(projectRoot, body);
+    if (isRun) window.setTimeout(told, 300);
+    const reply = await answer.catch(() => ({ ok: false, reason: 'Your Mac did not answer. Nothing was changed.' }) as Reply);
     if (isRun) setRunning(null);
     else if (name !== 'list') setBusy(null);
     apply(reply, name);
-  }, [projectRoot, apply]);
+    told();
+  }, [projectRoot, apply, me]);
 
   useEffect(() => {
     void act('list', { action: 'list' });
-    const again = () => void act('list', { action: 'list' });
+    // Not for a change this panel made itself: it has the answer already.
+    const again = (event: Event) => { if ((event as CustomEvent).detail !== me) void act('list', { action: 'list' }); };
     window.addEventListener(MERGE_QUEUE_CHANGED, again);
     return () => window.removeEventListener(MERGE_QUEUE_CHANGED, again);
-  }, [act]);
+  }, [act, me]);
 
   // While a check runs, the panel reads the queue again so the running command and its end show.
   const checking = running !== null || Boolean(progress) || queue?.items.some((item) => item.status === 'running');

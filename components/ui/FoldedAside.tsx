@@ -25,6 +25,19 @@ export function longAsides(items: ReadonlyArray<{ id: string; said: 'person' | '
   return folded;
 }
 
+/** The last message of each turn, which is its answer: the one to rate. What was said between the steps is not a reply. */
+export function answersOf(items: ReadonlyArray<{ id: string; said: 'person' | 'agent' | 'other' }>): Set<string> {
+  const answers = new Set<string>();
+  let last: string | undefined;
+  for (const item of items) {
+    if (item.said === 'agent') last = item.id;
+    if (item.said !== 'person') continue;
+    if (last) answers.add(last);
+    last = undefined;
+  }
+  return last ? answers.add(last) : answers;
+}
+
 /** Long talk between steps: its first lines, then all of it on request. Nothing is removed. */
 export function FoldedAside({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = useState(false);
