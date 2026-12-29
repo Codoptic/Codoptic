@@ -10,6 +10,7 @@ import { clockOf, dayOf, VIA_WORDS } from './labels';
 import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
+import type { LearnedFact } from '@/lib/tic/types';
 
 export interface ThreadActions {
   readOnly?: boolean;
@@ -27,6 +28,9 @@ export interface ThreadActions {
   onSaveSkill?: (entryId: string) => void;
   /** The reply whose how-to is being drafted, if any. */
   savingSkill?: string | null;
+  /** Keeps a fact Tic learned from the person's words (it becomes theirs), or forgets it. */
+  onKeepFact?: (factId: string) => void;
+  onForgetFact?: (factId: string) => void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -130,7 +134,35 @@ function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }:
           <Rating feedback={entry.feedback} brief={entry.digest === 'brief'} onRate={(rating, reason) => actions.onRate?.(entry.id, rating, reason)} />
         )}
       </div>
+      {!yours && entry.learned?.length ? <Learned facts={entry.learned} readOnly={actions.readOnly === true} onKeep={actions.onKeepFact} onForget={actions.onForgetFact} /> : null}
       {choices && <Choose choices={choices} onChoose={actions.onChoose} onOwnAnswer={actions.onOwnAnswer} />}
+    </div>
+  );
+}
+
+/**
+ * What Tic learned from the person's words, under the reply. Each fact is in use already; Keep makes it confirmed and Forget
+ * removes it. Pressing nothing leaves it as it is.
+ */
+function Learned({ facts, readOnly, onKeep, onForget }: { facts: LearnedFact[]; readOnly: boolean; onKeep?: (factId: string) => void; onForget?: (factId: string) => void }) {
+  return (
+    <div aria-label="Learned from your words" className="mt-1.5 w-full max-w-[86%] rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-[13px] leading-5 text-ink-300">
+      <p className="font-medium text-ink-400">Learned</p>
+      <ul className="mt-1 space-y-1">
+        {facts.map((fact) => (
+          <li key={fact.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 flex-1 break-words text-ink-200">{fact.text}</span>
+            {fact.decided ? (
+              <span className="text-ink-400">{fact.decided === 'kept' ? 'Kept' : 'Forgotten'}</span>
+            ) : !readOnly && onKeep && onForget ? (
+              <span className="flex shrink-0 items-center">
+                <Button className="min-h-11" aria-label={`Keep: ${fact.text}`} onClick={() => onKeep(fact.id)}>Keep</Button>
+                <Button tone="stop" className="min-h-11" aria-label={`Forget: ${fact.text}`} onClick={() => onForget(fact.id)}>Forget</Button>
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -24,7 +24,7 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -79,7 +79,14 @@ function modelFor(settings: TicSettings, onDelta?: (delta: string) => void) {
 
 /** A little after a conversation, what the person said about themselves is kept. */
 async function learnLater(ticId: string): Promise<void> {
-  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)) });
+  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)), announce: (id, facts) => void toChannelsLearned(id, facts) });
+}
+
+/** Learned facts go to the chat channels with Keep and Forget buttons, when the channel can show them. */
+async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<void> {
+  const settings = await readSettings(ticId).catch(() => null);
+  if (!settings?.telegram?.on) return;
+  await (await import('./channels/telegram')).sendLearnedToOwner(ticId, facts).catch(() => false);
 }
 
 async function deps(ticId: string): Promise<TicDeps> {

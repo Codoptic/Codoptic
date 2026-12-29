@@ -325,6 +325,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
             onSaveSkill={(entryId) => void saveAsSkill(entryId)}
             savingSkill={drafting}
+            onKeepFact={(factId) => void run({ do: 'learned.keep', tic: tic.id, id: factId })}
+            onForgetFact={(factId) => void run({ do: 'learned.forget', tic: tic.id, id: factId })}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}

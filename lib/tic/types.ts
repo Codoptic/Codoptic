@@ -50,6 +50,19 @@ export interface Entry {
   feedback?: Feedback;
   /** Set on the reply a routine wrote: a morning brief, or a research digest. */
   digest?: 'brief' | 'research';
+  /** Facts Tic learned from the person's words around this reply, shown under it so they can be kept or forgotten. */
+  learned?: LearnedFact[];
+}
+
+/** A fact Tic learned from the person's own words. It is in use from the start; the person may keep or forget it. */
+export interface LearnedFact {
+  /** The memory item it became. */
+  id: string;
+  text: string;
+  /** The person's messages it was read from. Forgetting it stops Tic learning it again from these. */
+  from: string[];
+  /** The person's answer. Unset while it waits for them, which leaves it in use. */
+  decided?: 'kept' | 'forgotten';
 }
 
 /** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
