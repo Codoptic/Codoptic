@@ -32,8 +32,9 @@ afterEach(async () => {
 
 describe('a long command keeps the end of its output', () => {
   it('keeps the start and the end when the output passes the buffer, and says what was left out', async () => {
+    // Past the 12 MiB head by more than the 64,000 character tail, so something is left out however the pipe splits the chunks.
     const runner = new TerminalRunner();
-    const script = "process.stdout.write('START-MARK\\n'); process.stdout.write('a'.repeat(12_600_000)); process.stdout.write('\\nEND-MARK FAILED 3 tests\\n');";
+    const script = "process.stdout.write('START-MARK\\n'); process.stdout.write('a'.repeat(12_800_000)); process.stdout.write('\\nEND-MARK FAILED 3 tests\\n');";
     const result = await runner.run({ kind: 'shell', command: process.execPath, args: ['-e', script], cwd: stateDir, reason: 'test', timeoutMs: 60_000 } as never, stateDir, undefined, { sandbox: false });
     expect(result.output).toContain('START-MARK');
     expect(result.output).toContain('END-MARK FAILED 3 tests');
