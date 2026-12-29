@@ -108,6 +108,8 @@ export interface PictureDraft {
   add: (files: File[]) => Promise<void>;
   remove: (id: string) => void;
   clear: () => void;
+  /** Puts back the pictures of another conversation, without revoking their previews. */
+  replace: (next: DraftPicture[]) => void;
   /** The pictures as the run request sends them. */
   toRequest: () => ToolImage[];
 }
@@ -178,5 +180,11 @@ export function usePictureDraft(): PictureDraft {
 
   const toRequest = useCallback((): ToolImage[] => itemsRef.current.map((item) => ({ mediaType: item.mediaType, data: item.data })), []);
 
-  return { items, error, busy, add, remove, clear, toRequest };
+  const replace = useCallback((next: DraftPicture[]) => {
+    itemsRef.current = next;
+    setItems(next);
+    setError(null);
+  }, []);
+
+  return { items, error, busy, add, remove, clear, replace, toRequest };
 }
