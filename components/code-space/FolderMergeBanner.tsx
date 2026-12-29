@@ -8,7 +8,7 @@ import { ConflictScreen } from './ConflictScreen';
  * Shown when the project's own folder has a merge, rebase or pull unfinished in it (for example a pull that conflicted). It
  * opens the conflict screen on that folder. Nothing is shown when no operation is open, so a clean project looks as before.
  */
-export function FolderMergeBanner({ projectRoot }: { projectRoot: string }) {
+export function FolderMergeBanner({ projectRoot, running = false }: { projectRoot: string; running?: boolean }) {
   const [open, setOpen] = useState<'merge' | 'rebase' | null>(null);
   const [screen, setScreen] = useState(false);
   const [said, setSaid] = useState<string | null>(null);
@@ -26,13 +26,13 @@ export function FolderMergeBanner({ projectRoot }: { projectRoot: string }) {
         });
     };
     look();
-    // Read again when the window comes back, so a merge finished elsewhere goes away.
+    // Read again when a run ends (its pull may have conflicted) and when the window comes back, so a merge finished elsewhere goes away.
     document.addEventListener('visibilitychange', look);
     return () => {
       live = false;
       document.removeEventListener('visibilitychange', look);
     };
-  }, [projectRoot]);
+  }, [projectRoot, running]);
 
   if (!open && !said) return null;
   return (

@@ -1413,6 +1413,12 @@ export function AgentPanel({
             <div className="py-10">
               <p className="text-xl font-semibold text-ink-100">{projectRootPath ? `What should change in ${activeProjectName ?? 'this project'}?` : 'Open a project to start'}</p>
               <p className="mt-2 max-w-md leading-6 text-ink-400">{projectRootPath ? 'Describe the result you want. The agent reads the project, makes the change, checks it, and shows you every edit.' : 'The agent works inside one project folder at a time.'}</p>
+              {projectRootPath && (
+                <div className="mt-6 space-y-4">
+                  <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} />
+                  <MergeQueuePanel projectRoot={projectRootPath} />
+                </div>
+              )}
               {!projectRootPath && projectBar && (
                 <div className="mt-5">
                   <Button icon={FolderInput} tone="go" filled onClick={projectBar.onOpenFolder}>Open a folder</Button>
@@ -1447,7 +1453,7 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
-              {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} />}
+              {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
               {session?.copyBranch && !isRunning && projectRootPath && (
                 <OwnCopyCard projectRoot={projectRootPath} sessionId={session.id} branch={session.copyBranch} problem={session.copyEnd?.problem} removed={session.copyEnd?.removed} />
