@@ -105,6 +105,23 @@ describe('PlanClarificationPanel free-text answers', () => {
   });
 });
 
+describe('PlanClarificationPanel markdown', () => {
+  it('renders a question, its reason and its options as markdown', () => {
+    const { container } = renderPanel({
+      questions: [{
+        id: 'q',
+        question: 'Which **store**?',
+        rationale: 'It is **shared**.',
+        choices: ['Redis'],
+        options: [{ label: '**Redis**', description: 'Keeps `keys` in memory.' }],
+      }],
+    });
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['store', 'shared', 'Redis']);
+    expect(container.querySelector('code')?.textContent).toBe('keys');
+    expect(container.textContent).not.toContain('**store**');
+  });
+});
+
 describe('PlanClarificationPanel suggestions', () => {
   it('marks the option the agent would pick', () => {
     const { container } = renderPanel({ questions: [{ id: 'q', question: 'Which store?', choices: ['SQLite', 'Files'], options: [{ label: 'SQLite', recommended: true }, { label: 'Files' }] }] });

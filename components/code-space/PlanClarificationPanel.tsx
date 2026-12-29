@@ -2,6 +2,7 @@
 
 import { Check, Pencil, Send } from 'lucide-react';
 import React, { useId, useState } from 'react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Button } from '@/components/ui';
 import { formatClarificationAnswers } from '@/lib/code-space/clarificationAnswers';
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
@@ -76,7 +77,7 @@ export function PlanClarificationPanel({ questions, answers = {}, onAnswersChang
               <li key={question.id}>
                 <button type="button" disabled={disabled} onClick={() => setOpenId(question.id)} className="ui-row flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-[13px] text-ink-400 hover:text-ink-100">
                   {answered ? <Check size={16} aria-label="Answered" role="img" className="shrink-0 text-accent-cool" /> : <span aria-hidden className="w-4 shrink-0 text-center tabular-nums">{index + 1}</span>}
-                  <span className="min-w-0 flex-1 truncate">{question.question}</span>
+                  <MarkdownRenderer markdown={question.question} className="min-w-0 flex-1 truncate text-ink-400" contentClassName="text-[13px] leading-5" />
                   {answered && <span className="max-w-[45%] shrink-0 truncate font-medium text-ink-100">{[...picked, ...(typed ? [typed] : [])].join(', ')}</span>}
                   {answered && <Pencil size={14} aria-hidden className="shrink-0" />}
                 </button>
@@ -88,10 +89,10 @@ export function PlanClarificationPanel({ questions, answers = {}, onAnswersChang
             <li key={question.id}>
               <fieldset disabled={disabled} aria-describedby={question.rationale ? `${uid}-${index}-why` : undefined} className="min-w-0">
                 <legend className="flex w-full items-baseline gap-2 text-[15px] font-semibold leading-6 text-ink-100">
-                  <span className="min-w-0 flex-1">{question.question}</span>
+                  <MarkdownRenderer markdown={question.question} className="min-w-0 flex-1 text-ink-100" contentClassName="text-[15px] leading-6" />
                   {questions.length > 1 && <span className="shrink-0 text-[13px] font-normal tabular-nums text-ink-400">{index + 1} of {questions.length}</span>}
                 </legend>
-                {question.rationale && <p id={`${uid}-${index}-why`} className="mt-0.5 text-[13px] leading-5 text-ink-400">{question.rationale}</p>}
+                {question.rationale && <div id={`${uid}-${index}-why`}><MarkdownRenderer markdown={question.rationale} className="mt-0.5 text-ink-400" contentClassName="text-[13px] leading-5" /></div>}
                 {question.allowMultiple && <p className="mt-0.5 text-[13px] text-ink-400">Choose any that apply.</p>}
                 <div className="mt-2 grid gap-1.5">
                   {options.map((option) => {
@@ -109,9 +110,9 @@ export function PlanClarificationPanel({ questions, answers = {}, onAnswersChang
                           {selected && <Check size={12} strokeWidth={3} />}
                         </span>
                         <span className="min-w-0 break-words text-sm leading-5">
-                          <span className="font-medium text-ink-100">{option.label}</span>
+                          <MarkdownRenderer markdown={option.label} className="inline text-ink-100" contentClassName="text-sm leading-5" />
                           {option.recommended && <span className="ml-2 text-[13px] text-accent-cool">Suggested</span>}
-                          {option.description && <span className="block text-[13px] text-ink-400">{option.description}</span>}
+                          {option.description && <MarkdownRenderer markdown={option.description} className="text-ink-400" contentClassName="text-[13px] leading-5" />}
                         </span>
                       </button>
                     );

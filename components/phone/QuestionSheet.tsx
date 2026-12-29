@@ -3,6 +3,7 @@
 import { Check, ChevronLeft, MessageSquareText, Pencil, Send, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { Words } from './parts';
 import type { ActResult, NeedView, QuestionView } from '@/lib/remote/types';
 import { send } from './connection';
 
@@ -132,8 +133,8 @@ export function QuestionSheet({ need, questions, live, onClose, onDone }: { need
           </label>
         ) : question ? (
           <fieldset disabled={busy} className="min-w-0 space-y-3">
-            <legend className="contents"><h3 ref={top} tabIndex={-1} className="break-words text-[17px] font-semibold leading-6 text-ink-100">{question.question}</h3></legend>
-            {question.why && <p className="text-[15px] leading-[22px] text-ink-300">{question.why}</p>}
+            <legend className="contents"><h3 ref={top} tabIndex={-1} className="sr-only">{question.question}</h3><Words text={question.question} /></legend>
+            {question.why && <Words text={question.why} />}
             {question.several && <p className="text-sm text-ink-400">Choose any that apply.</p>}
             <div role={question.several ? 'group' : 'radiogroup'} aria-label={question.question} className="space-y-2">
               {question.options.map((option) => {
@@ -142,9 +143,9 @@ export function QuestionSheet({ need, questions, live, onClose, onDone }: { need
                   <button key={option.label} type="button" role={question.several ? 'checkbox' : 'radio'} aria-checked={on} onClick={() => pick(option.label)} className={`flex min-h-14 w-full items-start gap-3 rounded-xl border px-4 py-3 text-left ${on ? 'border-accent bg-accent/10' : 'border-ink-600 active:bg-ink-800'}`}>
                     <span aria-hidden className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center border ${question.several ? 'rounded' : 'rounded-full'} ${on ? 'border-accent bg-accent text-on-accent' : 'border-ink-500'}`}>{on && <Check size={14} strokeWidth={3} />}</span>
                     <span className="min-w-0 flex-1 break-words">
-                      <span className="font-semibold text-ink-100">{option.label}</span>
+                      <Words text={option.label} />
                       {option.recommended && <span className="ml-2 text-[13px] text-accent-cool">Suggested</span>}
-                      {option.description && <span className="block text-sm leading-5 text-ink-300">{option.description}</span>}
+                      {option.description && <Words text={option.description} />}
                     </span>
                   </button>
                 );
@@ -163,7 +164,7 @@ export function QuestionSheet({ need, questions, live, onClose, onDone }: { need
                 <li key={item.id}>
                   <button type="button" onClick={() => setAt(index)} className="flex min-h-14 w-full items-center gap-3 py-3 text-left active:bg-ink-800">
                     <span className="min-w-0 flex-1">
-                      <span className="block text-sm leading-5 text-ink-400">{item.question}</span>
+                      <Words text={item.question} />
                       <span className={`block break-words ${given(answers[item.id]) ? 'font-medium text-ink-100' : 'text-warn'}`}>{spoken(answers[item.id])}</span>
                     </span>
                     <Pencil size={18} aria-label="Change" className="shrink-0 text-ink-400" />

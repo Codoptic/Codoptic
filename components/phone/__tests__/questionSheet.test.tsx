@@ -85,6 +85,13 @@ describe('the question sheet', () => {
     expect(calls[0]?.answers).toEqual([{ questionId: 'q1', picks: ['Redis'] }]);
   });
 
+  it('renders a question, its reason and its options as markdown', () => {
+    show(need([{ id: 'q1', header: 'Store', question: 'Which **store**?', why: 'It is **shared**.', several: false, options: [{ label: '**Redis**', description: 'Keeps `keys` in memory.' }] }]));
+    expect([...document.body.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['store', 'shared', 'Redis']);
+    expect(document.body.querySelector('code')?.textContent).toBe('keys');
+    expect([...document.body.querySelectorAll('.phone-words')].map((node) => node.textContent).join(' ')).not.toContain('**store**');
+  });
+
   it('without a connection answers can be chosen but not sent', () => {
     show(need([store, checks]), false);
     tap('Redis');
