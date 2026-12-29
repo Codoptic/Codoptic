@@ -78,6 +78,8 @@ export interface CompatProviderOptions {
   rungFailover?: boolean;
   /** Another route to the same model stands behind this one: busy keys are waited for briefly, and a stall is not repeated here. */
   hasBackupRoute?: boolean;
+  /** When a visible reply counts as trickling. Only tests set it. */
+  trickle?: { flowingMs: number; charsPerSecond: number; gapMs: number };
 }
 
 /** A failure that says the model is unavailable for now (quota, overload, outage, stall), not that the request is wrong. */
@@ -113,6 +115,12 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 240_000;
 const DEFAULT_STREAM_IDLE_MS = 150_000;
 /** A request that failed after this long, with nothing sent, is not repeated on the next key of the same gateway. */
 const SLOW_FAILURE_MS = 150_000;
+/**
+ * A reply that trickles. Of 122 long replies in the saved runs, 95% came at 28 tokens a second or more, and the four slowest at 2 to 5:
+ * one took 648 s (29 Dec 2026). About 8 tokens a second is far from both. Only time in which data keeps coming counts, because a tool
+ * call that is held back until it is whole looks like silence, and the idle limits judge that.
+ */
+const TRICKLE = { flowingMs: 60_000, charsPerSecond: 25, gapMs: 10_000 };
 
 /**
  * Shared adapter for providers that speak OpenAI Chat Completions over HTTP
@@ -311,7 +319,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
       let servedBy: string | undefined;
       try {
         const res = await this.fetchWithKey(lease.key, body, silence.signal, true);
-        for await (const event of this.parseStream(res, silence.signal, (model) => { servedBy = model; })) {
+        // Given up only where another route or model can take the request.
+        const trickle = this.options.hasBackupRoute || (this.options.rungFailover && !lastRung) ? this.options.trickle ?? TRICKLE : undefined;
+        for await (const event of this.parseStream(res, silence.signal, (model) => { servedBy = model; }, trickle)) {
           silence.heard();
           if (!isProgressEvent(event)) emitted = true;
           // Before the final event: a caller that stops reading there still has the record.
@@ -339,6 +349,8 @@ export abstract class OpenAICompatibleProvider implements Provider {
         // Once text or tool deltas reached the caller, a retry would splice two answers.
         if (emitted) {
           if (err && typeof err === 'object') (err as { emitted?: boolean }).emitted = true;
+          // The turn is asked again: by then this model is passed over for the next one.
+          if ((err as { trickled?: boolean }).trickled && !this.options.hasBackupRoute && !lastRung) this.pool.blockModel(params.model);
           throw err;
         }
         if (!isRotatableFailure(err, { model })) throw err;
@@ -502,7 +514,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return res;
   }
 
-  private async *parseStream(res: Response, signal?: AbortSignal, onServedBy?: (model: string) => void): AsyncGenerator<ChatWithToolsStreamEvent> {
+  private async *parseStream(res: Response, signal?: AbortSignal, onServedBy?: (model: string) => void, trickle?: CompatProviderOptions['trickle']): AsyncGenerator<ChatWithToolsStreamEvent> {
     if (!res.body) throw new Error(`${this.id} returned an empty stream body`);
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.includes('event-stream')) {
@@ -517,6 +529,27 @@ export abstract class OpenAICompatibleProvider implements Provider {
     let usage: AssistantTurn['usage'];
     let reasoningChars = 0;
     const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
+    let flowingMs = 0;
+    let flowingChars = 0;
+    let lastPieceAt = 0;
+    const pieceCame = (chars: number) => {
+      if (!trickle || !chars) return;
+      const now = Date.now();
+      const gap = lastPieceAt ? now - lastPieceAt : Infinity;
+      lastPieceAt = now;
+      if (gap > trickle.gapMs) {
+        flowingMs = 0;
+        flowingChars = 0;
+        return;
+      }
+      flowingMs += gap;
+      flowingChars += chars;
+      if (flowingMs < trickle.flowingMs) return;
+      const rate = flowingChars / (flowingMs / 1000);
+      flowingMs = 0;
+      flowingChars = 0;
+      if (rate < trickle.charsPerSecond) throw Object.assign(new Error(`${this.id} was sending only ${Math.round(rate)} characters a second`), { status: 504, timedOut: true, trickled: true });
+    };
 
     for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS, keepalivesCountOnceStarted: this.options.keepalivesCountOnceStarted, keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs })) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -547,6 +580,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
       if (!choice) continue;
       const delta = choice.delta ?? {};
       const reasoning = delta.reasoning_content ?? delta.reasoning;
+      pieceCame((typeof reasoning === 'string' ? reasoning.length : 0) + (typeof delta.content === 'string' ? delta.content.length : 0) + (delta.tool_calls ?? []).reduce((sum, call) => sum + (call.function?.arguments?.length ?? 0), 0));
       if (typeof reasoning === 'string' && reasoning) {
         reasoningChars += reasoning.length;
         yield { type: 'reasoning_delta', delta: reasoning };

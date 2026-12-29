@@ -183,7 +183,12 @@ export class FreeRouterProvider extends OpenAICompatibleProvider {
         return;
       } catch (err) {
         // A route that lost the race, a stopped run and text already shown are never retried here.
-        if (signal.aborted || params.signal?.aborted || (err as { emitted?: boolean }).emitted) throw err;
+        if (signal.aborted || params.signal?.aborted) throw err;
+        if ((err as { emitted?: boolean }).emitted) {
+          // Cut because it trickled: the turn is asked again, and then through the gateway.
+          if ((err as { trickled?: boolean }).trickled) this.restDirect(id, err);
+          throw err;
+        }
         if (left > 1 && (err as { status?: number }).status === 429) {
           await delay(FULL_WAIT_MS, undefined, { signal });
           continue;
