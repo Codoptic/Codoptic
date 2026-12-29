@@ -133,19 +133,23 @@ describe('the message box', () => {
 });
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
+/** A diagram is drawn once it stops changing (MERMAID_SETTLE_MS), so the messages wait for that. */
+const drawn = async (check: () => boolean) => {
+  for (let i = 0; i < 60 && !check(); i += 1) await settle();
+};
 const DIAGRAM = '```mermaid\ngraph TD\n  A-->B\n```';
 
 describe('messages', () => {
   it('draws Mermaid even where the chat brings its own code block', async () => {
     await mount(<MarkdownRenderer markdown={`${DIAGRAM}\n\n\`\`\`js\n1\n\`\`\``} componentsOverride={{ pre: ({ children }) => <pre data-own>{children}</pre> }} />);
-    await settle();
+    await drawn(() => Boolean(host.querySelector('[data-mermaid] svg')));
     expect(host.querySelector('[data-mermaid] svg')).toBeTruthy();
     expect(host.querySelectorAll('pre[data-own]')).toHaveLength(1);
   });
 
   it('draws Mermaid in Tic', async () => {
     await mount(<Words text={DIAGRAM} />);
-    await settle();
+    await drawn(() => Boolean(host.querySelector('[data-mermaid] svg')));
     expect(host.querySelector('[data-mermaid] svg')).toBeTruthy();
   });
 
@@ -155,9 +159,11 @@ describe('messages', () => {
     expect(fetchesWhenDrawn('graph TD\n A-->B[image viewer]')).toBe(false);
     render.mockClear();
     await mount(<Words text={'```mermaid\ngraph TD\n A["<img src=https://x.test/a>"]\n```'} />);
-    await settle();
+    await drawn(() => Boolean(host.textContent?.includes('would load an outside file')));
     expect(render).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('it is not drawn');
+    // Shown as its source in a code block, with the reason, rather than as an error.
+    expect(host.querySelector('pre')?.textContent).toContain('x.test/a');
+    expect(host.textContent).toContain('would load an outside file');
   });
 
   it('keeps what a person typed that looks like HTML, without making elements of it', async () => {

@@ -7,8 +7,8 @@ import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { webAddress } from '@/lib/security/webAddress';
 import { ExternalLink, FileText } from 'lucide-react';
-import { MermaidDiagram, mermaidSource } from './Mermaid';
-import { remarkAsTyped } from '@/components/composer/asTyped';
+import { MERMAID_SETTLE_MS, MermaidDiagram, mermaidSource } from './Mermaid';
+import { remarkAsTyped, remarkHtmlAsText, remarkLiteralIntraword } from '@/components/composer/asTyped';
 import { ReferenceChip, referenceOf, remarkReferences, type ReferenceKind, type ReferenceNames } from '@/components/composer/references';
 import {
   buildMarkdownAssetUrl,
@@ -38,7 +38,7 @@ function MarkdownCodeBlock({ children, theme }: { children?: ReactNode; theme?: 
   const language = className.replace(/^language-/, '');
 
   if (language === 'mermaid') {
-    return <MermaidDiagram source={flattenText(codeElement?.props.children ?? child)} theme={theme} />;
+    return <MermaidDiagram source={flattenText(codeElement?.props.children ?? child)} theme={theme} settleMs={MERMAID_SETTLE_MS} />;
   }
 
   return (
@@ -142,7 +142,7 @@ export function MarkdownRenderer({
         );
       },
       ul: ({ children }) => <ul className="my-3 list-disc space-y-2 pl-5 text-ink-200">{children}</ul>,
-      ol: ({ children }) => <ol className="my-3 list-decimal space-y-2 pl-5 text-ink-200">{children}</ol>,
+      ol: ({ children, start }) => <ol start={start} className="my-3 list-decimal space-y-2 pl-5 text-ink-200">{children}</ol>,
       li: ({ children }) => <li className="pl-1 leading-7">{children}</li>,
       blockquote: ({ children }) => (
         <blockquote className="my-4 border-l-2 border-accent/70 bg-accent/10 px-4 py-2 text-ink-200">{children}</blockquote>
@@ -188,7 +188,7 @@ export function MarkdownRenderer({
     if (typeof Pre === 'function') {
       merged.pre = (props) => {
         const source = mermaidSource(props.children);
-        return source === null ? <Pre {...props} /> : <MermaidDiagram source={source} theme={theme} />;
+        return source === null ? <Pre {...props} /> : <MermaidDiagram source={source} theme={theme} settleMs={MERMAID_SETTLE_MS} />;
       };
     }
     const Link = merged.a;
@@ -203,9 +203,9 @@ export function MarkdownRenderer({
   }, [components, componentsOverride, theme, references, onReference]);
 
   return (
-    <article className={`${className} text-sm leading-7 text-ink-100`}>
+    <article className={`${className} break-words text-sm leading-7 text-ink-100`}>
       <div className={contentClassName}>
-        <ReactMarkdown components={mergedComponents} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm, ...(asTyped ? [remarkAsTyped] : []), ...(references ? [remarkReferences(references)] : [])]}>
+        <ReactMarkdown components={mergedComponents} rehypePlugins={[rehypeSanitize]} remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])]}>
           {markdown}
         </ReactMarkdown>
       </div>

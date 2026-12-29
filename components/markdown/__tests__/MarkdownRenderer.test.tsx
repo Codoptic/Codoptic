@@ -77,9 +77,10 @@ describe('MarkdownRenderer', () => {
     expect(image?.src).toContain('/api/code-space/assets?');
     expect(container.textContent).toContain('Diagram caption');
 
-    for (let i = 0; i < 20 && !container.querySelector('[data-testid="mermaid-diagram"]'); i += 1) {
+    // A diagram is drawn once it stops changing (MERMAID_SETTLE_MS), so this waits for that and the first load of Mermaid.
+    for (let i = 0; i < 100 && !container.querySelector('[data-testid="mermaid-diagram"]'); i += 1) {
       await act(async () => {
-        await flush();
+        await new Promise((resolve) => setTimeout(resolve, 20));
       });
     }
 

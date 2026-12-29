@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { remarkAsTyped } from '@/components/composer/asTyped';
-import { MermaidDiagram, mermaidSource } from '@/components/markdown/Mermaid';
+import { remarkAsTyped, remarkHtmlAsText, remarkLiteralIntraword } from '@/components/composer/asTyped';
+import { MERMAID_SETTLE_MS, MermaidDiagram, mermaidSource } from '@/components/markdown/Mermaid';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
@@ -74,7 +74,7 @@ export function Words({ text, showAddress = false, asTyped = false }: { text: st
   return (
     <div className="phone-words min-w-0 break-words text-base leading-6 text-ink-200">
       <ReactMarkdown
-        remarkPlugins={asTyped ? [remarkGfm, remarkAsTyped] : [remarkGfm]}
+        remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText]}
         rehypePlugins={[rehypeSanitize]}
         components={{
           a: ({ href, children }) => (webAddress(href) ? <><a href={webAddress(href) ?? undefined} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a>{showAddress && <span className="text-ink-400"> ({new URL(webAddress(href)!).host})</span>}</> : <span>{children}</span>),
@@ -82,7 +82,7 @@ export function Words({ text, showAddress = false, asTyped = false }: { text: st
           table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
           pre: ({ children }) => {
             const source = mermaidSource(children);
-            return source === null ? <pre>{children}</pre> : <MermaidDiagram source={source} />;
+            return source === null ? <pre className="whitespace-pre-wrap break-words">{children}</pre> : <MermaidDiagram source={source} settleMs={MERMAID_SETTLE_MS} />;
           },
         }}
       >
