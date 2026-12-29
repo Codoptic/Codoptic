@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { addProposal, readLearningStore } from '@/lib/code-space/runtime/learning/learningStore';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';

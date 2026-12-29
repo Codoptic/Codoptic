@@ -173,6 +173,20 @@ describe('split view in the workspace', () => {
     expect(pane('b')?.textContent).toContain('Beta');
   });
 
+  it('asks to keep changes only in the conversation that proposed them, whichever pane is active', async () => {
+    const gate = { runId: 'run-a', sessionId: 'a', awaitingConfirmation: true, filesChanged: ['index.ts'], files: [{ path: 'index.ts', deleted: false, unifiedDiff: '--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-a\n+b\n' }] };
+    store.sessions = [{ ...store.sessions[0]!, diffConfirmation: gate as never }, store.sessions[1]!];
+    window.localStorage.setItem(PREFS, JSON.stringify({ activeProjectId: store.projects[0]!.id, activeSessionId: 'a' }));
+    window.localStorage.setItem(SPLIT, JSON.stringify({ a: 'a', b: 'b', ratio: 0.5, active: 'a' }));
+    await mountWorkspace();
+    expect(pane('a')?.textContent).toContain('Keep these changes?');
+    expect(pane('b')?.textContent).not.toContain('Keep these changes?');
+    await act(async () => { pane('b')!.dispatchEvent(new Event('pointerdown', { bubbles: true })); });
+    expect(pane('b')?.getAttribute('data-active')).toBe('true');
+    expect(pane('a')?.textContent).toContain('Keep these changes?');
+    expect(pane('b')?.textContent).not.toContain('Keep these changes?');
+  });
+
   it('switching the active pane does not reload the files panel or move focus', async () => {
     // Both conversations in one project, so no project change can explain a reload.
     store.sessions = store.sessions.map((session) => ({ ...session, projectId: store.projects[0]!.id }));

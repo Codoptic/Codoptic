@@ -1108,7 +1108,7 @@ export function CodeSpaceWorkspace() {
           onGenerateDiagram={routeToSystemDiagram}
           onAgentModeChange={handleAgentModeChange}
           canGenerateDiagram={!!activeProject}
-          diffConfirmation={diffConfirmation}
+          diffConfirmation={paneActive ? diffConfirmation : paneSession?.diffConfirmation ?? null}
           onDiffDecision={(decision) => void agentRun.handleDiffDecision(decision)}
           onShowSessions={showLeft ? undefined : toggleSessions}
           onShowWork={rightVisible ? undefined : () => setRightVisible(true)}
@@ -1120,7 +1120,7 @@ export function CodeSpaceWorkspace() {
           conversations={allConversations}
           onOpenConversation={openById}
           taskCount={{ running: tasks.running.length, all: tasks.running.length + tasks.finished.length }}
-          changeCount={changeCount}
+          changeCount={paneActive ? changeCount : fileChanges((paneSession?.pendingPanelDiffs ?? []).map(fromSessionPendingDiff), paneSession?.agentChangesets ?? []).length}
           onOpenPlanFile={editor.openPlanFile}
           onOpenMissionFile={(path) => { if (activeProject) void editor.openFile(activeProject, path); }}
           onOpenKnowledgeGraph={() => setKnowledgeGraphModalOpen(true)}
