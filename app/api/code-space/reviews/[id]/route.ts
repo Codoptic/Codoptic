@@ -1,4 +1,4 @@
-import { loadReview, markReviewSeen, stopReview } from '@/lib/code-space/runtime/codeReview';
+import { FixAutonomySchema, loadReview, markReviewSeen, stopReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
 import { deleteReview, dismissFinding, restoreFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
 import { ModelTargetSchema, checkTargets, saidPlainly } from '@/lib/code-space/runtime/modelTarget';
@@ -10,7 +10,7 @@ export const runtime = 'nodejs';
 
 const Action = z.union([
   z.object({ stop: z.literal(true) }),
-  z.object({ fix: z.literal(true) }),
+  z.object({ fix: z.literal(true), autonomy: FixAutonomySchema.optional() }),
   z.object({ finding: z.number().int().nonnegative(), ticked: z.boolean() }),
   z.object({ resume: z.literal(true), model: ModelTargetSchema }),
   z.object({ dismiss: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(500) }),
@@ -47,7 +47,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return set.ok ? Response.json({ ok: true }) : Response.json({ error: set.error }, { status: 400 });
   }
   if ('fix' in action.data) {
-    const started = await startFix(id);
+    // The Mac says its own approval level; one that does not say is taken as suggest-only, the stricter reading.
+    const started = await startFix(id, undefined, action.data.autonomy ?? 'suggest_only');
     return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
   }
   if ('restore' in action.data) {

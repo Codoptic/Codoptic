@@ -97,17 +97,20 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
     const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
     return () => clearTimeout(timer);
   }, [review.state, progress]);
-  // Its findings are on screen here, so a finished review counts as read: opening its record takes it off Needs you.
-  useEffect(() => {
-    if (review.state === 'done') void fetch(`/api/code-space/reviews/${encodeURIComponent(review.id)}`).catch(() => undefined);
-  }, [review.state, review.id]);
+  // A finished review counts as read only when the person opens it: going into its row, or arriving from its Needs you link
+  // (/runs#reviews/<id>). Merely listing reviews does not take it off Needs you.
   const row = useRef<HTMLLIElement>(null);
-  // Needs you links to one review: /runs#reviews/<id>.
+  const open = () => {
+    if (review.state === 'done') void fetch(`/api/code-space/reviews/${encodeURIComponent(review.id)}`).catch(() => undefined);
+  };
   useEffect(() => {
-    if (window.location.hash === `#reviews/${encodeURIComponent(review.id)}`) row.current?.scrollIntoView?.({ block: 'start' });
+    if (window.location.hash !== `#reviews/${encodeURIComponent(review.id)}`) return;
+    row.current?.scrollIntoView?.({ block: 'start' });
+    open();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- opens once, when the link arrives
   }, [review.id]);
   return (
-    <li ref={row} className="border-t border-ink-700 py-3">
+    <li ref={row} onFocus={open} className="border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

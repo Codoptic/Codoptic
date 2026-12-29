@@ -198,3 +198,47 @@ describe('the Reviews screen: dismissals, ruled out and delete', () => {
   });
 });
 
+
+describe('the Reviews screen: a finished review counts as read only when it is opened', () => {
+  let root: Root;
+  let host: HTMLDivElement;
+  let fetchSpy: ReturnType<typeof vi.spyOn>;
+  const recordUrl = '/api/code-space/reviews/rev-1';
+  const opened = () => fetchSpy.mock.calls.some((call: unknown[]) => String(call[0]).includes(recordUrl));
+  beforeEach(() => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}'));
+    window.history.replaceState(null, '', '/runs');
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    fetchSpy.mockRestore();
+    window.history.replaceState(null, '', '/runs');
+  });
+  const render = (review: BoardReview) => act(() => { root.render(<ul><ReviewItem review={review} busy={null} act={act1 as never} /></ul>); });
+
+  it('does not open a finished review just by listing it', () => {
+    render(base());
+    expect(opened()).toBe(false);
+  });
+
+  it('opens a finished review when the person goes into it', () => {
+    render(base());
+    act(() => { host.querySelector('li')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    expect(opened()).toBe(true);
+  });
+
+  it('opens a finished review when it is reached from Needs you', () => {
+    window.history.replaceState(null, '', '/runs#reviews/rev-1');
+    render(base());
+    expect(opened()).toBe(true);
+  });
+
+  it('does not count a review that is still running as read', () => {
+    render(base({ state: 'working' }));
+    act(() => { host.querySelector('li')!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+    expect(opened()).toBe(false);
+  });
+});
