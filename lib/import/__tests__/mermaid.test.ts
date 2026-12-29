@@ -153,33 +153,76 @@ describe('convertMermaid: flowchart', () => {
 });
 
 describe('convertMermaid: sequence diagram', () => {
-  it('converts participants and messages into nodes and ordered edges', () => {
+  /** Message kinds, in order, as the native sequence model holds them. */
+  const messageKinds = (dsl: string) => {
+    const model = compile(dsl).sequence;
+    return (model?.items ?? []).flatMap((item) => (item.type === 'message' ? [`${item.from}>${item.to}:${item.kind}`.toLowerCase()] : []));
+  };
+
+  it('emits the native sequence form: participants in order, then each message as written', () => {
     const src = 'sequenceDiagram\n  participant A as Alice\n  actor B\n  A->>B: Hello, world\n  B-->>A: Hi: back';
     const result = convertMermaid(src);
     expect(result.diagramKind).toBe('sequence');
+    expect(result.dsl).toContain('diagram: sequence');
     expect(result.dsl).toContain('A [label: "Alice", shape: participant]');
-    expect(result.dsl).toContain('B [shape: participant]');
+    expect(result.dsl).toContain('B [shape: actor]');
     expect(result.dsl).toContain('A > B: "Hello, world"');
-    expect(result.dsl).toContain('B > A: "Hi: back" [style: dashed]');
-    const compiled = compile(result.dsl);
-    expect(compiled.edges).toHaveLength(2);
+    // A reply is written from the right-hand name back to the left, as the native form reads it.
+    expect(result.dsl).toContain('A -- B: "Hi: back"');
     expect(errorsOf(result.dsl)).toEqual([]);
+    expect(messageKinds(result.dsl)).toEqual(['a>b:sync', 'b>a:reply']);
   });
 
-  it('reports notes and blocks by line and keeps the messages around them', () => {
+  it('keeps every message in order and draws notes and frames, with no line left out', () => {
     const src = 'sequenceDiagram\nA->>B: first\nNote over A,B: think\nloop every minute\n  A->>B: second\nend';
     const result = convertMermaid(src);
-    const unsupported = result.issues.filter((i) => i.kind === 'unsupported').map((i) => i.line);
-    expect(unsupported).toEqual([3, 4, 6]);
-    expect(result.dsl).toContain('A > B: "first"');
-    expect(result.dsl).toContain('A > B: "second"');
+    expect(result.issues.filter((i) => i.kind === 'unsupported')).toEqual([]);
+    expect(result.dsl).toContain('note over A, B: think');
+    expect(result.dsl).toContain('loop [every minute]');
+    expect(errorsOf(result.dsl)).toEqual([]);
+    expect(messageKinds(result.dsl)).toEqual(['a>b:sync', 'a>b:sync']);
   });
 
-  it('adds one approximation note saying the diagram is drawn as a flow', () => {
-    const result = convertMermaid('sequenceDiagram\nA->>B: hi');
-    const notes = result.issues.filter((i) => i.message.includes('imported as a flow'));
-    expect(notes).toHaveLength(1);
-    expect(notes[0]!.line).toBe(0);
+  it('draws the arrow kinds the native form holds: call, async, reply and self call', () => {
+    const src = 'sequenceDiagram\nA->>B: call\nA-)B: async\nB-->>A: reply\nA->>A: self';
+    const result = convertMermaid(src);
+    expect(errorsOf(result.dsl)).toEqual([]);
+    expect(messageKinds(result.dsl)).toEqual(['a>b:sync', 'a>b:async', 'b>a:reply', 'a>a:self']);
+  });
+
+  it('writes the note sides and the else of an alt', () => {
+    const src = 'sequenceDiagram\nparticipant A\nparticipant B\nalt valid\n  A->>B: ok\nelse expired\n  A->>B: retry\nend\nNote left of A: left\nNote right of B: right';
+    const result = convertMermaid(src);
+    expect(result.dsl).toContain('alt [valid]');
+    expect(result.dsl).toContain('else [expired]');
+    expect(result.dsl).toContain('note left of A: left');
+    expect(result.dsl).toContain('note right of B: right');
+    expect(errorsOf(result.dsl)).toEqual([]);
+    const items = (compile(result.dsl).sequence?.items ?? []).map((item) => item.type);
+    expect(items).toEqual(['frame-start', 'message', 'frame-else', 'message', 'frame-end', 'note', 'note']);
+  });
+
+  it('warns about what has no equal, and keeps the messages inside boxes and rects', () => {
+    const src = 'sequenceDiagram\nautonumber\nparticipant A\nparticipant B\nrect rgb(0,0,0)\nA->>+B: inside\nactivate B\nB-->>-A: back\nend\nbox Blue Group\nA->>B: boxed\nend';
+    const result = convertMermaid(src);
+    expect(errorsOf(result.dsl)).toEqual([]);
+    expect(messageKinds(result.dsl)).toEqual(['a>b:sync', 'b>a:reply', 'a>b:sync']);
+    const warnings = result.issues.map((i) => i.message).join('\n');
+    expect(warnings).toContain('"autonumber" has no equal');
+    expect(warnings).toContain('"rect" is not drawn');
+    expect(warnings).toContain('"box" is not drawn');
+    expect(warnings).toContain('activation marks');
+    expect(warnings).toContain('"activate" is not written');
+  });
+
+  it('keeps all eight participants and every message of a busy diagram', () => {
+    const names = ['Browser', 'Gateway', 'Auth', 'Users', 'Orders', 'Payments', 'Queue', 'Store'];
+    const lines = ['sequenceDiagram', ...names.map((n) => `participant ${n} as ${n} service`)];
+    for (let i = 0; i < names.length - 1; i++) lines.push(`${names[i]}->>${names[i + 1]}: step ${i + 1}, with a long label that keeps going`);
+    const result = convertMermaid(lines.join('\n'));
+    expect(errorsOf(result.dsl)).toEqual([]);
+    expect(compile(result.dsl).sequence?.participants).toHaveLength(8);
+    expect(messageKinds(result.dsl)).toHaveLength(names.length - 1);
   });
 
   it('gives an error for an empty sequence diagram', () => {

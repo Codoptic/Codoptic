@@ -548,88 +548,139 @@ class FlowBuilder {
 // Sequence diagram
 // ---------------------------------------------------------------------------
 
-const SEQUENCE_UNSUPPORTED = new Set([
-  'note',
-  'loop',
-  'alt',
-  'else',
-  'opt',
-  'par',
-  'and',
-  'rect',
-  'critical',
-  'option',
-  'break',
-  'end',
-  'activate',
-  'deactivate',
-  'autonumber',
-  'box',
-  'link',
-  'links',
-  'create',
-  'destroy',
-  'title',
-  'accTitle',
-  'accDescr',
-  'properties',
-  'details',
-  'config',
-]);
-
 const MESSAGE_RE = /^(.+?)\s*(-->>|->>|-->|->|--\)|-\)|--x|-x)\s*(.+?)\s*(?::\s*(.*))?$/;
 const PARTICIPANT_RE = /^(participant|actor)\s+(.+?)(?:\s+as\s+(.+))?$/;
 
+/** Lines with no equal in the native sequence form. They are left out with a warning; the messages around them are kept. */
+const SEQUENCE_DROPPED = new Set(['autonumber', 'title', 'accTitle', 'accDescr', 'properties', 'details', 'config', 'link', 'links', 'create', 'destroy']);
+/** Background or grouping boxes: the box is not drawn, the messages inside it are. */
+const SEQUENCE_BOXES = new Set(['rect', 'box']);
+/** Frames the native form draws, keyword as written. */
+const SEQUENCE_FRAMES = new Set(['alt', 'opt', 'loop', 'par', 'critical', 'break']);
+/** Branch lines that become `else` in the frame that owns them. */
+const SEQUENCE_BRANCHES = new Set(['else', 'and', 'option']);
+const SEQUENCE_NOTE = /^note\s+(over|left\s+of|right\s+of)\s+(.+?)(?:\s*:\s*(.*))?$/i;
+const SEQUENCE_FRAME = /^(alt|opt|loop|par|critical|break)\b\s*(.*)$/i;
+const SEQUENCE_BRANCH = /^(else|and|option)\b\s*(.*)$/i;
+
+/** A frame condition as the native form reads it: no brackets or colons inside, which would end the condition early. */
+function frameCondition(text: string): { text: string; changed: boolean } {
+  const clean = text.trim().replace(/\[/g, '(').replace(/\]/g, ')').replace(/[{}]/g, ' ').replace(/:/g, ' -');
+  return { text: clean, changed: clean !== text.trim() };
+}
+
+/**
+ * A sequence diagram in the native form: participants in order, then each message, note and frame line as written.
+ * Every message is kept, in order. A line the native form cannot hold is left out and reported.
+ */
 class SequenceBuilder {
-  readonly participants = new Map<string, { label: string | null }>();
+  readonly participants = new Map<string, { label: string | null; actor: boolean }>();
   readonly order: string[] = [];
-  readonly edges: Array<{ from: string; to: string; label: string | null; dashed: boolean }> = [];
+  /** The lines after the participants, in the order written. */
+  readonly body: string[] = [];
   readonly issues: MermaidIssue[] = [];
+  private readonly blocks: Array<'frame' | 'box'> = [];
 
   private issue(line: number, kind: MermaidIssueKind, message: string): void {
     this.issues.push({ line, kind, message });
   }
 
-  private ensure(id: string, label: string | null = null): void {
+  private ensure(id: string, label: string | null = null, actor = false): void {
     const existing = this.participants.get(id);
     if (!existing) {
-      this.participants.set(id, { label: label && label !== id ? label : null });
+      this.participants.set(id, { label: label && label !== id ? label : null, actor });
       this.order.push(id);
-    } else if (label && label !== id && existing.label === null) {
-      existing.label = label;
+      return;
     }
+    if (label && label !== id && existing.label === null) existing.label = label;
+    if (actor) existing.actor = true;
   }
 
   statement(text: string, line: number): void {
     const trimmed = text.trim();
     if (!trimmed) return;
     const word = /^[A-Za-z]+/.exec(trimmed)?.[0] ?? '';
-    if (SEQUENCE_UNSUPPORTED.has(word) && (trimmed.length === word.length || /^\s/.test(trimmed.slice(word.length)))) {
-      this.issue(line, 'unsupported', `${lineOf(line)}: "${word}" is not imported (notes, blocks and activation are not drawn), so this line was left out.`);
+    const rest = trimmed.slice(word.length);
+    const keyword = word.length > 0 && (rest === '' || /^\s/.test(rest));
+
+    if (keyword && SEQUENCE_DROPPED.has(word)) {
+      this.issue(line, 'unsupported', `${lineOf(line)}: "${word}" has no equal in a Codoptic sequence diagram, so this line was left out.`);
+      return;
+    }
+    if (keyword && (word === 'activate' || word === 'deactivate')) {
+      this.issue(line, 'approximated', `${lineOf(line)}: "${word}" is not written; activation bars are drawn from the calls.`);
+      return;
+    }
+    if (keyword && SEQUENCE_BOXES.has(word)) {
+      this.blocks.push('box');
+      this.issue(line, 'approximated', `${lineOf(line)}: "${word}" is not drawn; the messages inside it are kept.`);
+      return;
+    }
+    if (keyword && word === 'end') {
+      const open = this.blocks.pop();
+      if (open === undefined) this.issue(line, 'unsupported', `${lineOf(line)}: "end" closes nothing, so this line was left out.`);
+      else if (open === 'frame') this.body.push('end');
+      return;
+    }
+    const frame = SEQUENCE_FRAME.exec(trimmed);
+    if (frame) {
+      const cond = frameCondition(frame[2] ?? '');
+      if (cond.changed) this.issue(line, 'approximated', `${lineOf(line)}: brackets and colons in the condition are drawn as plain characters.`);
+      this.blocks.push('frame');
+      this.body.push(`${frame[1]!.toLowerCase()}${cond.text ? ` [${cond.text}]` : ''}`);
+      return;
+    }
+    const branch = SEQUENCE_BRANCH.exec(trimmed);
+    if (branch && SEQUENCE_BRANCHES.has(branch[1]!.toLowerCase())) {
+      if (this.blocks.at(-1) !== 'frame') {
+        this.issue(line, 'unsupported', `${lineOf(line)}: "${branch[1]}" is outside a frame, so this line was left out.`);
+        return;
+      }
+      const cond = frameCondition(branch[2] ?? '');
+      this.body.push(`else${cond.text ? ` [${cond.text}]` : ''}`);
+      return;
+    }
+    const note = SEQUENCE_NOTE.exec(trimmed);
+    if (note) {
+      const side = note[1]!.toLowerCase().replace(/\s+/g, ' ');
+      const names = (note[2] ?? '').split(',').map((name) => unquote(name.trim())).filter(Boolean);
+      for (const name of names) this.ensure(name);
+      const over = side === 'over' ? 'over' : side === 'left of' ? 'left of' : 'right of';
+      const words = note[3] !== undefined ? labelText(note[3]) : '';
+      this.body.push(`note ${over} ${names.map(dslName).join(', ')}${words ? `: ${words}` : ''}`);
       return;
     }
     const part = PARTICIPANT_RE.exec(trimmed);
     if (part) {
-      this.ensure(unquote(part[2] ?? ''), part[3] ? labelText(part[3]) : null);
+      this.ensure(unquote(part[2] ?? ''), part[3] ? labelText(part[3]) : null, part[1] === 'actor');
       return;
     }
     const msg = MESSAGE_RE.exec(trimmed);
-    if (!msg) throw new Error('not a participant or a message');
+    if (!msg) throw new Error('not a participant, note, frame or message');
     let to = unquote(msg[3] ?? '');
     if (to.startsWith('+') || to.startsWith('-')) {
       to = to.slice(1).trim();
-      this.issue(line, 'unsupported', `${lineOf(line)}: activation marks (+/-) are not drawn; the message was kept.`);
-    }
-    const arrow = msg[2];
-    if (arrow === '-x' || arrow === '--x') {
-      this.issue(line, 'approximated', `${lineOf(line)}: a cross arrow head is drawn as a plain arrow.`);
+      this.issue(line, 'approximated', `${lineOf(line)}: activation marks (+/-) are not written; the bars come from the calls, and the message was kept.`);
     }
     const from = unquote(msg[1] ?? '');
+    const arrow = msg[2]!;
     const label = msg[4] !== undefined && msg[4].trim() !== '' ? labelText(msg[4]) : null;
     this.ensure(from);
     this.ensure(to);
-    const dashed = arrow === '-->>' || arrow === '-->' || arrow === '--)' || arrow === '--x';
-    this.edges.push({ from, to, label, dashed });
+    if (arrow === '-x') this.issue(line, 'approximated', `${lineOf(line)}: a cross arrow head is drawn as a plain arrow.`);
+    if (arrow === '--x') this.issue(line, 'approximated', `${lineOf(line)}: a dashed cross arrow is drawn as a dashed reply.`);
+    if (arrow === '--)') this.issue(line, 'approximated', `${lineOf(line)}: a dashed async arrow is drawn as a solid async arrow.`);
+    // The native form has three kinds: a call (>), an async message (=>) and a reply (--, drawn from the right-hand name back to the left).
+    if (arrow === '-->' || arrow === '-->>' || arrow === '--x') this.body.push(edgeLine(to, '--', from, label, null));
+    else if (arrow === '-)' || arrow === '--)') this.body.push(edgeLine(from, '=>', to, label, null));
+    else this.body.push(edgeLine(from, '>', to, label, null));
+  }
+
+  finish(): void {
+    while (this.blocks.length) {
+      const open = this.blocks.pop();
+      if (open === 'frame') this.body.push('end');
+    }
   }
 }
 
@@ -689,13 +740,12 @@ function edgeLine(from: string, op: string, to: string, label: string | null, st
 }
 
 function emitSequence(b: SequenceBuilder): string {
-  const out: string[] = ['// Imported from a Mermaid sequence diagram'];
+  const out: string[] = ['// Imported from a Mermaid sequence diagram', 'diagram: sequence'];
   for (const id of b.order) {
-    out.push(nodeLine(id, b.participants.get(id)?.label ?? null, 'participant', ''));
+    const part = b.participants.get(id);
+    out.push(nodeLine(id, part?.label ?? null, part?.actor ? 'actor' : 'participant', ''));
   }
-  for (const edge of b.edges) {
-    out.push(edgeLine(edge.from, '>', edge.to, edge.label, edge.dashed ? 'dashed' : null));
-  }
+  out.push(...b.body);
   return `${out.join('\n')}\n`;
 }
 
@@ -791,13 +841,9 @@ export function convertMermaid(source: string): MermaidResult {
       if (!t || t.startsWith('%%')) continue;
       handle(idx + 1, t, (stmt) => seq.statement(stmt, idx + 1));
     }
+    seq.finish();
     issues.push(...seq.issues);
     if (seq.order.length === 0) throw new MermaidImportError('The Mermaid sequence diagram has no participants or messages to show.');
-    issues.push({
-      line: 0,
-      kind: 'approximated',
-      message: 'A sequence diagram is imported as a flow: participants become nodes and messages become edges in order. Lifelines and activation bars are not drawn.',
-    });
     body = emitSequence(seq);
   }
 

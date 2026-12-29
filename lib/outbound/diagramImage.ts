@@ -16,9 +16,9 @@ export { mermaidSpans, withDiagramWords, type DiagramSpan } from './diagramSpans
 
 /** Long enough for a normal diagram, short enough that a message is not held up. */
 export const DIAGRAM_TIME_LIMIT_MS = 4_000;
-/** Wide enough to read on a phone at double density, and no wider. */
+/** Wide enough to read on a phone at double density. A wide diagram keeps that scale: its text must not shrink. */
 const PIXELS_MIN = 800;
-const PIXELS_MAX = 1600;
+const PIXELS_MAX = 4000;
 /** The font used when the picture names none: resvg takes the first installed family if this one is missing. */
 const SANS = 'Arial, Helvetica, sans-serif';
 
