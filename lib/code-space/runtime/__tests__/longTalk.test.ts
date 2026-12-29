@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
-import { withoutRepeats } from '../repeatedReply';
+import { withoutExactRepeats, withoutRepeats } from '../repeatedReply';
 import { LONG_WRITE_END, LONG_WRITE_START } from '../tools/editTools';
 import { ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
@@ -59,10 +59,12 @@ function makeContext(events: string[] = []): CodeAgentContext {
 const final = (partial: Partial<AssistantTurn>): ChatWithToolsStreamEvent => ({ type: 'final', turn: { text: '', toolCalls: [], stopReason: 'tool_use', ...partial } });
 const done = final({ toolCalls: [{ id: 'd', name: 'attempt_completion', input: { success: false, summary: 'Stopping here.' } }] });
 let sent = 0;
+/** 1,000 characters that never repeat: one letter over and over is a reply that is stuck, not one that talks. */
+const prose = (from: number) => Array.from({ length: 200 }, (_, i) => (from * 7 + i * i * 31 + 1_000).toString(36).padStart(4, 'k').slice(-4)).join(' ').padEnd(1_000, '.');
 const talk = (chars: number, end?: ChatWithToolsStreamEvent) => async function* (signal: AbortSignal): AsyncIterable<ChatWithToolsStreamEvent> {
   for (sent = 0; sent < chars; sent += 1_000) {
     if (signal.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-    yield { type: 'text_delta', delta: 'x'.repeat(1_000) };
+    yield { type: 'text_delta', delta: prose(sent) };
   }
   yield end ?? done;
 };
@@ -143,6 +145,17 @@ it('gives the tools back when a reply repeats itself where a file was expected',
   await run();
   expect(seen[2]!.at(-1)!.content).toMatch(/repeated the same lines/);
   expect(choices[2]).toBe('required');
+});
+
+it('stops a file written over and over, and one line that runs on, but not real data', () => {
+  const file = Array.from({ length: 134 }, (_, i) => `const row${i} = load(${i});\n`).join('');
+  expect(withoutExactRepeats(file.repeat(3))?.trimEnd()).toBe(file.trimEnd());
+  expect(withoutExactRepeats(file.repeat(2))).toBeUndefined();
+  const piece = "{ id: 'topic', title: 'The same topic again' }, ";
+  const start = 'export const topics = [';
+  expect(withoutExactRepeats(start + piece.repeat(40))?.length).toBeLessThan(start.length + piece.length * 2);
+  expect(withoutExactRepeats(`const zeros = [${'0, '.repeat(1_500)}`)).toBeUndefined();
+  expect(withoutExactRepeats(`${start}${Array.from({ length: 200 }, (_, i) => `{ id: ${i}, title: 'The same topic again' }, `).join('')}`)).toBeUndefined();
 });
 
 it('knows a repeat from a list, a table or a file', () => {

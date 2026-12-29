@@ -2,6 +2,11 @@
 const REPEATED_LINES = 24;
 /** Longest group of lines looked for as the thing being repeated. */
 const LONGEST_GROUP = 4;
+/** Longest block of lines looked for as one written several times. */
+const LONGEST_BLOCK = 1_500;
+/** Shortest and longest piece of one line looked for as the thing being repeated. */
+const RUN_ON_UNIT = [40, 400] as const;
+const RUN_ON_PADDING = 8_000;
 
 /** This many short lines in a row, all built from this few different words, say nothing new. */
 const ROTATED_LINES = 16;
@@ -29,6 +34,27 @@ export function withoutExactRepeats(text: string): string | undefined {
     let from = lines.length;
     while (from > group && lines[from - 1]!.text === lines[from - 1 - group]!.text) from -= 1;
     if (lines.length - from >= REPEATED_LINES) return text.slice(0, lines[from - 1]!.end);
+  }
+  // A longer block, up to a whole file, written over and over: 116,007 characters came back for a file of 134 lines (goal-long3).
+  // Three copies in a row at least, so two alike functions or test cases are never taken for it.
+  for (let group = LONGEST_GROUP + 1; group * 3 <= lines.length && group <= LONGEST_BLOCK; group += 1) {
+    let from = lines.length;
+    while (from > group && lines[from - 1]!.text === lines[from - 1 - group]!.text) from -= 1;
+    if (lines.length - from < Math.max(REPEATED_LINES, group * 2)) continue;
+    return text.slice(0, lines[from - 1]!.end);
+  }
+  return withoutRunOn(text);
+}
+
+/** The same words over and over in one line, with no line end between the copies. */
+function withoutRunOn(text: string): string | undefined {
+  for (let unit = RUN_ON_UNIT[0]; unit <= RUN_ON_UNIT[1] && unit * REPEATED_LINES <= text.length; unit += 1) {
+    const last = text.slice(-unit);
+    if (text.slice(-2 * unit, -unit) !== last || last.includes('\n')) continue;
+    let from = text.length - unit;
+    while (from >= unit && text.slice(from - unit, from) === last) from -= unit;
+    // Padding and rows of zeros are real data, so a unit of a few characters has to go on for much longer.
+    if (text.length - from >= (new Set(last).size < 8 ? RUN_ON_PADDING : unit * REPEATED_LINES)) return text.slice(0, from + unit);
   }
   return undefined;
 }
