@@ -23,6 +23,7 @@ const TAIL_CHARS = 4_000;
 /** Output can come in very fast. The step is re-sent at most this often while it runs. */
 const TAIL_EVERY_MS = 1_000;
 const clip = (text: string, most = DETAIL_CHARS) => (text.length > most ? `${text.slice(0, most).trimEnd()}\n…` : text);
+const bare = (text: string) => text.replace(/\s+/g, '');
 const words = (value: unknown) => (typeof value === 'string' ? value.trim() : '');
 
 /** The agent's own bookkeeping. It says nothing about the work to someone following along. */
@@ -218,8 +219,11 @@ export class RunFeed {
     const said = agentMessageText(text);
     if (!said) return;
     const open = this.message;
-    if (open && (said.startsWith(open.text) || open.text.startsWith(said))) {
-      if (said.length > open.text.length) {
+    // The same answer can come twice with other blank lines between its blocks (one more before a code block, 30 December 2026).
+    // Compared letter for letter it was shown twice, so spaces and line breaks are left out of the comparison.
+    const [now, before] = [bare(said), open ? bare(open.text) : ''];
+    if (open && (now.startsWith(before) || before.startsWith(now))) {
+      if (now.length > before.length) {
         open.text = said;
         this.changed.add(open);
       }

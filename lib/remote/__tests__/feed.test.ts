@@ -6,6 +6,15 @@ const event = (type: string, payload: unknown, sequence?: number) => ({ type, pa
 const page = (payload: unknown) => event('page.event', payload);
 
 describe('RunFeed', () => {
+  it('shows an answer once when its two copies differ only in blank lines', () => {
+    const feed = new RunFeed();
+    feed.add(page({ type: 'text_delta', delta: 'Added it.\n\n### Flowchart\n\n```mermaid\nflowchart TD\n```' }));
+    feed.add(event('message.assistant.completed', { content: 'Added it.\n\n### Flowchart\n```mermaid\nflowchart TD\n```' }));
+    expect(feed.items.filter((item) => item.kind === 'agent')).toHaveLength(1);
+    feed.add(event('message.assistant.completed', { content: 'Something else.' }));
+    expect(feed.items.filter((item) => item.kind === 'agent')).toHaveLength(2);
+  });
+
   it('keeps a picture the run took, so the phone can show it', () => {
     const feed = new RunFeed();
     feed.add(event('browser.screenshot.created', { artifact: { artifactId: 'artifact:run-sim:browser_screenshot:ab12' }, title: 'iOS Simulator' }));
