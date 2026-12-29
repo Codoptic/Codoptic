@@ -92,6 +92,12 @@ describe('git_commit', () => {
 });
 
 describe('worktree commits', () => {
+  it('commitWorktree says so when git cannot look, instead of finding nothing to save', () => {
+    const made = commitWorktree('/nowhere/at/all', 'helper work');
+    expect(made.committed).toBe(false);
+    expect(made.problem).toContain('could not list the changes');
+  });
+
   it('commitWorktree leaves out secret files and reports them', () => {
     const made = addWorktree(repo, 'safety-helper');
     expect(made.ok).toBe(true);

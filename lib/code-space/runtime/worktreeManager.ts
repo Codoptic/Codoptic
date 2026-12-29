@@ -95,6 +95,8 @@ export function dependencyLinks(dest: string): string[] {
 export function commitWorktree(dest: string, message: string): { committed: boolean; excluded: ExcludedFile[]; problem?: string } {
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
   const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
+  // Not being able to look is not the same as nothing to save: the work is still only in the folder.
+  if (plan.error) return { committed: false, excluded: plan.excluded, problem: `Git could not list the changes in ${dest}: ${plan.error}` };
   if (!plan.files.length) return { committed: false, excluded: plan.excluded };
   const added = run(['add', '-A', '--', ...plan.files]);
   const made = added.status === 0 ? run([...COMMIT_IDENTITY, 'commit', '-q', '--no-verify', '--only', '-m', message.slice(0, 200), '--', ...plan.files]) : added;

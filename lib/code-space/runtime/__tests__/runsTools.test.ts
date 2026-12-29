@@ -130,7 +130,8 @@ describe('start_run', () => {
     git('commit', '-q', '-m', 'first');
     await new Promise((resolve) => setTimeout(resolve, 200));
     const turns = [turn('create_files', { files: [{ path: 'side.txt', content: 'side\n', reason: 'x' }] })];
-    mocked.mockImplementation(async () => turns.shift() ?? finish('Wrote side.txt.'));
+    // Only this run takes from the script: a conversation of the test before, still answering, used to take the one turn that writes.
+    mocked.mockImplementation(async (...args: unknown[]) => (JSON.stringify(args[1]).includes('Write side.txt') ? turns.shift() : undefined) ?? finish('Wrote side.txt.'));
     vi.stubEnv('FREE_ROUTER_API_KEY', 'fr-test-not-real');
     const started = await startRunTool(host(), call({ task: 'Write side.txt' }), ctx());
     expect(started.isError, started.content).toBeFalsy();
