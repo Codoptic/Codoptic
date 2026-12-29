@@ -319,9 +319,12 @@ describe('sending', () => {
     await saveAlertSettings(on);
     startAlerts();
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const timers = vi.spyOn(globalThis, 'setTimeout');
     sendRunSignal({ run: run({ runId: 'r2', state: 'blocked' }), before: 'working' });
     sendRunSignal({ run: run({ runId: 'r3', state: 'blocked' }), before: 'working' });
-    await vi.waitFor(() => expect(vi.getTimerCount()).toBe(6));
+    // The three alerts of each run. Another timer in the process, as on a slow machine, is not one of them.
+    await vi.waitFor(() => expect(timers.mock.calls.filter(([, ms]) => (ms ?? 0) >= STUCK_MS)).toHaveLength(6));
+    timers.mockRestore();
     sendRunSignal({ run: run({ runId: 'r3', state: 'working' }), before: 'blocked' });
     await vi.advanceTimersByTimeAsync(STUCK_MS - 1_000);
     expect(sent.mac).toEqual([]);

@@ -9,7 +9,8 @@ vi.mock('../run/validationPhase', () => ({
     seen = { live: Boolean(getRunAbortSignal(request.runId)), signal };
     // The events a phase emits carry the session, which is how the runtime learns it.
     await (_emit as (event: unknown) => Promise<void>)({ type: 'structured_event', event: { type: 'run.created', sessionId: 's-1', runId: request.runId, payload: {} } });
-    await new Promise<void>((resolve) => signal?.addEventListener('abort', () => resolve(), { once: true }));
+    // On a slow machine the stop can come before this line, and an abort already sent is not sent again.
+    await new Promise<void>((resolve) => (signal?.aborted ? resolve() : signal?.addEventListener('abort', () => resolve(), { once: true })));
   }),
 }));
 
