@@ -109,6 +109,8 @@ export function readQueue(root: string): QueueState {
   try {
     const parsed = JSON.parse(readFileSync(fileOf(root), 'utf8')) as Partial<QueueState>;
     state = { paused: parsed.paused === true, items: Array.isArray(parsed.items) ? parsed.items : [] };
+    // Said only while it is true: once the changes are committed, the queue waits for nothing.
+    if (typeof parsed.waitingFor === 'string' && uncommittedInProject(root).length) state.waitingFor = parsed.waitingFor;
   } catch {
     // No queue yet, or it is unreadable: an empty queue.
   }

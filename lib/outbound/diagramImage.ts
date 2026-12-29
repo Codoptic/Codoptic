@@ -8,6 +8,7 @@
 import { Resvg } from '@resvg/resvg-js';
 import { compile } from '@/lib/dsl/compiler';
 import { convertMermaid } from '@/lib/import/mermaid';
+import { quoteMermaidLabels } from '@/lib/markdown/mermaidLabels';
 import { runLayout } from '@/lib/layout/strategies';
 import { renderSvg } from '@/lib/render/svgString';
 import { mermaidSpans } from './diagramSpans';
@@ -40,7 +41,8 @@ async function draw(source: string): Promise<Buffer | null> {
   let dsl: string;
   try {
     // Throws for a diagram kind the converter does not know, which is the "not supported" case.
-    dsl = convertMermaid(source).dsl;
+    // This converter also takes a bracket inside a label for its own, so labels are quoted first.
+    dsl = convertMermaid(quoteMermaidLabels(source) ?? source).dsl;
   } catch {
     return null;
   }

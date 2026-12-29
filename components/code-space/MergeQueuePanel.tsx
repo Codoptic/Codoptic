@@ -40,9 +40,11 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   const apply = useCallback((reply: Reply, name: string) => {
     if (reply.queue) setQueue(reply.queue);
     setProgress(reply.progress ?? null);
-    if ((name === 'next' || name === 'all') && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
-    else if (reply.reason) setNote(reply.reason);
-    else if (reply.waitingFor) setNote(`The queue waits. ${reply.waitingFor} Nothing was merged.`);
+    if ((name === 'next' || name === 'all') && reply.ok) {
+      const done = `${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`;
+      // The panel says above what the queue waits for: a count of nothing beside it would read as an answer.
+      setNote(reply.waitingFor ? (reply.merged?.length ? done : 'Nothing was merged.') : done);
+    } else if (reply.reason) setNote(reply.reason);
     else if (name !== 'list') setNote(null);
   }, []);
 
@@ -95,7 +97,7 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
         </div>
       )}
       {queue.paused && <p className="mt-1 text-ink-300">Paused. Nothing starts until you resume.</p>}
-      {queue.waitingFor && <p className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
+      {queue.waitingFor && <p role="status" className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
       <ol className="mt-2 space-y-1.5">
         {items.map((item, index) => (
           <li key={item.id} className="min-w-0 rounded-md border border-ink-800 bg-ink-950 px-2.5 py-2">

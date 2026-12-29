@@ -162,6 +162,12 @@ describe('running the queue', () => {
     await writeFile(path.join(repo, 'b.txt'), 'the person is editing this\n');
     const reply = await runQueue(repo, 'all', green);
     expect(reply).toMatchObject({ ok: true, merged: [], waitingFor: expect.stringContaining('b.txt') });
+    // The panel reads the queue again: the reason is still there, and goes once the work is put aside.
+    expect(readQueue(repo).waitingFor).toContain('b.txt');
+    const edited = read('b.txt');
+    execFileSync('git', ['checkout', '--', 'b.txt'], { cwd: repo });
+    expect(readQueue(repo).waitingFor).toBeUndefined();
+    await writeFile(path.join(repo, 'b.txt'), edited);
     expect(readQueue(repo).items[0]!.status).toBe('waiting');
     expect(read('a.txt')).toBe('a\n');
     expect(read('b.txt')).toBe('the person is editing this\n');

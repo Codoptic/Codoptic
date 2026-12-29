@@ -2,6 +2,7 @@
 
 import { Code2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+import { quoteMermaidLabels } from '@/lib/markdown/mermaidLabels';
 
 /** A diagram being typed or streamed is drawn once it stops changing, not on every letter. */
 export const MERMAID_SETTLE_MS = 300;
@@ -56,7 +57,12 @@ export function MermaidDiagram({ source, theme: asked, settleMs = 0 }: { source:
       void (async () => {
         try {
           const mermaid = await loadMermaid(theme);
-          const result = await mermaid.render(`mermaid-${renderId}`, source);
+          const result = await mermaid.render(`mermaid-${renderId}`, source).catch((error: unknown) => {
+            // Brackets in a label are the usual reason. Quoted, the same diagram is drawn; its source is still shown as it was written.
+            const again = quoteMermaidLabels(source);
+            if (again === null) throw error;
+            return mermaid.render(`mermaid-${renderId}`, again);
+          });
           if (!cancelled) setDrawn({ svg: result.svg });
         } catch (error) {
           if (!cancelled) setDrawn({ error: error instanceof Error ? error.message : String(error) });

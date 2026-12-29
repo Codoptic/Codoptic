@@ -55,3 +55,12 @@ it('says what one merge did', async () => {
   await act(async () => endRun({ ok: true, queue, merged: ['one'], held: [] }));
   expect(host.textContent).toContain('1 merged, 0 held.');
 });
+
+it('says why the queue waits when nothing could be merged', async () => {
+  await press('Merge next');
+  const waitingFor = 'Your project folder has uncommitted changes in a.js.';
+  await act(async () => endRun({ ok: true, queue: { ...queue, waitingFor }, merged: [], held: [], waitingFor }));
+  expect(host.textContent).toContain(`The queue waits. ${waitingFor}`);
+  expect(host.textContent).toContain('Nothing was merged.');
+  expect(host.textContent).not.toContain('0 merged');
+});
