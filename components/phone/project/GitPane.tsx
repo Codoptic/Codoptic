@@ -10,6 +10,7 @@ import { GitBranchSheet, DiscardConfirm, PushDefaultConfirm } from './GitSheets'
 import { GitChanges } from './GitChanges';
 import { GitCommits } from './GitCommits';
 import { GitPullCard } from './GitPullCard';
+import { ConflictSheet } from './ConflictSheet';
 import { doGit, messageKey, readGit, ReadProblem } from './gitApi';
 
 type Confirm = { kind: 'push' } | { kind: 'discard'; paths: string[] } | null;
@@ -35,6 +36,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
   const [sheet, setSheet] = useState(false);
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [undo, setUndo] = useState<{ id: string } | null>(null);
+  const [settling, setSettling] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -160,7 +162,13 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
             <Button icon={ArrowDown} className="min-h-11" busy={busy === 'pull'} disabled={!canChange || !view.upstream} onClick={() => void run('pull', { do: 'pull' })}>{pullLabel}</Button>
             <Button icon={ArrowUp} className="min-h-11" busy={busy === 'push'} disabled={!canChange || !view.hasRemote || !view.branch} onClick={() => void pushNow()}>{pushLabel}</Button>
           </div>
-          {view.operation && <p role="alert" className="text-base text-warn">A {view.operation} is unfinished. Finish it on your Mac first.</p>}
+          {view.operation && (
+            <div className="flex flex-col gap-2">
+              <p role="alert" className="text-base text-warn">A {view.operation} is unfinished in this project.</p>
+              <Button className="min-h-11 w-full" onClick={() => setSettling(true)}>Settle the conflicts</Button>
+            </div>
+          )}
+          {settling && <ConflictSheet projectId={project.id} onClose={() => setSettling(false)} onDone={(said) => { setSettling(false); setSaid(said); void load(); }} />}
           {!view.hasRemote && <p className="text-sm text-ink-400">Add a remote on your Mac to push and pull.</p>}
         </section>
 

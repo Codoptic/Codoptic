@@ -20,6 +20,8 @@ const CopyBody = z
     action: z.enum(['status', 'merge', 'delete', 'resolve']),
     /** Delete anyway, after the person has been asked about what would be lost. */
     force: z.boolean().optional(),
+    /** A merge that conflicts is held open for the conflict screen instead of being undone. */
+    keep: z.boolean().optional(),
   })
   .strict();
 
@@ -31,7 +33,7 @@ export async function POST(req: Request) {
   const guarded = guardPath(parsed.data.projectRoot);
   const isFolder = guarded.ok && (await fs.stat(guarded.resolved).then((info) => info.isDirectory(), () => false));
   if (!guarded.ok || !isFolder) return Response.json({ error: 'That project folder does not exist on this Mac.' }, { status: 400 });
-  const { sessionId, action, force } = parsed.data;
+  const { sessionId, action, force, keep } = parsed.data;
   if (action === 'status') {
     const status = sessionCopyStatus(guarded.resolved, sessionId);
     return status ? Response.json({ ok: true, status }) : Response.json({ ok: false, error: 'This conversation has no copy of the project.' }, { status: 404 });
@@ -45,7 +47,7 @@ export async function POST(req: Request) {
     return Response.json(sent, { status: sent.ok ? 200 : 409 });
   }
   if (action === 'merge') {
-    const merged = mergeSessionCopy(guarded.resolved, sessionId);
+    const merged = mergeSessionCopy(guarded.resolved, sessionId, { keepOnConflict: keep === true });
     return Response.json(merged, { status: merged.ok ? 200 : 409 });
   }
   const deleted = deleteSessionCopy(guarded.resolved, sessionId, { force });
