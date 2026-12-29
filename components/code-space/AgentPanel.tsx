@@ -57,6 +57,7 @@ import { MentionChip } from './mentions/MentionChip';
 import { buildAgentTimeline, type AgentTimelineItem } from './agentTimeline';
 import { OwnCopyCard } from './OwnCopyCard';
 import { FolderMergeBanner } from './FolderMergeBanner';
+import { MergeQueuePanel } from './MergeQueuePanel';
 import { sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { isRunLimitMessage } from '@/lib/code-space/runLimitMessage';
 import { WakeStrip } from './WakeStrip';
@@ -1325,6 +1326,7 @@ export function AgentPanel({
                 </div>
               ))}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} />}
+              {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
               {session?.copyBranch && !isRunning && projectRootPath && (
                 <OwnCopyCard projectRoot={projectRootPath} sessionId={session.id} branch={session.copyBranch} problem={session.copyEnd?.problem} removed={session.copyEnd?.removed} />
               )}

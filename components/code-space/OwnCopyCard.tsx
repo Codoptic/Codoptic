@@ -1,8 +1,9 @@
 'use client';
 
-import { FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
+import { FileDiff, GitBranch, GitMerge, ListPlus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { IconButton } from '@/components/ui';
+import { MERGE_QUEUE_CHANGED } from './MergeQueuePanel';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { ConflictScreen } from './ConflictScreen';
 
@@ -119,6 +120,14 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       : `The result of the merge is not known. ${waiting} changed ${waiting === 1 ? 'file is' : 'files are'} still waiting on the branch.`;
   });
 
+  // Adds the copy to the project's merge queue; the queue panel is told to read it again.
+  const queueCopy = () => run(async () => {
+    const response = await fetch('/api/code-space/merge-queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectRoot, action: 'add', sessionId }) });
+    const answer = (await response.json().catch(() => ({ ok: false, reason: 'The queue could not be read.' }))) as { ok?: boolean; reason?: string };
+    if (answer.ok) window.dispatchEvent(new Event(MERGE_QUEUE_CHANGED));
+    setNote(answer.ok ? `${branch} is in the merge queue. It merges in order, after it is brought up to date and its checks pass.` : answer.reason ?? 'The copy was not queued.');
+  });
+
   const remove = (force: boolean) => run(async () => {
     const answer = await call('delete', force ? { force: true } : {});
     if (answer.needsConfirm) {
@@ -155,6 +164,9 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
         {conflicted && (
           <button type="button" disabled={busy} onClick={() => setScreen(true)} className={BUTTON}>Open the conflict screen</button>
         )}
+        <Tooltip text="Adds this copy to the project's merge queue. The queue merges copies one at a time, in order." side="bottom">
+          <button type="button" disabled={busy} onClick={() => void queueCopy()} className={BUTTON}><ListPlus size={16} aria-hidden />Add to the merge queue</button>
+        </Tooltip>
         <IconButton icon={Trash2} label="Delete the copy" tone="stop" disabled={busy} onClick={() => void remove(false)} />
       </div>
       {status && (

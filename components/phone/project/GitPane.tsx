@@ -11,6 +11,7 @@ import { GitChanges } from './GitChanges';
 import { GitCommits } from './GitCommits';
 import { GitPullCard } from './GitPullCard';
 import { ConflictSheet } from './ConflictSheet';
+import { MergeQueueList } from './MergeQueueList';
 import { doGit, messageKey, readGit, ReadProblem } from './gitApi';
 
 type Confirm = { kind: 'push' } | { kind: 'discard'; paths: string[] } | null;
@@ -168,6 +169,7 @@ export function GitPane({ project, live, onSaid }: PaneProps) {
               <Button className="min-h-11 w-full" onClick={() => setSettling(true)}>Settle the conflicts</Button>
             </div>
           )}
+          <MergeQueueList projectId={project.id} />
           {settling && <ConflictSheet projectId={project.id} onClose={() => setSettling(false)} onDone={(said) => { setSettling(false); setSaid(said); void load(); }} />}
           {!view.hasRemote && <p className="text-sm text-ink-400">Add a remote on your Mac to push and pull.</p>}
         </section>
