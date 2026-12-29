@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { stopReview, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
+import { phoneAutonomy } from '@/lib/remote/phonePolicy';
 import { dismissFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
 import { FREE_ROUTER_MODELS } from '@/lib/agent/utils/provider-models';
@@ -49,7 +50,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return set.ok ? Response.json({ ok: true }) : Response.json({ error: set.error }, { status: 400 });
   }
   if ('fix' in action.data) {
-    const started = await startFix(review.id);
+    // The phone's own approval setting, read now and kept on the fix (a later look does not change it).
+    const started = await startFix(review.id, undefined, phoneAutonomy());
     return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
   }
   if ('dismiss' in action.data) {

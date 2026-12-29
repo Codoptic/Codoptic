@@ -158,3 +158,65 @@ describe('--fix typed', () => {
     expect((await loadReview(review.id))!.fix).toMatchObject({ state: 'working', runId: 'run-6' });
   });
 });
+
+describe('the approval setting of a fix', () => {
+  it('runs the fix with the autonomy stored on the review, not whatever is set now', async () => {
+    const { startFix } = await load();
+    const review = await doneReview({ autonomy: 'suggest_only' });
+    const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a1' }));
+    await startFix(review.id, start);
+    expect(start.mock.calls[0]![0].autonomy).toBe('suggest_only');
+    const { loadReview } = await store();
+    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'suggest_only' });
+  });
+
+  it('takes the autonomy a request names, and keeps it on the fix record', async () => {
+    const { startFix } = await load();
+    const review = await doneReview({ autonomy: 'suggest_only' });
+    const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a2' }));
+    await startFix(review.id, start, 'auto_safe_tools');
+    expect(start.mock.calls[0]![0].autonomy).toBe('auto_safe_tools');
+    const { loadReview } = await store();
+    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'auto_safe_tools' });
+  });
+
+  it('does not let a later look change the autonomy of a fix that was asked for', async () => {
+    const { startFix, loadReviewView } = await load();
+    const review = await doneReview({ autonomy: 'auto_safe_tools', fixOnFinish: true });
+    runs.set('run-a3', { state: 'working', sessionId: 'sess-a3', projectRoot: '/work/app' });
+    await startFix(review.id, vi.fn(async () => ({ ok: true as const, runId: 'run-a3' })), 'suggest_only');
+    await loadReviewView(review.id);
+    const { loadReview } = await store();
+    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'suggest_only' });
+  });
+});
+
+describe('a stale copy of a review cannot overwrite a running fix', () => {
+  it('two callers at once leave one fix running, and no failure written over it', async () => {
+    const { startFix, settleReview } = await load();
+    const review = await doneReview({ fixOnFinish: true });
+    const stale = { ...review };
+    const start = vi.fn(async (_input: unknown) => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return { ok: true as const, runId: 'run-r1' };
+    });
+    runs.set('run-r1', { state: 'working', sessionId: 'sess-r1', projectRoot: '/work/app' });
+    await Promise.all([settleReview(stale), startFix(review.id, start), settleReview(stale)]);
+    expect(start).toHaveBeenCalledTimes(1);
+    const { loadReview } = await store();
+    expect((await loadReview(review.id))!.fix).toMatchObject({ state: 'working', runId: 'run-r1' });
+  });
+});
+
+describe('a --fix review starts its fix when it ends', () => {
+  it('calls the after-review hook on the server once the review is done', async () => {
+    const { startFix } = await load();
+    const review = await doneReview({ fixOnFinish: true });
+    const { autoFixAfterReview } = await load();
+    const start = vi.fn(async (_input: unknown) => ({ ok: true as const, runId: 'run-h1' }));
+    await autoFixAfterReview(review.id, start);
+    await autoFixAfterReview(review.id, start);
+    expect(start).toHaveBeenCalledTimes(1);
+    void startFix;
+  });
+});

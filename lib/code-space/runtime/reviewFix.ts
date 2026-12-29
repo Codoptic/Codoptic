@@ -3,7 +3,7 @@ import { buildFixPrompt, parseFixResults, ticketedIndexes, type FixStatus } from
 import { listActiveRuns } from './runClients';
 import { hasEnded, readRunRecord } from './runIndex';
 import { loadSessionThread } from './sessionThreadStore';
-import { listReviews, loadReview, reviewStore, type CodeReview } from './codeReview';
+import { listReviews, loadReview, reviewStore, type CodeReview, type FixAutonomy } from './codeReview';
 
 /**
  * "Fix" for a finished review: one coding run in the review's project, given exactly the findings the person left ticked.
@@ -13,30 +13,38 @@ import { listReviews, loadReview, reviewStore, type CodeReview } from './codeRev
 
 const starting = new Set<string>();
 
-export type FixStart = { ok: true; runId: string } | { ok: false; error: string };
+export type FixStart = { ok: true; runId: string } | { ok: false; error: string; busy?: true };
 
-/** Starts the fixing run for the ticked findings. Refuses when nothing is ticked, or a fix is already going. */
-export async function startFix(id: string, start: typeof startDetachedRun = startDetachedRun): Promise<FixStart> {
-  if (starting.has(id)) return { ok: false, error: 'A fix is already starting for this review.' };
+/**
+ * Starts the fixing run for the ticked findings. Refuses when nothing is ticked, or a fix is already going.
+ * The approval setting is the one the request names, else the one stored on the review when it was started. It is kept on
+ * the fix record, so a later look from another device does not change it.
+ */
+export async function startFix(id: string, start: typeof startDetachedRun = startDetachedRun, autonomy?: FixAutonomy): Promise<FixStart> {
+  if (starting.has(id)) return { ok: false, busy: true, error: 'A fix is already starting for this review.' };
   starting.add(id);
   try {
     const review = await loadReview(id);
     if (!review) return { ok: false, error: 'There is no such review.' };
     if (review.state !== 'done') return { ok: false, error: 'The review has not finished yet.' };
-    if (review.fix?.state === 'working') return { ok: false, error: 'A fix is already running for this review.' };
+    if (review.fix?.state === 'working') return { ok: false, busy: true, error: 'A fix is already running for this review.' };
     const indexes = ticketedIndexes(review.findings);
     if (!indexes.length) return { ok: false, error: 'No finding is ticked. Tick the ones to fix, then try again.' };
+    const level: FixAutonomy = autonomy ?? review.autonomy ?? 'suggest_only';
     const prompt = buildFixPrompt({ reviewTitle: review.title, findings: indexes.map((index) => ({ index, ...review.findings[index]! })) });
     const started = await start({
       projectRoot: review.projectRoot,
       projectName: review.projectName,
       prompt,
       mode: 'code',
+      autonomy: level,
       ...(review.sessionId ? { startedBy: review.sessionId } : {}),
     });
     if (!started.ok) return { ok: false, error: started.error };
+    // The run's own session, so the review can open it. The record exists as soon as the run has started.
+    const runSession = (await readRunRecord(started.runId, () => true))?.sessionId;
     await reviewStore.update(id, (record) => {
-      record.fix = { state: 'working', runId: started.runId, indexes, startedAt: Date.now() };
+      record.fix = { state: 'working', runId: started.runId, indexes, startedAt: Date.now(), autonomy: level, ...(runSession ? { sessionId: runSession } : {}) };
       for (const index of indexes) {
         const item = record.findings[index];
         if (item) Object.assign(item, { fixStatus: undefined, fixReason: undefined });
@@ -46,6 +54,21 @@ export async function startFix(id: string, start: typeof startDetachedRun = star
   } finally {
     starting.delete(id);
   }
+}
+
+/**
+ * Starts the fix a `--fix` review asked for, once it has finished. A refusal is recorded as failed, so the list does not try
+ * again on every look; a refusal because another start is under way is not recorded at all.
+ */
+export async function autoFixAfterReview(id: string, start: typeof startDetachedRun = startDetachedRun): Promise<void> {
+  const review = await loadReview(id);
+  if (!review || review.state !== 'done' || !review.fixOnFinish || review.fix) return;
+  const started = await startFix(id, start);
+  if (started.ok || started.busy) return;
+  await reviewStore.update(id, (record) => {
+    // Only a record with no fix yet takes the failure: a fix that another caller started is never overwritten.
+    if (!record.fix) record.fix = { state: 'failed', indexes: [], startedAt: Date.now(), endedAt: Date.now(), error: started.error };
+  });
 }
 
 /** The answer of a run: the text of its last assistant turn, from the thread the run kept. */
@@ -60,10 +83,9 @@ async function answerOf(sessionId: string, projectRoot: string): Promise<string>
  * A finding the answer does not mention is said so, not marked fixed. Also starts a `--fix` run that is due.
  */
 export async function settleReview(review: CodeReview): Promise<CodeReview> {
+  // The fallback for a `--fix` review whose start was lost (a restart while it was ending). The start itself happens on the server.
   if (review.state === 'done' && review.fixOnFinish && !review.fix && !starting.has(review.id)) {
-    // Recorded as failed when it cannot start, so the list does not try again on every look; the person can still start it.
-    const started = await startFix(review.id);
-    if (!started.ok) await reviewStore.update(review.id, (record) => { record.fix = { state: 'failed', indexes: [], startedAt: Date.now(), endedAt: Date.now(), error: started.error }; });
+    await autoFixAfterReview(review.id);
     return (await loadReview(review.id)) ?? review;
   }
   if (!review.fix || review.fix.state !== 'working') return review;
@@ -73,6 +95,7 @@ export async function settleReview(review: CodeReview): Promise<CodeReview> {
     await reviewStore.update(review.id, (record) => Object.assign(record.fix!, { state: 'failed', error: 'The fixing run could not be found.', endedAt: Date.now() }));
     return (await loadReview(review.id)) ?? review;
   }
+  if (!review.fix.sessionId) await reviewStore.update(review.id, (record) => { if (record.fix && !record.fix.sessionId) record.fix.sessionId = run.sessionId; });
   if (!hasEnded(run.state)) return review;
   const indexes = review.fix.indexes;
   const results = run.state === 'done' ? parseFixResults(await answerOf(run.sessionId, run.projectRoot), indexes.length) : new Map<number, { status: FixStatus; reason?: string }>();

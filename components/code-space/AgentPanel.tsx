@@ -48,6 +48,7 @@ import { describeRunStatus, OFFLINE_RUNNING_TEXT, SLOW_REPLY_MS } from './worksp
 import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
+import { markConversationReviewed, ReviewFixLinks } from './ReviewFixLinks';
 import { StudyCards } from '@/components/reverse/StudyCards';
 import { PlanRevisionPanel } from './PlanRevisionPanel';
 import { SideQuestionPanel } from './SideQuestionPanel';
@@ -885,6 +886,8 @@ export function AgentPanel({
       ...(request.focus ? { focus: request.focus } : {}),
       ...(request.fix ? { fix: true as const } : {}),
       ...(session?.id ? { sessionId: session.id } : {}),
+      // The conversation's own approval setting, so a fix from this review runs the way the conversation does.
+      autonomy: executionPolicy === 'auto' ? 'auto_safe_tools' : 'suggest_only',
       model: {
         providerId: provider.provider,
         model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider),
@@ -892,6 +895,7 @@ export function AgentPanel({
         endpoint: provider.endpoint?.trim() || undefined,
       },
     });
+    if (started.ok && session?.id) markConversationReviewed(session.id);
     setReviewNotice(started.ok ? { text: 'The review is running.', done: true } : { text: started.error });
   };
 
@@ -912,6 +916,7 @@ export function AgentPanel({
         endpoint: provider.endpoint?.trim() || undefined,
       },
     });
+    if (started.ok && session?.id) markConversationReviewed(session.id);
     setReviewNotice(started.ok ? { text: 'The audit is running. Its report is in Reviews.', done: true } : { text: started.error });
   };
 
@@ -1544,6 +1549,7 @@ export function AgentPanel({
       <WakeStrip sessionId={session?.id} running={isRunning} liveKey={`${session?.messages.length ?? 0}:${isRunning}`} />
       <PendingSkills rootPath={projectRootPath} running={isRunning} />
       <ActiveRunsNotice variant="always" ownRunShown={isRunning} />
+      <ReviewFixLinks sessionId={session?.id} refreshKey={reviewNotice?.text} />
       {reviewNotice && (
         <p role={reviewNotice.failed ? 'alert' : 'status'} className={`flex flex-shrink-0 items-center gap-3 border-t border-ink-700 bg-ink-900 px-3 py-2 text-[13px] ${reviewNotice.failed ? 'text-danger' : 'text-ink-200'}`}>
           <span className="min-w-0 flex-1">{reviewNotice.text}</span>
