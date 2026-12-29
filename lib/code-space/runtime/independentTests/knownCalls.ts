@@ -37,8 +37,12 @@ export function callsIn(text: string, name: string): string[] {
   return found;
 }
 
-/** A section to show under the interface, or ''. Nothing the run wrote is read: how the author calls it is not evidence. */
-export async function knownCalls(input: { root: string; names: string[]; documents: NamedDocument[]; projectFiles: string[]; written: ReadonlySet<string> }): Promise<string> {
+/**
+ * A section to show under the interface, or ''. Nothing the run wrote is read: how the author calls it is not evidence. A file the
+ * run changed is read as it was before. Left out altogether, a run that added one test took away every call there was: `smallest`
+ * was tried with [3, 1, 2] where the project's tests give {price} items, and right code was changed for it (30 Dec 2026).
+ */
+export async function knownCalls(input: { root: string; names: string[]; documents: NamedDocument[]; projectFiles: string[]; written: ReadonlySet<string>; before?: (file: string) => string | null | undefined }): Promise<string> {
   const names = input.names.filter((name) => name.length > 2);
   if (!names.length) return '';
   const calls = new Map(names.map((name) => [name, new Set<string>()]));
@@ -49,8 +53,8 @@ export async function knownCalls(input: { root: string; names: string[]; documen
     }
   };
   input.documents.forEach((item) => take(item.text));
-  for (const file of input.projectFiles.filter((item) => SCRIPT.test(item) && !input.written.has(item) && !item.startsWith('.agent/')).slice(0, MOST_FILES)) {
-    take(await readFile(path.join(input.root, file), 'utf8').catch(() => ''));
+  for (const file of input.projectFiles.filter((item) => SCRIPT.test(item) && !item.startsWith('.agent/')).slice(0, MOST_FILES)) {
+    take(input.written.has(file) ? input.before?.(file) ?? '' : await readFile(path.join(input.root, file), 'utf8').catch(() => ''));
   }
   const lines = [...calls.values()].flatMap((known) => [...known]);
   let size = 0;

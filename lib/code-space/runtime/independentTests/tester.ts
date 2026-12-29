@@ -220,6 +220,7 @@ const PROBE_SYSTEM = `You write a short probe for software you have not seen: on
 - Write no assertions and no judgement of your own.
 - Import only what the interface lists, by the same kind of path and the same kind of import the sample test uses.
 - Give ids, names and objects in the form the listed calls and the documents use. A title in a sentence, such as "the Essay task", is not the id the code takes. If none shows it, read it from the project's own data in the probe.
+- An argument that has the same name in a function whose calls are listed (\`items\`, \`rows\`, \`user\`) takes the same form there: the same objects with the same fields, not bare numbers or words.
 - Choose an input to which the point applies, so that the code has to do what the point says. A stand-in such as '...' or an empty value shows nothing.
 - Build a complete input: every required field, and every reference inside it (an id, an index, a name) pointing at something that is really there. Where the interface has a function that makes a starting value, begin from that.
 - When a function gives back another function (its type says so), call that one too: a maker of a stream is not the stream.
@@ -236,7 +237,7 @@ First work out what a correct result has for this input, from the request, a com
 Call read_result once.`;
 
 const REFUTE_SYSTEM = `A reviewer claims that software is at fault, from one probe and what came out. Such claims are often wrong, and acting on a wrong one breaks good code. Try to refute it.
-- Look at the input first. A probe that leaves out a part the interface requires, or refers to something it did not define, shows nothing about the software.
+- Look at the input first. A probe that leaves out a part the interface requires, or refers to something it did not define, shows nothing about the software. Neither does one that gives an argument in another form than the listed calls do (bare numbers where they give objects), unless the request asks for that form.
 - Work out every number again yourself. Convert units explicitly: which note, unit or size does one step stand for here?
 - Ask what else the output could mean. If the request or the standard allows this form, or the thing said to be missing is written another way, the claim fails.
 - A claim that survives all of that holds.
@@ -693,10 +694,11 @@ async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prep
   const { follow, interfaces, comments, system } = await shownFor(input);
   const followed = await documentsFor(input);
   const names = await namesOffered(root, input.changed);
+  const calls = await knownCalls({ ...input, names: names.split(' '), documents: followed });
   let madeUp = false;
   const read = pointsFor(request, comments);
   const [own, ofDocuments] = await Promise.all([
-    ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${interfaces}`, POINTS_TOOL, (row) => {
+    ask(input, system, `The request:\n${request}\n\nThe public interface it produced or changed:\n${[interfaces, calls].filter(Boolean).join('\n\n')}`, POINTS_TOOL, (row) => {
       const asked = read(row);
       madeUp = !asked && Boolean(pointsIn(row)?.length);
       // With a document to go by, the request often asks for nothing itself.
@@ -705,7 +707,6 @@ async function listPoints(input: ToPrepare, atOnce = AT_ONCE_MANY): Promise<Prep
     // Only what the work itself offers: a document about a whole project says much about code nobody touched.
     followed.length ? pointsOfDocuments(input, followed, names.split(' ').filter(Boolean), atOnce) : [],
   ]);
-  const calls = await knownCalls({ ...input, names: names.split(' '), documents: followed });
   return { names, follow, interfaces, calls, own, madeUp, points: numbered([...settledByDocuments(own ?? [], followed), ...ofDocuments]), followed, drafts: new Map() };
 }
 

@@ -21,3 +21,10 @@ it('takes them from the documents and the project, and none from what the run wr
     await rm(root, { recursive: true, force: true });
   }
 });
+
+it('reads a test file the run changed as it was before, so the form of an argument is still known', async () => {
+  const written = new Set(['total.test.js', 'new.test.js']);
+  const before = (file: string) => (file === 'total.test.js' ? 'assert.equal(total([{price:2},{price:3}]), 5);' : null);
+  const shown = await knownCalls({ root: '/nowhere', names: ['total', 'smallest'], documents: [], projectFiles: [...written], written, before });
+  expect(shown.split('\n').slice(1)).toEqual(['total([{price:2},{price:3}])']);
+});
