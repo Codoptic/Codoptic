@@ -188,7 +188,7 @@ async function drain(ticId: string): Promise<void> {
     if (!next) return;
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}) }, prepared, signal));
+    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}) }, prepared, signal));
     await learnLater(ticId);
   }
 }
@@ -199,7 +199,7 @@ function afterTurn(ticId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-export async function say(ticId: string, message: string, via: Via, skillId?: string): Promise<{ queued: boolean }> {
+export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
@@ -210,14 +210,14 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}) }];
+      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}) }];
     });
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}) }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);

@@ -19,7 +19,7 @@ const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 export const TicActionSchema = z.discriminatedUnion('do', [
   // Words may be empty when files come with them: the message is then only the files.
   // A saved how-to may be chosen for the message; with it, the words may be empty.
-  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional() }).strict(),
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), heard: z.string().trim().max(20_000).optional() }).strict(),
   // Change direction: stops the run and makes these words the next to run, ahead of anything queued.
   z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
@@ -74,7 +74,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'say':
       case 'redirect': {
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
-        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill) : await say(action.tic, composed.text, via, action.skill);
+        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill) : await say(action.tic, composed.text, via, action.skill, action.heard);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
         await discardStaged(action.tic, composed.used);
         return { ok: true, queued: sent.queued };
