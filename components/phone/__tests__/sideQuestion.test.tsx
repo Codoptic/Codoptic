@@ -34,4 +34,17 @@ describe('a phone side question', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders a side question as markdown', async () => {
+    act(() => root.render(<SideQuestion runId="r" onClose={() => {}} />));
+    const box = document.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'Fix **the login**');
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await act(async () => { document.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect(document.body.querySelector('strong')?.textContent).toBe('the login');
+    expect(document.body.textContent).not.toContain('**the login**');
+  });
 });

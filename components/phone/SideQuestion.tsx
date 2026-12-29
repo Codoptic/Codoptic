@@ -88,7 +88,7 @@ export function SideQuestion({ runId, onClose }: { runId: string; live?: boolean
       <div className="space-y-5">
         {asked.map((item, index) => (
           <div key={index} className="space-y-2">
-            <p className="whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100">{item.question}</p>
+            <div className="break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><Words text={item.question} asTyped /></div>
             {item.answer ? <Words text={item.answer} /> : item.problem ? (
               <div className="space-y-1">
                 <p role="alert" className="text-sm leading-5 text-danger">{item.problem}</p>

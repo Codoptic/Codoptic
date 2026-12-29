@@ -228,7 +228,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
             <ol aria-label="Side question thread" className="space-y-4">
               {items.map((item) => (
                 <li key={item.id}>
-                  <p className="font-medium text-ink-100">{item.question}</p>
+                  <MarkdownRenderer markdown={item.question} className="font-medium text-ink-100" contentClassName="text-[13px] leading-5" asTyped />
                   <div className="mt-1 text-ink-200" aria-busy={item.status === 'streaming'}>
                     {item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.status === 'streaming' ? (takingAWhile && item.id === streaming?.id ? 'The model is taking a while. You can stop it.' : 'Answering…') : '')}
                   </div>

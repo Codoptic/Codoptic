@@ -235,4 +235,13 @@ describe('SideQuestionPanel', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders a side question as markdown', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(streamResponse(frames({ type: 'delta', delta: 'Only the cookie.' }, { type: 'done' })));
+    render();
+    act(() => buttonWith('Ask about this run').click());
+    await ask('Fix **the login**');
+    expect(container!.querySelector('strong')?.textContent).toBe('the login');
+    expect(container!.textContent).not.toContain('**the login**');
+  });
 });
