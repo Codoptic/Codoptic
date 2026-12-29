@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { createCheckpointFromSnapshots, type FileCheckpoint } from '../checkpointManager';
-import { CodeAgentContext } from './context';
+import type { CodeAgentContext } from './context';
 
 /** ~6k tokens: large enough to read a real file window, small enough to keep many turns in context. */
 export const MAX_TOOL_OUTPUT = 24_000;

@@ -1,7 +1,7 @@
 import { codopticEnv, firstPoolKey, POOL_PREFIXES, type PoolId } from './keyPool';
 import type { ProviderId } from './types';
 import { checkOutboundModelUrl } from '@/lib/security/outboundUrl';
-import { savedProviderKey } from './savedKeys';
+import { savedProviderKey } from './savedKeyStore';
 
 export const PROVIDER_POOL: Record<ProviderId, PoolId> = {
   freerouter: 'freerouter',

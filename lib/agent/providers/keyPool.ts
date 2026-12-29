@@ -27,7 +27,7 @@ import { promises as fsp, mkdirSync, readFileSync, renameSync, writeFileSync } f
 import os from 'node:os';
 import path from 'node:path';
 import { parseEnvFile } from './envFile';
-import { savedProviderEntries } from './savedKeys';
+import { savedProviderEntries } from './savedKeyStore';
 import type { RetryError } from './retry';
 
 export const POOL_PREFIXES = {

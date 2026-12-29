@@ -1,37 +1,11 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CommandPaletteDialog } from './CommandPaletteDialog';
+import { PaletteContext, type PaletteCommand, type PaletteRegistry, type PaletteSource } from './paletteContext';
 
-/** One action the palette can run. Actions are registered by the component that owns them. */
-export interface PaletteCommand {
-  /** Stable across renders, unique among the actions shown at once. */
-  id: string;
-  title: string;
-  /** Section shown beside the title, for example "Navigate" or "Code Space". */
-  group: string;
-  keywords?: readonly string[];
-  /** Shown beside the title as a hint, for example the key that does the same thing. */
-  shortcut?: string;
-  /** When set the action is listed but cannot run now; the reason is shown and says why. */
-  disabledReason?: string;
-  run: () => void;
-}
+export { usePaletteRegistry, type PaletteCommand, type PaletteSource } from './paletteContext';
 
-/** A source is read when the palette opens, so its actions always reflect the page as it is then. */
-export type PaletteSource = () => PaletteCommand[];
-
-interface PaletteRegistry {
-  register: (source: PaletteSource) => () => void;
-  open: () => void;
-  close: () => void;
-  isOpen: boolean;
-  collect: () => PaletteCommand[];
-  recordUse: (id: string) => void;
-  recent: string[];
-}
-
-const PaletteContext = createContext<PaletteRegistry | null>(null);
 const RECENT_KEY = 'codoptic.commandPalette.recent';
 const RECENT_LIMIT = 8;
 
@@ -139,13 +113,6 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
       {isOpen && <CommandPaletteDialog onClose={close} />}
     </PaletteContext.Provider>
   );
-}
-
-/** Read-only access for the palette dialog and the top-bar button. */
-export function usePaletteRegistry(): PaletteRegistry {
-  const registry = useContext(PaletteContext);
-  if (!registry) throw new Error('usePaletteRegistry must be used inside CommandPaletteProvider');
-  return registry;
 }
 
 /** Open the palette from a button. Outside a provider it does nothing. */

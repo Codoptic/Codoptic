@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { rankItems } from '@/lib/command-palette/fuzzy';
 import { Dialog, field } from '@/components/ui';
-import { usePaletteRegistry, type PaletteCommand } from './CommandPaletteProvider';
+import { usePaletteRegistry, type PaletteCommand } from './paletteContext';
 
 /** Enough to scan; a query narrows the list further. Files can number in the thousands. */
 const MAX_SHOWN = 60;
