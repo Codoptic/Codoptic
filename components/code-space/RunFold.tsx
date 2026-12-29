@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { ChevronRight, type LucideIcon } from 'lucide-react';
 
 /** One line about the run under its header that opens into the detail, so it costs a line of the screen and no more. */
-export function RunFold({ icon: Icon, tone, title, note, children }: { icon: LucideIcon; tone: string; title: string; note?: string; children: ReactNode }) {
+export function RunFold({ icon: Icon, tone, title, note, children }: { icon: LucideIcon; tone: string; title: string; note?: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
     <section aria-label={title} className="shrink-0 border-b border-ink-700 bg-ink-900 text-[13px] leading-5 text-ink-200">

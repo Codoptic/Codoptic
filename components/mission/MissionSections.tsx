@@ -2,6 +2,7 @@
 
 import { ChevronDown, CircleCheck, CircleDashed, CircleX } from 'lucide-react';
 import { useId, useState } from 'react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { MissionView } from '@/lib/code-space/runtime/goalStore';
 import { formatDuration } from '@/lib/code-space/runInfo';
 import {
@@ -72,7 +73,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
                 <li key={point.number} className="flex gap-2">
                   <Icon size={16} aria-hidden className={`mt-0.5 shrink-0 ${POINT_ICON_TONE[point.state]}`} />
                   <span className="min-w-0 flex-1 break-words">
-                    <span className="tabular-nums text-ink-400">{point.number}. </span>{point.text}
+                    <span className="tabular-nums text-ink-400">{point.number}. </span><MarkdownRenderer markdown={point.text} className="inline text-ink-300" contentClassName="text-[13px] leading-5" />
                     <span className={`ml-2 whitespace-nowrap ${point.state === 'open' ? 'text-warn' : 'text-ink-400'}`}>· {POINT_WORDS[point.state]}</span>
                   </span>
                 </li>
@@ -104,8 +105,8 @@ export function MissionSections({ mission }: { mission: MissionView }) {
           <ul className="space-y-1.5 sm:max-h-48 sm:overflow-y-auto pr-1">
             {items.map((item, index) => (
               <li key={`${index}:${item.text}`} className="break-words">
-                <span className="text-ink-400">{ITEM_WORDS[item.state]} · </span>{item.text}
-                {item.why && <span className="block text-ink-400">{item.why}</span>}
+                <span className="text-ink-400">{ITEM_WORDS[item.state]} · </span><MarkdownRenderer markdown={item.text} className="inline text-ink-300" contentClassName="text-[13px] leading-5" />
+                {item.why && <MarkdownRenderer markdown={item.why} className="text-ink-400" contentClassName="text-[13px] leading-5" />}
               </li>
             ))}
           </ul>
@@ -115,7 +116,7 @@ export function MissionSections({ mission }: { mission: MissionView }) {
       <Part title="Out of scope">
         {mission.outOfScope.length ? (
           <ul className="list-disc space-y-1 sm:max-h-40 sm:overflow-y-auto pl-5 pr-1">
-            {mission.outOfScope.map((text, index) => <li key={`${index}:${text}`} className="break-words">{text}</li>)}
+            {mission.outOfScope.map((text, index) => <li key={`${index}:${text}`} className="break-words"><MarkdownRenderer markdown={text} className="text-ink-300" contentClassName="text-[13px] leading-5" /></li>)}
           </ul>
         ) : <p className="text-ink-400">Nothing marked out of scope.</p>}
       </Part>

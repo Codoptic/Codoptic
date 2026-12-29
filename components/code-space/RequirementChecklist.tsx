@@ -2,6 +2,7 @@
 
 import { Circle, CircleCheck, CircleHelp, CircleMinus, ListChecks, type LucideIcon } from 'lucide-react';
 import type { ImplementationContract, PlanRequirement } from '@/lib/code-space/core';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { RunFold } from './RunFold';
 
 const STATUS: Record<PlanRequirement['status'], { word: string; icon: LucideIcon; tone: string }> = {
@@ -20,7 +21,7 @@ export function RequirementChecklist({ contract }: { contract?: ImplementationCo
   const met = applies.filter((item) => item.status === 'met').length;
   const next = applies.find((item) => item.status === 'open');
   const unchecked = applies.filter((item) => item.status === 'unchecked').length;
-  const note = next ? `Next: ${next.text}` : unchecked ? `${unchecked} not checked in this run` : applies.length ? 'All shown to work' : 'None apply to this change';
+  const note = next ? <><span>Next: </span><MarkdownRenderer markdown={next.text} className="inline text-ink-400" contentClassName="text-[13px] leading-5" /></> : unchecked ? `${unchecked} not checked in this run` : applies.length ? 'All shown to work' : 'None apply to this change';
   return (
     <RunFold icon={ListChecks} tone={next ? 'text-accent' : unchecked ? 'text-warn' : 'text-accent-cool'} title={applies.length ? `${met} of ${applies.length} shown to work` : 'Requirements'} note={met === applies.length && applies.length ? undefined : note}>
       <ul>
@@ -30,8 +31,8 @@ export function RequirementChecklist({ contract }: { contract?: ImplementationCo
             <li key={item.id} className="flex items-start gap-2 border-t border-ink-700 py-2 first:border-0">
               <Icon size={16} role="img" aria-label={word} className={`mt-0.5 shrink-0 ${tone}`} />
               <span className="min-w-0 break-words">
-                {item.text}
-                {item.reason ? <span className="block text-ink-400">{item.reason}</span> : null}
+                <MarkdownRenderer markdown={item.text} className="text-ink-200" contentClassName="text-[13px] leading-5" />
+                {item.reason ? <MarkdownRenderer markdown={item.reason} className="text-ink-400" contentClassName="text-[13px] leading-5" /> : null}
               </span>
             </li>
           );
