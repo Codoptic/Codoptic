@@ -15,6 +15,8 @@ const queue = { paused: false, items: [item('one'), item('two')] };
 const answer = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
 
 beforeEach(async () => {
+  // A merge tells the other pane a moment after it starts. Held timers keep that from reaching the next test.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
   asked.length = 0;
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
     const { action } = JSON.parse(String(init.body)) as { action: string };
@@ -30,6 +32,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
