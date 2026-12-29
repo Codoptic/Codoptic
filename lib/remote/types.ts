@@ -145,6 +145,12 @@ export interface FeedItem {
   files?: AttachedFile[];
   /** A picture the run took, named by its saved artifact. */
   shot?: string;
+  /** Instructions sent with a short message: the agent reads them, the bubble shows only `text`. */
+  note?: string;
+  /** Suggested next messages a finished reply named. Pressing one only fills the message box. */
+  followUps?: string[];
+  /** The person's Good or Bad mark on a finished reply, stored as a run event. */
+  mark?: { rating: 'good' | 'bad'; reason?: string };
 }
 
 /** A plan the person can comment on, step by step, or have built. */

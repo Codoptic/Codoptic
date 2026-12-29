@@ -795,8 +795,8 @@ async function runCode(
       }).catch(() => undefined);
     }
     await streamAnswer(loopResult.summary, emit, emitRuntime);
-    await emitRuntime('run.completed', { status: 'needs_review', phase: 'needs_review', summary: loopResult.summary, filesChanged: changed });
-    emit({ type: 'agent_done', summary: loopResult.summary, filesChanged: changed });
+    await emitRuntime('run.completed', { status: 'needs_review', phase: 'needs_review', summary: loopResult.summary, filesChanged: changed, ...(loopResult.followUps ? { followUps: loopResult.followUps } : {}) });
+    emit({ type: 'agent_done', summary: loopResult.summary, filesChanged: changed, ...(loopResult.followUps ? { followUps: loopResult.followUps } : {}) });
     return;
   }
   // Asked to stop after its step: no checks or repairs start now. What it did is kept, with a point to rewind to.

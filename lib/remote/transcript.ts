@@ -1,5 +1,5 @@
 import { runBefore } from './earlier';
-import { openingOf, RunFeed } from './feed';
+import { exportedText, openingOf, RunFeed } from './feed';
 import { isLive } from './inbox';
 import type { FeedItem } from './types';
 import { getEventStore } from '@/lib/code-space/runtime';
@@ -24,7 +24,7 @@ export async function transcript(runId: string, as: 'md' | 'json' = 'md'): Promi
   }
   const title = (await givenName(run.sessionId)) ?? run.title;
   const said = parts.flat().filter((item) => item.kind === 'you' || item.kind === 'agent');
-  const messages = said.map((item) => ({ id: item.id, role: item.kind === 'you' ? 'user' : 'assistant', content: item.text, createdAt: item.at }) as never);
+  const messages = said.map((item) => ({ id: item.id, role: item.kind === 'you' ? 'user' : 'assistant', content: exportedText(item), createdAt: item.at }) as never);
   const text = as === 'json' ? conversationJson(title, messages) : conversationMarkdown(title, messages);
   return redactSecretsDeep({ name: conversationFileName(title, as), text }) as { name: string; text: string };
 }

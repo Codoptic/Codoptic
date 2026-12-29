@@ -1,4 +1,5 @@
 import type { MissionView } from '@/lib/code-space/runtime/goalStore';
+import { sanitiseFollowUps } from '@/lib/code-space/followUps';
 import { describeToolCall, INTERNAL_STEPS, SHOWN_ELSEWHERE } from '@/components/code-space/agentTimeline';
 import { countChanges } from '@/lib/code-space/lineDiff';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
@@ -58,9 +59,35 @@ export class RunFeed {
   }
 
   /** What the person wrote, with what they sent beside it. */
-  private heard(message: string, at: number): void {
+  private heard(message: string, at: number, note?: string): void {
     const { text, files } = splitAttached(message);
-    this.push({ kind: 'you', text, at, ...(files.length ? { files } : {}) });
+    this.push({ kind: 'you', text, at, ...(files.length ? { files } : {}), ...(note ? { note } : {}) });
+  }
+
+  /** The last reply the agent wrote: where a finished reply's suggestions and mark go. */
+  private lastReply(): FeedItem | undefined {
+    return [...this.items].reverse().find((item) => item.kind === 'agent');
+  }
+
+  private followUpsOf(input: unknown): void {
+    const reply = this.lastReply();
+    const followUps = sanitiseFollowUps(input);
+    if (!reply || !followUps.length) return;
+    reply.followUps = followUps;
+    this.changed.add(reply);
+  }
+
+  private markLast(payload: Record<string, unknown>): void {
+    const reply = this.lastReply();
+    const rating = payload.rating === 'good' || payload.rating === 'bad' ? payload.rating : null;
+    if (!reply) return;
+    if (!rating) {
+      delete reply.mark;
+    } else {
+      const reason = words(payload.reason);
+      reply.mark = { rating, ...(rating === 'bad' && reason ? { reason } : {}) };
+    }
+    this.changed.add(reply);
   }
 
   /** What has changed since this was last asked. */
@@ -88,7 +115,7 @@ export class RunFeed {
         this.answer = '';
         return this.say(words(payload.content), at);
       case 'user.steering': {
-        for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.heard(words(message.text), at);
+        for (const message of Array.isArray(payload.messages) ? payload.messages : []) if (words(message?.text)) this.heard(words(message.text), at, words(message?.note) || undefined);
         return;
       }
       case 'user.steering.undelivered': return void this.push({ kind: 'note', tone: 'wait', text: 'The work ended before it read your last message. Send it again to go on.', at });
@@ -101,7 +128,10 @@ export class RunFeed {
       case 'tool.approval.timeout': return void this.push({ kind: 'note', text: 'Nobody answered in time, so it was declined.', at });
       case 'goal.updated': return this.aim(payload, at);
       case 'terminal.output': return this.output(payload, at);
-      case 'run.completed': return this.end(payload, at);
+      case 'run.completed':
+        this.followUpsOf(payload.followUps);
+        return this.end(payload, at);
+      case 'reply.feedback': return this.markLast(payload);
       case 'run.failed': return void this.push({ kind: 'end', tone: 'bad', text: 'The work failed.', detail: clip(words(payload.message)), at });
       case 'run.cancelled': return void this.push({ kind: 'end', text: 'The work was stopped.', at });
       case 'browser.screenshot.created': {
@@ -240,3 +270,9 @@ export class RunFeed {
     return made;
   }
 }
+
+/** What the export says for a message: the person's words, and any note sent with them, so it reads as it was sent. */
+export function exportedText(item: Pick<FeedItem, 'text' | 'note'>): string {
+  return item.note ? `${item.text}\n\n*Note for the agent: ${item.note.replace(/\*/g, '')}*` : item.text;
+}
+

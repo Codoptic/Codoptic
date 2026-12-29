@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { addProposal, readLearningStore } from '@/lib/code-space/runtime/learning/learningStore';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -29,7 +30,9 @@ const KeepReason = z.object({
  * person approves it there.
  */
 export async function POST(req: Request): Promise<Response> {
-  const parsed = KeepReason.safeParse(await req.json().catch(() => null));
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const parsed = KeepReason.safeParse(read.value);
   if (!parsed.success) return NextResponse.json({ error: 'Give the reason to keep.' }, { status: 400 });
   const guarded = guardPath(parsed.data.rootPath);
   if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 });

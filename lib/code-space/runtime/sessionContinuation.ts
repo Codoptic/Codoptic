@@ -218,6 +218,13 @@ export interface ContinueMore {
   setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId' | 'autonomy'>> & { agent?: RunAgent | null };
   /** The conversation was just taken back to before the run `to`; `from` was its newest run until then. */
   wentBack?: { to: string; from: string };
+  /** Instructions for the agent that are not the person's words: read with the message, never shown as the person's bubble. */
+  note?: string;
+}
+
+/** The message the model reads for an instruction the person did not type. */
+export function noteMessageContent(note: string): string {
+  return `Note for you, not the person's words: ${note}`;
 }
 
 export async function continueSession(sessionId: string, runId: string, say?: string | { build: true } | { revise: NonNullable<AgentRuntimeRequest['planRevision']> }, start: StartRun = startRun, images?: ToolImage[], woken?: { notice: string; count: number; quiet: number }, more: ContinueMore = {}): Promise<ContinueResult> {
@@ -270,7 +277,7 @@ export async function continueSession(sessionId: string, runId: string, say?: st
       } else if (!started && event.type === 'agent_error') refused = event.message;
     };
     // The operator's ceiling is checked again each time: a run saved before it was lowered does not keep the old level.
-    void start({ ...kept, ...setup, ...(agent ? { agent } : {}), autonomy: clampAutonomy(setup.autonomy ?? record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }], images: images?.length ? images : undefined }, emit)
+    void start({ ...kept, ...setup, ...(agent ? { agent } : {}), autonomy: clampAutonomy(setup.autonomy ?? record.request.autonomy).value, ...(build ? { mode: 'code' as const } : {}), ...(revise ? { mode: 'plan' as const, planRevision: revise } : {}), apiKey: '', wakes: woken && { count: woken.count, quiet: woken.quiet }, messages: [...earlier, { role: 'user', content }, ...(more.note ? [{ role: 'user' as const, content: noteMessageContent(more.note) }] : [])], images: images?.length ? images : undefined }, emit)
       .catch((error: unknown) => {
         refused ??= error instanceof Error ? error.message : String(error);
       })

@@ -23,7 +23,7 @@ export interface AgentEventDeps {
   projectId: string | null;
 
   patchSession: SessionPatcher;
-  appendSessionMessage: (sessionId: string, message: { id: string; role: CodeSpaceMessage['role']; content: string; createdAt: number }) => void;
+  appendSessionMessage: (sessionId: string, message: { id: string; role: CodeSpaceMessage['role']; content: string; createdAt: number; metadata?: CodeSpaceMessage['metadata'] }) => void;
   updateSessionMessage: (sessionId: string, messageId: string, updater: (message: CodeSpaceMessage) => CodeSpaceMessage) => void;
   upsertSessionToolCall: (sessionId: string, toolCall: ToolCallInput) => void;
 
@@ -203,12 +203,13 @@ function showWholeMessage(deps: AgentEventDeps, state: RunEventState, text: stri
   });
 }
 
-function applyFinalSummary(deps: AgentEventDeps, state: RunEventState, summary: string) {
+function applyFinalSummary(deps: AgentEventDeps, state: RunEventState, summary: string, followUps?: string[]) {
   if (!summary) return;
+  const next = followUps?.length ? { followUps } : null;
   if (!state.liveAssistantMessageId) {
-    deps.appendSessionMessage(deps.sessionId, { id: nowId('msg'), role: 'assistant', content: summary, createdAt: Date.now() });
+    deps.appendSessionMessage(deps.sessionId, { id: nowId('msg'), role: 'assistant', content: summary, createdAt: Date.now(), ...(next ? { metadata: next } : {}) });
   } else {
-    deps.updateSessionMessage(deps.sessionId, state.liveAssistantMessageId, (message) => ({ ...message, content: summary }));
+    deps.updateSessionMessage(deps.sessionId, state.liveAssistantMessageId, (message) => ({ ...message, content: summary, ...(next ? { metadata: { ...message.metadata, ...next } } : {}) }));
   }
 }
 
@@ -585,7 +586,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
       return;
     case 'agent_done':
       deps.markTerminal();
-      applyFinalSummary(deps, state, event.summary.trim());
+      applyFinalSummary(deps, state, event.summary.trim(), event.followUps);
       deps.patchSession(deps.sessionId, (current) => ({ ...current, status: 'finalized', updatedAt: Date.now() }));
       if (deps.buildPlanPath && !state.buildValidationFailed) deps.setPlanBuildStatus('completed');
       return;

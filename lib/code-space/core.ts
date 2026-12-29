@@ -192,6 +192,8 @@ export interface CodeSpaceMessage {
     offerOwnCopy?: boolean;
     /** The person's good or bad mark on a finished reply, kept on this Mac. A bad reason is only offered as a lesson to keep. */
     feedback?: ReplyFeedback;
+    /** Up to three suggested next messages the finished reply named. Pressing one only fills the message box. */
+    followUps?: string[];
   };
 }
 

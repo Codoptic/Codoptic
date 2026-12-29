@@ -9,6 +9,8 @@ export type AgentEventType =
   | 'run.paused'
   | 'run.cancelled'
   | 'run.completed'
+  /** The person's Good or Bad mark on a finished reply. Kept with the run, so the phone and an export see the same mark. */
+  | 'reply.feedback'
   | 'run.failed'
   | 'run.persistence.failed'
   /** Something only the page shows, kept so a page that joins later shows it too (pageEvents.ts). */

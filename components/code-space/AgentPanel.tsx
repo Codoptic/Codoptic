@@ -589,6 +589,7 @@ export function AgentPanel({
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
   const [stopAsked, setStopAsked] = useState(false);
+  const [spentFollowUps, setSpentFollowUps] = useState<string | null>(null);
   const [shorten, setShorten] = useState<{ side: 'upTo' | 'from'; role: 'user' | 'assistant'; text: string } | null>(null);
   // Said once: after a few seconds it is a run like any other.
   const [reattachNoted, setReattachNoted] = useState(false);
@@ -1291,6 +1292,11 @@ export function AgentPanel({
   const decisions = pendingApprovals.length > 0 || hasClarifyingQuestions || Boolean(diffConfirmation && onDiffDecision);
   // The stop dialog's time ticks while it is open, instead of showing the time when the render happened.
   const stopClock = useNow(stopAsked && isRunning);
+  // Suggested next messages belong to the newest finished reply. They go once the person types or sends, or a run starts.
+  const lastReply = session?.messages.at(-1);
+  const followUpsId = lastReply?.role === 'assistant' ? lastReply.id : null;
+  const followUpsShown = !isRunning && followUpsId && lastReply?.metadata?.followUps?.length && spentFollowUps !== followUpsId ? lastReply.metadata.followUps : null;
+  const spendFollowUps = () => setSpentFollowUps(followUpsId);
 
   return (
     <div {...drop.handlers} className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
@@ -1521,7 +1527,14 @@ export function AgentPanel({
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
+          {followUpsShown && (
+            <div role="group" aria-label="Suggested next messages" className="mb-2 flex flex-wrap gap-2">
+              {followUpsShown.map((text) => (
+                <button key={text} type="button" title="Put this in the message box to edit" onClick={() => { messageBox.current?.insertText(text); spendFollowUps(); }} className="min-h-8 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{text}</button>
+              ))}
+            </div>
+          )}
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>

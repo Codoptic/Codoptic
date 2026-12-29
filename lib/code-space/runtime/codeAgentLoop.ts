@@ -1,4 +1,5 @@
 import { withToday } from './today';
+import { sanitiseFollowUps } from '@/lib/code-space/followUps';
 import { isFallingAsleep } from './tools/waitTool';
 import { pageHeld } from '@/lib/browser-bridge/session';
 import { loadWake } from './wakes/store';
@@ -80,6 +81,8 @@ export interface CodeAgentLoopResult {
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
   stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
+  /** Up to three suggested next messages the finished reply named. Only text for the person to edit. */
+  followUps?: string[];
 }
 
 /** Turns the agent keeps its tools for after "stop after this step": enough to finish an edit and check it. */
@@ -2027,7 +2030,8 @@ export class CodeAgentLoop {
           }
           const baseSummary = summary || (success ? 'Task completed.' : 'Task could not be completed.');
           const workNote = ctx.work?.summaryNote();
-          completion = { completed: true, success, summary: this.withRefusedNote(workNote ? `${baseSummary} ${workNote}` : baseSummary), stopReason: 'completed' };
+          const followUps = sanitiseFollowUps(call.input?.followUps);
+          completion = { completed: true, success, summary: this.withRefusedNote(workNote ? `${baseSummary} ${workNote}` : baseSummary), stopReason: 'completed', ...(followUps.length ? { followUps } : {}) };
           ctx.work?.markCompleted();
           toolResults.push({ toolCallId: call.id, content: 'Completion recorded.' });
           continue;
