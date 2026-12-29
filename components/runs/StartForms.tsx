@@ -46,6 +46,8 @@ export function AuditForm({ projects, onStarted }: FormProps) {
   const settings = useModelSettings();
   const [projectId, setProjectId] = useState('');
   const [folders, setFolders] = useState('');
+  const [model, setModel] = useState<string | null>(null);
+  const listId = useId();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const project = projects.find((item) => item.id === projectId) ?? projects[0];
@@ -56,7 +58,7 @@ export function AuditForm({ projects, onStarted }: FormProps) {
     const scope = [...new Set(folders.split(/[\s,]+/).map((item) => item.trim().replace(/\/+$/, '')).filter(Boolean))];
     setBusy(true);
     setError(null);
-    const started = await startAudit({ projectRoot: project.rootPath, projectName: project.name, scope, model: settings.target(settings.chosen) });
+    const started = await startAudit({ projectRoot: project.rootPath, projectName: project.name, scope, model: settings.target(model ?? settings.chosen) });
     setBusy(false);
     if (started.ok) onStarted();
     else setError(started.error);
@@ -69,6 +71,10 @@ export function AuditForm({ projects, onStarted }: FormProps) {
         <Field label="Folders to audit (optional)">
           <input className={field} placeholder="Whole project" value={folders} onChange={(e) => setFolders(e.target.value)} />
         </Field>
+        <Field label={`Model (${settings.providerId})`}>
+          <input className={field} list={listId} value={model ?? settings.chosen} onChange={(e) => setModel(e.target.value)} />
+        </Field>
+        <datalist id={listId}>{settings.suggestions.map((name) => <option key={name} value={name} />)}</datalist>
       </div>
       <p className="text-[13px] text-ink-400">The audit reads the files in parts: entry points, auth, input, secrets, dependencies, shell and file access, and outbound requests. Each finding is checked before you see it. It says what it did not look at.</p>
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}

@@ -100,7 +100,9 @@ export interface BoardReview {
   reviewers: { asked: number; answered: number };
   findings: Finding[];
   error?: string;
-  fix?: { state: 'working' | 'done' | 'failed'; error?: string; indexes: number[] };
+  fix?: { state: 'working' | 'done' | 'failed'; error?: string; indexes: number[]; runId?: string; sessionId?: string };
+  /** The conversation the review was started from. */
+  sessionId?: string;
   audit?: AuditView;
 }
 

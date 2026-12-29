@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { ExternalLink, ListChecks, Square } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
@@ -165,6 +166,11 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
         </div>
       )}
       {review.fix?.state === 'failed' && review.fix.error && <p className="mt-2 text-[13px] text-danger">{review.fix.error}</p>}
+      {review.fix?.sessionId && (
+        <p className="mt-2 text-[13px] text-ink-400">
+          <Link href={`/code?session=${encodeURIComponent(review.fix.sessionId)}`} className="text-accent underline underline-offset-4">Open the run</Link>
+        </p>
+      )}
       {dismissed.length > 0 && (
         <div className="mt-2">
           <button type="button" aria-expanded={ruledOut} onClick={() => setRuledOut(!ruledOut)} className="ui-target inline-flex min-h-9 items-center rounded-md px-2 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-100">
