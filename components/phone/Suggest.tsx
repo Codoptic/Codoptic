@@ -1,7 +1,8 @@
 'use client';
 
-import { File } from 'lucide-react';
+import { File, Server } from 'lucide-react';
 import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { serverResourceToken, suggestServerResources, type ServerResourceRef } from '@/lib/code-space/mentions/serverResourceMentions';
 
 export interface Command { name: string; description: string; argumentHint?: string; aliases?: string[] }
 
@@ -21,19 +22,21 @@ export function matching<T extends { name: string; aliases?: string[] }>(command
 const SHOWN = 40;
 
 /**
- * What / and @ offer in a message box: the project's commands and skills (and the app's own, when given), and its files. Several can
+ * What / and @ offer in a message box: the project's commands and skills (and the app's own, when given), its files and its tool servers' resources. Several can
  * go in one message. `taken` names, the person's own commands, win over the app's.
  */
 export function useSuggest({ projectId, text, setText, box, app = [] }: { projectId: string | undefined; text: string; setText: (next: string) => void; box: RefObject<HTMLTextAreaElement | null>; app?: readonly Command[] }) {
   const [caret, setCaret] = useState(0);
   const [commands, setCommands] = useState<Command[]>([]);
+  const [resources, setResources] = useState<ServerResourceRef[]>([]);
   const [files, setFiles] = useState<{ word: string; paths: string[] } | null>(null);
 
   useEffect(() => {
     setCommands([]);
+    setResources([]);
     if (!projectId) return;
     const stop = new AbortController();
-    fetch(`/api/phone/commands?project=${encodeURIComponent(projectId)}`, { signal: stop.signal }).then((answer) => (answer.ok ? answer.json() : null)).then((value: { commands?: Command[] } | null) => { if (value) setCommands(value.commands ?? []); }, () => undefined);
+    fetch(`/api/phone/commands?project=${encodeURIComponent(projectId)}`, { signal: stop.signal }).then((answer) => (answer.ok ? answer.json() : null)).then((value: { commands?: Command[]; resources?: ServerResourceRef[] } | null) => { if (value) { setCommands(value.commands ?? []); setResources(value.resources ?? []); } }, () => undefined);
     return () => stop.abort();
   }, [projectId]);
 
@@ -63,6 +66,7 @@ export function useSuggest({ projectId, text, setText, box, app = [] }: { projec
   const names = new Set(commands.map((item) => item.name));
   const all = [...app.filter((item) => !names.has(item.name)), ...commands];
   const offered = slash ? matching(all, slash.word).slice(0, SHOWN) : [];
+  const served = at ? suggestServerResources(resources, at.word) : [];
   const ROW = 'flex min-h-11 w-full flex-col justify-center rounded-xl px-3 py-1.5 text-left active:bg-ink-800';
   // The box keeps the keyboard while something is chosen.
   const hold = (event: React.PointerEvent) => event.preventDefault();
@@ -78,14 +82,20 @@ export function useSuggest({ projectId, text, setText, box, app = [] }: { projec
       {!offered.length && <li className="px-3 py-2 text-sm text-ink-400">{all.length ? 'No command is called that.' : 'No commands here yet.'}</li>}
     </ul>
   ) : at ? (
-    <ul aria-label="Files" className="-mx-1 max-h-[38dvh] overflow-y-auto overscroll-contain">
+    <ul aria-label={resources.length ? 'Files and resources' : 'Files'} className="-mx-1 max-h-[38dvh] overflow-y-auto overscroll-contain">
       {files?.paths.map((path) => (
         <li key={path}><button type="button" onPointerDown={hold} onClick={() => insert(at.from, `@${path}`)} className={`${ROW} !flex-row !items-center !justify-start gap-3`}>
           <File size={18} aria-hidden className="shrink-0 text-ink-400" />
           <span className="min-w-0 flex-1"><span className="block truncate text-base leading-6 text-ink-100">{path.split('/').pop()}</span>{path.includes('/') && <span className="block truncate text-[13px] leading-5 text-ink-400">{path.slice(0, path.lastIndexOf('/'))}</span>}</span>
         </button></li>
       ))}
-      {files?.word === at.word && !files.paths.length && <li className="px-3 py-2 text-sm text-ink-400">No file is called that.</li>}
+      {served.map((item) => (
+        <li key={item.id}><button type="button" onPointerDown={hold} onClick={() => insert(at.from, serverResourceToken(item))} className={`${ROW} !flex-row !items-center !justify-start gap-3`}>
+          <Server size={18} aria-hidden className="shrink-0 text-ink-400" />
+          <span className="min-w-0 flex-1"><span className="block truncate text-base leading-6 text-ink-100">{item.displayName}</span><span className="block truncate text-[13px] leading-5 text-ink-400">From {item.parentPath}</span></span>
+        </button></li>
+      ))}
+      {files?.word === at.word && !files.paths.length && !served.length && <li className="px-3 py-2 text-sm text-ink-400">{resources.length ? 'No file or resource is called that.' : 'No file is called that.'}</li>}
     </ul>
   ) : null;
 
