@@ -16,6 +16,21 @@ describe('parseReviewCommand', () => {
     expect(parseReviewCommand('/code-review --stack stacked --base feature')).toEqual({ kind: 'branch', branch: 'stacked', base: 'feature' });
   });
 
+  it('reads --fix on every kind of review and leaves the rest unchanged', () => {
+    expect(parseReviewCommand('/review --fix')).toEqual({ kind: 'uncommitted', fix: true });
+    expect(parseReviewCommand('/code-review --fix')).toEqual({ kind: 'uncommitted', fix: true });
+    expect(parseReviewCommand('/code-review feature/pay --fix')).toEqual({ kind: 'branch', branch: 'feature/pay', fix: true });
+    expect(parseReviewCommand('/review #42 --fix')).toEqual({ kind: 'pull_request', number: 42, fix: true });
+    expect(parseReviewCommand('/security-review --fix')).toEqual({ kind: 'uncommitted', focus: 'security', fix: true });
+    expect(parseReviewCommand('/review')).not.toHaveProperty('fix');
+  });
+
+  it('refuses a repeated --fix and an unknown flag', () => {
+    expect(parseReviewCommand('/review --fix --fix')).toBeNull();
+    expect(parseReviewCommand('/review --fixes')).toBeNull();
+    expect(parseReviewCommand('/review --fix --base')).toBeNull();
+  });
+
   it('leaves a sentence, and other commands, for the agent', () => {
     expect(parseReviewCommand('/review the login code please')).toBeNull();
     expect(parseReviewCommand('/reviewer')).toBeNull();
