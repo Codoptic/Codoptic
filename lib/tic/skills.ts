@@ -238,6 +238,14 @@ export async function draftSkill(ticId: string, entryId: string, model: TicModel
   return { ok: true, draft: { draft: id, ...words, outside: facts.untrusted, private: facts.private } };
 }
 
+/** Holds drafted words until Keep, the same as a draft of a reply. Used for the words of a recording. */
+export function stashDraft(ticId: string, words: SkillWords, flags: { outside: boolean; private: boolean }): string {
+  const id = newId('draft');
+  drafts.set(id, { ...words, tic: ticId, outside: flags.outside, private: flags.private, at: Date.now() });
+  while (drafts.size > DRAFTS_MAX) drafts.delete(drafts.keys().next().value as string);
+  return id;
+}
+
 /** The one write a draft can make: the person's Keep, with the words they checked. */
 export async function keepSkill(ticId: string, draftId: string, input: unknown): Promise<Skill> {
   const draft = drafts.get(draftId);
