@@ -5,6 +5,7 @@ import { AutonomyLevelSchema } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { DIAGRAM_ATTACHMENT_MAX_CHARS } from '@/lib/code-space/mentions/diagramMentions';
 import { PicturesSchema } from '@/lib/code-space/images/pictures';
+import { FILE_BYTES_MAX, FILE_COUNT_MAX } from '@/lib/remote/attachmentLimits';
 
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
@@ -83,6 +84,8 @@ export const AgentRuntimeRequestSchema = z.object({
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
   /** Pictures the person attached to this prompt (up to five). The server sniffs each one; see lib/code-space/images/pictures.ts. */
   images: PicturesSchema.optional(),
+  /** Text, source and PDF files attached to this prompt. Their bytes are checked in the runtime; see lib/remote/attachments.ts. */
+  files: z.array(z.object({ name: z.string().min(1).max(260), data: z.string().min(1).max(Math.ceil(FILE_BYTES_MAX / 3) * 4) })).max(FILE_COUNT_MAX).optional(),
   /** Work until this condition holds (goal mode), for at most this many hours of working time. */
   goal: z.object({ condition: z.string().trim().min(1).max(40_000), maxHours: z.number().min(0.05).max(2160).optional() }).optional(),
   /** The conversation that started this run with start_run. */

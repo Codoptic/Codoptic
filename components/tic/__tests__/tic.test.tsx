@@ -12,6 +12,7 @@ import { TicScreen } from '../TicScreen';
 import { addWords, whenOf } from '../labels';
 import { timingFrom } from '../RoutinesPanel';
 import { FAST_MS, SLOW_MS } from '../useTic';
+import { typeInBox, wordsIn } from '@/components/composer/__tests__/box';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -48,12 +49,6 @@ const button = (label: string) => Array.from(container.querySelectorAll('button'
 const menuRow = (label: string) => Array.from(document.querySelectorAll<HTMLElement>('[role^=menuitem]')).find((item) => item.textContent?.trim().startsWith(label));
 const textOf = () => container.textContent ?? '';
 const flush = () => act(async () => { await Promise.resolve(); });
-
-function typeInto(element: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-  setter.call(element, value);
-  element.dispatchEvent(new Event('input', { bubbles: true }));
-}
 
 beforeEach(() => {
   calls = [];
@@ -109,22 +104,22 @@ describe('Tic screen: conversation and approvals', () => {
 
   it('sends typed words with say, and clears the box', async () => {
     await render();
-    const box = container.querySelector('textarea') as HTMLTextAreaElement;
-    await act(async () => { typeInto(box, 'Remind me at 5'); });
+    const box = container.querySelector('[data-testid="tic-editor"]') as HTMLElement;
+    await act(async () => { typeInBox(box, 'Remind me at 5'); });
     await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     const post = calls.find((call) => call.method === 'POST');
     expect(post?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Remind me at 5' });
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('');
+    expect(wordsIn(container.querySelector('[data-testid="tic-editor"]') as HTMLElement)).toBe('');
   });
 
   it('keeps the words and says why when Tic does not take them', async () => {
     reply = { ok: false, error: 'Tic is busy with another message.' };
     await render();
-    const box = container.querySelector('textarea') as HTMLTextAreaElement;
-    await act(async () => { typeInto(box, 'Hello'); });
+    const box = container.querySelector('[data-testid="tic-editor"]') as HTMLElement;
+    await act(async () => { typeInBox(box, 'Hello'); });
     await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('Tic is busy with another message.');
-    expect((container.querySelector('textarea') as HTMLTextAreaElement).value).toBe('Hello');
+    expect(wordsIn(container.querySelector('[data-testid="tic-editor"]') as HTMLElement)).toBe('Hello');
   });
 
   it('shows Stop while busy and posts stop when pressed', async () => {

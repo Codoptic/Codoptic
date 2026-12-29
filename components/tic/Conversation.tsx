@@ -1,5 +1,6 @@
 'use client';
 
+import { Words } from '@/components/phone/parts';
 import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
@@ -112,7 +113,7 @@ export function Conversation(props: ConversationProps) {
             ))}
             {pending.map((item) => (
               <li key={item.id} className="flex flex-col items-end">
-                <div className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-[16px] leading-6 text-ink-100">{item.text}</div>
+                <div className="max-w-[86%] break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-[16px] leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><Words text={item.text} asTyped /></div>
                 <p className="mt-1 px-1 text-[13px] leading-5 text-ink-400">Sending</p>
               </li>
             ))}
@@ -123,9 +124,9 @@ export function Conversation(props: ConversationProps) {
             )}
             {queued.map((item) => (
               <li key={item.id} className="flex flex-col items-end">
-                <div className="max-w-[86%] whitespace-pre-wrap break-words rounded-2xl rounded-br-md border border-dashed border-accent/60 px-4 py-2.5 text-[16px] leading-6 text-ink-100">
+                <div className="max-w-[86%] break-words rounded-2xl rounded-br-md border border-dashed border-accent/60 px-4 py-2.5 text-[16px] leading-6 text-ink-100 [&_p]:whitespace-pre-wrap">
                   <span className="sr-only">You said, queued: </span>
-                  {item.text}
+                  <Words text={item.text} asTyped />
                 </div>
                 <p className="mt-1 flex items-center gap-2 px-1 text-[13px] leading-5 text-ink-400">
                   <span>Queued. Sent when {name} finishes. {clockOf(item.at)}</span>

@@ -1,37 +1,20 @@
 'use client';
 
-import { useEffect, useId, useMemo, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { useMemo, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { webAddress } from '@/lib/security/webAddress';
-import { AlertTriangle, ExternalLink, FileText } from 'lucide-react';
+import { ExternalLink, FileText } from 'lucide-react';
+import { MermaidDiagram, mermaidSource } from './Mermaid';
+import { remarkAsTyped } from '@/components/composer/asTyped';
+import { ReferenceChip, referenceOf, remarkReferences, type ReferenceKind, type ReferenceNames } from '@/components/composer/references';
 import {
   buildMarkdownAssetUrl,
   resolveMarkdownLinkTarget,
   slugifyMarkdownHeading,
 } from '@/lib/code-space/markdownPaths';
-
-let mermaidModulePromise: Promise<typeof import('mermaid')> | null = null;
-let mermaidInitializedTheme: 'dark' | 'light' | null = null;
-
-async function loadMermaid(theme: 'dark' | 'light') {
-  if (!mermaidModulePromise) {
-    mermaidModulePromise = import('mermaid');
-  }
-  const mermaidModule = await mermaidModulePromise;
-  const mermaid = mermaidModule.default;
-  if (mermaidInitializedTheme !== theme) {
-    mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: 'strict',
-      theme: theme === 'light' ? 'default' : 'dark',
-    });
-    mermaidInitializedTheme = theme;
-  }
-  return mermaid;
-}
 
 function flattenText(children: ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);
@@ -42,71 +25,20 @@ function flattenText(children: ReactNode): string {
   return '';
 }
 
-function MermaidDiagram({ source, theme }: { source: string; theme: 'dark' | 'light' }) {
-  const [svg, setSvg] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const renderId = useId().replace(/:/g, '');
-
-  useEffect(() => {
-    let cancelled = false;
-    setSvg(null);
-    setError(null);
-
-    void (async () => {
-      try {
-        const mermaid = await loadMermaid(theme);
-        const result = await mermaid.render(`mermaid-${renderId}`, source);
-        if (!cancelled) setSvg(result.svg);
-      } catch (err) {
-        if (!cancelled) {
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [renderId, source, theme]);
-
-  if (error) {
-    return (
-      <div className="my-4 rounded-lg border border-danger/30 bg-danger/10 p-3 text-[13px] text-danger">
-        <div className="mb-2 flex items-center gap-2 font-semibold">
-          <AlertTriangle size={14} />
-          Mermaid render failed
-        </div>
-        <pre className="overflow-x-auto whitespace-pre-wrap font-mono text-[13px] leading-6">{error}</pre>
-      </div>
-    );
-  }
-
-  if (!svg) {
-    return (
-      <div className="my-4 rounded-lg border border-ink-700 bg-ink-950 px-3 py-4 text-[13px] text-ink-400">
-        Rendering diagram…
-      </div>
-    );
-  }
-
-  return <div className={`my-4 overflow-x-auto rounded-lg border border-ink-700 p-3 ${theme === 'light' ? 'bg-white' : 'bg-ink-950'}`} dangerouslySetInnerHTML={{ __html: svg }} />;
-}
-
 function InlineCode({ children }: { children?: ReactNode }) {
   return <code className="rounded border border-ink-700 bg-ink-850 px-1.5 py-0.5 font-mono text-[0.92em] text-accent-cool">{children}</code>;
 }
 
-function MarkdownCodeBlock({ children, theme }: { children?: ReactNode; theme: 'dark' | 'light' }) {
+function MarkdownCodeBlock({ children, theme }: { children?: ReactNode; theme?: 'dark' | 'light' }) {
   const child = Array.isArray(children) ? children[0] : children;
   const codeElement = child && typeof child === 'object' && 'props' in child
     ? (child as ReactElement<{ className?: string; children?: ReactNode }>)
     : null;
   const className = codeElement?.props.className ?? '';
   const language = className.replace(/^language-/, '');
-  const code = flattenText(codeElement?.props.children ?? child);
 
   if (language === 'mermaid') {
-    return <MermaidDiagram source={code} theme={theme} />;
+    return <MermaidDiagram source={flattenText(codeElement?.props.children ?? child)} theme={theme} />;
   }
 
   return (
@@ -142,6 +74,11 @@ export interface MarkdownRendererProps {
   className?: string;
   contentClassName?: string;
   componentsOverride?: Partial<Components>;
+  /** Shows `/skill` and tool-server words as blue links; `onReference` makes them open something. */
+  references?: ReferenceNames;
+  /** A person's own words: anything like HTML is shown as typed. */
+  asTyped?: boolean;
+  onReference?: (kind: ReferenceKind, name: string) => void;
   currentFilePath?: string;
   rootPath?: string;
   onOpenFile?: (filePath: string, options?: { preview?: boolean }) => void;
@@ -149,10 +86,13 @@ export interface MarkdownRendererProps {
 
 export function MarkdownRenderer({
   markdown,
-  theme = 'dark',
+  theme,
   className = '',
   contentClassName = '',
   componentsOverride,
+  references,
+  asTyped,
+  onReference,
   currentFilePath = '',
   rootPath = '',
   onOpenFile,
@@ -242,13 +182,30 @@ export function MarkdownRenderer({
   }, [currentFilePath, onOpenFile, rootPath, theme]);
 
   const mergedComponents = useMemo<Components>(() => {
-    return { ...components, ...componentsOverride };
-  }, [components, componentsOverride]);
+    const merged = { ...components, ...componentsOverride };
+    const Pre = componentsOverride?.pre;
+    // A caller's own code block must not take the diagrams away with it, as the chat's did.
+    if (typeof Pre === 'function') {
+      merged.pre = (props) => {
+        const source = mermaidSource(props.children);
+        return source === null ? <Pre {...props} /> : <MermaidDiagram source={source} theme={theme} />;
+      };
+    }
+    const Link = merged.a;
+    if (references && typeof Link === 'function') {
+      merged.a = (props) => {
+        const found = referenceOf(props.href ?? '');
+        if (!found) return <Link {...props} />;
+        return <ReferenceChip kind={found.kind} onOpen={onReference && (() => onReference(found.kind, found.name))}>{props.children}</ReferenceChip>;
+      };
+    }
+    return merged;
+  }, [components, componentsOverride, theme, references, onReference]);
 
   return (
     <article className={`${className} text-sm leading-7 text-ink-100`}>
       <div className={contentClassName}>
-        <ReactMarkdown components={mergedComponents} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm]}>
+        <ReactMarkdown components={mergedComponents} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm, ...(asTyped ? [remarkAsTyped] : []), ...(references ? [remarkReferences(references)] : [])]}>
           {markdown}
         </ReactMarkdown>
       </div>

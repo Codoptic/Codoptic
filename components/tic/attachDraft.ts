@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { bytesToBase64, isPictureFile, preparePicture } from '@/components/code-space/pictures/pictureDraft';
+import { TEXT_FILE_EXTENSIONS } from '@/lib/remote/attachmentLimits';
 import { kilobytes, TIC_FILE_BYTES_MAX, TIC_FILES_MAX, TIC_MESSAGE_BYTES_MAX, type AttachmentRef, type TicFileKind } from './attachFormat';
 
-const TEXT_OR_PDF = /\.(txt|md|markdown|csv|json|log|pdf)$/i;
+const TEXT_OR_PDF = new RegExp(`\\.(${[...TEXT_FILE_EXTENSIONS, 'pdf'].join('|')})$`, 'i');
 
 /** A file the phone has staged on the Mac: its id, and what the Mac said it is. */
 export interface Staged { id: string; name: string; kind: TicFileKind; kb: number }

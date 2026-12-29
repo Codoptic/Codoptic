@@ -2,6 +2,8 @@
 
 import { useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
+import { remarkAsTyped } from '@/components/composer/asTyped';
+import { MermaidDiagram, mermaidSource } from '@/components/markdown/Mermaid';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import type { RunView } from '@/lib/remote/types';
@@ -68,16 +70,20 @@ export function StateWord({ state, needsLook }: { state: RunView['state']; needs
 }
 
 /** The agent's words. Links open in a new tab, and pictures are not loaded: an address in them could say who is reading. */
-export function Words({ text, showAddress = false }: { text: string; /** Name the site beside each link, where the words may not be the agent's own. */ showAddress?: boolean }) {
+export function Words({ text, showAddress = false, asTyped = false }: { text: string; /** Name the site beside each link, where the words may not be the agent's own. */ showAddress?: boolean; /** A person's own words: anything like HTML is shown as typed. */ asTyped?: boolean }) {
   return (
     <div className="phone-words min-w-0 break-words text-base leading-6 text-ink-200">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={asTyped ? [remarkGfm, remarkAsTyped] : [remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
         components={{
           a: ({ href, children }) => (webAddress(href) ? <><a href={webAddress(href) ?? undefined} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a>{showAddress && <span className="text-ink-400"> ({new URL(webAddress(href)!).host})</span>}</> : <span>{children}</span>),
           img: ({ alt }) => <span className="text-ink-400">[picture{alt ? `: ${alt}` : ''}]</span>,
           table: ({ children }) => <div className="overflow-x-auto"><table>{children}</table></div>,
+          pre: ({ children }) => {
+            const source = mermaidSource(children);
+            return source === null ? <pre>{children}</pre> : <MermaidDiagram source={source} />;
+          },
         }}
       >
         {text}

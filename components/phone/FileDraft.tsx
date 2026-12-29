@@ -3,10 +3,10 @@
 import { FileText, Paperclip, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { IconButton } from '@/components/ui';
-import { FILE_BYTES_MAX, FILE_COUNT_MAX } from '@/lib/remote/attachmentLimits';
+import { FILE_BYTES_MAX, FILE_COUNT_MAX, TEXT_FILE_EXTENSIONS } from '@/lib/remote/attachmentLimits';
 
 /** The kinds the picker offers. The Mac checks the bytes too, so a renamed file is refused there. */
-export const FILE_ACCEPT = '.txt,.md,.markdown,.csv,.json,.log,.pdf';
+export const FILE_ACCEPT = [...TEXT_FILE_EXTENSIONS, 'pdf'].map((ext) => `.${ext}`).join(',');
 
 export interface DraftFile { id: string; name: string; size: number; data: string }
 
@@ -20,7 +20,7 @@ function readBase64(file: File): Promise<string> {
 }
 
 /** The files chosen for one message: at most five, each under 10 MB, sent as base64 once the message is sent. */
-export function useFileDraft() {
+export function useFileDraft(totalMax = Infinity) {
   const [items, setItems] = useState<DraftFile[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -31,11 +31,17 @@ export function useFileDraft() {
     setBusy(true);
     setError(null);
     const added: DraftFile[] = [];
+    let total = items.reduce((sum, item) => sum + item.size, 0);
     for (const file of picked.slice(0, Math.max(0, room))) {
       if (file.size > FILE_BYTES_MAX) {
         notes.push(`${file.name} is over 10 MB, so it is not attached.`);
         continue;
       }
+      if (total + file.size > totalMax) {
+        notes.push(`${file.name} would take the files past ${Math.round(totalMax / 1024 / 1024)} MB, so it is not attached.`);
+        continue;
+      }
+      total += file.size;
       added.push({ id: `${Date.now()}-${added.length}-${file.name}`, name: file.name, size: file.size, data: await readBase64(file).catch(() => '') });
     }
     setBusy(false);
@@ -88,7 +94,7 @@ export function FileTray({ items, error, busy, onRemove }: { items: DraftFile[];
               <FileText size={16} aria-hidden className="shrink-0 text-ink-400" />
               <span className="min-w-0 truncate text-sm text-ink-200">{item.name}</span>
               <span className="shrink-0 text-sm text-ink-400">{Math.max(1, Math.round(item.size / 1024))} KB</span>
-              <IconButton icon={X} label={`Remove ${item.name}`} tip="Remove" className="!h-11 !w-11" onClick={() => onRemove(item.id)} />
+              <IconButton icon={X} label={`Remove ${item.name}`} tip="Remove" className="!h-8 !w-8 [@media(pointer:coarse)]:!h-11 [@media(pointer:coarse)]:!w-11" onClick={() => onRemove(item.id)} />
             </li>
           ))}
         </ul>

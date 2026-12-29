@@ -84,6 +84,8 @@ export interface MentionChipProps {
   mention: SelectedMention;
   onRemove?: (mention: SelectedMention) => void;
   removable?: boolean;
+  /** Opens what the chip names, which makes it a link. */
+  onOpen?: (mention: SelectedMention) => void;
 }
 
 /**
@@ -91,7 +93,7 @@ export interface MentionChipProps {
  * `createMentionChipNode` so screen readers and tooltips still expose the full path while the
  * visible label stays compact.
  */
-export function MentionChip({ mention, onRemove, removable = false }: MentionChipProps) {
+export function MentionChip({ mention, onRemove, removable = false, onOpen }: MentionChipProps) {
   const visible = mentionChipLabel(mention);
   const ariaLabel = ariaLabelFor(mention);
   const iconKind = mentionChipIconKind(mention);
@@ -106,6 +108,7 @@ export function MentionChip({ mention, onRemove, removable = false }: MentionChi
       data-mention-path={mention.relativePath}
       data-mention-name={mention.basename}
       data-mention-display-name={mention.displayName}
+      {...(onOpen ? { role: 'link', tabIndex: 0, onClick: () => onOpen(mention), onKeyDown: (event: { key: string }) => event.key === 'Enter' && onOpen(mention) } : {})}
     >
       <span className={`mention-chip__icon mention-chip__icon--${iconKind}`} aria-hidden="true" />
       <span className="mention-chip__label">{visible}</span>

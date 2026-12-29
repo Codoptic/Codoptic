@@ -23,7 +23,7 @@ import { createRunState, transitionRunState, type CodeSpaceRunPhase } from './ru
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { answersSaid, askedFor } from '@/lib/code-space/clarificationAnswers';
 import { splitAttached } from '@/lib/remote/attachmentLimits';
-import { storePictures, withFiles } from '@/lib/remote/attachments';
+import { storePictures, withFiles, AttachmentsSchema, storeAttachments } from '@/lib/remote/attachments';
 import { PageEventLog } from './pageEvents';
 import { storesUnchanged } from './eventStore';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
@@ -286,6 +286,30 @@ export class AgentRuntime implements RuntimeHost {
           await emit({ type: 'user_attachments', files: splitAttached(told.content).files });
         }
       }
+    }
+
+    // Attached files are kept outside the project and named under the message, where read_file can open them.
+    if (request.files?.length) {
+      const checked = AttachmentsSchema.safeParse(request.files);
+      const stored = checked.success
+        ? await storeAttachments(checked.data).catch((error: unknown) => {
+            console.error('[attachments] they were not kept', error);
+            return [];
+          })
+        : [];
+      if (stored.length) {
+        const before = latestUserMessage;
+        const told = { ...before, content: withFiles(before.content, stored) };
+        latestUserMessage = told;
+        request = { ...request, messages: request.messages.map((message) => (message === before ? told : message)) };
+        await emit({ type: 'user_attachments', files: splitAttached(told.content).files });
+      } else {
+        await emit({
+          type: 'agent_status',
+          status: { id: 'files-not-sent', title: 'Files not sent', detail: checked.success ? 'The files could not be kept on this computer. Attach them again.' : (checked.error.issues[0]?.message ?? 'The files were refused.'), status: 'warning', createdAt: Date.now() },
+        });
+      }
+      request = { ...request, files: undefined };
     }
 
     const runId = `run:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;

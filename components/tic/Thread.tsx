@@ -88,11 +88,11 @@ function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }:
   ].filter(Boolean).join(' · ');
   return (
     <div className={`flex flex-col ${yours ? 'items-end' : 'items-start'}`}>
-      {/* Your words as typed; Tic's with their formatting. No picture is ever loaded: its address could carry data out. */}
+      {/* Both sides with their formatting, your line breaks kept. No picture is ever loaded: its address could carry data out. */}
       {(words || !files.length) && (
-        <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'whitespace-pre-wrap rounded-br-md bg-accent/15' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
+        <div className={`max-w-[86%] break-words rounded-2xl px-4 py-2.5 text-[16px] leading-6 text-ink-100 ${yours ? 'rounded-br-md bg-accent/15 [&_p]:whitespace-pre-wrap' : 'rounded-bl-md border border-ink-700 bg-ink-900'} ${entry.failed ? 'text-danger' : ''}`}>
           <span className="sr-only">{who}: </span>
-          {yours ? words : <Words text={words} showAddress />}
+          <Words text={words} showAddress={!yours} asTyped={yours} />
         </div>
       )}
       {files.length > 0 && (

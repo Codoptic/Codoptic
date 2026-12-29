@@ -7,6 +7,8 @@ export interface CodeSpacePromptOptions {
   agentPrompt?: string;
   /** Pictures attached to this prompt, base64 with their sniffed type. Sent with the run, never stored in the chat. */
   images?: ToolImage[];
+  /** Text, source and PDF files attached to this prompt, base64. */
+  files?: { name: string; data: string }[];
   /** Send a plan back with comments: the run revises `basePlanPath` (see planVersions.ts). */
   planRevision?: { basePlanPath: string; comments: string; stepIndex?: number; stepTitle?: string };
   /** Run in the conversation's own copy of the project, on its own branch. */

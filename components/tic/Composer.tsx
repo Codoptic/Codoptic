@@ -1,9 +1,10 @@
 'use client';
 
 import { BookOpen, CornerDownRight, Mic, Send, Square, X } from 'lucide-react';
-import { forwardRef, useCallback, useEffect, type FormEvent, type KeyboardEvent } from 'react';
+import { forwardRef, useCallback, useEffect, type FormEvent } from 'react';
 import { useVoiceInput, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { VoiceBar } from '@/components/code-space/voice/VoiceBar';
+import { RichInput, type RichInputHandle } from '@/components/composer/RichInput';
 import { IconButton } from '@/components/ui';
 import { AddButton } from './AddButton';
 import { AttachTray } from './AttachTray';
@@ -35,9 +36,9 @@ export interface ComposerProps {
 
 /**
  * The message box: files above it, one outline that holds the add button and grows with the words, a voice
- * button, Stop while Tic is busy, and Send. Enter sends; Shift and Enter make a new line.
+ * button, Stop while Tic is busy, and Send. Enter sends; Shift and Enter make a new line. Markdown is formatted as typed.
  */
-export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, attach, onSend, onStop, onRedirect, onRecording, skills, skill, onSkill }, ref) {
+export const Composer = forwardRef<RichInputHandle, ComposerProps>(function Composer({ name, draft, setDraft, busy, live, transcribe, attach, onSend, onStop, onRedirect, onRecording, skills, skill, onSkill }, ref) {
   const voice = useVoiceInput(useCallback((words: string) => setDraft(addWords(draft, words)), [draft, setDraft]), transcribe);
   const recording = voice.state === 'listening';
   useEffect(() => onRecording?.(recording), [onRecording, recording]);
@@ -52,12 +53,6 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
     event?.preventDefault();
     if (!canSend) return;
     onSend(text);
-  };
-  const key = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      submit();
-    }
   };
   const canRedirect = busy && canSend && onRedirect !== undefined;
   const redirect = () => {
@@ -94,20 +89,21 @@ export const Composer = forwardRef<HTMLTextAreaElement, ComposerProps>(function 
       {voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
         <div className="flex items-end gap-1.5 rounded-[22px] border border-ink-600 bg-ink-950 p-1.5 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
           <AddButton busy={attach.busy} disabled={!live} count={attach.items.length} onAdd={(files) => void attach.add(files)} />
-          <label className="min-w-0 flex-1 self-center">
-            <span className="sr-only">Message to {name}</span>
-            <textarea
+          <div className="min-w-0 flex-1 self-center">
+            <RichInput
               ref={ref}
-              rows={1}
               value={draft}
-              onChange={(event) => setDraft(event.target.value)}
-              onKeyDown={key}
+              onChange={setDraft}
+              onSubmit={() => submit()}
+              onFiles={(files) => void attach.add(files)}
               enterKeyHint="send"
+              label={`Message to ${name}`}
+              testId="tic-editor"
               placeholder={live ? (busy ? `Add to the queue for ${name}` : `Tell ${name} what you need`) : 'Waiting for your Mac'}
               disabled={!live}
-              className="block max-h-40 min-h-11 w-full resize-none bg-transparent py-2.5 text-base leading-6 text-ink-100 placeholder:text-ink-400 [field-sizing:content] focus:outline-none focus-visible:ring-0 sm:text-[15px]"
+              className="max-h-40 min-h-11 w-full overflow-y-auto py-2.5 text-base leading-6 text-ink-100 sm:text-[15px]"
             />
-          </label>
+          </div>
           <IconButton icon={Mic} label="Speak to Tic" tip="Speak" tone="go" className="!h-11 !w-11" disabled={!live || busy} onClick={voice.start} />
           {busy && <IconButton icon={Square} label={`Stop ${name}`} tip="Stop" tone="stop" filled className="!h-11 !w-11" onClick={onStop} />}
           <IconButton icon={Send} label="Send" tip={sendTip} tone="go" filled className="!h-11 !w-11" type="submit" disabled={!canSend} />

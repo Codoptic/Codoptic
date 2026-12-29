@@ -11,6 +11,7 @@ vi.mock('@/components/ui/Dialog', () => ({
 import { TicScreen } from '../TicScreen';
 import { STALL_MS } from '../liveState';
 import { readDraft } from '../drafts';
+import { typeInBox, wordsIn } from '@/components/composer/__tests__/box';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -66,19 +67,13 @@ async function render(props: Partial<React.ComponentProps<typeof TicScreen>> = {
 
 const button = (label: string) => Array.from(container.querySelectorAll('button')).find((item) => item.getAttribute('aria-label') === label || item.textContent?.trim() === label) as HTMLButtonElement | undefined;
 const textOf = () => container.textContent ?? '';
-const box = () => container.querySelector('textarea') as HTMLTextAreaElement;
+const box = () => container.querySelector('[data-testid="tic-editor"]') as HTMLElement;
 const posts = () => calls.filter((call) => call.method === 'POST');
 const settle = async (ms = 20) => {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 };
-
-function typeInto(element: HTMLTextAreaElement, value: string) {
-  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
-  setter.call(element, value);
-  element.dispatchEvent(new Event('input', { bubbles: true }));
-}
 
 const submit = async () => {
   await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
@@ -181,10 +176,10 @@ describe('sending', () => {
     view = viewOf({ busy: true });
     reply = { ok: true, queued: true };
     await render();
-    await act(async () => { typeInto(box(), 'Also check the bus'); });
+    await act(async () => { typeInBox(box(), 'Also check the bus'); });
     await submit();
     expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Also check the bus' });
-    expect(box().value).toBe('');
+    expect(wordsIn(box())).toBe('');
   });
 
   it('lists queued messages with a remove button that takes one back', async () => {
@@ -198,23 +193,23 @@ describe('sending', () => {
   it('puts the words back in the box and offers Try again when Tic does not take them', async () => {
     reply = { ok: false, error: 'Tic is not reachable.' };
     await render();
-    await act(async () => { typeInto(box(), 'Hello'); });
+    await act(async () => { typeInBox(box(), 'Hello'); });
     await submit();
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain('Not sent. Tic is not reachable.');
     expect(alert?.textContent).toContain('Your words are back in the box.');
-    expect(box().value).toBe('Hello');
+    expect(wordsIn(box())).toBe('Hello');
     reply = { ok: true };
     await act(async () => { button('Try again')!.click(); });
     expect(posts().filter((call) => call.body?.do === 'say').map((call) => call.body?.text)).toEqual(['Hello', 'Hello']);
-    expect(box().value).toBe('');
+    expect(wordsIn(box())).toBe('');
   });
 
   it('puts an own message back in the box with Edit', async () => {
     view = viewOf({ entries: [{ id: 'e1', at: Date.now(), role: 'you', text: 'Remind me at 5' }] });
     await render();
     await act(async () => { button('Edit this message')!.click(); });
-    expect(box().value).toBe('Remind me at 5');
+    expect(wordsIn(box())).toBe('Remind me at 5');
   });
 
   it('offers Try again on the newest reply, which sends the message before it again', async () => {
@@ -229,12 +224,12 @@ describe('sending', () => {
 
   it('keeps an unsent draft for each Tic', async () => {
     await render();
-    await act(async () => { typeInto(box(), 'Half a thought'); });
+    await act(async () => { typeInBox(box(), 'Half a thought'); });
     expect(readDraft('tic_1')).toBe('Half a thought');
     await act(async () => root.unmount());
     root = createRoot(container);
     await render();
-    expect(box().value).toBe('Half a thought');
+    expect(wordsIn(box())).toBe('Half a thought');
   });
 });
 

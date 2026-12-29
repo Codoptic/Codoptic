@@ -2,6 +2,8 @@
 export const FILE_COUNT_MAX = 5;
 export const FILE_BYTES_MAX = 10 * 1024 * 1024;
 
+/** Files read as text. Pages that a browser could run (HTML, SVG, XML) are left out. */
+export const TEXT_FILE_EXTENSIONS = ['txt', 'md', 'markdown', 'csv', 'json', 'log', 'yaml', 'yml', 'toml', 'ini', 'js', 'jsx', 'ts', 'tsx', 'css', 'scss', 'py', 'sh', 'rb', 'go', 'rs', 'java', 'kt', 'swift', 'sql', 'diff', 'patch'] as const;
 export type AttachedKind = 'pdf' | 'text' | 'picture';
 /** One file or picture sent with a message, as a page shows it. `id` names it to the attachment routes. */
 export interface AttachedFile { id: string; name: string; kind: AttachedKind; kb: number }

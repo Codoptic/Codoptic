@@ -608,19 +608,33 @@ input {
 }
 
 /* The box around it shows the focus: one outline, not two. */
-.mention-editor:focus-visible {
-  outline: none;
-}
-
-::highlight(codoptic-command) {
-  color: rgb(var(--accent));
-}
-
-.mention-editor:empty:before {
+.rich-input .ProseMirror { outline: none; white-space: pre-wrap; word-break: break-word; min-height: 1.5rem; }
+.rich-input .ProseMirror:focus-visible { outline: none; box-shadow: none; }
+.rich-input .ProseMirror[data-empty='true']::before {
   content: attr(data-placeholder);
-  color: rgb(var(--ink-500));
+  float: left;
+  height: 0;
+  color: rgb(var(--ink-400));
   pointer-events: none;
 }
+.rich-input p { margin: 0; }
+.rich-input pre { margin: 4px 0; padding: 8px 10px; overflow-x: auto; white-space: pre; border: 1px solid rgb(var(--ink-700)); border-radius: 8px; background: rgb(var(--ink-950)); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 13px; line-height: 20px; }
+.rich-input :not(pre) > code { padding: 1px 4px; border: 1px solid rgb(var(--ink-700)); border-radius: 4px; background: rgb(var(--ink-950)); color: rgb(var(--accent)); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 0.92em; }
+.rich-input blockquote { margin: 4px 0; padding: 2px 10px; border-left: 3px solid rgb(var(--accent) / 0.7); background: rgb(var(--accent) / 0.08); }
+.rich-input ul { margin: 2px 0; padding-left: 20px; list-style: disc; }
+.rich-input ol { margin: 2px 0; padding-left: 22px; list-style: decimal; }
+.rich-input h1, .rich-input h2, .rich-input h3, .rich-input h4, .rich-input h5, .rich-input h6 { margin: 4px 0 2px; font-weight: 600; }
+.rich-input h1 { font-size: 1.3em; }
+.rich-input h2 { font-size: 1.15em; }
+
+span[data-mention-chip][role='link'] { cursor: pointer; }
+span[data-mention-chip][role='link']:hover .mention-chip__label { text-decoration: underline; }
+
+/* A command or tool-server reference: blue, with its symbol, as a link would be. */
+.ref-token { color: rgb(var(--accent)); font-weight: 500; }
+.ref-token::before { content: ''; display: inline-block; width: 0.95em; height: 0.95em; margin-right: 2px; vertical-align: -0.12em; background: currentColor; mask: var(--ref-icon) center / contain no-repeat; }
+.ref-token--command { --ref-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linejoin='round'%3E%3Cpath d='M13 2 3 14h9l-1 8 10-12h-9z'/%3E%3C/svg%3E"); }
+.ref-token--tool { --ref-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8z'/%3E%3C/svg%3E"); }
 
 .code-space-diff-added-line {
   background: rgb(var(--accent-cool) / 0.16);
@@ -685,6 +699,11 @@ input {
   padding: 0.75rem;
   font-size: 13px;
   line-height: 1.5;
+}
+.phone-words blockquote {
+  border-left: 3px solid rgb(var(--accent) / 0.7);
+  background: rgb(var(--accent) / 0.08);
+  padding: 0.25rem 0.75rem;
 }
 .phone-words :is(td, th) {
   border: 1px solid rgb(var(--ink-700));

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ToolImage } from '@/lib/agent/providers/types';
-import { FILE_BYTES_MAX, FILE_COUNT_MAX, withAttached, type AttachedKind } from './attachmentLimits';
+import { FILE_BYTES_MAX, FILE_COUNT_MAX, TEXT_FILE_EXTENSIONS, withAttached, type AttachedKind } from './attachmentLimits';
 import { contentTypeOf, dispositionOf } from './contentTypes';
 
 /**
@@ -14,7 +14,7 @@ import { contentTypeOf, dispositionOf } from './contentTypes';
 
 const BASE64_MAX = Math.ceil(FILE_BYTES_MAX / 3) * 4;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const TEXT_EXTENSIONS = new Set(['txt', 'md', 'markdown', 'csv', 'json', 'log']);
+const TEXT_EXTENSIONS = new Set<string>(TEXT_FILE_EXTENSIONS);
 /** Control characters other than tab, line feed and carriage return: a file that has them is not text. */
 const CONTROL = /[\x00-\x08\x0b\x0c\x0e-\x1f]/;
 

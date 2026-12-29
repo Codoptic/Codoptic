@@ -106,24 +106,24 @@ describe('pasting pictures into the prompt box', () => {
     return event;
   }
 
-  it('hands pasted picture files to onPictureFiles and leaves plain text to the editor', () => {
-    const onPictureFiles = vi.fn();
+  it('hands pasted picture files to onFiles and leaves plain text to the editor', () => {
+    const onFiles = vi.fn();
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
     act(() =>
       root!.render(
-        <FileMentionInput value="" onChange={vi.fn()} onSubmit={vi.fn()} mentionIndex={buildMentionIndex(['a.ts'])} onPictureFiles={onPictureFiles} />,
+        <FileMentionInput value="" onChange={vi.fn()} onSubmit={vi.fn()} mentionIndex={buildMentionIndex(['a.ts'])} onFiles={onFiles} />,
       ),
     );
     const editor = container.querySelector('[data-testid="mention-editor"]') as HTMLElement;
     const shot = new File(['png'], 'shot.png', { type: 'image/png' });
     const event = pasteInto(editor, [shot]);
-    expect(onPictureFiles).toHaveBeenCalledWith([shot]);
+    expect(onFiles).toHaveBeenCalledWith([shot]);
     expect(event.defaultPrevented).toBe(true);
 
-    onPictureFiles.mockClear();
+    onFiles.mockClear();
     pasteInto(editor, [], 'plain words');
-    expect(onPictureFiles).not.toHaveBeenCalled();
+    expect(onFiles).not.toHaveBeenCalled();
   });
 });

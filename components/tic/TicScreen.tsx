@@ -12,6 +12,8 @@ import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
 import { useAttachDraft, type Stage } from './attachDraft';
+import type { RichInputHandle } from '@/components/composer/RichInput';
+import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { attachedLabel } from './attachFormat';
 import type { Routine } from '@/lib/tic/types';
 import { Header, type PanelTab } from './Header';
@@ -92,7 +94,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   const [replied, setReplied] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [slow, setSlow] = useState(false);
-  const box = useRef<HTMLTextAreaElement>(null);
+  const box = useRef<RichInputHandle>(null);
   const replyWatch = useRef<string | null | undefined>(undefined);
   const flash = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
@@ -107,6 +109,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     return { id: body.id, name: body.name, kind: body.kind, kb: body.kb };
   }, [endpoint, ticId]);
   const attach = useAttachDraft(endpoint === '/api/tic' ? null : stage);
+  const drop = useFileDrop((files) => void attach.add(files));
 
   const setDraft = useCallback((text: string) => {
     draftNow.current = text;
@@ -247,7 +250,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   };
 
   return (
-    <section aria-label={tic.name} className={`flex min-h-0 flex-1 flex-col bg-ink-950 ${className}`}>
+    <section {...drop.handlers} aria-label={tic.name} className={`relative flex min-h-0 flex-1 flex-col bg-ink-950 ${className}`}>
+      <DropCover over={drop.over} />
       <Header
         tic={tic}
         tics={view.tics}

@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
+import type { Editor } from '@tiptap/core';
 import { FileMentionInput, type MessageBox } from '../FileMentionInput';
 import { buildMentionIndex } from '@/lib/code-space/mentions/index';
 
@@ -54,20 +55,14 @@ function editor(): HTMLDivElement {
   return el;
 }
 
-// Simulate a user typing text into the contenteditable by inserting a text node and dispatching
-// an `input` event. Caret is placed at the end of the inserted node.
+const tiptap = (el: HTMLElement = editor()) => (el as HTMLElement & { editor: Editor }).editor;
+
+/** Types at the end of the box, as keystrokes would: the words go in as they are. */
 function typeIntoEditor(text: string) {
-  const el = editor();
   act(() => {
-    const node = document.createTextNode(text);
-    el.appendChild(node);
-    const range = document.createRange();
-    range.setStart(node, text.length);
-    range.collapse(true);
-    const sel = document.getSelection();
-    sel?.removeAllRanges();
-    sel?.addRange(range);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
+    const made = tiptap();
+    made.commands.focus('end');
+    made.view.dispatch(made.state.tr.insertText(text));
   });
 }
 
@@ -79,14 +74,6 @@ function optionTexts(): string[] {
 
 function optionEls(): HTMLElement[] {
   return Array.from(container!.querySelectorAll<HTMLElement>('[role="option"]'));
-}
-
-function selectNode(node: Node) {
-  const range = document.createRange();
-  range.selectNode(node);
-  const sel = document.getSelection();
-  sel?.removeAllRanges();
-  sel?.addRange(range);
 }
 
 afterEach(() => {
@@ -354,12 +341,12 @@ describe('FileMentionInput (contenteditable)', () => {
     const chip = container!.querySelector<HTMLSpanElement>('[data-mention-chip="true"]');
     expect(chip).toBeTruthy();
     act(() => {
-      selectNode(chip!);
+      tiptap().commands.setNodeSelection(1);
     });
     const setData = vi.fn<(...args: unknown[]) => void>();
     const copyEvent = new Event('copy', { bubbles: true, cancelable: true });
     Object.defineProperty(copyEvent, 'clipboardData', {
-      value: { setData },
+      value: { setData, clearData: () => undefined },
     });
     act(() => {
       editor().dispatchEvent(copyEvent);
@@ -381,9 +368,12 @@ describe('what other controls put into the text', () => {
     const mounted = createRoot(host);
     await act(async () => mounted.render(<FileMentionInput ref={box} value="" onChange={() => undefined} onSubmit={() => undefined} mentionIndex={buildMentionIndex([])} onSlash={onSlash} />));
     const editor = host.querySelector<HTMLElement>('[data-testid="mention-editor"]')!;
-    editor.textContent = text;
-    document.getSelection()!.collapse(editor.firstChild, caret);
-    await act(async () => void editor.dispatchEvent(new Event('input', { bubbles: true })));
+    await act(async () => {
+      const made = tiptap(editor);
+      made.commands.focus('end');
+      made.view.dispatch(made.state.tr.insertText(text));
+      made.commands.setTextSelection(caret + 1);
+    });
     return { box: box.current!, onSlash, words: () => editor.textContent!.replace(/\u00a0/g, ' '), done: () => act(() => mounted.unmount()) };
   };
 

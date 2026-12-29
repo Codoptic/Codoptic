@@ -394,6 +394,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               projectName: project.name,
               messages: latestHistory,
               images: options.images ?? [],
+              ...(options.files?.length ? { files: options.files } : {}),
               ...(options.ownCopy ? { ownCopy: true } : {}),
               ...(options.copyFrom ? { copyFrom: options.copyFrom } : {}),
               model,

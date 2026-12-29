@@ -34,7 +34,9 @@ import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
-import { usePictureDraft } from './pictures/pictureDraft';
+import { isPictureFile, usePictureDraft } from './pictures/pictureDraft';
+import { FileButton, FileTray, useFileDraft } from '@/components/phone/FileDraft';
+import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
 import { PlanClarificationPanel } from './PlanClarificationPanel';
 import { ToolApprovalCard } from './ToolApprovalCard';
@@ -257,9 +259,12 @@ function mentionFromLink(children: React.ReactNode, href: string): SelectedMenti
   };
 }
 
-function renderMessageLink(children: React.ReactNode, href = '') {
+/** A person's own line breaks are kept. */
+const UserParagraph = ({ children }: { children?: React.ReactNode }) => <p className="my-0 whitespace-pre-wrap break-words text-inherit">{children}</p>;
+
+function renderMessageLink(children: React.ReactNode, href = '', onOpen?: (mention: SelectedMention) => void) {
   const mention = mentionFromLink(children, href);
-  if (mention) return <MentionChip mention={mention} />;
+  if (mention) return <MentionChip mention={mention} onOpen={mention.type === 'folder' ? undefined : onOpen} />;
 
   const isExternal = /^[a-z][a-z0-9+.-]*:/.test(href) || href.startsWith('//');
   return (
@@ -593,6 +598,16 @@ export function AgentPanel({
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
   const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
   const pictures = usePictureDraft();
+  // Kept under the request's size limit with a full set of pictures beside them.
+  const documents = useFileDraft(7 * 1024 * 1024);
+  /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
+  const attach = (files: File[]) => {
+    const images = files.filter(isPictureFile);
+    const others = files.filter((file) => !isPictureFile(file));
+    if (images.length) void pictures.add(images);
+    if (others.length) void documents.add(others);
+  };
+  const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
   const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | null>(null);
@@ -825,6 +840,14 @@ export function AgentPanel({
     setReviewNotice(started.ok ? { text: 'The review is running.', done: true } : { text: started.error });
   };
 
+  const messageReferences = useMemo(() => ({ commands: commandNames, servers: [...new Set(serverResources.map((resource) => resource.server))] }), [commandNames, serverResources]);
+  const openMentionedFile = (mention: SelectedMention) => {
+    window.dispatchEvent(new CustomEvent('code-space:open-plan-file', { detail: { filePath: mention.relativePath } }));
+  };
+  const openReference = (kind: 'command' | 'tool') => {
+    if (kind === 'command') setCommandDialog('skills');
+  };
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     send(prompt, promptMentions);
@@ -985,8 +1008,9 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
-    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
+    documents.clear();
     setPrompt('');
     setPromptMentions([]);
   };
@@ -1051,7 +1075,10 @@ export function AgentPanel({
                 markdown={readableAnswers(item.content)}
                 className="text-inherit"
                 contentClassName="text-[15px] leading-6"
-                componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, a: ({ children, href = '' }) => renderMessageLink(children, href) }}
+                componentsOverride={{ ...COMPACT_MARKDOWN_COMPONENTS, p: UserParagraph, a: ({ children, href = '' }) => renderMessageLink(children, href, openMentionedFile) }}
+                references={messageReferences}
+                asTyped
+                onReference={openReference}
               />
             </LongText>
           </div>
@@ -1207,7 +1234,8 @@ export function AgentPanel({
   const decisions = pendingApprovals.length > 0 || hasClarifyingQuestions || Boolean(diffConfirmation && onDiffDecision);
 
   return (
-    <div className="flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+    <div {...drop.handlers} className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+      <DropCover over={drop.over} label="Drop files or pictures to attach" />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
         <h1 className="flex min-w-0 flex-1 text-sm font-semibold text-ink-100">
@@ -1430,11 +1458,13 @@ export function AgentPanel({
         ) : null}
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onPictureFiles={(files) => void pictures.add(files)} />
+          <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
             <PictureButton busy={pictures.busy} disabled={isRunning} count={pictures.items.length} onAdd={(files) => void pictures.add(files)} />
+            <FileButton busy={documents.busy} disabled={isRunning} count={documents.items.length} onAdd={attach} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
             {/* Another agent sets its own thinking, so Codoptic's toggle is hidden then. */}
