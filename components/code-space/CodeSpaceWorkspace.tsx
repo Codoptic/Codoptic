@@ -1040,6 +1040,10 @@ export function CodeSpaceWorkspace() {
           onClarifyingAnswersChange={handleClarifyingAnswersChange}
           onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
           onBranchFromMessage={(messageId, name) => void handleBranchFromMessage(messageId, activeSession, name)}
+          onRateReply={(messageId, feedback) => {
+            if (!activeSession) return;
+            sessionStore.updateSessionMessage(activeSession.id, messageId, (message) => ({ ...message, metadata: { ...message.metadata, feedback: feedback ?? undefined } }));
+          }}
           onCancelRun={() => void agentRun.handleCancelRun()}
           onReconnect={() => (activeSession ? agentRun.reconnectSession(activeSession.id) : undefined)}
           onAcceptDiff={(diffId) => void patchReview.acceptAllPendingHunks(diffId)}

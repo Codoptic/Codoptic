@@ -7,7 +7,8 @@ import { conversationFileName, conversationJson, conversationMarkdown } from '@/
 import { downloadTextFile } from '@/lib/export/download';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
-import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
+import type { CodeSpaceAgentSession, CodeSpaceMessage, ReplyFeedback } from '@/lib/code-space/core';
+import { ReplyRating } from './ReplyRating';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
@@ -159,6 +160,8 @@ interface AgentPanelProps {
   onEditPrompt: (messageId: string) => void;
   /** Start a new conversation from this message (see planBranch for which messages allow it). */
   onBranchFromMessage?: (messageId: string, name?: string) => void;
+  /** Marks a finished reply good or bad (null clears it). A bad reason is saved with the reply and never applied on its own. */
+  onRateReply?: (messageId: string, feedback: ReplyFeedback | null) => void;
   onCancelRun: () => void;
   /** Try again after the connection to a still-running task was lost. */
   onReconnect?: () => void;
@@ -547,6 +550,7 @@ export function AgentPanel({
   onClarifyingAnswersChange,
   onEditPrompt,
   onBranchFromMessage,
+  onRateReply,
   onCancelRun,
   onReconnect,
   onAcceptDiff,
@@ -1120,6 +1124,19 @@ export function AgentPanel({
             <IconButton icon={FoldVertical} label="Shorten from here" tip="Shorten from here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'from', role: 'assistant', text: item.content })} />
             {canBranch && onBranchFromMessage && item.messageId && <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />}
           </div>
+          {!isRunning && item.messageId && onRateReply && (
+            <ReplyRating
+              mark={session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
+              onRate={(rating, reason) => {
+                const messageId = item.messageId!;
+                onRateReply(messageId, rating ? { rating, ...(reason ? { reason } : {}), at: Date.now() } : null);
+              }}
+              onKeep={async (reason) => {
+                const response = await fetch('/api/code-space/learning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath: projectRootPath, runId: session.messages.find((message) => message.id === item.messageId)?.metadata?.runId ?? session.id, reason }) }).catch(() => null);
+                return response?.ok ? 'Sent to Learning. Nothing is kept until you approve it there.' : 'That could not be sent. Try again.';
+              }}
+            />
+          )}
         </div>
       );
     }

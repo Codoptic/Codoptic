@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { readLearningStore } from '@/lib/code-space/runtime/learning/learningStore';
+import { z } from 'zod';
+import { addProposal, readLearningStore } from '@/lib/code-space/runtime/learning/learningStore';
 import { publicErrorResponse } from '@/lib/code-space/runtime/publicErrors';
 import { guardPath } from '@/lib/security/pathGuard';
 
@@ -14,5 +15,28 @@ export async function GET(req: Request): Promise<Response> {
     return NextResponse.json({ proposals: store.proposals, lessons: store.lessons });
   } catch (error) {
     return publicErrorResponse(error, 'The learning proposals could not be read.');
+  }
+}
+
+const KeepReason = z.object({
+  rootPath: z.string().min(1),
+  runId: z.string().trim().max(200).optional(),
+  reason: z.string().trim().min(1).max(500),
+});
+
+/**
+ * Offers a bad reply's reason as a lesson for the project. It is held as a proposal in Learning: nothing is kept until the
+ * person approves it there.
+ */
+export async function POST(req: Request): Promise<Response> {
+  const parsed = KeepReason.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: 'Give the reason to keep.' }, { status: 400 });
+  const guarded = guardPath(parsed.data.rootPath);
+  if (!guarded.ok) return NextResponse.json({ error: guarded.reason ?? 'Invalid repository path' }, { status: 400 });
+  try {
+    const held = await addProposal(guarded.resolved, { runId: parsed.data.runId || 'reply', files: [], lessons: [parsed.data.reason] });
+    return NextResponse.json({ ok: true, held: Boolean(held) });
+  } catch (error) {
+    return publicErrorResponse(error, 'The reason could not be sent to Learning.');
   }
 }
