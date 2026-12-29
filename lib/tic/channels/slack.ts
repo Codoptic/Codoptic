@@ -13,11 +13,13 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
+import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { escapeSlack, slackText, splitSlack } from '@/lib/outbound/slack';
 import { ask, answer as answerApproval } from '../service';
+import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
-import type { Approval } from '../types';
+import type { Approval, Entry, LearnedFact } from '../types';
 import { shared } from '../shared';
 import { takeFiles, type SlackFile, type SlackMediaDeps } from './slackMedia';
 
@@ -81,6 +83,10 @@ export interface SlackDeps {
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
   socket: (url: string) => SocketLike;
   media?: Pick<SlackMediaDeps, 'describe' | 'transcribe'>;
+  /** Cuts a message into words and diagram pictures. Left out in production, so the real drawing is used. */
+  pieces?: (message: string) => Promise<MessagePiece[]>;
+  /** Keep and Forget for learned facts. Left out in production, so learn.ts is used. */
+  learned?: { keep: (ticId: string, factId: string) => Promise<void>; forget: (ticId: string, factId: string) => Promise<void> };
 }
 
 interface PairingFile {
@@ -147,6 +153,7 @@ const defaults = (): SlackDeps => ({
     signal?.addEventListener('abort', done, { once: true });
   }),
   socket: (url) => new WebSocket(url) as unknown as SocketLike,
+  learned: { keep: keepLearned, forget: forgetLearned },
 });
 
 const withDeps = (overrides: Partial<SlackDeps> = {}): SlackDeps => ({ ...defaults(), ...overrides });
@@ -349,29 +356,76 @@ function enqueue(ticId: string, work: () => Promise<void>): void {
 }
 
 /** Posts a message, spaced so one channel gets no more than a message a second. Returns the new message's timestamp. */
-async function post(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<string | undefined> {
+/** Waits until this channel may take another write, so posts and edits stay inside Slack's one-a-second pace. */
+async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<void> {
   const last = lastPost.get(`${ticId}:${channel}`) ?? 0;
   const wait = last + CHANNEL_GAP_MS - deps.now();
   if (wait > 0) await deps.sleep(wait);
   lastPost.set(`${ticId}:${channel}`, deps.now());
+}
+
+async function post(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<string | undefined> {
+  await pace(deps, ticId, channel);
   const reply = await callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null);
   return reply?.ok ? asText(reply.data.ts) : undefined;
 }
 
-async function update(deps: SlackDeps, token: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
+async function update(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
+  await pace(deps, ticId, channel);
   const reply = await callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(blocks ? { blocks } : {}) }).catch(() => null);
   return !!reply?.ok;
 }
 
-/** Sends a Markdown reply in pieces. The first piece replaces `placeholder` when there is one; the rest are new messages. */
+async function remove(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string): Promise<void> {
+  await pace(deps, ticId, channel);
+  await callWithRetry(deps, token, 'chat.delete', { channel, ts }).catch(() => null);
+}
+
+/**
+ * Sends a Markdown reply in order. Words go as text; a Mermaid diagram goes as a picture in its place, and as its source when
+ * the picture cannot be uploaded, so nothing is lost or reordered. The working note is replaced by the first words, or removed
+ * when the reply opens with a picture.
+ */
 async function sendReply(deps: SlackDeps, token: string, ticId: string, channel: string, threadTs: string | undefined, markdown: string, placeholder?: string): Promise<void> {
-  const pieces = splitSlack(slackText(markdown || ' '));
+  const pieces = await (deps.pieces ?? messagePieces)(markdown || ' ');
   let first = placeholder;
-  for (const piece of pieces) {
-    if (first && (await update(deps, token, channel, first, piece))) { first = undefined; continue; }
+  const threadExtra = threadTs ? { thread_ts: threadTs } : {};
+  if (first && pieces[0]?.kind === 'diagram') {
+    await remove(deps, token, ticId, channel, first);
     first = undefined;
-    await post(deps, token, ticId, channel, piece, threadTs ? { thread_ts: threadTs } : {});
   }
+  for (const piece of pieces) {
+    if (piece.kind === 'diagram') {
+      if (await sharePicture(deps, token, channel, threadTs, piece.png)) continue;
+      // The picture did not go: its source goes in the same place, with the words around it unchanged.
+      for (const chunk of splitSlack(slackText(`\`\`\`mermaid\n${piece.source}\n\`\`\``))) await post(deps, token, ticId, channel, chunk, threadExtra);
+      continue;
+    }
+    for (const chunk of splitSlack(slackText(piece.source))) {
+      if (first && (await update(deps, token, ticId, channel, first, chunk))) { first = undefined; continue; }
+      first = undefined;
+      await post(deps, token, ticId, channel, chunk, threadExtra);
+    }
+  }
+  if (first) await remove(deps, token, ticId, channel, first);
+}
+
+/** A picture by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
+async function sharePicture(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, png: Buffer): Promise<boolean> {
+  const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename: 'diagram.png', length: png.length }).catch(() => null);
+  const uploadUrl = started?.ok ? asText(started.data.upload_url) : undefined;
+  const fileId = started?.ok ? asText(started.data.file_id) : undefined;
+  if (!uploadUrl || !fileId) return false;
+  const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': 'image/png' }, body: new Uint8Array(png) })
+    .then((response) => response.ok)
+    .catch(() => false);
+  if (!sent) return false;
+  const shared = await callWithRetry(deps, token, 'files.completeUploadExternal', {
+    files: [{ id: fileId, title: 'Diagram' }],
+    channel_id: channel,
+    ...(threadTs ? { thread_ts: threadTs } : {}),
+  }).catch(() => null);
+  return !!shared?.ok;
 }
 
 const approvalBlocks = (approvalId: string, preview: string): unknown[] => {
@@ -390,6 +444,37 @@ const approvalBlocks = (approvalId: string, preview: string): unknown[] => {
     },
   ];
 };
+
+/**
+ * A learned fact, sent to the paired person's direct message with Keep and Forget. A private fact never leaves the Mac.
+ * The card is the fact as written, and the buttons are the only way to answer it.
+ */
+export async function sendLearnedToOwner(ticId: string, facts: LearnedFact[], options: Partial<SlackDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings, state] = await Promise.all([deps.keychain.get(SLACK_BOT_ACCOUNT), readSettings(ticId), readState(ticId)]);
+  if (!token || !settings.slack?.userId) return false;
+  const channel = await directChannel(deps, token, ticId);
+  if (!channel) return false;
+  let sent = true;
+  for (const fact of facts) {
+    if (state.memory.find((item) => item.id === fact.id)?.private) continue;
+    const ts = await post(deps, token, ticId, channel, `Learned: ${fact.text}`, { blocks: learnedBlocks(fact.id, fact.text) });
+    sent = sent && ts !== undefined;
+  }
+  return sent;
+}
+
+const learnedBlocks = (factId: string, text: string): unknown[] => [
+  { type: 'section', text: { type: 'mrkdwn', text: `*Learned*\n\`\`\`\n${escapeSlack(text)}\n\`\`\`` } },
+  {
+    type: 'actions',
+    block_id: `lk_${factId}`,
+    elements: [
+      { type: 'button', action_id: `lk:${factId}:k`, text: { type: 'plain_text', text: 'Keep' }, value: `${factId}:k` },
+      { type: 'button', action_id: `lk:${factId}:f`, text: { type: 'plain_text', text: 'Forget' }, value: `${factId}:f` },
+    ],
+  },
+];
 
 /** Opens (or reuses) the direct message with the paired user. */
 async function directChannel(deps: SlackDeps, token: string, ticId: string): Promise<string | null> {
@@ -439,6 +524,38 @@ async function tryPairing(ticId: string, token: string, event: SlackEvent, teamI
   else if (verdict === 'expired') await post(deps, token, ticId, channel, 'That code has run out. Start pairing again in the app.');
 }
 
+/** Seconds before the working note first says it is still going, then how often it is updated after that. */
+const PROGRESS_FIRST_MS = 20_000;
+const PROGRESS_EVERY_MS = 30_000;
+
+/**
+ * Keeps the one working note saying it is still going, for an answer that takes a while. It edits that note only, never posts a
+ * new message, and is slow enough to stay inside Slack's limits. Returns a stop that waits for any edit in flight, so no late
+ * edit can land on top of the answer.
+ */
+function startProgress(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string): () => Promise<void> {
+  const controller = new AbortController();
+  const started = deps.now();
+  let inFlight: Promise<unknown> = Promise.resolve();
+  const loop = (async () => {
+    let wait = PROGRESS_FIRST_MS;
+    for (;;) {
+      await deps.sleep(wait, controller.signal);
+      if (controller.signal.aborted) return;
+      const minutes = Math.floor((deps.now() - started) / 60_000);
+      const note = minutes ? `Still working on it… ${minutes} min` : 'Still working on it…';
+      inFlight = update(deps, token, ticId, channel, ts, note);
+      await inFlight;
+      wait = PROGRESS_EVERY_MS;
+    }
+  })();
+  void loop;
+  return async () => {
+    controller.abort();
+    await inFlight;
+  };
+}
+
 /** A message from the paired person, in a direct message or a channel mention. The reply goes where the words came from. */
 async function answerOwner(ticId: string, token: string, deps: SlackDeps, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean }): Promise<void> {
   const placeholder = await post(deps, token, ticId, job.channel, WORKING, job.threadTs ? { thread_ts: job.threadTs } : {});
@@ -449,28 +566,34 @@ async function answerOwner(ticId: string, token: string, deps: SlackDeps, job: {
   if (job.files.length) {
     const taken = await takeFiles(token, job.files, job.text, { ticId, untrusted: job.untrusted, fetch: deps.fetch, ...deps.media });
     if (taken.kind === 'reply') {
-      if (placeholder) await update(deps, token, job.channel, placeholder, taken.text);
+      if (placeholder) await update(deps, token, ticId, job.channel, placeholder, taken.text);
       else await post(deps, token, ticId, job.channel, taken.text, job.threadTs ? { thread_ts: job.threadTs } : {});
       return;
     }
     if (taken.kind === 'message') { body = taken.text; facts = { ...facts, ...taken.facts }; }
   }
   if (!body.trim()) {
-    if (placeholder) await update(deps, token, job.channel, placeholder, NOTHING_HEARD);
+    if (placeholder) await update(deps, token, ticId, job.channel, placeholder, NOTHING_HEARD);
     return;
   }
 
-  const reply = await deps.ask(ticId, body.slice(0, 20_000), 'slack', facts);
+  const stopProgress = placeholder ? startProgress(deps, token, ticId, job.channel, placeholder) : async () => undefined;
+  let reply: Entry | null;
+  try {
+    reply = await deps.ask(ticId, body.slice(0, 20_000), 'slack', facts);
+  } finally {
+    await stopProgress();
+  }
   if (!reply) {
     const words = 'Tic could not answer just now. Try again in a moment.';
-    if (placeholder) await update(deps, token, job.channel, placeholder, words);
+    if (placeholder) await update(deps, token, ticId, job.channel, placeholder, words);
     else await post(deps, token, ticId, job.channel, words, job.threadTs ? { thread_ts: job.threadTs } : {});
     return;
   }
-  // The answer is private: a shared channel gets only the note, and the answer goes to the direct message.
+  // The answer is private: a shared channel gets only the note, and the answer, pictures included, goes to the direct message.
   const direct = job.shared ? await directChannel(deps, token, ticId) : job.channel;
   if (job.shared && reply.private === true) {
-    if (placeholder) await update(deps, token, job.channel, placeholder, PRIVATE_NOTE);
+    if (placeholder) await update(deps, token, ticId, job.channel, placeholder, PRIVATE_NOTE);
     else await post(deps, token, ticId, job.channel, PRIVATE_NOTE, job.threadTs ? { thread_ts: job.threadTs } : {});
     if (direct) await sendReply(deps, token, ticId, direct, undefined, reply.text);
   } else {
@@ -533,9 +656,25 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
   // Only the paired person's own button presses count.
   if (!slack || !isOwner(slack, payload.user?.id, payload.user?.team_id ?? payload.team?.id)) return;
   const action = payload.actions?.[0];
-  const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(action?.action_id ?? '');
   const channel = payload.channel?.id;
   const ts = payload.message?.ts;
+  const learnedMatch = /^lk:([A-Za-z0-9_-]{1,80}):([kf])$/.exec(action?.action_id ?? '');
+  if (learnedMatch && channel && ts) {
+    // Keep and Forget are answered in the direct message only, where the card was sent.
+    if (channel !== slack.dmChannel) return;
+    const factId = learnedMatch[1]!;
+    const keep = learnedMatch[2] === 'k';
+    const learned = deps.learned ?? { keep: keepLearned, forget: forgetLearned };
+    const outcome = await (keep ? learned.keep(ticId, factId) : learned.forget(ticId, factId)).then(
+      () => (keep ? 'Kept.' : 'Forgotten.'),
+      (error: unknown) => (error instanceof Error ? error.message : 'It could not be done.'),
+    );
+    // Updated in place: the buttons go, so the fact cannot be answered twice.
+    const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
+    await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
+    return;
+  }
+  const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(action?.action_id ?? '');
   if (!match || !channel || !ts) return;
   const approvalId = match[1]!;
   if (answered.has(approvalId)) return;
@@ -544,7 +683,7 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
   const outcome = result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That is no longer waiting.');
   // Updated in place: the buttons go, so the answer cannot be given twice.
   const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
-  await update(deps, token, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
+  await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
 }
 
 /** Returns true when this event was already handled. Kept on disk so a restart does not answer it again. */

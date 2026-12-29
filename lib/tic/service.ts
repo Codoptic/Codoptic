@@ -24,6 +24,7 @@ import { conversationEntries, conversationGroups, pastConversations, visibleEntr
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
+import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
@@ -87,8 +88,17 @@ async function learnLater(ticId: string): Promise<void> {
 /** Learned facts go to the chat channels with Keep and Forget buttons, when the channel can show them. */
 async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<void> {
   const settings = await readSettings(ticId).catch(() => null);
-  if (!settings?.telegram?.on) return;
-  await (await import('./channels/telegram')).sendLearnedToOwner(ticId, facts).catch(() => false);
+  if (!settings) return;
+  // One channel only: the one the words came from, so a fact is never sent to both.
+  const sources = new Set(facts.flatMap((fact) => fact.from));
+  const thread = await readThread(ticId).catch(() => []);
+  const channel = learnedChannel({
+    fromSlack: thread.some((entry) => sources.has(entry.id) && entry.via === 'slack'),
+    telegram: settings.telegram?.on === true && settings.telegram.chatId !== undefined,
+    slack: settings.slack?.on === true && settings.slack.userId !== undefined,
+  });
+  if (channel === 'telegram') await (await import('./channels/telegram')).sendLearnedToOwner(ticId, facts).catch(() => false);
+  if (channel === 'slack') await (await import('./channels/slack')).sendLearnedToOwner(ticId, facts).catch(() => false);
 }
 
 async function deps(ticId: string): Promise<TicDeps> {

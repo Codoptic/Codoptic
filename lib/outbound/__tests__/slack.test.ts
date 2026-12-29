@@ -60,3 +60,19 @@ describe('splitting a long reply', () => {
     expect(splitSlack('a'.repeat(SLACK_PIECE_LIMIT * 2 + 5)).length).toBe(3);
   });
 });
+
+describe('the same text rules as the other channels', () => {
+  it('draws the allow-listed HTML tags as Slack markup, and keeps other tags as typed', () => {
+    expect(slackText('<b>Bold</b> and <i>soft</i> and <u>under</u>')).toBe('*Bold* and _soft_ and under');
+    expect(slackText('Press <kbd>Ctrl</kbd> then <sub>2</sub>')).toBe('Press `Ctrl` then 2');
+    expect(slackText('<script>alert(1)</script>')).toBe('&lt;script&gt;alert(1)&lt;/script&gt;');
+  });
+
+  it('keeps a star between words as typed', () => {
+    expect(slackText('a * b and 3*4')).toBe('a * b and 3*4');
+  });
+
+  it('writes a details block as its summary in bold, then its body', () => {
+    expect(slackText('<details><summary>More</summary>\n\nThe body.\n\n</details>')).toBe('*More*\n\nThe body.');
+  });
+});

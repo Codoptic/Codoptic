@@ -100,7 +100,20 @@ class FakeSlack {
     return this.socket !== null;
   }
 
+  /** Pictures sent with the upload flow: the raw bytes, by upload address. */
+  uploads: Array<{ id: string; bytes: Buffer }> = [];
+  /** When set, the next upload address answers with this HTTP status instead of accepting the bytes. */
+  uploadStatus = 200;
+
   private async api(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    if ((req.url ?? '').startsWith('/upload/')) {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      this.uploads.push({ id: (req.url ?? '').slice('/upload/'.length), bytes: Buffer.concat(chunks) });
+      res.writeHead(this.uploadStatus);
+      res.end('OK');
+      return;
+    }
     let raw = '';
     for await (const chunk of req) raw += chunk;
     const method = (req.url ?? '').replace(/^\/api\//, '');
@@ -129,6 +142,15 @@ class FakeSlack {
     }
     if (token !== BOT) return reply({ ok: false, error: 'invalid_auth' });
     if (method === 'conversations.open') return reply({ ok: true, channel: { id: DM } });
+    if (method === 'files.getUploadURLExternal') {
+      const id = `F${this.uploads.length + 1}${this.calls.length}`;
+      return reply({ ok: true, upload_url: `${this.url}/upload/${id}`, file_id: id });
+    }
+    if (method === 'files.completeUploadExternal') return reply({ ok: true, files: body.files });
+    if (method === 'chat.delete') {
+      this.messages = this.messages.filter((item) => !(item.ts === body.ts && item.channel === body.channel));
+      return reply({ ok: true, channel: body.channel, ts: body.ts });
+    }
     if (method === 'chat.postMessage') {
       const ts = `${this.clock++}.000100`;
       this.messages.push({ channel: body.channel, ts, text: body.text, thread_ts: body.thread_ts, blocks: body.blocks });
@@ -572,5 +594,178 @@ describe('the connection', () => {
   it('does nothing to send to when nobody is paired', async () => {
     const { deps } = makeDeps();
     expect(await sendSlackToOwner(TIC, 'hello', deps)).toBe(false);
+  });
+});
+
+/* ---------- Diagrams, learned facts, slow progress and the manifest ---------- */
+
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40, 2)]);
+const FLOW = 'graph TD; A-->B';
+
+describe('diagrams as pictures', () => {
+  /** Stands in for the drawing: text, then a diagram, then text. */
+  const cut = async () => [
+    { kind: 'text' as const, source: 'Before the picture.' },
+    { kind: 'diagram' as const, source: FLOW, png: PNG },
+    { kind: 'text' as const, source: 'After the picture.' },
+  ];
+
+  it('uploads a diagram in its place in the words, with the upload flow', async () => {
+    const { deps, replyFor } = makeDeps({ pieces: cut });
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'ignored' };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'draw it' }));
+    await until(() => server.uploads.length === 1 && posted(DM).some((item) => item.text === 'After the picture.'));
+    expect(server.ofMethod('files.getUploadURLExternal')[0]!.body).toMatchObject({ length: PNG.length });
+    expect(server.uploads[0]!.bytes.equals(PNG)).toBe(true);
+    expect(server.ofMethod('files.completeUploadExternal')[0]!.body).toMatchObject({ channel_id: DM });
+    // The words keep their order around the picture: the first words replaced the working note, the last came after the picture.
+    const order = server.calls.map((call) => call.method).filter((method) => ['chat.postMessage', 'chat.update', 'files.completeUploadExternal'].includes(method));
+    expect(order.indexOf('files.completeUploadExternal')).toBeGreaterThan(-1);
+    expect(order.lastIndexOf('chat.postMessage')).toBeGreaterThan(order.indexOf('files.completeUploadExternal'));
+    expect(posted(DM).map((item) => item.text)).not.toContain(WORKING_TEXT);
+  });
+
+  it('when the picture does not upload, the Mermaid source goes in its place and nothing is lost', async () => {
+    server.uploadStatus = 500;
+    const { deps } = makeDeps({ pieces: cut });
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'draw it' }));
+    await until(() => posted(DM).some((item) => item.text === 'After the picture.'));
+    const texts = posted(DM).map((item) => item.text);
+    const sourceAt = texts.findIndex((text) => text.includes('graph TD'));
+    expect(texts.findIndex((text) => text === 'Before the picture.')).toBeLessThan(sourceAt);
+    expect(texts.findIndex((text) => text === 'After the picture.')).toBeGreaterThan(sourceAt);
+  });
+
+  it('a private answer’s picture goes only to the direct message, never to a shared channel', async () => {
+    const { deps, replyFor } = makeDeps({ pieces: cut });
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Your private plan.', private: true };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(mentionEvent());
+    await until(() => server.uploads.length === 1);
+    const shares = server.ofMethod('files.completeUploadExternal');
+    expect(shares.every((call) => call.body.channel_id === DM)).toBe(true);
+    expect(posted(CHANNEL).map((item) => item.text).join('\n')).not.toContain('Before the picture');
+  });
+});
+
+const WORKING_TEXT = 'Working on it…';
+
+describe('learned facts', () => {
+  const learnedFact = (id: string, text: string) => ({ id, text, from: ['m1'] });
+
+  it('sends a learned fact to the direct message with Keep and Forget', async () => {
+    const { deps } = makeDeps();
+    await pairOwner();
+    const { sendLearnedToOwner } = await import('../channels/slack');
+    expect(await sendLearnedToOwner(TIC, [learnedFact('m_1', 'Sam is my manager')], deps)).toBe(true);
+    const card = posted(DM).find((item) => item.text.includes('Sam is my manager'))!;
+    const buttons = (card.blocks as Array<{ type: string; elements?: Array<{ action_id: string }> }>).find((block) => block.type === 'actions')!;
+    expect(buttons.elements!.map((button) => button.action_id)).toEqual(['lk:m_1:k', 'lk:m_1:f']);
+  });
+
+  it('never sends a private fact', async () => {
+    const { deps } = makeDeps();
+    await pairOwner();
+    await updateState(TIC, (state) => { state.memory = [...state.memory, { id: 'm_p', text: 'Private thing', at: 1, origin: 'tic', private: true } as never]; });
+    const { sendLearnedToOwner } = await import('../channels/slack');
+    await sendLearnedToOwner(TIC, [learnedFact('m_p', 'Private thing')], deps);
+    expect(posted(DM).some((item) => item.text.includes('Private thing'))).toBe(false);
+  });
+
+  it('a press on Keep changes the fact, and the card is updated in place with no buttons', async () => {
+    const keep = vi.fn(async () => undefined);
+    const forget = vi.fn(async () => undefined);
+    const { deps } = makeDeps({ learned: { keep, forget } });
+    await pairOwner();
+    const { sendLearnedToOwner } = await import('../channels/slack');
+    await sendLearnedToOwner(TIC, [learnedFact('m_2', 'Sam is my manager')], deps);
+    connect(deps);
+    await until(() => server.connected);
+    const card = posted(DM).find((item) => item.text.includes('Sam is my manager'))!;
+    server.send({
+      type: 'interactive', envelope_id: 'lk_click_1',
+      payload: { type: 'block_actions', team: { id: TEAM }, user: { id: OWNER, team_id: TEAM }, channel: { id: DM }, message: { ts: card.ts, blocks: card.blocks }, actions: [{ action_id: 'lk:m_2:k' }] },
+    });
+    await until(() => keep.mock.calls.length === 1);
+    expect(keep.mock.calls[0]).toEqual([TIC, 'm_2']);
+    await until(() => server.messages.find((item) => item.ts === card.ts)!.text === 'Kept.');
+    expect((server.messages.find((item) => item.ts === card.ts)!.blocks as Array<{ type: string }>).some((block) => block.type === 'actions')).toBe(false);
+    expect(forget).not.toHaveBeenCalled();
+  });
+
+  it('a press on Keep from anyone else is ignored', async () => {
+    const keep = vi.fn(async () => undefined);
+    const { deps } = makeDeps({ learned: { keep, forget: vi.fn(async () => undefined) } });
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    server.send({
+      type: 'interactive', envelope_id: 'lk_click_2',
+      payload: { type: 'block_actions', team: { id: TEAM }, user: { id: OTHER, team_id: TEAM }, channel: { id: DM }, message: { ts: '1.1', blocks: [] }, actions: [{ action_id: 'lk:m_3:k' }] },
+    });
+    await until(() => server.acks.includes('lk_click_2'));
+    expect(keep).not.toHaveBeenCalled();
+  });
+});
+
+describe('which channel gets a learned fact', () => {
+  it('sends to exactly one channel: Slack when the words came from Slack, otherwise Telegram, otherwise Slack', async () => {
+    const { learnedChannel } = await import('@/lib/tic/learnedRoute');
+    expect(learnedChannel({ fromSlack: true, telegram: true, slack: true })).toBe('slack');
+    expect(learnedChannel({ fromSlack: false, telegram: true, slack: true })).toBe('telegram');
+    expect(learnedChannel({ fromSlack: false, telegram: false, slack: true })).toBe('slack');
+    expect(learnedChannel({ fromSlack: true, telegram: true, slack: false })).toBe('telegram');
+    expect(learnedChannel({ fromSlack: false, telegram: false, slack: false })).toBe(null);
+  });
+});
+
+describe('slow progress', () => {
+  it('after about twenty seconds the one working note is updated slowly, and no new message is posted', async () => {
+    const waiting: Array<{ ms: number; release: () => void }> = [];
+    let finish: () => void = () => undefined;
+    const { deps, replyFor } = makeDeps({
+      sleep: (ms, signal) => {
+        if (ms < 20_000) return Promise.resolve();
+        return new Promise<void>((resolve) => {
+          waiting.push({ ms, release: resolve });
+          signal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+      },
+      ask: (async () => new Promise<Entry | null>((resolve) => { finish = () => resolve({ id: 'e1', at: 1, role: 'tic', text: 'All done.' }); })) as unknown as SlackDeps['ask'],
+    });
+    await pairOwner();
+    void replyFor;
+    connect(deps);
+    await until(() => server.connected);
+    server.send(mentionEvent());
+    await until(() => waiting.some((item) => item.ms === 20_000));
+    waiting.find((item) => item.ms === 20_000)!.release();
+    await until(() => posted(CHANNEL).some((item) => item.text.startsWith('Still working on it')));
+    await until(() => waiting.some((item) => item.ms === 30_000));
+    waiting.find((item) => item.ms === 30_000)!.release();
+    await until(() => server.calls.filter((call) => call.method === 'chat.update' && String(call.body.text).startsWith('Still working')).length === 2);
+    expect(posted(CHANNEL)).toHaveLength(1);
+    finish();
+    await until(() => posted(CHANNEL).some((item) => item.text === 'All done.'));
+    expect(posted(CHANNEL)).toHaveLength(1);
+    expect(posted(CHANNEL)[0]!.text).toBe('All done.');
+  });
+});
+
+describe('the manifest for a first direct message', () => {
+  it('turns on the App Home messages tab, read-write', async () => {
+    const { SLACK_MANIFEST } = await import('../channels/slackManifest');
+    const manifest = JSON.parse(SLACK_MANIFEST);
+    expect(manifest.features.app_home.messages_tab_enabled).toBe(true);
+    expect(manifest.features.app_home.messages_tab_read_only_enabled).toBe(false);
+    expect(manifest.oauth_config.scopes.bot).toContain('files:write');
   });
 });
