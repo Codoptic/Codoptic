@@ -48,7 +48,7 @@ export interface QueueState {
   waitingFor?: string;
 }
 
-export type QueueRun = { ok: true; merged: string[]; held: string[]; waitingFor?: string } | { ok: false; reason: string };
+export type QueueRun = { ok: true; merged: string[]; held: string[]; waitingFor?: string; paused?: true } | { ok: false; reason: string };
 
 export interface QueueDeps {
   inUse: (root: string, sessionId: string) => Promise<boolean>;
@@ -103,7 +103,7 @@ const running = new Set<string>();
 
 const fileOf = (root: string) => projectStatePath(root, FILE);
 
-/** The queue as saved. A run that was cut short (the app restarted) is held, not left looking as if it still runs. */
+/** The queue as saved. A run that was cut short (the app restarted) leaves its copy waiting, not looking as if it still runs. */
 export function readQueue(root: string): QueueState {
   let state: QueueState = { paused: false, items: [] };
   try {
@@ -112,11 +112,18 @@ export function readQueue(root: string): QueueState {
   } catch {
     // No queue yet, or it is unreadable: an empty queue.
   }
+  // A run cut short by a restart leaves its copy waiting again: nothing was merged, and the next run checks it from the start.
   if (!running.has(root)) {
-    state.items = state.items.map((item) => (item.status === 'running'
-      ? { ...item, status: 'held' as const, hold: 'other' as const, reason: 'The app stopped part way through this copy. Check it, then retry or skip it.', updatedAt: Date.now() }
-      : item));
+    state.items = state.items.map((item) => (item.status === 'running' ? { ...item, status: 'waiting' as const, updatedAt: Date.now() } : item));
   }
+  return state;
+}
+
+/** Changes the saved queue by reading it from disk first, so what another request did meanwhile is kept. */
+function patchQueue(root: string, change: (state: QueueState) => void): QueueState {
+  const state = readQueue(root);
+  change(state);
+  writeQueue(root, state);
   return state;
 }
 
@@ -168,7 +175,7 @@ export function reorderQueue(root: string, order: string[]): { ok: true } | { ok
   return { ok: true };
 }
 
-/** Pauses or resumes the queue. A paused queue starts nothing; a run already under way finishes its copy. */
+/** Pauses or resumes the queue. A paused queue starts nothing, and a run already under way stops before it merges its copy. */
 export function setQueuePaused(root: string, paused: boolean): void {
   const state = readQueue(root);
   state.paused = paused;
@@ -205,7 +212,16 @@ function updateFolder(root: string, sessionId: string, branch: string): { dir: s
 }
 
 /** Brings the copy's branch up to the project's branch, and runs the checks in the copy. Returns why it stopped, if it did. */
-type UpdateOutcome = { ok: true; note?: string } | { ok: false; hold: HoldKind; reason: string; cleanup: () => void; failure?: { command: string; lines: string[] }; pending?: string };
+type UpdateOutcome = { ok: true; note?: string; snap: string } | { ok: false; hold: HoldKind; reason: string; cleanup: () => void; failure?: { command: string; lines: string[] }; pending?: string };
+
+/** What a check and a merge depend on: the copy's branch tip, the project's HEAD, and whether the project folder is clean. */
+function snapshotOf(root: string, branch: string): string {
+  return JSON.stringify({
+    copy: (gitIn(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).stdout ?? '').trim(),
+    project: (gitIn(root, ['rev-parse', 'HEAD']).stdout ?? '').trim(),
+    clean: uncommittedInProject(root).length === 0,
+  });
+}
 
 async function updateCopy(root: string, item: QueueItem, from: string, deps: QueueDeps): Promise<UpdateOutcome> {
   const folder = updateFolder(root, item.sessionId, item.branch);
@@ -235,8 +251,9 @@ async function updateCopy(root: string, item: QueueItem, from: string, deps: Que
   // The person chose to merge anyway (asked once): the update above still happened, the checks do not run.
   if (item.skipChecks) {
     cleanup();
-    return { ok: true, note: 'Merged without running the checks, as you asked.' };
+    return { ok: true, note: 'Merged without running the checks, as you asked.', snap: snapshotOf(root, item.branch) };
   }
+  const snap = snapshotOf(root, item.branch);
   const controller = new AbortController();
   stops.set(root, controller);
   progress.set(root, { title: item.title });
@@ -253,9 +270,9 @@ async function updateCopy(root: string, item: QueueItem, from: string, deps: Que
     case 'none':
     case 'preexisting':
       cleanup();
-      return { ok: true, note: checked.note };
+      return { ok: true, note: checked.note, snap };
     case 'needs_approval':
-      return { ok: false, hold: 'approval', reason: `Needs your OK to run ${checked.command}. Nothing was run. Run it to let the queue check this copy.`, pending: checked.command, cleanup: none };
+      return { ok: false, hold: 'approval', reason: `Needs your OK to run ${checked.command}. Nothing was run. Run it to let the queue check this copy.`, pending: checked.key, cleanup: none };
     case 'failed':
       return { ok: false, hold: 'checks', reason: `${checked.note} The last lines are below. Retry after you have fixed it, let the agent fix it, or merge anyway.`, failure: { command: checked.command, lines: checked.lines }, cleanup: none };
     case 'timed_out':
@@ -265,8 +282,11 @@ async function updateCopy(root: string, item: QueueItem, from: string, deps: Que
   }
 }
 
-/** One copy: depends-on check, in-use check, update, checks, merge. Sets the item's new status. */
-async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: QueueDeps): Promise<QueueItem> {
+/**
+ * One copy: depends-on check, in-use check, update, checks, merge. Returns the copy's new state, or null when the person removed
+ * it while it was being checked (then nothing is merged and nothing is written for it).
+ */
+async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: QueueDeps): Promise<QueueItem | null> {
   const now = Date.now();
   const record = copyRecordFor(root, item.sessionId);
   const hold = (kind: HoldKind, reason: string): QueueItem => ({ ...item, status: 'held', hold: kind, reason, updatedAt: Date.now() });
@@ -276,45 +296,75 @@ async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: 
     return hold('dependency', `${item.branch} is stacked on ${record.onto}, which is not merged yet. It waits for that copy.`);
   }
   if (await deps.inUse(root, item.sessionId)) return hold('in_use', 'A run is still working in this copy. Try again when it has finished.');
-  const updated = await updateCopy(root, item, record.from, deps);
-  if (!updated.ok) return { ...hold(updated.hold, updated.reason), failure: updated.failure, pending: updated.pending };
+  // The checks are only good for the tips they ran on: if the copy or the project moved while they ran, they run again.
+  let updated: UpdateOutcome | null = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    updated = await updateCopy(root, item, record.from, deps);
+    if (!updated.ok) return { ...hold(updated.hold, updated.reason), failure: updated.failure, pending: updated.pending };
+    if (snapshotOf(root, item.branch) === updated.snap) break;
+    if (attempt === 2) return hold('other', 'The project or this copy changed while its checks ran, so nothing was merged. Retry the queue to check it again.');
+  }
+  // Before the merge itself: a copy removed meanwhile is not merged, and a pause stops it here.
+  const live = readQueue(root).items.find((entry) => entry.id === item.id);
+  if (!live) return null;
+  if (readQueue(root).paused) return { ...item, status: 'waiting', hold: undefined, reason: undefined, updatedAt: Date.now() };
+  if (!updated || snapshotOf(root, item.branch) !== updated.snap) return hold('other', 'The project or this copy changed just before the merge, so nothing was merged. Retry the queue to check it again.');
   const merged = mergeSessionCopy(root, item.sessionId, { keepOnConflict: true });
-  if (merged.ok) return { ...item, status: 'merged', hold: undefined, reason: `Merged into ${merged.into}.`, checkNote: updated.note, failure: undefined, pending: undefined, updatedAt: now };
-  if (merged.open) return hold('conflict', `These files conflict with ${record.from}: ${(merged.conflicts ?? []).join(', ')}. Open the conflict screen to settle them, let the agent fix them, or skip this copy. The queue goes on with the others.`);
-  return hold('other', `${merged.reason} The copy is held; retry it after you have fixed this, or skip it.`);
+  // "Merge anyway" is for one attempt: whatever happens here, it is cleared.
+  const cleared = { ...item, skipChecks: undefined };
+  if (merged.ok) return { ...cleared, status: 'merged', hold: undefined, reason: `Merged into ${merged.into}.`, checkNote: updated?.ok ? updated.note : undefined, failure: undefined, pending: undefined, updatedAt: now };
+  if (merged.open) return { ...cleared, status: 'held', hold: 'conflict', reason: `These files conflict with ${record.from}: ${(merged.conflicts ?? []).join(', ')}. Open the conflict screen to settle them, let the agent fix them, or skip this copy. The queue goes on with the others.`, updatedAt: Date.now() };
+  return { ...cleared, status: 'held', hold: 'other', reason: `${merged.reason} The copy is held; retry it after you have fixed this, or skip it.`, updatedAt: Date.now() };
 }
 
 /**
  * Runs the queue: `next` merges the first waiting copy, `all` goes through every waiting copy in order. Refuses while a run is
  * already going in this project, while the queue is paused, while a merge is open in the project folder, and while the person
- * has uncommitted work there (then it changes nothing and says so).
+ * has uncommitted work there (then it changes nothing and says so). Each step reads the saved queue again, so a pause, a
+ * removal, a skip or an approval made during the run is kept, and only the copy being checked is written.
  */
 export async function runQueue(root: string, mode: 'next' | 'all', deps: QueueDeps = defaultQueueDeps): Promise<QueueRun> {
   if (running.has(root)) return { ok: false, reason: 'The queue is already running in this project. Wait for it to finish.' };
   if (operationIn(root)) return { ok: false, reason: 'A merge or rebase is unfinished in your project folder. Settle it first, then run the queue.' };
   running.add(root);
   try {
-    const state = readQueue(root);
-    if (state.paused) return { ok: false, reason: 'The queue is paused. Resume it to go on.' };
     const merged: string[] = [];
     const held: string[] = [];
-    const waiting = state.items.filter((item) => item.status === 'waiting');
-    const plan = mode === 'next' ? waiting.slice(0, 1) : waiting;
-    for (const item of plan) {
+    let started = false;
+    for (;;) {
+      const state = readQueue(root);
+      if (state.paused) {
+        if (!started) return { ok: false, reason: 'The queue is paused. Resume it to go on.' };
+        return { ok: true, merged, held, paused: true };
+      }
+      const next = state.items.find((item) => item.status === 'waiting');
+      if (!next) break;
+      started = true;
       const dirty = uncommittedInProject(root);
       if (dirty.length) {
-        state.waitingFor = `Your project folder has uncommitted changes in ${dirty.slice(0, 6).join(', ')}.`;
-        writeQueue(root, state);
-        return { ok: true, merged, held, waitingFor: state.waitingFor };
+        const waitingFor = `Your project folder has uncommitted changes in ${dirty.slice(0, 6).join(', ')}.`;
+        patchQueue(root, (saved) => { saved.waitingFor = waitingFor; });
+        return { ok: true, merged, held, waitingFor };
       }
-      state.waitingFor = undefined;
-      const at = state.items.findIndex((entry) => entry.id === item.id);
-      state.items[at] = { ...item, status: 'running', updatedAt: Date.now() };
-      writeQueue(root, state);
-      const after = await mergeOne(root, item, state, deps);
-      state.items[at] = after;
-      writeQueue(root, state);
-      (after.status === 'merged' ? merged : held).push(after.branch);
+      patchQueue(root, (saved) => {
+        saved.waitingFor = undefined;
+        saved.items = saved.items.map((item) => (item.id === next.id && item.status === 'waiting' ? { ...item, status: 'running' as const, updatedAt: Date.now() } : item));
+      });
+      let after: QueueItem | null;
+      try {
+        after = await mergeOne(root, next, state, deps);
+      } catch (error) {
+        after = { ...next, status: 'held', hold: 'other', reason: `The copy could not be checked or merged: ${(error as Error).message}. Retry it, or skip it.`, updatedAt: Date.now() };
+      }
+      if (after) {
+        const written = after;
+        patchQueue(root, (saved) => {
+          saved.items = saved.items.map((item) => (item.id === written.id ? written : item));
+        });
+        if (after.status === 'merged') merged.push(after.branch);
+        else if (after.status === 'held') held.push(after.branch);
+      }
+      if (mode === 'next') break;
     }
     return { ok: true, merged, held };
   } finally {

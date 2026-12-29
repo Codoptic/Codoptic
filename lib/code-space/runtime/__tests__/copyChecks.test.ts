@@ -52,7 +52,7 @@ describe('the project checks in a copy', () => {
     await mkdir(marker);
     const risky = { kind: 'test' as const, command: 'rm', args: ['-rf', 'junk'], reason: 'clean' };
     const asked = await runProjectChecks(copy, ['a.txt'], { root: project, approved: [], commands: [risky] }, tip);
-    expect(asked).toEqual({ status: 'needs_approval', command: 'rm -rf junk' });
+    expect(asked).toEqual({ status: 'needs_approval', command: 'rm -rf junk', key: 'rm -rf junk' });
     await expect(import('node:fs/promises').then((fs) => fs.stat(marker))).resolves.toBeTruthy();
     const ran = await runProjectChecks(copy, ['a.txt'], { root: project, approved: ['rm -rf junk'], commands: [risky] }, tip);
     expect(ran).toMatchObject({ status: 'passed' });

@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { bringEssentials } from './sessionCopy';
 import { checkCacheKey, lookupCheck, storeCheck, type ChangeLedger } from './checkCache';
-import { formatCommand, isRiskyTerminalCommand, redactTerminalOutput, type TerminalCommand } from './terminalPolicy';
+import { formatCommand, isRiskyScriptText, isRiskyTerminalCommand, redactTerminalOutput, type TerminalCommand } from './terminalPolicy';
 import { TerminalRunner, stripAnsi } from './terminalRunner';
 import { sameFailureAsBaseline } from './validationBaseline';
 import { syntaxCheckChangedFiles, ValidationRunner, type ValidationRunResult } from './validationRunner';
@@ -34,12 +37,30 @@ export type CheckOutcome =
   | { status: 'none'; note: string }
   | { status: 'failed'; command: string; lines: string[]; note: string }
   | { status: 'preexisting'; command: string; note: string }
-  | { status: 'needs_approval'; command: string }
+  | { status: 'needs_approval'; command: string; key: string }
   | { status: 'stopped'; command: string }
   | { status: 'timed_out'; command: string };
 
 /** The run-scoped cache of passed checks, keyed by the copy's commit: a check that passed on the same commit is not run again. */
 const ledgers = new Map<string, ChangeLedger>();
+
+/**
+ * The package script a package-manager command runs, with its pre and post hooks, as text. Null when the command is not a
+ * script of the copy's package.json. An approval is bound to this text, so a changed script asks again.
+ */
+export function scriptBodyOf(command: TerminalCommand, dir: string): string | null {
+  if (!['npm', 'pnpm', 'yarn', 'bun'].includes(command.command)) return null;
+  const name = command.args.filter((arg) => arg !== 'run' && !arg.startsWith('-')).pop();
+  if (!name) return null;
+  let scripts: Record<string, unknown>;
+  try {
+    scripts = (JSON.parse(readFileSync(path.join(dir, 'package.json'), 'utf8')) as { scripts?: Record<string, unknown> }).scripts ?? {};
+  } catch {
+    return null;
+  }
+  if (typeof scripts[name] !== 'string') return null;
+  return JSON.stringify([scripts[`pre${name}`] ?? '', scripts[name], scripts[`post${name}`] ?? '']);
+}
 
 export async function runProjectChecks(dir: string, changed: string[], ctx: CheckContext, tipSha: string): Promise<CheckOutcome> {
   // A copy made before the project's node_modules was linked gets the same links a new copy gets, so its checks can run.
@@ -57,10 +78,13 @@ export async function runProjectChecks(dir: string, changed: string[], ctx: Chec
   ledgers.set(ledgerKey, ledger);
   for (const command of detected) {
     const shown = formatCommand(command);
-    const approved = ctx.approved.includes(shown);
-    if (isRiskyTerminalCommand(command) && !approved) return { status: 'needs_approval', command: shown };
-    const key = checkCacheKey(shown, dir, tipSha);
-    if (lookupCheck(ledger, key)) {
+    const body = scriptBodyOf(command, dir);
+    const key = body ? `${shown} #${createHash('sha256').update(body).digest('hex').slice(0, 12)}` : shown;
+    const approved = ctx.approved.includes(key);
+    const risky = isRiskyTerminalCommand(command) || (body !== null && isRiskyScriptText(body));
+    if (risky && !approved) return { status: 'needs_approval', command: shown, key };
+    const cacheKey = checkCacheKey(shown, dir, tipSha);
+    if (lookupCheck(ledger, cacheKey)) {
       cached.push(shown);
       continue;
     }
@@ -70,7 +94,7 @@ export async function runProjectChecks(dir: string, changed: string[], ctx: Chec
     if (ctx.signal?.aborted) return { status: 'stopped', command: shown };
     if (result.timedOut) return { status: 'timed_out', command: shown };
     if (result.status === 'passed') {
-      storeCheck(ledger, key, { command: shown, status: result.status, output: result.output, exitCode: result.exitCode, durationMs: result.durationMs }, '');
+      storeCheck(ledger, cacheKey, { command: shown, status: result.status, output: result.output, exitCode: result.exitCode, durationMs: result.durationMs }, '');
       ran.push(shown);
       continue;
     }

@@ -85,6 +85,11 @@ export function isOnlyInlineCode(command: TerminalCommand): boolean {
  * judged on argv: interpreters, privilege changes, recursive or forced deletes, installs and
  * publishes, history-rewriting git verbs and network uploads always need explicit approval.
  */
+/** Whether the text a package script runs is risky by the same patterns, so a script is not trusted by its name. */
+export function isRiskyScriptText(text: string): boolean {
+  return RISKY_COMMAND_PATTERN.test(text) || CIRCUIT_BREAKER_PATTERN.test(text) || /\bdrop\s+(database|table|schema)\b/i.test(text);
+}
+
 export function isRiskyTerminalCommand(command: TerminalCommand, opts: { modelIssued?: boolean } = {}): boolean {
   const joined = [command.command, ...command.args].join(' ');
   if (RISKY_COMMAND_PATTERN.test(joined) || /\bdrop\s+(database|table|schema)\b/i.test(joined)) return true;

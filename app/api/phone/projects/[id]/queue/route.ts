@@ -34,7 +34,10 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (!parsed.success) return Response.json({ ok: false, reason: 'That queue action is not valid.' }, { status: 400 });
   const { action, id, order, mode, command } = parsed.data;
   const root = project.root;
-  if (action === 'stop') return Response.json({ ...stopQueue(root), queue: readQueue(root), progress: queueProgress(root) }, { status: 409 });
+  if (action === 'stop') {
+    const stopped = stopQueue(root);
+    return Response.json({ ...stopped, queue: readQueue(root), progress: queueProgress(root) }, { status: stopped.ok ? 200 : 409 });
+  }
   if (action === 'run') {
     const ran = await runQueue(root, mode ?? 'all');
     return Response.json({ ...ran, queue: readQueue(root) }, { status: ran.ok ? 200 : 409 });

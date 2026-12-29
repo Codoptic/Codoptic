@@ -67,7 +67,7 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
             {item.reason && <p className={`mt-1 break-words ${item.status === 'held' ? 'text-warn' : 'text-ink-400'}`}>{item.reason}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
               {item.status === 'held' && item.hold === 'conflict' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => setSettling(item.sessionId)}>Settle the conflict</button>}
-              {item.status === 'held' && item.hold === 'approval' && item.pending && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${item.pending}`}</button>}
+              {item.status === 'held' && item.hold === 'approval' && item.pending && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${item.pending.replace(/ #[0-9a-f]{12}$/, '')}`}</button>}
               {item.status === 'held' && item.hold === 'checks' && (confirming === item.id
                 ? <><span className="text-warn">Merge although the checks fail?</span><button type="button" className={SMALL} disabled={busy !== null} onClick={() => { setConfirming(null); void act('merge_anyway', { action: 'merge_anyway', id: item.id }); }}>Yes, merge anyway</button></>
                 : <button type="button" className={SMALL} disabled={busy !== null} onClick={() => setConfirming(item.id)}>Merge anyway</button>)}
