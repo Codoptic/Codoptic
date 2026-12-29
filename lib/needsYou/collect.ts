@@ -7,6 +7,7 @@ import { redactSecretsDeep } from '@/lib/security/secrets';
 import { ticView } from '@/lib/tic/api';
 import { listTics } from '@/lib/tic/store';
 import { dismissedMap, isDismissed } from './dismissed';
+import { mergeNeeds } from './mergeItems';
 import type { NeedGroup, NeedItem, NeedsYouView } from './types';
 
 /**
@@ -73,6 +74,7 @@ export async function needsYou({ phone = false, now = Date.now() }: { phone?: bo
     else if (goal.status === 'failed' || goal.status === 'stalled' || goal.status === 'out_of_time') items.push({ id: `goal-stopped:${goal.sessionId}`, group: 'wrong', kind: 'goal_stopped', who, what: `${goal.condition}: ${goal.note ?? 'stopped before it was met'}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: true });
   }
 
+  items.push(...(await mergeNeeds()));
   items.push(...(await ticItems(phone)));
 
   for (const report of await listRecords(200)) {

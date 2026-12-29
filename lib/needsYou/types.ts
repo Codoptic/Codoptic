@@ -5,7 +5,8 @@ export type NeedGroup = 'waiting' | 'ready' | 'wrong';
 export type NeedKind =
   | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'goal_waiting'
   | 'review' | 'plan' | 'merge' | 'report_plan'
-  | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped';
+  | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped'
+  | 'queue_approval' | 'queue_conflict' | 'queue_held';
 
 export interface NeedItem {
   /** Stable key. A dismissed item is matched by it. */
