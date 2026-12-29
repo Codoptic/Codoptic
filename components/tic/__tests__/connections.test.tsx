@@ -16,6 +16,7 @@ const mailOff = {
   counts: { fromOwner: 0, replied: 0, held: 0, failed: 0, fromOthers: 0, unverified: 0, automatic: 0, own: 0 },
 };
 const googleOff = { configured: false, connected: false };
+const slackOff = { configured: { bot: false, app: false }, paired: false, state: 'off', pairing: { pending: false }, ignored: 0 };
 
 type Sent = { url: string; method: string; body: Record<string, unknown> | null };
 let sent: Sent[];
@@ -34,6 +35,7 @@ function fetchStub(url: string, init?: RequestInit) {
 
 function defaults(url: string, method: string) {
   if (url === '/api/tic/telegram') return telegramOff;
+  if (url === '/api/tic/slack') return slackOff;
   if (url === '/api/tic/email') return mailOff;
   if (url === '/api/tic/google') return googleOff;
   return method === 'GET' ? {} : { ok: true };
@@ -93,7 +95,7 @@ afterEach(async () => {
 describe('Connections on the Mac', () => {
   it('shows Apple apps, Telegram, email, Google and the model', async () => {
     await render();
-    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Email', 'Google', 'The model on this Mac']);
+    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Slack', 'Email', 'Google', 'The model on this Mac']);
     expect(textOf()).toContain('macOS asks your permission for each app');
     expect(textOf()).toContain('System Settings, Privacy & Security, then Automation');
   });

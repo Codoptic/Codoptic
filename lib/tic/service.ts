@@ -486,6 +486,7 @@ export async function routineChannelsOf(settings: TicSettings): Promise<RoutineC
   const outside: RoutineChannel[] = [];
   if ((await readRemote().catch(() => null))?.phones.length) outside.push('phone');
   if (settings.telegram?.on) outside.push('telegram');
+  if (settings.slack?.on && settings.slack.userId) outside.push('slack');
   if (settings.email?.on) outside.push('email');
   return outside.length ? ['all', 'app', ...outside] : ['app'];
 }
@@ -703,6 +704,11 @@ async function deliver(ticId: string, title: string, message: string, notice: No
     const sent = await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
     return sent ? undefined : 'Telegram did not take it, so it stayed in the app.';
   }
+  if (channel === 'slack') {
+    if (!settings.slack?.on || !settings.slack.userId) return 'Slack is not set up, so it stayed in the app.';
+    const sent = await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+    return sent ? undefined : 'Slack did not take it, so it stayed in the app.';
+  }
   if (!settings.email?.on) return 'Email is not set up, so it stayed in the app.';
   const sent = await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
   return sent ? undefined : 'Email did not take it, so it stayed in the app.';
@@ -734,6 +740,7 @@ async function toChannels(ticId: string, title: string, message: string, notice:
   if (!allowedBy(settings, notice)) return;
   // Loaded when used: each channel also calls back into this file.
   if (settings.telegram?.on) await (await import('./channels/telegram')).sendToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
+  if (settings.slack?.on && settings.slack.userId) await (await import('./channels/slack')).sendSlackToOwner(ticId, `${title}\n\n${message}`).catch(() => false);
   if (settings.email?.on) await (await import('./channels/email')).sendEmailToOwner(ticId, title, message).catch(() => false);
 }
 
@@ -748,6 +755,12 @@ export async function startTic(): Promise<void> {
   else if (process.env.TIC_TELEGRAM_BOT_TOKEN) {
     // Never stops the start: a token Telegram refuses is simply not taken.
     await (await import('./channels/telegram')).adoptEnvToken(tic.id).catch(() => false);
+  }
+  if (settings.slack?.on) (await import('./channels/slack')).startSlack(tic.id);
+  else if (process.env.TIC_SLACK_BOT_TOKEN) {
+    // Never stops the start: tokens Slack refuses are simply not taken.
+    const slack = await import('./channels/slack');
+    if (await slack.adoptEnvSlack(tic.id).catch(() => false)) slack.startSlack(tic.id);
   }
   if (settings.email?.on) (await import('./channels/email')).startEmail(tic.id);
   else if (process.env.TIC_EMAIL_APP_PASSWORD) {

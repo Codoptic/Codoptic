@@ -1,0 +1,113 @@
+/**
+ * A message's Markdown as Slack takes it: mrkdwn text for chat.postMessage and chat.update. Slack reads only &, < and > as
+ * markup characters, so those are escaped and nothing else is. A long reply is split at block boundaries; a code block that
+ * must be cut is closed and reopened, so each piece renders on its own. Built on the same parser as telegram.ts and email.ts.
+ */
+import type { Blockquote, Code, List, ListItem, PhrasingContent, RootContent } from 'mdast';
+import { imageWords, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
+
+/** Slack's limit for text is about 40,000 characters, but long messages read badly. Pieces stay well under that. */
+export const SLACK_PIECE_LIMIT = 3500;
+
+/** Escapes the three characters Slack reads as markup. */
+export const escapeSlack = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Text the person must see exactly as written (a command, a file name), with no Markdown read from it. */
+export function slackLiteral(heading: string, exact: string): string {
+  const fence = exact.includes('```') ? '~~~' : '```';
+  return `*${escapeSlack(heading)}*\n${fence}\n${escapeSlack(exact)}\n${fence}`;
+}
+
+function inline(nodes: PhrasingContent[]): string {
+  return nodes.map((node): string => {
+    switch (node.type) {
+      case 'text': case 'html': return escapeSlack(node.value);
+      case 'break': return '\n';
+      case 'strong': return `*${inline(node.children)}*`;
+      case 'emphasis': return `_${inline(node.children)}_`;
+      case 'delete': return `~${inline(node.children)}~`;
+      case 'inlineCode': return `\`${escapeSlack(node.value)}\``;
+      case 'image': return escapeSlack(imageWords(node.alt));
+      case 'link': {
+        const label = plainInline(node.children);
+        const address = linkAddress(node.url);
+        // Slack shows the words and opens the address on a tap, so the address is not written out again.
+        if (!address || !label) return escapeSlack(label || node.url);
+        return `<${address.href}|${escapeSlack(label)}>`;
+      }
+      default: return escapeSlack(plainInline([node]));
+    }
+  }).join('');
+}
+
+function listText(list: List, depth: number): string {
+  const indent = '  '.repeat(depth);
+  return list.children.map((item: ListItem, index) => {
+    const marker = list.ordered ? `${(list.start ?? 1) + index}.` : '•';
+    const body = item.children.map((child) => (child.type === 'list' ? `\n${listText(child, depth + 1)}` : blockText(child, depth))).join('\n');
+    return `${indent}${marker} ${body.replace(/^\n/, '')}`;
+  }).join('\n');
+}
+
+function quoteText(block: Blockquote): string {
+  return block.children.map((child) => blockText(child, 0)).join('\n\n').split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
+}
+
+function codeText(node: Code): string {
+  if (node.lang === 'mermaid') return `${escapeSlack(MERMAID_LABEL)}\n${fenced(node.value)}`;
+  return fenced(node.value);
+}
+
+const fenced = (code: string) => `\`\`\`\n${escapeSlack(code)}\n\`\`\``;
+
+function blockText(node: RootContent, depth: number): string {
+  switch (node.type) {
+    case 'paragraph': return inline(node.children);
+    case 'heading': return `*${inline(node.children)}*`;
+    case 'code': return codeText(node);
+    case 'list': return listText(node, depth);
+    case 'blockquote': return quoteText(node);
+    case 'thematicBreak': return '──────────';
+    case 'table': return fenced(tableText(node, plainInline));
+    case 'html': return escapeSlack(node.value);
+    default: return '';
+  }
+}
+
+/** The whole message as one mrkdwn string. Empty input gives an empty string. */
+export function slackText(source: string): string {
+  return parseMarkdown(source).children.map((node) => blockText(node, 0)).filter(Boolean).join('\n\n');
+}
+
+/**
+ * Splits mrkdwn into pieces of at most `limit` characters, cut at blank lines first, then at lines. A code block that is cut
+ * is closed at the cut and opened again on the next piece.
+ */
+export function splitSlack(text: string, limit = SLACK_PIECE_LIMIT): string[] {
+  if (text.length <= limit) return [text];
+  const pieces: string[] = [];
+  let current = '';
+  let fence = false;
+  const push = () => {
+    if (!current.trim()) return;
+    pieces.push(fence ? `${current}\n\`\`\`` : current);
+    current = fence ? '```\n' : '';
+  };
+  for (const line of text.split('\n')) {
+    const toggles = line.trimStart().startsWith('```');
+    // A single line longer than the limit is cut by characters.
+    const parts = line.length > limit ? Array.from({ length: Math.ceil(line.length / limit) }, (_, i) => line.slice(i * limit, (i + 1) * limit)) : [line];
+    for (const part of parts) {
+      const next = current ? `${current}\n${part}` : part;
+      if (next.length > limit) {
+        push();
+        current = fence ? `\`\`\`\n${part}` : part;
+      } else {
+        current = next;
+      }
+    }
+    if (toggles) fence = !fence;
+  }
+  push();
+  return pieces.filter(Boolean);
+}

@@ -22,6 +22,6 @@ describe('failure wording on a routine', () => {
 
 describe('channel words', () => {
   it('names every channel in plain words', () => {
-    expect(Object.values(CHANNEL_WORDS)).toEqual(['Every channel set up', 'App only', 'Phone', 'Telegram', 'Email']);
+    expect(Object.values(CHANNEL_WORDS)).toEqual(['Every channel set up', 'App only', 'Phone', 'Telegram', 'Slack', 'Email']);
   });
 });
