@@ -1,4 +1,5 @@
 import { skillHint } from '../skills';
+import { runEffortFor } from '../runEffort';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
@@ -143,7 +144,7 @@ export async function finishPlan(
     contextWindow: request.localContextWindow,
     thinking: request.thinking,
   };
-  if (request.thinking) ctx.thinking = 'on';
+  Object.assign(ctx, runEffortFor(request));
   const loopOptions: CodeAgentLoopOptions = {
     session,
     budget,

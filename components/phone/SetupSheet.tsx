@@ -1,10 +1,11 @@
 'use client';
 
+import { EFFORT_OPTIONS, effortChoices, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { Check, ListChecks, MessageCircleQuestion, SquareCode, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { planWords } from '@/components/agents/AllowanceMeter';
 import { AgentMark } from '@/components/agents/AgentMark';
-import { Dialog, Segmented, Switch } from '@/components/ui';
+import { Dialog, Segmented } from '@/components/ui';
 import type { AgentView } from '@/lib/agents/outside/overview';
 import { agentName, type OutsideAgentId } from '@/lib/agents/outside/types';
 import { servedBy, shortModelName } from '@/lib/models/names';
@@ -12,7 +13,7 @@ import { PHONE_MODELS } from '@/lib/remote/options';
 
 export type Mode = 'code' | 'plan' | 'ask';
 /** What the person chose last, so the next session starts the same way. */
-export interface Setup { mode: Mode; model: string; thinking: boolean }
+export interface Setup { mode: Mode; model: string; effort: EffortLevel }
 export type Effort = 'low' | 'medium' | 'high';
 /** Another agent on this Mac that does the work, with its own model and effort. Null stands for Codoptic's own agent. */
 export interface AgentPick { id: OutsideAgentId; model?: string; effort?: Effort }
@@ -96,10 +97,12 @@ export function AgentModelList({ view, model, effort, onChange }: { view: AgentV
 }
 
 /** `first` is what a blank model means here: the Mac's default, or what the session already uses. */
-export function ModelList({ setup, first, hint, onChange, onChosen }: { setup: Pick<Setup, 'model' | 'thinking'>; first: string; hint: string; onChange: (next: Partial<Setup>) => void; onChosen: () => void }) {
+export function ModelList({ setup, first, hint, onChange, onChosen }: { setup: Pick<Setup, 'model' | 'effort'>; first: string; hint: string; onChange: (next: Partial<Setup>) => void; onChosen: () => void }) {
+  // Only the levels this model takes (effortChoices); a model with no effort setting shows none.
+  const choices = effortChoices('freerouter', setup.model);
   return (
     <div className="space-y-4">
-      <Switch label="Think before each step" hint="Slower. For models that can." checked={setup.thinking} onChange={(thinking) => onChange({ thinking })} />
+      {choices.length > 0 && <Segmented label="Effort" value={fitEffort(setup.effort, choices) ?? 'off'} options={EFFORT_OPTIONS.filter((item) => choices.includes(item.id))} onChange={(effort) => onChange({ effort })} className="w-full" />}
       <ul className="-mx-2 border-t border-ink-700 pt-2">{['', ...PHONE_MODELS].map((item) => <li key={item}><button type="button" aria-pressed={setup.model === item} onClick={() => { onChange({ model: item }); onChosen(); }} className={ROW}><span className="min-w-0 flex-1 truncate text-base text-ink-100">{item ? shortModel(item) : first}{(item ? servedBy(item, PHONE_MODELS) : hint) && <span className="ml-2 text-sm text-ink-400">{item ? servedBy(item, PHONE_MODELS) : hint}</span>}</span>{setup.model === item && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>
     </div>
   );

@@ -1,4 +1,5 @@
 import type { McpManager } from '../mcp/manager';
+import type { EffortLevel } from '@/lib/agent/providers/effort';
 import type { ProviderSession } from '@/lib/agent/providers';
 import type { ToolImage, ToolRefusal } from '@/lib/agent/providers/types';
 import { type FileCheckpoint } from '../checkpointManager';
@@ -224,6 +225,8 @@ export interface CodeAgentContext {
    * 'on' is the person's choice: the model thinks before each step where it can.
    */
   thinking?: 'off' | 'on';
+  /** How hard the run thinks (effort.ts). Off or unset sends nothing; helpers inherit it from the run that started them. */
+  effort?: EffortLevel;
   /** This connection takes a file's text as plain replies and not inside create_files (see deadlineCreateFilesSpec). */
   fileTextFollows?: boolean;
   /** How many times a Stop hook has sent this run back to work. On the run, not on a loop, so a second loop (validation) cannot start the cap again. */

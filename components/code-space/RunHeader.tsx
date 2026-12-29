@@ -1,5 +1,6 @@
 'use client';
 
+import { EFFORT_LABELS } from '@/lib/agent/providers/effort';
 import { useEffect, useId, useState } from 'react';
 import { isLimited } from '@/lib/code-space/goalLimit';
 import { ChevronDown, ChevronUp } from 'lucide-react';
@@ -146,6 +147,12 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
             <>
               <span className="text-ink-400"> · </span>
               <span className="break-words" title={`${info.provider}: ${info.model}`}>{shortModel(info.model)}</span>
+            </>
+          ) : null}
+          {info.effort ? (
+            <>
+              <span className="text-ink-400"> · </span>
+              <span title="How hard the model thinks">effort {EFFORT_LABELS[info.effort].toLowerCase()}</span>
             </>
           ) : null}
           {timeSplit(info, end).map((part) => (

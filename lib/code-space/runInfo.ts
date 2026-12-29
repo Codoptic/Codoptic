@@ -1,4 +1,5 @@
 import { asOutsideAgent, type OutsideAgentId } from '@/lib/agents/outside/types';
+import { asEffortLevel, type EffortLevel } from '@/lib/agent/providers/effort';
 import type { AgentEvent } from './runtime/events';
 import type { MissionView } from './runtime/goalStore';
 
@@ -56,6 +57,8 @@ export interface RunInfo {
   endedAt?: number;
   /** The other agent that did the work. Absent when it was Codoptic's own. */
   agent?: OutsideAgentId;
+  /** How hard the model thinks, as the run was started (effort.ts). Absent when the run kept the model's default. */
+  effort?: EffortLevel;
   /** The model that answered last, and how many times the answering model changed. */
   provider?: string;
   model?: string;
@@ -115,7 +118,7 @@ export function reduceRunInfo(current: RunInfo | undefined, event: AgentEvent): 
   if (event.type === 'run.created') {
     // The checks after a confirmed diff go on in the same run; a new run starts a new line.
     if (current && current.runId === event.runId) return { ...current, endedAt: undefined };
-    return { ...emptyRunInfo(at, event.runId), agent: asOutsideAgent(payload.agent), sequence: event.sequence, goal: current?.goal?.status === 'active' ? current.goal : undefined };
+    return { ...emptyRunInfo(at, event.runId), agent: asOutsideAgent(payload.agent), effort: asEffortLevel(payload.effort), sequence: event.sequence, goal: current?.goal?.status === 'active' ? current.goal : undefined };
   }
   if (!current) return current;
   if (event.sequence !== undefined && current.sequence !== undefined && event.sequence <= current.sequence) return current;

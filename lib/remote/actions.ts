@@ -1,4 +1,6 @@
 import { projectIdOf } from './projectId';
+import { requestedEffort } from '@/lib/agent/providers/effort';
+import { EffortLevelSchema } from '@/lib/code-space/runtime/run/schemas';
 import path from 'node:path';
 import { z } from 'zod';
 import { archiveConversations, asListed, pinConversation, placeConversation, removeConversations, renameConversation, unarchiveConversations } from '@/lib/code-space/runtime/conversationList';
@@ -73,7 +75,7 @@ export const ActSchema = z.discriminatedUnion('do', [
     /** While it works: cut in now. Otherwise the message waits for the agent's next step and can still be changed. */
     now: z.boolean().optional(),
     /** For this message and those after it. A working run keeps what it has. */
-    mode: z.enum(['ask', 'plan', 'code']).optional(), model: z.enum(PHONE_MODELS).optional(), thinking: z.boolean().optional(),
+    mode: z.enum(['ask', 'plan', 'code']).optional(), model: z.enum(PHONE_MODELS).optional(), thinking: z.boolean().optional(), effort: EffortLevelSchema.optional(),
     /** The agent that does the next message (mode code): another agent on the Mac, or null for Codoptic's own. Missing keeps the saved one. */
     agent: z.union([RunAgentSchema, z.null()]).optional(),
   }),
@@ -111,6 +113,8 @@ export const StartSchema = z.strictObject({
   /** Blank or missing: the Mac's default. */
   model: z.enum(PHONE_MODELS).optional(),
   thinking: z.boolean().optional(),
+  /** How hard the model thinks (effort.ts). Missing takes the phone's default; Off is sent as 'off'. */
+  effort: EffortLevelSchema.optional(),
   /** Work in the conversation's own copy of the project (a git worktree on its own branch). */
   ownCopy: z.boolean().optional(),
   copyFrom: z.string().trim().min(1).max(200).optional(),
@@ -198,7 +202,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { autonomy: phoneAutonomy(), ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : { setup: { autonomy: phoneAutonomy() } });
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { autonomy: phoneAutonomy(), ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : { setup: { autonomy: phoneAutonomy() } });
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'revise': return revisePlan(action.runId, action.version, action.comments);
@@ -423,8 +427,8 @@ export async function start(input: z.infer<typeof StartSchema>): Promise<ActResu
   // A request that names no model or thinking takes the phone's defaults from Settings; a blank default is the Mac's own.
   const defaults = phoneDefaults();
   const model = input.model ?? (defaults.model || undefined);
-  const thinking = input.thinking ?? defaults.thinking;
-  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, thinking, ownCopy: input.ownCopy, copyFrom: input.copyFrom, autonomy: phoneAutonomy(), ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
+  const effort = requestedEffort(input) ?? defaults.effort;
+  const started = await startDetachedRun({ projectRoot: project.root, projectName: project.name, prompt, mode: input.mode, goal, images: input.images, model, effort, ownCopy: input.ownCopy, copyFrom: input.copyFrom, autonomy: phoneAutonomy(), ...(input.agent && input.mode === 'code' ? { agent: input.agent } : {}) });
   return started.ok ? yes('Started.', started.runId) : no(started.refusal ?? 'not_started', started.error);
 }
 

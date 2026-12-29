@@ -9,6 +9,7 @@ import type {
   ToolStopReason,
   ValidationResult,
 } from './types';
+import { effortWire } from './effort';
 import { isProgressEvent, type ChatMessage } from './types';
 import { resolveMaxTokens } from './maxTokens';
 import {
@@ -429,6 +430,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
       max_tokens: this.outputTokens(params.maxTokens),
       ...begun,
       ...this.thinkingOffFields(params),
+      ...(params.thinking === 'off' ? undefined : effortWire(this.id, params.model, params.effort)),
     };
     if (stream) {
       body.stream = true;

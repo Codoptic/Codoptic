@@ -1,4 +1,5 @@
 import { neverAsks, withAccess } from './fullAccess';
+import { requestedEffort } from '@/lib/agent/providers/effort';
 import { stopJobsOf } from './backgroundJobs';
 import { takeAsleep } from './tools/waitTool';
 import { armWake, cancelWake } from './wakes/dispatcher';
@@ -500,7 +501,8 @@ export class AgentRuntime implements RuntimeHost {
     // Last before the try, whose end lets the Mac sleep again.
     const mayRest = keepAwake(runId);
     try {
-      await emitRuntime('run.created', { mode, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}) });
+      // The level the run thinks at, shown in its details (runInfo.ts). Not set when the run keeps the model's default.
+      await emitRuntime('run.created', { mode, ...(request.agent && mode === 'code' ? { agent: request.agent.id } : {}), ...(requestedEffort(request) ? { effort: requestedEffort(request) } : {}) });
       if (sessionCopy) {
         await emitRuntime('run.worktree', {
           branch: sessionCopy.copy.branch,

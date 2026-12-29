@@ -7,6 +7,7 @@
  * Every call streams, including the ones that only want the end: Node's fetch gives up after 300 s without response
  * headers, and a local model can take longer than that to finish a reply.
  */
+import { thinkWire } from './effort';
 import { prepareLocalModel } from '@/lib/local-models/prepare';
 import { openAiBaseUrl, serverRoot } from '@/lib/local-models/runtimes';
 import { resolveMaxTokens } from './maxTokens';
@@ -215,6 +216,8 @@ export class OllamaProvider implements Provider {
       // Only when the person turned thinking off, or a schema holds the shape: qwen3:4b writes its reasoning into the
       // answer when told not to think (live, 25 Dec 2026), so it is never switched off on the harness's own account.
       ...(facts.model?.thinking && (this.cfg.thinking === false || format) ? { think: false } : {}),
+      // A level the person picked (effort.ts). Not with a schema, which needs the reasoning off, nor when the local setting is off.
+      ...(facts.model?.thinking && !format && this.cfg.thinking !== false && params.thinking !== 'off' ? thinkWire(params.model, params.effort) : {}),
     };
 
     let res: Response;

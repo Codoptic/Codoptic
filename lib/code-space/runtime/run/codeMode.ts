@@ -1,4 +1,5 @@
 import { CheckAhead } from '../independentTests/ahead';
+import { runEffortFor } from '../runEffort';
 import { redactSecretText } from '@/lib/security/secrets';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
 import { isMacControlOn } from '@/lib/mac-control/helper';
@@ -491,7 +492,7 @@ async function runCode(
     contextWindow: request.localContextWindow,
     thinking: request.thinking,
   };
-  if (request.thinking) ctx.thinking = 'on';
+  Object.assign(ctx, runEffortFor(request));
   const env = await loadEnvironmentContract(root);
   const loopOptions: CodeAgentLoopOptions = {
     session,

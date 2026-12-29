@@ -1,3 +1,4 @@
+import type { EffortLevel } from './effort';
 export type ProviderId =
   | 'freerouter'
   | 'openai'
@@ -127,6 +128,11 @@ export interface ChatWithToolsParams {
    * 'on' lets it think even where a provider turns thinking off to save time: for a judgement, where being right is worth the wait.
    */
   thinking?: 'off' | 'on';
+  /**
+   * How hard the model thinks, when the run set a level (see effort.ts). Not sent with thinking 'off', so the silent-thinking
+   * retry and the other thinking-off turns keep their behaviour.
+   */
+  effort?: EffortLevel;
   /** With thinking 'on': after this long without a word, the reply is asked for again without thinking. */
   silentThinkingMs?: number;
   /**

@@ -1,4 +1,5 @@
 import { isProgressEvent } from './types';
+import { EFFORT_LABELS, effortRefusedBy, rememberEffortRefusal, type EffortLevel } from './effort';
 import { OpenAIProvider } from './openai';
 import { AnthropicProvider } from './anthropic';
 import { GeminiProvider } from './gemini';
@@ -290,6 +291,8 @@ type StreamTurnOptions = {
   silentThinkingMs?: number;
   /** See ChatWithToolsParams.asksAgain. */
   asksAgain?: boolean;
+  /** See ChatWithToolsParams.effort. */
+  effort?: EffortLevel;
   /** See ChatWithToolsParams.begin. */
   begin?: string;
   /** See ChatWithToolsParams.promptCacheKey. */
@@ -371,6 +374,8 @@ async function* liveChatTurnWithToolsStream(
     ...(opts.asksAgain ? { asksAgain: true } : {}),
     ...(opts.begin ? { begin: opts.begin } : {}),
     ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
+    // Off sends nothing, and a model that refused the level once is not sent it again (see withEffortFallback).
+    ...(opts.effort && opts.effort !== 'off' && !effortRefusedBy(session.id, session.model) ? { effort: opts.effort } : {}),
   };
   // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
   const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);
@@ -379,7 +384,7 @@ async function* liveChatTurnWithToolsStream(
     retryBudget.take();
     let emitted = false;
     try {
-      for await (const event of provider.chatWithToolsStream(params)) {
+      for await (const event of withEffortFallback(session, params, (p) => provider.chatWithToolsStream!(p))) {
         if (!isProgressEvent(event)) emitted = true;
         yield names.decodeEvent(event);
       }
@@ -401,6 +406,36 @@ async function* liveChatTurnWithToolsStream(
   const turn = await chatTurnWithTools(session, messages, tools, { ...opts, retryBudget, usage: false });
   if (turn.text) yield { type: 'text_delta', delta: turn.text };
   yield { type: 'final', turn };
+}
+
+/**
+ * Sends the effort level. A provider that refuses it with a 400, before any answer has started, gets the same turn once more
+ * without it, and that model is not sent the level again. The refusal is kept only when that retry works, so an unrelated 400
+ * is not held against the model.
+ */
+async function* withEffortFallback<P extends { effort?: EffortLevel }>(
+  session: ProviderSession,
+  params: P,
+  run: (p: P) => AsyncIterable<ChatWithToolsStreamEvent>,
+): AsyncGenerator<ChatWithToolsStreamEvent> {
+  if (!params.effort) {
+    yield* run(params);
+    return;
+  }
+  let emitted = false;
+  try {
+    for await (const event of run(params)) {
+      if (!isProgressEvent(event)) emitted = true;
+      yield event;
+    }
+    return;
+  } catch (err) {
+    if (emitted || (err as { name?: string })?.name === 'AbortError' || (err as { status?: number })?.status !== 400) throw err;
+  }
+  yield { type: 'status', message: `${session.model} does not take the ${EFFORT_LABELS[params.effort].toLowerCase()} effort setting; asking it without.` };
+  const { effort: _dropped, ...withoutEffort } = params;
+  yield* run(withoutEffort as P);
+  rememberEffortRefusal(session.id, session.model);
 }
 
 function cooldownKey(session: ProviderSession): string {

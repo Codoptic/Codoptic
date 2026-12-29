@@ -69,7 +69,7 @@ describe('a new session on the phone', () => {
     expect(labelled('Branch: main')).toBeTruthy();
     type(box(), 'Fix the cart');
     await submit();
-    expect(startOf()).toEqual({ requestId: expect.any(String), project: 'p1', prompt: 'Fix the cart', mode: 'code' });
+    expect(startOf()).toEqual({ requestId: expect.any(String), project: 'p1', prompt: 'Fix the cart', mode: 'code', effort: 'off' });
     expect(started).toHaveBeenCalledWith('run-1');
   });
 

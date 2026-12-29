@@ -1,4 +1,5 @@
 import { checkVerdict, faultLines, faultsForAgent, independentRound, requestText, RUN_ROUNDS } from '../independentTests/round';
+import { runEffortFor } from '../runEffort';
 import { hashContent } from '../patchReview';
 import { keepProposals, proposalsToRevert, wasOnlyProposed } from '../keepProposals';
 import { isTestPath } from '../completionEvidence';
@@ -766,7 +767,7 @@ export async function resumeValidation(
     artifacts: new Map(),
     checkpoints: [],
     contextLedger: new ContextLedger(runId),
-    ...(request.thinking ? { thinking: 'on' as const } : {}),
+    ...runEffortFor(request),
     browser: new BrowserController(),
     registry: createDefaultToolRegistry(),
     permission: new PermissionManager(),
@@ -808,6 +809,7 @@ export async function resumeValidation(
     endpoint: credentials.endpoint,
     apiKey: credentials.apiKey || 'local',
     thinking: request.thinking,
+    ...(runEffortFor(request).effort ? { effort: runEffortFor(request).effort } : {}),
   };
   const loopOptions = resumeLoopOptions({ session, budget, signal, spend: ctx.spendMeter, root, sessionId: record.sessionId });
   const subagentRunner = new SubagentRunner(ctx, session, projectId);
