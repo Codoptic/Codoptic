@@ -24,7 +24,8 @@ import { AgentList, AgentModelList, ModeList, ModelList, MODES, ROW, shortModel,
 import { useSuggest } from './Suggest';
 import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
 import { APP_COMMANDS, parseAppCommand } from '@/lib/code-space/client/appCommands';
-import { startPhoneReview } from './ReviewSheet';
+import { startPhoneAudit, startPhoneReview } from './ReviewSheet';
+import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
 import { DebugDialog, EvalReviewDialog, KeybindingsDialog, SandboxDialog } from '@/components/code-space/CommandDialogs';
 import { useVisibleView, visibleStyle } from './viewport';
 
@@ -144,11 +145,29 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
       forget();
       return;
     }
+    const audit = parseAuditCommand(words);
+    if (audit) {
+      if ('error' in audit) {
+        setError(audit.error);
+        return;
+      }
+      setSending(words);
+      setError(null);
+      const started = await startPhoneAudit({ projectId: project.id, scope: audit.scope });
+      setSending(null);
+      if ('id' in started) {
+        onSaid({ ok: true, said: 'The audit is running. Its report is in Reviews.' });
+        onReview?.(started.id);
+        setText('');
+        forget();
+      } else setError(started.error);
+      return;
+    }
     const review = parseReviewCommand(words);
     if (review && !pictures.items.length && !files.items.length) {
       setSending(words);
       setError(null);
-      const started = await startPhoneReview({ projectId: project.id, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(setup.model ? { model: setup.model } : {}) });
+      const started = await startPhoneReview({ projectId: project.id, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(review.fix ? { fix: true as const } : {}), ...(setup.model ? { model: setup.model } : {}) });
       setSending(null);
       if ('id' in started) {
         onSaid({ ok: true, said: 'The review is running.' });

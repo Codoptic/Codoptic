@@ -11,6 +11,8 @@ import { Button, Dialog, IconButton } from '@/components/ui';
 import { APP_COMMANDS, INIT_REQUEST, cdRequest, loopRequest, parseAppCommand, simplifyRequest, subtaskRequest } from '@/lib/code-space/client/appCommands';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
+import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
+import { startPhoneAudit } from './ReviewSheet';
 import { ReviewSheet, startPhoneReview } from './ReviewSheet';
 import { AgentsDialog, DebugDialog, EvalReviewDialog, HooksDialog, KeybindingsDialog, SandboxDialog, StatusDialog } from '@/components/code-space/CommandDialogs';
 import { isLimited } from '@/lib/code-space/goalLimit';
@@ -275,10 +277,26 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
   };
   const say = async () => {
+    const audit = parseAuditCommand(text);
+    if (audit && run?.projectId) {
+      if ('error' in audit) {
+        setError(audit.error);
+        return;
+      }
+      setError(null);
+      const started = await startPhoneAudit({ projectId: run.projectId, scope: audit.scope });
+      if ('id' in started) {
+        onSaid({ ok: true, said: 'The audit is running. Its report is in Reviews.' });
+        setReviewId(started.id);
+      } else setError(started.error);
+      setText('');
+      forget();
+      return;
+    }
     const review = parseReviewCommand(text);
     if (review && run?.projectId && !pictures.items.length && !attached.items.length) {
       setError(null);
-      const started = await startPhoneReview({ projectId: run.projectId, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(run.model ? { model: run.model } : {}) });
+      const started = await startPhoneReview({ projectId: run.projectId, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(review.fix ? { fix: true as const } : {}), ...(run.model ? { model: run.model } : {}) });
       if ('id' in started) {
         onSaid({ ok: true, said: 'The review is running.' });
         setReviewId(started.id);

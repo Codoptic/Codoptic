@@ -6,7 +6,7 @@ import { FREE_ROUTER_MODELS, NVIDIA_MODELS, getProviderDefaultModel } from '@/li
 import { getApiKey } from '@/components/code-space/workspace/helpers';
 import { useDiagramStore } from '@/lib/state/store';
 import { Button, Field, IconButton, field } from '@/components/ui';
-import { startComparison, startReview, type ModelChoice, type ProjectChoice } from './runsApi';
+import { startAudit, startComparison, startReview, type ModelChoice, type ProjectChoice } from './runsApi';
 
 /** The model settings already chosen in the app: provider, key and endpoint. Only the model name is picked here. */
 export function useModelSettings() {
@@ -41,6 +41,46 @@ interface FormProps {
   onStarted: () => void;
 }
 
+/** A security audit of a project, or of the folders named in it. Answers with the audit id, and runs in the background. */
+export function AuditForm({ projects, onStarted }: FormProps) {
+  const settings = useModelSettings();
+  const [projectId, setProjectId] = useState('');
+  const [folders, setFolders] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const project = projects.find((item) => item.id === projectId) ?? projects[0];
+
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!project) return;
+    const scope = [...new Set(folders.split(/[\s,]+/).map((item) => item.trim().replace(/\/+$/, '')).filter(Boolean))];
+    setBusy(true);
+    setError(null);
+    const started = await startAudit({ projectRoot: project.rootPath, projectName: project.name, scope, model: settings.target(settings.chosen) });
+    setBusy(false);
+    if (started.ok) onStarted();
+    else setError(started.error);
+  };
+
+  return (
+    <form onSubmit={submit} className="space-y-4" aria-label="Security audit">
+      <div className="grid gap-3 md:grid-cols-2">
+        <ProjectSelect projects={projects} value={project?.id ?? ''} onChange={setProjectId} />
+        <Field label="Folders to audit (optional)">
+          <input className={field} placeholder="Whole project" value={folders} onChange={(e) => setFolders(e.target.value)} />
+        </Field>
+      </div>
+      <p className="text-[13px] text-ink-400">The audit reads the files in parts: entry points, auth, input, secrets, dependencies, shell and file access, and outbound requests. Each finding is checked before you see it. It says what it did not look at.</p>
+      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      <div className="flex justify-end">
+        <Button tone="go" filled type="submit" disabled={busy || !project}>
+          {busy ? 'Starting…' : 'Start audit'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function ReviewForm({ projects, onStarted }: FormProps) {
   const settings = useModelSettings();
   const listId = useId();
@@ -50,6 +90,7 @@ export function ReviewForm({ projects, onStarted }: FormProps) {
   const [model, setModel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [fix, setFix] = useState(false);
   const project = projects.find((item) => item.id === projectId) ?? projects[0];
 
   const submit = async (event: FormEvent) => {
@@ -61,7 +102,7 @@ export function ReviewForm({ projects, onStarted }: FormProps) {
     setBusy(true);
     setError(null);
     const source = kind === 'uncommitted' ? { kind } : kind === 'branch' ? { kind, branch: ref.trim() } : { kind, number };
-    const started = await startReview({ projectRoot: project.rootPath, projectName: project.name, source, model: settings.target(model ?? settings.chosen) });
+    const started = await startReview({ projectRoot: project.rootPath, projectName: project.name, source, model: settings.target(model ?? settings.chosen), ...(fix ? { fix: true as const } : {}) });
     setBusy(false);
     if (started.ok) onStarted();
     else setError(started.error);
@@ -88,6 +129,10 @@ export function ReviewForm({ projects, onStarted }: FormProps) {
         </Field>
         <datalist id={listId}>{settings.suggestions.map((name) => <option key={name} value={name} />)}</datalist>
       </div>
+      <label className="ui-target inline-flex min-h-9 cursor-pointer items-center gap-2 text-[13px] text-ink-300">
+        <input type="checkbox" checked={fix} onChange={(event) => setFix(event.target.checked)} className="h-4 w-4 accent-accent-cool" />
+        Fix the ticked findings when the review ends
+      </label>
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end">
         <Button tone="go" filled type="submit" disabled={busy || !project}>

@@ -76,6 +76,15 @@ export interface Finding {
   suggestion?: string;
   ruling: 'real' | 'dismissed' | 'unchecked';
   reason?: string;
+  /** Unticked for Fix: a nit or a ruled-out finding starts so. */
+  unticked?: boolean;
+  fixStatus?: 'fixed' | 'not_fixed' | 'already_fine';
+  fixReason?: string;
+  evidence?: string;
+  part?: string;
+  key?: string;
+  dismissed?: { reason: string; at: number };
+  change?: 'new' | 'still';
 }
 
 export interface BoardReview {
@@ -91,6 +100,15 @@ export interface BoardReview {
   reviewers: { asked: number; answered: number };
   findings: Finding[];
   error?: string;
+  fix?: { state: 'working' | 'done' | 'failed'; error?: string; indexes: number[] };
+  audit?: AuditView;
+}
+
+export interface AuditView {
+  scope: string[];
+  parts: Array<{ id: string; name: string; state: 'waiting' | 'working' | 'done' | 'failed'; files: number; note?: string }>;
+  notLookedAt: string[];
+  gone: Array<{ key: string; title: string; file: string; severity: 'high' | 'medium' | 'low'; part?: string }>;
 }
 
 export interface Board {
@@ -145,8 +163,18 @@ export const approveCall = (callId: string, scope: 'once' | 'session') => call(`
 export const refuseCall = (callId: string) => call(`/api/code-space/tool-calls/${id(callId)}/reject`, post({ reason: 'Refused on the Runs page' }));
 export const stopRun = (runId: string) => call(`/api/code-space/runs/${id(runId)}/cancel`, post());
 export const changeWake = (sessionId: string, action: 'wake' | 'cancel') => call('/api/code-space/wakes', post({ sessionId, do: action }));
-export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice; focus?: 'security' }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
+export const startReview = (body: { projectRoot: string; projectName: string; source: unknown; model: ModelChoice; focus?: 'security'; fix?: true; sessionId?: string }) => call<{ id: string }>('/api/code-space/reviews', { ...post(body), timeoutMs: 120_000 });
 export const stopReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { method: 'DELETE' });
+/** Starts one coding run that fixes the findings left ticked. */
+export const startReviewFix = (reviewId: string) => call<{ runId: string }>(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ fix: true }) });
+/** Starts a security audit of the project, or of the folders named in it. */
+export const startAudit = (body: { projectRoot: string; projectName: string; scope: string[]; model: ModelChoice }) => call<{ id: string }>('/api/code-space/audits', { ...post(body), timeoutMs: 120_000 });
+/** Carries a stopped or interrupted audit on from the parts it has not finished. */
+export const resumeAudit = (reviewId: string, model: ModelChoice) => call<{ id: string }>(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ resume: true, model }) });
+/** Dismisses one finding of an audit, with the reason. It stays dismissed for the next audit of the project. */
+export const dismissAuditFinding = (reviewId: string, finding: number, reason: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ dismiss: finding, reason }) });
+/** Ticks or unticks one finding for Fix, by its place in the list. */
+export const setReviewTicked = (reviewId: string, finding: number, ticked: boolean) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ finding, ticked }) });
 export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });
 export const readTryDiff = (comparisonId: string, index: number) => call<{ diff: string; cut: boolean }>(`/api/code-space/comparisons/${id(comparisonId)}?try=${index}`);
 export const actOnComparison = (comparisonId: string, body: { action: 'stop' } | { action: 'discard' } | { action: 'keep'; try: number }) => call(`/api/code-space/comparisons/${id(comparisonId)}`, post(body));

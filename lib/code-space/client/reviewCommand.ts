@@ -3,7 +3,7 @@ export type ReviewRequest = (
   | { kind: 'uncommitted' }
   | { kind: 'branch'; branch: string; base?: string }
   | { kind: 'pull_request'; number: number }
-) & { focus?: 'security' };
+) & { focus?: 'security'; fix?: true };
 
 const REVIEW_COMMANDS = new Set(['/review', '/code-review', '/security-review']);
 
@@ -15,11 +15,17 @@ export function parseReviewCommand(input: string): ReviewRequest | null {
   const focus = command === '/security-review' ? { focus: 'security' as const } : {};
   let base: string | undefined;
   let stack = false;
+  let fix = false;
   const words: string[] = [];
   for (let i = 0; i < rest.length; i++) {
     if (rest[i] === '--stack') {
       if (stack) return null;
       stack = true;
+      continue;
+    }
+    if (rest[i] === '--fix') {
+      if (fix) return null;
+      fix = true;
       continue;
     }
     if (rest[i] === '--base') {
@@ -34,11 +40,12 @@ export function parseReviewCommand(input: string): ReviewRequest | null {
   }
   if (words.length > 1) return null;
   if (stack && !base) return null;
+  const extra = fix ? { fix: true as const } : {};
   const target = words[0];
-  if (!target) return base || stack ? null : { kind: 'uncommitted', ...focus };
+  if (!target) return base || stack ? null : { kind: 'uncommitted', ...focus, ...extra };
   const number = /^#?(\d+)$/.exec(target)?.[1];
-  if (number) return base ? null : { kind: 'pull_request', number: Number(number), ...focus };
-  return { kind: 'branch', branch: target, ...(base ? { base } : {}), ...focus };
+  if (number) return base ? null : { kind: 'pull_request', number: Number(number), ...focus, ...extra };
+  return { kind: 'branch', branch: target, ...(base ? { base } : {}), ...focus, ...extra };
 }
 
 /** The change to review, without the security focus that travels beside it. */
