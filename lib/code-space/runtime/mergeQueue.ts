@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { defaultChecks } from './mergeConflictScreen';
+import { runProjectChecks, type CheckContext, type CheckOutcome } from './copyChecks';
 import { gitIn, unmergedPaths } from './mergeFiles';
 import { operationIn } from './mergeSession';
 import { copyIdFor, copyInUse, copyRecordFor, currentBranch, mergeSessionCopy, sessionCopyStatus } from './sessionCopy';
@@ -15,7 +15,7 @@ import { removeWorktree, worktreePath } from './worktreeManager';
  */
 
 export type QueueStatus = 'waiting' | 'running' | 'merged' | 'held' | 'skipped';
-export type HoldKind = 'conflict' | 'checks' | 'in_use' | 'missing' | 'dependency' | 'other';
+export type HoldKind = 'conflict' | 'checks' | 'approval' | 'in_use' | 'missing' | 'dependency' | 'other';
 
 export interface QueueItem {
   /** The copy's id (the conversation's copy id). */
@@ -27,6 +27,16 @@ export interface QueueItem {
   hold?: HoldKind;
   /** What happened and the next step, in plain words. */
   reason?: string;
+  /** The last lines of a failed check. */
+  failure?: { command: string; lines: string[] };
+  /** A command that needs the person's OK before it runs. */
+  pending?: string;
+  /** Commands the person has said yes to. */
+  approved?: string[];
+  /** The person chose to merge without the checks passing (asked once in the screen). */
+  skipChecks?: boolean;
+  /** What the checks said when they passed or were already failing on the target branch. */
+  checkNote?: string;
   addedAt: number;
   updatedAt: number;
 }
@@ -42,10 +52,50 @@ export type QueueRun = { ok: true; merged: string[]; held: string[]; waitingFor?
 
 export interface QueueDeps {
   inUse: (root: string, sessionId: string) => Promise<boolean>;
-  checks: (dir: string, changed: string[]) => Promise<{ ok: boolean; output: string }>;
+  checks: (dir: string, changed: string[], ctx: CheckContext) => Promise<CheckOutcome>;
 }
 
-export const defaultQueueDeps: QueueDeps = { inUse: copyInUse, checks: defaultChecks };
+const tipOfFolder = (dir: string): string => (gitIn(dir, ['rev-parse', 'HEAD']).stdout ?? '').trim();
+
+export const defaultQueueDeps: QueueDeps = {
+  inUse: copyInUse,
+  checks: (dir, changed, ctx) => runProjectChecks(dir, changed, ctx, tipOfFolder(dir)),
+};
+
+/** What the queue is doing in this project right now: the copy, and the check command that is running. Not saved. */
+const progress = new Map<string, { title: string; command?: string }>();
+const stops = new Map<string, AbortController>();
+export const queueProgress = (root: string) => progress.get(root) ?? null;
+
+/** Stops the check that is running. The copy is held, so the person can retry it. */
+export function stopQueue(root: string): { ok: true } | { ok: false; reason: string } {
+  const controller = stops.get(root);
+  if (!controller) return { ok: false, reason: 'Nothing is running in the queue.' };
+  controller.abort();
+  return { ok: true };
+}
+
+/** Sets a copy's check command to run once the person has named it. Nothing runs until they do. */
+export function approveCheck(root: string, id: string, command: string): { ok: true } | { ok: false; reason: string } {
+  const state = readQueue(root);
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return { ok: false, reason: 'That copy is not in the queue.' };
+  if (item.pending !== command) return { ok: false, reason: `The queue is not waiting for a yes to run ${command}.` };
+  state.items = state.items.map((entry) => (entry.id !== id ? entry : { ...entry, approved: [...(entry.approved ?? []), command], pending: undefined, status: 'waiting', hold: undefined, reason: undefined, updatedAt: Date.now() }));
+  writeQueue(root, state);
+  return { ok: true };
+}
+
+/** Merges a held copy without its checks, once the person has confirmed it. A conflict still holds it. */
+export function mergeAnyway(root: string, id: string): { ok: true } | { ok: false; reason: string } {
+  const state = readQueue(root);
+  const item = state.items.find((entry) => entry.id === id);
+  if (!item) return { ok: false, reason: 'That copy is not in the queue.' };
+  if (item.status !== 'held' || item.hold !== 'checks') return { ok: false, reason: 'Only a copy held by a failed check can be merged anyway.' };
+  state.items = state.items.map((entry) => (entry.id !== id ? entry : { ...entry, skipChecks: true, status: 'waiting', hold: undefined, reason: undefined, updatedAt: Date.now() }));
+  writeQueue(root, state);
+  return { ok: true };
+}
 
 const FILE = 'merge-queue.json';
 /** Projects with a run in progress in this process: a second run in the same project waits its turn by refusing. */
@@ -155,7 +205,9 @@ function updateFolder(root: string, sessionId: string, branch: string): { dir: s
 }
 
 /** Brings the copy's branch up to the project's branch, and runs the checks in the copy. Returns why it stopped, if it did. */
-async function updateCopy(root: string, item: QueueItem, from: string, deps: QueueDeps): Promise<{ ok: true } | { ok: false; hold: HoldKind; reason: string; cleanup: () => void }> {
+type UpdateOutcome = { ok: true; note?: string } | { ok: false; hold: HoldKind; reason: string; cleanup: () => void; failure?: { command: string; lines: string[] }; pending?: string };
+
+async function updateCopy(root: string, item: QueueItem, from: string, deps: QueueDeps): Promise<UpdateOutcome> {
   const folder = updateFolder(root, item.sessionId, item.branch);
   if ('problem' in folder) return { ok: false, hold: 'other', reason: `${folder.problem} Nothing was merged.`, cleanup: () => undefined };
   const cleanup = () => {
@@ -180,10 +232,37 @@ async function updateCopy(root: string, item: QueueItem, from: string, deps: Que
     }
   }
   const changed = (gitIn(dir, ['diff', '--name-only', `${from}...${item.branch}`]).stdout ?? '').split('\n').filter(Boolean);
-  const checked = await deps.checks(dir, changed);
-  if (!checked.ok) return { ok: false, hold: 'checks', reason: `The checks fail in ${item.branch} after it was brought up to date with ${from}, so it was not merged. Fix them on the conflict screen or let the agent fix them, then retry.`, cleanup: () => undefined };
-  cleanup();
-  return { ok: true };
+  // The person chose to merge anyway (asked once): the update above still happened, the checks do not run.
+  if (item.skipChecks) {
+    cleanup();
+    return { ok: true, note: 'Merged without running the checks, as you asked.' };
+  }
+  const controller = new AbortController();
+  stops.set(root, controller);
+  progress.set(root, { title: item.title });
+  let checked: CheckOutcome;
+  try {
+    checked = await deps.checks(dir, changed, { root, approved: item.approved ?? [], signal: controller.signal, onStart: (command) => progress.set(root, { title: item.title, command }) });
+  } finally {
+    stops.delete(root);
+    progress.delete(root);
+  }
+  const none = () => undefined;
+  switch (checked.status) {
+    case 'passed':
+    case 'none':
+    case 'preexisting':
+      cleanup();
+      return { ok: true, note: checked.note };
+    case 'needs_approval':
+      return { ok: false, hold: 'approval', reason: `Needs your OK to run ${checked.command}. Nothing was run. Run it to let the queue check this copy.`, pending: checked.command, cleanup: none };
+    case 'failed':
+      return { ok: false, hold: 'checks', reason: `${checked.note} The last lines are below. Retry after you have fixed it, let the agent fix it, or merge anyway.`, failure: { command: checked.command, lines: checked.lines }, cleanup: none };
+    case 'timed_out':
+      return { ok: false, hold: 'checks', reason: `${checked.command} ran longer than 5 minutes, so it was stopped. Retry, or merge anyway.`, cleanup: none };
+    case 'stopped':
+      return { ok: false, hold: 'other', reason: 'The checks were stopped before they finished. Retry to run them again.', cleanup: none };
+  }
 }
 
 /** One copy: depends-on check, in-use check, update, checks, merge. Sets the item's new status. */
@@ -198,9 +277,9 @@ async function mergeOne(root: string, item: QueueItem, state: QueueState, deps: 
   }
   if (await deps.inUse(root, item.sessionId)) return hold('in_use', 'A run is still working in this copy. Try again when it has finished.');
   const updated = await updateCopy(root, item, record.from, deps);
-  if (!updated.ok) return { ...hold(updated.hold, updated.reason) };
+  if (!updated.ok) return { ...hold(updated.hold, updated.reason), failure: updated.failure, pending: updated.pending };
   const merged = mergeSessionCopy(root, item.sessionId, { keepOnConflict: true });
-  if (merged.ok) return { ...item, status: 'merged', hold: undefined, reason: `Merged into ${merged.into}.`, updatedAt: now };
+  if (merged.ok) return { ...item, status: 'merged', hold: undefined, reason: `Merged into ${merged.into}.`, checkNote: updated.note, failure: undefined, pending: undefined, updatedAt: now };
   if (merged.open) return hold('conflict', `These files conflict with ${record.from}: ${(merged.conflicts ?? []).join(', ')}. Open the conflict screen to settle them, let the agent fix them, or skip this copy. The queue goes on with the others.`);
   return hold('other', `${merged.reason} The copy is held; retry it after you have fixed this, or skip it.`);
 }

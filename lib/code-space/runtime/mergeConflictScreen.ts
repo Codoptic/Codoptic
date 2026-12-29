@@ -1,4 +1,5 @@
-import { syntaxCheckChangedFiles } from './validationRunner';
+import { runProjectChecks } from './copyChecks';
+import { gitIn } from './mergeFiles';
 import { askToResolveCopy } from './copyResolve';
 import { copyRecordFor, copyMergeId } from './sessionCopy';
 import { worktreePath } from './worktreeManager';
@@ -21,17 +22,23 @@ export type ScreenRequest =
   | { action: 'agent' };
 
 export interface ScreenDeps {
-  /** The project's checks on the files (the copy's or the folder's). */
-  checks: (dir: string, changed: string[]) => Promise<{ ok: boolean; output: string }>;
+  /** The project's own checks on the files, run in the copy (or the folder). */
+  checks: (dir: string, changed: string[], ctx: { root: string }) => Promise<{ ok: boolean; output: string }>;
   /** Hands the rest to the conversation. */
   agent: (root: string, sessionId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
 }
 
-/** The project's own checks on the changed files: the syntax check the run uses. A run with nothing it checks passes. */
-export async function defaultChecks(dir: string, changed: string[]): Promise<{ ok: boolean; output: string }> {
-  const result = await syntaxCheckChangedFiles(dir, `conflict-${Date.now()}`, changed);
-  if (!result) return { ok: true, output: 'No changed file has a syntax check.' };
-  return { ok: result.status !== 'failed', output: result.output.slice(-4_000) };
+/**
+ * The project's own checks, run in the folder before a merge is finished (the copy's scratch, or the project folder). A command
+ * that needs the person's OK is not run here; the finish says which one, and the queue can run it once they say yes.
+ */
+export async function defaultChecks(dir: string, changed: string[], ctx: { root: string }): Promise<{ ok: boolean; output: string }> {
+  const tip = (gitIn(dir, ['rev-parse', 'HEAD']).stdout ?? '').trim();
+  const outcome = await runProjectChecks(dir, changed, { root: ctx.root, approved: [] }, tip);
+  if (outcome.status === 'passed' || outcome.status === 'none' || outcome.status === 'preexisting') return { ok: true, output: outcome.note };
+  if (outcome.status === 'failed') return { ok: false, output: [outcome.note, ...outcome.lines].join('\n') };
+  if (outcome.status === 'needs_approval') return { ok: false, output: `Needs your OK to run ${outcome.command}. Run it from the merge queue first, then finish.` };
+  return { ok: false, output: outcome.status === 'timed_out' ? `${outcome.command} ran longer than 5 minutes.` : 'The checks were stopped.' };
 }
 
 export const defaultDeps: ScreenDeps = { checks: defaultChecks, agent: askToResolveCopy };
@@ -79,7 +86,7 @@ export async function runScreen(root: string, target: ScreenTarget, request: Scr
     }
     case 'continue': {
       const changed = unmergedPaths(dir);
-      const checks = () => deps.checks(dir, changed);
+      const checks = () => deps.checks(dir, changed, { root });
       if (target.kind === 'copy' && scratch) {
         const finished = await finishCopyMerge(root, target.sessionId, checks);
         if (!finished.ok) return { ok: false, reason: finished.reason, operation: state.operation, labels: state.labels, files: state.files };
