@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { ExternalLink, ListChecks, Square } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { webAddress } from '@/lib/security/webAddress';
 import { stopReview, type BoardReview, type Finding, type ProjectChoice } from './runsApi';
@@ -20,9 +21,9 @@ function FindingItem({ finding }: { finding: Finding }) {
         {finding.ruling === 'unchecked' && <span className="text-ink-400"> (not checked)</span>}
       </p>
       <p className="font-mono text-[13px] text-ink-400">{finding.file}:{finding.line}</p>
-      <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-200">{finding.problem}</p>
-      {finding.suggestion && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-400">Suggested: {finding.suggestion}</p>}
-      {finding.reason && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-400">Checker: {finding.reason}</p>}
+      <MarkdownRenderer markdown={finding.problem} className="mt-1 text-ink-200" contentClassName="text-[13px] leading-5" />
+      {finding.suggestion && <div className="mt-1 text-[13px] text-ink-400"><span>Suggested: </span><MarkdownRenderer markdown={finding.suggestion} className="inline text-ink-400" contentClassName="text-[13px] leading-5" /></div>}
+      {finding.reason && <div className="mt-1 text-[13px] text-ink-400"><span>Checker: </span><MarkdownRenderer markdown={finding.reason} className="inline text-ink-400" contentClassName="text-[13px] leading-5" /></div>}
     </li>
   );
 }

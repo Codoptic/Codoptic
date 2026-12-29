@@ -42,4 +42,16 @@ describe('a working review', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders a finding as markdown', () => {
+    act(() => root.render(<ul><ReviewItem review={review({
+      state: 'done',
+      stage: 'Finished',
+      findings: [{ title: 'Login', problem: 'The **login** check is missing.', severity: 'high', file: 'src.ts', line: 4, suggestion: 'Add `requireUser`.', ruling: 'real', reason: 'The path skips **auth**.' }],
+    })} busy={null} act={async () => {}} /></ul>));
+    expect(host.querySelectorAll('strong')).toHaveLength(2);
+    expect([...host.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['login', 'auth']);
+    expect(host.querySelector('code')?.textContent).toBe('requireUser');
+    expect(host.textContent).not.toContain('**login**');
+  });
 });

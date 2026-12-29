@@ -41,4 +41,20 @@ describe('a phone review', () => {
       vi.useRealTimers();
     }
   });
+
+  it('renders a finding as markdown', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      review: {
+        ...working,
+        state: 'done',
+        stage: 'Finished',
+        findings: [{ title: 'Login', problem: 'The **login** check is missing.', severity: 'high', file: 'src.ts', line: 4, suggestion: 'Add `requireUser`.', ruling: 'real', reason: 'The path skips **auth**.' }],
+      },
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    act(() => root.render(<ReviewSheet id="rev-1" onClose={() => {}} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect([...document.body.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['login', 'auth']);
+    expect(document.body.querySelector('code')?.textContent).toBe('requireUser');
+    expect(document.body.textContent).not.toContain('**login**');
+  });
 });

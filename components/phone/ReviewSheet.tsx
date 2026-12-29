@@ -4,7 +4,7 @@ import { Square } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Dialog, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
-import { Waiting } from './parts';
+import { Waiting, Words } from './parts';
 
 export interface PhoneFinding {
   title: string;
@@ -76,9 +76,9 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
                 <li key={`${finding.file}:${finding.line}:${index}`} className="py-3">
                   <p className="text-base text-ink-100"><span className={finding.severity === 'high' ? 'font-semibold text-warn' : 'font-semibold'}>{finding.severity}</span> · {finding.title}{finding.ruling === 'unchecked' && <span className="text-ink-400"> (not checked)</span>}</p>
                   <p className="font-mono text-[13px] text-ink-400">{finding.file}:{finding.line}</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-ink-200">{finding.problem}</p>
-                  {finding.suggestion && <p className="mt-1 whitespace-pre-wrap text-sm text-ink-400">Suggested: {finding.suggestion}</p>}
-                  {finding.reason && <p className="mt-1 whitespace-pre-wrap text-sm text-ink-400">Checker: {finding.reason}</p>}
+                  <div className="mt-1 text-sm text-ink-200"><Words text={finding.problem} /></div>
+                  {finding.suggestion && <div className="mt-1 text-sm text-ink-400"><span>Suggested: </span><Words text={finding.suggestion} /></div>}
+                  {finding.reason && <div className="mt-1 text-sm text-ink-400"><span>Checker: </span><Words text={finding.reason} /></div>}
                 </li>
               ))}
             </ul>
