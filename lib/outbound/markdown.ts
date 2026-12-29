@@ -8,6 +8,7 @@ import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
 import { transformHtml } from '@/lib/markdown/html';
+import { markdownParts } from '@/lib/markdown/bounds';
 
 // One tilde means "about" far more often than it means struck out.
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -19,14 +20,31 @@ export const MERMAID_LABEL = 'Mermaid diagram (source)';
 /** A line opening dozens of quotes or lists. The parser takes seconds over thousands of them before it gives up. */
 const PILED_UP = new RegExp(`^(?:[ \\t]*(?:>|[-+*][ \\t]|\\d{1,9}[.)][ \\t])){${MAX_DEPTH}}`, 'm');
 
-/** Never fails: text the parser cannot take is one paragraph of itself. */
+/** The Markdown of each part, parsed on its own, with the message position where that part begins. Plain parts have none. */
+export function parseParts(source: string): Array<{ start: number; tree: Root }> {
+  return markdownParts(source).flatMap((part) => (part.kind === 'plain' ? [] : [{ start: part.start, tree: parser.parse(part.text) }]));
+}
+
+/**
+ * Never fails: text the parser cannot take is one paragraph of itself. A long message is parsed in parts (lib/markdown/bounds.ts),
+ * so the cost stays bounded; a part too costly to parse is one paragraph of its own words, never dropped.
+ */
 export function parseMarkdown(source: string): Root {
   try {
-    if (PILED_UP.test(source)) throw new Error('Nested too deeply.');
-    const tree = parser.parse(source);
-    keepIntrawordStarsLiteral(tree, source);
-    transformHtml(tree, false);
-    return normalise(tree, source);
+    const children: RootContent[] = [];
+    for (const part of markdownParts(source)) {
+      if (part.kind === 'plain') {
+        children.push({ type: 'paragraph', children: [{ type: 'text', value: part.text }] });
+        continue;
+      }
+      if (PILED_UP.test(part.text)) throw new Error('Nested too deeply.');
+      const tree = parser.parse(part.text);
+      keepIntrawordStarsLiteral(tree, part.text);
+      children.push(...normalise(tree, part.text).children);
+    }
+    const root: Root = { type: 'root', children };
+    transformHtml(root, false);
+    return root;
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
   }

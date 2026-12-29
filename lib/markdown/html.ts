@@ -46,43 +46,49 @@ function tokensOf(value: string): Token[] {
   return tokens;
 }
 
-/** Pairs opening and closing tags; an unpaired tag is its characters. */
-function group(tokens: Token[], blockParent: boolean): Node[] {
+/** Deeper nesting than this is shown as characters: it bounds the recursion, and no answer nests tags this deep. */
+const MAX_DEPTH = 64;
+
+/**
+ * For each opening tag, the index of its closing tag, or -1. One pass, with a stack per tag name, so the cost grows with
+ * the length of the text and not with its square. A close with no open is left unpaired.
+ */
+function matchTags(tokens: Token[]): Int32Array {
+  const match = new Int32Array(tokens.length).fill(-1);
+  const open = new Map<string, number[]>();
+  tokens.forEach((token, index) => {
+    if (token.kind === 'open') {
+      const stack = open.get(token.name) ?? [];
+      stack.push(index);
+      open.set(token.name, stack);
+    } else if (token.kind === 'close') {
+      const opened = open.get(token.name)?.pop();
+      if (opened !== undefined) match[opened] = index;
+    }
+  });
+  return match;
+}
+
+/** Builds the nodes of tokens[start, end). An opening tag whose close lies outside this range is its characters. */
+function build(tokens: Token[], match: Int32Array, start: number, end: number, depth: number): Node[] {
   const out: Node[] = [];
-  for (let i = 0; i < tokens.length; i += 1) {
+  for (let i = start; i < end; i += 1) {
     const token = tokens[i]!;
-    if (token.kind === 'node') {
-      out.push(token.node);
-    } else if (token.kind === 'text') {
-      out.push({ type: 'text', value: token.value });
-    } else if (token.kind === 'void') {
-      out.push({ type: 'break' });
-    } else if (token.kind === 'open') {
-      let depth = 0;
-      let close = -1;
-      for (let j = i + 1; j < tokens.length; j += 1) {
-        const other = tokens[j]!;
-        if (other.kind === 'open' && other.name === token.name) depth += 1;
-        if (other.kind === 'close' && other.name === token.name) {
-          if (depth === 0) {
-            close = j;
-            break;
-          }
-          depth -= 1;
-        }
-      }
-      if (close < 0) {
-        out.push({ type: 'text', value: token.raw });
-      } else {
-        const children = group(tokens.slice(i + 1, close), blockParent);
-        out.push({ type: 'htmlElement', data: { hName: token.name }, children });
-        i = close;
-      }
+    if (token.kind === 'node') out.push(token.node);
+    else if (token.kind === 'text') out.push({ type: 'text', value: token.value });
+    else if (token.kind === 'void') out.push({ type: 'break' });
+    else if (token.kind === 'open' && match[i]! >= 0 && match[i]! < end && depth < MAX_DEPTH) {
+      out.push({ type: 'htmlElement', data: { hName: token.name }, children: build(tokens, match, i + 1, match[i]!, depth + 1) });
+      i = match[i]!;
     } else {
       out.push({ type: 'text', value: token.raw });
     }
   }
   return out;
+}
+
+function group(tokens: Token[], _blockParent: boolean): Node[] {
+  return build(tokens, matchTags(tokens), 0, tokens.length, 0);
 }
 
 /** Inline allowed elements, text and breaks, collected into paragraphs where the parent holds blocks. */
