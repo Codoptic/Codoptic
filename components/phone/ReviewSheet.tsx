@@ -74,7 +74,7 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
             <ul className="divide-y divide-ink-700 border-y border-ink-700">
               {shown.map((finding, index) => (
                 <li key={`${finding.file}:${finding.line}:${index}`} className="py-3">
-                  <p className="text-base text-ink-100"><span className={finding.severity === 'high' ? 'font-semibold text-warn' : 'font-semibold'}>{finding.severity}</span> · {finding.title}{finding.ruling === 'unchecked' && <span className="text-ink-400"> (not checked)</span>}</p>
+                  <div className="text-base text-ink-100"><span className={finding.severity === 'high' ? 'font-semibold text-warn' : 'font-semibold'}>{finding.severity}</span> · <Words text={finding.title} />{finding.ruling === 'unchecked' && <span className="text-ink-400"> (not checked)</span>}</div>
                   <p className="font-mono text-[13px] text-ink-400">{finding.file}:{finding.line}</p>
                   <div className="mt-1 text-sm text-ink-200"><Words text={finding.problem} /></div>
                   {finding.suggestion && <div className="mt-1 text-sm text-ink-400"><span>Suggested: </span><Words text={finding.suggestion} /></div>}

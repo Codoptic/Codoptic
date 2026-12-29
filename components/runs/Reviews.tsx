@@ -17,7 +17,7 @@ function FindingItem({ finding }: { finding: Finding }) {
   return (
     <li className="border-t border-ink-700 py-2">
       <p className="text-[13px] text-ink-200">
-        <span className={finding.severity === 'high' ? 'font-semibold text-warn' : 'font-semibold'}>{finding.severity}</span> · {finding.title}
+        <span className={finding.severity === 'high' ? 'font-semibold text-warn' : 'font-semibold'}>{finding.severity}</span> · <MarkdownRenderer markdown={finding.title} className="inline text-ink-200" contentClassName="text-[13px] leading-5" />
         {finding.ruling === 'unchecked' && <span className="text-ink-400"> (not checked)</span>}
       </p>
       <p className="font-mono text-[13px] text-ink-400">{finding.file}:{finding.line}</p>
