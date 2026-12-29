@@ -329,10 +329,11 @@ export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> 
   const lenses = pass.lenses ?? LENSES;
   const ruleLine = rule ? ` A rule for this change, from the team: ${rule}` : '';
   const jobs = shares.flatMap((share) => lenses.map((lens) => ({ share, lens })));
-  const found: ReviewFinding[] = [];
+  // By reviewer, not by who answers first: the same review lists its findings in the same order, and keeps the same one of two repeats.
+  const found: ReviewFinding[][] = jobs.map(() => []);
   let lastFailure: unknown;
   let answered = 0;
-  await eachAtMost(jobs, jobs.length, async ({ share, lens }) => {
+  await eachAtMost(jobs, jobs.length, async ({ share, lens }, index) => {
     signal.throwIfAborted();
     try {
       const report = await ask({
@@ -342,7 +343,7 @@ export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> 
       });
       if (!report.findings) return;
       answered += 1;
-      found.push(...report.findings);
+      found[index] = report.findings;
       await pass.onProgress?.({ answered, checking: false, findings: [] });
     } catch (error) {
       if (signal.aborted) throw error;
@@ -351,7 +352,7 @@ export async function reviewShares(pass: ReviewPass): Promise<CheckedFinding[]> 
   });
   // No answer from anyone is not a clean review.
   if (!answered) throw lastFailure ?? new Error('No reviewer gave an answer.');
-  const findings: CheckedFinding[] = withoutRepeats(found).map((item) => ({ ...item, ruling: 'unchecked' as const }));
+  const findings: CheckedFinding[] = withoutRepeats(found.flat()).map((item) => ({ ...item, ruling: 'unchecked' as const }));
   await pass.onProgress?.({ answered, checking: true, findings });
   const groups: number[][] = [];
   for (let at = 0; at < findings.length; at += FINDINGS_PER_CHECKER) groups.push(findings.slice(at, at + FINDINGS_PER_CHECKER).map((_, offset) => at + offset));

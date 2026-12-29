@@ -98,6 +98,20 @@ describe('a review', () => {
     expect(JSON.stringify(result)).not.toContain('sk-secret-value');
   });
 
+  it('lists findings in the order of the reviewers, whoever answers first', async () => {
+    await featureBranch();
+    let turn = 0;
+    const ask: AskReviewer = async ({ tool }) => {
+      if (tool.name !== 'report_findings') return { rulings: [] };
+      const mine = (turn += 1);
+      await new Promise((resolve) => setTimeout(resolve, 90 - mine * 30));
+      return { findings: [finding(mine, `From reviewer ${mine}`)] };
+    };
+    const { review, finished } = await startReview({ projectRoot: repo, projectName: 'p', source: { kind: 'branch', branch: 'feature' }, session }, ask);
+    await finished;
+    expect((await loadReview(review.id))!.findings.map((item) => item.title)).toEqual(['From reviewer 1', 'From reviewer 2', 'From reviewer 3']);
+  });
+
   it('is a failure, not a clean result, when no reviewer answers; and says how many did', async () => {
     await featureBranch();
     const start = (ask: AskReviewer) => startReview({ projectRoot: repo, projectName: 'p', source: { kind: 'branch', branch: 'feature' }, session }, ask);
