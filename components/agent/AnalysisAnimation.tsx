@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Square, X } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { useDiagramStore } from '@/lib/state/store';
 
 const DEFAULT_STAGES: Array<{ id: string; label: string }> = [
@@ -32,6 +33,7 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   const stage = useDiagramStore((s) => s.agentStage);
   const log = useDiagramStore((s) => s.agentLog);
   const [elapsed, setElapsed] = useState(0);
+  const [takingAWhile, setTakingAWhile] = useState(false);
 
   const ended = Boolean(terminalState);
   useEffect(() => {
@@ -48,6 +50,13 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   const activeIdx = current >= 0 ? current : reached.current;
   const latest = log.findLast((entry) => entry.level === 'info')?.message;
   const isTerminal = terminalState !== null && terminalState !== undefined;
+  const progress = `${stage ?? ''}:${latest ?? ''}:${retryNotice?.stage ?? ''}:${retryNotice?.attempt ?? ''}`;
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (ended) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [ended, progress]);
   const estimatedTokens = (() => {
     if (typeof counters?.estimatedTokens === 'number') return counters.estimatedTokens;
     if (stage === 'scan') {
@@ -102,6 +111,9 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
             <div className="text-[13px] text-ink-400">
               {isTerminal ? 'It stopped at the marked step.' : `${elapsed} s so far`}
             </div>
+            {!isTerminal && takingAWhile && (
+              <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>
+            )}
           </div>
           {isTerminal ? <IconButton icon={X} label="Close" onClick={onDismiss} /> : <Button icon={Square} tone="stop" onClick={onCancel}>Stop</Button>}
         </div>
