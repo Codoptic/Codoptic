@@ -20,9 +20,12 @@ export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin'
 
 /** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
 export interface HandedFrom {
+  /** The hand-off's id, shared with the asking Tic's record of it (TicState.handsOut). */
+  id: string;
   /** The Tic that handed it on: where the result goes back. */
   from: string;
   fromName: string;
+  toName: string;
   /** The Tics that have held the task, in order, ending with the one it was handed to. */
   chain: string[];
   /** The asking conversation held private data, so the task and its result stay on this Mac. */
@@ -154,6 +157,8 @@ export interface Approval {
   preview: string;
   why: string;
   canRemember: boolean;
+  /** The hand-off chain the request was made in, so an approved hand-off keeps its loop and hop limits. */
+  chain?: string[];
   createdAt: number;
   expiresAt: number;
   status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed';
@@ -189,6 +194,16 @@ export type RuleKind = Exclude<ActionKind, 'never'>;
 /** Most rules a person may keep. */
 export const POLICY_MAX = 50;
 
+/** A hand-off this Tic is waiting on. Ended by its result, a stop, a removal or a restart; whichever comes first. */
+export interface HandOut {
+  id: string;
+  toId: string;
+  toName: string;
+  task: string;
+  private: boolean;
+  at: number;
+}
+
 export interface TicState {
   memory: MemoryItem[];
   tasks: Task[];
@@ -198,6 +213,8 @@ export interface TicState {
   policy?: PolicyRule[];
   /** Messages sent while busy, in order. Optional so records written before this existed still read. */
   queue?: Queued[];
+  /** Tasks this Tic handed to another of the person's Tics that have not come back yet. Ended exactly once. */
+  handsOut?: HandOut[];
 }
 
 export interface TicSettings {

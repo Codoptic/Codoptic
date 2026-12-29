@@ -51,7 +51,7 @@ export function factsOf(entries: readonly Entry[]): ThreadFacts & { knownAddress
     // A link a page or a mail offered is not one the person chose.
     if (!untrusted) for (const address of entry.addresses ?? []) known.add(address);
   }
-  return { private: entries.some((entry) => entry.private), untrusted, incognito: isPrivateChat(entries), knownAddresses: known, offeredAddresses: offered };
+  return { private: entries.some((entry) => entry.private), untrusted, handed: entries.some((entry) => entry.via === 'tic'), incognito: isPrivateChat(entries), knownAddresses: known, offeredAddresses: offered };
 }
 
 const INTERRUPTED = 'No result: Codoptic stopped before this finished. It may or may not have happened, so check before doing it again.';

@@ -77,6 +77,7 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   const unshown = addressesIn(call.input).filter((address) => !shown.toLowerCase().includes(address));
   const approval: Approval = {
     id: newId('a'), tool: tool.spec.name, kind: action.kind, input: call.input, target: action.target, digest, why: action.why ?? why, canRemember, seen: action.seen,
+    ...(deps.handoff ? { chain: deps.handoff.chain } : {}),
     preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
     createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
   };
