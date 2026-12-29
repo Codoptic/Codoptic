@@ -321,7 +321,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
         const res = await this.fetchWithKey(lease.key, body, silence.signal, true);
         // Given up only where another route or model can take the request.
         const trickle = this.options.hasBackupRoute || (this.options.rungFailover && !lastRung) ? this.options.trickle ?? TRICKLE : undefined;
-        for await (const event of this.parseStream(res, silence.signal, (model) => { servedBy = model; }, trickle)) {
+        for await (const event of this.parseStream(res, silence.signal, (model) => { servedBy = model; }, trickle, params.asksAgain)) {
           silence.heard();
           if (!isProgressEvent(event)) emitted = true;
           // Before the final event: a caller that stops reading there still has the record.
@@ -514,7 +514,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return res;
   }
 
-  private async *parseStream(res: Response, signal?: AbortSignal, onServedBy?: (model: string) => void, trickle?: CompatProviderOptions['trickle']): AsyncGenerator<ChatWithToolsStreamEvent> {
+  private async *parseStream(res: Response, signal?: AbortSignal, onServedBy?: (model: string) => void, trickle?: CompatProviderOptions['trickle'], asksAgain = false): AsyncGenerator<ChatWithToolsStreamEvent> {
     if (!res.body) throw new Error(`${this.id} returned an empty stream body`);
     const contentType = res.headers.get('content-type') ?? '';
     if (!contentType.includes('event-stream')) {
@@ -533,7 +533,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     let flowingChars = 0;
     let lastPieceAt = 0;
     const pieceCame = (chars: number) => {
-      if (!trickle || !chars) return;
+      if (!trickle || !chars || (!asksAgain && (text || toolParts.size))) return;
       const now = Date.now();
       const gap = lastPieceAt ? now - lastPieceAt : Infinity;
       lastPieceAt = now;

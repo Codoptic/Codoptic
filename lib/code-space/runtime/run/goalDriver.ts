@@ -363,8 +363,9 @@ export async function driveToGoal(input: {
       }
       if (outcome.kind === 'unsettled') {
         // A 429 is not a failed check. The live mission stopped for a person after two of them, though the same check can run later.
-        // The points left open are named before the refusal is, so the check's own note is read as well.
-        const why = () => (outcome.kind === 'unsettled' ? `${outcome.reason}\n${second?.result.status === 'unavailable' ? second.result.note ?? '' : ''}` : '');
+        // Read from the check's own note only. The reason also quotes the points left open, and a request about rate limits
+        // ("answer 429 after five tries") read as a full provider, so the goal would have asked again for ever.
+        const why = () => (outcome.kind === 'unsettled' && second?.result.status === 'unavailable' ? second.result.note ?? '' : '');
         let waited = 0;
         let told = false;
         for (let rest = 0; transientCheck(why()) && !signal?.aborted; rest += 1) {

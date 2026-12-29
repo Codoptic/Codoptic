@@ -167,6 +167,13 @@ describe('a goal and its independent check', () => {
     expect(slow.goal).toMatchObject({ status: 'waiting' });
   });
 
+  it('does not take a request about rate limits for a full provider', async () => {
+    const limited = { ...point('P1'), requirement: 'Answer 429 Too Many Requests after five tries.' };
+    const { goal, calls } = await drive(() => state({ status: 'unavailable', points: [limited], held: [], open: ['P1'], note: 'The probe would not run.' }), [limited]);
+    expect(calls).toBe(2);
+    expect(goal).toMatchObject({ status: 'waiting' });
+  });
+
   it('is met when a retry settles the check and every point holds', async () => {
     const { goal, calls } = await drive((call) => (call === 1 ? state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'] }) : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
     expect(calls).toBe(2);

@@ -130,6 +130,11 @@ export interface ChatWithToolsParams {
   /** With thinking 'on': after this long without a word, the reply is asked for again without thinking. */
   silentThinkingMs?: number;
   /**
+   * The caller asks a failed turn again from the same history. Only then is a reply given up for trickling once some of it was shown:
+   * for anyone else a slow whole answer is better than half of one.
+   */
+  asksAgain?: boolean;
+  /**
    * The first words of the reply, already written for the model where the provider can go on from them; ignored otherwise, and
    * with tools. The turn's text has them either way they were used, so a caller reads one shape.
    */

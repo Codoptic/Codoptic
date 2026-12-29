@@ -34,10 +34,10 @@ class Gateway extends OpenAICompatibleProvider {
 
 const gateway = (models: string[], trickle = TRICKLE) => new Gateway({ apiKey: 'k', endpoint: 'http://gateway.test/v1' }, 'http://gateway.test/v1', { rungFailover: true, modelLadder: () => models, trickle });
 
-async function read(provider: Gateway): Promise<{ text: string; error?: unknown }> {
+async function read(provider: Gateway, asksAgain = true): Promise<{ text: string; error?: unknown }> {
   let text = '';
   try {
-    for await (const event of provider.chatWithToolsStream({ model: 'slow', messages: [{ role: 'user', content: 'hi' }], tools: [] }) as AsyncIterable<ChatWithToolsStreamEvent>) if (event.type === 'text_delta') text += event.delta;
+    for await (const event of provider.chatWithToolsStream({ model: 'slow', messages: [{ role: 'user', content: 'hi' }], tools: [], asksAgain }) as AsyncIterable<ChatWithToolsStreamEvent>) if (event.type === 'text_delta') text += event.delta;
     return { text };
   } catch (error) {
     return { text, error };
@@ -72,5 +72,10 @@ describe('a reply that trickles', () => {
     expect((await read(gateway(['slow', 'quick']))).error).toBeUndefined();
     vi.stubGlobal('fetch', vi.fn(async () => pieces('a', 30, 15)));
     expect((await read(gateway(['slow']))).error).toBeUndefined();
+  });
+
+  it('is read to its end when the caller would not ask again: a slow whole answer is better than half of one', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => pieces('a', 30, 15)));
+    expect(await read(gateway(['slow', 'quick']), false)).toEqual({ text: 'a'.repeat(30) });
   });
 });
