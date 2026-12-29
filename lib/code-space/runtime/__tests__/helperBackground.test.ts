@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ProviderSession } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { CodeAgentLoop } from '../codeAgentLoop';
+import { removeRetainedHelpersOf } from '../helperRetain';
 import { SubagentRunner } from '../subagentRunner';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -68,6 +69,8 @@ let runtimeEvents: Array<{ type: string; payload: unknown }>;
 let runners: SubagentRunner[] = [];
 
 beforeEach(async () => {
+  // Helpers stay with their conversation, and every test here uses the same one.
+  removeRetainedHelpersOf(['sess-1']);
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-helper-bg-'));
   runtimeEvents = [];
   runners = [];

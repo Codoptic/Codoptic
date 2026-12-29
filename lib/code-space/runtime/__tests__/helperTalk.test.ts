@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ProviderSession } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
+import { removeRetainedHelpersOf } from '../helperRetain';
 import { SubagentRunner, QUIET_AFTER_MS } from '../subagentRunner';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -53,6 +54,8 @@ let runSeq = 0;
 let runners: SubagentRunner[] = [];
 
 beforeEach(async () => {
+  // Helpers stay with their conversation, and every test here uses the same one.
+  removeRetainedHelpersOf(['sess-1']);
   tmpDir = await mkdtemp(path.join(process.cwd(), '.tmp-helper-talk-'));
   runners = [];
   mockedTurn.mockReset();

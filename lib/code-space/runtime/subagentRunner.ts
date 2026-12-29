@@ -1,6 +1,6 @@
 import { beginHelperWork, noteHelperDraft } from './helperWork';
 import { helperEffort } from './runEffort';
-import { loadRetainedHelpers, persistRetainedHelper } from './helperRetain';
+import { helperHome, loadRetainedHelpers, persistRetainedHelper } from './helperRetain';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { WriterSlots } from './writerSchedule';
@@ -450,12 +450,16 @@ export class SubagentRunner implements HelperControls {
     this.restoreRetained();
   }
 
-  /** Finished helpers of this run, kept on disk so a restart can still go on with them. */
+  /** Finished helpers of this conversation, kept on disk so a restart, or the next message, can still go on with them. */
   private restoreRetained(): void {
-    for (const saved of loadRetainedHelpers(this.parentCtx.runId)) {
+    const { runId, sessionId } = this.parentCtx;
+    for (const saved of loadRetainedHelpers(helperHome(runId, sessionId))) {
       if (this.helpers.has(saved.id)) continue;
+      const earlier = saved.runId !== undefined && saved.runId !== runId;
       const number = /^h(\d+)$/.exec(saved.id)?.[1];
       if (number) this.helperSeq = Math.max(this.helperSeq, Number(number));
+      // Another folder than the one this message works in, such as a copy since merged: its reads would not be of these files.
+      if (earlier && saved.root !== this.parentCtx.root) continue;
       const tools = resolveRoleTools(saved.role, saved.readOnly, saved.toolNames, undefined, Boolean(saved.ownedFiles?.length));
       this.helpers.set(saved.id, {
         id: saved.id,
@@ -465,11 +469,13 @@ export class SubagentRunner implements HelperControls {
         ownedFiles: saved.ownedFiles,
         tools,
         root: saved.root,
-        autonomy: saved.autonomy,
+        // This message may allow less than the one the helper started in, never more.
+        autonomy: minAutonomy(this.parentCtx.autonomy, saved.autonomy),
         writeAllowlist: saved.writeAllowlist,
         ownership: saved.ownership,
         verdictEvidence: saved.verdictEvidence,
-        model: saved.model,
+        // The person may have chosen another provider since.
+        model: earlier ? this.modelFor(saved.role) : saved.model,
         readFiles: new Set(saved.readFiles),
         readHashes: new Map(saved.readHashes),
         thread: saved.thread,
@@ -477,6 +483,10 @@ export class SubagentRunner implements HelperControls {
         busy: false,
       });
     }
+  }
+
+  private modelFor(role: SubagentRole): string {
+    return modelForRole(roleDefinition(role).lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session));
   }
 
   /** Resolves once the helpers of an earlier process of this run are known, so views() lists them. */
@@ -947,6 +957,7 @@ export class SubagentRunner implements HelperControls {
 
   message(id: string, text: string): HelperActionResult {
     const record = this.tracked.get(id);
+    if (!record && this.helpers.has(id)) return { ok: false, text: `${id} has already ended, so it will not read a message. Give it a new instruction with spawn_subagent {continue: "${id}", task}.` };
     if (!record) return { ok: false, text: `No background helper ${id} in this run.` };
     const clean = text.trim().slice(0, 4000);
     if (!clean) return { ok: false, text: 'The message is empty, so nothing was sent.' };
@@ -987,7 +998,7 @@ export class SubagentRunner implements HelperControls {
     if (!helper) {
       return refuse(this.dropped.has(id)
         ? `Helper ${id.slice(0, 40)} was dropped to keep this run's memory bounded (the oldest conversations go first). Start a new helper with the task instead.`
-        : `No helper "${id.slice(0, 40)}" in this run. Use the id from an earlier helper's result.`);
+        : `No helper "${id.slice(0, 40)}" in this conversation. ${this.helpers.size ? `You can continue: ${[...this.helpers.values()].map((kept) => `${kept.id} (${kept.role})`).join(', ')}.` : 'None is kept, so start a new one, and do not say an earlier helper answered.'}`);
     }
     if (helper.owner !== (request.callerId ?? MAIN_OWNER)) return refuse(`Helper ${id} was started by another agent, so you cannot continue it.`);
     if (helper.busy) return refuse(`Helper ${id} is still running or already being continued. Wait for its result, then continue it once.`);
@@ -1016,8 +1027,9 @@ export class SubagentRunner implements HelperControls {
       total -= other.size;
     }
     if (this.helpers.has(helper.id)) {
-      persistRetainedHelper(this.parentCtx.runId, {
+      persistRetainedHelper(helperHome(this.parentCtx.runId, this.parentCtx.sessionId), {
         id: helper.id,
+        runId: this.parentCtx.runId,
         role: helper.role,
         owner: helper.owner,
         readOnly: helper.readOnly,
@@ -1169,7 +1181,7 @@ export class SubagentRunner implements HelperControls {
     // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
     // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
     // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
-    const model = request.model ?? modelForRole(roleDefinition(role).lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session));
+    const model = request.model ?? this.modelFor(role);
     // A background helper's id was given when it started, before the wait for its files.
     if (presetId === undefined) this.helperSeq += 1;
     const helper: RetainedHelper = {

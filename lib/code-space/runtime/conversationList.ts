@@ -1,3 +1,4 @@
+import { removeRetainedHelpersOf } from './helperRetain';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -107,6 +108,7 @@ export const removeConversations = async (sessionIds: readonly string[], now = D
   }
   // The event logs of a removed conversation go with it; the logs of every other conversation stay.
   await (await import('./eventStore')).getEventStore().removeLogsOf(sessionIds).catch(() => undefined);
+  removeRetainedHelpersOf(sessionIds);
 };
 
 export const archiveConversations = (sessionIds: readonly string[], now = Date.now()): Promise<void> =>
