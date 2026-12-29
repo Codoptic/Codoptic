@@ -74,7 +74,9 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
     await load();
   };
   // Each finding keeps its place in the review's list, which is how the Mac is told which one a tick means.
-  const shown = review?.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.ruling !== 'dismissed') ?? [];
+  const shown = review?.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.ruling !== 'dismissed' && !item.finding.dismissed) ?? [];
+  const hidden = review?.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.dismissed) ?? [];
+  const ruledOut = review?.findings.filter((finding) => finding.ruling === 'dismissed') ?? [];
   const [dismissing, setDismissing] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const fixing = review?.fix?.state === 'working';
@@ -139,6 +141,27 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
             </ul>
           )}
           {review.state === 'done' && shown.length === 0 && <p className="text-sm text-accent-cool">No problem survived checking.</p>}
+          {ruledOut.length > 0 && (
+            <details className="text-sm text-ink-400">
+              <summary className="min-h-11 cursor-pointer py-2">{ruledOut.length} raised and ruled out</summary>
+              <ul className="space-y-2">{ruledOut.map((finding, index) => <li key={`ruled-${index}`}><Words text={finding.title} /><div className="text-ink-300"><span>Checker: </span><Words text={finding.reason ?? ''} /></div></li>)}</ul>
+            </details>
+          )}
+          {hidden.length > 0 && (
+            <details className="text-sm text-ink-400">
+              <summary className="min-h-11 cursor-pointer py-2">{hidden.length} hidden by dismissals</summary>
+              <ul className="space-y-2">{hidden.map(({ finding, index }) => (
+                <li key={`hidden-${index}`}>
+                  <Words text={finding.title} /> <span className="font-mono">{finding.file}:{finding.line}</span>
+                  <div>Dismissed: {finding.dismissed?.reason}</div>
+                  <button type="button" onClick={() => void send({ restore: index })} className="min-h-11 text-accent underline underline-offset-4">Restore</button>
+                </li>
+              ))}</ul>
+            </details>
+          )}
+          {review.state !== 'working' && (
+            <button type="button" onClick={() => void send({ delete: true })} className="min-h-11 text-sm text-danger">Delete this review</button>
+          )}
           {review.audit && review.state === 'done' && review.audit.gone.length > 0 && (
             <div className="text-sm text-ink-400"><p className="text-ink-300">Gone since the last audit</p>{review.audit.gone.map((item) => <p key={item.key}>{item.severity} · {item.title} · <span className="font-mono">{item.file}</span></p>)}</div>
           )}

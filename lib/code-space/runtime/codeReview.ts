@@ -234,11 +234,17 @@ async function eachAtMost<T>(items: T[], limit: number, work: (item: T, index: n
 }
 
 /** Findings at the same place are one problem seen twice: the graver one is kept. */
+/** The same problem: the same file, the same line and the same title. Two different problems on one line are both kept. */
+export function sameProblem(a: { file: string; line: number; title: string }, b: { file: string; line: number; title: string }): boolean {
+  const words = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+  return a.file === b.file && a.line === b.line && words(a.title) === words(b.title);
+}
+
 export function withoutRepeats(findings: ReviewFinding[]): ReviewFinding[] {
   const rank = { high: 0, medium: 1, low: 2 };
   const kept: ReviewFinding[] = [];
   for (const finding of [...findings].sort((a, b) => rank[a.severity] - rank[b.severity])) {
-    if (!kept.some((other) => other.file === finding.file && other.line === finding.line)) kept.push(finding);
+    if (!kept.some((other) => sameProblem(other, finding))) kept.push(finding);
   }
   return kept;
 }

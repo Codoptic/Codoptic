@@ -56,6 +56,10 @@ export function recordStore<T extends StoredRecord>(folder: string, schema: ZodT
       const all = await Promise.all(names.filter((name) => name.endsWith('.json')).map((name) => store.load(name.slice(0, -5))));
       return all.filter((item): item is Awaited<T> & T => item !== null).sort((a, b) => b.createdAt - a.createdAt).slice(0, limit);
     },
+    /** Deletes the record. Refused by the caller while the record is being worked on. */
+    async remove(id: string): Promise<void> {
+      await fs.rm(file(id), { force: true });
+    },
     async update(id: string, change: (record: T) => void): Promise<T> {
       const target = file(id);
       return withFileLock(target, async () => {

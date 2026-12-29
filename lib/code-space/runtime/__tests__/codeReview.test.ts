@@ -84,14 +84,15 @@ describe('a review', () => {
       const turn = seen.push(tool.name);
       expect(await readFile(path.join(root, 'a.js'), 'utf8')).toContain('n / 0');
       if (tool.name === 'report_findings') return { findings: turn === 1 ? [finding(1, 'Divides by zero')] : turn === 2 ? [finding(1, 'Same place'), finding(2, 'Imagined')] : [] };
-      expect(task).toMatch(/Finding 1 \(a\.js:1\)[\s\S]*Finding 2 \(a\.js:2\)/);
-      return { rulings: [{ finding: 1, real: true, reason: 'n / 0' }, { finding: 2, real: false, reason: 'no line 2' }, { finding: 9, real: true, reason: 'not mine' }] };
+      // Two different problems on one line are two findings now: only the same problem (same line, same title) is joined.
+      expect(task).toMatch(/Finding 1 \(a\.js:1\)[\s\S]*Finding 2 \(a\.js:1\)[\s\S]*Finding 3 \(a\.js:2\)/);
+      return { rulings: [{ finding: 1, real: true, reason: 'n / 0' }, { finding: 2, real: false, reason: 'Not the same problem.' }, { finding: 3, real: false, reason: 'no line 2' }, { finding: 9, real: true, reason: 'not mine' }] };
     };
     const { review, finished } = await startReview({ projectRoot: repo, projectName: 'p', source: { kind: 'branch', branch: 'feature' }, session }, ask);
     await finished;
     const result = (await loadReview(review.id))!;
     expect(result).toMatchObject({ state: 'done', reviewers: { asked: 3, answered: 3 } });
-    expect(result.findings.map((item) => [item.line, item.ruling])).toEqual([[1, 'real'], [2, 'dismissed']]);
+    expect(result.findings.map((item) => [item.line, item.title, item.ruling])).toEqual([[1, 'Divides by zero', 'real'], [1, 'Same place', 'dismissed'], [2, 'Imagined', 'dismissed']]);
     expect(git('worktree', 'list').trim().split('\n')).toHaveLength(1);
     expect(await readFile(path.join(repo, 'a.js'), 'utf8')).toContain('n / 2');
     expect(JSON.stringify(result)).not.toContain('sk-secret-value');

@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -131,5 +131,102 @@ describe('a security audit', () => {
     const after = await loadReview(started.review.id);
     expect(after!.state).toBe('done');
     expect(after!.audit!.parts.every((part) => part.state === 'done')).toBe(true);
+  });
+});
+
+describe('audit fixes from review', () => {
+  it('never reads through a link that leaves the project, and says so under Not looked at', async () => {
+    const { startAudit } = await import('@/lib/code-space/runtime/securityAudit');
+    const { loadReview } = await import('@/lib/code-space/runtime/codeReview');
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'codoptic-audit-outside-'));
+    writeFileSync(path.join(outside, 'secret.txt'), 'OUTSIDE-CONTENT-123\n');
+    symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'src/leak.ts'));
+    const seen: string[] = [];
+    const watching: AskReviewer = async ({ tool, task }) => {
+      seen.push(task);
+      return tool.name === 'report_findings' ? ({ findings: [] } as never) : ({ rulings: [] } as never);
+    };
+    const started = await startAudit({ projectRoot: root, projectName: 'app', scope: [], session }, watching);
+    await started.finished;
+    expect(seen.some((task) => task.includes('OUTSIDE-CONTENT-123'))).toBe(false);
+    const done = await loadReview(started.review.id);
+    expect(done!.audit!.notLookedAt.join(' ')).toContain('src/leak.ts');
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('refuses a scope folder that is a link out of the project', async () => {
+    const { startAudit } = await import('@/lib/code-space/runtime/securityAudit');
+    const outside = mkdtempSync(path.join(os.tmpdir(), 'codoptic-audit-outdir-'));
+    writeFileSync(path.join(outside, 'x.ts'), 'export {}\n');
+    symlinkSync(outside, path.join(root, 'linked'));
+    await expect(startAudit({ projectRoot: root, projectName: 'app', scope: ['linked'], session }, reviewer(bySource))).rejects.toThrow(/outside the project/);
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it('keeps two different problems that name the same line', async () => {
+    const { startAudit } = await import('@/lib/code-space/runtime/securityAudit');
+    const { loadReview } = await import('@/lib/code-space/runtime/codeReview');
+    const two = reviewer((task) => (task.includes('src/api/route.ts')
+      ? [
+        { title: 'Request value run as a command', problem: 'a', severity: 'high', file: 'src/api/route.ts', line: 3, evidence: '  return exec(name);' },
+        { title: 'Missing length limit', problem: 'b', severity: 'medium', file: 'src/api/route.ts', line: 3, evidence: '  return exec(name);' },
+      ]
+      : []));
+    const started = await startAudit({ projectRoot: root, projectName: 'app', scope: ['src/api'], session }, two);
+    await started.finished;
+    const done = await loadReview(started.review.id);
+    const titles = done!.findings.map((item) => item.title);
+    expect(titles).toContain('Request value run as a command');
+    expect(titles).toContain('Missing length limit');
+  });
+
+  it('keeps a finding the checker ruled out, with its reason, under ruled out', async () => {
+    const { startAudit } = await import('@/lib/code-space/runtime/securityAudit');
+    const { loadReview } = await import('@/lib/code-space/runtime/codeReview');
+    const steered: AskReviewer = async ({ tool, task }) => (tool.name === 'report_findings'
+      ? ({ findings: bySource(task) } as never)
+      : ({ rulings: Array.from({ length: [...task.matchAll(/^Finding (\d+) /gm)].length }, (_, n) => ({ finding: n + 1, real: false, reason: 'The comment says it is validated; the code does not check it.' })) } as never));
+    const started = await startAudit({ projectRoot: root, projectName: 'app', scope: [], session }, steered);
+    await started.finished;
+    const done = await loadReview(started.review.id);
+    const ruledOut = done!.findings.filter((item) => item.ruling === 'dismissed');
+    expect(ruledOut.length).toBeGreaterThan(0);
+    expect(ruledOut[0]!.reason).toContain('does not check');
+  });
+
+  it('keeps a dismissal for the same finding after its line moves, but not for another place with the same title', async () => {
+    const { startAudit, dismissFinding } = await import('@/lib/code-space/runtime/securityAudit');
+    const { loadReview } = await import('@/lib/code-space/runtime/codeReview');
+    const handler = (line: number, body: string) => reviewer((task) => (task.includes('src/api/route.ts')
+      ? [{ title: 'Missing auth check', problem: 'p', severity: 'high', file: 'src/api/route.ts', line, evidence: body }]
+      : []));
+    const first = await startAudit({ projectRoot: root, projectName: 'app', scope: ['src/api'], session }, handler(2, '  const name = req.body.name;'));
+    await first.finished;
+    const at = (await loadReview(first.review.id))!.findings.findIndex((item) => item.title === 'Missing auth check');
+    await dismissFinding(first.review.id, at, 'Public endpoint.');
+    const moved = await startAudit({ projectRoot: root, projectName: 'app', scope: ['src/api'], session }, handler(9, '  const name = req.body.name;'));
+    await moved.finished;
+    const movedFinding = (await loadReview(moved.review.id))!.findings.find((item) => item.title === 'Missing auth check');
+    expect(movedFinding!.dismissed?.reason).toBe('Public endpoint.');
+    const other = await startAudit({ projectRoot: root, projectName: 'app', scope: ['src/api'], session }, handler(2, '  const other = req.body.other;'));
+    await other.finished;
+    const otherFinding = (await loadReview(other.review.id))!.findings.find((item) => item.title === 'Missing auth check');
+    expect(otherFinding!.dismissed).toBeUndefined();
+  });
+
+  it('caps the dismissal list, and drops entries whose file is gone', async () => {
+    const { startAudit, dismissFinding, auditMemory } = await import('@/lib/code-space/runtime/securityAudit');
+    const { loadReview } = await import('@/lib/code-space/runtime/codeReview');
+    const started = await startAudit({ projectRoot: root, projectName: 'app', scope: [], session }, reviewer(bySource));
+    await started.finished;
+    const at = (await loadReview(started.review.id))!.findings.findIndex((item) => item.part === 'secrets');
+    const memoryId = (await import('node:crypto')).createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12);
+    const now = Date.now();
+    const many = Array.from({ length: 600 }, (_, n) => ({ key: `old${n}`, title: 't', file: n === 0 ? 'gone/deleted.ts' : 'src/config.ts', reason: 'r', at: now - n }));
+    await auditMemory.create({ id: memoryId, createdAt: now, updatedAt: now, pid: process.pid, projectRoot: root, dismissed: many });
+    await dismissFinding(started.review.id, at, 'Test key.');
+    const kept = await auditMemory.load(memoryId);
+    expect(kept!.dismissed.length).toBeLessThanOrEqual(500);
+    expect(kept!.dismissed.some((item) => item.file === 'gone/deleted.ts')).toBe(false);
   });
 });

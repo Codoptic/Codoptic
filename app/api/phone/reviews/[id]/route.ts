@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { stopReview, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
 import { phoneAutonomy } from '@/lib/remote/phonePolicy';
-import { dismissFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
+import { deleteReview, dismissFinding, restoreFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
 import { FREE_ROUTER_MODELS } from '@/lib/agent/utils/provider-models';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -19,6 +19,8 @@ const Body = z.union([
   z.object({ finding: z.number().int().nonnegative(), ticked: z.boolean() }),
   z.object({ resume: z.literal(true) }),
   z.object({ dismiss: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(500) }),
+  z.object({ restore: z.number().int().nonnegative() }),
+  z.object({ delete: z.literal(true) }),
 ]);
 
 async function owned(id: string): Promise<CodeReview | null> {
@@ -53,6 +55,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     // The phone's own approval setting, read now and kept on the fix (a later look does not change it).
     const started = await startFix(review.id, undefined, phoneAutonomy());
     return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
+  }
+  if ('restore' in action.data) {
+    const restored = await restoreFinding(review.id, action.data.restore);
+    return restored.ok ? Response.json({ ok: true }) : Response.json({ error: restored.error }, { status: 400 });
+  }
+  if ('delete' in action.data) {
+    const removed = await deleteReview(review.id);
+    return removed.ok ? Response.json({ ok: true }) : Response.json({ error: removed.error }, { status: 400 });
   }
   if ('dismiss' in action.data) {
     const done = await dismissFinding(review.id, action.data.dismiss, action.data.reason);
