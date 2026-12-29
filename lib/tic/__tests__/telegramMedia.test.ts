@@ -176,14 +176,14 @@ describe('voice notes', () => {
   it('says so when no words are heard', async () => {
     const { fetchFn } = fakeFiles({ bytes: OGG });
     const out = await takeMedia(TOKEN, { voice: { file_id: 'v' } }, false, deps({ fetchFn, transcribe: async () => ({ text: '   ' }) }));
-    expect(out).toEqual({ kind: 'reply', text: 'I could not hear any words in that voice note. Send it again, or type it.' });
+    expect(out).toEqual({ kind: 'reply', text: 'Tic could not hear any words in that voice note. Send it again, or type it.' });
   });
 
   it('refuses a voice note whose bytes are not Ogg', async () => {
     const { fetchFn } = fakeFiles({ bytes: Buffer.from('RIFF0000WAVE') });
     let called = false;
     const out = await takeMedia(TOKEN, { voice: { file_id: 'v' } }, false, deps({ fetchFn, transcribe: async () => { called = true; return { text: 'x' }; } }));
-    expect(out.kind === 'reply' && out.text).toContain('could not be read');
+    expect(out.kind === 'reply' && out.text).toContain('could not read');
     expect(called).toBe(false);
   });
 

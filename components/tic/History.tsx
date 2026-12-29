@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronLeft, MessageSquareText } from 'lucide-react';
+import { ChevronLeft, MessageSquareText, RotateCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { whenOf } from './labels';
@@ -18,6 +18,8 @@ interface Opened {
   id: string;
   title: string;
   entries: ChoiceEntry[] | null;
+  /** The conversation could not be read: it is not empty, so say so and offer to try again. */
+  failed?: boolean;
 }
 
 /** Past conversations, read only. Pick one to read it; nothing here can be answered or changed. */
@@ -26,10 +28,14 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
   const now = Date.now();
 
   useEffect(() => {
-    if (!opened || opened.entries !== null) return;
+    if (!opened || opened.entries !== null || opened.failed) return;
     let cancelled = false;
     void load(opened.id).then((entries) => {
-      if (!cancelled) setOpened((current) => (current && current.id === opened.id ? { ...current, entries: entries ?? [] } : current));
+      if (cancelled) return;
+      setOpened((current) => {
+        if (!current || current.id !== opened.id) return current;
+        return entries ? { ...current, entries } : { ...current, entries: null, failed: true };
+      });
     });
     return () => { cancelled = true; };
   }, [load, opened]);
@@ -43,7 +49,12 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
           <p className="mb-3 text-center text-[13px] leading-5 text-ink-400">Read only. Nothing here can be answered or changed.</p>
           <h3 className="mb-3 text-center text-[15px] font-semibold text-ink-100">{opened.title}</h3>
-          {opened.entries === null ? (
+          {opened.failed ? (
+            <div role="alert" className="flex flex-col items-center gap-3 text-center">
+              <p className="text-[15px] leading-6 text-ink-100">Could not open that conversation. Check the connection, then try again.</p>
+              <IconButton icon={RotateCw} tone="go" className="!h-11 !w-11" label="Try again" tip="Try again" onClick={() => setOpened({ ...opened, entries: null, failed: false })} />
+            </div>
+          ) : opened.entries === null ? (
             <p role="status" className="text-center text-[15px] text-ink-300">Opening the conversation.</p>
           ) : opened.entries.length === 0 ? (
             <p className="text-center text-[15px] text-ink-300">Nothing is left in this conversation.</p>

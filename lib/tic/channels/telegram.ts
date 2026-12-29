@@ -393,7 +393,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
   const result = await deps.answer(ticId, match[1] ?? '', match[2] === 'y', false, 'telegram');
   await callApi(deps, token, 'answerCallbackQuery', {
     callback_query_id: query.id,
-    text: result.ok ? 'Done' : (result.why ?? 'That is no longer waiting.').slice(0, 180),
+    text: result.ok ? (match[2] === 'y' ? 'Approved. Tic is doing it now.' : 'Declined. Tic will not do it.') : (result.why ?? 'That was already answered.').slice(0, 180),
   }).catch(() => null);
 }
 

@@ -2,6 +2,7 @@
  * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
+import { nextMidnight } from './usage';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
@@ -160,7 +161,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const { dailyTokens, paused } = await readSettings(ticId);
     if (paused) return last;
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
-      return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s limit of ${dailyTokens.toLocaleString('en-AU')} tokens, so it has stopped until it resets at midnight.` });
+      const resets = new Date(nextMidnight(new Date(deps.now?.() ?? Date.now()))).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s token limit of ${dailyTokens.toLocaleString('en-AU')}. Counts start again at midnight (${resets}).` });
     }
     // A stop that came while the reads above were running is honoured before the model is called.
     signal?.throwIfAborted();
