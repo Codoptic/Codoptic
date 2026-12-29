@@ -1952,7 +1952,7 @@ export class CodeAgentLoop {
             continue;
           }
           if (success && canMutateSource && opts.evidenceGate !== false) {
-            const unverified = await this.evidence.check(ctx.root);
+            const unverified = await this.evidence.check(ctx.root, ctx.autonomy !== 'suggest_only');
             if (unverified) {
               toolResults.push({ toolCallId: call.id, isError: true, content: unverified });
               continue;

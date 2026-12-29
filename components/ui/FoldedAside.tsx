@@ -1,0 +1,34 @@
+'use client';
+
+import React, { useState } from 'react';
+
+/** Talk between two steps longer than this is folded: some models write their thinking there as ordinary text. */
+export const ASIDE_LIMIT = 600;
+
+/**
+ * The ids of long messages that more words follow in the same turn. The last message of a turn is the answer, so it is never
+ * folded, and neither is one still being written.
+ */
+export function longAsides(items: ReadonlyArray<{ id: string; said: 'person' | 'agent' | 'other'; text?: string }>): Set<string> {
+  const folded = new Set<string>();
+  let moreFollows = false;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index]!;
+    if (item.said === 'person') moreFollows = false;
+    if (item.said !== 'agent') continue;
+    if (moreFollows && (item.text?.length ?? 0) > ASIDE_LIMIT) folded.add(item.id);
+    moreFollows = true;
+  }
+  return folded;
+}
+
+/** Long talk between steps: its first lines, then all of it on request. Nothing is removed. */
+export function FoldedAside({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="min-w-0">
+      <div className={open ? undefined : 'max-h-[4.5rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_40%,transparent)]'} inert={!open}>{children}</div>
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="ui-row -ml-2 inline-flex min-h-9 items-center rounded-lg px-2 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{open ? 'Show less' : 'Show all'}</button>
+    </div>
+  );
+}

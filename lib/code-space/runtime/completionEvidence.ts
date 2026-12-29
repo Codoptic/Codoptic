@@ -98,9 +98,13 @@ export class CompletionEvidence {
     this.editsSinceValidation = 0;
   }
 
-  /** The reason to hold a successful completion back, or null to accept it. Holds at most MAX_EVIDENCE_HOLDS times. */
-  async check(root: string): Promise<string | null> {
-    if (this.editsSinceValidation === 0) return null;
+  /**
+   * The reason to hold a successful completion back, or null to accept it. Holds at most MAX_EVIDENCE_HOLDS times.
+   * `canRunChecks` is false where the person reviews each change first: the run may not run a check there, so asking for one sent
+   * the model round in circles until the holds ran out.
+   */
+  async check(root: string, canRunChecks = true): Promise<string | null> {
+    if (!canRunChecks || this.editsSinceValidation === 0) return null;
     this.hasValidation ??= await workspaceHasValidation(root);
     if (!this.hasValidation || this.holds >= MAX_EVIDENCE_HOLDS) return null;
     this.holds += 1;

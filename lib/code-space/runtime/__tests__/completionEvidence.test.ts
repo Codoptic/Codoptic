@@ -46,6 +46,13 @@ describe('CompletionEvidence', () => {
     expect(evidence.uncheckedReason()).toBeNull();
   });
 
+  it('does not ask for a check where the run may not run one', async () => {
+    await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
+    const evidence = new CompletionEvidence();
+    evidence.noteEdit();
+    expect(await evidence.check(dir, false)).toBeNull();
+  });
+
   it('accepts a completion once a check passed after the last edit, and again after a new edit', async () => {
     await writeFile(path.join(dir, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run' } }));
     const evidence = new CompletionEvidence();
