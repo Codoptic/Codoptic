@@ -6,7 +6,7 @@ import { NEEDS_CHANGED, NeedsYouPanel } from './NeedsYouPanel';
 
 const REFRESH_MS = 30_000;
 
-/** The main menu's "Needs you" entry, with how many things wait. Reads the count on focus, after a change, and every 30 seconds. */
+/** The main menu's "Needs you" entry, with how many things wait. Reads the count on focus, after a change, and every 30 seconds while the page is visible. */
 export function NeedsYouButton() {
   const [count, setCount] = useState(0);
   const [open, setOpen] = useState(false);
@@ -18,12 +18,16 @@ export function NeedsYouButton() {
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(refresh, REFRESH_MS);
+    // A hidden page does not ask: it reads again the moment it is shown.
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void refresh(); }, REFRESH_MS);
     window.addEventListener('focus', refresh);
+    const shown = () => { if (document.visibilityState === 'visible') void refresh(); };
+    document.addEventListener('visibilitychange', shown);
     window.addEventListener(NEEDS_CHANGED, refresh);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', shown);
       window.removeEventListener(NEEDS_CHANGED, refresh);
     };
   }, [refresh]);

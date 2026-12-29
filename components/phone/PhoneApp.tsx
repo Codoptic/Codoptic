@@ -51,6 +51,7 @@ export function PhoneApp() {
   const [said, setSaid] = useState<string | null>(null);
   const [needsOpen, setNeedsOpen] = useState(false);
   const [reportsOpen, setReportsOpen] = useState(false);
+  const [ticPick, setTicPick] = useState<string | undefined>(undefined);
   const notify = useNotify();
   const away = useAway();
 
@@ -139,7 +140,7 @@ export function PhoneApp() {
           </header>}
           {place.tab === 'tic' ? (
             <main className="flex min-h-0 flex-1 flex-col">
-              <TicScreen endpoint="/api/phone/tic" live={live} transcribe={phoneTranscribe} onUnauthorised={() => location.reload()} confirm={confirmWithPasskey} className="min-h-0 flex-1" />
+              <TicScreen endpoint="/api/phone/tic" live={live} transcribe={phoneTranscribe} onUnauthorised={() => location.reload()} confirm={confirmWithPasskey} initialTic={ticPick} className="min-h-0 flex-1" />
             </main>
           ) : (
           <main className={`min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-6 pt-1 ${live || place.tab === 'more' ? '' : 'opacity-70'}`}>
@@ -175,7 +176,7 @@ export function PhoneApp() {
       {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} onReview={() => { void startPhoneReview({ runId: waiting.runId }).then((started) => { if ('id' in started) setReviewId(started.id); else setSaid(started.error); }); }} />}
       {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} onReview={(id) => { setReading(null); setReviewId(id); }} />}
       {reviewId && <ReviewSheet id={reviewId} onClose={() => setReviewId(null)} />}
-      {needsOpen && <NeedsYouSheet home={home} onClose={() => setNeedsOpen(false)} onDecide={(item) => setNeed(item)} onOpenRun={(run) => go({ tab: 'sessions', run })} onOpenTic={() => go({ tab: 'tic', run: null })} onOpenReports={() => setReportsOpen(true)} />}
+      {needsOpen && <NeedsYouSheet home={home} onClose={() => setNeedsOpen(false)} onDecide={(item) => setNeed(item)} onOpenRun={(run) => go({ tab: 'sessions', run })} onOpenTic={(ticId) => { setTicPick(ticId); go({ tab: 'tic', run: null }); }} onOpenReview={(id) => setReviewId(id)} onOpenReports={() => setReportsOpen(true)} />}
       {reportsOpen && <ReportsSheet onClose={() => setReportsOpen(false)} />}
       <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-50 flex justify-center px-5">
         {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}

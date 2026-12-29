@@ -8,7 +8,7 @@ import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
 
-const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0 };
+const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
 
 /** The row under Sessions that says how many things wait, and opens the list. Reads again when the home view changes. */
 export function NeedsYouLink({ refreshKey, onOpen }: { refreshKey: unknown; onOpen: () => void }) {
@@ -33,12 +33,13 @@ export interface NeedsYouSheetProps {
   /** An approval or question the phone can answer in place: the same sheet the Sessions list opens. */
   onDecide: (need: NeedView) => void;
   onOpenRun: (runId: string) => void;
-  onOpenTic: () => void;
+  onOpenTic: (ticId?: string) => void;
+  onOpenReview: (id: string) => void;
   onOpenReports: () => void;
 }
 
 /** Everything waiting for the person, grouped. Answering in place reuses the decision sheets; the rest opens at the spot. */
-export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, onOpenReports }: NeedsYouSheetProps) {
+export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, onOpenReview, onOpenReports }: NeedsYouSheetProps) {
   const now = useNow(1_000);
   const [view, setView] = useState<NeedsYouView | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -67,12 +68,21 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
     setView((current) => {
       if (!current) return current;
       const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as NeedsYouView['groups'];
-      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0) };
+      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0), unreadable: current.unreadable };
     });
   };
 
   const open = (item: NeedItem) => {
-    if (item.kind === 'tic_approval' || item.kind === 'tic_question') return onOpenTic();
+    // A private Tic chat has nothing to open on the phone: the line only says it waits on the Mac.
+    if (item.kind === 'tic_private') return;
+    if (item.kind === 'tic_approval' || item.kind === 'tic_question') {
+      onClose();
+      return onOpenTic(item.ticId);
+    }
+    if (item.reviewId) {
+      onClose();
+      return onOpenReview(item.reviewId);
+    }
     if (item.kind === 'report_plan' || item.kind === 'report_stopped') return onOpenReports();
     // An approval or a question the phone answers in place: the same decision sheet, from the home view. Its id there is the tool call's, or the run's for a question.
     const homeId = item.kind === 'approval' ? item.id.slice('approval:'.length) : item.id;
@@ -105,6 +115,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   return (
     <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={560}>
       <div ref={rootRef} className="space-y-6">
+        {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
         {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
         {empty && <p className="py-8 text-center text-[15px] leading-6 text-ink-300">{EMPTY_NOTE}</p>}
         {!view && <p className="py-8 text-center text-[15px] leading-6 text-ink-400">Loading</p>}
@@ -118,9 +129,9 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
                   <div className="flex items-center gap-1 pt-1">
-                    <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
+                    {item.kind !== 'tic_private' && <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
                       {item.kind === 'approval' || item.kind === 'question' ? 'Answer' : 'Open'}
-                    </button>
+                    </button>}
                     {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="!h-11 !w-11 ml-auto" onClick={() => void dismissItem(item)} />}
                   </div>
                 </li>

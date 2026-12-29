@@ -19,6 +19,7 @@ const LIST = {
     wrong: [],
   },
   count: 1,
+  unreadable: [],
 };
 
 describe('Needs you on the Mac', () => {
@@ -42,7 +43,7 @@ describe('Needs you on the Mac', () => {
         return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       // Once answered, the list no longer holds the item, as the server would say.
-      return new Response(JSON.stringify(answered ? { groups: { waiting: [], ready: [], wrong: [] }, count: 0 } : LIST), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify(answered ? { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] } : LIST), { status: 200, headers: { 'content-type': 'application/json' } });
     }));
     host = document.createElement('div');
     document.body.appendChild(host);
