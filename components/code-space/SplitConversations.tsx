@@ -81,7 +81,7 @@ export function SplitConversations({ split, fallbackSessionId, titles, renderPan
         style={fits ? { flex: `${slot === 'a' ? ratio : 1 - ratio} 1 0px` } : { flex: '1 1 0px' }}
       >
         {twoPanes && (
-          <div className={`flex h-8 shrink-0 items-center gap-2 border-b border-b-ink-700 px-3 text-[13px] ${active ? 'border-t-2 border-t-accent-500 text-ink-100' : 'text-ink-400'}`}>
+          <div className={`flex h-8 shrink-0 items-center gap-2 border-b border-b-ink-700 px-3 text-[13px] ${active ? 'border-t-2 border-t-accent text-ink-100' : 'text-ink-400'}`}>
             <span className="min-w-0 flex-1 truncate" title={titles[slot]}>
               {titles[slot]}
             </span>
@@ -139,7 +139,7 @@ export function SplitConversations({ split, fallbackSessionId, titles, renderPan
               title="Drag, or use the arrow keys. Double-click to make them even."
               className="group relative w-2 shrink-0 cursor-col-resize touch-none focus-visible:outline-none"
             >
-              <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-ink-700 group-focus-visible:w-0.5 group-focus-visible:bg-accent-500" />
+              <span className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-ink-700 group-focus-visible:w-0.5 group-focus-visible:bg-accent" />
             </div>
             <Fragment key="slot-b">{pane('b')}</Fragment>
           </>
