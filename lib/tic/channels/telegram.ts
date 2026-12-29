@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { literalBlock, splitFormatted, telegramMessage, withoutFormatting, type Formatted } from '@/lib/outbound/telegram';
+import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval } from '../service';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
@@ -274,12 +275,44 @@ export async function sendToOwner(ticId: string, text: string, options: Partial<
 
 /** A string is read as Markdown. Words that are not Markdown, such as a file name in a refusal, are given ready-made. */
 async function sendText(deps: TelegramDeps, token: string, chatId: number, message: string | Formatted, replyMarkup?: unknown): Promise<boolean> {
-  const pieces = splitFormatted(typeof message === 'string' ? telegramMessage(message || ' ') : message);
+  // A diagram that can be drawn goes as a picture, in its place in the words; one that cannot stays as its source.
+  const pieces: MessagePiece[] = typeof message === 'string' ? await messagePieces(message || ' ') : [{ kind: 'text', source: '' }];
   for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i]!;
     // Buttons go under the last piece only.
-    if (!(await sendPiece(deps, token, chatId, pieces[i]!, i === pieces.length - 1 ? replyMarkup : undefined))) return false;
+    const markup = i === pieces.length - 1 ? replyMarkup : undefined;
+    if (piece.kind === 'diagram') {
+      if (await sendPicture(deps, token, chatId, piece.png, markup)) continue;
+      // The picture did not go: the source goes instead, so nothing is lost.
+      if (!(await sendFormatted(deps, token, chatId, telegramMessage(`\`\`\`mermaid\n${piece.source}\n\`\`\``), markup))) return false;
+      continue;
+    }
+    if (!(await sendFormatted(deps, token, chatId, typeof message === 'string' ? telegramMessage(piece.source) : message, markup))) return false;
   }
   return true;
+}
+
+async function sendFormatted(deps: TelegramDeps, token: string, chatId: number, message: Formatted, replyMarkup: unknown): Promise<boolean> {
+  const parts = splitFormatted(message);
+  for (let i = 0; i < parts.length; i++) {
+    if (!(await sendPiece(deps, token, chatId, parts[i]!, i === parts.length - 1 ? replyMarkup : undefined))) return false;
+  }
+  return true;
+}
+
+/** A PNG as a photo, sent in the order of the words. Buttons go under it when it is the last piece. */
+async function sendPicture(deps: TelegramDeps, token: string, chatId: number, png: Buffer, replyMarkup: unknown): Promise<boolean> {
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append('photo', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'diagram.png');
+  if (replyMarkup) form.append('reply_markup', JSON.stringify(replyMarkup));
+  try {
+    const response = await deps.fetch(`${API}/bot${token}/sendPhoto`, { method: 'POST', body: form });
+    const json = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    return json?.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 async function sendPiece(deps: TelegramDeps, token: string, chatId: number, piece: Formatted, replyMarkup: unknown): Promise<boolean> {

@@ -40,8 +40,13 @@ describe('Markdown as Telegram entities', () => {
     assertValid(message);
   });
 
+  it('draws an allowed tag such as <b> as its words, and keeps other tags as typed', () => {
+    expect(withoutFormatting(telegramMessage('<b>bold</b> and <kbd>Ctrl</kbd>'))).toBe('bold and Ctrl');
+  });
+
   it('needs no escaping: markup in the words stays words', () => {
-    const words = '<b>not bold</b> & <a href="x">y</a> 1 < 2';
+    // Tags off the allow-list stay as typed. An allowed one such as <b> is drawn by its words alone (see the case below).
+    const words = '<T>not bold</T> & <a href="x">y</a> 1 < 2';
     const message = telegramMessage(words);
     expect(message.text).toBe(words);
     expect(message.entities).toEqual([]);

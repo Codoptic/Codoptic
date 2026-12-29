@@ -1,21 +1,18 @@
 /**
- * A remark plugin for a person's own words: `Array<string>` or `<div>` is text they typed, and Markdown would otherwise
- * read it as HTML and the page would leave it out. It is shown as characters and never becomes an element.
+ * Remark plugins for text a person or a model wrote, so the page shows it as it was typed.
+ *
+ * - Raw HTML is never an element unless its tag is on the allow-list in lib/markdown/html.ts; everything else is characters.
+ * - A person's own words keep their line breaks: a single Enter is a new line, not a space.
+ * - Stars between two letters or digits are arithmetic or globs, not emphasis (see lib/markdown/literal.ts).
  */
-interface MdNode { type: string; value?: string; children?: MdNode[] }
+import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
+import { transformHtml } from '@/lib/markdown/html';
 
-const INLINE_PARENTS = new Set(['paragraph', 'heading', 'emphasis', 'strong', 'delete', 'link', 'tableCell']);
+/** Allowed HTML and characters for other tags, for every rendered message. */
+export const remarkHtmlAsText = () => (tree: unknown) => transformHtml(tree, false);
 
-function walk(node: MdNode): void {
-  if (!node.children) return;
-  node.children = node.children.map((child) => {
-    if (child.type !== 'html') {
-      walk(child);
-      return child;
-    }
-    const text = { type: 'text', value: child.value ?? '' };
-    return INLINE_PARENTS.has(node.type) ? text : { type: 'paragraph', children: [text] };
-  });
-}
+/** A person's own words: as remarkHtmlAsText, and each line break they typed stays a line break. */
+export const remarkAsTyped = () => (tree: unknown) => transformHtml(tree, true);
 
-export const remarkAsTyped = () => (tree: unknown) => walk(tree as MdNode);
+/** Stars between words stay as typed. Needs the source, which remark hands to every plugin as the file. */
+export const remarkLiteralIntraword = () => (tree: unknown, file: { value: unknown }) => keepIntrawordStarsLiteral(tree as never, String(file.value));

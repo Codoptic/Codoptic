@@ -69,7 +69,9 @@ describe('HTML part', () => {
       const html = markdownHtml(hostile);
       expect(html).not.toMatch(/<script|<img|<iframe|<b>|<!--|<a href="javascript/i);
     }
-    expect(markdownHtml('a <b>bold</b>')).toContain('&#60;b&#62;bold&#60;/b&#62;');
+    // An allowed tag is drawn by its words, so the words survive without the tag.
+    expect(markdownHtml('a <b>bold</b>')).toContain('a bold');
+    expect(markdownHtml('a <T>bold</T>')).toContain('&#60;T&#62;bold&#60;/T&#62;');
   });
 
   it('links only http, https and mailto', () => {

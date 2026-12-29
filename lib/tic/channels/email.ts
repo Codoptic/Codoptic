@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { answersAlert, isAutomatic, parseHeaders, replyText, senderAddress, withoutAlertCode } from '@/lib/alerts/replies';
-import { markdownMail } from '@/lib/outbound/email';
+import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { MessageStructureObject } from 'imapflow';
 import { ask } from '../service';
 import { readSettings, saveSettings } from '../settings';
@@ -321,7 +321,7 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
         // Only the person is ever written to: the verified address that wrote, never one named inside the mail.
         to: sender,
         subject: /^re:/i.test(subject) ? subject : `Re: ${subject || 'your message'}`,
-        ...markdownMail(entry.text),
+        ...(await markdownMailWithPictures(entry.text)),
         inReplyTo: messageIdOf(headers),
         references: referencesOf(headers),
         headers: { 'Auto-Submitted': 'auto-replied' },
@@ -586,7 +586,7 @@ export async function sendEmailToOwner(ticId: string, subject: string, text: str
   try {
     const transport = await deps.transport(config, password);
     try {
-      await transport.sendMail({ from: config.address, to: config.ownerAddresses[0]!, subject: cleanLine(subject, 200) || 'Tic', ...markdownMail(text), headers: { 'Auto-Submitted': 'auto-generated' } });
+      await transport.sendMail({ from: config.address, to: config.ownerAddresses[0]!, subject: cleanLine(subject, 200) || 'Tic', ...(await markdownMailWithPictures(text)), headers: { 'Auto-Submitted': 'auto-generated' } });
     } finally {
       transport.close();
     }

@@ -5,6 +5,7 @@
  */
 import type { PhrasingContent, RootContent } from 'mdast';
 import { imageWords, linkAddress, linkWords, MERMAID_LABEL, parseMarkdown, plainInline, plainText } from './markdown';
+import { diagramPictures, mermaidSpans } from './diagramImage';
 
 export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 const lines = (text: string) => escapeHtml(text).replace(/\n/g, '<br>');
@@ -43,7 +44,11 @@ function block(node: RootContent, tight = false): string {
     case 'heading': return `<h${node.depth} style="margin:16px 0 8px;font-size:${HEADING_PX[node.depth - 1]}px;line-height:1.4">${inline(node.children)}</h${node.depth}>`;
     case 'blockquote': return `<blockquote style="${GAP};padding:0 0 0 12px;border-left:4px solid ${EDGE}">${blocks(node.children)}</blockquote>`;
     case 'code': {
-      const label = node.lang === 'mermaid' ? `<p style="margin:0 0 4px;font-size:13px">${MERMAID_LABEL}</p>` : '';
+      const cid = node.lang === 'mermaid' ? pictures.get(node.value) : undefined;
+      // A diagram with a picture is shown as that picture, with its source under it, so nothing is lost.
+      const label = cid
+        ? `<p style="${GAP}"><img src="cid:${escapeHtml(cid)}" alt="${escapeHtml(MERMAID_LABEL)}" style="display:block;max-width:100%;height:auto;border:0"></p>`
+        : node.lang === 'mermaid' ? `<p style="margin:0 0 4px;font-size:13px">${MERMAID_LABEL}</p>` : '';
       return `${label}<pre style="${GAP};padding:12px;${SHADE};border-radius:8px;${MONO};font-size:13px;line-height:20px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere">${escapeHtml(node.value)}</pre>`;
     }
     case 'list': {
@@ -71,11 +76,49 @@ function block(node: RootContent, tight = false): string {
 
 const blocks = (nodes: RootContent[]): string => nodes.map((node) => block(node)).join('');
 
+/** Diagram source to the `cid` of its picture, for the drawing in progress. Drawing is synchronous, so one at a time is safe. */
+let pictures: ReadonlyMap<string, string> = new Map();
+const withPictures = <T>(cids: ReadonlyMap<string, string>, draw: () => T): T => {
+  const before = pictures;
+  pictures = cids;
+  try {
+    return draw();
+  } finally {
+    pictures = before;
+  }
+};
+
 /** The Markdown as a piece of a page, to sit inside one. */
-export const markdownHtml = (source: string): string => blocks(parseMarkdown(source).children);
+export const markdownHtml = (source: string, cids: ReadonlyMap<string, string> = new Map()): string => withPictures(cids, () => blocks(parseMarkdown(source).children));
 
 /** Both parts of a message that is nothing but its words. */
-export function markdownMail(source: string): { text: string; html: string } {
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px"><div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;word-wrap:break-word">${markdownHtml(source)}</div></body></html>`;
+export function markdownMail(source: string, cids: ReadonlyMap<string, string> = new Map()): { text: string; html: string } {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px"><div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;word-wrap:break-word">${markdownHtml(source, cids)}</div></body></html>`;
   return { text: plainText(source), html };
+}
+
+export interface PictureAttachment {
+  cid: string;
+  filename: string;
+  content: Buffer;
+  contentType: 'image/png';
+}
+
+/**
+ * Both parts of a message, with each Mermaid diagram that can be drawn as a picture inside the mail (by `cid`, so no address
+ * is loaded). The pictures come back as attachments to send with it. A diagram that cannot be drawn stays as its source.
+ */
+export async function markdownMailWithPictures(source: string): Promise<{ text: string; html: string; attachments: PictureAttachment[] }> {
+  const spans = mermaidSpans(source);
+  const drawn = spans.length ? await diagramPictures(spans.map((span) => span.source)) : new Map<string, Buffer | null>();
+  const cids = new Map<string, string>();
+  const attachments: PictureAttachment[] = [];
+  for (const [diagram, png] of drawn) {
+    if (!png) continue;
+    const number = attachments.length + 1;
+    const cid = `diagram-${number}@codoptic`;
+    cids.set(diagram, cid);
+    attachments.push({ cid, filename: `diagram-${number}.png`, content: png, contentType: 'image/png' });
+  }
+  return { ...markdownMail(source, cids), attachments };
 }

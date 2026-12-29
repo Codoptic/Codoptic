@@ -6,6 +6,8 @@ import type { Definition, Link, Nodes, PhrasingContent, Root, RootContent, Table
 import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
+import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
+import { transformHtml } from '@/lib/markdown/html';
 
 // One tilde means "about" far more often than it means struck out.
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -21,7 +23,10 @@ const PILED_UP = new RegExp(`^(?:[ \\t]*(?:>|[-+*][ \\t]|\\d{1,9}[.)][ \\t])){${
 export function parseMarkdown(source: string): Root {
   try {
     if (PILED_UP.test(source)) throw new Error('Nested too deeply.');
-    return normalise(parser.parse(source), source);
+    const tree = parser.parse(source);
+    keepIntrawordStarsLiteral(tree, source);
+    transformHtml(tree, false);
+    return normalise(tree, source);
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
   }

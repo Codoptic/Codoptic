@@ -3,9 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { webAddress } from '@/lib/security/webAddress';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import rehypeSanitize from 'rehype-sanitize';
-import remarkGfm from 'remark-gfm';
+import type { Components } from 'react-markdown';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, X, XCircle, type LucideIcon } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
@@ -359,9 +357,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
 
         <div className="pt-4 text-sm leading-relaxed text-ink-100 print:text-black [&_h1]:hidden [&_h2]:mb-1 [&_h2]:mt-5 [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2 [&_ul]:list-disc [&_ul]:pl-5">
           {record.markdown ? (
-            <ReactMarkdown components={components} rehypePlugins={[rehypeSanitize]} remarkPlugins={[remarkGfm]}>
-              {prepareMarkdown(withoutSources(record.markedMarkdown || record.markdown))}
-            </ReactMarkdown>
+            <MarkdownRenderer markdown={prepareMarkdown(withoutSources(record.markedMarkdown || record.markdown))} componentsOverride={components} className="text-sm leading-relaxed" contentClassName="[&_h1]:hidden [&_h2]:mb-1 [&_h2]:mt-5 [&_p]:my-2" />
           ) : (
             record.stage === 'plan_ready' && running ? null : <p className="text-ink-400">{running ? 'The report will appear here when it is written.' : 'There is no report text.'}</p>
           )}
