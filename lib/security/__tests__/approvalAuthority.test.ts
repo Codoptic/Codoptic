@@ -59,6 +59,10 @@ describe('approval nonce (audit API-H1)', () => {
     expect(requiresApprovalAuthority('/api/code-space/skills/pending/decision')).toBe(true);
     // A lesson approved by the agent's own shell would teach every later run; the decision needs the approval cookie.
     expect(requiresApprovalAuthority('/api/code-space/learning/decision')).toBe(true);
+    // Forgetting a memory and undoing a change are behind the same cookie as deleting a lesson.
+    expect(requiresApprovalAuthority('/api/code-space/memories')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/memories/undo')).toBe(true);
+    expect(requiresApprovalAuthority('/api/code-space/memories/undo/extra')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/learning')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/skills/pending')).toBe(false);
     expect(requiresApprovalAuthority('/api/code-space/tool-calls/call-1')).toBe(false);

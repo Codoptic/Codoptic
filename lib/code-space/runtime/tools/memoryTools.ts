@@ -1,5 +1,6 @@
 import { neverAsks } from '../fullAccess';
-import { applyMemoryProposal, formatBudget, MemoryManager, normalizeMemoryPath } from '../memoryManager';
+import { formatBudget, MemoryManager, normalizeMemoryPath } from '../memoryManager';
+import { saveMemoryWithUndo } from '../memoryUndo';
 import { addMemoryProposal, MAX_MEMORY_PROPOSAL_CHARS } from '../learning/learningStore';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -91,9 +92,10 @@ export async function proposeMemoryUpdate(
   }
   // Full Access never waits for a yes, and an approval just given is one. Otherwise the write waits in the learning panel, as lessons do.
   if (decision.permission === 'approval_required' || neverAsks(ctx)) {
-    await applyMemoryProposal(ctx.root, { path: normalized, content, reason });
+    // The save is undoable for a short while, on the same tool line: no second row.
+    const saved = await saveMemoryWithUndo(ctx.root, { path: normalized, content, reason });
     await ctx.emitRuntime('memory.update.applied', { path: normalized });
-    return { content: `Saved memory ${normalized}.` };
+    return { content: `Saved memory ${normalized}.`, ...(saved.undo ? { undo: saved.undo } : {}) };
   }
   if (content.length > MAX_MEMORY_PROPOSAL_CHARS) {
     return { content: `Memory ${normalized} is ${content.length} characters, over the ${MAX_MEMORY_PROPOSAL_CHARS} allowed. Send a shorter memory, or split it across files.`, isError: true, recoverable: true };

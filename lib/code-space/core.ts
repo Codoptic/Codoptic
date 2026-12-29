@@ -68,6 +68,16 @@ export interface CodeSpaceEditorTab {
   lastOpenedAt: number;
 }
 
+/** An Undo the person can press on a tool line for a short while, such as a memory just saved or forgotten. */
+export interface CodeSpaceUndo {
+  token: string;
+  /** What the Undo reverses, in plain words, e.g. "Saved memory memories/prefs.md". */
+  label: string;
+  /** When the Undo lapses, as epoch milliseconds. */
+  expiresAt: number;
+  path: string;
+}
+
 export interface CodeSpaceToolCall {
   id: string;
   name: string;
@@ -79,6 +89,8 @@ export interface CodeSpaceToolCall {
   durationMs?: number;
   /** Pictures and links a tool server returned, shown on the tool line. */
   media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
+  /** An Undo for this call's change, shown on its tool line until it lapses. */
+  undo?: CodeSpaceUndo;
   createdAt: number;
   updatedAt: number;
 }
