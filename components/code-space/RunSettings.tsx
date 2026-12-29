@@ -47,14 +47,19 @@ export function ModePicker({ value, disabled = false, onChange }: ChoiceProps<Co
   return <PickOne label="Mode" value={normalizeCodeSpaceAgentMode(value)} all={CODE_SPACE_AGENT_MODES} choices={MODES} disabled={disabled} onChange={onChange} />;
 }
 
-const EFFORTS: Record<EffortLevel, Choice> = {
-  off: { label: EFFORT_LABELS.off, hint: 'Off. The model answers without a thinking setting.', icon: Brain, tone: 'plain' },
-  low: { label: EFFORT_LABELS.low, hint: 'Low. Quick replies; the model thinks a little.', icon: Brain, tone: 'good' },
-  medium: { label: EFFORT_LABELS.medium, hint: 'Medium. The model thinks before each step.', icon: Brain, tone: 'go' },
-  high: { label: EFFORT_LABELS.high, hint: 'High. The model thinks the most. Replies are slowest.', icon: Brain, tone: 'warn' },
-};
+/** The picker's choices. Off is "Default" where nothing turns the model's thinking off: the model decides, and nothing is sent. */
+function effortChoicesFor(offLabel: 'Off' | 'Default'): Record<EffortLevel, Choice> {
+  return {
+    off: offLabel === 'Off'
+      ? { label: 'Off', hint: 'Off. The model is asked not to think before it answers.', icon: Brain, tone: 'plain' }
+      : { label: 'Default', hint: 'Default. The model decides how much to think.', icon: Brain, tone: 'plain' },
+    low: { label: EFFORT_LABELS.low, hint: 'Low. Quick replies; the model thinks a little.', icon: Brain, tone: 'good' },
+    medium: { label: EFFORT_LABELS.medium, hint: 'Medium. The model thinks before each step.', icon: Brain, tone: 'go' },
+    high: { label: EFFORT_LABELS.high, hint: 'High. The model thinks the most. Replies are slowest.', icon: Brain, tone: 'warn' },
+  };
+}
 
 /** How hard the model thinks for a run. Only the levels this model takes are offered (effortChoices). */
-export function EffortPicker({ value, choices, disabled = false, onChange }: ChoiceProps<EffortLevel> & { choices: readonly EffortLevel[] }) {
-  return <PickOne label="Effort" value={value} all={choices} choices={EFFORTS} disabled={disabled} onChange={onChange} />;
+export function EffortPicker({ value, choices, offLabel = 'Off', disabled = false, onChange }: ChoiceProps<EffortLevel> & { choices: readonly EffortLevel[]; offLabel?: 'Off' | 'Default' }) {
+  return <PickOne label="Effort" value={value} all={choices} choices={effortChoicesFor(offLabel)} disabled={disabled} onChange={onChange} />;
 }

@@ -122,6 +122,8 @@ interface AgentPanelProps {
   effort?: EffortLevel;
   /** The levels this model takes; none means the model has no effort setting. */
   effortChoices?: readonly EffortLevel[];
+  /** What the Off choice reads: Off where a switch turns thinking off, else Default (effortOffLabel). */
+  effortOffLabel?: 'Off' | 'Default';
   onEffortChange?: (level: EffortLevel) => void;
   onOpenModelConfig: () => void;
   onGenerateDiagram: () => void;
@@ -529,6 +531,7 @@ export function AgentPanel({
   executionPolicy,
   effort = 'off',
   effortChoices = [],
+  effortOffLabel = 'Off',
   onEffortChange = () => undefined,
   onOpenModelConfig,
   onGenerateDiagram,
@@ -630,6 +633,7 @@ export function AgentPanel({
   const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
+  const effortText = effort === 'off' ? effortOffLabel : EFFORT_LABELS[effort];
   const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | 'effort' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
@@ -1550,7 +1554,7 @@ export function AgentPanel({
             {/* Another agent sets its own effort, so Codoptic's picker is hidden then. A model with no effort setting hides it too. */}
             {!agent && effortChoices.length > 0 && (
               <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
-                <EffortPicker value={effort} choices={effortChoices} disabled={isRunning} onChange={onEffortChange} />
+                <EffortPicker value={effort} choices={effortChoices} offLabel={effortOffLabel} disabled={isRunning} onChange={onEffortChange} />
               </span>
             )}
             </>}
@@ -1616,11 +1620,11 @@ export function AgentPanel({
       {commandDialog === 'skills' && <SkillsDialog skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'agents' && <AgentsDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'hooks' && <HooksDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'effort' && <EffortDialog choices={effortChoices} value={effort} onPick={(level) => { setCommandDialog(null); onEffortChange(level); }} onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'status' && <StatusDialog projectRoot={projectRootPath} model={providerSummary} effort={effort} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'effort' && <EffortDialog choices={effortChoices} value={effort} offLabel={effortOffLabel} onPick={(level) => { setCommandDialog(null); onEffortChange(level); }} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'status' && <StatusDialog projectRoot={projectRootPath} model={providerSummary} effort={effortText} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'sandbox' && <SandboxDialog onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'keybindings' && <KeybindingsDialog onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'debug' && <DebugDialog projectRoot={projectRootPath} model={providerSummary} effort={effort} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'debug' && <DebugDialog projectRoot={projectRootPath} model={providerSummary} effort={effortText} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'eval-review' && <EvalReviewDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'doctor' && <DoctorDialog onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'recap' && <RecapDialog onPick={(id) => { setCommandDialog(null); onOpenConversation?.(id); }} onClose={() => setCommandDialog(null)} />}

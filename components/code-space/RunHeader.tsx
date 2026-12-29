@@ -152,7 +152,7 @@ export function RunHeader({ info, running, onOpenFile }: { info: RunInfo; runnin
           {info.effort ? (
             <>
               <span className="text-ink-400"> · </span>
-              <span title="How hard the model thinks">effort {EFFORT_LABELS[info.effort].toLowerCase()}</span>
+              <span title="How hard the model thinks">effort {(info.effortLabel ?? EFFORT_LABELS[info.effort]).toLowerCase()}</span>
             </>
           ) : null}
           {timeSplit(info, end).map((part) => (

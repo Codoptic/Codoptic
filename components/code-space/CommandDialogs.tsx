@@ -337,7 +337,7 @@ export function DoctorDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** `/status`: the project, model and hook trust of this conversation. */
-export function StatusDialog({ projectRoot, projectId, model, effort, title, running, onClose }: { projectRoot?: string; projectId?: string; model?: string; effort?: EffortLevel; title?: string; running?: boolean; onClose: () => void }) {
+export function StatusDialog({ projectRoot, projectId, model, effort, title, running, onClose }: { projectRoot?: string; projectId?: string; model?: string; effort?: string; title?: string; running?: boolean; onClose: () => void }) {
   const [trusted, setTrusted] = useState<boolean | null>(null);
   const [hookCount, setHookCount] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -365,7 +365,7 @@ export function StatusDialog({ projectRoot, projectId, model, effort, title, run
         {title && <li><span className="text-ink-400">Conversation</span> · {title}</li>}
         {(projectRoot || projectId) && <li><span className="text-ink-400">Project</span> · {projectRoot ?? projectId}</li>}
         {model && <li><span className="text-ink-400">Model</span> · {model}</li>}
-        {effort !== undefined && <li><span className="text-ink-400">Effort</span> · {EFFORT_LABELS[effort]}</li>}
+        {effort !== undefined && <li><span className="text-ink-400">Effort</span> · {effort}</li>}
         <li><span className="text-ink-400">Run</span> · {running ? 'working' : 'idle'}</li>
         {hookCount !== null && <li><span className="text-ink-400">Hooks</span> · {hookCount === 0 ? 'none' : `${hookCount}, ${trusted ? 'trusted' : 'waiting for trust'}`}</li>}
       </ul>
@@ -374,7 +374,7 @@ export function StatusDialog({ projectRoot, projectId, model, effort, title, run
 }
 
 /** `/effort` with no level: the levels this model takes, the one in use marked. Picking one closes it. */
-export function EffortDialog({ choices, value, onPick, onClose }: { choices: readonly EffortLevel[]; value: EffortLevel; onPick: (level: EffortLevel) => void; onClose: () => void }) {
+export function EffortDialog({ choices, value, offLabel, onPick, onClose }: { choices: readonly EffortLevel[]; value: EffortLevel; offLabel: 'Off' | 'Default'; onPick: (level: EffortLevel) => void; onClose: () => void }) {
   return (
     <Dialog title="Effort" description="How hard the model thinks. Applies to the next message." onClose={onClose} width={420}>
       {choices.length === 0 ? (
@@ -384,7 +384,7 @@ export function EffortDialog({ choices, value, onPick, onClose }: { choices: rea
           {choices.map((level) => (
             <li key={level}>
               <button type="button" role="radio" aria-checked={level === value} onClick={() => onPick(level)} className="ui-target flex w-full items-center justify-between rounded-md border border-ink-700 px-3 py-2 text-left text-[13px] text-ink-100 hover:bg-ink-800 aria-checked:border-accent">
-                <span>{EFFORT_LABELS[level]}</span>
+                <span>{level === 'off' ? offLabel : EFFORT_LABELS[level]}</span>
                 {level === value && <Check size={16} aria-hidden className="text-accent" />}
               </button>
             </li>
@@ -576,7 +576,7 @@ export function KeybindingsDialog({ onClose }: { onClose: () => void }) {
 }
 
 /** `/debug`: version, project, model, sandbox and hooks. Keys and tokens stay out. */
-export function DebugDialog({ projectRoot, projectId, model, effort, title, running, onClose }: { projectRoot?: string; projectId?: string; model?: string; effort?: EffortLevel; title?: string; running?: boolean; onClose: () => void }) {
+export function DebugDialog({ projectRoot, projectId, model, effort, title, running, onClose }: { projectRoot?: string; projectId?: string; model?: string; effort?: string; title?: string; running?: boolean; onClose: () => void }) {
   const [sandbox, setSandbox] = useState<string | null>(null);
   const [hooks, setHooks] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -607,7 +607,7 @@ export function DebugDialog({ projectRoot, projectId, model, effort, title, runn
         {title && <li><span className="text-ink-400">Conversation</span> · {title}</li>}
         {(projectRoot || projectId) && <li><span className="text-ink-400">Project</span> · {projectRoot ?? projectId}</li>}
         {model && <li><span className="text-ink-400">Model</span> · {model}</li>}
-        {effort !== undefined && <li><span className="text-ink-400">Effort</span> · {EFFORT_LABELS[effort]}</li>}
+        {effort !== undefined && <li><span className="text-ink-400">Effort</span> · {effort}</li>}
         <li><span className="text-ink-400">Run</span> · {running ? 'working' : 'idle'}</li>
         {sandbox && <li><span className="text-ink-400">Sandbox</span> · {sandbox}</li>}
         {hooks && <li><span className="text-ink-400">Hooks</span> · {hooks}</li>}

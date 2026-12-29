@@ -1,6 +1,6 @@
 'use client';
 
-import { EFFORT_ON, effortChoices, effortFromSavedThinking, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
+import { EFFORT_ON, effortChoices, effortFromSavedThinking, effortOffLabel as effortOffLabel_, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { type OnMount } from '@monaco-editor/react';
@@ -151,6 +151,7 @@ export function CodeSpaceWorkspace() {
   // The levels this model takes. A local model keeps its own on/off setting, which is the same switch.
   const effortModel = providerUsesCustomModel(provider.provider) ? provider.customModel ?? provider.model : provider.model;
   const effortOffered = effortChoices(provider.provider, effortModel ?? '');
+  const effortOffLabel = effortOffLabel_(provider.provider, effortModel ?? '');
   const effortWanted: EffortLevel = provider.provider === 'local' ? (provider.localThinking ?? true ? EFFORT_ON : 'off') : effortLevel;
   const effort: EffortLevel = fitEffort(effortWanted, effortOffered) ?? 'off';
   const changeEffort = (level: EffortLevel) => {
@@ -1072,6 +1073,7 @@ export function CodeSpaceWorkspace() {
           executionPolicy={executionPolicy}
           effort={effort}
           effortChoices={effortOffered}
+          effortOffLabel={effortOffLabel}
           onEffortChange={changeEffort}
           onThinkingChange={changeThinking}
           onExecutionPolicyChange={setExecutionPolicy}
