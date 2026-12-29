@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest is 26.04, which Playwright 1.60 cannot install Chromium on.
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       # Both actions declare the Node 24 runtime (checkout v6.1.0, setup-node v7.2.0); v4 targets the deprecated Node 20.
