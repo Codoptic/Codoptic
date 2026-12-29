@@ -154,15 +154,15 @@ const EDGE_RULES: EdgeRule[] = [
   { re: /<={2,}>/y, bidir: true, arrow: true, style: 'thick' },
   { re: /<-{2,}>/y, bidir: true, arrow: true, style: 'solid' },
   { re: /<-\.+->/y, bidir: true, arrow: true, style: 'dashed' },
-  { re: /={2}\s+(.+?)\s+={2,}>/y, arrow: true, style: 'thick', labelled: true },
+  { re: /={2}[ \t]+(\S.*?\S|\S)[ \t]+={2,}>/y, arrow: true, style: 'thick', labelled: true },
   { re: /={2,}>/y, arrow: true, style: 'thick' },
   { re: /={3,}/y, arrow: false, style: 'thick' },
-  { re: /-\.\s+(.+?)\s+\.->/y, arrow: true, style: 'dashed', labelled: true },
-  { re: /-\.\s+(.+?)\s+\.-/y, arrow: false, style: 'dashed', labelled: true },
+  { re: /-\.[ \t]+(\S.*?\S|\S)[ \t]+\.->/y, arrow: true, style: 'dashed', labelled: true },
+  { re: /-\.[ \t]+(\S.*?\S|\S)[ \t]+\.-/y, arrow: false, style: 'dashed', labelled: true },
   { re: /-\.+->/y, arrow: true, style: 'dashed' },
   { re: /-\.+-/y, arrow: false, style: 'dashed' },
-  { re: /-{2}\s+(.+?)\s+-{2,}>/y, arrow: true, style: 'solid', labelled: true },
-  { re: /-{2}\s+(.+?)\s+-{3,}/y, arrow: false, style: 'solid', labelled: true },
+  { re: /-{2}[ \t]+(\S.*?\S|\S)[ \t]+-{2,}>/y, arrow: true, style: 'solid', labelled: true },
+  { re: /-{2}[ \t]+(\S.*?\S|\S)[ \t]+-{3,}/y, arrow: false, style: 'solid', labelled: true },
   { re: /-{2,}>/y, arrow: true, style: 'solid' },
   { re: /-{2,}[ox]/y, arrow: true, style: 'solid', odd: true },
   { re: /-{3,}/y, arrow: false, style: 'solid' },
@@ -556,7 +556,6 @@ const SEQUENCE_DROPPED = new Set(['autonumber', 'title', 'accTitle', 'accDescr',
 /** Background or grouping boxes: the box is not drawn, the messages inside it are. */
 const SEQUENCE_BOXES = new Set(['rect', 'box']);
 /** Frames the native form draws, keyword as written. */
-const SEQUENCE_FRAMES = new Set(['alt', 'opt', 'loop', 'par', 'critical', 'break']);
 /** Branch lines that become `else` in the frame that owns them. */
 const SEQUENCE_BRANCHES = new Set(['else', 'and', 'option']);
 const SEQUENCE_NOTE = /^note\s+(over|left\s+of|right\s+of)\s+(.+?)(?:\s*:\s*(.*))?$/i;
@@ -758,10 +757,23 @@ const SEQUENCE_HEADER = /^sequenceDiagram$/;
 const BLOCK_DIAGRAMS = /^([A-Za-z][\w-]*)/;
 
 /**
+ * Limits on what the converter will read. The rules are regular expressions that run synchronously on the calling thread,
+ * so on the server one very long input would hold up every other request, and a timer cannot interrupt them. A diagram
+ * over these sizes gets a plain message instead of a long wait; a person can still open a smaller part of it.
+ */
+export const MERMAID_LIMITS = { chars: 60_000, lines: 3_000, nodes: 1_000, edges: 4_000 } as const;
+
+/**
  * Converts Mermaid text (flowchart, graph or sequenceDiagram) to Codoptic DSL.
  * Throws MermaidImportError when the diagram type is not supported or there is nothing to draw.
  */
 export function convertMermaid(source: string): MermaidResult {
+  if (source.length > MERMAID_LIMITS.chars) {
+    throw new MermaidImportError(`The Mermaid source is too large to draw (more than ${MERMAID_LIMITS.chars.toLocaleString('en-AU')} characters).`);
+  }
+  if (source.split('\n').length > MERMAID_LIMITS.lines) {
+    throw new MermaidImportError(`The Mermaid source is too large to draw (more than ${MERMAID_LIMITS.lines.toLocaleString('en-AU')} lines).`);
+  }
   const lines = source.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
   const headerIssues: MermaidIssue[] = [];
 
@@ -833,6 +845,8 @@ export function convertMermaid(source: string): MermaidResult {
     flow.finish();
     issues.push(...flow.issues);
     if (flow.nodes.size === 0) throw new MermaidImportError('The Mermaid flowchart has no nodes to show.');
+    if (flow.nodes.size > MERMAID_LIMITS.nodes) throw new MermaidImportError(`The diagram has too many nodes to draw (more than ${MERMAID_LIMITS.nodes.toLocaleString('en-AU')}).`);
+    if (flow.edges.length > MERMAID_LIMITS.edges) throw new MermaidImportError(`The diagram has too many edges to draw (more than ${MERMAID_LIMITS.edges.toLocaleString('en-AU')}).`);
     body = emitFlow(flow);
   } else {
     const seq = new SequenceBuilder();
