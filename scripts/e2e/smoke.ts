@@ -10,7 +10,7 @@
  * provider, and it stops only the app it started. Exit code 0 means it passed; the reason for a failure is printed.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
@@ -20,6 +20,22 @@ import { chromium, type Browser, type Page } from '@playwright/test';
 const REPO_ROOT = path.resolve(fileURLToPath(import.meta.url), '../../..');
 const APP_DIR = process.env.SMOKE_APP_DIR ? path.resolve(process.env.SMOKE_APP_DIR) : REPO_ROOT;
 const ANSWER = 'STUB-ANSWER-7F3A: the stub provider received your task.';
+const TASK = 'What does README.md say?';
+
+/**
+ * What the app starts with: nothing from this shell but what a process needs, a temporary HOME, and every name in the app's
+ * .env files set to empty. A value that is already set wins over a .env file, so no real key or mail or Telegram account is used.
+ */
+function appBaseEnv(home: string): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { NODE_ENV: 'production', HOME: home, NEXT_TELEMETRY_DISABLED: '1' };
+  for (const name of ['PATH', 'LANG', 'TMPDIR']) if (process.env[name]) env[name] = process.env[name];
+  for (const file of ['.env', '.env.local', '.env.production', '.env.production.local']) {
+    const at = path.join(APP_DIR, file);
+    if (!existsSync(at)) continue;
+    for (const [, name] of readFileSync(at, 'utf8').matchAll(/^\s*(?:export\s+)?([A-Za-z_]\w*)\s*[=:]/gm)) env[name!] ??= '';
+  }
+  return env;
+}
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -96,11 +112,22 @@ async function waitForServer(url: string, child: ChildProcess, output: () => str
   throw new Error(`the app did not answer at ${url} within 90 s:\n${output()}`);
 }
 
+/** Waits for the app to be gone, so it writes nothing into the folder that is removed next. */
+async function stopApp(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const gone = new Promise<void>((resolve) => child.once('exit', () => resolve()));
+  child.kill('SIGTERM');
+  const force = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  await gone;
+  clearTimeout(force);
+}
+
 async function main(): Promise<void> {
   // Under the checkout, not os.tmpdir(): on macOS that is /var/folders, which the path guard blocks by default. `.tmp-*` is git-ignored.
   const work = mkdtempSync(path.join(REPO_ROOT, '.tmp-smoke-'));
-  const project = path.join(work, 'smoke-proj');
-  mkdirSync(project);
+  const home = path.join(work, 'home');
+  const project = path.join(home, 'smoke-proj');
+  mkdirSync(project, { recursive: true });
   writeFileSync(path.join(project, 'README.md'), '# smoke\n');
   const stub = await startStub();
   const appPort = await freePort();
@@ -108,10 +135,12 @@ async function main(): Promise<void> {
   const app = spawn(path.join(APP_DIR, 'node_modules/.bin/next'), ['start', '-p', String(appPort), '-H', '127.0.0.1'], {
     cwd: APP_DIR,
     env: {
-      ...process.env,
+      ...appBaseEnv(home),
+      CODOPTIC_DEFAULT_PROVIDER: 'freerouter',
       FREE_ROUTER_BASE_URL: `http://127.0.0.1:${stub.port}/v1`,
       FREE_ROUTER_API_KEY: 'stub-key',
-      FREE_ROUTER_API_KEY_1: '',
+      // Where the folder dialog starts; without it that is the folder above the app.
+      CODOPTIC_DEFAULT_REPO_PATH: home,
       CODOPTIC_STATE_DIR: path.join(work, 'state'),
       CODOPTIC_API_TOKEN_FILE: path.join(work, 'state', 'api-token'),
       CODOPTIC_TRUST_FILE: path.join(work, 'state', 'trust.json'),
@@ -133,18 +162,26 @@ async function main(): Promise<void> {
     page.on('pageerror', (error) => problems.push(`page error: ${error.message}`));
     await page.goto(`${base}/code-space`);
 
-    // Open the folder the way a person does: type its path and press Open Path.
-    await page.getByPlaceholder('/path/to/repo').fill(project);
-    await page.getByRole('button', { name: 'Open Path' }).first().click();
-    await page.getByRole('button', { name: /smoke-proj/ }).first().waitFor({ timeout: 15_000 });
+    // Open the folder the way a person does: Open a folder, type its path in the dialog, go there, open it.
+    await page.getByRole('button', { name: 'Open a folder' }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Open a folder' });
+    // Wait for the first listing: one that arrives after the typed path would replace it.
+    await dialog.getByRole('button', { name: 'smoke-proj' }).waitFor({ timeout: 15_000 });
+    await dialog.getByRole('textbox', { name: 'Folder path' }).fill(project);
+    await dialog.getByRole('button', { name: 'Go to this path' }).click();
+    await dialog.getByText('README.md', { exact: true }).waitFor({ timeout: 15_000 });
+    await dialog.getByRole('button', { name: 'Open this folder' }).click();
+    await page.getByRole('button', { name: 'Project folder: smoke-proj. Switch' }).waitFor({ timeout: 15_000 });
 
     // Type a task and send it.
-    const prompt = page.getByRole('textbox', { name: /Plan, Build/ });
-    await prompt.fill('What does README.md say?');
+    const prompt = page.getByRole('textbox', { name: /^Describe the change/ });
+    await prompt.fill(TASK);
     await prompt.press('Enter');
 
-    // The answer streams into the transcript.
-    await page.getByText(ANSWER, { exact: false }).first().waitFor({ timeout: 60_000 });
+    // The task and then the answer appear in the transcript. Paragraphs only: the conversation's title is not one.
+    const said = page.getByRole('region', { name: 'Conversation', exact: true }).getByRole('paragraph');
+    await said.filter({ hasText: TASK }).waitFor({ timeout: 15_000 });
+    await said.filter({ hasText: ANSWER }).first().waitFor({ timeout: 60_000 });
     if (stub.requests < 1) failure = 'the answer appeared but the stub never saw a request';
     if (!failure && problems.length) failure = problems.join('\n');
     if (!failure) console.log(`smoke: passed (${stub.requests} model request${stub.requests === 1 ? '' : 's'} to the stub)`);
@@ -153,7 +190,7 @@ async function main(): Promise<void> {
     if (page && process.env.SMOKE_SCREENSHOT) await page.screenshot({ path: process.env.SMOKE_SCREENSHOT }).catch(() => undefined);
   } finally {
     await browser?.close().catch(() => undefined);
-    app.kill('SIGTERM');
+    await stopApp(app);
     await stub.close();
     rmSync(work, { recursive: true, force: true });
   }
