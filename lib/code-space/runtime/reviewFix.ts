@@ -15,12 +15,18 @@ const starting = new Set<string>();
 
 export type FixStart = { ok: true; runId: string } | { ok: false; error: string; busy?: true };
 
+/** The less free of two approval levels. A fix never gets more freedom than the review was started with, or than the device asking for it. */
+export function stricterAutonomy(a: FixAutonomy, b: FixAutonomy): FixAutonomy {
+  return a === 'suggest_only' || b === 'suggest_only' ? 'suggest_only' : 'auto_safe_tools';
+}
+
 /**
  * Starts the fixing run for the ticked findings. Refuses when nothing is ticked, or a fix is already going.
- * The approval setting is the one the request names, else the one stored on the review when it was started. It is kept on
- * the fix record, so a later look from another device does not change it.
+ * The approval setting is the stricter of the one stored on the review when it was started (a review stored before the setting
+ * existed counts as suggest-only) and the asking device's level, when a device asks. It is kept on the fix record, so a later
+ * look from another device does not change it.
  */
-export async function startFix(id: string, start: typeof startDetachedRun = startDetachedRun, autonomy?: FixAutonomy): Promise<FixStart> {
+export async function startFix(id: string, start: typeof startDetachedRun = startDetachedRun, device?: FixAutonomy): Promise<FixStart> {
   if (starting.has(id)) return { ok: false, busy: true, error: 'A fix is already starting for this review.' };
   starting.add(id);
   try {
@@ -30,7 +36,8 @@ export async function startFix(id: string, start: typeof startDetachedRun = star
     if (review.fix?.state === 'working') return { ok: false, busy: true, error: 'A fix is already running for this review.' };
     const indexes = ticketedIndexes(review.findings);
     if (!indexes.length) return { ok: false, error: 'No finding is ticked. Tick the ones to fix, then try again.' };
-    const level: FixAutonomy = autonomy ?? review.autonomy ?? 'suggest_only';
+    const stored: FixAutonomy = review.autonomy ?? 'suggest_only';
+    const level: FixAutonomy = device ? stricterAutonomy(stored, device) : stored;
     const prompt = buildFixPrompt({ reviewTitle: review.title, findings: indexes.map((index) => ({ index, ...review.findings[index]! })) });
     const started = await start({
       projectRoot: review.projectRoot,

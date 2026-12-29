@@ -170,14 +170,40 @@ describe('the approval setting of a fix', () => {
     expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'suggest_only' });
   });
 
-  it('takes the autonomy a request names, and keeps it on the fix record', async () => {
+  it('never gives a fix more freedom than the review was started with, even when the asking device has more', async () => {
     const { startFix } = await load();
     const review = await doneReview({ autonomy: 'suggest_only' });
     const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a2' }));
     await startFix(review.id, start, 'auto_safe_tools');
-    expect(start.mock.calls[0]![0].autonomy).toBe('auto_safe_tools');
+    expect(start.mock.calls[0]![0].autonomy).toBe('suggest_only');
     const { loadReview } = await store();
-    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'auto_safe_tools' });
+    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'suggest_only' });
+  });
+
+  it('takes the asking device level when it is stricter than the stored one, and keeps it on the fix record', async () => {
+    const { startFix } = await load();
+    const review = await doneReview({ autonomy: 'auto_safe_tools' });
+    const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a4' }));
+    await startFix(review.id, start, 'suggest_only');
+    expect(start.mock.calls[0]![0].autonomy).toBe('suggest_only');
+    const { loadReview } = await store();
+    expect((await loadReview(review.id))!.fix).toMatchObject({ autonomy: 'suggest_only' });
+  });
+
+  it('gives a review stored before the approval setting existed the suggest-only level', async () => {
+    const { startFix } = await load();
+    const review = await doneReview();
+    const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a5' }));
+    await startFix(review.id, start, 'auto_safe_tools');
+    expect(start.mock.calls[0]![0].autonomy).toBe('suggest_only');
+  });
+
+  it('runs the auto-started fix at the stored level when nobody asks for a level', async () => {
+    const { startFix } = await load();
+    const review = await doneReview({ autonomy: 'auto_safe_tools' });
+    const start = vi.fn(async (_input: { autonomy?: string }) => ({ ok: true as const, runId: 'run-a6' }));
+    await startFix(review.id, start);
+    expect(start.mock.calls[0]![0].autonomy).toBe('auto_safe_tools');
   });
 
   it('does not let a later look change the autonomy of a fix that was asked for', async () => {
