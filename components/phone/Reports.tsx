@@ -46,7 +46,7 @@ export function ReportsSheet({ onClose }: { onClose: () => void }) {
         {list?.map((report) => (
           <li key={report.id}>
             <button type="button" onClick={() => setOpen(report.id)} className="flex min-h-14 w-full flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left active:bg-ink-800">
-              <span className="w-full truncate text-base text-ink-100">{report.title}</span>
+              <div className="w-full truncate text-base text-ink-100"><Words text={report.title} asTyped /></div>
               <span className="text-[13px] leading-5 text-ink-400">{report.status === 'running' ? `${STAGE[report.stage]} · ` : ''}{report.sourceCount} sources · {ago(report.updatedAt, now)}</span>
             </button>
           </li>

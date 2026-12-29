@@ -264,8 +264,8 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
     <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
       <article className="min-w-0 flex-1">
         <header className="flex flex-col gap-2 border-b border-ink-700 pb-4">
-          <h1 className="text-[22px] font-semibold leading-8 text-ink-100">{record.title}</h1>
-          {record.title !== record.question ? <p className="text-sm text-ink-400">{record.question}</p> : null}
+          <h1 className="text-[22px] font-semibold leading-8 text-ink-100"><MarkdownRenderer markdown={record.title} className="text-ink-100" contentClassName="text-[22px] font-semibold leading-8" asTyped /></h1>
+          {record.title !== record.question ? <MarkdownRenderer markdown={record.question} className="text-sm text-ink-400" contentClassName="text-sm leading-6" asTyped /> : null}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className={`inline-flex items-center gap-1.5 ${status.tone}`}>
               <StatusIcon size={16} aria-hidden className={record.status === 'running' && record.stage !== 'plan_ready' ? 'animate-spin motion-reduce:animate-none' : undefined} />

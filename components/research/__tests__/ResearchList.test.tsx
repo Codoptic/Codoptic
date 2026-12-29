@@ -50,4 +50,10 @@ describe('the desktop research list', () => {
     const el = render([summary({ stage: 'plan_ready' })]);
     expect(el.textContent).toContain('Check the plan');
   });
+
+  it('renders a report title as markdown', () => {
+    const el = render([summary({ title: 'How **latency** changed' })]);
+    expect(el.querySelector('strong')?.textContent).toBe('latency');
+    expect(el.textContent).not.toContain('**latency**');
+  });
 });

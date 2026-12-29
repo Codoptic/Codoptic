@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { AlertTriangle, CheckCircle2, ListChecks, Loader2, XCircle, type LucideIcon } from 'lucide-react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { ReportStage, ReportStatus, ResearchSummary } from '@/lib/research/types';
 
 /** Stored reports, newest first. Each row opens its report. */
@@ -35,7 +36,7 @@ export function ResearchList({ reports }: { reports: ResearchSummary[] }) {
             return (
               <li key={r.id}>
                 <Link href={`/research/${r.id}`} className="flex min-h-11 flex-col gap-1 py-3 hover:bg-ink-900">
-                  <span className="text-sm font-medium text-ink-100">{r.title}</span>
+                  <MarkdownRenderer markdown={r.title} className="text-sm font-medium text-ink-100" contentClassName="text-sm leading-6" asTyped />
                   <span className="flex flex-wrap items-center gap-3 text-xs text-ink-400">
                     <span className={`inline-flex items-center gap-1 ${meta.tone}`}>
                       <Icon size={14} aria-hidden className={r.status === 'running' && !waits ? 'animate-spin motion-reduce:animate-none' : undefined} />

@@ -38,6 +38,19 @@ describe('a running report on the phone', () => {
     expect(host.textContent).toContain('Reading sources');
   });
 
+  it('renders a report title as markdown', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/api/phone/research') return new Response(JSON.stringify({ reports: [{ ...ITEM, title: 'How **latency** changed' }] }), { status: 200 });
+      return new Response(JSON.stringify({ report: REPORT }), { status: 200 });
+    }));
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    await act(async () => root!.render(<ReportsSheet onClose={() => undefined} />));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(host.querySelector('.phone-words strong')?.textContent).toBe('latency');
+    expect(host.textContent).not.toContain('**latency**');
+  });
+
   it('shows the stage, reads the report again while it runs, and says the model is taking a while after 45 seconds with no new progress', async () => {
     const reads: string[] = [];
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

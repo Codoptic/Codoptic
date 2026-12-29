@@ -82,6 +82,16 @@ describe('ReportView', () => {
     expect(buttonNamed(el, 'Stop and keep what is found')).toBeUndefined();
   });
 
+  it('renders a research report title and its question as markdown', () => {
+    const el = render(record({
+      title: 'How **latency** changed',
+      question: 'How did **latency** change in production?',
+    }));
+    expect([...el.querySelectorAll('header strong')].map((node) => node.textContent)).toEqual(['latency', 'latency']);
+    expect(el.querySelector('h1')?.textContent).toContain('How latency changed');
+    expect(el.textContent).not.toContain('**latency**');
+  });
+
   it('renders a research question and its note as markdown', () => {
     const el = render(record({
       status: 'running',
