@@ -56,3 +56,6 @@ scripts/agent-bench/results/
 
 # Goal-loop journals and contracts stay local, as the continuous-refine-loop skill asks.
 .goal-loop/
+
+# Vitest run cache
+.vitest/
