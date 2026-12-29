@@ -44,14 +44,17 @@ import { ScreenPane, ScreenPeek } from '@/components/screen/ScreenPane';
 import { Counts, Diff, lasted, money, ReadAloud, StateWord, tokens, useNow, Words } from './parts';
 
 const NEAR = 96;
+/** A message stops at this length; from COUNT_FROM the person sees how much room is left. */
+const MESSAGE_MAX = 8_000;
+const COUNT_FROM = 7_000;
 /** This close to the top, the run before is read. */
 const EARLIER_AT = 240;
 const ALL_STEPS = 'codoptic:phone-all-steps';
 
-/** One tap, one message. The words the agent gets are fuller than the button. */
+/** One tap, one message. The person's bubble shows `say`; the fuller instruction goes to the agent as a note. */
 const WHILE_WORKING = [
-  { label: 'What are you doing?', say: 'In two or three plain sentences: what are you doing right now, why, and what is left? Then carry on with the work.' },
-  { label: 'Test it now', say: 'Run the project’s tests now, tell me the result in one sentence, fix what your changes broke, then carry on.' },
+  { label: 'What are you doing?', say: 'What are you doing now, and what is left?', note: 'Answer in two or three plain sentences: what you are doing right now, why, and what is left. Then go on with the work.' },
+  { label: 'Test it now', say: 'Run the tests now.', note: 'Tell me the result in one sentence, and fix what your changes broke.' },
 ] as const;
 const WHEN_ENDED = [
   { label: 'Explain the changes', say: 'Explain what you changed and why, in plain words, file by file and shortly. Do not change anything.' },
@@ -226,7 +229,9 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         break;
       }
       case 'branch':
-        if (!rest && /^\/fork(?:\s|$)/.test(words.trim())) await act({ do: 'fork', runId: feed.runId });
+        // Like the Mac: a name branches from the latest finished reply and names the new session. Nothing is sent as a message.
+        if (rest) await act({ do: 'fork', runId: feed.runId, name: rest.slice(0, 200) });
+        else if (/^\/fork(?:\s|$)/.test(words.trim())) await act({ do: 'fork', runId: feed.runId });
         else setFrom({ kind: 'branch', runId: feed.runId, text: rest });
         break;
       case 'rewind': setFrom({ kind: 'edit', runId: feed.runId, text: feed.items.find((item) => item.kind === 'you')?.text ?? '' }); break;
@@ -340,7 +345,12 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
 
       <div ref={box} onScroll={(event) => { const el = event.currentTarget; following.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR; if (following.current && behind) setBehind(false); if (hasEarlier && earlier.state === 'idle' && el.scrollTop < EARLIER_AT) void earlier.read(); }} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">
         {!feed.loaded && <Waiting what="This session" onRetry={onRetry} />}
-        {feed.missing && <p className="text-ink-300">This session is no longer on your Mac.</p>}
+        {feed.missing && (
+          <div role="alert" className="flex flex-col items-start gap-3">
+            <p className="text-ink-300">This session is not on this Mac any more. Go back to your sessions, or start a new one.</p>
+            <Button onClick={onBack}>Back to sessions</Button>
+          </div>
+        )}
         {hasEarlier && (
           <div className="flex min-h-11 items-center justify-center pb-2 text-sm text-ink-400" role="status">
             {earlier.state === 'reading' ? <><Loader2 size={16} aria-hidden className="mr-2 motion-safe:animate-spin" />Earlier messages…</> : <IconButton icon={earlier.state === 'failed' ? RotateCw : History} className="!h-11 !w-11" tone={earlier.state === 'failed' ? 'warn' : 'plain'} label={earlier.state === 'failed' ? 'Try again' : 'Earlier messages'} tip={earlier.state === 'failed' ? 'Load earlier messages again' : 'Earlier messages'} onClick={() => void earlier.read()} />}
@@ -394,7 +404,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {run?.canSay && live && !needs.length && !suggest.list && (!text || !run.live) && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
             {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${shownAgent ? agentName(shownAgent.id) : setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{shownAgent ? `, ${agentName(shownAgent.id)}` : setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
-            {!text && (run.live ? WHILE_WORKING : WHEN_ENDED).map(({ label, say: words }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words }).then((ok) => ok && toEnd())} />)}
+            {!text && (run.live ? WHILE_WORKING.map(({ label, say: words, note }) => ({ label, words, note })) : WHEN_ENDED.map(({ label, say: words }) => ({ label, words, note: undefined }))).map(({ label, words, note }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words, ...(note ? { note } : {}) }).then((ok) => ok && toEnd())} />)}
             {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
           </div>
         )}
@@ -405,8 +415,9 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
           <form className="rounded-[22px] border border-ink-600 bg-ink-950 focus-within:border-accent" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
             <label className="block">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={8_000} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 !outline-none [field-sizing:content] placeholder:text-ink-500" />
+              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={MESSAGE_MAX} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 !outline-none [field-sizing:content] placeholder:text-ink-500" />
             </label>
+            {text.length >= COUNT_FROM && <p className="px-4 pb-1 text-right text-[13px] leading-5 text-ink-400">{text.length.toLocaleString('en-AU')} of {MESSAGE_MAX.toLocaleString('en-AU')}</p>}
             <div className="flex items-center px-1 pb-1">
               <button type="button" aria-label="Commands and skills" title="Commands and skills" disabled={busy} onClick={() => suggest.open('/')} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-lg font-semibold text-ink-200 active:bg-ink-800 disabled:opacity-40">/</button>
               <button type="button" aria-label="Point at a file" title="Point at a file" disabled={!live || busy || !run.projectId} onClick={() => suggest.open('@')} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-200 active:bg-ink-800 disabled:opacity-40"><AtSign size={20} aria-hidden /></button>
@@ -415,7 +426,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
               <span className="flex-1" />
               {/* One place for the thumb: speak while the box is empty, send once it has words. */}
               {!ready && !busy ? <button type="button" aria-label="Speak your message" disabled={!live} onClick={voice.start} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-ink-200 active:bg-ink-800 disabled:opacity-40"><Mic size={20} aria-hidden /></button> :
-              <button type="submit" aria-label={live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
+              <button type="submit" aria-label={busy ? 'Sending' : live ? 'Send' : 'Send when back'} disabled={busy || !sendable} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-accent text-on-accent disabled:opacity-40">{busy ? <Loader2 size={18} aria-hidden className="animate-spin" /> : <Send size={18} aria-hidden />}</button>}
             </div>
           </form>
         ) : !needs.length && <p className="px-1 text-sm text-ink-400">This session has moved on. Open it again from the list.</p>)}

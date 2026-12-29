@@ -71,7 +71,7 @@ export async function branchFrom(runId: string, words: string): Promise<ActResul
 const newId = (kind: string) => `${kind}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`;
 
 /** A copy of the whole conversation. The first one stays as it is, no file changes, and no new run starts. */
-export async function forkConversation(runId: string): Promise<ActResult> {
+export async function forkConversation(runId: string, name?: string): Promise<ActResult> {
   return oneAtATime(runId, async (place) => {
     if (place.busy) return no('busy', 'It is still working. Stop it first.');
     const marks = await turnMarksOf(place.sessionId);
@@ -99,7 +99,8 @@ export async function forkConversation(runId: string): Promise<ActResult> {
     const newest = ids.get(place.newest) ?? [...ids.values()].at(-1)!;
     await branchContinuation(place.sessionId, target, last.ordinal, newest);
     const title = runs[0]!.title;
-    await renameConversation(target, `Fork of ${title}`.slice(0, 200));
+    // A named branch is called what the person named it; otherwise it is called from the session it came from.
+    await renameConversation(target, (name?.trim() || `Fork of ${title}`).slice(0, 200));
     return { ok: true, said: 'A copy of this session is in the list.', runId: newest };
   });
 }
