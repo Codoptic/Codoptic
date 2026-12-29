@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
 import { gridLayout, formatInt, formatShort, type GridCell } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, kindHue } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow } from './paint';
@@ -476,6 +477,8 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
   items.sort((a, b) => a.depth - b.depth);
   for (const it of items) it.draw(ctx);
 
+  // Written last of the city's words, so a district's name never covers it.
+  let pickedLabel: { x: number; y: number; text: string } | null = null;
   if (picked !== null && days[picked]) {
     const cell = L.cells.find((c) => c.index === picked);
     if (cell) {
@@ -486,7 +489,7 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       diamond(ctx, q.x, q.y, hw + 1, hh + 1);
       ctx.stroke();
       const topY = q.y - towerHeight(L, prep.scale[picked]!) - L.tw * 0.3;
-      dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, q.x, topY, w, ink);
+      pickedLabel = { x: q.x, y: topY, text: `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens${estMark([days[picked]!])}` };
     }
   }
 
@@ -518,6 +521,7 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
       ctx.fillText(text, lx, ly);
     }
   }
+  if (pickedLabel) dayLabel(ctx, pickedLabel.text, pickedLabel.x, pickedLabel.y, w, ink);
 
   if (!preview) {
     ctx.font = '600 13px Inter, system-ui, sans-serif';
@@ -525,7 +529,7 @@ function drawFrame(prep: Prepared, days: UsageDay[], picked: number | null, f: F
     ctx.textBaseline = 'middle';
     const total = days.reduce((s, d) => s + d.tokens, 0);
     const active = days.filter((d) => d.tokens > 0).length;
-    ctx.fillText(`Used ${formatShort(total)} tokens`, 14, h - 15);
+    ctx.fillText(`Used ${formatShort(total)} tokens${estMark(days)}`, 14, h - 15);
     ctx.font = '13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.muted;
     ctx.textAlign = 'right';

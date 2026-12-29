@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
 import { formatInt, formatShort } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, mixHex } from '../palette';
 import { spanWords } from '../dates';
 import type { AnalyticsTheme, StageProps } from './types';
@@ -618,7 +619,7 @@ function GardenStage({ report, dark, reduced, phone, picked: pickedInReport, onP
         const bedX = prep.grid.bedX + Math.max(0, Math.floor((gw - prep.grid.bedX - 4 - span) / 2));
         const x0 = (bedX + col * prep.grid.cw) * lp;
         const y0 = (fenceYOf(prep, f.h) + 9 + r * ROW_STEP) * lp;
-        dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, x0 + (prep.grid.cw * lp) / 2, y0, f.w, ink);
+        dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens${estMark([days[picked]!])}`, x0 + (prep.grid.cw * lp) / 2, y0, f.w, ink);
       }
       const total = days.reduce((s, d) => s + d.tokens, 0);
       const active = days.filter((d) => d.tokens > 0).length;
@@ -626,7 +627,7 @@ function GardenStage({ report, dark, reduced, phone, picked: pickedInReport, onP
       ctx.fillStyle = ink.text;
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'left';
-      ctx.fillText(`Grew ${formatShort(total)} tokens`, 14, f.h - 29);
+      ctx.fillText(`Grew ${formatShort(total)} tokens${estMark(days)}`, 14, f.h - 29);
       ctx.font = '13px Inter, system-ui, sans-serif';
       ctx.fillStyle = ink.muted;
       ctx.textAlign = 'right';

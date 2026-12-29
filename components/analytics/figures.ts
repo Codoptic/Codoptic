@@ -48,6 +48,9 @@ export function estimateOf(days: UsageDay[]): EstimateWords {
   return estimateWords(tokens, estimated);
 }
 
+/** The mark a picture puts after a token figure that holds an estimate. The words under the picture say what it means. */
+export const estMark = (days: UsageDay[]): string => (estimateOf(days) ? ' (est.)' : '');
+
 export type WeekChange = { kind: 'more' | 'less' | 'same' | 'new' | 'none'; percent: number };
 
 /** This week is the last seven days; the week before is the seven before that. Missing days count as nothing. */

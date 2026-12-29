@@ -5,6 +5,7 @@ import { Play } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { IconButton } from '@/components/ui';
 import { formatInt, formatShort, summaryLine } from './grid';
+import { estMark } from './figures';
 import { spanWords } from './dates';
 import type { AnalyticsTheme } from './themes';
 
@@ -66,7 +67,7 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
       <div className="min-h-[44px] rounded-md bg-ink-850 px-3 py-2 text-sm text-ink-200" role="status">
         {day ? (
           <span>
-            <span className="font-semibold text-ink-100">{day.day}</span>: {formatInt(day.tokens)} tokens in {day.replies} {day.replies === 1 ? 'reply' : 'replies'}
+            <span className="font-semibold text-ink-100">{day.day}</span>: {formatInt(day.tokens)} tokens{estMark([day])} in {day.replies} {day.replies === 1 ? 'reply' : 'replies'}
             {topModel ? `, most on ${topModel}` : ''}{phone ? '.' : '. Arrow keys move between days, Escape clears.'}
           </span>
         ) : (
@@ -81,6 +82,7 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
 export function axisLine(report: UsageReport): string {
   if (report.days.length === 0) return 'No days in this range.';
   const span = spanWords(report.days[0]?.day, report.days[report.days.length - 1]?.day);
-  const peak = report.days.reduce((m, d) => Math.max(m, d.tokens), 0);
-  return peak > 0 ? `Each mark is one day, from ${span}. The busiest day used ${formatShort(peak)} tokens.` : `Each mark is one day, from ${span}. No day has use yet.`;
+  const busiest = report.days.reduce((m, d) => (d.tokens > m.tokens ? d : m));
+  const peak = busiest.tokens;
+  return peak > 0 ? `Each mark is one day, from ${span}. The busiest day used ${formatShort(peak)} tokens${estMark([busiest])}.` : `Each mark is one day, from ${span}. No day has use yet.`;
 }

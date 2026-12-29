@@ -4,6 +4,7 @@ import { useCallback, useMemo, type PointerEvent } from 'react';
 import type { UsageDay, UsageKind, UsageReport } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt, formatShort, shareRound } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, kindHue, modelHue, type Ink } from '../palette';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow } from './paint';
 import type { AnalyticsTheme, StageProps } from './types';
@@ -631,16 +632,17 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
       }
 
       if (isPreview) return;
-      // The day under the pointer, if any, is named on the track.
-      if (picked !== null && picked >= 0 && picked < n) {
+      // The day under the pointer, if any, is named on the track. Written after the standings, so they never cover it.
+      const namePicked = () => {
+        if (picked === null || picked < 0 || picked >= n) return;
         const mid = START + (picked + 0.5) * (TAU / n);
         const at0 = at(g, mid, HALF_TRACK + KERB);
         const d = days[picked]!;
-        dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens`, at0.x, at0.y - 4, w, ink);
-      }
+        dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens${estMark([d])}`, at0.x, at0.y - 4, w, ink);
+      };
       // The standings: their own panel, beside the track or under it, so they never cover a tile or a car.
       const b = g.board;
-      if (!b) return;
+      if (!b) return namePicked();
       const ranked = [...racers].sort((a, b2) => b2.pos - a.pos).slice(0, MAX_RACERS);
       ctx.fillStyle = 'rgba(6,8,16,0.92)';
       ctx.strokeStyle = 'rgba(255,255,255,0.16)';
@@ -672,7 +674,8 @@ function RaceStage({ report, dark, reduced, phone, preview, picked, onPick, repl
       });
       ctx.textAlign = 'left';
       ctx.fillStyle = '#f2f5fb';
-      ctx.fillText(`${formatShort(prep.total)} tokens`, b.x + 12, b.y + b.h - 15);
+      ctx.fillText(`${formatShort(prep.total)} tokens${estMark(days)}`, b.x + 12, b.y + b.h - 15);
+      namePicked();
     },
     // The painting reads the report, the picked day and the layout, and nothing else.
     [days, prep, picked, enterSec],

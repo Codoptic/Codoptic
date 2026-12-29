@@ -3,7 +3,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type { UsageDay, UsageKind, UsageReport } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
-import { estimateWords } from '../figures';
+import { estMark, estimateWords } from '../figures';
 import { formatShort, gridLayout, shareRound } from '../grid';
 import { inkFor, kindHue, type Ink } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
@@ -166,6 +166,9 @@ export interface BasicBarLayout {
   avg: number;
   avgY: number | null;
   peak: number;
+  /** “(est.)” after the average and the busiest day's figure, where they hold an estimate. */
+  avgMark: string;
+  peakMark: string;
   busiest: number | null;
   today: number;
 }
@@ -220,6 +223,8 @@ export function basicBars(report: UsageReport, w: number, phone: boolean, order:
     avg,
     avgY: avg > 0 ? yOf(avg) : null,
     peak,
+    avgMark: estMark(days),
+    peakMark: busiest === null ? '' : estMark([days[busiest]!]),
     busiest,
     today: n - 1,
   };
@@ -475,7 +480,7 @@ function BarsDrawing({ L, ink, dark, reduced, picked, replayToken, preview }: { 
 
 /** The average is named above the plot, with its dashed swatch, so it never covers a bar. */
 function AverageTag({ L, ink }: { L: BasicBarLayout; ink: Ink }) {
-  const text = `Average ${formatShort(L.avg)} a day`;
+  const text = `Average ${formatShort(L.avg)} a day${L.avgMark}`;
   return (
     <g>
       <line x1={L.left} x2={L.left + 22} y1={11} y2={11} stroke={ink.muted} strokeWidth={1.5} strokeDasharray="6 4" />
@@ -492,12 +497,14 @@ function BusiestTag({ L, ink, dark }: { L: BasicBarLayout; ink: Ink; dark: boole
   const top = bar.segs.length ? bar.segs[bar.segs.length - 1]!.y : L.top + L.plotH;
   const cx = bar.x + bar.w / 2;
   // Keep the value inside the picture at either edge.
-  const x = Math.min(L.width - 24, Math.max(L.left + 24, cx));
+  const half = L.peakMark ? 48 : 24;
+  const x = Math.min(L.width - half, Math.max(L.left + half, cx));
   return (
     <g>
       <circle cx={cx} cy={top} r={3} fill={kindHue('chat', dark)} stroke={ink.panel} strokeWidth={1} />
       <text x={x} y={top - 8} textAnchor="middle" fontSize={13} fontWeight={600} fill={ink.text} style={{ fontFamily: 'Inter, system-ui, sans-serif' }}>
         {formatShort(L.peak)}
+        {L.peakMark}
       </text>
     </g>
   );

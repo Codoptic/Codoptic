@@ -237,7 +237,7 @@ export async function checkBudgetAlerts(now = Date.now()): Promise<number> {
     save({ ...load(), alerted: [...alerted].slice(-500) });
     try {
       const { alertBudget } = await import('@/lib/alerts/service');
-      await alertBudget({ level, label: use.of, span: use.span, used: use.used, limit: use.limit, resetsAt: use.resetsAt });
+      await alertBudget({ level, label: use.of, span: use.span, used: use.used, estimated: use.estimated, limit: use.limit, resetsAt: use.resetsAt });
     } catch (error) {
       console.error('[budget] alert not sent', error instanceof Error ? error.message : 'failed');
     }

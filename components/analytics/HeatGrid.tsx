@@ -2,6 +2,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
+import { estimateOf } from './figures';
 import { formatInt, formatShort, gridLayout, type GridCell } from './grid';
 import { heatCuts, heatLevel, type HeatLevel } from './heat';
 
@@ -36,7 +37,11 @@ const STEP: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 7,
 
 const utc = (day: string) => new Date(`${day}T00:00:00Z`);
 const dayOfMonth = (day: string) => Number(day.slice(8, 10));
-const figureOf = (d: UsageDay) => (d.tokens > 0 ? `${formatInt(d.tokens)} tokens` : 'No use');
+/** A day's tokens in words, saying how much of them was counted from text. */
+const figureOf = (d: UsageDay) => {
+  const estimate = estimateOf([d]);
+  return d.tokens > 0 ? `${formatInt(d.tokens)} tokens${estimate ? `, ${estimate}` : ''}` : 'No use';
+};
 
 /** A month name above the week that holds its first day. A partial first month is dropped when the next month starts close to it. */
 function monthMarks(days: UsageDay[], cells: GridCell[]): Array<{ col: number; label: string }> {
@@ -52,6 +57,7 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
   const marks = useMemo(() => monthMarks(days, layout.cells), [days, layout.cells]);
   const total = useMemo(() => days.reduce((sum, d) => sum + d.tokens, 0), [days]);
   const activeDays = useMemo(() => days.filter((d) => d.tokens > 0).length, [days]);
+  const totalEstimate = useMemo(() => estimateOf(days), [days]);
   const selectedIndex = selected ? days.findIndex((d) => d.day === selected) : -1;
   // Where the keyboard starts: the chosen day, else the latest day with use, else the latest day.
   const startIndex = useMemo(() => {
@@ -168,7 +174,7 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-ink-300">
-        <span className="font-semibold tabular-nums text-ink-100">{formatShort(total)} tokens</span> on {activeDays} {activeDays === 1 ? 'day' : 'days'} of use
+        <span className="font-semibold tabular-nums text-ink-100">{formatShort(total)} tokens</span> on {activeDays} {activeDays === 1 ? 'day' : 'days'} of use{totalEstimate ? <span className="text-warn">, {totalEstimate}</span> : null}
       </p>
 
       <div className="rounded-md border border-ink-700 p-3">
@@ -224,7 +230,7 @@ export function HeatGrid({ days, selected, onSelect }: { days: UsageDay[]; selec
                     }}
                     type="button"
                     tabIndex={i === active ? 0 : -1}
-                    aria-label={`${DAY_WORDS.format(utc(d.day))}: ${d.tokens > 0 ? `${formatInt(d.tokens)} tokens` : 'no use'}`}
+                    aria-label={`${DAY_WORDS.format(utc(d.day))}: ${d.tokens > 0 ? figureOf(d) : 'no use'}`}
                     aria-pressed={on}
                     data-heat={heatLevel(d.tokens, cuts)}
                     onFocus={(e) => {

@@ -4,6 +4,7 @@ import { useCallback, useMemo, type PointerEvent } from 'react';
 import type { UsageDay, UsageKind } from '@/lib/analytics/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt, formatShort, gridLayout } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, kindHue } from '../palette';
 import { dayLabel, glow, noise, shade } from './paint';
 import type { AnalyticsTheme, StageProps } from './types';
@@ -527,12 +528,12 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
         ctx.arc(s.x, s.y, 8 * g.rs + 3, 0, TAU);
         ctx.stroke();
         const d = days[picked]!;
-        dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens`, s.x, s.y, w, ink);
+        dayLabel(ctx, `${d.day}: ${formatInt(d.tokens)} tokens${estMark([d])}`, s.x, s.y, w, ink);
       }
       // Readouts: the altitude now, and the total in all.
       ctx.font = `${isPhone ? 13 : 14}px Inter, system-ui, sans-serif`;
       ctx.textBaseline = 'middle';
-      const readout = `Altitude ${formatShort(vNow)} tokens`;
+      const readout = `Altitude ${formatShort(vNow)} tokens${estMark(days)}`;
       const rw = ctx.measureText(readout).width + 16;
       ctx.fillStyle = isDark ? 'rgba(11,16,34,0.82)' : 'rgba(255,255,255,0.88)';
       ctx.beginPath();
@@ -542,7 +543,7 @@ function RocketStage({ report, dark, reduced, phone, preview, picked, onPick, re
       ctx.fillText(readout, 16, 21);
       ctx.textAlign = 'right';
       // On the pad, so white for both modes: the muted ink is too faint there.
-      tag(ctx, `${formatInt(prep.total)} tokens in all`, w - 12, h - 12, 'right');
+      tag(ctx, `${formatInt(prep.total)} tokens${estMark(days)} in all`, w - 12, h - 12, 'right');
       ctx.textAlign = 'left';
     },
     // The painting reads the report, the picked day and the layout, and nothing else.

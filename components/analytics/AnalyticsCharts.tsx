@@ -5,6 +5,7 @@ import type { UsageReport } from '@/lib/analytics/types';
 import { agentName } from '@/lib/agents/outside/types';
 import { USAGE_KINDS } from '@/lib/analytics/types';
 import { formatInt, formatShort, shareRound } from './grid';
+import { estMark, estimateOf } from './figures';
 import { kindHue, modelHue, inkFor } from './palette';
 import { shade } from './themes/paint';
 import type { ChartStyle } from './themes';
@@ -109,7 +110,7 @@ function ReadOut({ report, series, by, picked, x }: { report: UsageReport; serie
       style={{ left: `${x * 100}%`, transform: anchor }}
     >
       <p className="font-semibold text-ink-100 tabular-nums">
-        {day.day}: {formatInt(day.tokens)} tokens
+        {day.day}: {formatInt(day.tokens)} tokens{estMark([day])}
       </p>
       {rows.length === 0 ? <p className="text-ink-300">Nothing used</p> : null}
       <ul className="mt-1 flex flex-col gap-0.5">
@@ -187,6 +188,9 @@ function Crosshair({ x, top, bottom, dark }: { x: number; top: number; bottom: n
   return <line x1={x} x2={x} y1={top} y2={bottom} stroke={inkFor(dark).text} strokeOpacity={0.55} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />;
 }
 
+/** Said once per chart: it covers the peak, the total, the bars and the figures in the key. */
+const includes = (report: UsageReport) => (estimateOf(report.days) ? ' Includes estimates from text.' : '');
+
 /** A plain-language line about what the picture shows, with the chart's own caption. */
 function Caption({ text }: { text: string }) {
   return <figcaption className="text-sm text-ink-200">{text}</figcaption>;
@@ -223,7 +227,7 @@ export function DailyBars({ report, by, dark, chart, selected = null, onSelect, 
 
   return (
     <figure className="flex flex-col gap-2">
-      <Caption text={`Tokens a day, by ${by === 'kind' ? 'kind of use' : by}. Peak ${formatShort(max)} in one day; ${formatShort(total)} in all. Tap a day for its breakdown.`} />
+      <Caption text={`Tokens a day, by ${by === 'kind' ? 'kind of use' : by}. Peak ${formatShort(max)} in one day; ${formatShort(total)} in all. Tap a day for its breakdown.${includes(report)}`} />
       <div className="relative">
         <svg
           viewBox={`0 0 ${W} ${height}`}
@@ -317,7 +321,7 @@ export function ModelLines({ report, dark, chart, selected = null, onSelect, hei
 
   return (
     <figure className="flex flex-col gap-2">
-      <Caption text={`Tokens a day, by model. Peak ${formatShort(max)} in one day. Tap a day for its breakdown.`} />
+      <Caption text={`Tokens a day, by model. Peak ${formatShort(max)} in one day. Tap a day for its breakdown.${includes(report)}`} />
       <div className="relative">
         <svg
           viewBox={`0 0 ${W} ${height}`}

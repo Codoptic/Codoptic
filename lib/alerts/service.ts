@@ -354,14 +354,22 @@ export async function alertAllowance(detail: { agent: string; window: string; le
   await tellOfUse(settings, secrets, title, detail.agent, `${detail.window}: ${Math.round(detail.usedPercent)}% used.${when}`);
 }
 
+type BudgetNotice = { level: 80 | 100; label: string; span: 'day' | 'week' | 'month'; used: number; estimated?: number; limit: number; resetsAt: number };
+
+/** The words of a budget alert. A used figure that holds an estimate says so. */
+export function budgetText(detail: BudgetNotice): string {
+  const counted = detail.estimated ? (detail.estimated >= detail.used ? ' (estimated)' : ' (partly estimated)') : '';
+  const when = detail.level === 100 ? ` It starts again ${new Date(detail.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
+  return `${detail.label} has used ${formatTokens(detail.used)}${counted} of its ${detail.span} limit of ${formatTokens(detail.limit)}.${when}`;
+}
+
 /**
  * Tells the person a token budget is at 80%, or used up. Same channels and settings as the other alerts. Nothing here names a key.
  */
-export async function alertBudget(detail: { level: 80 | 100; label: string; span: 'day' | 'week' | 'month'; used: number; limit: number; resetsAt: number }): Promise<void> {
+export async function alertBudget(detail: BudgetNotice): Promise<void> {
   const [settings, secrets] = await Promise.all([readAlertSettings(), readAlertSecrets()]);
   const title = detail.level === 100 ? 'A token budget is used up' : HEADLINES.budgetUsed;
-  const when = detail.level === 100 ? ` It starts again ${new Date(detail.resetsAt).toLocaleString('en-AU', { dateStyle: 'medium', timeStyle: 'short' })}.` : '';
-  const text = redactSecretText(`${detail.label} has used ${formatTokens(detail.used)} of its ${detail.span} limit of ${formatTokens(detail.limit)}.${when}`).slice(0, 180);
+  const text = redactSecretText(budgetText(detail)).slice(0, 180);
   await tellOfUse(settings, secrets, title, detail.label, text);
 }
 

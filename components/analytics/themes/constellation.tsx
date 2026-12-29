@@ -3,6 +3,7 @@
 import { useCallback, useMemo, useRef } from 'react';
 import type { UsageDay, UsageKind } from '@/lib/analytics/types';
 import { formatInt, gridLayout } from '../grid';
+import { estMark } from '../figures';
 import { kindHue } from '../palette';
 import { seeded } from '../sample';
 import { dayLabel, glow, noise } from './paint';
@@ -421,7 +422,7 @@ function ConstellationStage({ report, dark, reduced, phone, preview, picked, onP
           ctx.stroke();
           if (!isPreview) {
             const day = days[picked]!;
-            dayLabel(ctx, `${day.day}: ${formatInt(day.tokens)} tokens`, q.x, q.y - 14, w, ink);
+            dayLabel(ctx, `${day.day}: ${formatInt(day.tokens)} tokens${estMark([day])}`, q.x, q.y - 14, w, ink);
           }
         }
       }

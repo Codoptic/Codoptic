@@ -3,6 +3,7 @@
 import { useCallback, useRef } from 'react';
 import type { UsageDay } from '@/lib/analytics/types';
 import { formatInt, formatShort } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, kindHue, mixHex } from '../palette';
 import type { AnalyticsTheme, StageProps } from './types';
 import { ball, dayLabel, easeOut, glow, noise, shade, shadow, tile } from './paint';
@@ -312,7 +313,7 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
       ctx.beginPath();
       ctx.roundRect(c.x - size / 2 - 3, c.y - size / 2 - 3, size + 6, size + 6, size * 0.28);
       ctx.stroke();
-      if (!preview) dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens`, c.x, c.y - size / 2, w, ink);
+      if (!preview) dayLabel(ctx, `${days[picked]!.day}: ${formatInt(days[picked]!.tokens)} tokens${estMark([days[picked]!])}`, c.x, c.y - size / 2, w, ink);
     }
   }
 
@@ -322,7 +323,7 @@ function draw(prep: Prepared, days: UsageDay[], picked: number | null, f: Frame)
     ctx.font = '600 13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.text;
     ctx.textBaseline = 'middle';
-    ctx.fillText(`Eaten ${formatShort(prep.tokensThrough[at] ?? 0)} tokens`, 14, h - 15);
+    ctx.fillText(`Eaten ${formatShort(prep.tokensThrough[at] ?? 0)} tokens${estMark(days)}`, 14, h - 15);
     ctx.font = '13px Inter, system-ui, sans-serif';
     ctx.fillStyle = ink.muted;
     ctx.textAlign = 'right';

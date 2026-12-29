@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatInt } from '../grid';
+import { estMark } from '../figures';
 import { inkFor, kindHue } from '../palette';
 import { seeded } from '../sample';
 import { dayLabel } from './paint';
@@ -124,7 +125,7 @@ function TerrainStage({ report, reduced, phone, preview, picked, onPick, replayT
   useEffect(() => {
     if (mode !== '3d' || !handle.current) return;
     const day = picked === null ? null : report.days[picked];
-    handle.current.setPicked(picked, day ? `${day.day}: ${formatInt(day.tokens)} tokens` : '');
+    handle.current.setPicked(picked, day ? `${day.day}: ${formatInt(day.tokens)} tokens${estMark([day])}` : '');
   }, [picked, mode, report.days]);
 
   const pointAt = (e: React.PointerEvent<HTMLElement>, tap: boolean) => {
@@ -355,7 +356,7 @@ function drawScene2d(
         ctx.arc(top.x, top.y - 14, 3.5, 0, Math.PI * 2);
         ctx.fill();
         const day = days[picked];
-        if (day && !preview) dayLabel(ctx, `${day.day}: ${formatInt(day.tokens)} tokens`, top.x, top.y - 14, w, ink);
+        if (day && !preview) dayLabel(ctx, `${day.day}: ${formatInt(day.tokens)} tokens${estMark([day])}`, top.x, top.y - 14, w, ink);
       }
     }
   }

@@ -103,7 +103,8 @@ export function shareRound(values: number[]): number[] {
 export function summaryLine(report: UsageReport, rangeWord: string): string {
   const t = report.totals;
   if (t.tokens === 0) return `No use in ${rangeWord}.`;
-  const estimated = t.estimatedShare > 0 ? ` About ${Math.round(t.estimatedShare * 100)}% is estimated.` : '';
+  const share = t.estimatedShare < 0.01 ? 'Less than 1%' : `About ${Math.round(t.estimatedShare * 100)}%`;
+  const estimated = t.estimatedShare > 0 ? ` ${share} is estimated from text, marked “est.”.` : '';
   return `${formatInt(t.tokens)} tokens in ${rangeWord}, on ${t.activeDays} active ${t.activeDays === 1 ? 'day' : 'days'}.${estimated}`;
 }
 
