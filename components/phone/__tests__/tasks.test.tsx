@@ -71,6 +71,18 @@ describe('helpers and commands at work', () => {
     expect(vi.mocked(fetch).mock.calls.some((call) => String(call[0]).includes('task=helper%3A1') || String(call[0]).includes('task=helper:1'))).toBe(true);
   });
 
+  it('renders what a helper was asked as markdown', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('task=')) return Response.json({ text: 'Check **the login**', steps: [{ kind: 'said', text: 'Still reading the README.' }] });
+      return Response.json({ running: [] });
+    }));
+    act(() => root.render(<TasksSheet runId="r" tasks={[task({ id: 'helper:1', kind: 'helper', title: 'Reader' })]} live onClose={() => {}} onSaid={() => {}} reload={() => {}} />));
+    await act(async () => { [...document.querySelectorAll('button')].find((node) => node.textContent?.includes('Reader'))!.click(); });
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(document.body.querySelector('strong')?.textContent).toBe('the login');
+    expect(document.body.textContent).not.toContain('**the login**');
+  });
+
   it('says a working helper is taking a while after 45 seconds with no new words', async () => {
     vi.useFakeTimers();
     try {

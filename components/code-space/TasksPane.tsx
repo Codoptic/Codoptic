@@ -84,7 +84,7 @@ function Detail({ task, tasks, onOpenConversation }: { task: TaskRow; tasks: Tas
             <>
               <details>
                 <summary className="ui-row cursor-pointer text-ink-400 hover:text-ink-100">What it was asked</summary>
-                <p className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 text-ink-400">{detail.text ?? task.title}</p>
+                <div className="mt-1 break-words border-l border-ink-700 pl-3 text-ink-400"><MarkdownRenderer markdown={detail.text ?? task.title} className="text-ink-400" contentClassName="text-[13px] leading-5" asTyped /></div>
               </details>
               {task.files?.length ? <p className="mt-1 break-words font-mono text-ink-400">Writes {task.files.join(', ')}</p> : null}
               <ol className="mt-3 space-y-2">

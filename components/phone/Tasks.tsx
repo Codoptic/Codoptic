@@ -93,7 +93,7 @@ function HelperTalk({ runId, task, live }: { runId: string; task: TaskItem; live
       {task.kind === 'helper' && detail?.text && (
         <details>
           <summary className="min-h-11 cursor-pointer text-sm text-ink-400">What it was asked</summary>
-          <p className="mt-1 whitespace-pre-wrap break-words border-l border-ink-700 pl-3 text-sm leading-5 text-ink-400">{detail.text}</p>
+          <div className="mt-1 break-words border-l border-ink-700 pl-3 text-sm leading-5 text-ink-400"><Words text={detail.text} asTyped /></div>
         </details>
       )}
       <ol className="space-y-3">

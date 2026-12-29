@@ -68,6 +68,16 @@ describe('TasksPane', () => {
     expect(open).toHaveBeenCalledWith('s9');
   });
 
+  it('renders what a helper was asked as markdown', async () => {
+    await show(board({
+      running: [row({ id: 'helper:1', kind: 'helper', title: 'Check links' })],
+      read: async () => ({ text: 'Check **the login**', steps: [{ kind: 'said', text: 'Reading the README.' }] }),
+    }));
+    await press('Check links');
+    expect(container.querySelector('strong')?.textContent).toBe('the login');
+    expect(container.textContent).not.toContain('**the login**');
+  });
+
   it('shows what a helper asked, found or is quiet about, beside its name', async () => {
     await show(board({
       running: [
