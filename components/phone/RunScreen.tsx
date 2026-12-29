@@ -278,7 +278,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     const review = parseReviewCommand(text);
     if (review && run?.projectId && !pictures.items.length && !attached.items.length) {
       setError(null);
-      const started = await startPhoneReview({ projectId: run.projectId, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(run.model ? { model: run.model } : {}) });
+      const started = await startPhoneReview({ projectId: run.projectId, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(review.fix ? { fix: true as const } : {}), ...(run.model ? { model: run.model } : {}) });
       if ('id' in started) {
         onSaid({ ok: true, said: 'The review is running.' });
         setReviewId(started.id);

@@ -148,7 +148,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
     if (review && !pictures.items.length && !files.items.length) {
       setSending(words);
       setError(null);
-      const started = await startPhoneReview({ projectId: project.id, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(setup.model ? { model: setup.model } : {}) });
+      const started = await startPhoneReview({ projectId: project.id, source: reviewSourceOf(review), ...(review.focus ? { focus: review.focus } : {}), ...(review.fix ? { fix: true as const } : {}), ...(setup.model ? { model: setup.model } : {}) });
       setSending(null);
       if ('id' in started) {
         onSaid({ ok: true, said: 'The review is running.' });

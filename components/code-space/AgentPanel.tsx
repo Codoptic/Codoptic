@@ -830,6 +830,8 @@ export function AgentPanel({
       projectName: root.split('/').filter(Boolean).pop() ?? root,
       source: reviewSourceOf(request),
       ...(request.focus ? { focus: request.focus } : {}),
+      ...(request.fix ? { fix: true as const } : {}),
+      ...(session?.id ? { sessionId: session.id } : {}),
       model: {
         providerId: provider.provider,
         model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider),
