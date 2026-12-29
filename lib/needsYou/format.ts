@@ -1,0 +1,21 @@
+import type { NeedGroup } from './types';
+
+/** The words "Needs you" shows on the Mac and the phone. Plain, short, no exclamation marks. */
+export const GROUP_ORDER: readonly NeedGroup[] = ['waiting', 'ready', 'wrong'];
+export const GROUP_TITLE: Record<NeedGroup, string> = { waiting: 'Waiting for an answer', ready: 'Ready to look at', wrong: 'Went wrong' };
+export const EMPTY_NOTE = 'Nothing needs you';
+export const ALREADY_ANSWERED = 'That was already answered.';
+
+/** How long something has waited, in words: "just now", "12 min", "3 h", "2 days". */
+export function waitedFor(since: number, now: number): string {
+  const minutes = Math.max(0, Math.round((now - since) / 60_000));
+  if (minutes < 1) return 'just now';
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return `${hours} h`;
+  const days = Math.round(hours / 24);
+  return `${days} day${days === 1 ? '' : 's'}`;
+}
+
+/** The line under each row: "Waiting 12 min" for what waits, "2 h ago" for the rest. */
+export const sinceLine = (group: NeedGroup, since: number, now: number): string => (group === 'waiting' ? `Waiting ${waitedFor(since, now)}` : `${waitedFor(since, now)} ago`);

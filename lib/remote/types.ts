@@ -11,6 +11,8 @@ export interface NeedView {
   id: string;
   kind: 'approval' | 'question' | 'review' | 'plan' | 'interrupted';
   runId: string;
+  /** The conversation the run belongs to, so the Mac can open it at the spot. */
+  sessionId?: string;
   project: string;
   task: string;
   since: number;

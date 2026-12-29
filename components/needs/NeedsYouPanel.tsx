@@ -1,0 +1,117 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowUpRight, Check, X } from 'lucide-react';
+import { Dialog, IconButton } from '@/components/ui';
+import { ALREADY_ANSWERED, EMPTY_NOTE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import type { NeedGroup, NeedItem, NeedsYouView } from '@/lib/needsYou/types';
+
+/** The changed event asks every open list to read again: after an answer, a dismissal, or on a timer. */
+export const NEEDS_CHANGED = 'needs-you:changed';
+export const announceNeedsChanged = () => window.dispatchEvent(new Event(NEEDS_CHANGED));
+
+const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0 };
+
+/** The list, grouped. Approve or decline here where the tool call allows it; otherwise open the exact spot. */
+export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
+  const [view, setView] = useState<NeedsYouView | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  const [status, setStatus] = useState<string | null>(null);
+  const focusNext = useRef<number | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(async () => {
+    const res = await fetch('/api/needs-you', { cache: 'no-store' }).catch(() => null);
+    if (res?.ok) {
+      setView((await res.json()) as NeedsYouView);
+      setNow(Date.now());
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+    window.addEventListener(NEEDS_CHANGED, load);
+    return () => window.removeEventListener(NEEDS_CHANGED, load);
+  }, [load]);
+
+  // After a row leaves, focus moves to the next one, or the one before it, so the keyboard keeps its place.
+  useEffect(() => {
+    if (focusNext.current === null) return;
+    const rows = rootRef.current?.querySelectorAll<HTMLElement>('[data-need-row]') ?? [];
+    const target = rows[Math.min(focusNext.current, rows.length - 1)];
+    focusNext.current = null;
+    target?.querySelector<HTMLElement>('button, a')?.focus();
+  }, [view]);
+
+  const leave = (item: NeedItem, text: string) => {
+    if (view) {
+      const rows = GROUP_ORDER.flatMap((group) => view.groups[group]);
+      focusNext.current = rows.findIndex((row) => row.id === item.id);
+    }
+    setStatus(text);
+    setView((current) => {
+      if (!current) return current;
+      const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as Record<NeedGroup, NeedItem[]>;
+      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0) };
+    });
+    announceNeedsChanged();
+  };
+
+  const answer = async (item: NeedItem, decision: 'approve' | 'decline') => {
+    if (!item.decide) return;
+    const id = encodeURIComponent(item.decide.toolCallId);
+    const res = await fetch(`/api/code-space/tool-calls/${id}/${decision === 'approve' ? 'approve' : 'reject'}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(decision === 'approve' ? { scope: 'once' } : {}),
+    }).catch(() => null);
+    if (res?.ok) leave(item, decision === 'approve' ? 'Approved.' : 'Declined.');
+    else {
+      // The request was answered somewhere else, or it has gone: say so and take the row away.
+      leave(item, ALREADY_ANSWERED);
+      await load();
+    }
+  };
+
+  const dismissItem = async (item: NeedItem) => {
+    const res = await fetch('/api/needs-you/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
+    if (res?.ok) leave(item, 'Dismissed.');
+    else await load();
+  };
+
+  const list = view ?? EMPTY;
+  const empty = list.count === 0;
+
+  return (
+    <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={640}>
+      <div ref={rootRef} className="space-y-6">
+        {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
+        {view && empty && <p className="py-8 text-center text-[15px] text-ink-300">{EMPTY_NOTE}</p>}
+        {!view && <p className="py-8 text-center text-[15px] text-ink-400">Loading</p>}
+        {GROUP_ORDER.map((group) => list.groups[group].length > 0 && (
+          <section key={group} aria-label={GROUP_TITLE[group]} className="space-y-2">
+            <h3 className={`text-[13px] font-semibold uppercase tracking-wide ${group === 'wrong' ? 'text-warn' : 'text-ink-400'}`}>{GROUP_TITLE[group]}</h3>
+            <ul className="space-y-2">
+              {list.groups[group].map((item) => (
+                <li key={item.id} data-need-row className="rounded-xl border border-ink-700 bg-ink-900 p-3">
+                  <p className="text-[13px] leading-5 text-ink-400">{item.who}</p>
+                  <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
+                  <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
+                  <div className="mt-2 flex items-center gap-1">
+                    {item.decide && <>
+                      <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
+                      <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />
+                    </>}
+                    <Link href={item.href} onClick={onClose} className="inline-flex h-11 items-center gap-1 rounded-lg px-3 text-[15px] font-medium text-accent hover:bg-ink-800">
+                      Open<ArrowUpRight size={18} aria-hidden />
+                    </Link>
+                    {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="ml-auto" onClick={() => void dismissItem(item)} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Dialog>
+  );
+}

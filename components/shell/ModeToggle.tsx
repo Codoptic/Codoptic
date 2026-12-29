@@ -10,6 +10,7 @@ import logo from '@/public/logo.png';
 import { usePaletteOpener } from '@/components/command-palette/CommandPaletteProvider';
 import { Menu, Tooltip } from '@/components/ui';
 import { followSystemTheme, useDiagramStore, type Mode } from '@/lib/state/store';
+import { NeedsYouButton } from '@/components/needs/NeedsYouButton';
 
 /** Every page by name, for the command palette and links. The menu groups them into PLACES. */
 export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
@@ -97,6 +98,7 @@ export function ModeToggle() {
           </Tooltip>
         );
       })}
+      <NeedsYouButton />
       <div className="hidden flex-col gap-1 md:mt-auto md:flex">
         <Tooltip text="Search actions, files and conversations" shortcut={searchKey} side="right">
           <button type="button" onClick={() => openPalette?.()} disabled={!openPalette} aria-keyshortcuts="Control+K Meta+K" className={`${ITEM} h-[52px] w-full text-ink-400 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40`}>

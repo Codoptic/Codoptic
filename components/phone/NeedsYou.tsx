@@ -1,0 +1,134 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronRight, X } from 'lucide-react';
+import { Dialog, IconButton } from '@/components/ui';
+import { ALREADY_ANSWERED, EMPTY_NOTE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
+import type { HomeView, NeedView } from '@/lib/remote/types';
+import { useNow } from './parts';
+
+const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0 };
+
+/** The row under Sessions that says how many things wait, and opens the list. Reads again when the home view changes. */
+export function NeedsYouLink({ refreshKey, onOpen }: { refreshKey: unknown; onOpen: () => void }) {
+  const [count, setCount] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/phone/needs', { cache: 'no-store' }).then((res) => (res.ok ? (res.json() as Promise<NeedsYouView>) : null)).then((value) => { if (alive && value) setCount(value.count); }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [refreshKey]);
+  if (count === 0) return null;
+  return (
+    <button type="button" onClick={onOpen} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-ink-700 bg-ink-900 px-4 text-left text-[15px] font-semibold text-ink-100">
+      Needs you
+      <span className="flex items-center gap-2 text-warn">{count} waiting<ChevronRight size={18} aria-hidden /></span>
+    </button>
+  );
+}
+
+export interface NeedsYouSheetProps {
+  home: HomeView | null;
+  onClose: () => void;
+  /** An approval or question the phone can answer in place: the same sheet the Sessions list opens. */
+  onDecide: (need: NeedView) => void;
+  onOpenRun: (runId: string) => void;
+  onOpenTic: () => void;
+  onOpenReports: () => void;
+}
+
+/** Everything waiting for the person, grouped. Answering in place reuses the decision sheets; the rest opens at the spot. */
+export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, onOpenReports }: NeedsYouSheetProps) {
+  const now = useNow(1_000);
+  const [view, setView] = useState<NeedsYouView | null>(null);
+  const [status, setStatus] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const focusAt = useRef<number | null>(null);
+
+  const load = useCallback(async () => {
+    const res = await fetch('/api/phone/needs', { cache: 'no-store' }).catch(() => null);
+    if (res?.ok) setView((await res.json()) as NeedsYouView);
+  }, []);
+
+  // Reads again when the home view changes, so an answer given elsewhere drops out at once.
+  useEffect(() => { void load(); }, [load, home]);
+
+  useEffect(() => {
+    if (focusAt.current === null) return;
+    const rows = rootRef.current?.querySelectorAll<HTMLElement>('[data-need-row]') ?? [];
+    const target = rows[Math.min(focusAt.current, rows.length - 1)];
+    focusAt.current = null;
+    target?.querySelector<HTMLElement>('button')?.focus();
+  }, [view]);
+
+  const leave = (item: NeedItem, text: string) => {
+    if (view) focusAt.current = GROUP_ORDER.flatMap((group) => view.groups[group]).findIndex((row) => row.id === item.id);
+    setStatus(text);
+    setView((current) => {
+      if (!current) return current;
+      const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as NeedsYouView['groups'];
+      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0) };
+    });
+  };
+
+  const open = (item: NeedItem) => {
+    if (item.kind === 'tic_approval' || item.kind === 'tic_question') return onOpenTic();
+    if (item.kind === 'report_plan' || item.kind === 'report_stopped') return onOpenReports();
+    // An approval or a question the phone answers in place: the same decision sheet, from the home view. Its id there is the tool call's, or the run's for a question.
+    const homeId = item.kind === 'approval' ? item.id.slice('approval:'.length) : item.id;
+    const need = home?.needs.find((candidate) => candidate.id === homeId);
+    if (need && (item.kind === 'approval' || item.kind === 'question')) {
+      onClose();
+      return onDecide(need);
+    }
+    if (item.runId) {
+      onClose();
+      onOpenRun(item.runId);
+    }
+  };
+
+  const dismissItem = async (item: NeedItem) => {
+    const res = await fetch('/api/phone/needs/dismiss', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
+    if (res?.ok) {
+      if (view) focusAt.current = GROUP_ORDER.flatMap((group) => view.groups[group]).findIndex((row) => row.id === item.id);
+      setStatus('Dismissed.');
+      setView((await res.json()) as NeedsYouView);
+    } else {
+      leave(item, ALREADY_ANSWERED);
+      await load();
+    }
+  };
+
+  const list = view ?? EMPTY;
+  const empty = view !== null && list.count === 0;
+
+  return (
+    <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={560}>
+      <div ref={rootRef} className="space-y-6">
+        {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
+        {empty && <p className="py-8 text-center text-[15px] leading-6 text-ink-300">{EMPTY_NOTE}</p>}
+        {!view && <p className="py-8 text-center text-[15px] leading-6 text-ink-400">Loading</p>}
+        {GROUP_ORDER.map((group) => list.groups[group].length > 0 && (
+          <section key={group} aria-label={GROUP_TITLE[group]} className="space-y-2">
+            <h3 className={`text-[13px] font-semibold uppercase tracking-wide ${group === 'wrong' ? 'text-warn' : 'text-ink-400'}`}>{GROUP_TITLE[group]}</h3>
+            <ul className="space-y-2">
+              {list.groups[group].map((item) => (
+                <li key={item.id} data-need-row className="space-y-1 rounded-xl border border-ink-700 bg-ink-900 p-3">
+                  <p className="text-[13px] leading-5 text-ink-400">{item.who}</p>
+                  <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
+                  <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
+                  <div className="flex items-center gap-1 pt-1">
+                    <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
+                      {item.kind === 'approval' || item.kind === 'question' ? 'Answer' : 'Open'}
+                    </button>
+                    {item.dismissable && <IconButton icon={X} label={`Dismiss: ${item.what}`} tip="Dismiss" className="!h-11 !w-11 ml-auto" onClick={() => void dismissItem(item)} />}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </Dialog>
+  );
+}

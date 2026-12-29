@@ -32,6 +32,8 @@ import { LineState, Waiting } from './parts';
 import { Sessions } from './Sessions';
 import { Access } from './Access';
 import { NewSession } from './NewSession';
+import { NeedsYouLink, NeedsYouSheet } from './NeedsYou';
+import { ReportsSheet } from './Reports';
 
 const TABS = [
   { id: 'tic', label: 'Tic', icon: Bot },
@@ -47,6 +49,8 @@ export function PhoneApp() {
   const [reading, setReading] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
+  const [needsOpen, setNeedsOpen] = useState(false);
+  const [reportsOpen, setReportsOpen] = useState(false);
   const notify = useNotify();
   const away = useAway();
 
@@ -142,6 +146,7 @@ export function PhoneApp() {
             <NewVersion build={home?.build} />
             {place.tab === 'sessions' && <>
               <Away lines={away.lines} onDismiss={away.dismiss} onRun={(id) => go({ tab: 'sessions', run: id })} />
+              <NeedsYouLink refreshKey={home} onOpen={() => setNeedsOpen(true)} />
               <NotifyOffer notify={notify} onHow={() => go({ tab: 'more', run: null })} />
               {home ? <div className="space-y-6">
                 {home.paused && <PauseAll paused live={live} onSaid={done} />}
@@ -170,6 +175,8 @@ export function PhoneApp() {
       {waiting && <DecisionSheet need={waiting} live={live} onClose={() => setNeed(null)} onDone={done} onChanges={() => setReading(waiting.runId)} onReview={() => { void startPhoneReview({ runId: waiting.runId }).then((started) => { if ('id' in started) setReviewId(started.id); else setSaid(started.error); }); }} />}
       {reading && <ChangesSheet runId={reading} canSay={home?.runs.find((item) => item.runId === reading)?.canSay ?? false} live={live} onClose={() => setReading(null)} onSaid={done} onReview={(id) => { setReading(null); setReviewId(id); }} />}
       {reviewId && <ReviewSheet id={reviewId} onClose={() => setReviewId(null)} />}
+      {needsOpen && <NeedsYouSheet home={home} onClose={() => setNeedsOpen(false)} onDecide={(item) => setNeed(item)} onOpenRun={(run) => go({ tab: 'sessions', run })} onOpenTic={() => go({ tab: 'tic', run: null })} onOpenReports={() => setReportsOpen(true)} />}
+      {reportsOpen && <ReportsSheet onClose={() => setReportsOpen(false)} />}
       <div role="status" aria-live="polite" className="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top)+0.5rem)] z-50 flex justify-center px-5">
         {said && <p className="rounded-full bg-ink-100 px-4 py-2 text-sm font-medium text-ink-950 shadow-lg">{said}</p>}
       </div>

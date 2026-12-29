@@ -1,0 +1,37 @@
+/** One thing waiting for the person, as "Needs you" lists it. Plain words: who asks, what, and where to go. */
+
+export type NeedGroup = 'waiting' | 'ready' | 'wrong';
+
+export type NeedKind =
+  | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'goal_waiting'
+  | 'review' | 'plan' | 'merge' | 'report_plan'
+  | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped';
+
+export interface NeedItem {
+  /** Stable key. A dismissed item is matched by it. */
+  id: string;
+  group: NeedGroup;
+  kind: NeedKind;
+  /** Who asks, in a few words: "Code agent in Codoptic", "Tic", "Research". */
+  who: string;
+  /** One line: what is asked or what happened. */
+  what: string;
+  /** When it started waiting, in ms. Newest first within a group. */
+  since: number;
+  /** When it last changed. A dismissed item returns only when this moves past the dismissal. */
+  at: number;
+  /** The Mac page that shows it at the exact spot. */
+  href: string;
+  /** The Code Space run or conversation it belongs to, so the phone can open it. */
+  runId?: string;
+  sessionId?: string;
+  /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
+  decide?: { toolCallId: string };
+  /** The person can wave it away. */
+  dismissable: boolean;
+}
+
+export interface NeedsYouView {
+  groups: Record<NeedGroup, NeedItem[]>;
+  count: number;
+}
