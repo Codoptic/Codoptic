@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
+import { effortWire } from './effort';
 import type {
   AssistantTurn,
   ChatMessage,
@@ -165,6 +166,8 @@ export class AnthropicProvider implements Provider {
       else if (params.toolChoice === 'none') body.tool_choice = { type: 'none' };
       else body.tool_choice = { type: 'auto' };
     }
+    // Only a level the model takes (effort.ts); a model that refuses it is retried without it by the provider index.
+    if (params.thinking !== 'off') Object.assign(body, effortWire('anthropic', params.model, params.effort));
     return body;
   }
 
