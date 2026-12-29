@@ -345,11 +345,11 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
                       <Icon size={16} aria-hidden className={lane.state === 'running' ? 'animate-spin motion-reduce:animate-none' : undefined} />
                       {meta.label}
                     </span>
-                    <span className="min-w-0 flex-1 text-ink-100">{lane.question}</span>
+                    <MarkdownRenderer markdown={lane.question} className="min-w-0 flex-1 text-ink-100" contentClassName="text-sm leading-6" />
                     <span className="text-ink-400">
                       {lane.pagesRead} page{lane.pagesRead === 1 ? '' : 's'}
                     </span>
-                    {lane.note && lane.state !== 'done' ? <span className="basis-full text-ink-400">{lane.note}</span> : null}
+                    {lane.note && lane.state !== 'done' ? <MarkdownRenderer markdown={lane.note} className="basis-full text-ink-400" contentClassName="text-sm leading-6" /> : null}
                   </li>
                 );
               })}

@@ -82,6 +82,21 @@ describe('ReportView', () => {
     expect(buttonNamed(el, 'Stop and keep what is found')).toBeUndefined();
   });
 
+  it('renders a research question and its note as markdown', () => {
+    const el = render(record({
+      status: 'running',
+      stage: 'researching',
+      markdown: '',
+      markedMarkdown: '',
+      claims: [],
+      check: null,
+      lanes: [{ id: 'L1', question: 'How did **latency** change?', settles: 's', firstQueries: [], origin: 'plan', state: 'running', pagesRead: 1, rounds: 1, note: 'Waiting on a **blocked** page.' }],
+    }));
+    expect([...el.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['latency', 'blocked']);
+    expect(el.textContent).not.toContain('**latency**');
+    expect(el.textContent).not.toContain('**blocked**');
+  });
+
   it('offers stop and add a question while a run is going', () => {
     const el = render(record({ status: 'running', stage: 'researching', markdown: '', markedMarkdown: '', claims: [], check: null }));
     expect(buttonNamed(el, 'Stop and keep what is found')).toBeTruthy();
