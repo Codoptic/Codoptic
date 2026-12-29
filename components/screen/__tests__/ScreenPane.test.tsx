@@ -65,6 +65,21 @@ describe('ScreenPane', () => {
     expect(posts.at(-1)).toMatchObject({ do: 'input', inputs: [{ kind: 'down', x: 250, y: 250, count: 1 }, { kind: 'up', x: 250, y: 250 }] });
   });
 
+  it('scrolls the page with the wheel only once the person has taken over', async () => {
+    tell({ type: 'state', state: state() });
+    frame();
+    const picture = box.querySelector('img')!.parentElement!;
+    picture.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect;
+    const scroll = () => act(() => { picture.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: 50, clientY: 50, deltaY: 40 })); });
+    scroll();
+    await flush();
+    expect(posts).toEqual([]);
+    tell({ type: 'state', state: state({ mode: 'person' }) });
+    scroll();
+    await flush();
+    expect(posts.at(-1)).toMatchObject({ do: 'input', inputs: [{ kind: 'wheel', dx: 0, dy: 40 }] });
+  });
+
   it('types through a field that forgets, and Escape twice hands back', async () => {
     tell({ type: 'state', state: state({ mode: 'person', waiting: true }) });
     frame();

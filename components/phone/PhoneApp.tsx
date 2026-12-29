@@ -2,7 +2,7 @@
 
 import { useHeld } from './useHeld';
 import { Bell, BellOff, Bot, ChartNoAxesColumn, ChevronRight, MessagesSquare, Lock, Mic, Pause, Play, Plus, Settings2, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
@@ -179,9 +179,9 @@ export function PhoneApp() {
 
 /** An app left open on a phone keeps the screens it was loaded with: once the Mac runs a newer build, offer to load it. */
 export function NewVersion({ build }: { build?: string }) {
-  const loaded = useRef('');
-  if (build && !loaded.current) loaded.current = build;
-  if (!build || build === loaded.current) return null;
+  const [loaded, setLoaded] = useState('');
+  if (build && !loaded) setLoaded(build);
+  if (!build || build === loaded) return null;
   return (
     <div role="status" className="mb-4 flex items-center gap-3 rounded-2xl border border-accent/60 bg-accent/10 py-2 pl-4 pr-2">
       <p className="min-w-0 flex-1 text-[15px] leading-5 text-ink-100">Codoptic was updated on your Mac.</p>

@@ -93,11 +93,13 @@ export function ScreenPane({ address, touch = false }: { address: string | null;
   };
   // React listens for the wheel in a way that cannot stop the panel itself from scrolling.
   const wheel = useRef<(event: WheelEvent) => void>(() => undefined);
-  wheel.current = (event) => {
-    if (!using || !size) return;
-    event.preventDefault();
-    input({ kind: 'wheel', ...at(event), dx: Math.round(event.deltaX), dy: Math.round(event.deltaY) });
-  };
+  useLayoutEffect(() => {
+    wheel.current = (event) => {
+      if (!using || !size) return;
+      event.preventDefault();
+      input({ kind: 'wheel', ...at(event), dx: Math.round(event.deltaX), dy: Math.round(event.deltaY) });
+    };
+  });
   useEffect(() => {
     const el = surface.current;
     const listen = (event: WheelEvent) => wheel.current(event);

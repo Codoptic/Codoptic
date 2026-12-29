@@ -24,6 +24,18 @@ describe('a running analysis', () => {
     host.remove();
   });
 
+  it('keeps the step it reached marked once the run has cleared its stage', () => {
+    const stages = [{ id: 'scan', label: 'Scanning' }, { id: 'plan', label: 'Planning' }];
+    const step = () => document.body.querySelector('[role="status"]')!.textContent;
+    act(() => root.render(<AnalysisAnimation stages={stages} onCancel={() => undefined} />));
+    expect(step()).toBe('Planning');
+    act(() => useDiagramStore.setState({ agentStage: null }));
+    expect(step()).toBe('Planning');
+    act(() => useDiagramStore.setState({ agentStage: 'scan' }));
+    act(() => useDiagramStore.setState({ agentStage: null }));
+    expect(step()).toBe('Scanning');
+  });
+
   it('says the model is taking a while after 45 seconds with no new stage or log', async () => {
     vi.useFakeTimers();
     try {

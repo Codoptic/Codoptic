@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationState } from '@/lib/code-space/client/conversationStates';
@@ -19,7 +19,8 @@ const problem = vi.fn();
 const patch = (id: string, updater: (session: CodeSpaceAgentSession) => CodeSpaceAgentSession) => { ref.current = ref.current.map((session) => (session.id === id ? updater(session) : session)); };
 const again = async () => undefined;
 function Page({ states }: { states: ConversationState[] }) {
-  mark = useSharedMarks({ sessions: ref.current, sessionsRef: ref, states, patchSession: patch, lookAgain: again, onProblem: problem });
+  const latest = useSharedMarks({ sessions: ref.current, sessionsRef: ref, states, patchSession: patch, lookAgain: again, onProblem: problem });
+  useLayoutEffect(() => { mark = latest; });
   return null;
 }
 const show = (states: ConversationState[]) => act(async () => root.render(<Page states={states} />));

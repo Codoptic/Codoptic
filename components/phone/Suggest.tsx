@@ -1,7 +1,7 @@
 'use client';
 
 import { File } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 export interface Command { name: string; description: string; argumentHint?: string; aliases?: string[] }
 
@@ -28,7 +28,6 @@ export function useSuggest({ projectId, text, setText, box, app = [] }: { projec
   const [caret, setCaret] = useState(0);
   const [commands, setCommands] = useState<Command[]>([]);
   const [files, setFiles] = useState<{ word: string; paths: string[] } | null>(null);
-  const seen = useRef('');
 
   useEffect(() => {
     setCommands([]);
@@ -67,7 +66,6 @@ export function useSuggest({ projectId, text, setText, box, app = [] }: { projec
   const ROW = 'flex min-h-11 w-full flex-col justify-center rounded-xl px-3 py-1.5 text-left active:bg-ink-800';
   // The box keeps the keyboard while something is chosen.
   const hold = (event: React.PointerEvent) => event.preventDefault();
-  if (files) seen.current = files.paths.join('\n');
 
   const list = slash ? (
     <ul aria-label="Commands and skills" className="-mx-1 max-h-[38dvh] overflow-y-auto overscroll-contain">

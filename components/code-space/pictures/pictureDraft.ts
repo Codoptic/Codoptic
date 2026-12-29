@@ -118,7 +118,6 @@ export function usePictureDraft(): PictureDraft {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const itemsRef = useRef<DraftPicture[]>([]);
-  itemsRef.current = items;
 
   useEffect(() => {
     return () => {

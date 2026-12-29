@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ControlMode, Frame, PersonInput, ScreenMessage, ScreenState } from '@/lib/live-view/types';
 
 const NOTHING: ScreenState = { sources: [], current: null, mode: 'agent', doing: null, waiting: false };
@@ -38,7 +38,9 @@ export function useScreen(address: string | null, paint: (frame: Frame) => void)
   const reopen = useRef<() => void>(() => undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const draw = useRef(paint);
-  draw.current = paint;
+  useLayoutEffect(() => {
+    draw.current = paint;
+  });
   const shown = useRef<string | null>(null);
 
   useEffect(() => {

@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { bytesToBase64, isPictureFile, preparePicture } from '@/components/code-space/pictures/pictureDraft';
 import { TEXT_FILE_EXTENSIONS } from '@/lib/remote/attachmentLimits';
 import { kilobytes, TIC_FILE_BYTES_MAX, TIC_FILES_MAX, TIC_MESSAGE_BYTES_MAX, type AttachmentRef, type TicFileKind } from './attachFormat';
@@ -87,7 +87,9 @@ export function useAttachDraft(stage: Stage | null): AttachDraft {
   const [busy, setBusy] = useState(false);
   const itemsRef = useRef<DraftAttachment[]>([]);
   const stageRef = useRef(stage);
-  stageRef.current = stage;
+  useLayoutEffect(() => {
+    stageRef.current = stage;
+  });
 
   const commit = useCallback((next: DraftAttachment[]) => {
     itemsRef.current = next;

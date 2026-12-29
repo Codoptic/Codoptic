@@ -622,6 +622,15 @@ export function CodeSpaceWorkspace() {
     await lookAgain();
   };
 
+  const handleAgentModeChange = useCallback(
+    (nextMode: CodeSpaceAgentMode) => {
+      setAgentMode(nextMode);
+      if (!activeSession) return;
+      patchSession(activeSession.id, (session) => ({ ...session, mode: nextMode, updatedAt: Date.now() }));
+    },
+    [activeSession, patchSession],
+  );
+
   // Command palette actions for this page. They are read when the palette opens, so they reflect the current state.
   useRegisterPaletteCommands(() =>
     codeSpacePaletteCommands({
@@ -647,15 +656,6 @@ export function CodeSpaceWorkspace() {
         if (activeProject) void editor.openFile(activeProject, filePath);
       },
     }),
-  );
-
-  const handleAgentModeChange = useCallback(
-    (nextMode: CodeSpaceAgentMode) => {
-      setAgentMode(nextMode);
-      if (!activeSession) return;
-      patchSession(activeSession.id, (session) => ({ ...session, mode: nextMode, updatedAt: Date.now() }));
-    },
-    [activeSession, patchSession],
   );
 
   const openDiffFile = useCallback(
@@ -740,6 +740,40 @@ export function CodeSpaceWorkspace() {
 
   const activeContent = activeTab ? editor.fileContents[activeTab.id]?.content ?? '' : '';
 
+  const openConversation = (session: CodeSpaceAgentSession) => {
+    // A conversation belongs to its project, so its files and branch come along.
+    if (session.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
+    setActiveSessionId(session.id);
+    setDrawerOpen(false);
+  };
+  /** A conversation started from a phone, a schedule or another run: it is brought in here and its run is followed from the start. */
+  const openFromElsewhere = async (state: ConversationState) => {
+    if (state.folderGone) {
+      setDrawerOpen(false);
+      setError(`The folder of “${state.projectName}” is not there any more: ${state.projectRoot}. Put it back to open this conversation. What the run did is still under Runs.`);
+      return;
+    }
+    let project = projects.find((item) => item.rootPath === state.projectRoot);
+    if (!project) {
+      project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
+      await projectActions.addProject(project);
+    }
+    updateSession(sessionFromElsewhere(state, project.id));
+    setActiveProjectId(project.id);
+    setActiveSessionId(state.sessionId);
+    setDrawerOpen(false);
+    agentRun.reattachInFlightSessions();
+  };
+  const openById = (sessionId: string) => {
+    const known = sessions.find((session) => session.id === sessionId);
+    const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
+    if (known) {
+      // Another agent took it over on the phone since: the next message goes to that one, as the header says.
+      if (elsewhere && elsewhere.updatedAt > known.updatedAt && elsewhere.agent !== known.agent?.id) patchSession(known.id, (current) => ({ ...current, agent: elsewhere.agent ? { id: elsewhere.agent } : undefined }));
+      openConversation(known);
+    }
+    else if (elsewhere) void openFromElsewhere(elsewhere);
+  };
   // The link to one conversation (/code?session=), from the first page. It is followed once, when the list that holds it has arrived.
   const sessionLinkHandled = useRef(false);
   const followSessionLink = useEffectEvent(() => {
@@ -869,40 +903,6 @@ export function CodeSpaceWorkspace() {
     const timer = setInterval(() => readAgain(), 15_000);
     return () => clearInterval(timer);
   }, [agentRunning, filesShown]);
-  const openConversation = (session: CodeSpaceAgentSession) => {
-    // A conversation belongs to its project, so its files and branch come along.
-    if (session.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
-    setActiveSessionId(session.id);
-    setDrawerOpen(false);
-  };
-  /** A conversation started from a phone, a schedule or another run: it is brought in here and its run is followed from the start. */
-  const openFromElsewhere = async (state: ConversationState) => {
-    if (state.folderGone) {
-      setDrawerOpen(false);
-      setError(`The folder of “${state.projectName}” is not there any more: ${state.projectRoot}. Put it back to open this conversation. What the run did is still under Runs.`);
-      return;
-    }
-    let project = projects.find((item) => item.rootPath === state.projectRoot);
-    if (!project) {
-      project = createCodeSpaceProject({ name: state.projectName, sourceType: 'local', rootPath: state.projectRoot, source: { sourceType: 'local', repoPath: state.projectRoot, authMode: 'none' } });
-      await projectActions.addProject(project);
-    }
-    updateSession(sessionFromElsewhere(state, project.id));
-    setActiveProjectId(project.id);
-    setActiveSessionId(state.sessionId);
-    setDrawerOpen(false);
-    agentRun.reattachInFlightSessions();
-  };
-  const openById = (sessionId: string) => {
-    const known = sessions.find((session) => session.id === sessionId);
-    const elsewhere = conversationStates.find((state) => state.sessionId === sessionId);
-    if (known) {
-      // Another agent took it over on the phone since: the next message goes to that one, as the header says.
-      if (elsewhere && elsewhere.updatedAt > known.updatedAt && elsewhere.agent !== known.agent?.id) patchSession(known.id, (current) => ({ ...current, agent: elsewhere.agent ? { id: elsewhere.agent } : undefined }));
-      openConversation(known);
-    }
-    else if (elsewhere) void openFromElsewhere(elsewhere);
-  };
   /** Every conversation there is, for /resume: those of this page and those started from a phone, a schedule or another run. */
   const allConversations = () => {
     const names = new Map(projects.map((project) => [project.id, project.name]));

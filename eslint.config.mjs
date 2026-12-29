@@ -22,5 +22,25 @@ export default defineConfig([
     files: ['**/__tests__/**', '**/*.test.ts', '**/*.test.tsx', 'tests/**'],
     rules: { '@typescript-eslint/no-explicit-any': 'off' },
   },
+  {
+    // Plain functions whose names start with "use" (use, useFeature, useBrowser, useStateDir, useTestFolders). None of these
+    // files renders React. Listed one by one so that real hooks elsewhere in lib/ are still checked.
+    files: [
+      'lib/agents/outside/opencode.ts',
+      'lib/code-space/runtime/run/validationPhase.ts',
+      'lib/code-space/runtime/tools/userBrowserTool.ts',
+      'lib/code-space/runtime/__tests__/{useFeature,userBrowserTool}.test.ts',
+      'lib/mac-control/__tests__/computer.test.ts',
+      'lib/tic/__tests__/**/*.ts',
+      'scripts/live/**/*.ts',
+      'vitest.setup.ts',
+    ],
+    rules: { 'react-hooks/rules-of-hooks': 'off' },
+  },
+  {
+    // Small CommonJS servers that tests copy and start with plain node.
+    files: ['lib/code-space/runtime/__fixtures__/**/server.js'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
   globalIgnores(['public/**', '.next/**', 'out/**', 'build/**', 'next-env.d.ts', '.codoptic-cache/**', '.agent/**', '.tmp-*/**', 'coverage/**', 'playwright-report/**', 'test-results/**']),
 ]);

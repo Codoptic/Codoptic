@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { SkillDraftView, TicAction } from '@/lib/tic/api';
 import { confirmId } from '@/lib/tic/confirmId';
 import { applyDelta, mergeSnapshot } from './liveState';
@@ -35,16 +35,18 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
   const [sending, setSending] = useState(0);
   const [kick, setKick] = useState(0);
   const pickedRef = useRef(picked);
-  pickedRef.current = picked;
   const viewRef = useRef<TicLiveView | null>(null);
   const liveRef = useRef<LiveTurn | null>(null);
   const sentAt = useRef(0);
   const seq = useRef(0);
   const unauthorised = useRef(onUnauthorised);
-  unauthorised.current = onUnauthorised;
-
   const asks = useRef(confirm);
-  asks.current = confirm;
+  // A layout effect, so the reads and presses that start in the effects below see the latest values.
+  useLayoutEffect(() => {
+    pickedRef.current = picked;
+    unauthorised.current = onUnauthorised;
+    asks.current = confirm;
+  });
 
   const urlFor = useCallback((id: string | null | undefined) => (id ? `${endpoint}?tic=${encodeURIComponent(id)}` : endpoint), [endpoint]);
 

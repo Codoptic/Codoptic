@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ActResult } from '@/lib/remote/types';
 import { requestId, send } from './connection';
 import { heldQueue, saveHeldQueue, type Held } from './kept';
@@ -13,7 +13,9 @@ export function useHeld(live: boolean, onSaid: (result: ActResult) => void) {
   const [held, setHeld] = useState<Held[]>(() => heldQueue());
   const flying = useRef(false);
   const told = useRef(onSaid);
-  told.current = onSaid;
+  useLayoutEffect(() => {
+    told.current = onSaid;
+  });
 
   const store = (next: Held[]): Held[] => {
     saveHeldQueue(next);

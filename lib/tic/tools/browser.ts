@@ -482,13 +482,12 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
 /** Waits for the time, or until the signal stops it. Never throws. */
 function pause(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     const done = () => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', done);
       resolve();
     };
-    timer = setTimeout(done, ms);
+    const timer = setTimeout(done, ms);
     signal?.addEventListener('abort', done, { once: true });
   });
 }

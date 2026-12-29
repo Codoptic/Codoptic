@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, Square, X } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
@@ -44,10 +44,10 @@ export function AnalysisAnimation({ retryNotice, counters, onCancel, onDismiss, 
   }, [ended]);
 
   // The run clears its stage when it ends. The furthest one stays, so a failure shows where it happened.
-  const reached = useRef(-1);
+  const [reached, setReached] = useState(-1);
   const current = stages.findIndex((s) => s.id === stage);
-  if (current >= 0) reached.current = current;
-  const activeIdx = current >= 0 ? current : reached.current;
+  if (current >= 0 && current !== reached) setReached(current);
+  const activeIdx = current >= 0 ? current : reached;
   const latest = log.findLast((entry) => entry.level === 'info')?.message;
   const isTerminal = terminalState !== null && terminalState !== undefined;
   const progress = `${stage ?? ''}:${latest ?? ''}:${retryNotice?.stage ?? ''}:${retryNotice?.attempt ?? ''}`;

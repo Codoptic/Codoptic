@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowUp } from 'lucide-react';
 import { useModelSettings } from '@/components/runs/StartForms';
@@ -18,7 +18,9 @@ export function ResearchPanel({ onAttention }: { onAttention?: (count: number) =
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const attention = useRef(onAttention);
-  attention.current = onAttention;
+  useLayoutEffect(() => {
+    attention.current = onAttention;
+  });
 
   const load = useCallback(async () => {
     try {

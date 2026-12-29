@@ -72,18 +72,19 @@ function Zoomable({ picture, name }: { picture: { svg: string; width: number; he
   const [zoom, setZoom] = useState(1);
   const [src] = useState(() => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(picture.svg)}`);
   /** The point that stays under the fingers, as a share of the picture, and where in the box it is. */
-  const least = useRef(1);
+  const [least, setLeast] = useState(1);
   const hold = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
   const to = useCallback((next: number, at?: { x: number; y: number }) => {
     const el = box.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     // Small enough to see all of a tall picture, never smaller.
-    least.current = Math.min(1, el.clientHeight / (el.clientWidth * (picture.height / picture.width)));
+    const smallest = Math.min(1, el.clientHeight / (el.clientWidth * (picture.height / picture.width)));
+    setLeast(smallest);
     const left = at ? at.x - rect.left : rect.width / 2;
     const top = at ? at.y - rect.top : rect.height / 2;
     hold.current = { x: (el.scrollLeft + left) / el.scrollWidth, y: (el.scrollTop + top) / el.scrollHeight, left, top };
-    setZoom(Math.min(MAX_ZOOM, Math.max(least.current, next)));
+    setZoom(Math.min(MAX_ZOOM, Math.max(smallest, next)));
   }, [picture.height, picture.width]);
   useLayoutEffect(() => {
     const el = box.current;
@@ -93,7 +94,9 @@ function Zoomable({ picture, name }: { picture: { svg: string; width: number; he
     el.scrollTop = held.y * el.scrollHeight - held.top;
   }, [zoom]);
   const now = useRef(zoom);
-  now.current = zoom;
+  useLayoutEffect(() => {
+    now.current = zoom;
+  }, [zoom]);
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -122,7 +125,7 @@ function Zoomable({ picture, name }: { picture: { svg: string; width: number; he
         </div>
       </div>
       <div className="absolute bottom-3 right-3 flex gap-1 rounded-xl border border-ink-600 bg-ink-900 p-0.5">
-        <IconButton icon={Minus} label="Zoom out" className="!h-11 !w-11" disabled={zoom < 1 && zoom <= least.current} onClick={() => to(zoom / 1.5)} />
+        <IconButton icon={Minus} label="Zoom out" className="!h-11 !w-11" disabled={zoom < 1 && zoom <= least} onClick={() => to(zoom / 1.5)} />
         <IconButton icon={Maximize} label="Show all of it" className="!h-11 !w-11" onClick={() => to(0)} />
         <IconButton icon={Plus} label="Zoom in" className="!h-11 !w-11" disabled={zoom >= MAX_ZOOM} onClick={() => to(zoom * 1.5)} />
       </div>
