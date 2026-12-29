@@ -12,7 +12,7 @@ import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
 import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
 import { forgetLearned, keepLearned } from './learn';
-import { undoMemory } from './memoryUndo';
+import { offerUndo, undoMemory } from './memoryUndo';
 import type { SkillWordsShape } from './skillFacts';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
@@ -105,7 +105,11 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         return undone.ok ? { ok: true } : { ok: false, error: undone.why };
       }
       case 'learned.keep': await keepLearned(action.tic, action.id); return { ok: true };
-      case 'learned.forget': await forgetLearned(action.tic, action.id); return { ok: true };
+      case 'learned.forget': {
+        const removed = await forgetLearned(action.tic, action.id);
+        if (removed) offerUndo(action.tic, { kind: 'forgotten', item: removed.item, learned: removed.learned }, `Forgot “${removed.item.text}”`);
+        return { ok: true };
+      }
       case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
       case 'task.remove': await removeTask(action.tic, action.id); return { ok: true };
       case 'rule.remove': await removeRule(action.tic, action.tool, action.target); return { ok: true };

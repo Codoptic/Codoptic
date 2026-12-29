@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { shared } from './shared';
 import { updateState } from './store';
+import { isLearnedForgotten, restoreLearned, type LearnedUndo } from './learn';
 import { MEMORY_MAX, type MemoryItem } from './types';
 
 /** How long the person may take a change back. */
@@ -14,7 +15,8 @@ export const UNDO_MS = 10_000;
 export type MemoryUndo =
   | { kind: 'added'; id: string; text: string }
   | { kind: 'edited'; id: string; text: string; before: MemoryItem }
-  | { kind: 'forgotten'; item: MemoryItem };
+  /** A learned fact forgotten from its line: the line and its dismissal come back with the memory. */
+  | { kind: 'forgotten'; item: MemoryItem; learned?: LearnedUndo };
 
 interface Offer {
   token: string;
@@ -50,7 +52,10 @@ export async function undoMemory(ticId: string, token: string): Promise<{ ok: tr
   offers.delete(ticId);
   if (Date.now() > offer.expires) return { ok: false, why: 'Too late to undo. It stays as it is.' };
   const undo = offer.undo;
-  return updateState<{ ok: true } | { ok: false; why: string }>(ticId, (state) => {
+  if (undo.kind === 'forgotten' && undo.learned && !(await isLearnedForgotten(ticId, undo.learned.factId))) {
+    return { ok: false, why: 'It was kept or changed since, so it stays as it is.' };
+  }
+  const result = await updateState<{ ok: true } | { ok: false; why: string }>(ticId, (state) => {
     if (undo.kind === 'forgotten') {
       if (state.memory.some((item) => item.id === undo.item.id)) return { ok: false, why: 'It is back already.' };
       if (state.memory.some((item) => same(item.text) === same(undo.item.text))) return { ok: false, why: 'Tic has remembered it again, so it stays as it is.' };
@@ -68,4 +73,6 @@ export async function undoMemory(ticId: string, token: string): Promise<{ ok: tr
     }
     return { ok: true };
   });
+  if (result.ok && undo.kind === 'forgotten' && undo.learned) await restoreLearned(ticId, undo.learned);
+  return result;
 }
