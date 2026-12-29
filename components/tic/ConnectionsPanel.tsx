@@ -6,10 +6,13 @@ import { Button, ErrorLine, IconButton, Switch } from '@/components/ui';
 import { Field, field } from '@/components/ui/Field';
 import type { EmailCounts, EmailStatus } from '@/lib/tic/channels/email';
 import type { TelegramStatus } from '@/lib/tic/channels/telegram';
+import type { SlackStatus } from '@/lib/tic/channels/slack';
+import { SLACK_MANIFEST } from '@/lib/tic/channels/slackManifest';
 import type { TicProfile, TicSettings } from '@/lib/tic/types';
 import { Heading, type Act } from './shared';
 
 const TELEGRAM = '/api/tic/telegram';
+const SLACK = '/api/tic/slack';
 const EMAIL = '/api/tic/email';
 const GOOGLE = '/api/tic/google';
 
@@ -130,6 +133,7 @@ export function ConnectionsPanel({ tic, settings, mac, live, act }: ConnectionsP
       {mac ? (
         <>
           <TelegramSection live={live} />
+          <SlackSection live={live} />
           <EmailSection live={live} />
           <GoogleSection live={live} />
           <ModelSection tic={tic} settings={settings} live={live} act={act} />
@@ -230,6 +234,139 @@ function TelegramSection({ live }: { live: boolean }) {
               Or open the bot and press Start
             </a>
           )}
+        </div>
+      )}
+      <ErrorLine message={route.problem} />
+    </section>
+  );
+}
+
+const SLACK_STATE: Record<SlackStatus['state'], string> = {
+  off: 'Off',
+  running: 'Running',
+  bad_token: 'Slack did not accept the app-level token. Paste it again.',
+  offline: "Can't reach Slack just now. Tic keeps trying.",
+  stopped: 'Stopped',
+};
+
+function SlackSection({ live }: { live: boolean }) {
+  const route = useRoute<SlackStatus>(SLACK, true);
+  const [bot, setBot] = useState('');
+  const [app, setApp] = useState('');
+  const [pairing, setPairing] = useState<{ code: string; expiresAt: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  const status = route.state;
+
+  const copyManifest = async () => {
+    try {
+      await navigator.clipboard.writeText(SLACK_MANIFEST);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+      route.setProblem('The browser would not copy it. Select the text above and copy it by hand.');
+    }
+  };
+
+  const saveTokens = async (event: FormEvent) => {
+    event.preventDefault();
+    const bottoken = bot.trim();
+    const apptoken = app.trim();
+    // Cleared as soon as they are sent, so they do not sit in the boxes.
+    setBot('');
+    setApp('');
+    if (!bottoken || !apptoken) return;
+    setBusy(true);
+    route.setProblem(null);
+    setDone(null);
+    const reply = await call<{ botName?: string; workspace?: string }>(SLACK, { do: 'tokens', bot: bottoken, app: apptoken });
+    setBusy(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    setDone(reply.data.botName ? `Saved and checked. The bot is @${reply.data.botName}.` : 'Saved and checked.');
+    await route.load();
+  };
+
+  const test = async () => {
+    setBusy(true);
+    route.setProblem(null);
+    setDone(null);
+    const reply = await call<{ botName?: string }>(SLACK, { do: 'test' });
+    setBusy(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    setDone(reply.data.botName ? `Slack answered. The bot is @${reply.data.botName}.` : 'Slack answered.');
+    await route.load();
+  };
+
+  const pair = async () => {
+    setBusy(true);
+    route.setProblem(null);
+    const reply = await call<{ code: string; expiresAt: number }>(SLACK, { do: 'pair' });
+    setBusy(false);
+    if (!reply.ok) return route.setProblem(reply.error);
+    setPairing({ code: reply.data.code, expiresAt: reply.data.expiresAt });
+    await route.load();
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    const reply = await call(SLACK, { do: 'remove' });
+    setBusy(false);
+    setPairing(null);
+    setDone(null);
+    if (!reply.ok) return route.setProblem(reply.error);
+    await route.load();
+  };
+
+  const disabled = !live || busy;
+  const ready = !!status?.configured?.bot && !!status.configured.app;
+  return (
+    <section className="space-y-3" aria-labelledby="slack-heading">
+      <Heading id="slack-heading">Slack</Heading>
+      {!status ? (
+        <p className="text-[15px] text-ink-300">{route.problem ? '' : 'Checking Slack.'}</p>
+      ) : (
+        <div className="space-y-1 text-[15px] leading-6 text-ink-200">
+          {status.botName && <p>Bot: @{status.botName}{status.workspace ? ` in ${status.workspace}` : ''}</p>}
+          {ready && <p role="status">Status: {SLACK_STATE[status.state]}</p>}
+          {ready && <p>{status.paired ? 'Your Slack account is paired.' : 'Not paired yet. Get a pairing code below.'}</p>}
+          {status.paired && status.ignored > 0 && <p className="text-[13px] text-ink-300">{status.ignored} message{status.ignored === 1 ? '' : 's'} from others got no answer.</p>}
+          {status.lastError && <p className="text-warn">{status.lastError}</p>}
+        </div>
+      )}
+      <ol className="list-decimal space-y-2 pl-5 text-[15px] leading-6 text-ink-200 marker:text-ink-400">
+        <li>
+          On api.slack.com, choose Create New App, From a manifest, and pick your workspace. Paste this manifest.
+          <pre className="mt-2 max-h-40 overflow-auto rounded-xl border border-ink-600 p-3 text-[13px] leading-5 text-ink-200">{SLACK_MANIFEST}</pre>
+          <Button className="mt-2 min-h-11" onClick={() => void copyManifest()}>{copied ? 'Copied' : 'Copy manifest'}</Button>
+        </li>
+        <li>Install the app to your workspace. Copy the Bot User OAuth Token (starts xoxb-) from OAuth &amp; Permissions and paste it below.</li>
+        <li>Under Basic Information, create an app-level token with the connections:write scope. Copy it (starts xapp-) and paste it below.</li>
+        <li>Press Save tokens, then Test.</li>
+        <li>Get a pairing code. In Slack, open a direct message with Tic and send the code. Only you are obeyed. In a channel, invite Tic with /invite and mention it.</li>
+      </ol>
+      <form onSubmit={(event) => void saveTokens(event)} className="grid gap-2 sm:grid-cols-2">
+        <Field label="Bot token (xoxb-)" className="min-w-0">
+          <input type="password" autoComplete="off" spellCheck={false} value={bot} onChange={(event) => setBot(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+        <Field label="App-level token (xapp-)" className="min-w-0">
+          <input type="password" autoComplete="off" spellCheck={false} value={app} onChange={(event) => setApp(event.target.value)} className={`${field} min-h-11`} />
+        </Field>
+        <Button type="submit" tone="go" filled className="min-h-11 sm:col-span-2" busy={busy} disabled={disabled || !bot.trim() || !app.trim()}>Save tokens</Button>
+      </form>
+      {done && <p role="status" className="text-[13px] text-ink-300">{done}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button className="min-h-11" disabled={disabled || !ready} onClick={() => void test()}>Test</Button>
+        <Button className="min-h-11" disabled={disabled || !ready} onClick={() => void pair()}>
+          {status?.paired ? 'Get a new pairing code' : 'Get a pairing code'}
+        </Button>
+        <Button tone="stop" icon={Trash2} className="min-h-11" disabled={disabled || !status?.configured?.bot} onClick={() => void remove()}>Remove Slack</Button>
+      </div>
+      {pairing && (
+        <div className="space-y-2 rounded-2xl border border-ink-600 p-4">
+          <p className="text-[13px] text-ink-300">Valid until {clock(pairing.expiresAt)}.</p>
+          <p className="select-all font-mono text-[28px] font-semibold leading-9 tracking-[0.15em] text-ink-100">{pairing.code}</p>
+          <p className="text-[15px] leading-6 text-ink-200">Send this code to Tic in a Slack direct message.</p>
         </div>
       )}
       <ErrorLine message={route.problem} />

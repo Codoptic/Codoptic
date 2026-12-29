@@ -15,7 +15,7 @@ export interface TicProfile {
 }
 
 /** Where a message of the person's came from, or what woke Tic. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin';
+export type Via = 'phone' | 'mac' | 'telegram' | 'slack' | 'email' | 'routine' | 'checkin';
 
 export type ToolCall = AssistantTurn['toolCalls'][number];
 
@@ -182,6 +182,8 @@ export interface TicSettings {
   localEndpoint?: string;
   localModel?: string;
   telegram?: { on: boolean; chatId?: number };
+  /** Slack: who is paired (Slack user and workspace ids), the direct-message channel to them, and the bot's own user id. */
+  slack?: { on: boolean; userId?: string; teamId?: string; dmChannel?: string; botUserId?: string };
   email?: { on: boolean; address?: string };
   apple?: { on: boolean };
   google?: { on: boolean };
@@ -210,7 +212,7 @@ export const DEFAULT_SETTINGS: TicSettings = { briefAt: null, checkin: null, qui
  * Where a routine's result goes. 'all' is every channel set up (what routines did before this choice existed); the others
  * send to one place only. The app always keeps the result.
  */
-export const ROUTINE_CHANNELS = ['all', 'app', 'phone', 'telegram', 'email'] as const;
+export const ROUTINE_CHANNELS = ['all', 'app', 'phone', 'telegram', 'slack', 'email'] as const;
 export type RoutineChannel = (typeof ROUTINE_CHANNELS)[number];
 
 /** Failures in a row that turn a routine off, and send the person one alert. */

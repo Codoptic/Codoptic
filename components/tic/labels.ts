@@ -83,6 +83,7 @@ export const VIA_WORDS: Record<Via, string> = {
   phone: 'From your phone',
   mac: 'From this Mac',
   telegram: 'From Telegram',
+  slack: 'From Slack',
   email: 'From email',
   routine: 'From a routine',
   checkin: 'From a check-in',
@@ -174,6 +175,7 @@ export const CHANNEL_WORDS: Record<RoutineChannel, string> = {
   app: 'App only',
   phone: 'Phone',
   telegram: 'Telegram',
+  slack: 'Slack',
   email: 'Email',
 };
 
