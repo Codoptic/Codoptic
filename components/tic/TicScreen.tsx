@@ -11,6 +11,7 @@ import type { SkillWordsShape } from '@/lib/tic/skillFacts';
 import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
+import { UndoNotice } from './UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
@@ -299,6 +300,9 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           {entries.length === 0 && nextCheckWords(view.routines, Date.now()) && (
             <p className="shrink-0 px-4 pt-3 text-center text-[15px] leading-6 text-ink-300">{nextCheckWords(view.routines, Date.now())}</p>
           )}
+          <div className="shrink-0 px-4 pt-2 empty:hidden">
+            <UndoNotice undo={view.memoryUndo} onUndo={(token) => void run({ do: 'memory.undo', tic: tic.id, token })} />
+          </div>
           <Conversation
             name={tic.name}
             entries={entries}

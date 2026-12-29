@@ -8,6 +8,7 @@ import type { TicTool } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
+import { currentUndo, offerUndo } from './memoryUndo';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
@@ -394,6 +395,8 @@ export interface TicView {
   incognito: boolean;
   /** The person's own rules, oldest first. */
   policy: PolicyRule[];
+  /** The last change to memory that can still be taken back, with the time left. Null when none can. */
+  memoryUndo: { token: string; label: string; expiresIn: number } | null;
   /** Tool names a rule can be written for. */
   toolNames: string[];
   /** The reasons given for thumbs-down on morning briefs, passed to the next brief until cleared. */
@@ -419,7 +422,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const current = groups.at(-1) ?? [];
   return {
     tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
-    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences,
+    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
@@ -472,10 +475,19 @@ export async function changeSettings(ticId: string, change: TicSettingsChange): 
   return next;
 }
 
-export const forgetMemory = (ticId: string, id: string) => updateState(ticId, (state) => { state.memory = state.memory.filter((item) => item.id !== id); });
+export const forgetMemory = (ticId: string, id: string) => updateState(ticId, (state) => {
+  const item = state.memory.find((entry) => entry.id === id);
+  state.memory = state.memory.filter((entry) => entry.id !== id);
+  if (item) offerUndo(ticId, { kind: 'forgotten', item: { ...item } }, `Forgot “${item.text}”`);
+});
 export const editMemory = (ticId: string, id: string, words: string) => updateState(ticId, (state) => {
   const item = state.memory.find((entry) => entry.id === id);
-  if (item && words.trim()) { item.text = words.trim().slice(0, 2_000); item.origin = 'you'; }
+  if (item && words.trim()) {
+    const before = { ...item };
+    item.text = words.trim().slice(0, 2_000);
+    item.origin = 'you';
+    offerUndo(ticId, { kind: 'edited', id, text: item.text, before }, `Changed to “${item.text}”`);
+  }
 });
 /** The person has read a remembered item and says it is right: from now on it goes into the prompt. */
 export const confirmMemory = (ticId: string, id: string) => updateState(ticId, (state) => {

@@ -110,6 +110,9 @@ export interface MemoryItem {
   private?: boolean;
 }
 
+/** Most memories Tic keeps. */
+export const MEMORY_MAX = 200;
+
 export interface Task {
   id: string;
   title: string;

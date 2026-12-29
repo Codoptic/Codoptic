@@ -12,6 +12,7 @@ import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
 import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
 import { forgetLearned, keepLearned } from './learn';
+import { undoMemory } from './memoryUndo';
 import type { SkillWordsShape } from './skillFacts';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
@@ -37,6 +38,8 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('memory.forget'), tic: id, id }).strict(),
   z.object({ do: z.literal('memory.edit'), tic: id, id, text: z.string().trim().min(1).max(2_000) }).strict(),
   z.object({ do: z.literal('memory.confirm'), tic: id, id }).strict(),
+  // Takes back the latest change to memory, by the token the view offered. Only that token, never a memory id.
+  z.object({ do: z.literal('memory.undo'), tic: id, token: z.string().regex(/^[a-f0-9]{32}$/) }).strict(),
   // A fact Tic learned from the person's words: kept (confirmed) or forgotten (removed, and not learned again from its messages).
   z.object({ do: z.literal('learned.keep'), tic: id, id }).strict(),
   z.object({ do: z.literal('learned.forget'), tic: id, id }).strict(),
@@ -97,6 +100,10 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'memory.forget': await forgetMemory(action.tic, action.id); return { ok: true };
       case 'memory.edit': await editMemory(action.tic, action.id, action.text); return { ok: true };
       case 'memory.confirm': await confirmMemory(action.tic, action.id); return { ok: true };
+      case 'memory.undo': {
+        const undone = await undoMemory(action.tic, action.token);
+        return undone.ok ? { ok: true } : { ok: false, error: undone.why };
+      }
       case 'learned.keep': await keepLearned(action.tic, action.id); return { ok: true };
       case 'learned.forget': await forgetLearned(action.tic, action.id); return { ok: true };
       case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
