@@ -57,6 +57,12 @@ describe('QueuedMessages', () => {
     expect(container.textContent).toMatch(/after its current step/i);
   });
 
+  it('renders a waiting message as markdown', () => {
+    const { container } = render({ messages: [{ id: 'm1', text: 'Fix **the login**' }] });
+    expect(container.querySelector('strong')?.textContent).toBe('the login');
+    expect(container.textContent).not.toContain('**the login**');
+  });
+
   it('edits a message in place and saves the new text', async () => {
     const { onEdit, container } = render();
     await click(button(/edit queued message: also add tests/i));

@@ -2,6 +2,7 @@
 
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { IconButton } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { useState } from 'react';
 
 export interface QueuedMessage {
@@ -91,7 +92,7 @@ export function QueuedMessages({ messages, onEdit, onRemove }: QueuedMessagesPro
                     </>
                   ) : (
                     <>
-                      <span className="min-w-0 flex-1 whitespace-pre-wrap break-words py-1.5">{message.text}</span>
+                      <div className="min-w-0 flex-1 break-words py-1.5"><MarkdownRenderer markdown={message.text} className="text-ink-100" contentClassName="text-[13px] leading-5" asTyped /></div>
                       <IconButton
                         icon={Pencil}
                         label={`Edit queued message: ${message.text}`}
