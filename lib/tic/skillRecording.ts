@@ -19,7 +19,7 @@ import { appendEntry, newId } from './store';
 /** The longest a recording runs by itself. The extension stops at the same time, so the two cannot disagree for long. */
 export const RECORD_MS = 10 * 60_000;
 /** The first extension version that can record. An older one is told to be updated. */
-export const RECORDING_EXTENSION = '1.5.0';
+export const RECORDING_EXTENSION = '1.5.1';
 const REVIEW_LINES_MAX = 60;
 const REVIEW_LINE_MAX = 300;
 
