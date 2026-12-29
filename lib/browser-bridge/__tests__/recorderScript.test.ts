@@ -40,8 +40,25 @@ const html = (markup: string) => {
   delete (globalThis as Record<string, unknown>).__codopticRecorder;
   boot();
 };
-const click = (selector: string) => document.querySelector(selector)!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-const change = (selector: string) => document.querySelector(selector)!.dispatchEvent(new Event('change', { bubbles: true }));
+/** Test harness only: a real person's event is trusted; a page's own script dispatches untrusted ones. Marks an event as trusted here. */
+const trusted = <E extends Event>(event: E): E => { Object.defineProperty(event, 'isTrusted', { value: true }); return event; };
+const fire = (target: Element | Document, event: Event) => target.dispatchEvent(trusted(event));
+const click = (selector: string) => fire(document.querySelector(selector)!, new MouseEvent('click', { bubbles: true }));
+const change = (selector: string) => fire(document.querySelector(selector)!, new Event('change', { bubbles: true }));
+const dispatchUntrusted = (selector: string, event: Event) => document.querySelector(selector)!.dispatchEvent(event);
+
+describe('a page cannot add steps by itself', () => {
+  it('ignores a click, change, input and focus-out that the page dispatched itself', () => {
+    html('<label for="c">Client name</label><input id="c" type="text"><button id="go">Save</button><select id="p"><option>Pro</option></select>');
+    dispatchUntrusted('#go', new MouseEvent('click', { bubbles: true }));
+    dispatchUntrusted('#c', new Event('change', { bubbles: true }));
+    dispatchUntrusted('#p', new Event('change', { bubbles: true }));
+    const box = document.querySelector('#c') as HTMLElement;
+    dispatchUntrusted('#c', new Event('input', { bubbles: true }));
+    dispatchUntrusted('#c', new FocusEvent('focusout', { bubbles: true }));
+    expect(sent).toEqual([]);
+  });
+});
 
 describe('what the recorder reports', () => {
   it('a click on a button is its visible name and role', () => {
@@ -157,8 +174,8 @@ describe('what the recorder reads from an editable element: its label, never its
   it('a contenteditable that was typed in is filled by its label when the person leaves it', () => {
     html(`<span id="l">Client notes</span><div id="c" role="textbox" contenteditable="true" aria-labelledby="l"></div>`);
     const box = document.querySelector('#c') as HTMLElement;
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-    box.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    fire(box, new Event('input', { bubbles: true }));
+    fire(box, new FocusEvent('focusout', { bubbles: true }));
     expect(sent).toEqual([{ kind: 'fill', label: 'Client notes' }]);
   });
 });
@@ -179,5 +196,66 @@ describe('the mark and the stop', () => {
     click('#go');
     expect(document.querySelectorAll('#codoptic-recording-mark')).toHaveLength(1);
     expect(sent).toEqual([{ kind: 'click', role: 'button', name: 'Go' }]);
+  });
+});
+
+describe('what a click may say: real controls by a short label, everything else neutrally', () => {
+  const ROWS = '<ul><li><a id="m1" href="/m/1">Re: Quarterly figures</a></li><li><a id="m2" href="/m/2">Lunch on Friday with Acme</a></li></ul>';
+
+  it('a message row or list item is described by its position, never by its words', () => {
+    html(ROWS);
+    click('#m2');
+    expect(sent).toEqual([{ kind: 'click', role: 'link', name: 'an item in a list, number 2' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/Lunch|Acme|Quarterly/);
+  });
+
+  it('a table cell is described by its row position, as a row', () => {
+    html('<table><tr><td>Acme Pty Ltd</td></tr><tr><td id="c2">Globex</td></tr></table>');
+    click('#c2');
+    expect(sent).toEqual([{ kind: 'click', role: 'row', name: 'a row in a table, number 2' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/Globex|Acme/);
+  });
+
+  it('an article is described as an article, never by its text', () => {
+    html('<div><article id="a"><p>Private letter text</p></article></div>');
+    click('#a');
+    expect(sent).toEqual([{ kind: 'click', role: 'article', name: 'an article, number 1' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/letter/);
+  });
+
+  it('a link in navigation keeps its short label; a long link in navigation does not', () => {
+    html('<nav><a id="o" href="/orders">Orders</a><a id="l" href="/x">This is a very long link label that goes on and on for many words</a></nav>');
+    click('#o');
+    click('#l');
+    expect(sent).toEqual([
+      { kind: 'click', role: 'link', name: 'Orders' },
+      { kind: 'click', role: 'link', name: 'a link' },
+    ]);
+  });
+
+  it('a content link is described as a link, not by its words', () => {
+    html('<p><a id="k" href="/help">Forgot the password for the portal</a></p>');
+    click('#k');
+    expect(sent).toEqual([{ kind: 'click', role: 'link', name: 'a link' }]);
+  });
+
+  it('an ordinary button keeps its short label', () => {
+    html('<button id="s">Save</button>');
+    click('#s');
+    expect(sent).toEqual([{ kind: 'click', role: 'button', name: 'Save' }]);
+  });
+
+  it('on a private-looking page, only a few plain control words are kept; everything else is neutral', () => {
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL('https://mail.example.com/inbox');
+    html('<button id="r">Reply</button><button id="s">Save</button><a id="x" href="/m">Invoice from Acme</a>');
+    click('#r');
+    click('#s');
+    click('#x');
+    expect(sent).toEqual([
+      { kind: 'click', role: 'button', name: 'a button' },
+      { kind: 'click', role: 'button', name: 'Save' },
+      { kind: 'click', role: 'link', name: 'a link' },
+    ]);
+    (window as unknown as { happyDOM: { setURL(url: string): void } }).happyDOM.setURL('http://localhost:3000/');
   });
 });

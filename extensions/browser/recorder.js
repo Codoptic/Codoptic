@@ -66,11 +66,48 @@ globalThis.__codopticRecorder ??= (() => {
     return '';
   };
 
+  /** A page that may hold mail, messages, money or health details: its clicks are described more strictly. */
+  const PRIVATE_PAGE = /mail|inbox|messag|chat|bank|health|medical|clinic|patient|payroll|wallet|tax/i;
+  const privatePage = () => PRIVATE_PAGE.test(location.hostname + location.pathname);
+  /** On such a page, a control keeps its name only when it is one of these plain words. */
+  const PLAIN_WORDS = /^(save|next|continue|back|cancel|submit|close|search|add|edit|delete|update|confirm|ok|done|yes|no|apply|filter|sort|new|log in|sign in)$/i;
+  const SHORT = 40;
+  /** Rows, cells, items and articles: their words are never kept, only what they are and where they sit. */
+  const ROW = 'li,tr,td,th,article,[role=row],[role=listitem],[role=gridcell],[role=article]';
+  const CONTROL_ROLES = ['button', 'menuitem', 'tab', 'checkbox', 'radio', 'option', 'switch'];
+
+  const positionOf = (el) => Array.from(el.parentElement?.children ?? []).filter((child) => child.tagName === el.tagName).indexOf(el) + 1;
+  const rowRoleOf = (row) => {
+    if (/^(TR|TD|TH)$/.test(row.tagName) || /row|gridcell/.test(row.getAttribute('role') ?? '')) return 'row';
+    if (row.tagName === 'ARTICLE' || row.getAttribute('role') === 'article') return 'article';
+    return 'listitem';
+  };
+  const NEUTRAL = { row: 'a row in a table', article: 'an article', listitem: 'an item in a list' };
+
+  /** A control's short visible label, or a neutral description of anything else. Never a row's, a cell's or an article's words. */
+  const clickOf = (el, role) => {
+    const row = el.closest(ROW);
+    if (row) {
+      const kind = rowRoleOf(row);
+      // A cell is numbered by its row, so every cell of one row reads the same.
+      const unit = /^(TD|TH)$/.test(row.tagName) && row.parentElement ? row.parentElement : row;
+      return { role: role || kind, name: `${NEUTRAL[kind]}, number ${positionOf(unit)}` };
+    }
+    const text = nameOf(el);
+    const isControl = CONTROL_ROLES.includes(role) || (role === 'link' && !!el.closest('nav,[role=navigation],[role=menubar],header'));
+    if (!isControl || text.length > SHORT) return { role, name: '' };
+    if (privatePage() && !PLAIN_WORDS.test(text)) return { role, name: '' };
+    return { role, name: text };
+  };
+  /** The name a non-control click gets when no control word may be kept: its role in plain words. */
+  const described = (role) => `a ${role}`;
+
   /** 'hidden' says nothing at all; 'private' says only that a step was left out. */
   const privacyOf = (el) => rules.fieldPrivacy(fieldFacts(el));
 
   const onClick = (event) => {
-    const el = event.target instanceof Element ? event.target.closest('a,button,input,select,[role],[contenteditable]') : null;
+    if (!event.isTrusted) return;
+    const el = event.target instanceof Element ? event.target.closest('a,button,input,select,[role],[contenteditable],li,tr,td,th,article') : null;
     if (!el || el.id === MARK || hiddenOnPage(el)) return;
     const field = fieldWithin(el);
     if (field) {
@@ -81,13 +118,16 @@ globalThis.__codopticRecorder ??= (() => {
       // Only the field's label is used: its words are what the person typed, and are never read.
       return send({ kind: 'click', role, name: labelOf(field) || (field === el ? '' : labelOf(el)) });
     }
-    const role = roleOf(el);
-    if (!role || role === 'textbox' || role === 'searchbox') return;
     if (privacyOf(el) === 'private') return send({ kind: 'skipped' });
-    send({ kind: 'click', role, name: nameOf(el) });
+    const row = el.closest(ROW);
+    const role = roleOf(el) || (row ? rowRoleOf(row) : '');
+    if (!role || role === 'textbox' || role === 'searchbox') return;
+    const out = clickOf(el, role);
+    send({ kind: 'click', role: out.role, name: out.name || described(out.role) });
   };
 
   const onChange = (event) => {
+    if (!event.isTrusted) return;
     const el = event.target;
     if (!(el instanceof Element) || hiddenOnPage(el)) return;
     const privacy = privacyOf(el);
@@ -107,9 +147,11 @@ globalThis.__codopticRecorder ??= (() => {
 
   /** Typing into an editable element that has no change event (a contenteditable) is noted, then reported by label when it is left. */
   const onInput = (event) => {
+    if (!event.isTrusted) return;
     if (event.target instanceof Element && event.target.matches(EDITABLE) && !event.target.matches('input,textarea')) typedIn.add(event.target);
   };
   const onLeave = (event) => {
+    if (!event.isTrusted) return;
     const el = event.target;
     if (!(el instanceof Element) || !typedIn.has(el)) return;
     typedIn.delete(el);
