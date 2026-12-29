@@ -175,6 +175,10 @@ export const startAudit = (body: { projectRoot: string; projectName: string; sco
 export const resumeAudit = (reviewId: string, model: ModelChoice) => call<{ id: string }>(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ resume: true, model }) });
 /** Dismisses one finding of an audit, with the reason. It stays dismissed for the next audit of the project. */
 export const dismissAuditFinding = (reviewId: string, finding: number, reason: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ dismiss: finding, reason }) });
+/** Brings back a finding that was dismissed in an audit. */
+export const restoreAuditFinding = (reviewId: string, finding: number) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ restore: finding }) });
+/** Deletes a review or audit that is not running. */
+export const deleteReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ delete: true }) });
 /** Ticks or unticks one finding for Fix, by its place in the list. */
 export const setReviewTicked = (reviewId: string, finding: number, ticked: boolean) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ finding, ticked }) });
 export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });

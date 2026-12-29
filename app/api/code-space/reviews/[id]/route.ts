@@ -1,6 +1,6 @@
 import { loadReview, stopReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
-import { dismissFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
+import { deleteReview, dismissFinding, restoreFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
 import { ModelTargetSchema, checkTargets, saidPlainly } from '@/lib/code-space/runtime/modelTarget';
 import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
@@ -14,6 +14,8 @@ const Action = z.union([
   z.object({ finding: z.number().int().nonnegative(), ticked: z.boolean() }),
   z.object({ resume: z.literal(true), model: ModelTargetSchema }),
   z.object({ dismiss: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(500) }),
+  z.object({ restore: z.number().int().nonnegative() }),
+  z.object({ delete: z.literal(true) }),
 ]);
 
 /** One review, with what its fixing run has said so far. */
@@ -45,6 +47,14 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if ('fix' in action.data) {
     const started = await startFix(id);
     return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
+  }
+  if ('restore' in action.data) {
+    const restored = await restoreFinding(id, action.data.restore);
+    return restored.ok ? Response.json({ ok: true }) : Response.json({ error: restored.error }, { status: 400 });
+  }
+  if ('delete' in action.data) {
+    const removed = await deleteReview(id);
+    return removed.ok ? Response.json({ ok: true }) : Response.json({ error: removed.error }, { status: 400 });
   }
   if ('dismiss' in action.data) {
     const done = await dismissFinding(id, action.data.dismiss, action.data.reason);

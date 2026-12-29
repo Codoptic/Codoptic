@@ -11,6 +11,8 @@ const calls = vi.hoisted(() => ({
   resumeAudit: vi.fn(async (_id: string, _model: unknown) => ({ ok: true as const, value: { id: 'x' } })),
   dismissAuditFinding: vi.fn(async (_id: string, _index: number, _reason: string) => ({ ok: true as const, value: {} })),
   startAudit: vi.fn(async (_body: unknown) => ({ ok: true as const, value: { id: 'a1' } })),
+  restoreAuditFinding: vi.fn(async (_id: string, _index: number) => ({ ok: true as const, value: {} })),
+  deleteReview: vi.fn(async (_id: string) => ({ ok: true as const, value: {} })),
 }));
 vi.mock('../runsApi', async (importOriginal) => ({ ...(await importOriginal<typeof import('../runsApi')>()), ...calls }));
 
@@ -152,3 +154,47 @@ describe('the Reviews screen: the audit form', () => {
     expect(model!.value).not.toBe('');
   });
 });
+
+describe('the Reviews screen: dismissals, ruled out and delete', () => {
+  let root: Root;
+  let host: HTMLDivElement;
+  beforeEach(() => {
+    host = document.body.appendChild(document.createElement('div'));
+    root = createRoot(host);
+    Object.values(calls).forEach((fn) => fn.mockClear());
+    act1.mockClear();
+  });
+  afterEach(() => { act(() => root.unmount()); host.remove(); });
+  const render = (review: BoardReview) => act(() => { root.render(<ul><ReviewItem review={review} busy={null} act={act1 as never} /></ul>); });
+  const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)!;
+
+  it('says how many findings are hidden by dismissals, and restores one', async () => {
+    render(base({ audit: { scope: [], parts: [], notLookedAt: [], gone: [] }, findings: [finding({ key: 'k1', dismissed: { reason: 'Public endpoint.', at: 1 } }), finding({ line: 70, title: 'Other' })] } as never));
+    expect(document.body.textContent).toContain('1 hidden by dismissals');
+    expect(document.body.textContent).not.toContain('Public endpoint.');
+    await act(async () => { button('Show 1 hidden by dismissals').click(); });
+    expect(document.body.textContent).toContain('Public endpoint.');
+    await act(async () => { button('Restore').click(); });
+    expect(calls.restoreAuditFinding).toHaveBeenCalledWith('rev-1', 0);
+  });
+
+  it('keeps a ruled-out finding under Ruled out, with the checker reason', async () => {
+    render(base({ findings: [finding({ ruling: 'dismissed', reason: 'The comment says it is validated; it is not.' })] } as never));
+    await act(async () => { button('Show 1 raised and ruled out').click(); });
+    expect(document.body.textContent).toContain('The comment says it is validated; it is not.');
+  });
+
+  it('deletes a finished review only after a second press', async () => {
+    render(base());
+    await act(async () => { document.querySelector<HTMLButtonElement>('[aria-label="Delete"]')!.click(); });
+    expect(calls.deleteReview).not.toHaveBeenCalled();
+    await act(async () => { button('Delete for good').click(); });
+    expect(calls.deleteReview).toHaveBeenCalledWith('rev-1');
+  });
+
+  it('does not offer delete while a review is still going', () => {
+    render(base({ state: 'working', stage: 'Reading the change' }));
+    expect(document.querySelector('[aria-label="Delete"]')).toBeNull();
+  });
+});
+

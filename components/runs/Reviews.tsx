@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, ListChecks, Square } from 'lucide-react';
+import { ExternalLink, ListChecks, Square, Trash2 } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { webAddress } from '@/lib/security/webAddress';
-import { dismissAuditFinding, resumeAudit, setReviewTicked, startReviewFix, stopReview, type AuditView, type BoardReview, type Finding, type ProjectChoice } from './runsApi';
+import { deleteReview, dismissAuditFinding, restoreAuditFinding, resumeAudit, setReviewTicked, startReviewFix, stopReview, type AuditView, type BoardReview, type Finding, type ProjectChoice } from './runsApi';
 import type { Act } from './RunList';
 import { AuditForm, ReviewForm, useModelSettings } from './StartForms';
 import { StateLabel } from './RunState';
@@ -80,7 +80,11 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
   const [ruledOut, setRuledOut] = useState(false);
   const settings = useModelSettings();
   // Each finding keeps its place in the review's list, which is how the server is told which one a tick means.
-  const shown = review.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.ruling !== 'dismissed');
+  // A finding a person dismissed is hidden, with a count, until it is shown again or restored.
+  const shown = review.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.ruling !== 'dismissed' && !item.finding.dismissed);
+  const hidden = review.findings.map((finding, index) => ({ finding, index })).filter((item) => item.finding.dismissed);
+  const [showHidden, setShowHidden] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const dismissed = review.findings.filter((finding) => finding.ruling === 'dismissed');
   const fixing = review.fix?.state === 'working';
   const toFix = review.findings.filter((finding) => finding.ruling === 'real' && !finding.unticked && !finding.fixStatus).length;
@@ -127,6 +131,13 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
         {review.state === 'working' && (
           <IconButton icon={Square} label="Stop review" tip="Stop this review" tone="stop" disabled={busy === review.id} onClick={() => act(review.id, () => stopReview(review.id), 'The review could not be stopped.')} />
         )}
+        {review.state !== 'working' && (
+          confirmDelete ? (
+            <Button tone="stop" filled disabled={busy === review.id} onClick={() => { setConfirmDelete(false); act(review.id, () => deleteReview(review.id), 'The review could not be deleted.'); }}>Delete for good</Button>
+          ) : (
+            <IconButton icon={Trash2} label="Delete" tip="Delete this review" tone="stop" disabled={busy === review.id} onClick={() => setConfirmDelete(true)} />
+          )
+        )}
       </div>
       {shown.length > 0 && (
         <ul className="mt-2">
@@ -170,6 +181,24 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
         <p className="mt-2 text-[13px] text-ink-400">
           <Link href={`/code?session=${encodeURIComponent(review.fix.sessionId)}`} className="text-accent underline underline-offset-4">Open the run</Link>
         </p>
+      )}
+      {hidden.length > 0 && (
+        <div className="mt-2">
+          <button type="button" aria-expanded={showHidden} onClick={() => setShowHidden(!showHidden)} className="ui-target inline-flex min-h-9 items-center rounded-md px-2 text-[13px] text-ink-400 hover:bg-ink-800 hover:text-ink-100">
+            {showHidden ? 'Hide' : 'Show'} {hidden.length} hidden by dismissals
+          </button>
+          {showHidden && (
+            <ul className="mt-1">
+              {hidden.map(({ finding, index }) => (
+                <li key={`${finding.file}:${finding.line}:${index}`} className="border-t border-ink-700 py-2 text-[13px] text-ink-300">
+                  <span className="font-mono text-ink-400">{finding.file}:{finding.line}</span> · {finding.title}
+                  <div className="text-ink-400">Dismissed: {finding.dismissed?.reason}</div>
+                  <button type="button" disabled={busy === review.id} onClick={() => act(review.id, () => restoreAuditFinding(review.id, index), 'The finding could not be restored.')} className="ui-target mt-1 inline-flex min-h-9 items-center rounded-md px-2 text-accent underline underline-offset-4">Restore</button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {dismissed.length > 0 && (
         <div className="mt-2">
