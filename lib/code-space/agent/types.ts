@@ -59,7 +59,7 @@ export type AgentSSEEvent =
   | { type: 'user_attachments'; files: AttachedFile[] }
   | { type: 'integration_review'; findings: Array<{ path: string; kind: string; message: string }> }
   | { type: 'supervisor_verdict'; status: 'verified' | 'needs_review'; blockers: string[] }
-  | { type: 'agent_done'; summary: string; filesChanged: string[] }
+  | { type: 'agent_done'; summary: string; filesChanged: string[]; followUps?: string[] }
   | { type: 'agent_error'; message: string; recoverable: boolean; refusal?: RunRefusal; /** A busy project that is a git repository: a run can work in its own copy instead. */ offerOwnCopy?: boolean }
   | { type: 'tool_budget_warning'; used: number; max: number };
 

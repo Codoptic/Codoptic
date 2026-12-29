@@ -1,7 +1,7 @@
 'use client';
 
 import { whenIt } from '@/lib/code-space/wakeTime';
-import { ArrowDown, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, History, Loader2, Mic, Moon, RotateCw, Send, Square, Sunrise, Target, Trash2, Wrench } from 'lucide-react';
+import { ArrowDown, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, History, Loader2, Mic, Moon, RotateCw, Send, Square, Sunrise, Target, ThumbsDown, ThumbsUp, Trash2, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { PictureButton, PictureTray } from '@/components/code-space/pictures/PictureTray';
 import { usePictureDraft } from '@/components/code-space/pictures/pictureDraft';
@@ -60,8 +60,8 @@ const WHILE_WORKING = [
   { label: 'Test it now', say: 'Run the tests now.', note: 'Tell me the result in one sentence, and fix what your changes broke.' },
 ] as const;
 const WHEN_ENDED = [
-  { label: 'Explain the changes', say: 'Explain what you changed and why, in plain words, file by file and shortly. Do not change anything.' },
-  { label: 'Test it', say: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
+  { label: 'Explain the changes', say: 'Explain the changes.', note: 'Explain what you changed and why, in plain words, file by file and shortly. Do not change anything.' },
+  { label: 'Test it', say: 'Run the tests.', note: 'Run the project’s tests and tell me the result. If something fails, explain why before you change anything.' },
 ] as const;
 
 /** `held` is the app's queue of messages waiting for the line: this screen shows its own and sends new ones into it. */
@@ -114,6 +114,12 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
   // Asked to do something on the page: opening the run puts it in their hands, with nothing more to find.
   useEffect(() => { if (turn) setScreen(true); }, [turn]);
   const [text, setText] = useState('');
+  /** The newest reply whose suggested messages were used, typed over or sent: its suggestions go. */
+  const [spentFollowUps, setSpentFollowUps] = useState<string | null>(null);
+  const lastReply = [...feed.items].reverse().find((item) => item.kind === 'agent');
+  const followUpsId = lastReply?.id ?? null;
+  const followUpsShown = !run?.live && lastReply?.followUps?.length && spentFollowUps !== followUpsId ? lastReply.followUps : null;
+  const rate = (rating: 'good' | 'bad' | 'clear', reason?: string) => void act({ do: 'rate', runId: feed.runId, rating, ...(reason ? { reason } : {}) });
   const sessionId = run?.sessionId ?? feed.runId;
   const mine = held.filter((item) => item.sessionId === sessionId);
   const [all, setAll] = useState(false);
@@ -384,7 +390,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {earlier.parts.some((part) => part.items.length) && items[0] && <When at={items[0].at} />}
         {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
-          {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} />)}
+          {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} onRate={run && !run.live ? rate : undefined} />)}
         </ol>
         {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />{takingAWhile ? 'The model is taking a while. You can stop it.' : <>Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</>}</p>}
         {run?.state === 'blocked' && <p role="status" className="mt-4 text-sm leading-5 text-warn">{run.note ?? 'The model is not answering. Codoptic keeps trying.'}</p>}
@@ -423,7 +429,8 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {run?.canSay && live && !needs.length && !suggest.list && (!text || !run.live) && feed.loaded && (
           <div className="-mx-3 flex gap-2 overflow-x-auto px-3 [scrollbar-width:none]">
             {!run.live && <button type="button" aria-haspopup="dialog" aria-label={`How it works from here: ${MODES.find((item) => item.id === setup.mode)?.label}, ${shownAgent ? agentName(shownAgent.id) : setup.model || run.model || 'same model'}`} onClick={() => setSettingUp(true)} className="inline-flex min-h-11 max-w-[60vw] shrink-0 items-center gap-1.5 rounded-full border border-ink-600 pl-4 pr-3 text-sm text-ink-200 active:bg-ink-800"><span className="truncate">{MODES.find((item) => item.id === setup.mode)?.label}{shownAgent ? `, ${agentName(shownAgent.id)}` : setup.model || run.model ? `, ${shortModel(setup.model || run.model!)}` : ''}</span><ChevronDown size={14} aria-hidden className="shrink-0 text-ink-400" /></button>}
-            {!text && (run.live ? WHILE_WORKING.map(({ label, say: words, note }) => ({ label, words, note })) : WHEN_ENDED.map(({ label, say: words }) => ({ label, words, note: undefined }))).map(({ label, words, note }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words, ...(note ? { note } : {}) }).then((ok) => ok && toEnd())} />)}
+            {!text && !run.live && followUpsShown?.map((label) => <Quick key={label} label={label} disabled={busy} onClick={() => { setText(label); setSpentFollowUps(followUpsId); writing.current?.focus(); }} />)}
+            {!text && (run.live ? WHILE_WORKING.map(({ label, say: words, note }) => ({ label, words, note })) : WHEN_ENDED.map(({ label, say: words, note }) => ({ label, words, note }))).map(({ label, words, note }) => <Quick key={label} label={label} disabled={busy} onClick={() => void act({ do: 'say', runId: feed.runId, text: words, ...(note ? { note } : {}) }).then((ok) => ok && toEnd())} />)}
             {run.live && <Quick label="Stop after this step" disabled={busy} onClick={() => void act({ do: 'finish', runId: feed.runId })} />}
           </div>
         )}
@@ -431,10 +438,10 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {run?.canSay && <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />}
         {run?.canSay && <FileTray items={attached.items} error={attached.error} busy={attached.busy} onRemove={attached.remove} />}
         {run && (run.canSay ? voice.state !== 'idle' ? <VoiceBar voice={voice} touch /> : (
-          <form className="rounded-[22px] border border-ink-600 bg-ink-950 focus-within:border-accent" onSubmit={(event) => { event.preventDefault(); if (sendable && !busy) void say(); }}>
+          <form className="rounded-[22px] border border-ink-600 bg-ink-950 focus-within:border-accent" onSubmit={(event) => { event.preventDefault(); setSpentFollowUps(followUpsId); if (sendable && !busy) void say(); }}>
             <label className="block">
               <span className="sr-only">Message to the agent</span>
-              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={MESSAGE_MAX} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 !outline-none [field-sizing:content] placeholder:text-ink-500" />
+              <textarea ref={writing} value={text} onChange={(event) => { setText(event.target.value); if (event.target.value) setSpentFollowUps(followUpsId); suggest.setCaret(event.target.selectionStart); }} onSelect={(event) => suggest.setCaret(event.currentTarget.selectionStart)} rows={1} maxLength={MESSAGE_MAX} placeholder={!live ? 'Write now, sent when back' : run.live ? 'Message' : 'What next?'} className="block max-h-40 min-h-11 w-full resize-none bg-transparent px-4 pb-1 pt-3 text-base leading-6 text-ink-100 !outline-none [field-sizing:content] placeholder:text-ink-500" />
             </label>
             {text.length >= COUNT_FROM && <p className="px-4 pb-1 text-right text-[13px] leading-5 text-ink-400">{text.length.toLocaleString('en-AU')} of {MESSAGE_MAX.toLocaleString('en-AU')}</p>}
             <div className="flex items-center px-1 pb-1">
@@ -505,6 +512,31 @@ function Usage({ run, now }: { run: RunView; now: number }) {
 /** Spoken words go after what is already written. */
 export const addWords = (now: string, words: string): string => (now.trim() ? `${now.trimEnd()} ${words}` : words).slice(0, 8_000);
 
+/** Good and bad under a finished reply. Bad may carry a short reason. Every target is 44 px. */
+function PhoneReplyRating({ mark, onRate }: { mark?: FeedItem['mark']; onRate: (rating: 'good' | 'bad' | 'clear', reason?: string) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [words, setWords] = useState(mark?.reason ?? '');
+  const good = mark?.rating === 'good';
+  const bad = mark?.rating === 'bad';
+  return (
+    <div className="-ml-2 mt-1">
+      <div className="flex">
+        <button type="button" aria-label="Good reply" aria-pressed={good} title={good ? 'Good reply. Tap to clear' : 'Good reply'} onClick={() => { setAsking(false); onRate(good ? 'clear' : 'good'); }} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-300 active:bg-ink-800 aria-pressed:text-accent-cool"><ThumbsUp size={20} aria-hidden /></button>
+        <button type="button" aria-label="Bad reply" aria-pressed={bad} title={bad ? 'Bad reply. Tap to clear' : 'Bad reply'} onClick={() => { if (bad) { setAsking(false); onRate('clear'); return; } setWords(mark?.reason ?? ''); setAsking(true); onRate('bad'); }} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-300 active:bg-ink-800 aria-pressed:text-danger"><ThumbsDown size={20} aria-hidden /></button>
+      </div>
+      {asking && (
+        <form className="mt-1 space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3" onSubmit={(event) => { event.preventDefault(); setAsking(false); onRate('bad', words.trim() || undefined); }}>
+          <label className="block text-[13px] leading-5 text-ink-300">What was wrong? Optional. Kept with this reply.
+            <textarea value={words} maxLength={500} rows={2} onChange={(event) => setWords(event.target.value)} className="mt-1 block w-full resize-none rounded-xl border border-ink-600 bg-ink-950 px-3 py-2 text-base leading-6 text-ink-100" />
+          </label>
+          <button type="submit" className="min-h-11 rounded-full bg-accent px-5 text-sm font-semibold text-on-accent">Save</button>
+        </form>
+      )}
+      {!asking && bad && mark?.reason && <p className="mt-1 px-1 text-[13px] leading-5 text-ink-300"><span className="text-ink-400">Your reason: </span>{mark.reason}</p>}
+    </div>
+  );
+}
+
 function Quick({ label, disabled, onClick }: { label: string; disabled: boolean; onClick: () => void }) {
   return <button type="button" disabled={disabled} onClick={onClick} className="min-h-11 shrink-0 rounded-full border border-ink-600 px-4 text-sm text-ink-200 active:bg-ink-800 disabled:opacity-50">{label}</button>;
 }
@@ -565,16 +597,17 @@ function withRun(items: FeedItem[], runId: string, ended: boolean): Array<{ item
   return items.map((item, index) => ({ item, ...((index === 0 && item.kind === 'you' && item.id === 'i1') || item === answer ? { runId } : {}) }));
 }
 
-function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefined }: { item: FeedItem; short?: boolean; runId?: string; shotRun?: string; busy?: boolean; onFrom?: (from: FromMessage) => void }) {
+function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefined, onRate }: { item: FeedItem; short?: boolean; runId?: string; shotRun?: string; busy?: boolean; onFrom?: (from: FromMessage) => void; onRate?: (rating: 'good' | 'bad' | 'clear', reason?: string) => void }) {
   switch (item.kind) {
     case 'you': return (
       <li className="ml-8 space-y-1.5">
         {item.files && <AttachedFiles files={item.files} route="/api/phone/attachment" />}
         <div className="ml-auto w-fit max-w-full break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : <Words text={item.text} asTyped />}</div>
+        {item.note && <p className="ml-auto w-fit max-w-full break-words px-1 text-right text-[13px] leading-5 text-ink-400">With this: {item.note}</p>}
         <div className="-mr-2 flex justify-end"><MessageActions text={item.text} mine runId={runId} sessionRunId={shotRun} busy={busy} files={item.files?.length} onFrom={onFrom} /></div>
       </li>
     );
-    case 'agent': return <li>{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} sessionRunId={shotRun} busy={busy} onFrom={onFrom} /></div></li>;
+    case 'agent': return <li>{onRate && <PhoneReplyRating mark={item.mark} onRate={onRate} />}{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} sessionRunId={shotRun} busy={busy} onFrom={onFrom} /></div></li>;
     case 'steps': {
       const steps = item.steps ?? [];
       const failed = steps.filter((step) => step.state === 'failed').length;

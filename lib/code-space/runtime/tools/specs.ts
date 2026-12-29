@@ -892,6 +892,12 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
       properties: {
         success: { type: 'boolean' },
         summary: { type: 'string' },
+        followUps: {
+          type: 'array',
+          maxItems: 3,
+          items: { type: 'string' },
+          description: 'Optional, up to three short next messages the person might send, each a real next step for this work, written as they would say it. Leave it out when there is no next step.',
+        },
         completedOriginalRequest: {
           type: 'boolean',
           description:

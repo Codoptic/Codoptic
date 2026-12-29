@@ -89,6 +89,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('move'), requestId, sessionId: id, project: id }),
   z.strictObject({ do: z.literal('pin'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
+  z.strictObject({ do: z.literal('rate'), requestId, runId: id, rating: z.enum(['good', 'bad', 'clear']), reason: z.string().trim().max(500).optional() }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('revise'), requestId, runId: id, version: z.number().int().min(1).max(1_000), comments: z.array(z.strictObject({ step: z.number().int().min(0).max(500).optional(), text: z.string().trim().min(1).max(1_000) })).min(1).max(30) }),
   z.strictObject({ do: z.literal('copy'), requestId, runId: id, to: z.enum(['merge', 'delete', 'queue']), force: z.boolean().optional() }),
@@ -211,7 +212,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       }
       const run = await readRunRecord(action.runId, isLive);
       if (!run) return no('gone', 'That session is no longer in the list.');
-      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { setup: { autonomy: phoneAutonomy(), ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : { setup: { autonomy: phoneAutonomy() } });
+      const result = await continueSession(run.sessionId, run.runId, action.do === 'build' ? { build: true } : words, undefined, action.do === 'say' ? action.images : undefined, undefined, action.do === 'say' ? { ...(action.note ? { note: action.note } : {}), setup: { autonomy: phoneAutonomy(), ...(action.mode ? { mode: action.mode } : {}), ...(action.model ? { model: action.model, providerId: 'freerouter' as const } : {}), ...(action.thinking !== undefined ? { thinking: action.thinking } : {}), ...(action.effort !== undefined ? { effort: action.effort } : {}), ...(action.agent !== undefined ? { agent: action.agent } : {}) } } : { setup: { autonomy: phoneAutonomy() } });
       return result.ok ? yes(action.do === 'build' ? 'The agent is building the plan.' : 'The agent has started on it.', result.runId) : no(result.reason, result.message);
     }
     case 'revise': return revisePlan(action.runId, action.version, action.comments);
@@ -304,6 +305,15 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (!run) return no('gone', 'That session is no longer in the list.');
       const sent = await messageTask(run.sessionId, action.runId, action.task, action.text);
       return sent.ok ? yes('Sent. The helper reads it at its next step.') : no('not_possible', sent.text);
+    }
+    case 'rate': {
+      // A mark on a finished reply. A reason comes only with a bad mark; "clear" takes the mark away.
+      const run = await readRunRecord(action.runId, isLive);
+      if (!run) return no('gone', 'That session is no longer in the list.');
+      const rating = action.rating === 'clear' ? null : action.rating;
+      const reason = rating === 'bad' ? action.reason?.trim() || undefined : undefined;
+      await getEventStore().emit({ type: 'reply.feedback', runId: action.runId, payload: { rating, ...(reason ? { reason } : {}) } });
+      return yes(rating ? 'Thanks. It is kept with this reply.' : 'Mark cleared.', action.runId);
     }
     case 'stop':
       return isLive(action.runId) && abortRun(action.runId, 'Stopped from the phone.') ? yes('Stopped.', action.runId) : no('gone', 'The run had already ended.');
