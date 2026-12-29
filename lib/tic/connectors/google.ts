@@ -10,6 +10,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import { z } from 'zod';
 import { SecretKeychain } from '../../code-space/runtime/mcp/keychain';
+import { markdownMail } from '../../outbound/email';
 import type { ActionKind } from '../policy';
 import { object, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 
@@ -173,14 +174,25 @@ export function buildRawMessage(to: string[], subject: string, body: string): st
   for (const address of to) {
     if (NO_BREAKS.test(address) || !EMAIL.test(address)) throw new GoogleError('header', 'Give email addresses only.');
   }
+  // The body is Markdown, so it goes out as plain words and as a page.
+  const { text, html } = markdownMail(body);
+  const boundary = `=_codoptic_${randomBytes(12).toString('hex')}`;
+  const part = (type: string, content: string) => [
+    `--${boundary}`,
+    `Content-Type: text/${type}; charset="UTF-8"`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    (Buffer.from(content, 'utf8').toString('base64').match(/.{1,76}/g) ?? []).join('\r\n'),
+  ];
   const lines = [
     `To: ${to.map(headerValue).join(', ')}`,
     `Subject: ${headerValue(subject)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: base64',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
     '',
-    (Buffer.from(body, 'utf8').toString('base64').match(/.{1,76}/g) ?? []).join('\r\n'),
+    ...part('plain', text),
+    ...part('html', html),
+    `--${boundary}--`,
   ];
   return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
 }

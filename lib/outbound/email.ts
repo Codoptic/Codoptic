@@ -1,0 +1,81 @@
+/**
+ * A message's Markdown as the two parts of an email: plain words and a page. Styles are inline, and there is no text or page
+ * colour, so the mail program's light or dark theme supplies both. Raw HTML is shown as words, only web and mail addresses
+ * become links, and no image is ever loaded.
+ */
+import type { PhrasingContent, RootContent } from 'mdast';
+import { imageWords, linkAddress, linkWords, MERMAID_LABEL, parseMarkdown, plainInline, plainText } from './markdown';
+
+export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+const lines = (text: string) => escapeHtml(text).replace(/\n/g, '<br>');
+
+const MONO = "font-family:Menlo,Consolas,'Courier New',monospace";
+// Grey that shows on a light page and on a dark one.
+const EDGE = '#9a9a9a';
+const SHADE = 'background-color:rgba(127,127,127,0.15)';
+const GAP = 'margin:0 0 12px';
+const HEADING_PX = [20, 18, 16, 15, 15, 15];
+
+function inline(nodes: PhrasingContent[]): string {
+  return nodes.map((node) => {
+    switch (node.type) {
+      case 'text': case 'html': return lines(node.value);
+      case 'break': return '<br>';
+      case 'strong': return `<strong>${inline(node.children)}</strong>`;
+      case 'emphasis': return `<em>${inline(node.children)}</em>`;
+      case 'delete': return `<del>${inline(node.children)}</del>`;
+      case 'inlineCode': return `<code style="${MONO};font-size:90%;${SHADE};padding:1px 4px;border-radius:4px;word-break:break-word">${escapeHtml(node.value)}</code>`;
+      case 'image': return escapeHtml(imageWords(node.alt));
+      case 'link': {
+        const address = linkAddress(node.url);
+        if (!address) return lines(linkWords(plainInline(node.children), node.url));
+        return `<a href="${escapeHtml(address.href)}">${inline(node.children) || escapeHtml(node.url)}</a>`;
+      }
+      default: return 'children' in node ? inline(node.children) : '';
+    }
+  }).join('');
+}
+
+/** `tight` is inside a list item written without blank lines, where a paragraph takes no space of its own. */
+function block(node: RootContent, tight = false): string {
+  switch (node.type) {
+    case 'paragraph': return tight ? inline(node.children) : `<p style="${GAP}">${inline(node.children)}</p>`;
+    case 'heading': return `<h${node.depth} style="margin:16px 0 8px;font-size:${HEADING_PX[node.depth - 1]}px;line-height:1.4">${inline(node.children)}</h${node.depth}>`;
+    case 'blockquote': return `<blockquote style="${GAP};padding:0 0 0 12px;border-left:4px solid ${EDGE}">${blocks(node.children)}</blockquote>`;
+    case 'code': {
+      const label = node.lang === 'mermaid' ? `<p style="margin:0 0 4px;font-size:13px">${MERMAID_LABEL}</p>` : '';
+      return `${label}<pre style="${GAP};padding:12px;${SHADE};border-radius:8px;${MONO};font-size:13px;line-height:20px;white-space:pre-wrap;word-break:break-word;overflow-wrap:anywhere">${escapeHtml(node.value)}</pre>`;
+    }
+    case 'list': {
+      const tag = node.ordered ? 'ol' : 'ul';
+      const start = node.ordered && node.start != null && node.start !== 1 ? ` start="${Number(node.start)}"` : '';
+      const items = node.children.map((item) => {
+        const task = typeof item.checked === 'boolean';
+        const check = task ? `${item.checked ? '&#9745;' : '&#9744;'} ` : '';
+        return `<li style="margin:0 0 4px${task ? ';list-style:none' : ''}">${check}${item.children.map((child) => block(child, !node.spread && !item.spread)).join('')}</li>`;
+      }).join('');
+      return `<${tag}${start} style="${GAP};padding-left:24px">${items}</${tag}>`;
+    }
+    case 'table': {
+      const rows = node.children.map((row, index) => {
+        const tag = index === 0 ? 'th' : 'td';
+        return `<tr>${row.children.map((cell, column) => `<${tag} style="border:1px solid ${EDGE};padding:6px 10px;text-align:${node.align?.[column] ?? 'left'};vertical-align:top">${inline(cell.children)}</${tag}>`).join('')}</tr>`;
+      }).join('');
+      return `<table style="${GAP};border-collapse:collapse">${rows}</table>`;
+    }
+    case 'thematicBreak': return `<hr style="border:none;border-top:1px solid ${EDGE};margin:16px 0">`;
+    case 'html': return `<p style="${GAP}">${lines(node.value)}</p>`;
+    default: return 'children' in node ? blocks(node.children as RootContent[]) : '';
+  }
+}
+
+const blocks = (nodes: RootContent[]): string => nodes.map((node) => block(node)).join('');
+
+/** The Markdown as a piece of a page, to sit inside one. */
+export const markdownHtml = (source: string): string => blocks(parseMarkdown(source).children);
+
+/** Both parts of a message that is nothing but its words. */
+export function markdownMail(source: string): { text: string; html: string } {
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px"><div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;word-wrap:break-word">${markdownHtml(source)}</div></body></html>`;
+  return { text: plainText(source), html };
+}

@@ -1,5 +1,7 @@
 import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
+import { escapeHtml, markdownHtml } from '@/lib/outbound/email';
+import { plainText } from '@/lib/outbound/markdown';
 import { redactSecretText } from '@/lib/security/secrets';
 import { REPLY_MARKER } from './replies';
 
@@ -98,30 +100,33 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
   };
 }
 
-const escape = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-const paragraphs = (text: string) => escape(text).replace(/\n/g, '<br>');
-
 export interface MailMessage {
   subject: string;
   text: string;
   html: string;
 }
 
-/** The email, as plain words and as a page. Each answer is a link that opens a reply with it already written. */
+/**
+ * The email, as plain words and as a page. Each answer is a link that opens a reply with it already written. The run's words
+ * are Markdown and are drawn as such; `detail`, what a yes would do, is shown exactly as written.
+ */
 export function mailMessage(message: AlertMessage, reply?: { code: string; address: string }): MailMessage {
   const clean = (text: string) => redactSecretText(text);
+  /** One line of the run's words, without its Markdown marks. */
+  const words = (text: string) => plainText(clean(text));
   const title = clean(titleOf(message));
   const subject = reply ? `${title} [Codoptic ${reply.code}]` : title;
   const detail = message.detail ? clean(clip(message.detail, EMAIL_DETAIL_CHARS)) : '';
   const body = message.body ? clean(message.body) : '';
+  const about = `${words(message.project)}: ${words(brief(message.task, 140))}`;
   const answerNote = reply && [message.choices.length ? 'Choose an answer and press send, or reply to this email.' : 'Reply to this email.', message.ownWords, 'The first reply counts, within 24 hours.'].filter(Boolean).join(' ');
 
   const text = [
-    clean(message.headline),
-    `${clean(message.project)}: ${clean(brief(message.task, 140))}`,
-    body,
+    words(message.headline),
+    about,
+    body && plainText(body),
     detail,
-    reply && message.choices.map((choice) => `  ${choice.say}${choice.say.toLowerCase() === choice.label.toLowerCase() ? '' : `  ${clean(choice.label)}`}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${clean(choice.description)}` : ''}`).join('\n'),
+    reply && message.choices.map((choice) => `  ${choice.say}${choice.say.toLowerCase() === choice.label.toLowerCase() ? '' : `  ${words(choice.label)}`}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${words(choice.description)}` : ''}`).join('\n'),
     answerNote,
     message.open && `Open the session: ${message.open}`,
     message.otherwise,
@@ -136,15 +141,15 @@ export function mailMessage(message: AlertMessage, reply?: { code: string; addre
         .map((choice, index) => {
           const filled = choice.suggested || (index === 0 && choice.tone === 'go');
           const tone = colour[choice.tone];
-          return `<tr><td style="padding:0 0 8px"><a href="${escape(link(choice.say))}" style="display:block;padding:12px 16px;border:1px solid ${tone};border-radius:8px;text-decoration:none;font-weight:600;color:${filled ? '#ffffff' : tone};background:${filled ? tone : '#ffffff'}">${escape(clean(choice.label))}${choice.suggested ? ' <span style="font-weight:400">(suggested)</span>' : ''}${choice.description ? `<br><span style="font-weight:400;font-size:14px">${escape(clean(choice.description))}</span>` : ''}</a></td></tr>`;
+          return `<tr><td style="padding:0 0 8px"><a href="${escapeHtml(link(choice.say))}" style="display:block;padding:12px 16px;border:1px solid ${tone};border-radius:8px;text-decoration:none;font-weight:600;color:${filled ? '#ffffff' : tone};background:${filled ? tone : '#ffffff'}">${escapeHtml(words(choice.label))}${choice.suggested ? ' <span style="font-weight:400">(suggested)</span>' : ''}${choice.description ? `<br><span style="font-weight:400;font-size:14px">${escapeHtml(words(choice.description))}</span>` : ''}</a></td></tr>`;
         })
         .join('') +
       // An empty reply, for the person's own words.
       (message.choices.length && message.ownWords
-        ? `<tr><td style="padding:0 0 8px"><a href="${escape(link(''))}" style="display:block;padding:12px 16px;border:1px solid #8a90a0;border-radius:8px;text-decoration:none;font-weight:600;color:#1b1e27;background:#ffffff">Other</a></td></tr>`
+        ? `<tr><td style="padding:0 0 8px"><a href="${escapeHtml(link(''))}" style="display:block;padding:12px 16px;border:1px solid #8a90a0;border-radius:8px;text-decoration:none;font-weight:600;color:#1b1e27;background:#ffffff">Other</a></td></tr>`
         : '')
     : '';
   const small = 'margin:16px 0 0;font-size:14px;line-height:20px;color:#5b6270';
-  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escape(clean(message.project))}: ${escape(clean(brief(message.task, 140)))}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escape(clean(message.headline))}</h1>${body ? `<p style="margin:12px 0 0;font-size:16px;line-height:24px">${paragraphs(body)}</p>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escape(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escape(answerNote)}</p>` : ''}${message.open ? `<p style="${small}"><a href="${escape(message.open)}" style="color:#3b5bdb">Open the run on your phone</a></p>` : ''}${message.otherwise ? `<p style="${small}">${escape(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
+  const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head><body style="margin:0;background:#f4f5f8"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border:1px solid #dfe2ea;border-radius:12px;font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;color:#1b1e27"><tr><td style="padding:24px"><p style="margin:0;font-size:14px;line-height:20px;color:#5b6270">${escapeHtml(about)}</p><h1 style="margin:6px 0 0;font-size:20px;line-height:28px">${escapeHtml(words(message.headline))}</h1>${body ? `<div style="margin:12px 0 0;font-size:16px;line-height:24px">${markdownHtml(body)}</div>` : ''}${detail ? `<pre style="margin:16px 0 0;padding:12px;background:#f4f5f8;border-radius:8px;font:13px/20px Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word">${escapeHtml(detail)}</pre>` : ''}${choices ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:20px;font-size:16px;line-height:22px">${choices}</table>` : ''}${answerNote ? `<p style="${small}">${escapeHtml(answerNote)}</p>` : ''}${message.open ? `<p style="${small}"><a href="${escapeHtml(message.open)}" style="color:#3b5bdb">Open the run on your phone</a></p>` : ''}${message.otherwise ? `<p style="${small}">${escapeHtml(message.otherwise)}</p>` : ''}${!reply && message.urgent ? `<p style="${small}">Answer in Codoptic on your Mac.</p>` : ''}</td></tr></table>${reply ? `<p style="font-size:12px;color:#5b6270">----- ${REPLY_MARKER} -----</p>` : ''}</td></tr></table></body></html>`;
   return { subject, text, html };
 }

@@ -8,6 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
+import { literalBlock, splitFormatted, telegramMessage, withoutFormatting, type Formatted } from '@/lib/outbound/telegram';
 import { ask, answer as answerApproval } from '../service';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
@@ -19,7 +20,6 @@ const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: n
 
 export const TELEGRAM_ACCOUNT = 'tic-telegram-bot-token';
 const API = 'https://api.telegram.org';
-const MESSAGE_LIMIT = 4096;
 const PAIRING_LASTS_MS = 60 * 60_000;
 const PAIRING_TRIES = 5;
 const POLL_SECONDS = 25;
@@ -200,13 +200,9 @@ async function checkPairing(ticId: string, typed: string, chatId: number, deps: 
   return tried + 1 >= PAIRING_TRIES ? 'locked' : 'wrong';
 }
 
-/** Splits text into pieces Telegram accepts. Counts characters, not bytes, so no emoji is cut in half. */
-export function splitForTelegram(text: string, limit = MESSAGE_LIMIT): string[] {
-  const chars = Array.from(text);
-  if (chars.length <= limit) return [text];
-  const pieces: string[] = [];
-  for (let i = 0; i < chars.length; i += limit) pieces.push(chars.slice(i, i + limit).join(''));
-  return pieces;
+/** Splits plain text into pieces Telegram accepts. Counts characters, not bytes, so no emoji is cut in half. */
+export function splitForTelegram(text: string, limit?: number): string[] {
+  return splitFormatted({ text, entities: [] }, limit).map((piece) => piece.text);
 }
 
 async function readToken(deps: TelegramDeps): Promise<string | null> {
@@ -275,20 +271,33 @@ export async function sendToOwner(ticId: string, text: string, options: Partial<
   return sendText(deps, token, chatId, text);
 }
 
-async function sendText(deps: TelegramDeps, token: string, chatId: number, text: string, replyMarkup?: unknown): Promise<boolean> {
-  const pieces = splitForTelegram(text || ' ');
-  let ok = true;
+/** A string is read as Markdown. Words that are not Markdown, such as a file name in a refusal, are given ready-made. */
+async function sendText(deps: TelegramDeps, token: string, chatId: number, message: string | Formatted, replyMarkup?: unknown): Promise<boolean> {
+  const pieces = splitFormatted(typeof message === 'string' ? telegramMessage(message || ' ') : message);
   for (let i = 0; i < pieces.length; i++) {
-    const result = await callApi<unknown>(deps, token, 'sendMessage', {
-      chat_id: chatId,
-      text: pieces[i],
-      disable_web_page_preview: true,
-      // Buttons go under the last piece only.
-      ...(replyMarkup && i === pieces.length - 1 ? { reply_markup: replyMarkup } : {}),
-    }).catch(() => null);
-    if (!result?.ok) { ok = false; break; }
+    // Buttons go under the last piece only.
+    if (!(await sendPiece(deps, token, chatId, pieces[i]!, i === pieces.length - 1 ? replyMarkup : undefined))) return false;
   }
-  return ok;
+  return true;
+}
+
+async function sendPiece(deps: TelegramDeps, token: string, chatId: number, piece: Formatted, replyMarkup: unknown): Promise<boolean> {
+  const send = (text: string, entities: Formatted['entities'], markup: unknown) => callApi<unknown>(deps, token, 'sendMessage', {
+    chat_id: chatId,
+    text,
+    ...(entities.length ? { entities } : {}),
+    disable_web_page_preview: true,
+    ...(markup ? { reply_markup: markup } : {}),
+  }).catch(() => null);
+  const result = await send(piece.text, piece.entities, replyMarkup);
+  if (result?.ok) return true;
+  // Telegram answers 400 when it cannot take the formatting. The words still go, without it.
+  if (!piece.entities.length || result?.code !== 400) return false;
+  const plain = splitForTelegram(withoutFormatting(piece));
+  for (let i = 0; i < plain.length; i++) {
+    if (!(await send(plain[i]!, [], i === plain.length - 1 ? replyMarkup : undefined))?.ok) return false;
+  }
+  return true;
 }
 
 const approvalKeyboard = (approvalId: string) => ({
@@ -341,7 +350,7 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   const forwarded = !!(message.forward_date || message.forward_origin || message.forward_from);
   const media = await takeMedia(token, message, forwarded, { ticId, fetch: deps.fetch, ...deps.media });
   if (media.kind === 'reply') {
-    await sendText(deps, token, chatId, media.text);
+    await sendText(deps, token, chatId, { text: media.text, entities: [] });
     return;
   }
 
@@ -369,7 +378,8 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   const state = await readState(ticId);
   const waiting = state.approvals.filter((item: Approval) => item.status === 'waiting' && item.createdAt >= started);
   for (const item of waiting) {
-    await sendText(deps, token, chatId, `Waiting for your yes:\n${item.preview}`, approvalKeyboard(item.id));
+    // Shown as written: read as Markdown, a command such as rm **/*.log would not be the one that runs.
+    await sendText(deps, token, chatId, literalBlock('Waiting for your yes:', item.preview), approvalKeyboard(item.id));
   }
 }
 

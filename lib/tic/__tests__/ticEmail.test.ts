@@ -384,6 +384,35 @@ describe('Tic mailbox: messages Tic sends the owner', () => {
     expect(await sendEmailToOwner(ticId, 'Hi', 'Hello', box.deps)).toBe(false);
     expect(box.sent).toHaveLength(0);
   });
+
+  it('sends Markdown as words and as a page', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await sendEmailToOwner(ticId, 'Brief', '**Two** things:\n\n- `deploy`\n- <script>x</script>', box.deps);
+    const sent = box.sent.at(-1)!;
+    expect(sent.text).toBe('Two things:\n\n- deploy\n- <script>x</script>');
+    expect(sent.html).toContain('<strong>Two</strong>');
+    expect(sent.html).not.toContain('<script');
+  });
+
+  it('answers with a formatted reply in the same thread, and reads the next reply above the quote', async () => {
+    const box = fakeBox();
+    box.deps.ask = (async (_tic: string, text: string, via: string, facts: unknown) => {
+      box.asked.push({ text, via, facts });
+      return { id: 'e', at: 0, role: 'tic', text: '> You asked to move it.\n\nMoved to **4pm**.' } satisfies Entry;
+    }) as unknown as typeof ask;
+    await setUp(box);
+    box.messages.push(raw(2));
+    await checkAgain(box);
+    const sent = box.sent[0]!;
+    expect(sent).toMatchObject({ subject: 'Re: Schedule', inReplyTo: '<m2@example.com>', references: '<m2@example.com>', text: '> You asked to move it.\n\nMoved to 4pm.' });
+    expect(sent.html).toContain('<strong>4pm</strong>');
+
+    const quoted = sent.text.split('\n').map((line) => `> ${line}`).join('\n');
+    box.messages.push(raw(3, { subject: 'Re: Schedule' }, `Make it 5pm.\n\nOn Tue, Tic <${TIC_ADDRESS}> wrote:\n${quoted}`));
+    await checkAgain(box);
+    expect(box.asked.at(-1)).toMatchObject({ text: 'Make it 5pm.', facts: { private: true, untrusted: true } });
+  });
 });
 
 describe('Tic mailbox: mail that follows an alert', () => {

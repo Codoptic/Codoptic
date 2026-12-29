@@ -204,6 +204,21 @@ describe('header injection is refused', () => {
     expect(raw).toContain('Subject: =?UTF-8?B?');
     expect(raw.split('\r\n').filter((l) => l.startsWith('Bcc:'))).toEqual([]);
   });
+
+  it('a Markdown body goes out as plain words and as a page', () => {
+    const raw = Buffer.from(buildRawMessage(['ann@example.com'], 'Hi', 'Hello **Ann**, <script>x</script>\n\n[go](javascript:alert(1))'), 'base64url').toString('utf8');
+    const boundary = /Content-Type: multipart\/alternative; boundary="([^"]+)"/.exec(raw)![1]!;
+    const [text, html] = raw.split(`--${boundary}`).slice(1, 3).map((part) => {
+      const [head, body] = part.split('\r\n\r\n');
+      return { head, body: Buffer.from(body!, 'base64').toString('utf8') };
+    });
+    expect(text!.head).toContain('Content-Type: text/plain; charset="UTF-8"');
+    expect(text!.body).toBe('Hello Ann, <script>x</script>\n\ngo (javascript:alert(1))');
+    expect(html!.head).toContain('Content-Type: text/html; charset="UTF-8"');
+    expect(html!.body).toContain('<strong>Ann</strong>');
+    expect(html!.body).not.toMatch(/<script|<a /);
+    expect(raw.endsWith(`--${boundary}--`)).toBe(true);
+  });
 });
 
 describe('what each tool asks and how it is marked', () => {

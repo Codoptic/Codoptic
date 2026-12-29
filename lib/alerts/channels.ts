@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { markdownMail } from '@/lib/outbound/email';
 import type { NtfyMessage } from './message';
 import { ALERT_HEADER, newAlertMessageId } from './replies';
 import { recorded } from './sentLog';
@@ -56,8 +57,8 @@ async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail)
       from: { name: 'Codoptic', address: account.user },
       to,
       subject: fitSubject(mail.subject),
-      text: mail.text,
-      ...(mail.html ? { html: mail.html } : {}),
+      // A message given as words only, such as a confirmation, is drawn here.
+      ...(mail.html ? { text: mail.text, html: mail.html } : markdownMail(mail.text)),
       messageId: newAlertMessageId(account.user),
       headers: { [ALERT_HEADER]: '1', 'Auto-Submitted': 'auto-generated' },
     });

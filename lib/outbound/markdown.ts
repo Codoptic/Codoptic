@@ -1,0 +1,134 @@
+/**
+ * The Markdown of a message that leaves Codoptic (email, Telegram), read by a real parser, and its plain-words form. The HTML
+ * (email.ts) and Telegram (telegram.ts) forms are drawn from the same tree. Secrets are removed by the callers beforehand.
+ */
+import type { Definition, Link, Nodes, PhrasingContent, Root, RootContent, Table } from 'mdast';
+import remarkGfm from 'remark-gfm';
+import remarkParse from 'remark-parse';
+import { unified } from 'unified';
+
+// One tilde means "about" far more often than it means struck out.
+const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
+/** The drawing functions call themselves, so anything nested deeper than this is sent as written. */
+const MAX_DEPTH = 50;
+
+export const MERMAID_LABEL = 'Mermaid diagram (source)';
+
+/** A line opening dozens of quotes or lists. The parser takes seconds over thousands of them before it gives up. */
+const PILED_UP = new RegExp(`^(?:[ \\t]*(?:>|[-+*][ \\t]|\\d{1,9}[.)][ \\t])){${MAX_DEPTH}}`, 'm');
+
+/** Never fails: text the parser cannot take is one paragraph of itself. */
+export function parseMarkdown(source: string): Root {
+  try {
+    if (PILED_UP.test(source)) throw new Error('Nested too deeply.');
+    return normalise(parser.parse(source), source);
+  } catch {
+    return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
+  }
+}
+
+/** References become ordinary links and footnotes become words, so nothing written is dropped when drawn. */
+function normalise(tree: Root, source: string): Root {
+  const definitions = new Map<string, Definition>();
+  const referenced = new Set<string>();
+  const collect = (node: Nodes, depth: number): void => {
+    if (depth > MAX_DEPTH) throw new Error('Nested too deeply.');
+    if (node.type === 'definition' && !definitions.has(node.identifier)) definitions.set(node.identifier, node);
+    if (node.type === 'linkReference' || node.type === 'imageReference') referenced.add(node.identifier);
+    if ('children' in node) for (const child of node.children) collect(child, depth + 1);
+  };
+  collect(tree, 0);
+
+  const words = (value: string): RootContent => ({ type: 'paragraph', children: [{ type: 'text', value }] });
+  const rewrite = (node: Nodes): Nodes[] => {
+    if (node.type === 'linkReference') return rewrite({ type: 'link', url: definitions.get(node.identifier)?.url ?? '', children: node.children });
+    if (node.type === 'imageReference') return [{ type: 'image', url: definitions.get(node.identifier)?.url ?? '', alt: node.alt }];
+    if (node.type === 'footnoteReference') return [{ type: 'text', value: `[${node.label ?? node.identifier}]` }];
+    // A line such as "[error]: ENOENT" reads as a definition. One that nothing points at is still part of the message.
+    if (node.type === 'definition') return referenced.has(node.identifier) && definitions.get(node.identifier) === node ? [] : [words(`[${node.label ?? node.identifier}]: ${node.url}`)];
+    if (node.type === 'footnoteDefinition') return [words(`[${node.label ?? node.identifier}]:`), ...node.children.flatMap(rewrite)] as Nodes[];
+    // __init__ is a Python name, not bold.
+    if (node.type === 'strong' && source.startsWith('__', node.position?.start.offset) && node.children.length === 1 && node.children[0]!.type === 'text' && /^\w+$/.test(node.children[0]!.value)) {
+      return [{ type: 'text', value: `__${node.children[0]!.value}__` }];
+    }
+    if ('children' in node) return [{ ...node, children: node.children.flatMap(rewrite) } as Nodes];
+    return [node];
+  };
+  return rewrite(tree)[0] as Root;
+}
+
+/** The address as a link may carry it, or null when it is not an absolute address of one of these kinds. */
+export function linkAddress(url: string, protocols: readonly string[] = ['http:', 'https:', 'mailto:']): URL | null {
+  try {
+    const parsed = new URL(url);
+    return protocols.includes(parsed.protocol) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** A link in words: the address follows the label unless the label already says it. */
+export function linkWords(label: string, url: string): string {
+  const address = url.replace(/^mailto:/i, '');
+  if (!address) return label;
+  if (!label) return address;
+  return label === url || label === address || `http://${label}` === url ? label : `${label} (${address})`;
+}
+
+export const imageWords = (alt: string | null | undefined) => (alt ? `[image: ${alt}]` : '[image]');
+
+/** A table as lined-up columns, for places with a fixed-width letter. */
+export function tableText(table: Table, cell: (nodes: PhrasingContent[]) => string): string {
+  const rows = table.children.map((row) => row.children.map((one) => cell(one.children).replace(/\n/g, ' ')));
+  const long = (text: string) => Array.from(text).length;
+  const widths = rows[0]!.map((_, column) => rows.reduce((most, row) => Math.max(most, long(row[column] ?? '')), 1));
+  const line = (row: string[]) => widths.map((width, column) => {
+    const text = row[column] ?? '';
+    const space = ' '.repeat(width - long(text));
+    const align = table.align?.[column];
+    return align === 'right' ? space + text : align === 'center' ? space.slice(0, space.length >> 1) + text + space.slice(space.length >> 1) : text + space;
+  }).join(' | ').trimEnd();
+  const rule = widths.map((width, column) => '-'.repeat(width + (column > 0 ? 1 : 0) + (column < widths.length - 1 ? 1 : 0))).join('|');
+  return [line(rows[0]!), rule, ...rows.slice(1).map(line)].join('\n');
+}
+
+const prefix = (text: string, mark: string) => text.split('\n').map((line) => (line ? `${mark}${line}` : mark.trimEnd())).join('\n');
+
+export function plainInline(nodes: PhrasingContent[]): string {
+  return nodes.map((node) => {
+    switch (node.type) {
+      case 'text': case 'inlineCode': case 'html': return node.value;
+      case 'break': return '\n';
+      // Losing the strike would turn "no longer" into "still".
+      case 'delete': return `~~${plainInline(node.children)}~~`;
+      case 'link': return linkWords(plainInline(node.children), (node as Link).url);
+      case 'image': return imageWords(node.alt);
+      default: return 'children' in node ? plainInline(node.children) : '';
+    }
+  }).join('');
+}
+
+function plainBlock(node: RootContent): string {
+  switch (node.type) {
+    case 'paragraph': case 'heading': return plainInline(node.children);
+    case 'blockquote': return prefix(plainBlocks(node.children), '> ');
+    case 'code': return `${node.lang === 'mermaid' ? `${MERMAID_LABEL}:\n` : ''}${prefix(node.value, '    ')}`;
+    case 'list': return node.children.map((item, index) => {
+      const mark = node.ordered ? `${(node.start ?? 1) + index}. ` : '- ';
+      const check = item.checked === true ? '[x] ' : item.checked === false ? '[ ] ' : '';
+      const body = check + item.children.map(plainBlock).join(item.spread ? '\n\n' : '\n');
+      return mark + body.replace(/\n(?!\n)/g, `\n${' '.repeat(mark.length)}`);
+    }).join(node.spread ? '\n\n' : '\n');
+    case 'table': return tableText(node, plainInline);
+    case 'thematicBreak': return '----------';
+    case 'html': return node.value;
+    default: return 'children' in node ? plainBlocks(node.children as RootContent[]) : '';
+  }
+}
+
+const plainBlocks = (nodes: RootContent[]) => nodes.map(plainBlock).join('\n\n');
+
+/** The words without their Markdown marks, readable as they are. */
+export function plainText(source: string): string {
+  return plainBlocks(parseMarkdown(source).children) || source;
+}
