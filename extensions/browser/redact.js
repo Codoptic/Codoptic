@@ -12,13 +12,17 @@
   const NAME_MAX = 80;
   const ROLES = ['button', 'link', 'checkbox', 'radio', 'combobox', 'listbox', 'option', 'menuitem', 'tab', 'switch'];
   const CHOICE_ROLES = ['checkbox', 'radio', 'combobox', 'listbox', 'option', 'switch'];
-  /** Words that mark a password, a payment, a one-time code, a tax or ID number, or a secret. Any match and the step is refused. */
-  const SECRET = /pass(word|code|phrase)?|passwd|\botp\b|one.?time|verif|2fa|security.?code|\bcvv|\bcvc|\bcvn|card|credit|debit|\bpin\b|\bssn\b|\btfn\b|\btax\b|\biban\b|\bbsb\b|account.?n|sort.?code|routing|secret|token|passport|licen[cs]e|social.?security|cc-|current-password|new-password/i;
+  /** Whole phrases that mean a secret, a payment, a one-time code or an ID number when they are a visible name. */
+  const SECRET = /\b(passwords?|passcodes?|passphrases?|one[- ]?time (?:codes?|passwords?)|otp|verification codes?|security codes?|cvv|cvc|cvn|card numbers?|credit card|debit card|card expiry|expiry date|pin (?:number|code)|ssn|tfn|tax file numbers?|iban|bsb|account numbers?|sort codes?|routing numbers?|secrets?|api keys?|access tokens?|bearer tokens?|passports?|social security|licen[cs]e numbers?)\b/i;
+  /** Field attributes are judged more strictly: a word is a whole token, so "Postcode" is kept and "card_number" is not. */
+  const FIELD_WORDS = /(^|[^a-z])(pass|passwd|password|pwd|passcode|otp|pin|cvv|cvc|cvn|ssn|tfn|iban|bsb|token|secret|card|cc|code|verification|tax|routing|sortcode|passport|licen[cs]e)(?=[^a-z]|$)/i;
+  const AUTOCOMPLETE_SECRET = /(^|\s)(cc-[a-z-]*|one-time-code|current-password|new-password)(?=\s|$)/i;
   const KEYS = {
     page: ['kind', 'address'],
     click: ['kind', 'role', 'name'],
     choose: ['kind', 'role', 'name', 'choice'],
     fill: ['kind', 'label'],
+    skipped: ['kind'],
   };
 
   /** The address of a page without its query string, fragment or user details. Null for anything that is not a web page. */
@@ -34,7 +38,7 @@
 
   /**
    * A visible name, tidied and cut short. '' when there is none. Null when it looks like a secret or a personal detail
-   * (an email address, or a run of six or more digits): the step is then dropped, never half kept.
+   * (an email address, or six or more digits): the step then becomes a placeholder, never half kept.
    */
   function cleanName(value) {
     if (typeof value !== 'string') return '';
@@ -44,39 +48,39 @@
     return text;
   }
 
-  /** One recorded step, checked. Returns null when anything is wrong with it, including a key that was never meant to be there. */
+  /** One recorded step, checked. Null for anything that is not a step at all. Private-looking or unexpected keys become `skipped`. */
   function cleanStep(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
     const allowed = KEYS[raw.kind];
-    if (!allowed || Object.keys(raw).some((key) => !allowed.includes(key))) return null;
+    if (!allowed) return null;
+    if (Object.keys(raw).some((key) => !allowed.includes(key))) return { kind: 'skipped' };
+    if (raw.kind === 'skipped') return { kind: 'skipped' };
     if (raw.kind === 'page') {
       const address = pageAddress(raw.address);
       return address ? { kind: 'page', address } : null;
     }
     if (raw.kind === 'fill') {
       const label = cleanName(raw.label);
-      return label === null ? null : { kind: 'fill', label };
+      return label === null ? { kind: 'skipped' } : { kind: 'fill', label };
     }
     if (!ROLES.includes(raw.role)) return null;
     const name = cleanName(raw.name);
-    if (name === null) return null;
+    if (name === null) return { kind: 'skipped' };
     if (raw.kind === 'click') return { kind: 'click', role: raw.role, name };
     if (!CHOICE_ROLES.includes(raw.role)) return null;
     const choice = cleanName(raw.choice);
-    if (choice === null) return null;
+    if (choice === null) return { kind: 'skipped' };
     return { kind: 'choose', role: raw.role, name, choice };
   }
 
-  /**
-   * Whether a field is never recorded at all, judged from its type and its words (name, id, label, placeholder and
-   * autocomplete). Such a field gives no step: not even that it was filled in.
-   */
-  function fieldSkipped(field) {
+  /** 'hidden': no step at all. 'private': a placeholder step. Null: an ordinary field. */
+  function fieldPrivacy(field) {
     const type = String(field.type ?? '').toLowerCase();
-    if (type === 'password' || type === 'hidden' || type === 'file') return true;
-    if (field.hidden === true) return true;
-    return [field.name, field.id, field.label, field.placeholder, field.autocomplete].some((text) => SECRET.test(String(text ?? '')));
+    if (type === 'hidden' || field.hidden === true) return 'hidden';
+    if (type === 'password' || type === 'file') return 'private';
+    if (AUTOCOMPLETE_SECRET.test(String(field.autocomplete ?? ''))) return 'private';
+    return [field.name, field.id, field.label, field.placeholder].some((text) => FIELD_WORDS.test(String(text ?? ''))) ? 'private' : null;
   }
 
-  return { NAME_MAX, ROLES, pageAddress, cleanName, cleanStep, fieldSkipped, SECRET };
+  return { NAME_MAX, ROLES, pageAddress, cleanName, cleanStep, fieldPrivacy, SECRET };
 });

@@ -175,3 +175,38 @@ describe('Show Tic how: checking the steps', () => {
     expect(onClose).toHaveBeenCalled();
   });
 });
+
+describe('Keep: whether a recorded how-to holds private details', () => {
+  it('is on by default, says what it changes, and its choice goes with Keep', async () => {
+    const { SkillForm } = await import('../SkillForm');
+    const onSave = vi.fn(async () => null);
+    act(() => { root.render(<SkillForm title="Keep this how-to?" description="" initial={{ name: 'Add a client', when: '', steps: '1. Open' }} outside private={true} choosePrivate onSave={onSave} onClose={() => undefined} />); });
+    const box = Array.from(document.querySelectorAll('input[type="checkbox"]')).find((input) => input.parentElement?.textContent?.includes('Holds private details')) as HTMLInputElement;
+    expect(box).toBeTruthy();
+    expect(box.checked).toBe(true);
+    expect(text()).toContain('On: only the model on this Mac reads this how-to.');
+    await act(async () => { box.click(); });
+    expect(text()).toContain('Off: any model you have set up reads it.');
+    await act(async () => { button('Keep')!.click(); });
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'Add a client', private: false }));
+  });
+
+  it('is not offered for a draft from a reply, whose flag stays as it was', async () => {
+    const { SkillForm } = await import('../SkillForm');
+    act(() => { root.render(<SkillForm title="Keep this how-to?" description="" initial={{ name: 'Tidy', when: '', steps: '1. Open' }} outside={false} private={true} onSave={async () => null} onClose={() => undefined} />); });
+    expect(text()).not.toContain('Holds private details');
+  });
+});
+
+describe('the chat offer card', () => {
+  it('shows an offer in the conversation, and its button opens the same Start step', async () => {
+    const { ThreadItems } = await import('../Thread');
+    const onStartRecording = vi.fn();
+    const now = Date.parse('2026-12-28T10:00:00');
+    act(() => { root.render(<ol><ThreadItems entries={[{ id: 'e1', at: now, role: 'tic', text: 'I can watch you do it once.', offer: 'record' } as never]} now={now} name="Tic" onStartRecording={onStartRecording} /></ol>); });
+    const start = Array.from(document.querySelectorAll('button')).find((item) => item.textContent?.includes('Show Tic how')) as HTMLButtonElement;
+    expect(start).toBeTruthy();
+    await act(async () => { start.click(); });
+    expect(onStartRecording).toHaveBeenCalled();
+  });
+});

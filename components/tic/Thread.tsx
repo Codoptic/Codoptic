@@ -26,6 +26,8 @@ export interface ThreadActions {
   onRate?: (entryId: string, rating: 'good' | 'bad' | null, reason?: string) => void;
   /** Drafts one of Tic's replies into a saved how-to. Nothing is kept until the person taps Keep. */
   onSaveSkill?: (entryId: string) => void;
+  /** Opens "Show Tic how", the same Start step as the Skills panel. */
+  onStartRecording?: () => void;
   /** The reply whose how-to is being drafted, if any. */
   savingSkill?: string | null;
   /** Keeps a fact Tic learned from the person's words (it becomes theirs), or forgets it. */
@@ -124,6 +126,9 @@ function Bubble({ entry, outsideFrom, tryAgain, saveable, choices, ...actions }:
             {!yours && <ReadAloud text={words} />}
             {!yours && tryAgain && actions.onRetry && (
               <IconButton icon={RotateCw} label="Try again" tip="Try again" tone="warn" className="!h-11 !w-11" onClick={() => actions.onRetry?.(tryAgain)} />
+            )}
+            {!yours && entry.offer === 'record' && actions.onStartRecording && (
+              <button type="button" onClick={() => actions.onStartRecording?.()} className="mt-2 min-h-11 rounded-xl border border-ink-600 px-3 text-[15px] text-ink-100">Show Tic how</button>
             )}
             {saveable && actions.onSaveSkill && (
               <IconButton icon={BookmarkPlus} label="Save as a skill" tip="Save as a skill" tone="plain" className="!h-11 !w-11" busy={actions.savingSkill === entry.id} onClick={() => actions.onSaveSkill?.(entry.id)} />

@@ -729,11 +729,13 @@ chrome.tabs.onUpdated.addListener(async (id, changed) => {
   await release(id);
 });
 // A recorded tab that loads another page: its listeners went with the old page, so they go back in and the new address is kept.
+// Also catches pages that change address without a full load (pushState): the address is sent, once per change.
 chrome.tabs.onUpdated.addListener(async (id, changed, tab) => {
   const was = recording.get(id);
-  if (!was || changed.status !== 'complete') return;
+  if (!was || (changed.status !== 'complete' && changed.url === undefined)) return;
   const address = rules.pageAddress(tab.url);
-  await chrome.scripting.executeScript({ target: { tabId: id, frameIds: [0] }, files: ['redact.js', 'recorder.js'] }).catch(() => undefined);
+  // A full load lost the page's listeners, so they go back in; a change of address alone keeps them.
+  if (changed.status === 'complete') await chrome.scripting.executeScript({ target: { tabId: id, frameIds: [0] }, files: ['redact.js', 'recorder.js'] }).catch(() => undefined);
   if (address && address !== was.address && recording.has(id)) {
     was.address = address;
     sendStep(id, { kind: 'page', address });

@@ -5,14 +5,15 @@ import { BrowserError } from '@/lib/browser-bridge/types';
 import { pickDriver } from '@/lib/browser-bridge/session';
 import { readBrowserSettings } from '@/lib/browser-bridge/install';
 import { linkStatus } from '@/lib/browser-bridge/bridge';
-import { parseLines, RECORD_MS, RecordingError, discardRecording, draftFromRecording, lineOf, recordingOf, startRecording, stopRecording, stepsMarkdown, writeSteps, __sessionsForTest } from '../skillRecording';
-import { keepSkill, listSkills } from '../skills';
-import { firstTic } from '../store';
+import { asksToWatch, offerRecording, SKIPPED_LINE, parseLines, RECORD_MS, RecordingError, discardRecording, draftFromRecording, lineOf, recordingOf, startRecording, stopRecording, stepsMarkdown, writeSteps, __sessionsForTest } from '../skillRecording';
+import { keepSkill, listSkills, stashDraft } from '../skills';
+import { firstTic, readThread } from '../store';
+import { performTicAction } from '../api';
 import { scripted, turn, useStateDir } from './adversary-harness';
 
 vi.mock('@/lib/browser-bridge/session', () => ({ pickDriver: vi.fn() }));
 vi.mock('@/lib/browser-bridge/install', () => ({ readBrowserSettings: vi.fn(() => ({ defaultBrowser: 'chrome', connected: [], safari: false })) }));
-vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ connected: true, paused: false, extension: '1.5.0', profiles: 1 })) }));
+vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ connected: true, paused: false, extension: '1.5.1', profiles: 1 })) }));
 
 useStateDir();
 
@@ -57,7 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   browser = fakeBrowser(ONE);
   vi.mocked(pickDriver).mockImplementation(() => browser);
-  vi.mocked(linkStatus).mockImplementation(() => ({ connected: true, paused: false, extension: '1.5.0', profiles: 1 }));
+  vi.mocked(linkStatus).mockImplementation(() => ({ connected: true, paused: false, extension: '1.5.1', profiles: 1 }));
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -87,8 +88,11 @@ describe('what is kept: only the steps the rules allow', () => {
     const view = await stopRecording(tic.id);
     expect(view?.state).toBe('review');
     if (view?.state !== 'review') return;
+    // A private-looking step stays as a placeholder line, so the how-to has no hole in it.
     expect(view.lines.map((line) => line.text)).toEqual([
       'Open https://shop.example.com/cart',
+      SKIPPED_LINE,
+      SKIPPED_LINE,
       'Click “Save” (button)',
       'Choose “Pro” for “Plan”',
     ]);
@@ -226,6 +230,24 @@ describe('the steps become a draft, and only Keep saves it', () => {
     expect(await listSkills(tic.id)).toHaveLength(1);
   });
 
+  it('at Keep, the person decides whether it holds private details: on by default, and their choice is kept', async () => {
+    const tic = await firstTic();
+    writeSteps(tic.id);
+    const { model } = scripted([turn(JSON.stringify({ name: 'Add a client', when: 'When a client signs up', steps: '1. Open the CRM.' }))]);
+    const made = await draftFromRecording(tic.id, [{ text: 'Open a page' }], model);
+    expect(made.draft).toMatchObject({ private: true, outside: true, choosePrivate: true });
+    const kept = await keepSkill(tic.id, made.draft.draft, { name: 'Add a client', when: '', steps: '1. Open the CRM.', private: false });
+    expect(kept.private).toBeUndefined();
+    expect(kept.outside).toBe(true);
+  });
+
+  it('a reply draft keeps its private flag: the choice is only offered for a recording', async () => {
+    const tic = await firstTic();
+    const id = stashDraft(tic.id, { name: 'Tidy', when: '', steps: '1. Open' }, { outside: false, private: true });
+    const kept = await keepSkill(tic.id, id, { name: 'Tidy', when: '', steps: '1. Open', private: false });
+    expect(kept.private).toBe(true);
+  });
+
   it('when the model fails, the checked steps become the draft, so the work is not lost', async () => {
     const tic = await firstTic();
     writeSteps(tic.id);
@@ -243,6 +265,24 @@ describe('the steps become a draft, and only Keep saves it', () => {
     const made = await draftFromRecording(tic.id, [{ text: 'Open a page' }], model);
     expect(made.draft.steps).toBe('1. Open a page');
     expect(made.note).toBeTruthy();
+  });
+});
+
+describe('the chat offers the same Start card; it never starts', () => {
+  it('notices when the person asks to be watched, and nothing else', () => {
+    for (const yes of ['watch me do this', 'Watch me', 'can you show you how to do this?', 'show Tic how to do it', 'record what I do']) expect(asksToWatch(yes), yes).toBe(true);
+    for (const no of ['watch the football', 'show me the invoice', 'how do I record a video']) expect(asksToWatch(no), no).toBe(false);
+  });
+
+  it('a message asking to be watched gets Tic\'s offer, with no model run and no browser call', async () => {
+    const tic = await firstTic();
+    const reply = await performTicAction({ do: 'say', tic: tic.id, text: 'watch me do this' }, 'mac');
+    expect(reply).toEqual({ ok: true, queued: false });
+    expect(browser.calls).toEqual([]);
+    const thread = await readThread(tic.id);
+    expect(thread.at(-1)).toMatchObject({ role: 'tic', offer: 'record' });
+    expect(thread.at(-2)).toMatchObject({ role: 'you', text: 'watch me do this' });
+    expect(recordingOf(tic.id)).toBeNull();
   });
 });
 
