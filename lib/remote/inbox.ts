@@ -44,13 +44,13 @@ const withoutRun = (call: ParkedToolCall): RunIndexRecord => ({
 async function approval(run: RunIndexRecord, call: ParkedToolCall): Promise<NeedView> {
   const { message } = await composeAlert({ event: 'needsYou', run, call });
   return {
-    id: call.toolCallId, kind: 'approval', runId: run.runId, project: run.projectName, task: run.title, since: call.createdAt, message, toolCallId: call.toolCallId,
+    id: call.toolCallId, kind: 'approval', runId: run.runId, sessionId: run.sessionId, project: run.projectName, task: run.title, since: call.createdAt, message, toolCallId: call.toolCallId,
     critical: isCritical(call, run.projectRoot || (await projectRootForRun(run.runId))), site: call.grant ? 'this site' : undefined, ...(!call.grant && !call.everyTime && !call.yours && !call.setup && call.runId && !isServerQuestion(call.name) ? { forRun: true, ...(call.suggestedRule ? { rule: call.suggestedRule } : {}) } : {}), atMac: call.setup !== undefined, ...(call.yours ? { yours: true } : {}), ...(isServerQuestion(call.name) ? { form: { server: serverOf(call.name), message: String(call.input.message ?? ''), fields: Array.isArray(call.input.fields) ? call.input.fields : [] } } : {}), expiresAt: call.expiresAt,
   };
 }
 
 async function waitingIn(run: RunIndexRecord): Promise<NeedView[]> {
-  const base = { runId: run.runId, project: run.projectName, task: run.title, since: run.updatedAt };
+  const base = { runId: run.runId, sessionId: run.sessionId, project: run.projectName, task: run.title, since: run.updatedAt };
   if (isLive(run.runId)) return Promise.all(listParkedToolCalls(run.runId).map((call) => approval(run, call)));
   if (run.state === 'interrupted') {
     if (Date.now() - run.updatedAt > INTERRUPTED_MS || !(await readContinuation(run.sessionId, run.runId))) return [];

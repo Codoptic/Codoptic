@@ -53,6 +53,8 @@ const APP_GET = [
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
   // Code reviews of a phone project. Read only.
   /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
+  // What waits for the person: runs, goals, Tic and research. Read only.
+  /^\/api\/phone\/needs$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
 const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
@@ -69,6 +71,8 @@ const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|ti
   /^\/api\/phone\/runs\/[^/]{1,200}\/(side|dirs)$/,
   /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
   /^\/api\/phone\/helpers$/,
+  // Waves away one finished item of Needs you. Nothing is answered or sent.
+  /^\/api\/phone\/needs\/dismiss$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */
 const PAGE = '/phone';
