@@ -111,6 +111,8 @@ export function CodeSpaceWorkspace() {
   const [agentMode, setAgentMode] = useState<CodeSpaceAgentMode>(DEFAULT_CODE_SPACE_AGENT_MODE);
   const [promptDraft, setPromptDraft] = useState('');
   const [promptDraftVersion, setPromptDraftVersion] = useState(0);
+  // The conversation an inserted draft is for. Only that conversation's pane takes it, and it is cleared once it is in the composer.
+  const [promptDraftSession, setPromptDraftSession] = useState<string | null>(null);
   // Conversations on the left and the work panel on the right, around the run. Where there is no room for both beside it,
   // the conversations open over it; on a phone the work panel is a page of its own.
   const [leftVisible, setLeftVisible] = useState(true);
@@ -607,6 +609,7 @@ export function CodeSpaceWorkspace() {
       setAgentChangesets([]);
       setDiffConfirmation(null);
       setPromptDraft(result.draft);
+      setPromptDraftSession(session.id);
       setPromptDraftVersion((version) => version + 1);
       if (activeProject) void refreshGitStatus(activeProject);
     },
@@ -1151,8 +1154,9 @@ export function CodeSpaceWorkspace() {
           openFiles={paneActive ? tabs.map((tab) => tab.path).filter(Boolean) : []}
           currentEditorFilePath={paneActive ? activeTab?.path : undefined}
           filePaths={borrowed ? [] : flatFilePaths}
-          draftPrompt={paneActive ? promptDraft : undefined}
-          draftPromptVersion={paneActive ? promptDraftVersion : undefined}
+          draftPrompt={paneSession && promptDraftSession === paneSession.id ? promptDraft : undefined}
+          draftPromptVersion={promptDraftVersion}
+          onDraftApplied={() => setPromptDraftSession(null)}
           openDialog={paneActive ? panelDialog : null}
         />
   );
@@ -1255,6 +1259,7 @@ export function CodeSpaceWorkspace() {
               onOpenServers={() => openPanelDialog('servers')}
               onAsk={(text) => {
                 setPromptDraft(text);
+                setPromptDraftSession(activeSession?.id ?? null);
                 setPromptDraftVersion((version) => version + 1);
                 if (narrow) setRightVisible(false);
               }}

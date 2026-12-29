@@ -212,4 +212,36 @@ describe('split view in the workspace', () => {
     expect(host!.querySelector('[role="separator"]')).not.toBeNull();
     expect(pane('a')?.getAttribute('data-active')).toBe('true');
   });
+
+  it('keeps the text typed in each pane with that pane when the active pane changes', async () => {
+    window.localStorage.setItem(PREFS, JSON.stringify({ activeProjectId: store.projects[0]!.id, activeSessionId: 'a' }));
+    window.localStorage.setItem(SPLIT, JSON.stringify({ a: 'a', b: 'b', ratio: 0.5, active: 'a' }));
+    await mountWorkspace();
+    const composer = (slot: 'a' | 'b') => pane(slot)!.querySelector<HTMLElement>('[data-agent-composer] [contenteditable]')!;
+    const activate = async (slot: 'a' | 'b') => {
+      await act(async () => {
+        pane(slot)!.querySelector<HTMLElement>('[data-agent-composer]')!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    };
+    const typeText = async (slot: 'a' | 'b', text: string) => {
+      await activate(slot);
+      await act(async () => {
+        const editor = composer(slot);
+        const paragraph = editor.querySelector('p') ?? editor.appendChild(document.createElement('p'));
+        paragraph.textContent = text;
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    };
+    await typeText('a', 'alpha words');
+    await typeText('b', 'beta words');
+    expect(composer('b').textContent).toContain('beta words');
+    await activate('a');
+    expect(composer('a').textContent).toContain('alpha words');
+    expect(composer('a').textContent).not.toContain('beta words');
+    await activate('b');
+    expect(composer('b').textContent).toContain('beta words');
+    expect(composer('b').textContent).not.toContain('alpha words');
+  });
 });
