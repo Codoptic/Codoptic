@@ -82,6 +82,8 @@ export interface ReviewFinding {
   file: string;
   line: number;
   suggestion?: string;
+  /** The line of code the finding is about, as it is in the file. A security audit keeps it as evidence. */
+  evidence?: string;
 }
 export interface ReviewReport {
   findings?: ReviewFinding[];

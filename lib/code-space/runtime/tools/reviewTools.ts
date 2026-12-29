@@ -76,7 +76,8 @@ export async function reportFindings(call: ToolCall, ctx: CodeAgentContext): Pro
       continue;
     }
     const suggestion = text(item.suggestion, 800);
-    taken.push({ title: finding.title, problem: finding.problem, severity, file: finding.file, line: at, ...(suggestion ? { suggestion } : {}) });
+    const evidence = finding.quote.trim().slice(0, 300);
+    taken.push({ title: finding.title, problem: finding.problem, severity, file: finding.file, line: at, ...(suggestion ? { suggestion } : {}), ...(evidence ? { evidence } : {}) });
   }
   if (refused.length) {
     return { content: `Not recorded yet: ${refused.join('; ')}. Copy the quote from the file with read_file, then send the whole list again. Leave out a finding whose code you cannot find.`, isError: true, recoverable: true };
