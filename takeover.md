@@ -24,8 +24,7 @@ CI is started by hand, once for each large batch, to save the free GitHub quota 
 3. Run `fretboard-guards` three times (`re-bench.ts run --spec-from cmp1-pooled`). Target: 116 of 122 within 45 minutes.
 4. The goal judge has accepted work with faults (MusicXML: "met" at 15 of 21 outside checks).
 5. One store for Good and Bad marks: the Mac keeps them in the browser, the phone in the run's events.
-6. In Needs you, a code run saved without a conversation id links to an empty session.
-7. A plain message for Mermaid diagram kinds that cannot be imported.
+6. A plain message for Mermaid diagram kinds that cannot be imported.
 
 ### Older items, not checked
 - Making or editing agents from `/agents`; `/rename <name>` and `/branch <name>` with the name given.

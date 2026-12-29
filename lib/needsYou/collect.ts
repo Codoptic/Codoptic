@@ -56,7 +56,8 @@ export function groupNeeds(items: readonly NeedItem[], dismissed: Record<string,
   return { groups, count: GROUPS.reduce((sum, group) => sum + groups[group].length, 0), unreadable: [] };
 }
 
-const codeHref = (sessionId: string) => `/code?session=${encodeURIComponent(sessionId)}`;
+/** A run without a conversation (started by a script or a tool) has no session to open: the Runs board lists it. */
+export const codeHref = (sessionId?: string) => (sessionId ? `/code?session=${encodeURIComponent(sessionId)}` : '/runs');
 const folderName = (root: string) => root.split('/').filter(Boolean).pop() || 'Codoptic';
 /** A task that ends in a full stop reads badly before a colon. */
 const named = (text: string) => text.trim().replace(/[.:\s]+$/, '');
@@ -113,7 +114,7 @@ async function codeRuns(): Promise<NeedItem[]> {
   const view = await home();
   for (const need of view.needs) {
     const who = `Code agent in ${need.project}`;
-    const href = codeHref(need.sessionId ?? '');
+    const href = codeHref(need.sessionId);
     if (need.kind === 'approval') {
       // Approve or decline here only when the tool call is plain: a passkey, a Mac-only setup and a question for the screen go to the run.
       const answerable = !need.atMac && !need.critical && !need.yours && !need.form;

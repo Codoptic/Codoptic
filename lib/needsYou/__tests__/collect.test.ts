@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { dismiss, dismissedMap, isDismissed } from '../dismissed';
-import { groupNeeds } from '../collect';
+import { groupNeeds, codeHref } from '../collect';
 import type { NeedItem } from '../types';
 
 const item = (over: Partial<NeedItem>): NeedItem => ({ id: 'x', group: 'waiting', kind: 'approval', who: 'Code agent in Codoptic', what: 'Run a command', since: 1_000, at: 1_000, href: '/code', dismissable: false, ...over });
@@ -86,4 +86,10 @@ describe('dismissal store', () => {
   it('reads an empty map when the file is missing or broken', async () => {
     expect(await dismissedMap()).toEqual({});
   });
+});
+
+it('opens the Runs board for a run that has no conversation', () => {
+  expect(codeHref('a b')).toBe('/code?session=a%20b');
+  expect(codeHref(undefined)).toBe('/runs');
+  expect(codeHref('')).toBe('/runs');
 });
