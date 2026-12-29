@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { LearningItem, Lesson, LearningProposal } from '@/lib/code-space/runtime/learning/learningStore';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import { Button, Field, IconButton, field } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import type { ProjectChoice } from './runsApi';
 import { LoadingRows } from './StatePanel';
@@ -151,7 +152,7 @@ export function LearningPanel({ projects, onAttention }: { projects: ProjectChoi
                                 {editing === item.id ? (
                                   <textarea aria-label="Edit the lesson text" className={`${field} min-h-20 py-2`} value={drafts[item.id] ?? item.text} onChange={(event) => setDrafts((current) => ({ ...current, [item.id]: event.target.value }))} />
                                 ) : (
-                                  <pre className="whitespace-pre-wrap rounded-md bg-ink-950 p-2 font-sans text-[13px] text-ink-200">{item.text}</pre>
+                                  <MarkdownRenderer markdown={item.text} className="rounded-md bg-ink-950 p-2 text-ink-200" contentClassName="text-[13px] leading-5" />
                                 )}
                               </>
                             ) : (
@@ -206,7 +207,7 @@ export function LearningPanel({ projects, onAttention }: { projects: ProjectChoi
                         {editing === lesson.id ? (
                           <textarea aria-label="Edit this approved lesson" className={`${field} min-h-20 py-2`} value={drafts[lesson.id] ?? lesson.text} onChange={(event) => setDrafts((current) => ({ ...current, [lesson.id]: event.target.value }))} />
                         ) : (
-                          <p className="whitespace-pre-wrap text-[13px] text-ink-200">{lesson.text}</p>
+                          <MarkdownRenderer markdown={lesson.text} className="text-ink-200" contentClassName="text-[13px] leading-5" />
                         )}
                         <p className="text-[13px] text-ink-400">From run {lesson.runId}</p>
                       </div>

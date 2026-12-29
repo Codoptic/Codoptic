@@ -116,4 +116,20 @@ describe('LearningPanel', () => {
     await render([]);
     expect(container?.innerHTML ?? '').toBe('');
   });
+
+  it('renders lesson text as markdown', async () => {
+    vi.mocked(fetch).mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+      const method = init?.method ?? 'GET';
+      calls.push({ url: String(input), method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (method === 'GET') return json({
+        proposals: [{ id: 'prop_1', runId: 'run_abc', createdAt: 1, files: ['scripts/seed.ts'], items: [{ id: 'item_1', kind: 'lesson', text: 'The **seed** script is idempotent.', fingerprint: 'f1' }] }],
+        lessons: [{ id: 'lesson_1', text: 'Run `migrate` before seeding.', runId: 'run_old', createdAt: 1, updatedAt: 1 }],
+      });
+      return json({ ok: true });
+    });
+    await render();
+    expect(container?.querySelector('strong')?.textContent).toBe('seed');
+    expect([...container!.querySelectorAll('code')].map((node) => node.textContent)).toContain('migrate');
+    expect(text()).not.toContain('**seed**');
+  });
 });
