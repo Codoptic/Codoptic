@@ -94,7 +94,8 @@ function makeContext(events: AgentSSEEvent[], compactions: number[], calls: { co
 /** The scripted step for call i: unique reads, a search every 97th call, then completion. */
 function stepFor(i: number, CALLS: number): AssistantTurn {
   // Each step keeps its own notes so the thread grows and compacts; wipe does not touch assistant text.
-  const notes = `Step ${i} notes. ${'checking the module boundaries and naming. '.repeat(40)}`;
+  // Numbered: one phrase 40 times over is what the loop stops as a stuck reply.
+  const notes = `Step ${i} notes. ${Array.from({ length: 40 }, (_, note) => `checking module ${String(note).padStart(3, '0')}, its edges and names. `).join('')}`;
   if (i >= CALLS) {
     return { text: '', stopReason: 'end_turn', toolCalls: [{ id: `done-${i}`, name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Read every file.' } }] };
   }
