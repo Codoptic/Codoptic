@@ -43,6 +43,10 @@ The user's words, condensed. Contract: `.goal-loop/harness-horizon-contract.md` 
 | 29 Dec | Restart the device and re-check the hook | Resolved: tools work, `~/.cursor/hooks.json` has `preToolUse: []` |
 | 29 Dec | Old lint errors and stale smoke test | "Fix both until CI passes" |
 | 29 Dec | This handoff | Clear immediate defects, then write `handoff.md` and `takeover.md` |
+| 29 Dec, late | Long mission; 429 on the independent check | Grade as is; retry with backoff, no person needed |
+| 29 Dec, late | Orbyn ideas, Tic extras, Code Space features | Build all that were offered, with a well-structured flow and no added friction |
+| 29 Dec, late | When CI runs | By hand, once for each large batch, to save the free quota |
+| 29 Dec, late | Old branches, worktree, container, stray files | Deleted; main checkout updated |
 
 Decisions taken by the agent during the CI work (not put to the user):
 - CI stays on Node 22, because the README promises Node 22.13 or newer. The code and test config were fixed to suit it.
@@ -50,27 +54,30 @@ Decisions taken by the agent during the CI work (not put to the user):
 
 ## 4. Work completed
 
-`git log --reverse --oneline 98f0fb43..origin/main` lists every commit. In groups:
-- **Merge of the other agent's work** and follow-ups: `6058be20` to `d820f107` (hooks, helpers, mission checks, phone follow, narrow-window Analytics, icon controls, alerts to several addresses).
-- **Icon-first controls:** `060d440b` to `ec9a3c40`, `bdcd8339`, `96227d81` to `c49ffe33`, `74df22e9`.
-- **Analytics, alert mail, README:** `672f9f4c`, `016c059f` (from a side chat).
-- **Files and Markdown in Code, Tic, email, Telegram:** `bed2387e`, `4a0ecb49`.
-- **Slow-work notices and research reading:** from `f8d38a97` (runs, helpers, side answers, reviews, comparisons, research), with `490a9869` and `ed8b9c95` for diagrams.
-- **Markdown rendering across the UI:** `8adb01bf` to `4e092a17`.
-- **CI:** `273ac383` (4 real import cycles), `2d8e0436` (76 lint errors, no `eslint-disable`), `100c918e` (smoke test), then `8ea1ed16`, `88df82ef`, `2e8466f9`, `6c3e80bc`.
+`git log --reverse --oneline 088b3f23..origin/main` lists every commit of the takeover round (29 and 30 December 2026). The round before it is in `git show 088b3f23:handoff.md`.
 
-Real product bugs fixed by the CI work, all Linux or Node 22 only:
-- `lib/code-space/runtime/lsp/manager.ts`: `dash` rejected the process-group kill command.
-- `lib/code-space/runtime/tools/terminalTools.ts`: bash 5 repeated pipe records, so exit codes went to the wrong pipe.
-- `lib/code-space/runtime/checkCommands.ts`: `node --test` TAP output hid failing and zero-test runs.
-- `vitest.config.mts`: `node:sqlite` is now external to Vite.
+**Decided by the user and built**
+- **Runs:** a stalled reply is dropped and another route tried; repeated output is stopped; the independent check retries a 429 by itself (one minute up to an hour), still shown as waiting.
+- **Code Space:** effort levels (Off, Low, Medium, High), `/code-review --fix`, a saved security audit, a conflict screen, a merge queue that re-checks each copy on the latest code, split view, undo for saved memories.
+- **Tic:** Keep/Forget on facts, memory undo, handoff between Tics, Slack (Socket Mode), skills by demonstration (browser extension 1.5.2).
+- **Everywhere:** a Needs you inbox, Markdown and Mermaid in every channel (diagrams go out as pictures), talk-over for Tic's voice, plain approval labels, Good and Bad on finished replies.
 
-### State at handoff
-- **CI:** the run on `2e8466f9` passed every step (typecheck, lint with 0 errors and 276 warnings, cycle check, unit and integration tests, build, browser smoke test). The run on `6c3e80bc` (one more test-only fix, run 52509944454) also passed.
-- **Live app:** port 3230, build `EYIHK2Q3AlDykfcmIr9Ck` from `6c3e80bc`, started detached from the main checkout with `node scripts/local-server.mjs start -H 127.0.0.1 -p 3230`. Log: `~/Downloads/codoptic-agent-bench/tools/live-3230.log`. `/`, `/code`, `/diagram`, `/runs`, `/settings`, `/analytics`, `/tic`, `/phone` returned 200; `/research` redirects to the Runs page.
-- **Long mission** (`goal-long3`, port 3208): server down, state `waiting` after two 429 errors from the independent check. Not graded.
-- **Worktrees:** `~/Downloads/codoptic-verify` (branch `fix-ci`, this work), `~/Downloads/codoptic-split-layer` (branch `split-layer-icon`, used to build live), `~/Downloads/codoptic-agent-bench/wt-qa`.
-- **Main checkout** `~/Downloads/projects/Codoptic`: branch `main`, far behind `origin/main`, with uncommitted files that are not from this session (listed in `takeover.md`).
+**Found while driving the app, and fixed**
+- A helper could not be continued in the next message: each message is a new run, and helpers were kept per run. They are now kept per conversation (`helperRetain.ts`), clamped to the new message's access, and deleted with the conversation.
+- The independent check invented a call form (`smallest([3,1,2])`) and the agent changed approved code for it. It now reads how the project already calls the code (`knownCalls.ts`).
+- Mermaid labels with brackets were not drawn (`lib/markdown/mermaidLabels.ts`).
+- The phone showed the closing answer twice; the Keep box showed in both split panes; Tic's newest words slid out of view when a diagram drew late.
+
+**Behaviour changes to know**
+- Pausing the merge queue stops a copy before its merge. Package scripts with risky text ask first. Fixes started from the Runs board without a level only propose changes.
+
+### Measured
+- `goal-long3` graded on a copy: 123 of 199 (best before 102, Claude Code 180). The user chose not to resume it.
+- Helper follow-up after a server restart, free model: answered from memory, no second read of the file.
+
+### Not verified
+- Slack against the real service; the demonstration recorder in a real browser; talking over Tic by voice; Good and Bad marks are not shared between Mac and phone.
+- The benefit of the new independent-check prompt: 4 of 4 right answers passed and 2 of 2 wrong ones were caught, but rate limits spoiled the comparison with the old version.
 
 ## 5. Failed attempts and traps
 - `ubuntu-latest` moved to 26.04 and broke the Chromium install.
@@ -79,7 +86,9 @@ Real product bugs fixed by the CI work, all Linux or Node 22 only:
 - `unset PIPESTATUS` inside a trap does not stop bash 5 restoring it.
 - A server started with `nohup ... &` inside an agent shell died when the command returned. Start it in its own session.
 - In zsh, `$FILES` is not split into words. Use an array.
-- A busy Mac fails timing tests (`goalMode`, `screenCheckSite`, `soak/longRun`). Rerun alone before calling a failure real.
+- Test filler that repeats one sentence looks like a stuck reply and is cut off. Number the lines.
+- Tests that share one conversation id now share its helpers. Clear them with `removeRetainedHelpersOf` first.
+- A busy Mac fails timing tests (`goalMode`, `budgetLoop`, `longHorizonWakes`, `screenCheckSite`, `soak/longRun`, `tic/turns`). Rerun alone before calling a failure real.
 - Never `next build` in the main checkout while the app serves from its `.next`.
 - `next dev` and `next build` rewrite `AGENTS.md` and `next-env.d.ts`.
 - After adding dependencies, regenerate the lockfile with `npm@10`.
