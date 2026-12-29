@@ -150,6 +150,23 @@ describe('a goal and its independent check', () => {
     expect(goal).toMatchObject({ status: 'met' });
   });
 
+  // The person's choice, 29 Dec 2026: a full provider never ends the wait. goal-long3 had stopped for a person after two refusals.
+  it('keeps asking while the provider is full, for longer than any list of waits, and reads the refusal behind the open points', async () => {
+    const refused = () => state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'], note: '429 Too Many Requests: {"status":429}' });
+    const { goal, calls } = await drive((call) => (call < 30 ? refused() : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
+    expect(calls).toBe(30);
+    expect(goal).toMatchObject({ status: 'met' });
+    expect(goal?.note).toBeUndefined();
+  });
+
+  it('stops for the person when waiting cannot help: no credit, or a check that always runs out of time', async () => {
+    const broke = await drive(() => state({ status: 'unavailable', points: [], held: [], open: [], note: '429 insufficient_quota' }), [point('P1')]);
+    expect(broke.goal).toMatchObject({ status: 'waiting' });
+    const slow = await drive(() => state({ status: 'unavailable', points: [], held: [], open: [], note: 'The request timed out' }), [point('P1')]);
+    expect(slow.calls).toBe(8);
+    expect(slow.goal).toMatchObject({ status: 'waiting' });
+  });
+
   it('is met when a retry settles the check and every point holds', async () => {
     const { goal, calls } = await drive((call) => (call === 1 ? state({ status: 'unavailable', points: [point('P1')], held: [], open: ['P1'] }) : state({ points: [point('P1')], held: ['P1'], open: [] })), [point('P1')]);
     expect(calls).toBe(2);

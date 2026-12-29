@@ -49,7 +49,15 @@ export const CHECK_ATTEMPTS = 2;
 
 /** A check refused for now: a rate limit, a busy gateway, or a timeout. It can settle later, so the goal rests and asks again. */
 export function transientCheck(reason: string): boolean {
-  return /\b429\b|too many requests|rate limit|\b503\b|timed? ?out/i.test(reason);
+  return rateLimited(reason) || /timed? ?out/i.test(reason);
+}
+
+/**
+ * Refused because the provider is full. That always clears by itself, so the goal asks again for as long as it takes (the person's
+ * choice, 29 Dec 2026). A timeout can be the check's own fault and an account without credit needs the person, so neither counts.
+ */
+export function rateLimited(reason: string): boolean {
+  return /\b429\b|too many requests|rate limit|\b503\b/i.test(reason) && !isPermanentQuota({ message: reason });
 }
 
 /** The same other failure in a row (a request the provider refuses, a fault in this code) before the goal stops and waits for the person. */
@@ -355,8 +363,24 @@ export async function driveToGoal(input: {
       }
       if (outcome.kind === 'unsettled') {
         // A 429 is not a failed check. The live mission stopped for a person after two of them, though the same check can run later.
-        for (let rest = 0; outcome.kind === 'unsettled' && transientCheck(outcome.reason) && rest < OUTAGE_WAITS_MIN.length && !signal?.aborted; rest += 1) {
-          const minutes = OUTAGE_WAITS_MIN[rest]!;
+        // The points left open are named before the refusal is, so the check's own note is read as well.
+        const why = () => (outcome.kind === 'unsettled' ? `${outcome.reason}\n${second?.result.status === 'unavailable' ? second.result.note ?? '' : ''}` : '');
+        let waited = 0;
+        let told = false;
+        for (let rest = 0; transientCheck(why()) && !signal?.aborted; rest += 1) {
+          const full = rateLimited(why());
+          if (!full && rest >= OUTAGE_WAITS_MIN.length) break;
+          const minutes = waited >= LONG_OUTAGE_MIN ? LONG_OUTAGE_WAIT_MIN : OUTAGE_WAITS_MIN[Math.min(rest, OUTAGE_WAITS_MIN.length - 1)]!;
+          if (waited >= LONG_OUTAGE_MIN && !told) {
+            told = true;
+            await tellLong?.(`The work is done, but the independent check has been refused for ${Math.round(waited / 60)} hours because the model provider is full. It goes on trying by itself.`).catch(() => undefined);
+          }
+          waited += minutes;
+          // Kept on the goal, so a page opened later says why it is quiet and that nothing is asked of the person.
+          const waiting = await updateGoal(goal.sessionId, (current) => {
+            if (current.runId === ctx.runId) current.note = `Waiting for the independent check: ${full ? 'the model provider is full' : 'it ran out of time'}. It tries again by itself in ${minutes} min.`;
+          });
+          if (waiting && waiting.runId === ctx.runId) await ctx.emitRuntime('goal.updated', goalView(waiting));
           await ctx.emit({ type: 'agent_status', status: { id: `status:${ctx.runId}:goal`, title: `The independent check was refused. Trying again in ${minutes} min.`, phase: 'goal_check', status: 'warning', createdAt: Date.now() } });
           await abortableSleep(minutes * (input.waitUnitMs ?? 60_000), signal ?? new AbortController().signal).catch(() => undefined);
           if (signal?.aborted) return { ...result, stopReason: 'aborted' };
