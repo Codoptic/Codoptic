@@ -10,6 +10,11 @@ FREE_ROUTER_MODEL=fr-code npx tsx scripts/agent-bench/run.ts --base-url http://1
 
 Set `BENCH_TRACE=1` to print every tool call and error. Compare runs only when the model is the same: `fr-code` is a FreeRouter routing alias to heavy models, and a run without it uses `FREE_ROUTER_MODEL` from `.env.local`.
 
+## Operating the bench server
+
+- Start the server on a port you chose (3201 here) from the bench worktree, and wait for an authenticated call before starting a run: the server writes its token lazily, so a run started too early gets 401.
+- Stop it only by its own PID, found with `lsof -ti :<port>` after checking that its working directory is the bench worktree. Never stop servers by a name pattern such as `pkill -f next-server`: that also stopped another project's server on port 3000 (incident on 4c889a5 work).
+
 ## Results
 
 | Run | Model | Passed | Median time | Mean tool calls | Tool errors |
