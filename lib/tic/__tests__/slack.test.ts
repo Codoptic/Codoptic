@@ -505,6 +505,42 @@ describe('answers', () => {
     await until(() => posted(DM).some((item) => item.text.startsWith('Tic could not answer')));
   });
 
+  it('a queued answer is not posted once Slack is turned off while it waits', async () => {
+    const { deps, asked, replyFor } = makeDeps();
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Secret plan.' };
+    const inner = deps.ask;
+    deps.ask = (async (...args: Parameters<SlackDeps['ask']>) => {
+      // Slack is switched off while the answer is being written.
+      await saveSettings(TIC, { slack: { on: false, userId: OWNER, teamId: TEAM, dmChannel: DM, botUserId: 'UBOT' } });
+      return inner(...args);
+    }) as SlackDeps['ask'];
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'what is on today' }));
+    await until(() => asked.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(posted(DM).some((item) => item.text.includes('Secret plan'))).toBe(false);
+  });
+
+  it('a queued answer is not posted when the bot token has changed since the message arrived', async () => {
+    const { deps, asked, replyFor, kc } = makeDeps();
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Other workspace reply.' };
+    const inner = deps.ask;
+    deps.ask = (async (...args: Parameters<SlackDeps['ask']>) => {
+      // A different bot token is stored while the answer is being written: the answer belongs to no longer paired bot.
+      kc.values.set('tic-slack-bot-token', 'xoxb-replaced-token');
+      return inner(...args);
+    }) as SlackDeps['ask'];
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'what is on today' }));
+    await until(() => asked.length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(posted(DM).some((item) => item.text.includes('Other workspace reply'))).toBe(false);
+  });
+
   it('a mention before anyone is paired gets told what to do, and nothing is answered', async () => {
     const { deps, asked } = makeDeps();
     connect(deps);
