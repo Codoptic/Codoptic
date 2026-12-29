@@ -218,7 +218,7 @@ export function SettingsPanel({ tic, settings, live, act, onNewTic }: SettingsPa
       <div className="sticky bottom-0 -mx-5 flex flex-wrap items-center justify-between gap-2 border-t border-ink-700 bg-ink-950 px-5 py-3">
         <p role="status" className="text-[13px] text-ink-300">{saved ? 'Saved.' : ''}</p>
         <div className="flex gap-2">
-          <Button className="min-h-11" onClick={onNewTic} disabled={busy}>Add another Tic</Button>
+          <IconButton icon={Plus} label="Add another Tic" tip="Add another Tic" tone="go" className="!h-11 !w-11" disabled={busy} onClick={onNewTic} />
           <Button type="submit" tone="go" filled className="min-h-11" busy={busy} disabled={!live}>Save changes</Button>
         </div>
       </div>

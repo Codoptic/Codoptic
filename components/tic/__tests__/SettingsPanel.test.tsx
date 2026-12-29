@@ -1,0 +1,41 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SettingsPanel } from '../SettingsPanel';
+import type { TicSettings } from '@/lib/tic/types';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const tic = { id: 'tic_1', name: 'Tic', colour: 'blue' as const, about: '', createdAt: 1 };
+const settings: TicSettings = { briefAt: null, checkin: null, quiet: { from: '21:00', to: '07:00' }, watches: [] };
+
+let container: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+});
+
+describe('Tic settings actions', () => {
+  it('puts Add another Tic on an icon and keeps Save changes as words', async () => {
+    const onNewTic = vi.fn();
+    await act(async () => {
+      root.render(<SettingsPanel tic={tic} settings={settings} live act={async () => ({ ok: true as const })} onNewTic={onNewTic} />);
+    });
+    const add = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Add another Tic' || button.textContent?.trim() === 'Add another Tic');
+    expect(add).toBeTruthy();
+    expect(add?.getAttribute('aria-label')).toBe('Add another Tic');
+    expect(add?.textContent?.trim()).toBe('');
+    expect(container.textContent).toContain('Save changes');
+    await act(async () => { add!.click(); });
+    expect(onNewTic).toHaveBeenCalledTimes(1);
+  });
+});
