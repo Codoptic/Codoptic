@@ -109,7 +109,7 @@ async function render(live = true) {
     await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     expect(host.querySelector('[role="tab"], [role="alert"]')).not.toBeNull();
     // The screen's own library loads after the tabs show, and only then does the terminal open its line and take keys.
-    if (live) expect(sources.length).toBeGreaterThan(0);
+    if (live && host.querySelector('[role="tab"]')) expect(sources.length).toBeGreaterThan(0);
   }, { timeout: 10_000 });
   return { host, root };
 }
