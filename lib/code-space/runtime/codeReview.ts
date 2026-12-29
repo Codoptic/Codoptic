@@ -14,6 +14,7 @@ import { ASK_MODE_TOOL_SPECS, ToolExecutor, type CodeAgentContext } from './tool
 import { createDefaultToolRegistry } from './toolRegistry';
 import type { ReviewFinding, ReviewReport } from './tools/context';
 import { REPORT_FINDINGS_SPEC, RULE_ON_FINDINGS_SPEC } from './tools/reviewTools';
+import { FIX_STATUSES, startsTicked } from './reviewFixPlan';
 import { addWorktree, removeWorktree } from './worktreeManager';
 
 /**
@@ -35,6 +36,21 @@ const FindingSchema = z.object({
   /** real and dismissed are the checker's ruling; unchecked means it gave none. */
   ruling: z.enum(['real', 'dismissed', 'unchecked']),
   reason: z.string().optional(),
+  /** Unticked for "Fix": a nit or a ruled-out finding starts so, and the person may untick any other. */
+  unticked: z.boolean().optional(),
+  /** What the fixing run said became of it, and why. Absent until a fix has answered for it. */
+  fixStatus: z.enum(FIX_STATUSES).optional(),
+  fixReason: z.string().optional(),
+});
+/** One fixing run for this review. It is read from the run's own record, so it survives a reload and a restart. */
+const FixSchema = z.object({
+  state: z.enum(['working', 'done', 'failed']),
+  runId: z.string().optional(),
+  /** The findings it was given, by their place in the list. */
+  indexes: z.array(z.number().int().nonnegative()),
+  startedAt: z.number(),
+  endedAt: z.number().optional(),
+  error: z.string().optional(),
 });
 const ReviewSchema = z.object({
   id: z.string(), projectRoot: z.string(), projectName: z.string(), source: ReviewSourceSchema, title: z.string(), url: z.string().optional(),
@@ -47,10 +63,16 @@ const ReviewSchema = z.object({
   reviewers: z.object({ asked: z.number(), answered: z.number() }),
   findings: z.array(FindingSchema),
   error: z.string().optional(),
+  /** The conversation the review was started from. A fixing run is started for it in the same project. */
+  sessionId: z.string().optional(),
+  /** `--fix` was typed: the fixing run starts by itself when the review ends, with the defaults. */
+  fixOnFinish: z.boolean().optional(),
+  fix: FixSchema.optional(),
 });
 export type CodeReview = z.infer<typeof ReviewSchema>;
 
-const store = recordStore<CodeReview>('_reviews', ReviewSchema, (review) => (review.state === 'working' ? { ...review, state: 'failed', error: 'The server stopped before this review finished.' } : review));
+export const reviewStore = recordStore<CodeReview>('_reviews', ReviewSchema, (review) => (review.state === 'working' ? { ...review, state: 'failed', error: 'The server stopped before this review finished.' } : review));
+const store = reviewStore;
 export const loadReview = store.load;
 export const listReviews = store.list;
 
@@ -199,7 +221,7 @@ export function stopReview(id: string): boolean {
 }
 
 export async function startReview(
-  input: { projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number; focus?: 'security' },
+  input: { projectRoot: string; projectName: string; source: ReviewSource; session: ProviderSession; maxMs?: number; focus?: 'security'; sessionId?: string; fixOnFinish?: boolean },
   ask: AskReviewer = askReviewer,
 ): Promise<{ review: CodeReview; finished: Promise<void> }> {
   const { projectRoot: root, projectName, source, session } = input;
@@ -214,6 +236,7 @@ export async function startReview(
   const review: CodeReview = {
     id, projectRoot: root, projectName, source, title, ...(target.url ? { url: target.url } : {}), state: 'working', stage: 'Reading the change',
     createdAt: now, updatedAt: now, pid: process.pid, files: target.diffs.map((item) => item.file), notReviewed: left, reviewers: { asked: shares.length * lenses.length, answered: 0 }, findings: [],
+    ...(input.sessionId ? { sessionId: input.sessionId } : {}), ...(input.fixOnFinish ? { fixOnFinish: true } : {}),
   };
   await store.create(review);
   const abort = new AbortController();
@@ -325,7 +348,9 @@ async function work(review: CodeReview, target: ReviewTarget, shares: ReviewTarg
         });
       },
     });
-    await store.update(id, (record) => Object.assign(record, { state: 'done', stage: 'Finished', findings, endedAt: Date.now() }));
+    // Ticked for Fix by default: a real finding that is not a nit. The person may untick any of them.
+    const ticked = findings.map((item) => ({ ...item, unticked: !startsTicked(item) }));
+    await store.update(id, (record) => Object.assign(record, { state: 'done', stage: 'Finished', findings: ticked, endedAt: Date.now() }));
   } finally {
     if (target.head) removeWorktree(projectRoot, worktreeId);
   }

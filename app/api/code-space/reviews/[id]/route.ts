@@ -1,10 +1,46 @@
-import { loadReview, stopReview } from '@/lib/code-space/runtime/codeReview';
+import { stopReview } from '@/lib/code-space/runtime/codeReview';
+import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
+import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
+import { z } from 'zod';
 
 export const runtime = 'nodejs';
+
+const Action = z.union([
+  z.object({ stop: z.literal(true) }),
+  z.object({ fix: z.literal(true) }),
+  z.object({ finding: z.number().int().nonnegative(), ticked: z.boolean() }),
+]);
+
+/** One review, with what its fixing run has said so far. */
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const review = await loadReviewView(id);
+  if (!review) return Response.json({ error: 'There is no such review.' }, { status: 404 });
+  return Response.json({ review });
+}
 
 /** Stops a review that is running. What it had found stays on its record. */
 export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  if (!(await loadReview(id))) return Response.json({ error: 'There is no such review.' }, { status: 404 });
+  if (!(await loadReviewView(id))) return Response.json({ error: 'There is no such review.' }, { status: 404 });
+  return Response.json({ stopped: stopReview(id) });
+}
+
+/** Fixes the ticked findings, or ticks and unticks one. */
+export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const read = await readJsonBody(req, BODY_LIMITS.small);
+  if (!read.ok) return read.response;
+  const action = Action.safeParse(read.value);
+  if (!action.success) return Response.json({ error: 'Say what to do with this review: stop it, fix it, or tick one finding.' }, { status: 400 });
+  if ('finding' in action.data) {
+    const set = await setFindingTicked(id, action.data.finding, action.data.ticked);
+    return set.ok ? Response.json({ ok: true }) : Response.json({ error: set.error }, { status: 400 });
+  }
+  if ('fix' in action.data) {
+    const started = await startFix(id);
+    return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
+  }
+  if (!(await loadReviewView(id))) return Response.json({ error: 'There is no such review.' }, { status: 404 });
   return Response.json({ stopped: stopReview(id) });
 }
