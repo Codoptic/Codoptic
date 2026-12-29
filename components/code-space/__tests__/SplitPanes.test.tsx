@@ -178,4 +178,14 @@ describe('two conversation panes', () => {
     act(() => items.find((item) => item.textContent?.includes('Billing fix'))!.click());
     expect(onOpenBeside).toHaveBeenCalledWith('two');
   });
+
+  it('applies an inserted draft once: showing the pane again does not write it back', () => {
+    const view = renderPair({ id: 'one', active: true, draftPrompt: 'inserted text', draftPromptVersion: 1 }, { id: 'two', active: false });
+    expect(composerText(view.left)).toContain('inserted text');
+    // The workspace clears the draft once it is in the composer.
+    view.rerender({ id: 'one', active: false }, { id: 'two', active: true });
+    view.rerender({ id: 'one', active: true }, { id: 'two', active: false });
+    expect(composerText(view.left)).toContain('inserted text');
+    expect(composerText(view.right)).toBe('');
+  });
 });

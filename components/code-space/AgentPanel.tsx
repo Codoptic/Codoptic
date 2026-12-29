@@ -39,7 +39,7 @@ import { formatDuration } from '@/lib/code-space/runInfo';
 import { touchKeyboard, FileMentionInput, type MessageBox } from './FileMentionInput';
 import { PictureButton, PictureTray } from './pictures/PictureTray';
 import { AttachedFiles } from '@/components/shared/AttachedFiles';
-import { isPictureFile, usePictureDraft } from './pictures/pictureDraft';
+import { isPictureFile, usePictureDraft, type DraftPicture } from './pictures/pictureDraft';
 import { FileButton, FileTray, useFileDraft } from '@/components/phone/FileDraft';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
 import { BrowserEvidenceGroup } from './BrowserEvidenceCard';
@@ -191,6 +191,8 @@ interface AgentPanelProps {
   onBuildFromPlan?: (filePath: string) => void;
   draftPrompt?: string;
   draftPromptVersion?: number;
+  /** Called once an inserted draft has been put in the composer. */
+  onDraftApplied?: () => void;
   /** A dialog another part of the page asks for. A new `at` opens it again. */
   openDialog?: { which: 'rules' | 'servers'; at: number } | null;
   mentionIndex?: FileMentionIndex;
@@ -525,7 +527,7 @@ function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_de
  * Unsent text per conversation. A pane that shows another conversation (or is replaced) keeps each conversation's words with it:
  * they come back when that conversation is shown again. In memory only, so a reload clears them.
  */
-const composerDrafts = new Map<string, { text: string; mentions: SelectedMention[] }>();
+const composerDrafts = new Map<string, { text: string; mentions: SelectedMention[]; pictures: DraftPicture[] }>();
 
 export function AgentPanel({
   session,
@@ -592,6 +594,7 @@ export function AgentPanel({
   onBuildFromPlan,
   draftPrompt,
   draftPromptVersion = 0,
+  onDraftApplied,
   openDialog,
   mentionIndex,
   indexStatus = 'ready',
@@ -631,10 +634,11 @@ export function AgentPanel({
   }, [isRunning, progress]);
   /** Stop sits where Send does. A run that has worked for a while is not ended by a slip of the thumb. */
   const askStop = () => (needsStopAsk(session?.runInfo?.startedAt ?? Date.now()) ? setStopAsked(true) : onCancelRun());
-  const pictures = usePictureDraft();
   // Kept under the request's size limit with a full set of pictures beside them.
   const documents = useFileDraft(7 * 1024 * 1024);
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
+  const pictureDraft = usePictureDraft();
+  const pictures = pictureDraft;
   const attach = (files: File[]) => {
     const images = files.filter(isPictureFile);
     const others = files.filter((file) => !isPictureFile(file));
@@ -644,10 +648,11 @@ export function AgentPanel({
   const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>(() => composerDrafts.get(session?.id ?? '')?.mentions ?? []);
   // The composer's words for the conversation shown now, and which conversation that is (see composerDrafts).
-  const composerNow = useRef({ text: prompt, mentions: promptMentions });
+  const composerNow = useRef({ text: prompt, mentions: promptMentions, pictures: [] as DraftPicture[] });
   const composerOwner = useRef(session?.id ?? '');
+  const { items: pictureItems, replace: replacePictures } = pictureDraft;
   useEffect(() => {
-    composerNow.current = { text: prompt, mentions: promptMentions };
+    composerNow.current = { text: prompt, mentions: promptMentions, pictures: pictureItems };
   });
   useEffect(() => {
     const owner = session?.id ?? '';
@@ -657,7 +662,8 @@ export function AgentPanel({
     const saved = composerDrafts.get(owner);
     setPrompt(saved?.text ?? '');
     setPromptMentions(saved?.mentions ?? []);
-  }, [session?.id]);
+    replacePictures(saved?.pictures ?? []);
+  }, [session?.id, replacePictures]);
   useEffect(() => () => {
     composerDrafts.set(composerOwner.current, composerNow.current);
   }, []);
@@ -848,10 +854,14 @@ export function AgentPanel({
     return () => watch.disconnect();
   }, []);
 
+  // An inserted draft (Undo, Ask) is for one conversation. The workspace only passes it to that conversation's pane, and it is
+  // cleared once applied, so switching panes never writes it again.
   useEffect(() => {
     if (draftPrompt == null) return;
     setPrompt(draftPrompt);
     setPromptMentions([]);
+    onDraftApplied?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draftPrompt, draftPromptVersion]);
   useEffect(() => {
     if (openDialog?.which === 'rules') setRulesOpen(true);
