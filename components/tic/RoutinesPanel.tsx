@@ -4,6 +4,7 @@ import { Play, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { describeTiming, type Timing } from '@/lib/code-space/runtime/schedules/timing';
 import { Button, IconButton, Switch } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Field, field } from '@/components/ui/Field';
 import { RESEARCH_TOPICS_MAX, type BriefPreference, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type Watch } from '@/lib/tic/types';
 import { CHANNEL_WORDS, failureWords, isClock, OUTCOME_WORDS, watchWords, whenOf } from './labels';
@@ -344,7 +345,7 @@ function BriefPreferences({ tic, preferences, live, act }: { tic: TicProfile; pr
           <ul aria-label="Morning brief preferences" className="space-y-2">
             {preferences.map((item) => (
               <li key={item.id} className="flex items-start gap-2 rounded-2xl border border-ink-700 p-3">
-                <p className="min-w-0 flex-1 break-words text-[15px] leading-6 text-ink-200">{item.text}</p>
+                <MarkdownRenderer markdown={item.text} className="min-w-0 flex-1 text-ink-200" contentClassName="text-[15px] leading-6" asTyped />
                 <IconButton icon={Trash2} label={`Clear this reason: ${item.text}`} tip="Clear" tone="stop" className="!h-11 !w-11" disabled={!live || busy} onClick={() => void clear(item.id)} />
               </li>
             ))}

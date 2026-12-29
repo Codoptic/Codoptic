@@ -3,6 +3,7 @@
 import { Download, Lock, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { field } from '@/components/ui/Field';
 import type { MemoryItem, TicProfile } from '@/lib/tic/types';
 import { EmptyNote, type Act } from './shared';
@@ -78,7 +79,7 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
       ) : (
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
-            <p className="break-words text-base leading-6 text-ink-100">{item.text}</p>
+            <MarkdownRenderer markdown={item.text} className="text-ink-100" contentClassName="text-base leading-6" asTyped />
             <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[13px] leading-5 text-ink-400">
               <span>{originWords(item)}</span>
               {item.private && <span className="inline-flex items-center gap-1"><Lock size={12} aria-hidden />Only read on this Mac</span>}
