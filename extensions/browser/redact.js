@@ -10,7 +10,7 @@
   else root.CodopticRedact = rules;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const NAME_MAX = 80;
-  const ROLES = ['button', 'link', 'checkbox', 'radio', 'combobox', 'listbox', 'option', 'menuitem', 'tab', 'switch'];
+  const ROLES = ['button', 'link', 'checkbox', 'radio', 'combobox', 'listbox', 'option', 'menuitem', 'tab', 'switch', 'row', 'listitem', 'article'];
   const CHOICE_ROLES = ['checkbox', 'radio', 'combobox', 'listbox', 'option', 'switch'];
   /** Whole phrases that mean a secret, a payment, a one-time code or an ID number when they are a visible name. */
   const SECRET = /\b(passwords?|passcodes?|passphrases?|one[- ]?time (?:codes?|passwords?)|otp|verification codes?|security codes?|cvv|cvc|cvn|card numbers?|credit card|debit card|card expiry|expiry date|pin (?:number|code)|ssn|tfn|tax file numbers?|iban|bsb|account numbers?|sort codes?|routing numbers?|secrets?|api keys?|access tokens?|bearer tokens?|passports?|social security|licen[cs]e numbers?)\b/i;
@@ -25,12 +25,28 @@
     skipped: ['kind'],
   };
 
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const JWT = /^eyJ[\w-]*\.[\w-]*\.[\w-]*$/;
+  const safeDecode = (value) => { try { return decodeURIComponent(value); } catch { return value; } };
+  /**
+   * A path segment that is a credential, not a name: a UUID, a JSON web token, or one run of letters and digits that is long
+   * (a reset, magic-login or invite key). Readable slugs and short numeric ids are kept.
+   */
+  function isTokenSegment(segment) {
+    const s = safeDecode(segment);
+    if (/^\d{1,10}$/.test(s)) return false;
+    if (UUID.test(s) || JWT.test(s)) return true;
+    if (/[-_.]/.test(s)) return false;
+    return (s.length >= 16 && /[A-Za-z]/.test(s) && /\d/.test(s)) || s.length >= 24;
+  }
+
   /** The address of a page without its query string, fragment or user details. Null for anything that is not a web page. */
   function pageAddress(url) {
     try {
       const parsed = new URL(String(url));
       if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
-      return `${parsed.origin}${parsed.pathname}`;
+      const path = parsed.pathname.split('/').map((segment) => (segment && isTokenSegment(segment) ? '{token}' : segment)).join('/');
+      return `${parsed.origin}${path}`;
     } catch {
       return null;
     }
@@ -82,5 +98,5 @@
     return [field.name, field.id, field.label, field.placeholder].some((text) => FIELD_WORDS.test(String(text ?? ''))) ? 'private' : null;
   }
 
-  return { NAME_MAX, ROLES, pageAddress, cleanName, cleanStep, fieldPrivacy, SECRET };
+  return { NAME_MAX, ROLES, pageAddress, isTokenSegment, cleanName, cleanStep, fieldPrivacy, SECRET };
 });

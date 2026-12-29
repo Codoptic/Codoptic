@@ -129,3 +129,24 @@ describe('the extension and the server apply the same rules', () => {
     for (const field of fields) expect(fieldPrivacy(field)).toBe(extension.fieldPrivacy(field));
   });
 });
+
+/** One table, run against both copies: a token in the path is replaced, a readable slug or a short id is kept. */
+const ADDRESSES: Array<[string, string | null]> = [
+  ['https://app.example.com/reset/3f9a8b2c1d4e5f6a7b8c9d0e1f2a3b4c', 'https://app.example.com/reset/{token}'],
+  ['https://app.example.com/magic-login/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.SflKxwRJSMeKKF2QT4fw', 'https://app.example.com/magic-login/{token}'],
+  ['https://app.example.com/invite/0b7e7f2a-7c1d-4e8a-9f3b-2d6c5a4b3e21', 'https://app.example.com/invite/{token}'],
+  ['https://app.example.com/verify/Xk29fLq8ZrT3vBn7', 'https://app.example.com/verify/{token}'],
+  ['https://app.example.com/verify/Xk29fLq8ZrT3vBn7/confirm', 'https://app.example.com/verify/{token}/confirm'],
+  ['https://shop.example.com/orders/12345/items/help-centre', 'https://shop.example.com/orders/12345/items/help-centre'],
+  ['https://shop.example.com/products/blue-cotton-shirt-2026', 'https://shop.example.com/products/blue-cotton-shirt-2026'],
+  ['https://example.com/a?token=abc#frag', 'https://example.com/a'],
+  ['https://example.com/', 'https://example.com/'],
+  ['ftp://example.com/a', null],
+];
+
+describe('a token in the path is not kept, on both copies', () => {
+  it.each(ADDRESSES)('%s', (input, expected) => {
+    expect(pageAddress(input)).toBe(expected);
+    expect(extension.pageAddress(input)).toBe(expected);
+  });
+});
