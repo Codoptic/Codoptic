@@ -82,12 +82,13 @@ describe('a quiet foreground command moves to the background early', () => {
 });
 
 it('leaves a command that prints nothing yet but is working, such as tests piped through tail', async () => {
+  // Linux `ps` counts processor time in whole seconds, so a shorter window can read a busy process as idle on a loaded runner.
   const result = await new TerminalRunner().runStreaming(
-    { kind: 'shell', command: '/bin/sh', args: ['-c', `${process.execPath} -e "const end = Date.now() + 4000; while (Date.now() < end); console.log('12 passed')" | tail -5`], cwd: stateDir, reason: 'tests', timeoutMs: 60_000, maxTimeoutMs: 600_000 } as never,
+    { kind: 'shell', command: '/bin/sh', args: ['-c', `${process.execPath} -e "const end = Date.now() + 8000; while (Date.now() < end); console.log('12 passed')" | tail -5`], cwd: stateDir, reason: 'tests', timeoutMs: 60_000, maxTimeoutMs: 600_000 } as never,
     stateDir,
     undefined,
     undefined,
-    { sandbox: false, detachOnTimeout: { maxTotalMs: 30_000, onDetach: () => undefined, onFinish: () => undefined }, detachWhenQuiet: { afterMs: 300, quietMs: 1_000 } },
+    { sandbox: false, detachOnTimeout: { maxTotalMs: 30_000, onDetach: () => undefined, onFinish: () => undefined }, detachWhenQuiet: { afterMs: 300, quietMs: 3_000 } },
   );
   expect(result.detached).toBeUndefined();
   expect(result.output).toContain('12 passed');
