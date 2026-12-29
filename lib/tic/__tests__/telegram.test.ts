@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { adoptEnvToken, removeTelegram, saveTelegramToken, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -230,6 +230,47 @@ describe('owner messages', () => {
     expect(d.answers).toEqual([[TIC, 'apr_abc123', true, false, 'telegram']]);
     expect(telegram.of('answerCallbackQuery')).toHaveLength(1);
     expect(telegram.of('answerCallbackQuery')[0]!.body.callback_query_id).toBe('cb4242');
+  });
+});
+
+describe('learned facts on Telegram', () => {
+  it('sends each shared learned fact with Keep and Forget, and never a private one', async () => {
+    const telegram = servingBatches([]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    const { updateState } = await import('../store');
+    await updateState(TIC, (state) => {
+      state.memory.push({ id: 'm_trains', text: 'You prefer trains', at: 1, origin: 'tic' });
+      state.memory.push({ id: 'm_bank', text: 'Ana is the accountant', at: 1, origin: 'tic', private: true });
+    });
+
+    const sent = await sendLearnedToOwner(TIC, [
+      { id: 'm_trains', text: 'You prefer trains', from: ['e1'] },
+      { id: 'm_bank', text: 'Ana is the accountant', from: ['e1'] },
+    ], d);
+
+    expect(sent).toBe(true);
+    const lines = telegram.of('sendMessage');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.body.text).toContain('You prefer trains');
+    expect(lines[0]!.body.text).not.toContain('accountant');
+    expect(lines[0]!.body.reply_markup.inline_keyboard[0]).toEqual([
+      { text: 'Keep', callback_data: 'lk:m_trains:k' },
+      { text: 'Forget', callback_data: 'lk:m_trains:f' },
+    ]);
+  });
+
+  it('keeps a fact when the owner presses Keep, and ignores a press from anyone else', async () => {
+    const { appendEntry, readState, readThread, updateState } = await import('../store');
+    await updateState(TIC, (state) => { state.memory.push({ id: 'm_trains', text: 'You prefer trains', at: 1, origin: 'tic' }); });
+    await appendEntry(TIC, { role: 'tic', text: 'Noted.', learned: [{ id: 'm_trains', text: 'You prefer trains', from: ['e1'] }] });
+    const press = (from: number, data: string) => ({ update_id: 80 + from % 10, callback_query: { id: `lk${from}`, from: { id: from }, data, message: { chat: { id: OWNER, type: 'private' }, message_id: 1 } } });
+    const { telegram } = await runBatches([[press(STRANGER, 'lk:m_trains:k'), press(OWNER, 'lk:m_trains:k')]]);
+
+    expect((await readState(TIC)).memory[0]!.origin).toBe('you');
+    expect((await readThread(TIC)).find((entry) => entry.learned)!.learned![0]!.decided).toBe('kept');
+    expect(telegram.of('answerCallbackQuery').map((call) => call.body.text)).toEqual(['Kept']);
   });
 });
 

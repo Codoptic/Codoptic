@@ -6,7 +6,8 @@ import type { ToolSpec } from '@/lib/agent/providers/types';
 import { segment } from '../context';
 import { keptThread } from '../conversations';
 import { newId, readState, readThread, updateState } from '../store';
-import type { Entry, MemoryItem, Task } from '../types';
+import { MEMORY_MAX, type Entry, type MemoryItem, type Task } from '../types';
+import { offerUndo } from '../memoryUndo';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 
 export interface WebHit {
@@ -22,7 +23,6 @@ export interface CoreToolDeps {
   push(note: PushNote): Promise<number>;
 }
 
-const MEMORY_MAX = 200;
 const PAGE_MAX = 12_000;
 const HISTORY_MAX = 10;
 const HISTORY_SNIPPET = 240;
@@ -102,6 +102,7 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
             if (state.memory.length >= MEMORY_MAX) return null;
             const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', ...(isPrivate ? { private: true } : {}) };
             state.memory.push(item);
+            offerUndo(ticId, { kind: 'added', id: item.id, text: body }, `Remembered “${body}”`);
             return { id: item.id, added: true, private: isPrivate };
           });
           if (!result) return failed(`Memory is full (${MEMORY_MAX} items). Ask the person what to forget first.`);

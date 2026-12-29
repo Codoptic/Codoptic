@@ -4,6 +4,7 @@ import { Dialog, Segmented } from '@/components/ui';
 import { ActivityPanel } from './ActivityPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { MemoryPanel } from './MemoryPanel';
+import { UndoNotice } from './UndoNotice';
 import { SkillsPanel } from './SkillsPanel';
 import { RoutinesPanel } from './RoutinesPanel';
 import { RulesPanel } from './RulesPanel';
@@ -56,6 +57,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
           onChange={onTab}
           className="w-full"
         />
+        <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}

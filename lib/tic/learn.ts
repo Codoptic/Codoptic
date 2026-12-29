@@ -12,8 +12,8 @@ import type { TicModel } from './loop';
 import { readSettings } from './settings';
 import { factsOf, isPrivateChat, segment } from './context';
 import { keptThread } from './conversations';
-import { inTurn, newId, readState, readThread, ticFolder, updateState } from './store';
-import type { Entry, MemoryItem, Via } from './types';
+import { inTurn, newId, patchEntry, readState, readThread, ticFolder, updateState } from './store';
+import type { Entry, LearnedFact, MemoryItem, Via } from './types';
 import { shared } from './shared';
 
 /** How long after the last call before learning runs: a burst of messages is read once. */
@@ -32,6 +32,16 @@ const NOT_PERSONAL: ReadonlySet<Via> = new Set<Via>(['routine', 'checkin']);
 export interface LearnDeps {
   model: TicModel;
   now?: () => number;
+  /** Told about facts just learned, so a chat channel can offer Keep and Forget. Not told about private facts. */
+  announce?: (ticId: string, facts: LearnedFact[]) => void;
+}
+
+/** Most forgotten facts kept, so a forgotten fact is not learned again from the same messages. */
+export const DISMISSED_MAX = 200;
+/** A forgotten fact, by its words, and the messages it came from. */
+interface Dismissal {
+  key: string;
+  from: string[];
 }
 
 export interface LearnResult {
@@ -48,9 +58,15 @@ interface Mark {
   lastId: string | null;
   lastAt: number;
   learned: string[];
+  dismissed?: Dismissal[];
 }
 
-const MarkSchema = z.object({ lastId: z.string().nullable(), lastAt: z.number(), learned: z.array(z.string()) });
+const MarkSchema = z.object({
+  lastId: z.string().nullable(),
+  lastAt: z.number(),
+  learned: z.array(z.string()),
+  dismissed: z.array(z.object({ key: z.string(), from: z.array(z.string()) })).optional(),
+});
 const LearnedArgs = z.object({ items: z.array(z.string().trim().min(1).max(ITEM_CHARS)).max(PER_CALL) }).strict();
 
 export const learnedSpec: ToolSpec = {
@@ -86,9 +102,12 @@ async function readMark(ticId: string): Promise<Mark> {
   return { lastId: null, lastAt: 0, learned: [] };
 }
 
-function writeMark(ticId: string, mark: Mark): Promise<void> {
+/** Read, change and write the mark as one step, so a forgotten fact is never lost to a run that was reading at the same time. */
+function updateMark(ticId: string, change: (mark: Mark) => void): Promise<void> {
   const file = markFile(ticId);
   return inTurn(file, async () => {
+    const mark = await readMark(ticId);
+    change(mark);
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
     await writeFileAtomic(file, `${JSON.stringify(mark, null, 2)}\n`, 0o600);
   });
@@ -136,7 +155,11 @@ async function learn(ticId: string, deps: LearnDeps): Promise<LearnResult> {
   const turn = await deps.model(messages, [learnedSpec], facts);
   const call = turn.toolCalls.find((item) => item.name === learnedSpec.name);
   // A reply with no call means nothing durable was found. A call that does not check out is a failure, so it is tried again.
-  const items = call ? LearnedArgs.parse(call.input).items : [];
+  const parsed = call ? LearnedArgs.parse(call.input).items : [];
+  // A fact the person forgot from one of these messages is not learned again from them.
+  const batchIds = new Set(batch.map((entry) => entry.id));
+  const dismissed = mark.dismissed ?? [];
+  const items = parsed.filter((text) => !dismissed.some((item) => item.key === norm(text) && item.from.some((id) => batchIds.has(id))));
 
   const now = deps.now?.() ?? Date.now();
   const saved = await updateState(ticId, (current) => {
@@ -155,11 +178,69 @@ async function learn(ticId: string, deps: LearnDeps): Promise<LearnResult> {
       const drop = learned.shift()!;
       current.memory = current.memory.filter((item) => item.id !== drop);
     }
-    return { added: added.length, learned };
+    return { added, learned };
   });
 
-  await writeMark(ticId, { lastId: newest.id, lastAt: newest.at, learned: saved.learned });
-  return { learned: saved.added };
+  const from = batch.map((entry) => entry.id);
+  await updateMark(ticId, (current) => {
+    current.lastId = newest.id;
+    current.lastAt = newest.at;
+    current.learned = saved.learned;
+  });
+  const learnedNow: LearnedFact[] = saved.added.map((item) => ({ id: item.id, text: item.text, from }));
+  if (learnedNow.length) {
+    await showUnderReply(ticId, newest.id, learnedNow);
+    if (!saved.added.some((item) => item.private)) deps.announce?.(ticId, learnedNow);
+  }
+  return { learned: saved.added.length };
+}
+
+/** Puts the facts under the first reply after the message they came from, or under the latest reply when none has come yet. */
+async function showUnderReply(ticId: string, afterId: string, facts: LearnedFact[]): Promise<void> {
+  const thread = await readThread(ticId);
+  const at = thread.findIndex((entry) => entry.id === afterId);
+  const reply = thread.slice(at + 1).find((entry) => entry.role === 'tic') ?? [...thread].reverse().find((entry) => entry.role === 'tic');
+  if (reply) await patchEntry(ticId, reply.id, (entry) => { entry.learned = [...(entry.learned ?? []), ...facts]; });
+}
+
+/** The fact on a saved reply, and the reply it sits under. Throws when it is not there any more. */
+async function findFact(ticId: string, factId: string): Promise<{ entryId: string; fact: LearnedFact }> {
+  for (const entry of await readThread(ticId)) {
+    const fact = entry.learned?.find((item) => item.id === factId);
+    if (fact) return { entryId: entry.id, fact };
+  }
+  throw new Error('That fact is not there any more.');
+}
+
+/** The person says a learned fact is right: it becomes theirs, confirmed. Pressing again does nothing more. */
+export async function keepLearned(ticId: string, factId: string): Promise<void> {
+  const { entryId, fact } = await findFact(ticId, factId);
+  if (fact.decided) return;
+  const found = await updateState(ticId, (state) => {
+    const item = state.memory.find((entry) => entry.id === factId);
+    if (item) item.origin = 'you';
+    return Boolean(item);
+  });
+  if (!found) throw new Error('That memory is no longer kept, so there is nothing to keep.');
+  await patchEntry(ticId, entryId, (entry) => {
+    const target = entry.learned?.find((item) => item.id === factId);
+    if (target) target.decided = 'kept';
+  });
+}
+
+/** The person says a learned fact is wrong: it is removed, and not learned again from the same messages. */
+export async function forgetLearned(ticId: string, factId: string): Promise<void> {
+  const { entryId, fact } = await findFact(ticId, factId);
+  if (fact.decided) return;
+  await updateState(ticId, (state) => { state.memory = state.memory.filter((item) => item.id !== factId); });
+  const key = norm(fact.text);
+  await updateMark(ticId, (mark) => {
+    mark.dismissed = [...(mark.dismissed ?? []), { key, from: fact.from }].slice(-DISMISSED_MAX);
+  });
+  await patchEntry(ticId, entryId, (entry) => {
+    const target = entry.learned?.find((item) => item.id === factId);
+    if (target) target.decided = 'forgotten';
+  });
 }
 
 /** Reads the person's new messages and keeps what is durable. Never throws: a failure is tried again the next time. */

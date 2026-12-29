@@ -29,9 +29,10 @@ export function MemoryPanel({ tic, memory, live, act, onExport }: { tic: TicProf
 
 /** Where the memory came from, in the person's words. What Tic read elsewhere waits for a Keep. */
 function originWords(item: MemoryItem): string {
-  if (item.origin === 'you') return 'You told Tic';
+  if (item.origin === 'you') return 'Confirmed · You told Tic';
   if (item.origin === 'outside') return 'Tic read this in words someone else wrote';
-  return item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
+  const noted = item.private ? 'Tic noted this from your mail, messages or files' : 'Tic noted this from a conversation';
+  return `Not confirmed yet · ${noted}`;
 }
 
 function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem; live: boolean; act: Act }) {
@@ -88,6 +89,11 @@ function MemoryRow({ tic, item, live, act }: { tic: TicProfile; item: MemoryItem
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] leading-5 text-ink-300">Tic ignores it until you keep it.</span>
                 <Button tone="good" filled className="min-h-11" busy={busy} disabled={!live} aria-label={`Keep: ${item.text}`} onClick={() => void keep()}>Keep</Button>
+              </div>
+            )}
+            {item.origin === 'tic' && (
+              <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
+                <Button className="min-h-11" busy={busy} disabled={!live} aria-label={`Keep: ${item.text}`} onClick={() => void keep()}>Keep</Button>
               </div>
             )}
           </div>

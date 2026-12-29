@@ -164,6 +164,22 @@ export function setEntryFeedback(id: string, entryId: string, feedback: Feedback
   });
 }
 
+/** Changes one saved entry in place and rewrites the thread under the same lock. False when the entry is not there. */
+export function patchEntry(id: string, entryId: string, change: (entry: Entry) => void): Promise<boolean> {
+  const file = threadFile(id);
+  return inTurn(file, async () => {
+    const entries = await readThread(id);
+    const index = entries.findIndex((entry) => entry.id === entryId);
+    if (index < 0) return false;
+    const next: Entry = { ...entries[index]! };
+    change(next);
+    entries[index] = next;
+    await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
+    changed(id);
+    return true;
+  });
+}
+
 export async function readThread(id: string): Promise<Entry[]> {
   let text: string;
   try {

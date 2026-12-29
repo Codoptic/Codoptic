@@ -9,7 +9,7 @@ import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_
 import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
-import type { TicTool, ToolAction, ToolOutcome } from './tool';
+import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -31,6 +31,8 @@ export interface TicDeps {
   tokensToday?: () => number;
   /** Preferences for this run only (a morning brief's). Put in the prompt, never saved in the thread. */
   briefPreferences?: string[];
+  /** Handing a task to another Tic: the chain this run belongs to, and the function that hands on. */
+  handoff?: NonNullable<ToolContext['handoff']>;
 }
 
 export interface Incoming {
@@ -89,12 +91,12 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff']): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen });
+    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) });
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -205,7 +207,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal);
+        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff);
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);
@@ -271,7 +273,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;
     // Written first: if Codoptic stops half way, the next turn knows the result is not known.
     if (matches) await appendEntry(ticId, { role: 'note', approvalId, shown: '', text: `The person approved: ${approval.preview}\nDoing it now. If no result follows, Codoptic stopped before it finished, so check before doing it again.` });
-    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
+    const outcome = matches ? await perform(ticId, tool, approval.input, { kind: approval.kind, target: approval.target, seen: approval.seen }, 'approval', opts.via, signal, approval.id, deps.handoff) : { text: 'It could not run: the request no longer matches what was shown.', failed: true };
     await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (found) found.status = outcome.failed ? 'failed' : 'done';

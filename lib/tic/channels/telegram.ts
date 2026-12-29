@@ -10,9 +10,10 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { literalBlock, splitFormatted, telegramMessage, withoutFormatting, type Formatted } from '@/lib/outbound/telegram';
 import { ask, answer as answerApproval } from '../service';
+import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
-import type { Approval } from '../types';
+import type { Approval, LearnedFact } from '../types';
 import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
 import { shared } from '../shared';
 
@@ -300,6 +301,29 @@ async function sendPiece(deps: TelegramDeps, token: string, chatId: number, piec
   return true;
 }
 
+/** Keep and Forget for one learned fact. The words are the person's, so they are shown as written. */
+const learnedKeyboard = (factId: string) => ({
+  inline_keyboard: [[
+    { text: 'Keep', callback_data: `lk:${factId}:k` },
+    { text: 'Forget', callback_data: `lk:${factId}:f` },
+  ]],
+});
+
+/** Facts Tic learned, one message each with Keep and Forget. Private facts never leave the Mac, so they are not sent. */
+export async function sendLearnedToOwner(ticId: string, facts: LearnedFact[], options: Partial<TelegramDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings] = await Promise.all([readToken(deps), readSettings(ticId)]);
+  const chatId = settings.telegram?.chatId;
+  if (!token || chatId === undefined) return false;
+  const state = await readState(ticId);
+  let sent = true;
+  for (const fact of facts) {
+    if (state.memory.find((item) => item.id === fact.id)?.private) continue;
+    sent = (await sendText(deps, token, chatId, literalBlock('Learned:', fact.text), learnedKeyboard(fact.id))) && sent;
+  }
+  return sent;
+}
+
 const approvalKeyboard = (approvalId: string) => ({
   inline_keyboard: [[
     { text: 'Approve', callback_data: `ap:${approvalId}:y` },
@@ -388,6 +412,19 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
   const owner = settings.telegram?.chatId;
   // Only the owner's own button presses count.
   if (owner === undefined || query.from.id !== owner || query.message?.chat.id !== owner) return;
+  const learnedMatch = /^lk:([A-Za-z0-9_-]{1,80}):([kf])$/.exec(query.data ?? '');
+  if (learnedMatch) {
+    const factId = learnedMatch[1] ?? '';
+    const done = await (learnedMatch[2] === 'k' ? keepLearned(ticId, factId) : forgetLearned(ticId, factId)).then(
+      () => ({ ok: true as const }),
+      (error: unknown) => ({ ok: false as const, why: error instanceof Error ? error.message : 'It could not be done.' }),
+    );
+    await callApi(deps, token, 'answerCallbackQuery', {
+      callback_query_id: query.id,
+      text: done.ok ? (learnedMatch[2] === 'k' ? 'Kept' : 'Forgotten') : done.why.slice(0, 180),
+    }).catch(() => null);
+    return;
+  }
   const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(query.data ?? '');
   if (!match) return;
   const result = await deps.answer(ticId, match[1] ?? '', match[2] === 'y', false, 'telegram');

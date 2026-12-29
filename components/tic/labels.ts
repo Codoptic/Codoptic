@@ -86,6 +86,7 @@ export const VIA_WORDS: Record<Via, string> = {
   email: 'From email',
   routine: 'From a routine',
   checkin: 'From a check-in',
+  tic: 'From another Tic',
 };
 
 export const OUTCOME_WORDS: Record<RoutineRun['outcome'], string> = {

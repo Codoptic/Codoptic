@@ -15,7 +15,20 @@ export interface TicProfile {
 }
 
 /** Where a message of the person's came from, or what woke Tic. */
-export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin';
+/** 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
+export type Via = 'phone' | 'mac' | 'telegram' | 'email' | 'routine' | 'checkin' | 'tic';
+
+/** Where a handed-over task came from, and the Tics it has passed through (the first is where it began). */
+export interface HandedFrom {
+  /** The Tic that handed it on: where the result goes back. */
+  from: string;
+  fromName: string;
+  /** The Tics that have held the task, in order, ending with the one it was handed to. */
+  chain: string[];
+  /** The asking conversation held private data, so the task and its result stay on this Mac. */
+  private: boolean;
+  task: string;
+}
 
 export type ToolCall = AssistantTurn['toolCalls'][number];
 
@@ -50,6 +63,19 @@ export interface Entry {
   feedback?: Feedback;
   /** Set on the reply a routine wrote: a morning brief, or a research digest. */
   digest?: 'brief' | 'research';
+  /** Facts Tic learned from the person's words around this reply, shown under it so they can be kept or forgotten. */
+  learned?: LearnedFact[];
+}
+
+/** A fact Tic learned from the person's own words. It is in use from the start; the person may keep or forget it. */
+export interface LearnedFact {
+  /** The memory item it became. */
+  id: string;
+  text: string;
+  /** The person's messages it was read from. Forgetting it stops Tic learning it again from these. */
+  from: string[];
+  /** The person's answer. Unset while it waits for them, which leaves it in use. */
+  decided?: 'kept' | 'forgotten';
 }
 
 /** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
@@ -75,6 +101,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** A task another Tic handed over, which reports its result back when it runs. */
+  handed?: HandedFrom;
   /** Sent by "Change direction": it runs next, ahead of the others. */
   redirect?: boolean;
   /** The how-to chosen for this message, copied when it was sent. */
@@ -96,6 +124,9 @@ export interface MemoryItem {
   /** Learned from the person's mail, messages or files, so it only goes to a model on this Mac. */
   private?: boolean;
 }
+
+/** Most memories Tic keeps. */
+export const MEMORY_MAX = 200;
 
 export interface Task {
   id: string;

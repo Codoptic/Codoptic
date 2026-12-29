@@ -4,10 +4,12 @@ import { attachedFacts, TIC_MESSAGE_CHARS } from './attachments';
 import { appleTools } from './connectors/apple';
 import { googleTools } from './connectors/google';
 import { mcpTools } from './connectors/mcp';
-import type { TicTool } from './tool';
+import type { HandRequest, TicTool, ToolOutcome } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
+import { currentUndo, offerUndo } from './memoryUndo';
+import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
@@ -24,7 +26,7 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -79,7 +81,14 @@ function modelFor(settings: TicSettings, onDelta?: (delta: string) => void) {
 
 /** A little after a conversation, what the person said about themselves is kept. */
 async function learnLater(ticId: string): Promise<void> {
-  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)) });
+  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)), announce: (id, facts) => void toChannelsLearned(id, facts) });
+}
+
+/** Learned facts go to the chat channels with Keep and Forget buttons, when the channel can show them. */
+async function toChannelsLearned(ticId: string, facts: LearnedFact[]): Promise<void> {
+  const settings = await readSettings(ticId).catch(() => null);
+  if (!settings?.telegram?.on) return;
+  await (await import('./channels/telegram')).sendLearnedToOwner(ticId, facts).catch(() => false);
 }
 
 async function deps(ticId: string): Promise<TicDeps> {
@@ -87,8 +96,9 @@ async function deps(ticId: string): Promise<TicDeps> {
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...(await serverTools())],
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...(await serverTools())],
     model: modelFor(settings, (delta) => liveDelta(ticId, delta)),
+    handoff: handoffFor(ticId, [ticId]),
     onWaiting: (id, approval) => void notify(id, 'Waiting for your yes', approval.preview, 'approval'),
   };
 }
@@ -176,6 +186,78 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
   }
 }
 
+/** What a Tic may hand on: the chain this run belongs to, and the way to hand a task on from it. */
+function handoffFor(ticId: string, chain: string[]): NonNullable<TicDeps['handoff']> {
+  return { chain, hand: (request) => handOver(ticId, chain, request) };
+}
+
+const failed = (error: string): ToolOutcome => ({ text: error, failed: true });
+
+/**
+ * Hands a task from one Tic to another of the person's. The receiving Tic runs it in its own chat, under its own rules, with
+ * the asking chat's private data and its outside-words mark. A busy or paused Tic queues it. Its result comes back to the chat
+ * that handed it, as words from outside. Never waits for the other Tic, so the asking turn ends at once.
+ */
+async function handOver(fromId: string, chain: string[], request: HandRequest): Promise<ToolOutcome> {
+  if (chain.length - 1 >= MAX_HANDS) return failed(`This task has been handed on ${MAX_HANDS} times already, so it stops here. Ask the person to take it from here.`);
+  // A private chat is kept nowhere: nothing from it goes into another Tic's chat either.
+  if (factsOf(segment(await readThread(fromId))).incognito) return failed('This is a private chat, so Tic cannot hand anything on from it.');
+  const tics = await listTics();
+  const wanted = request.to.trim().toLowerCase();
+  const target = tics.find((item) => item.name.trim().toLowerCase() === wanted);
+  if (!target) return failed(`There is no Tic called “${request.to}”. The Tics are ${tics.map((item) => item.name).join(', ')}.`);
+  // Never back to a Tic already holding the task, and never to the Tic itself (which is in the chain).
+  if (chain.includes(target.id)) return failed(`${target.name} already has this task, so it is not handed back.`);
+  const from = tics.find((item) => item.id === fromId);
+  const handed: HandedFrom = {
+    from: fromId,
+    fromName: from?.name ?? 'Another Tic',
+    chain: [...chain, target.id],
+    private: factsOf(segment(await readThread(fromId))).private,
+    task: request.task,
+  };
+  const task = request.context ? `${request.task}\n\nContext: ${request.context}` : request.task;
+  const words = `Handed over by ${handed.fromName}: ${task}`;
+  const settings = await readSettings(target.id);
+  if (settings.paused || busy(target.id)) {
+    try {
+      await updateState(target.id, (state) => {
+        const queue = state.queue ?? [];
+        if (queue.length >= QUEUE_MAX) throw new Error(`${target.name} already has ${QUEUE_MAX} messages waiting. Let them run first.`);
+        state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via: 'tic', handed }];
+      });
+    } catch (error) {
+      return failed(error instanceof Error ? error.message : 'It could not be handed over.');
+    }
+    if (!settings.paused && !busy(target.id)) afterTurn(target.id);
+    return { text: settings.paused ? `${target.name} is paused, so the task waits in its queue until it is unpaused.` : `${target.name} is busy, so the task is queued and runs when it is free. ${target.name} will reply here when it is done.` };
+  }
+  void inSlot(target.id, () => runHanded(target.id, handed, words)).catch(() => undefined);
+  return { text: `Handed to ${target.name}. ${target.name} will reply here when it is done.` };
+}
+
+/** One handed-over task run in the receiving Tic's own chat, then its result reported back. Runs inside the Tic's turn slot. */
+async function runHanded(ticId: string, handed: HandedFrom, words: string): Promise<void> {
+  const prepared = { ...(await deps(ticId)), handoff: handoffFor(ticId, handed.chain) };
+  const reply = await turn(ticId, 'tic', (signal) => runTic(ticId, { text: words, via: 'tic', untrusted: true, ...(handed.private ? { private: true } : {}) }, prepared, signal));
+  await reportBack(ticId, handed, reply);
+}
+
+const RESULT_CHARS = 1_500;
+
+/** The result goes into the chat that handed the task over. It is words from another Tic: outside words, and private if either side was. */
+async function reportBack(ticId: string, handed: HandedFrom, reply: Entry | null): Promise<void> {
+  const name = (await listTics()).find((item) => item.id === ticId)?.name ?? 'The other Tic';
+  const isPrivate = handed.private || factsOf(segment(await readThread(ticId))).private;
+  const said = reply?.text.trim() ? reply.text.trim().slice(0, RESULT_CHARS) : 'It stopped before it had an answer. Its chat shows what it did.';
+  await appendEntry(handed.from, {
+    role: 'note',
+    text: `${name} replied to: ${handed.task.slice(0, 200)}\n\n${said}\n\nOpen ${name}’s chat: /tic?tic=${ticId}`,
+    untrusted: true,
+    ...(isPrivate ? { private: true } : {}),
+  });
+}
+
 /** Runs the messages that waited while Tic was busy, in order. Stops at pause, and keeps the rest for later. */
 async function drain(ticId: string): Promise<void> {
   for (;;) {
@@ -186,6 +268,10 @@ async function drain(ticId: string): Promise<void> {
       return head;
     });
     if (!next) return;
+    if (next.handed) {
+      await runHanded(ticId, next.handed, next.text);
+      continue;
+    }
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
     await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}) }, prepared, signal));
@@ -387,6 +473,8 @@ export interface TicView {
   incognito: boolean;
   /** The person's own rules, oldest first. */
   policy: PolicyRule[];
+  /** The last change to memory that can still be taken back, with the time left. Null when none can. */
+  memoryUndo: { token: string; label: string; expiresIn: number } | null;
   /** Tool names a rule can be written for. */
   toolNames: string[];
   /** The reasons given for thumbs-down on morning briefs, passed to the next brief until cleared. */
@@ -412,7 +500,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const current = groups.at(-1) ?? [];
   return {
     tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
-    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences,
+    incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
     // is shown here; earlier ones are listed and read on their own.
@@ -465,10 +553,19 @@ export async function changeSettings(ticId: string, change: TicSettingsChange): 
   return next;
 }
 
-export const forgetMemory = (ticId: string, id: string) => updateState(ticId, (state) => { state.memory = state.memory.filter((item) => item.id !== id); });
+export const forgetMemory = (ticId: string, id: string) => updateState(ticId, (state) => {
+  const item = state.memory.find((entry) => entry.id === id);
+  state.memory = state.memory.filter((entry) => entry.id !== id);
+  if (item) offerUndo(ticId, { kind: 'forgotten', item: { ...item } }, `Forgot “${item.text}”`);
+});
 export const editMemory = (ticId: string, id: string, words: string) => updateState(ticId, (state) => {
   const item = state.memory.find((entry) => entry.id === id);
-  if (item && words.trim()) { item.text = words.trim().slice(0, 2_000); item.origin = 'you'; }
+  if (item && words.trim()) {
+    const before = { ...item };
+    item.text = words.trim().slice(0, 2_000);
+    item.origin = 'you';
+    offerUndo(ticId, { kind: 'edited', id, text: item.text, before }, `Changed to “${item.text}”`);
+  }
 });
 /** The person has read a remembered item and says it is right: from now on it goes into the prompt. */
 export const confirmMemory = (ticId: string, id: string) => updateState(ticId, (state) => {

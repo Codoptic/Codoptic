@@ -11,6 +11,7 @@ import type { SkillWordsShape } from '@/lib/tic/skillFacts';
 import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
+import { UndoNotice } from './UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
@@ -68,6 +69,11 @@ export function nextCheckWords(routines: readonly Routine[], now: number): strin
 /** Tic's own screen: the conversation, the box, approvals, history and the places behind them. Shared by the Mac page and the phone. */
 export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnauthorised, confirm, className = '' }: TicScreenProps) {
   const [picked, setPicked] = useState<string | null>(null);
+  // A link from another Tic's reply (/tic?tic=…) opens that Tic's chat.
+  useEffect(() => {
+    const wanted = new URLSearchParams(window.location.search).get('tic');
+    if (wanted && /^[a-z0-9_-]{1,64}$/i.test(wanted)) setPicked(wanted);
+  }, []);
   const { view, live, error, refresh, act, loadConversation } = useTic(endpoint, picked, onUnauthorised, confirm);
   const [draft, setDraftText] = useState('');
   const draftNow = useRef('');
@@ -299,6 +305,9 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           {entries.length === 0 && nextCheckWords(view.routines, Date.now()) && (
             <p className="shrink-0 px-4 pt-3 text-center text-[15px] leading-6 text-ink-300">{nextCheckWords(view.routines, Date.now())}</p>
           )}
+          <div className="shrink-0 px-4 pt-2 empty:hidden">
+            <UndoNotice undo={view.memoryUndo} onUndo={(token) => void run({ do: 'memory.undo', tic: tic.id, token })} />
+          </div>
           <Conversation
             name={tic.name}
             entries={entries}
@@ -325,6 +334,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
             onSaveSkill={(entryId) => void saveAsSkill(entryId)}
             savingSkill={drafting}
+            onKeepFact={(factId) => void run({ do: 'learned.keep', tic: tic.id, id: factId })}
+            onForgetFact={(factId) => void run({ do: 'learned.forget', tic: tic.id, id: factId })}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}
