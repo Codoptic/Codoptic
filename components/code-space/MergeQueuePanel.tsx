@@ -5,43 +5,52 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { QueueItem, QueueState } from '@/lib/code-space/runtime/mergeQueue';
 
-/** The project's merge queue: copies merged one at a time in this order. Shown only when there is something in it. */
-type Reply = { ok?: boolean; reason?: string; queue?: QueueState; waitingFor?: string; merged?: string[]; held?: string[] };
+/** The project's merge queue: copies merged one at a time in this order, with each copy's checks, approvals and holds. */
+type Progress = { title: string; command?: string } | null;
+type Reply = { ok?: boolean; reason?: string; queue?: QueueState; progress?: Progress; waitingFor?: string; merged?: string[]; held?: string[] };
 
 const WORD: Record<QueueItem['status'], string> = {
   waiting: 'Waiting',
-  running: 'Merging now',
+  running: 'Checking now',
   merged: 'Merged',
   held: 'Held',
   skipped: 'Skipped',
 };
+/** Other parts of the app say the queue changed (a copy was added) by dispatching this event. */
+export const MERGE_QUEUE_CHANGED = 'codoptic-merge-queue-changed';
+const CHECK_NOTE = 'Each check stops after 5 minutes.';
 
 async function ask(projectRoot: string, body: Record<string, unknown>): Promise<Reply> {
   const response = await fetch('/api/code-space/merge-queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectRoot, ...body }) });
   return (await response.json().catch(() => ({ ok: false, reason: 'The queue could not be read. Nothing was changed.' }))) as Reply;
 }
 
-/** Other parts of the app say the queue changed (a copy was added) by dispatching this event. */
-export const MERGE_QUEUE_CHANGED = 'codoptic-merge-queue-changed';
-
 export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   const [queue, setQueue] = useState<QueueState | null>(null);
+  const [progress, setProgress] = useState<Progress>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  // True from the moment a run is asked for until its answer comes back, so the panel shows progress while it goes on.
+  const [running, setRunning] = useState(false);
 
-  const apply = useCallback((reply: Reply) => {
+  const apply = useCallback((reply: Reply, name: string) => {
     if (reply.queue) setQueue(reply.queue);
-    if (reply.reason) setNote(reply.reason);
+    setProgress(reply.progress ?? null);
+    if ((name === 'run' || name === 'all') && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
+    else if (reply.reason) setNote(reply.reason);
     else if (reply.waitingFor) setNote(`The queue waits. ${reply.waitingFor} Nothing was merged.`);
+    else if (name !== 'list') setNote(null);
   }, []);
 
   const act = useCallback(async (name: string, body: Record<string, unknown>) => {
-    setBusy(name);
+    const isRun = name === 'next' || name === 'all';
+    if (name !== 'list') setBusy(name);
+    if (isRun) setRunning(true);
     const reply = await ask(projectRoot, body).catch(() => ({ ok: false, reason: 'Your Mac did not answer. Nothing was changed.' }) as Reply);
-    setBusy(null);
-    if (name === 'run' && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
-    else if (name !== 'list') setNote(reply.reason ?? null);
-    apply(reply);
+    if (name !== 'list') setBusy(null);
+    if (isRun) setRunning(false);
+    apply(reply, name);
   }, [projectRoot, apply]);
 
   useEffect(() => {
@@ -51,10 +60,19 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
     return () => window.removeEventListener(MERGE_QUEUE_CHANGED, again);
   }, [act]);
 
-  const items = queue?.items.filter((item) => item.status !== 'merged') ?? [];
-  const merged = queue?.items.filter((item) => item.status === 'merged') ?? [];
+  // While a check runs, the panel reads the queue again so the running command and its end show.
+  const checking = running || Boolean(progress) || queue?.items.some((item) => item.status === 'running');
+  useEffect(() => {
+    if (!checking) return undefined;
+    const timer = window.setInterval(() => void act('list', { action: 'list' }), 2000);
+    return () => window.clearInterval(timer);
+  }, [checking, act]);
+
   if (!queue || queue.items.length === 0) return null;
+  const items = queue.items.filter((item) => item.status !== 'merged');
+  const merged = queue.items.filter((item) => item.status === 'merged');
   const waiting = items.filter((item) => item.status === 'waiting');
+  const TEXT = 'inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50';
 
   return (
     <section aria-label="Merge queue" className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-200">
@@ -65,6 +83,12 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
         <Button className="min-h-9" disabled={busy !== null || queue.paused || waiting.length === 0} busy={busy === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
         <IconButton icon={queue.paused ? Play : Pause} label={queue.paused ? 'Resume the queue' : 'Pause the queue'} tone="plain" disabled={busy !== null} onClick={() => void act('pause', { action: queue.paused ? 'resume' : 'pause' })} />
       </div>
+      {progress && (
+        <div role="status" className="mt-2 flex flex-wrap items-center gap-2 rounded-md border border-accent-cool/40 px-2.5 py-1.5 text-ink-100">
+          <span className="min-w-0 flex-1 break-words">Checking {progress.title}{progress.command ? `: running ${progress.command}` : ''}. {CHECK_NOTE}</span>
+          <button type="button" className={TEXT} onClick={() => void act('stop', { action: 'stop' })}>Stop</button>
+        </div>
+      )}
       {queue.paused && <p className="mt-1 text-ink-300">Paused. Nothing starts until you resume.</p>}
       {queue.waitingFor && <p className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
       <ol className="mt-2 space-y-1.5">
@@ -85,6 +109,30 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
               {item.status !== 'running' && <IconButton icon={Trash2} label="Remove from the queue" tone="stop" size="sm" disabled={busy !== null} onClick={() => void act('remove', { action: 'remove', id: item.id })} />}
             </div>
             {item.reason && <p className={`mt-1 break-words ${item.status === 'held' ? 'text-warn' : 'text-ink-400'}`}>{item.reason}</p>}
+            {item.failure && item.failure.lines.length > 0 && (
+              <pre className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-ink-950 p-2 font-mono text-[12px] leading-5 text-ink-200">{item.failure.lines.join('\n')}</pre>
+            )}
+            {item.hold === 'approval' && item.pending && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" className={TEXT} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${item.pending}`}</button>
+                <span className="text-ink-400">Runs only this command, once.</span>
+              </div>
+            )}
+            {item.status === 'held' && item.hold === 'checks' && (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" className={TEXT} disabled={busy !== null} onClick={() => void act('retry', { action: 'retry', id: item.id })}>Retry</button>
+                {item.failure && <button type="button" className={TEXT} disabled={busy !== null} onClick={() => void act('agent', { action: 'agent', id: item.id })}>Let the agent fix it</button>}
+                {confirming === item.id ? (
+                  <>
+                    <span className="text-warn">Merge it although its checks fail?</span>
+                    <button type="button" className={`${TEXT} border-warn text-warn`} disabled={busy !== null} onClick={() => { setConfirming(null); void act('merge_anyway', { action: 'merge_anyway', id: item.id }); }}>Yes, merge anyway</button>
+                    <button type="button" className={TEXT} onClick={() => setConfirming(null)}>Cancel</button>
+                  </>
+                ) : (
+                  <button type="button" className={TEXT} disabled={busy !== null} onClick={() => setConfirming(item.id)}>Merge anyway</button>
+                )}
+              </div>
+            )}
           </li>
         ))}
       </ol>

@@ -5,6 +5,8 @@ import path from 'node:path';
 import { isSafePlanPath, planSteps, readPlanVersions, describePlanChanges } from '@/lib/code-space/runtime/planVersions';
 import { folderOfRun, readRunRecord, type RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { copyInUse, deleteSessionCopy, mergeSessionCopy, sessionCopyStatus } from '@/lib/code-space/runtime/sessionCopy';
+import { addToQueue } from '@/lib/code-space/runtime/mergeQueue';
+import { projectIdOf } from './projectId';
 import { continueSession, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { redactSecretText } from '@/lib/security/secrets';
 import { isLive } from './inbox';
@@ -83,17 +85,24 @@ export async function copyOf(runId: string): Promise<CopyView | null> {
   const home = await copyHome(runId);
   if ('code' in home) return null;
   const status = sessionCopyStatus(home.root, home.sessionId);
-  return status ? { branch: status.branch, into: status.from, folder: status.folderKept, files: status.changes.map(({ file, added, deleted }) => ({ path: file, added, removed: deleted })) } : null;
+  return status ? { branch: status.branch, into: status.from, folder: status.folderKept, files: status.changes.map(({ file, added, deleted }) => ({ path: file, added, removed: deleted })), projectId: projectIdOf(home.root), sessionId: home.sessionId } : null;
 }
 
-export async function settleCopy(runId: string, to: 'merge' | 'delete', force = false): Promise<ActResult> {
+export async function settleCopy(runId: string, to: 'merge' | 'delete' | 'queue', force = false): Promise<ActResult> {
   const home = await copyHome(runId);
   if ('code' in home) return { ok: false, ...home };
   // A run still working in the copy keeps it: its files must not go from under it.
   if (await copyInUse(home.root, home.sessionId)) return { ok: false, code: 'busy', said: 'A run is still working in this copy. Wait for it, or stop it first.' };
+  if (to === 'queue') {
+    const queued = addToQueue(home.root, home.sessionId);
+    return queued.ok ? { ok: true, said: 'Added to the merge queue. It merges in order, after its checks pass.' } : { ok: false, code: 'not_possible', said: queued.reason };
+  }
   if (to === 'merge') {
-    const merged = mergeSessionCopy(home.root, home.sessionId);
-    return merged.ok ? { ok: true, said: `Merged into ${merged.into}.` } : { ok: false, code: merged.conflicts?.length ? 'conflict' : 'not_possible', said: merged.reason };
+    // A conflict is held open for the conflict screen (on the phone or the Mac), so nothing is undone and the folder is not changed yet.
+    const merged = mergeSessionCopy(home.root, home.sessionId, { keepOnConflict: true });
+    if (merged.ok) return { ok: true, said: `Merged into ${merged.into}.` };
+    if (merged.open) return { ok: false, code: 'conflict', said: merged.reason };
+    return { ok: false, code: 'not_possible', said: merged.reason };
   }
   const deleted = deleteSessionCopy(home.root, home.sessionId, { force });
   if (deleted.ok) return { ok: true, said: `Deleted the copy. Branch ${deleted.branchKept} keeps the work.` };

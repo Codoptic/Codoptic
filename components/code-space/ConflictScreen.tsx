@@ -55,6 +55,8 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   const [preview, setPreview] = useState<Reply['preview'] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  // Files saved on this screen, so the agent warning can say how many of the person's choices it will not use.
+  const [settled, setSettled] = useState<string[]>([]);
 
   const apply = useCallback((next: Reply) => {
     setReply(next);
@@ -106,6 +108,7 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
       setChoices((all) => ({ ...all, [file.path]: [] }));
       setNote(next.reason ?? `${file.path} changed on disk, so it was reloaded. Nothing was overwritten.`);
     } else if (next.ok) {
+      setSettled((done) => (done.includes(file.path) ? done : [...done, file.path]));
       setChoices((all) => ({ ...all, [file.path]: [] }));
       setPreview(null);
       setNote(null);
@@ -135,6 +138,12 @@ export function ConflictScreen({ projectRoot, target, title, onClose, onMerged }
   };
 
   const agent = async () => {
+    // The agent starts from the branch, so the choices made on this screen are not carried over. Say so before it goes.
+    const count = settled.length;
+    const warning = count > 0
+      ? `The agent starts from the branch. The ${count} file${count === 1 ? '' : 's'} you settled here ${count === 1 ? 'is' : 'are'} not used. Send the rest to the agent anyway?`
+      : 'The agent resolves the remaining conflicts from the branch. Send them to the agent?';
+    if (!window.confirm(warning)) return;
     const next = await run('agent', { action: 'agent' });
     if (next.ok) onMerged(next.note ?? 'Sent to the conversation.');
     else setNote(next.reason ?? 'Nothing was sent.');

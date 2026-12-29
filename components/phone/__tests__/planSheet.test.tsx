@@ -60,7 +60,12 @@ describe('CopySheet', () => {
     await press('Merge into main');
     expect(document.body.textContent).toContain('These files conflict: a.txt.');
     answer = { ok: true, said: 'Started.' };
+    // The choices made on the phone are not used by the agent, so it asks first.
+    window.confirm = vi.fn().mockReturnValueOnce(false).mockReturnValueOnce(true);
     await press('Let the agent solve it');
+    expect(bodies).toHaveLength(1);
+    await press('Let the agent solve it');
+    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Choices made on this phone are not used'));
     expect(bodies[1]).toMatchObject({ do: 'say', mode: 'code', text: expect.stringContaining('Merge the branch main into this branch') });
   });
 
