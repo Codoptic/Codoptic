@@ -2,10 +2,11 @@
 
 import { fixRefusal, fixTarget } from '@/lib/state/fixResult';
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { AlertTriangle, Layers, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Layers, Square, Wand2, X } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
+import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { useDiagramStore } from '@/lib/state/store';
 import { compile } from '@/lib/dsl/compiler';
 import { splitDiagramIntoLayers } from '@/lib/agent/planning/splitLayer';
@@ -50,6 +51,15 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
   const [fixStage, setFixStage] = useState('');
   const [fixError, setFixError] = useState<string | null>(null);
   const [splitting, setSplitting] = useState(false);
+  const [takingAWhile, setTakingAWhile] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    setTakingAWhile(false);
+    if (!fixing) return;
+    const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
+    return () => clearTimeout(timer);
+  }, [fixing, fixStage]);
 
   const showSplitLayer = isComplexityError(errors);
   const title = showSplitLayer
@@ -68,6 +78,8 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
     // flushSync forces React to paint the loading state before any async work.
     // Without this, React 18 automatic batching merges setFixing(true) and
     // setFixing(false) into a single paint so the animation never appears.
+    const ac = new AbortController();
+    abortRef.current = ac;
     flushSync(() => {
       setFixing(true);
       setFixError(null);
@@ -87,6 +99,7 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
           endpoint: provider.endpoint || undefined,
           dsl,
         }),
+        signal: ac.signal,
       });
 
       if (!res.ok || !res.body) {
@@ -145,9 +158,15 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
         flushSync(() => setFixError(msg));
       }
     } finally {
+      abortRef.current = null;
       setFixing(false);
       setFixStage('');
+      setTakingAWhile(false);
     }
+  };
+
+  const onStopFix = () => {
+    abortRef.current?.abort();
   };
 
   const onSplitLayer = () => {
@@ -237,6 +256,9 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
                   {fixStage || 'Working…'}
                 </div>
               </div>
+              {takingAWhile && (
+                <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>
+              )}
             </div>
           )}
 
@@ -264,6 +286,9 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
           <Button tone="go" filled icon={Wand2} busy={fixing} onClick={onAiFix} disabled={splitting || !dsl.trim()}>
             {fixing ? 'Fixing…' : 'AI Fix'}
           </Button>
+          {fixing && (
+            <IconButton icon={Square} label="Stop AI Fix" tip="Stop AI Fix" tone="stop" onClick={onStopFix} />
+          )}
           <IconButton icon={X} label="Dismiss error" tone="plain" size="sm" onClick={onDismiss} disabled={fixing || splitting} />
         </div>
       </div>

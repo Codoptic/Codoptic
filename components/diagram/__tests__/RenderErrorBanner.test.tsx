@@ -1,6 +1,6 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { compile } from '@/lib/dsl/compiler';
 import { useDiagramStore } from '@/lib/state/store';
 import { RenderErrorBanner } from '../RenderErrorBanner';
@@ -15,6 +15,8 @@ afterEach(() => {
   container?.remove();
   root = null;
   container = null;
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe('RenderErrorBanner', () => {
@@ -30,5 +32,25 @@ describe('RenderErrorBanner', () => {
     expect(split?.getAttribute('aria-label')).toBe('Split Layer');
     expect(split?.textContent?.trim()).toBe('');
     expect(container.textContent).toContain('AI Fix');
+  });
+
+  it('says AI Fix is taking a while after 45 seconds and leaves Stop available', async () => {
+    const dsl = 'node Session';
+    useDiagramStore.setState({ dslText: dsl, diagram: compile(dsl) });
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'content-type': 'text/event-stream' } })));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    vi.useFakeTimers();
+    act(() => root!.render(<RenderErrorBanner errors={['Parse error']} onDismiss={() => undefined} />));
+    const fix = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'AI Fix');
+    expect(fix).toBeTruthy();
+    await act(async () => { fix!.click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(container.textContent).toContain('Fixing');
+    expect(container.textContent).not.toContain('taking a while');
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_100); });
+    expect(container.textContent).toContain('The model is taking a while');
+    expect(Array.from(container.querySelectorAll('button')).some((button) => button.getAttribute('aria-label') === 'Stop AI Fix' || button.textContent?.trim() === 'Stop')).toBe(true);
   });
 });
