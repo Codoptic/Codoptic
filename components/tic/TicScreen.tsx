@@ -11,7 +11,7 @@ import type { SkillWordsShape } from '@/lib/tic/skillFacts';
 import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
-import { UndoNotice } from './UndoNotice';
+import { UndoNotice } from '@/components/ui/UndoNotice';
 import { useAttachDraft, type Stage } from './attachDraft';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
