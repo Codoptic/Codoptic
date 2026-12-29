@@ -33,13 +33,14 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
-  // True from the moment a run is asked for until its answer comes back, so the panel shows progress while it goes on.
-  const [running, setRunning] = useState(false);
+  // Which run was asked for, until its answer comes back. Kept apart from `busy`: a run takes minutes, and pausing it, taking a
+  // copy out or changing the order has to stay possible meanwhile.
+  const [running, setRunning] = useState<'next' | 'all' | null>(null);
 
   const apply = useCallback((reply: Reply, name: string) => {
     if (reply.queue) setQueue(reply.queue);
     setProgress(reply.progress ?? null);
-    if ((name === 'run' || name === 'all') && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
+    if ((name === 'next' || name === 'all') && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
     else if (reply.reason) setNote(reply.reason);
     else if (reply.waitingFor) setNote(`The queue waits. ${reply.waitingFor} Nothing was merged.`);
     else if (name !== 'list') setNote(null);
@@ -47,11 +48,11 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
 
   const act = useCallback(async (name: string, body: Record<string, unknown>) => {
     const isRun = name === 'next' || name === 'all';
-    if (name !== 'list') setBusy(name);
-    if (isRun) setRunning(true);
+    if (isRun) setRunning(name);
+    else if (name !== 'list') setBusy(name);
     const reply = await ask(projectRoot, body).catch(() => ({ ok: false, reason: 'Your Mac did not answer. Nothing was changed.' }) as Reply);
-    if (name !== 'list') setBusy(null);
-    if (isRun) setRunning(false);
+    if (isRun) setRunning(null);
+    else if (name !== 'list') setBusy(null);
     apply(reply, name);
   }, [projectRoot, apply]);
 
@@ -63,7 +64,7 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   }, [act]);
 
   // While a check runs, the panel reads the queue again so the running command and its end show.
-  const checking = running || Boolean(progress) || queue?.items.some((item) => item.status === 'running');
+  const checking = running !== null || Boolean(progress) || queue?.items.some((item) => item.status === 'running');
   useEffect(() => {
     if (!checking) return undefined;
     const timer = window.setInterval(() => void act('list', { action: 'list' }), 2000);
@@ -73,6 +74,8 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
   if (!queue || queue.items.length === 0) return null;
   const items = queue.items.filter((item) => item.status !== 'merged');
   const merged = queue.items.filter((item) => item.status === 'merged');
+  // A run started from another window or the phone counts too.
+  const going = Boolean(checking);
   const waiting = items.filter((item) => item.status === 'waiting');
   const TEXT = 'inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50';
 
@@ -81,8 +84,8 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Workflow size={16} aria-hidden className="shrink-0 text-accent-cool" />
         <p className="mr-auto font-medium text-ink-100">Merge queue</p>
-        <Button icon={Play} tone="go" filled className="min-h-9" disabled={busy !== null || queue.paused || waiting.length === 0} busy={busy === 'next'} onClick={() => void act('next', { action: 'run', mode: 'next' })}>Merge next</Button>
-        <Button className="min-h-9" disabled={busy !== null || queue.paused || waiting.length === 0} busy={busy === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
+        <Button icon={Play} tone="go" filled className="min-h-9" disabled={going || busy !== null || queue.paused || waiting.length === 0} busy={running === 'next'} onClick={() => void act('next', { action: 'run', mode: 'next' })}>Merge next</Button>
+        <Button className="min-h-9" disabled={going || busy !== null || queue.paused || waiting.length === 0} busy={running === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
         <IconButton icon={queue.paused ? Play : Pause} label={queue.paused ? 'Resume the queue' : 'Pause the queue'} tone="plain" disabled={busy !== null} onClick={() => void act('pause', { action: queue.paused ? 'resume' : 'pause' })} />
       </div>
       {progress && (
