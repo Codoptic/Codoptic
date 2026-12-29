@@ -390,8 +390,8 @@ export function FixPanel({ onFixApplied }: Props) {
                       <label key={opt.label} className="ui-target flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-ink-850 has-[:checked]:bg-accent/15">
                         <input type={q.allow_multiple ? 'checkbox' : 'radio'} name={q.id} checked={ans.selected.has(opt.label)} onChange={() => toggleOption(q.id, opt.label, q.allow_multiple)} className="mt-0.5 h-4 w-4 shrink-0 accent-[rgb(var(--accent))]" />
                         <span className="min-w-0">
-                          <span className="block text-ink-100">{opt.label}</span>
-                          {opt.description && <span className="block text-ink-400">{opt.description}</span>}
+                          <MarkdownRenderer markdown={opt.label} className="text-ink-100" contentClassName="text-sm leading-6" />
+                          {opt.description && <MarkdownRenderer markdown={opt.description} className="text-ink-400" contentClassName="text-[13px] leading-5" />}
                         </span>
                       </label>
                     ))}

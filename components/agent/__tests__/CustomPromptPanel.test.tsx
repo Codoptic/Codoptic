@@ -75,7 +75,7 @@ describe('CustomPromptPanel', () => {
           id: 'q1',
           question: 'Who uses `login`?',
           rationale: 'The **actors** change the diagram.',
-          options: [{ label: 'A person', description: 'Someone using the app' }],
+          options: [{ label: 'A **person**', description: 'Someone using `login`' }],
           allow_multiple: false,
         }],
       },
@@ -90,8 +90,9 @@ describe('CustomPromptPanel', () => {
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['signs in', 'actors']);
-    expect(container.querySelector('code')?.textContent).toBe('login');
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['signs in', 'actors', 'person']);
+    expect([...container.querySelectorAll('code')].map((node) => node.textContent)).toEqual(['login', 'login']);
     expect(container.textContent).not.toContain('**signs in**');
+    expect(container.textContent).not.toContain('**person**');
   });
 });

@@ -55,7 +55,7 @@ describe('FixPanel', () => {
           id: 'q1',
           question: 'Which `session` store?',
           rationale: 'The **store** changes the diagram.',
-          options: [{ label: 'Memory', description: 'Keep it in process' }],
+          options: [{ label: 'In **memory**', description: 'Keep it in `process`' }],
           allow_multiple: false,
         }],
       },
@@ -67,8 +67,9 @@ describe('FixPanel', () => {
     await act(async () => {
       root!.render(<FixPanel onFixApplied={() => undefined} />);
     });
-    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['login', 'store']);
-    expect(container.querySelector('code')?.textContent).toBe('session');
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['login', 'store', 'memory']);
+    expect([...container.querySelectorAll('code')].map((node) => node.textContent)).toEqual(['session', 'process']);
     expect(container.textContent).not.toContain('**login**');
+    expect(container.textContent).not.toContain('**memory**');
   });
 });

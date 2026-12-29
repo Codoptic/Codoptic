@@ -632,10 +632,10 @@ export function CustomPromptPanel({
                             >
                               {selected ? '✓' : ''}
                             </span>
-                            <span className="text-ink-100">{opt.label}</span>
+                            <MarkdownRenderer markdown={opt.label} className="text-ink-100" contentClassName="text-sm leading-6" />
                             {opt.recommended && <span className="ml-auto rounded-sm bg-accent/15 px-1.5 text-[13px] text-accent">Suggested</span>}
                           </span>
-                          <span className="mt-1 block pl-6 text-[13px] text-ink-400">{opt.description}</span>
+                          <MarkdownRenderer markdown={opt.description} className="mt-1 pl-6 text-ink-400" contentClassName="text-[13px] leading-5" />
                         </button>
                       );
                     })}
