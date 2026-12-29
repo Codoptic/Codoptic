@@ -18,8 +18,23 @@ export function slackLiteral(heading: string, exact: string): string {
   return `*${escapeSlack(heading)}*\n${fence}\n${escapeSlack(exact)}\n${fence}`;
 }
 
+/** An allow-listed HTML tag (see lib/markdown/html.ts) drawn as Slack markup. Tags with no Slack form keep their words. */
+interface HtmlElement { type: 'htmlElement'; data?: { hName?: unknown }; children?: unknown[] }
+
+function htmlInline(node: HtmlElement): string {
+  const inner = inline((node.children ?? []) as PhrasingContent[]);
+  switch (String(node.data?.hName ?? '')) {
+    case 'b': return inner ? `*${inner}*` : '';
+    case 'i': return inner ? `_${inner}_` : '';
+    case 's': return inner ? `~${inner}~` : '';
+    case 'kbd': return inner ? `\`${inner}\`` : '';
+    default: return inner;
+  }
+}
+
 function inline(nodes: PhrasingContent[]): string {
   return nodes.map((node): string => {
+    if ((node as { type: string }).type === 'htmlElement') return htmlInline(node as unknown as HtmlElement);
     switch (node.type) {
       case 'text': case 'html': return escapeSlack(node.value);
       case 'break': return '\n';
@@ -60,7 +75,17 @@ function codeText(node: Code): string {
 
 const fenced = (code: string) => `\`\`\`\n${escapeSlack(code)}\n\`\`\``;
 
+/** A block-level allow-listed tag: a details block is its summary in bold, then its body. */
+function htmlBlock(node: HtmlElement, depth: number): string {
+  const tag = String(node.data?.hName ?? '');
+  const children = (node.children ?? []) as RootContent[];
+  if (tag === 'summary') return `*${children.map((child) => (child.type === 'paragraph' ? blockText(child, depth) : inline([child as PhrasingContent]))).join('')}*`;
+  if (tag === 'details') return children.map((child) => blockText(child, depth)).filter(Boolean).join('\n\n');
+  return htmlInline(node);
+}
+
 function blockText(node: RootContent, depth: number): string {
+  if ((node as { type: string }).type === 'htmlElement') return htmlBlock(node as unknown as HtmlElement, depth);
   switch (node.type) {
     case 'paragraph': return inline(node.children);
     case 'heading': return `*${inline(node.children)}*`;
