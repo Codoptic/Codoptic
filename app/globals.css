@@ -319,7 +319,8 @@ input {
     display: none;
   }
 }
-@container (max-width: 326px) {
+/* The day's tokens go before Send is pushed out of the box. */
+@container (max-width: 440px) {
   .ui-fit-extra {
     display: none;
   }

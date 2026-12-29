@@ -47,6 +47,9 @@ const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; c
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
 ];
 
+/** On a phone these two are under More, so the other places keep room for a finger. */
+const UNDER_MORE: Mode[] = ['analytics', 'settings'];
+
 const ITEM = 'flex shrink-0 flex-col items-center justify-center gap-0.5 rounded-lg text-[13px] leading-[18px] transition-colors duration-150';
 
 /** Where you are and the other places: a rail on the left, or a bar along the bottom edge of a phone. */
@@ -73,6 +76,10 @@ export function ModeToggle() {
     if (pathname !== href) router.push(href);
   };
 
+  // The address says where you are; the stored mode catches up a moment later.
+  const isActive = (place: (typeof PLACES)[number]) => (Object.values(MODE_ROUTES).includes(pathname) ? place.covers.some((id) => MODE_ROUTES[id] === pathname) : place.covers.includes(mode));
+  const hidden = PLACES.filter((place) => UNDER_MORE.includes(place.id));
+
   return (
     <nav
       aria-label="Main"
@@ -82,10 +89,9 @@ export function ModeToggle() {
         <Image alt="" src={logo} className="h-8 w-8 rounded-md bg-black object-contain" priority />
       </Link>
       {PLACES.map((place) => {
-        // The address says where you are; the stored mode catches up a moment later.
-        const active = Object.values(MODE_ROUTES).includes(pathname) ? place.covers.some((id) => MODE_ROUTES[id] === pathname) : place.covers.includes(mode);
+        const active = isActive(place);
         return (
-          <Tooltip key={place.id} text={place.hint} side="right" className="flex-1 md:flex-none">
+          <Tooltip key={place.id} text={place.hint} side="right" className={UNDER_MORE.includes(place.id) ? 'hidden md:flex md:flex-none' : 'flex-1 md:flex-none'}>
             <button
               type="button"
               onClick={() => go(place.id)}
@@ -117,11 +123,12 @@ export function ModeToggle() {
           label="More"
           side="top"
           items={[
+            ...hidden.map((place) => ({ id: place.id, label: place.label, hint: place.hint, icon: place.icon, onSelect: () => go(place.id) })),
             { id: 'search', label: 'Search actions', hint: 'Pages, files and conversations', icon: Search, tone: 'go', disabled: !openPalette, onSelect: () => openPalette?.() },
             { id: 'theme', label: `Use the ${next} theme`, icon: ThemeIcon, onSelect: () => setTheme(next) },
           ]}
           trigger={(props) => (
-            <button {...props} type="button" className={`${ITEM} h-12 w-full text-ink-400`}>
+            <button {...props} type="button" className={`${ITEM} h-12 w-full ${hidden.some(isActive) ? 'bg-accent/15 font-semibold text-accent' : 'text-ink-400'}`}>
               <Ellipsis size={20} strokeWidth={1.8} aria-hidden />
               More
             </button>
