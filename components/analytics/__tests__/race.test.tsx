@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { describe, expect, it, vi } from 'vitest';
+import { AnalyticsStage } from '../AnalyticsStage';
 import { buildSampleReport } from '../sample';
+import type { AnalyticsTheme } from '../themes';
 import { raceDayAt, raceDayCorners, raceGeo, raceHeight } from '../themes/race';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /** Lap Race: every day's tile lies inside the stage at a phone's width and at a desktop's, for each range the page offers. */
 const RANGES = [7, 30, 90, 365];
@@ -51,5 +57,17 @@ describe('Lap Race geometry', () => {
       expect(c.x).toBeGreaterThanOrEqual(0);
       expect(c.y).toBeLessThanOrEqual(h);
     }
+  });
+
+  it.each([[330, true], [1034, false]])('uses the phone layout by the room it has, not by the page it is on (%i px)', (width, expected) => {
+    const spy = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(width);
+    const seen: boolean[] = [];
+    const theme = { id: 'race', name: 'Lap Race', Stage: ({ phone }: { phone: boolean }) => { seen.push(phone); return null; } } as unknown as AnalyticsTheme;
+    const box = document.createElement('div');
+    const root = createRoot(box);
+    act(() => root.render(<AnalyticsStage report={buildSampleReport({ days: 30 })} theme={theme} dark phone={false} reduced rangeWord="in the last 30 days" />));
+    expect(seen.at(-1)).toBe(expected);
+    act(() => root.unmount());
+    spy.mockRestore();
   });
 });

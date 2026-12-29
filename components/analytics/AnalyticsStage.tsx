@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Play } from 'lucide-react';
 import type { UsageReport } from '@/lib/analytics/types';
 import { IconButton } from '@/components/ui';
@@ -18,6 +18,9 @@ export interface StageViewProps {
   rangeWord: string;
 }
 
+/** Below this width a picture needs its phone layout, whichever page it is on: Lap Race's standings left no room for the track beside them. */
+const COMPACT_BELOW = 560;
+
 /**
  * The big picture at the top of the page. The theme draws it; this frame adds the replay button, the arrow keys (so the day under the
  * picture can be read without a pointer) and a readout that always says what is picked, so no figure is only on hover.
@@ -25,8 +28,22 @@ export interface StageViewProps {
 export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord }: StageViewProps) {
   const [picked, setPicked] = useState<number | null>(null);
   const [replayToken, setReplayToken] = useState(0);
+  const frame = useRef<HTMLDivElement | null>(null);
+  const [narrow, setNarrow] = useState(false);
   const Stage = theme.Stage;
   const day = picked === null ? null : report.days[picked] ?? null;
+
+  // The room the picture has decides its layout, so a narrow window or a phone on the full page gets the layout made for it.
+  useEffect(() => {
+    const el = frame.current;
+    if (!el) return;
+    const measure = () => setNarrow(el.clientWidth > 0 && el.clientWidth < COMPACT_BELOW);
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(el);
+    return () => watch.disconnect();
+  }, []);
 
   const moveBy = (step: number) => {
     if (report.days.length === 0) return;
@@ -57,8 +74,8 @@ export function AnalyticsStage({ report, theme, dark, phone, reduced, rangeWord 
         </h3>
         <IconButton icon={Play} label="Play again" tip="Play the picture again" onClick={() => setReplayToken((n) => n + 1)} />
       </div>
-      <div onKeyDown={onKey} className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 p-2">
-        <Stage report={report} dark={dark} reduced={reduced} phone={phone} picked={picked} onPick={setPicked} replayToken={replayToken} />
+      <div ref={frame} onKeyDown={onKey} className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 p-2">
+        <Stage report={report} dark={dark} reduced={reduced} phone={phone || narrow} picked={picked} onPick={setPicked} replayToken={replayToken} />
       </div>
       <p className="text-sm text-ink-200" aria-live="polite">
         {summaryLine(report, rangeWord)}
