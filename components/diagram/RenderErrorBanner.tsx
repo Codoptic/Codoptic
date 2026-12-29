@@ -251,16 +251,15 @@ export function RenderErrorBanner({ errors, onDismiss }: Props) {
         <div className="flex flex-shrink-0 items-center gap-2">
           {/* Split Layer — only shown for complexity / ELK errors, not plain syntax errors */}
           {showSplitLayer && (
-            <Button
-              tone="warn"
+            <IconButton
               icon={Layers}
+              label="Split Layer"
+              tip="Split this diagram into smaller sub-layers within the complexity limit"
+              tone="warn"
               busy={splitting}
               onClick={onSplitLayer}
               disabled={fixing || !diagram}
-              title="Split this diagram into smaller sub-layers within the complexity limit"
-            >
-              {splitting ? 'Splitting…' : 'Split Layer'}
-            </Button>
+            />
           )}
           <Button tone="go" filled icon={Wand2} busy={fixing} onClick={onAiFix} disabled={splitting || !dsl.trim()}>
             {fixing ? 'Fixing…' : 'AI Fix'}
