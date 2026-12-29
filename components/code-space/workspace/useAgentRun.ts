@@ -50,6 +50,8 @@ export interface UseAgentRunParams {
   sessions: CodeSpaceAgentSession[];
   /** Session the user is looking at: Stop and steer target a reattached run through it. */
   activeSessionId: string | null;
+  /** Other conversations on screen (the split view's second pane). Their streams stay open like the active one's. */
+  shownSessionIds?: string[];
   getProject: (projectId: string | null) => CodeSpaceProject | null;
   setActiveSessionId: (id: string) => void;
   setPendingDiffs: Dispatch<SetStateAction<CodeSpacePendingDiff[]>>;
@@ -255,12 +257,13 @@ export function useAgentRun(params: UseAgentRunParams) {
   const balance = useCallback((turn = false) => {
     const runs = () => [...runsRef.current.values()].sort((a, b) => a.since - b.since);
     const onScreen = paramsRef.current.activeSessionId;
+    const shownIds = new Set([...(onScreen ? [onScreen] : []), ...(paramsRef.current.shownSessionIds ?? [])]);
     const unpark = (run: ActiveRun) => {
       const cursor = paramsRef.current.sessionStore.sessionsRef.current.find((item) => item.id === run.sessionId)?.runCursor;
       followRun(run.sessionId, run.runId!, String(cursor?.runId === run.runId ? cursor!.sequence : 0));
     };
     const parkOne = (): boolean => {
-      const run = runs().find((item) => !item.parked && item.sessionId !== onScreen && item.runId && item.resumable);
+      const run = runs().find((item) => !item.parked && !shownIds.has(item.sessionId) && item.runId && item.resumable);
       if (!run) return false;
       run.parked = true;
       run.since = Date.now();
@@ -268,8 +271,10 @@ export function useAgentRun(params: UseAgentRunParams) {
       return true;
     };
     const open = () => runs().filter((run) => !run.parked).length;
-    const shown = onScreen ? runsRef.current.get(onScreen) : undefined;
-    if (shown?.parked) unpark(shown);
+    for (const id of shownIds) {
+      const shown = runsRef.current.get(id);
+      if (shown?.parked) unpark(shown);
+    }
     if (turn && open() >= MAX_STREAMS && runs().some((run) => run.parked)) {
       const waiting = runs().find((run) => run.parked)!;
       if (parkOne()) unpark(waiting);
@@ -281,7 +286,8 @@ export function useAgentRun(params: UseAgentRunParams) {
     balanceRef.current = balance;
   });
   const onScreenId = params.activeSessionId;
-  useEffect(() => balance(), [onScreenId, balance]);
+  const shownKey = (params.shownSessionIds ?? []).join(',');
+  useEffect(() => balance(), [onScreenId, shownKey, balance]);
   useEffect(() => {
     const timer = setInterval(() => balance(true), CATCH_UP_MS);
     return () => clearInterval(timer);
@@ -720,6 +726,9 @@ export function useAgentRun(params: UseAgentRunParams) {
     runningSessionIds,
     terminalStream,
     pendingApprovals: (onScreenId && approvals[onScreenId]) || NO_APPROVALS,
+    /** Another conversation's pending approvals and running state, for a pane that is not the active one. */
+    approvalsFor: (sessionId: string | null | undefined) => (sessionId && approvals[sessionId]) || NO_APPROVALS,
+    isRunningFor: (sessionId: string | null | undefined) => !!sessionId && runningSessionIds.includes(sessionId),
     setPendingApprovals,
     connection: (onScreenId && connections[onScreenId]) || null,
     handleRunAgent,

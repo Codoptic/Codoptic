@@ -5,7 +5,7 @@ import { CheckLine } from './CheckLine';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type SetStateAction } from 'react';
 import { conversationFileName, conversationJson, conversationMarkdown } from '@/lib/code-space/transcript';
 import { downloadTextFile } from '@/lib/export/download';
-import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Columns2, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -134,6 +134,10 @@ interface AgentPanelProps {
   /** Shown in the header: how to reach the panes on either side. Left out when that pane is already open. */
   onShowSessions?: () => void;
   onShowWork?: () => void;
+  /** Split view: this conversation is the active pane. Only the active pane answers the window-level shortcuts. */
+  paneActive?: boolean;
+  /** Split view: opens another conversation beside this one. */
+  onOpenBeside?: () => void;
   onShowChanges?: () => void;
   onShowTasks?: () => void;
   onShowDetails?: () => void;
@@ -529,6 +533,8 @@ export function AgentPanel({
   onDiffDecision,
   onShowSessions,
   onShowWork,
+  paneActive = true,
+  onOpenBeside,
   onShowChanges,
   onShowTasks,
   onShowDetails,
@@ -642,7 +648,7 @@ export function AgentPanel({
   const slashLoaded = !projectRootPath || slashCatalog?.rootPath === projectRootPath;
   // Palette: each slash command the picker offers can be used from the palette too (it fills the prompt, as the picker does).
   useRegisterPaletteCommands(() =>
-    slashCommands.map((command) => ({
+    !paneActive ? [] : slashCommands.map((command) => ({
       id: `code:slash:${command.name}`,
       title: `Use slash command /${command.name}`,
       group: 'Slash commands',
@@ -653,6 +659,7 @@ export function AgentPanel({
   // Option+V starts speaking and, pressed again, writes it down.
   const voiceKey = voice.state === 'idle' ? voice.start : voice.state === 'listening' ? voice.finish : null;
   useEffect(() => {
+    if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.code !== 'KeyV' || !event.altKey || event.metaKey || event.ctrlKey || event.repeat || !voiceKey) return;
       event.preventDefault();
@@ -660,10 +667,11 @@ export function AgentPanel({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [voiceKey]);
+  }, [voiceKey, paneActive]);
   // Esc stops a running agent. Two Escapes in a row, when nothing is running, open the rewind question.
   const lastEscape = useRef(0);
   useEffect(() => {
+    if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.repeat || event.metaKey || event.ctrlKey || event.altKey) return;
       if (commandDialog || document.querySelector('dialog[open]') || document.querySelector('[role="listbox"]')) return;
@@ -683,9 +691,10 @@ export function AgentPanel({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [askStop, commandDialog, isRunning, session?.messages]);
+  }, [askStop, commandDialog, isRunning, session?.messages, paneActive]);
   // Ctrl+B sends the command this run is waiting on to the background, as Claude Code does.
   useEffect(() => {
+    if (!paneActive) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key.toLowerCase() !== 'b' || !event.ctrlKey || event.metaKey || event.altKey || event.repeat || !isRunning) return;
       const runId = session?.runCursor?.runId;
@@ -695,7 +704,7 @@ export function AgentPanel({
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [isRunning, session?.runCursor?.runId]);
+  }, [isRunning, session?.runCursor?.runId, paneActive]);
   // Only offered where they work: /review is a message of its own, and /goal stands among the commands in front, once.
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
@@ -1238,6 +1247,7 @@ export function AgentPanel({
       <DropCover over={drop.over} label="Drop files or pictures to attach" />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
+        {onOpenBeside && <IconButton icon={Columns2} label="Open a conversation beside this one" side="bottom" onClick={onOpenBeside} />}
         <h1 className="flex min-w-0 flex-1 text-sm font-semibold text-ink-100">
           {session && renamingId === session.id && onFinishRename ? (
             <RenameField label="Conversation name" value={session.title} className="max-w-xs" onDone={(title) => onFinishRename(session, title)} />
