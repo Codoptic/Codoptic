@@ -1,5 +1,6 @@
 'use client';
 
+import { EFFORT_ON, effortChoices, effortFromSavedThinking, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { type OnMount } from '@monaco-editor/react';
@@ -139,14 +140,21 @@ export function CodeSpaceWorkspace() {
   /** The conversation being renamed in place, on its row or in the header. */
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [executionPolicy, setExecutionPolicy] = useState<CodeSpaceExecutionPolicy>(DEFAULT_CODE_SPACE_EXECUTION_POLICY);
-  const [thinkingOn, setThinkingOn] = useState(false);
-  // A local model's own setting is the same one, kept with the model.
-  const thinking = provider.provider === 'local' ? provider.localThinking ?? true : thinkingOn;
-  const changeThinking = (on: boolean) => {
-    if (provider.provider === 'local') return setProvider({ localThinking: on });
-    setThinkingOn(on);
-    writeCodeSpacePreferences({ thinking: on });
+  const [effortLevel, setEffortLevel] = useState<EffortLevel>('off');
+  // The last level that was on: `/thinking on` and the Thinking switch go back to it.
+  const lastOnEffort = useRef<EffortLevel>(EFFORT_ON);
+  // The levels this model takes. A local model keeps its own on/off setting, which is the same switch.
+  const effortModel = providerUsesCustomModel(provider.provider) ? provider.customModel ?? provider.model : provider.model;
+  const effortOffered = effortChoices(provider.provider, effortModel ?? '');
+  const effortWanted: EffortLevel = provider.provider === 'local' ? (provider.localThinking ?? true ? EFFORT_ON : 'off') : effortLevel;
+  const effort: EffortLevel = fitEffort(effortWanted, effortOffered) ?? 'off';
+  const changeEffort = (level: EffortLevel) => {
+    if (level !== 'off') lastOnEffort.current = level;
+    if (provider.provider === 'local') return setProvider({ localThinking: level !== 'off' });
+    setEffortLevel(level);
+    writeCodeSpacePreferences({ effort: level, thinking: level !== 'off' });
   };
+  const changeThinking = (on: boolean) => changeEffort(on ? lastOnEffort.current : 'off');
 
   const editorRef = useRef<Monaco.editor.IStandaloneCodeEditor | null>(null);
   const monacoRef = useRef<Parameters<OnMount>[1] | null>(null);
@@ -337,7 +345,8 @@ export function CodeSpaceWorkspace() {
     provider,
     diffConfirmation,
     executionPolicyRef,
-    thinking,
+    thinking: effort !== 'off',
+    effort,
     sessionStore,
     ensureSession,
     sessions,
@@ -383,7 +392,7 @@ export function CodeSpaceWorkspace() {
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
-    setThinkingOn(preferences.thinking === true);
+    setEffortLevel(effortFromSavedThinking(preferences.thinking, preferences.effort) ?? 'off');
     setLeftVisible(preferences.leftSidebarVisible ?? true);
     // A phone opens on the conversation, never on the page behind it.
     setRightVisible(window.innerWidth < 768 || preferences.rightSidebarVisible === false ? false : null);
@@ -1004,9 +1013,11 @@ export function CodeSpaceWorkspace() {
           }`}
           agentMode={agentMode}
           executionPolicy={executionPolicy}
-          thinking={thinking}
-          onExecutionPolicyChange={setExecutionPolicy}
+          effort={effort}
+          effortChoices={effortOffered}
+          onEffortChange={changeEffort}
           onThinkingChange={changeThinking}
+          onExecutionPolicyChange={setExecutionPolicy}
           agent={agentOn}
           onAgentChange={setAgent}
           onOpenModelConfig={() => setProviderConfigOpen(true)}

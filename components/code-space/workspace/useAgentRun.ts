@@ -1,5 +1,6 @@
 'use client';
 
+import type { EffortLevel } from '@/lib/agent/providers/effort';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { resolveApiKey, resolveModel, type ProviderSettings } from './runProvider';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
@@ -44,6 +45,8 @@ export interface UseAgentRunParams {
   executionPolicyRef: { readonly current: CodeSpaceExecutionPolicy };
   /** Let the model think before each step. */
   thinking: boolean;
+  /** How hard it thinks (effort.ts). Wins over `thinking` when set. */
+  effort?: EffortLevel;
   sessionStore: Pick<SessionStore, 'sessionsRef' | 'updateSession' | 'patchSession' | 'appendSessionMessage' | 'updateSessionMessage' | 'upsertSessionToolCall'>;
   ensureSession: () => CodeSpaceAgentSession;
   /** All sessions (state), so a reattached run can be dropped when its session is deleted. */
@@ -408,6 +411,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               // Another agent does the work in Code mode only; Ask and Plan go to Codoptic.
               ...agentRequestField(requestedMode, session.agent),
               thinking: p.thinking,
+              effort: p.effort,
               // Confirm mode must always surface the accept/reject diff panel and never write to disk on
               // its own, so it runs the loop in suggest_only autonomy (edits become pending diff_proposed
               // events). Auto mode applies edits during the loop with checkpoints.
@@ -492,6 +496,7 @@ export function useAgentRun(params: UseAgentRunParams) {
               apiKey,
               endpoint,
               thinking: p.thinking,
+              effort: p.effort,
               decision,
               decided: decision === 'confirm' ? await p.settleReviews(gate.files.map((file) => file.path)) : [],
             }),

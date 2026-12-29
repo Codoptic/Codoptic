@@ -6,7 +6,7 @@ import type { SlashCommand } from './commandRequests';
  */
 export type AppCommandName =
   | 'btw' | 'tasks' | 'agents' | 'hooks' | 'status' | 'doctor' | 'subtask' | 'compact' | 'context' | 'usage' | 'clear' | 'resume' | 'rename' | 'branch' | 'rewind' | 'export' | 'copy'
-  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'thinking' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help' | 'add-dir' | 'cd' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review';
+  | 'diff' | 'plan' | 'init' | 'memory' | 'model' | 'thinking' | 'effort' | 'permissions' | 'mcp' | 'skills' | 'schedule' | 'config' | 'loop' | 'simplify' | 'stop' | 'help' | 'add-dir' | 'cd' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review';
 
 interface AppCommand extends SlashCommand {
   name: AppCommandName;
@@ -46,6 +46,7 @@ export const APP_COMMANDS: readonly AppCommand[] = [
   command('cd', 'Move this run into a worktree of this project, or back home', { argumentHint: '<id or folder>' }),
   command('model', 'Choose the model'),
   command('thinking', 'Let the model think before each step', { argumentHint: '[on or off]' }),
+  command('effort', 'How hard the model thinks: off, low, medium or high', { argumentHint: '[off, low, medium or high]' }),
   command('permissions', 'What the agent may do without asking', { aliases: ['allowed-tools'] }),
   command('mcp', 'Tool servers and plugins', { aliases: ['plugin', 'reload-plugins'] }),
   command('skills', 'Your skills, and the ones Claude has', { aliases: ['reload-skills'] }),

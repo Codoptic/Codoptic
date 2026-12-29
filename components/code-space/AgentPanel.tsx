@@ -19,12 +19,13 @@ import { useAgentViews } from '@/components/agents/useAgentViews';
 import type { AgentChoice } from './agentChoice';
 import { ModelPicker } from './ModelPicker';
 import { shortModelName } from '@/lib/models/names';
-import { ModePicker, ThinkingToggle } from './RunSettings';
+import { ModePicker, EffortPicker } from './RunSettings';
+import { EFFORT_LABELS, asEffortLevel, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
-import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
+import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, EffortDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
 import { APP_COMMANDS, INIT_REQUEST, cdRequest, parseAppCommand, loopRequest, simplifyRequest, subtaskRequest, type AppCommandName } from '@/lib/code-space/client/appCommands';
 import { RequirementChecklist } from './RequirementChecklist';
 import { Elapsed, RunHeader } from './RunHeader';
@@ -113,7 +114,11 @@ interface AgentPanelProps {
   providerSummary: string;
   agentMode: CodeSpaceAgentMode;
   executionPolicy: CodeSpaceExecutionPolicy;
-  thinking?: boolean;
+  /** The effort level in use for this model (see effort.ts). */
+  effort?: EffortLevel;
+  /** The levels this model takes; none means the model has no effort setting. */
+  effortChoices?: readonly EffortLevel[];
+  onEffortChange?: (level: EffortLevel) => void;
   onOpenModelConfig: () => void;
   onGenerateDiagram: () => void;
   onAgentModeChange: (mode: CodeSpaceAgentMode) => void;
@@ -512,7 +517,9 @@ export function AgentPanel({
   providerSummary,
   agentMode,
   executionPolicy,
-  thinking = false,
+  effort = 'off',
+  effortChoices = [],
+  onEffortChange = () => undefined,
   onOpenModelConfig,
   onGenerateDiagram,
   onAgentModeChange,
@@ -610,7 +617,7 @@ export function AgentPanel({
   const drop = useFileDrop(attach);
   const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
-  const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | null>(null);
+  const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | 'effort' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
   const [slashCatalog, setSlashCatalog] = useState<{ rootPath: string; commands: SlashCommand[] } | null>(null);
   const [slash, setSlash] = useState<{ query: string; leading: boolean } | null>(null);
@@ -967,9 +974,20 @@ export function AgentPanel({
         const word = rest.toLowerCase();
         if (word && word !== 'on' && word !== 'off') return say('Use /thinking on or /thinking off.');
         if (isRunning) return say('Thinking can be changed once the agent has finished.');
-        const on = word ? word === 'on' : !thinking;
+        const on = word ? word === 'on' : effort === 'off';
         onThinkingChange(on);
         return say(on ? 'Thinking is on. Replies take longer, and some models have no such mode.' : 'Thinking is off.');
+      }
+      case 'effort': {
+        const word = rest.toLowerCase();
+        if (isRunning) return say('Effort can be changed once the agent has finished.');
+        if (!word) return effortChoices.length ? setCommandDialog('effort') : say('This model has no effort setting.');
+        const level = asEffortLevel(word);
+        if (!level) return say('Use /effort off, /effort low, /effort medium or /effort high.');
+        const fit = fitEffort(level, effortChoices);
+        if (!fit) return say('This model has no effort setting.');
+        onEffortChange(fit);
+        return say(fit === level ? `Effort is ${EFFORT_LABELS[fit]}.` : `This model has no ${EFFORT_LABELS[level]} setting, so it runs at ${EFFORT_LABELS[fit]}.`);
       }
       case 'permissions':
         return projectRootPath ? setRulesOpen(true) : say('Open a project first.');
@@ -1467,10 +1485,10 @@ export function AgentPanel({
             <FileButton busy={documents.busy} disabled={isRunning} count={documents.items.length} onAdd={attach} />
             <ModePicker value={agentMode} disabled={isRunning} onChange={onAgentModeChange} />
             {/* Locked while a run works, so in a narrow box they give their room to Stop and Send now. */}
-            {/* Another agent sets its own thinking, so Codoptic's toggle is hidden then. */}
-            {!agent && (
+            {/* Another agent sets its own effort, so Codoptic's picker is hidden then. A model with no effort setting hides it too. */}
+            {!agent && effortChoices.length > 0 && (
               <span className={`flex items-center ${isRunning ? 'ui-fit-locked' : ''}`}>
-                <ThinkingToggle value={thinking} disabled={isRunning} onChange={onThinkingChange} />
+                <EffortPicker value={effort} choices={effortChoices} disabled={isRunning} onChange={onEffortChange} />
               </span>
             )}
             </>}
@@ -1536,10 +1554,11 @@ export function AgentPanel({
       {commandDialog === 'skills' && <SkillsDialog skills={slashCommands.filter((command) => command.origin === 'skill')} onChanged={loadCommands} onPick={(name) => { setCommandDialog(null); setPrompt(`/${name} `); }} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'agents' && <AgentsDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'hooks' && <HooksDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'status' && <StatusDialog projectRoot={projectRootPath} model={providerSummary} thinking={thinking} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'effort' && <EffortDialog choices={effortChoices} value={effort} onPick={(level) => { setCommandDialog(null); onEffortChange(level); }} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'status' && <StatusDialog projectRoot={projectRootPath} model={providerSummary} effort={effort} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'sandbox' && <SandboxDialog onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'keybindings' && <KeybindingsDialog onClose={() => setCommandDialog(null)} />}
-      {commandDialog === 'debug' && <DebugDialog projectRoot={projectRootPath} model={providerSummary} thinking={thinking} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
+      {commandDialog === 'debug' && <DebugDialog projectRoot={projectRootPath} model={providerSummary} effort={effort} title={session?.title} running={isRunning} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'eval-review' && <EvalReviewDialog projectRoot={projectRootPath} onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'doctor' && <DoctorDialog onClose={() => setCommandDialog(null)} />}
       {commandDialog === 'recap' && <RecapDialog onPick={(id) => { setCommandDialog(null); onOpenConversation?.(id); }} onClose={() => setCommandDialog(null)} />}

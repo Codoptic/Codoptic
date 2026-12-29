@@ -1,7 +1,8 @@
 'use client';
 
 import { Binoculars, Brain, ChevronDown, Code2, ListChecks, type LucideIcon } from 'lucide-react';
-import { IconButton, Menu, Tooltip, type Tone } from '@/components/ui';
+import { Menu, Tooltip, type Tone } from '@/components/ui';
+import { EFFORT_LABELS, type EffortLevel } from '@/lib/agent/providers/effort';
 import { CODE_SPACE_AGENT_MODES, normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 
 type Choice = { label: string; hint: string; icon: LucideIcon; tone: Tone };
@@ -46,7 +47,14 @@ export function ModePicker({ value, disabled = false, onChange }: ChoiceProps<Co
   return <PickOne label="Mode" value={normalizeCodeSpaceAgentMode(value)} all={CODE_SPACE_AGENT_MODES} choices={MODES} disabled={disabled} onChange={onChange} />;
 }
 
-/** The one setting for how a run works. Every run is thorough; this lets the model think first. */
-export function ThinkingToggle({ value, disabled = false, onChange }: ChoiceProps<boolean>) {
-  return <IconButton icon={Brain} pressed={value} label="Thinking" tip={value ? 'Thinking is on: slower. Some models have no such mode.' : 'Thinking is off'} disabled={disabled} onClick={() => onChange(!value)} />;
+const EFFORTS: Record<EffortLevel, Choice> = {
+  off: { label: EFFORT_LABELS.off, hint: 'Off. The model answers without a thinking setting.', icon: Brain, tone: 'plain' },
+  low: { label: EFFORT_LABELS.low, hint: 'Low. Quick replies; the model thinks a little.', icon: Brain, tone: 'good' },
+  medium: { label: EFFORT_LABELS.medium, hint: 'Medium. The model thinks before each step.', icon: Brain, tone: 'go' },
+  high: { label: EFFORT_LABELS.high, hint: 'High. The model thinks the most. Replies are slowest.', icon: Brain, tone: 'warn' },
+};
+
+/** How hard the model thinks for a run. Only the levels this model takes are offered (effortChoices). */
+export function EffortPicker({ value, choices, disabled = false, onChange }: ChoiceProps<EffortLevel> & { choices: readonly EffortLevel[] }) {
+  return <PickOne label="Effort" value={value} all={choices} choices={EFFORTS} disabled={disabled} onChange={onChange} />;
 }

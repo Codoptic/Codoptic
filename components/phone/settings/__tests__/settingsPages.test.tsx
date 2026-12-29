@@ -97,15 +97,15 @@ describe('API keys page', () => {
 });
 
 describe('models page', () => {
-  it('shows the switch at once and takes it back, with a sentence, when the Mac does not save it', async () => {
-    stubLine({ 'GET /api/phone/settings/models': { providers: [{ id: 'freerouter', state: 'env' }], models: ['fr-code'], defaults: { model: '', thinking: false } } });
+  it('shows the effort at once and takes it back, with a sentence, when the Mac does not save it', async () => {
+    stubLine({ 'GET /api/phone/settings/models': { providers: [{ id: 'freerouter', state: 'env' }], models: ['fr-code'], defaults: { model: '', effort: 'off' } } });
     const dom = await render(<ModelsPage live onSaid={() => undefined} />);
-    const toggle = dom.querySelector<HTMLInputElement>('input[role="switch"]')!;
-    expect(toggle.checked).toBe(false);
-    await act(async () => toggle.click());
+    const radio = (name: string) => [...dom.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((item) => item.textContent?.trim() === name)!;
+    expect(radio('Off').getAttribute('aria-checked')).toBe('true');
+    await act(async () => radio('High').click());
     // The POST gets no answer from the stub, so the page must go back.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(dom.querySelector<HTMLInputElement>('input[role="switch"]')!.checked).toBe(false);
+    expect(radio('Off').getAttribute('aria-checked')).toBe('true');
     expect(dom.textContent).toContain('Not saved.');
   });
 });

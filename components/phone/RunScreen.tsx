@@ -127,7 +127,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     const newest = feed.items.reduce((latest, item) => Math.max(latest, item.at), 0);
     if (newest) markSeen(feed.runId, newest);
   }, [feed.loaded, feed.missing, feed.runId, feed.items]);
-  const setup: Setup = { mode: (run?.mode as Mode) ?? 'code', model: '', thinking: false, ...chosen };
+  const setup: Setup = { mode: (run?.mode as Mode) ?? 'code', model: '', effort: 'off', ...chosen };
   const shownAgent: AgentPick | null = chosenAgent !== undefined ? chosenAgent : run?.agent ? { id: run.agent } : null;
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const earlier = useEarlier(feed.runId, box);
@@ -256,7 +256,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         else setError(body?.error ?? 'That folder could not be added.');
         break;
       }
-      case 'model': case 'thinking': if (run.live) setError('The model can change once the work stops.'); else setSettingUp(true); break;
+      case 'model': case 'thinking': case 'effort': if (run.live) setError('The model can change once the work stops.'); else setSettingUp(true); break;
       case 'permissions': case 'config': onGo({ tab: 'more', run: null }); break;
       case 'mcp': case 'skills': settings('tools'); break;
       case 'schedule': settings('schedules'); break;
@@ -302,7 +302,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
       forget();
       return toEnd();
     }
-    if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}), ...(run?.live ? {} : { ...(chosen.mode ? { mode: chosen.mode } : {}), ...(chosen.model ? { model: chosen.model } : {}), ...(chosen.thinking !== undefined ? { thinking: chosen.thinking } : {}), ...(chosenAgent !== undefined && setup.mode === 'code' ? { agent: chosenAgent } : {}) }) })) {
+    if (await act({ do: 'say', runId: feed.runId, text: text.trim() || 'See what I attached.', ...(pictures.items.length ? { images: pictures.toRequest() } : {}), ...(attached.items.length ? { files: attached.toRequest() } : {}), ...(run?.live ? {} : { ...(chosen.mode ? { mode: chosen.mode } : {}), ...(chosen.model ? { model: chosen.model } : {}), ...(chosen.effort !== undefined ? { effort: chosen.effort } : {}), ...(chosenAgent !== undefined && setup.mode === 'code' ? { agent: chosenAgent } : {}) }) })) {
       setText('');
       setChosen({});
       setChosenAgent(undefined);

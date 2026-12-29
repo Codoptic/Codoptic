@@ -1,7 +1,8 @@
 'use client';
 
+import { EFFORT_OPTIONS } from '@/lib/agent/providers/effort';
 import { useState } from 'react';
-import { Field, field, Switch } from '@/components/ui';
+import { Field, field, Segmented } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
 import type { PhoneDefaults } from '@/lib/remote/settingsModels';
 import { keep, keptAt } from '../kept';
@@ -12,7 +13,7 @@ interface ModelsView { providers: Array<{ id: string; state: string }>; models: 
 
 const NAMES: Record<string, string> = { freerouter: 'FreeRouter', openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Gemini', foundry: 'Foundry', grok: 'Grok', mistral: 'Mistral', deepseek: 'DeepSeek', nvidia: 'NVIDIA', openrouter: 'OpenRouter' };
 
-/** The default model and thinking for new sessions started from the phone. Each change saves at once. */
+/** The default model and effort for new sessions started from the phone. Each change saves at once. */
 export function ModelsPage({ live, onSaid }: PageProps) {
   const { loaded, reload, set } = useReadPage<ModelsView>('models');
   const [said, setSaid] = useState<string | null>(null);
@@ -72,12 +73,12 @@ export function ModelsPage({ live, onSaid }: PageProps) {
                 {view.models.map((model) => <option key={model} value={model}>{model}</option>)}
               </select>
             </Field>
-            <Switch
-              label="Thinking"
-              hint={view.defaults.thinking ? 'On. The model thinks longer before it answers.' : 'Off. The model answers without extra thinking.'}
-              checked={view.defaults.thinking}
-              disabled={!live || busy}
-              onChange={(thinking) => void save({ ...view.defaults, thinking }, view.defaults, (now) => ({ ...now, defaults: { ...now.defaults, thinking } }))}
+            <Segmented
+              label="Effort"
+              value={view.defaults.effort}
+              options={EFFORT_OPTIONS}
+              onChange={(effort) => { if (live && !busy) void save({ ...view.defaults, effort }, view.defaults, (now) => ({ ...now, defaults: { ...now.defaults, effort } })); }}
+              className="w-full"
             />
             <Said text={said} />
             <p className="text-[13px] leading-5 text-ink-400">Changes apply to sessions started after this. Sessions already running keep their model.</p>

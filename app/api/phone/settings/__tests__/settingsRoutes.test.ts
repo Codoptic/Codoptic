@@ -126,7 +126,7 @@ describe('models', () => {
     expect((await modelsPost(fromPhone('/api/phone/settings/models', { requestId: id(10), model: 'gpt-unknown', thinking: true }))).status).toBe(400);
     const saved = await modelsPost(fromPhone('/api/phone/settings/models', { requestId: id(11), model: '', thinking: true }));
     expect(saved.status).toBe(200);
-    expect(phoneDefaults()).toEqual({ model: '', thinking: true });
+    expect(phoneDefaults()).toEqual({ model: '', effort: 'medium' });
   });
 });
 
