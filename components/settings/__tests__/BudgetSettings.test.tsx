@@ -99,4 +99,13 @@ describe('BudgetSettings', () => {
     expect(SETTINGS_SECTIONS).toContain('budgets');
     expect(sectionFromHash('#budgets')).toBe('budgets');
   });
+
+  it('puts Save price on an icon and keeps Forget usage before as words', async () => {
+    const el = await render(vi.fn(async () => json(OFF)));
+    const save = Array.from(el.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Save price' || button.textContent?.trim() === 'Save price');
+    expect(save).toBeTruthy();
+    expect(save?.getAttribute('aria-label')).toBe('Save price');
+    expect(save?.textContent?.trim()).toBe('');
+    expect(el.textContent).toContain('Forget usage before');
+  });
 });

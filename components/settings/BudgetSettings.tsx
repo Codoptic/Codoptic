@@ -337,7 +337,7 @@ export function BudgetSettings() {
             Output $
             <input className={`${field} tabular-nums`} inputMode="decimal" value={priceOut} onChange={(event) => setPriceOut(event.target.value)} placeholder="0.00" />
           </label>
-          <Button onClick={() => void savePrice()}>Save price</Button>
+          <IconButton icon={Save} label="Save price" tip="Save price" tone="good" onClick={() => void savePrice()} />
         </div>
         {said('prices')}
       </section>
