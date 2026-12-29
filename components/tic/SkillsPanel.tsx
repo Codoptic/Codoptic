@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronUp, Lock, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import type { Skill, SkillWordsShape } from '@/lib/tic/skillFacts';
 import type { TicProfile } from '@/lib/tic/types';
 import { SkillForm } from './SkillForm';
@@ -54,7 +55,7 @@ function SkillRow({ tic, skill, live, act }: { tic: TicProfile; skill: Skill; li
         <IconButton icon={Trash2} label={`Delete: ${skill.name}`} tip="Delete" tone="stop" className="!h-11 !w-11 shrink-0" disabled={!live || busy} onClick={() => setRemoving(true)} />
       </div>
       <IconButton icon={open ? ChevronUp : ChevronDown} label={open ? `Hide steps for ${skill.name}` : `Show steps for ${skill.name}`} tip={open ? 'Hide steps' : 'Show steps'} tone="plain" className="mt-2 !h-11 !w-11" aria-expanded={open} onClick={() => setOpen((now) => !now)} />
-      {open && <p className="mt-2 whitespace-pre-wrap break-words text-[15px] leading-6 text-ink-200">{skill.steps}</p>}
+      {open && <MarkdownRenderer markdown={skill.steps} className="mt-2 text-ink-200" contentClassName="text-[15px] leading-6" />}
       {removing && (
         <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-ink-700 pt-3">
           <span className="mr-auto text-[15px] text-ink-200">Delete this how-to?</span>

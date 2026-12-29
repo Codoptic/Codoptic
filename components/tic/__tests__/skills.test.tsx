@@ -78,6 +78,18 @@ describe('the keep dialog', () => {
   });
 });
 
+describe('a saved how-to', () => {
+  it('renders the steps as markdown', async () => {
+    const { SkillsPanel } = await import('../SkillsPanel');
+    const tic = { id: 'tic_a', name: 'Tic' } as never;
+    const skill = { id: 'skill_a', name: 'Tidy Downloads', when: 'When cluttered', steps: '1. List **the files**.', createdAt: now, updatedAt: now };
+    await act(async () => { root.render(<SkillsPanel tic={tic} skills={[skill]} live act={async () => ({ ok: true })} />); });
+    await act(async () => { control('Show steps for Tidy Downloads')!.click(); });
+    expect(container.querySelector('strong')?.textContent).toBe('the files');
+    expect(container.textContent).not.toContain('**the files**');
+  });
+});
+
 describe('choosing a how-to from the box', () => {
   it('typing "/" lists the saved how-tos, and choosing one reports it without sending anything', async () => {
     const { Composer } = await import('../Composer');
