@@ -253,7 +253,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         const answer = await fetch(`/api/phone/runs/${encodeURIComponent(feed.runId)}/dirs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: rest }) }).catch(() => null);
         const body = answer ? await answer.json().catch(() => null) as { said?: string; error?: string } | null : null;
         if (answer?.ok) onSaid({ ok: true, said: body?.said ?? 'Folder added.' });
-        else setError(body?.error ?? 'That folder could not be added.');
+        else setError(body?.error ?? 'That folder could not be added. Check that it still exists, then try again.');
         break;
       }
       case 'model': case 'thinking': if (run.live) setError('The model can change once the work stops.'); else setSettingUp(true); break;
