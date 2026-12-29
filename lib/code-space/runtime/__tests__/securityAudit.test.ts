@@ -35,7 +35,7 @@ function reviewer(findingsFor: (task: string) => Array<Record<string, unknown>>,
 
 const bySource = (task: string) => {
   const found: Array<Record<string, unknown>> = [];
-  if (task.includes('src/config.ts')) found.push({ title: 'Key written into code', problem: 'The key is in the file.', severity: 'high', file: 'src/config.ts', line: 1, evidence: `export const key = "${SECRET}";` });
+  if (task.includes('src/config.ts')) found.push({ title: 'Key written into code', problem: `The key "${SECRET}" is in the file, and so is "hunter2hunter2".`, severity: 'high', file: 'src/config.ts', line: 1, evidence: `export const key = "${SECRET}";` });
   if (task.includes('src/api/route.ts')) found.push({ title: 'Request value run as a command', problem: 'req.body.name goes to exec.', severity: 'high', file: 'src/api/route.ts', line: 3, suggestion: 'Check the value first.', evidence: '  return exec(name);' });
   return found;
 };
@@ -61,6 +61,8 @@ describe('a security audit', () => {
     expect(secret).toBeDefined();
     expect(secret!.evidence).toBe('Value hidden: src/config.ts:1');
     expect(JSON.stringify(done)).not.toContain(SECRET);
+    expect(JSON.stringify(done)).not.toContain('hunter2hunter2');
+    expect(secret!.problem).toContain('[value hidden]');
     expect(done!.findings.find((item) => item.part === 'entry' || item.part === 'input')!.evidence).toContain('exec(name)');
     expect(done!.audit!.notLookedAt.join(' ')).toContain('vulnerability database');
     expect(done!.audit!.notLookedAt.join(' ')).toContain('binary');

@@ -97,7 +97,7 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
           {review.notReviewed.length > 0 && <p className="text-sm text-warn">Too large to review: {review.notReviewed.join(', ')}</p>}
           {review.audit && (
             <ul className="space-y-0.5 text-[13px] text-ink-400">
-              {review.audit.parts.map((part) => <li key={part.id}>{part.name}: {PART_LABEL[part.state]}{part.note && <span className="text-warn"> ({part.note})</span>}</li>)}
+              {review.audit.parts.map((part) => <li key={part.id}>{part.name}: {part.state === 'working' && review.state !== 'working' ? 'not finished' : PART_LABEL[part.state]}{part.note && <span className="text-warn"> ({part.note})</span>}</li>)}
             </ul>
           )}
           {review.audit && (review.state === 'stopped' || review.state === 'failed') && (

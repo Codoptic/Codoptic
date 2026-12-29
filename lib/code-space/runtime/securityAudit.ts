@@ -53,6 +53,11 @@ export const auditMemory = recordStore<z.infer<typeof AuditMemory>>('_audit_memo
 
 const memoryId = (root: string) => createHash('sha256').update(path.resolve(root)).digest('hex').slice(0, 12);
 
+/** Quoted text of eight characters or more, which in a secrets part is taken to be a value. */
+export function redactQuoted(text: string): string {
+  return text.replace(/(["'`])[^"'`\s]{8,}\1/g, '$1[value hidden]$1');
+}
+
 /** A finding's key: the same problem in the same place keeps its key across audits, whatever line it moves to. */
 export function findingKey(part: string, file: string, title: string): string {
   return createHash('sha256').update(`${part}|${file}|${title.toLowerCase().replace(/\s+/g, ' ').trim()}`).digest('hex').slice(0, 16);
@@ -282,11 +287,13 @@ async function finishAudit(id: string, input: AuditInput, notes: Set<string>): P
     const key = findingKey(item.part ?? '', item.file, item.title);
     const isDismissed = dismissed.get(key);
     const evidence = item.part === 'secrets' ? `Value hidden: ${item.file}:${item.line}` : item.evidence ? redactSecretText(item.evidence) : undefined;
+    // In a secrets part a quoted literal in the text is taken as a value, whatever its shape, and hidden.
+    const clean = (text: string) => (item.part === 'secrets' ? redactQuoted(redactSecretText(text)) : redactSecretText(text));
     return {
       ...item,
-      title: redactSecretText(item.title), problem: redactSecretText(item.problem),
-      ...(item.suggestion ? { suggestion: redactSecretText(item.suggestion) } : {}),
-      ...(item.reason ? { reason: redactSecretText(item.reason) } : {}),
+      title: clean(item.title), problem: clean(item.problem),
+      ...(item.suggestion ? { suggestion: clean(item.suggestion) } : {}),
+      ...(item.reason ? { reason: clean(item.reason) } : {}),
       ...(evidence ? { evidence } : {}),
       key,
       ...(previous ? { change: previousKeys.has(key) ? ('still' as const) : ('new' as const) } : {}),

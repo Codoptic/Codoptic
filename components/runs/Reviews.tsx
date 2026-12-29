@@ -62,12 +62,12 @@ function FindingItem({ finding, tick, dismiss }: { finding: Finding; tick?: { on
 }
 
 /** An audit's parts as they stand, and what it did not look at. */
-function AuditParts({ audit }: { audit: AuditView }) {
+function AuditParts({ audit, live }: { audit: AuditView; live: boolean }) {
   return (
     <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-ink-400">
       {audit.parts.map((part) => (
         <li key={part.id}>
-          {part.name}: {part.state === 'done' ? 'checked' : part.state === 'working' ? 'checking' : part.state === 'failed' ? 'did not finish' : 'waiting'}
+          {part.name}: {part.state === 'done' ? 'checked' : part.state === 'working' ? (live ? 'checking' : 'not finished') : part.state === 'failed' ? 'did not finish' : 'waiting'}
           {part.note && <span className="text-warn"> ({part.note})</span>}
         </li>
       ))}
@@ -116,7 +116,7 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
           {review.state === 'working' && takingAWhile && <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>}
           {review.error && <p className="mt-1 text-[13px] text-danger">{review.error}</p>}
           {review.notReviewed.length > 0 && <p className="mt-1 text-[13px] text-warn">Too large to review: {review.notReviewed.join(', ')}</p>}
-          {review.audit && <AuditParts audit={review.audit} />}
+          {review.audit && <AuditParts audit={review.audit} live={review.state === 'working'} />}
           {review.audit && (review.state === 'stopped' || review.state === 'failed') && (
             <div className="mt-2">
               <Button tone="go" filled disabled={busy === review.id} onClick={() => act(review.id, () => resumeAudit(review.id, settings.target(settings.chosen)), 'The audit could not be carried on.')}>Carry on</Button>
