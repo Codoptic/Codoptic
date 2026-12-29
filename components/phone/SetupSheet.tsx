@@ -1,6 +1,6 @@
 'use client';
 
-import { EFFORT_OPTIONS, effortChoices, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
+import { effortLabel, effortChoices, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { Check, ListChecks, MessageCircleQuestion, SquareCode, type LucideIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { planWords } from '@/components/agents/AllowanceMeter';
@@ -13,7 +13,21 @@ import { PHONE_MODELS } from '@/lib/remote/options';
 
 export type Mode = 'code' | 'plan' | 'ask';
 /** What the person chose last, so the next session starts the same way. */
-export interface Setup { mode: Mode; model: string; effort: EffortLevel }
+/** `effort` is set only when the person picks it on this phone; unset, the Mac's default applies (usePhoneEffortDefault). */
+export interface Setup { mode: Mode; model: string; effort?: EffortLevel }
+
+/** The Mac's default effort for phone sessions, as Settings holds it. Off until it has loaded. */
+export function usePhoneEffortDefault(): EffortLevel {
+  const [level, setLevel] = useState<EffortLevel>('off');
+  useEffect(() => {
+    let live = true;
+    fetch('/api/phone/settings/models', { cache: 'no-store' })
+      .then((answer) => (answer.ok ? answer.json() : null))
+      .then((value: { defaults?: { effort?: EffortLevel } } | null) => { if (live && value?.defaults?.effort) setLevel(value.defaults.effort); }, () => undefined);
+    return () => { live = false; };
+  }, []);
+  return level;
+}
 export type Effort = 'low' | 'medium' | 'high';
 /** Another agent on this Mac that does the work, with its own model and effort. Null stands for Codoptic's own agent. */
 export interface AgentPick { id: OutsideAgentId; model?: string; effort?: Effort }
@@ -98,11 +112,14 @@ export function AgentModelList({ view, model, effort, onChange }: { view: AgentV
 
 /** `first` is what a blank model means here: the Mac's default, or what the session already uses. */
 export function ModelList({ setup, first, hint, onChange, onChosen }: { setup: Pick<Setup, 'model' | 'effort'>; first: string; hint: string; onChange: (next: Partial<Setup>) => void; onChosen: () => void }) {
-  // Only the levels this model takes (effortChoices); a model with no effort setting shows none.
+  // Only the levels this model takes (effortChoices); a model with no effort setting shows none. Unset, it shows the Mac's default.
+  const macEffort = usePhoneEffortDefault();
+  const shown = setup.effort ?? macEffort;
   const choices = effortChoices('freerouter', setup.model);
+  const options = choices.map((id) => ({ id, label: effortLabel(id, 'freerouter', setup.model) }));
   return (
     <div className="space-y-4">
-      {choices.length > 0 && <Segmented label="Effort" value={fitEffort(setup.effort, choices) ?? 'off'} options={EFFORT_OPTIONS.filter((item) => choices.includes(item.id))} onChange={(effort) => onChange({ effort })} className="w-full" />}
+      {choices.length > 0 && <Segmented label="Effort" value={fitEffort(shown, choices) ?? choices[0]!} options={options} onChange={(effort) => onChange({ effort })} className="w-full" />}
       <ul className="-mx-2 border-t border-ink-700 pt-2">{['', ...PHONE_MODELS].map((item) => <li key={item}><button type="button" aria-pressed={setup.model === item} onClick={() => { onChange({ model: item }); onChosen(); }} className={ROW}><span className="min-w-0 flex-1 truncate text-base text-ink-100">{item ? shortModel(item) : first}{(item ? servedBy(item, PHONE_MODELS) : hint) && <span className="ml-2 text-sm text-ink-400">{item ? servedBy(item, PHONE_MODELS) : hint}</span>}</span>{setup.model === item && <Check size={20} aria-hidden className="shrink-0 text-accent" />}</button></li>)}</ul>
     </div>
   );

@@ -132,7 +132,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
     const newest = feed.items.reduce((latest, item) => Math.max(latest, item.at), 0);
     if (newest) markSeen(feed.runId, newest);
   }, [feed.loaded, feed.missing, feed.runId, feed.items]);
-  const setup: Setup = { mode: (run?.mode as Mode) ?? 'code', model: '', effort: 'off', ...chosen };
+  const setup: Setup = { mode: (run?.mode as Mode) ?? 'code', model: '', ...chosen };
   const shownAgent: AgentPick | null = chosenAgent !== undefined ? chosenAgent : run?.agent ? { id: run.agent } : null;
   const items = useMemo(() => (all ? feed.items : brief(feed.items)), [all, feed.items]);
   const earlier = useEarlier(feed.runId, box);
