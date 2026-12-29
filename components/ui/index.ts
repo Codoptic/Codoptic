@@ -6,3 +6,5 @@ export { Segmented } from './Segmented';
 export { Tooltip } from './Tooltip';
 export { Switch } from './Switch';
 export { ErrorLine } from './ErrorLine';
+export { UndoNotice, type UndoOffer } from './UndoNotice';
+export { UndoLine } from './UndoLine';

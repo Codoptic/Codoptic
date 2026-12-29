@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { call, scripted, turn, useStateDir } from './adversary-harness';
 import { forgetLearned, keepLearned, learnFrom } from '../learn';
+import { currentUndo } from '../memoryUndo';
 import { performTicAction, TicActionSchema } from '../api';
 import { appendEntry, firstTic, readState, readThread, ticFolder, updateState } from '../store';
 
@@ -156,3 +157,37 @@ describe('several facts from one reply', () => {
   });
 });
 
+
+describe('undo after Forget on a learned fact', () => {
+  it('restores the fact, the line goes back to in use, and the dismissal is removed so it can be learned again', async () => {
+    const id = await setup();
+    await learnFrom(id, { model: scripted([learnedTurn('You prefer trains')]).model });
+    const before = (await readState(id)).memory[0]!;
+    const fact = (await replyOf(id))!.learned![0]!;
+    await performTicAction({ do: 'learned.forget', tic: id, id: fact.id }, 'mac');
+    const token = currentUndo(id)!.token;
+
+    expect(await performTicAction({ do: 'memory.undo', tic: id, token }, 'mac')).toEqual({ ok: true });
+
+    expect((await readState(id)).memory).toEqual([before]);
+    expect((await replyOf(id))!.learned![0]!.decided).toBeUndefined();
+    // The dismissal from its messages is lifted, so Tic may learn it from them again.
+    const mark = JSON.parse(await readFile(path.join(ticFolder(id), 'learn.json'), 'utf8'));
+    expect(mark.dismissed ?? []).toEqual([]);
+  });
+
+  it('is refused, and changes nothing, when the same words are remembered again meanwhile', async () => {
+    const id = await setup();
+    await learnFrom(id, { model: scripted([learnedTurn('You prefer trains')]).model });
+    const fact = (await replyOf(id))!.learned![0]!;
+    await performTicAction({ do: 'learned.forget', tic: id, id: fact.id }, 'mac');
+    const token = currentUndo(id)!.token;
+    await updateState(id, (state) => { state.memory.push({ id: 'm_again', text: 'You prefer trains', at: 5, origin: 'tic' }); });
+
+    const reply = await performTicAction({ do: 'memory.undo', tic: id, token }, 'mac');
+
+    expect(reply).toEqual({ ok: false, error: expect.stringMatching(/again/) });
+    expect((await readState(id)).memory.map((item) => item.id)).toEqual(['m_again']);
+    expect((await replyOf(id))!.learned![0]!.decided).toBe('forgotten');
+  });
+});

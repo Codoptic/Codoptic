@@ -23,7 +23,8 @@ const spec: ToolSpec = {
 export function handoffTools(): TicTool[] {
   return [{
     spec,
-    describe: (input) => ({ kind: 'note', target: text(input.to, 60), preview: `Hand to ${text(input.to, 60) || 'another Tic'}: ${text(input.task, 200)}` }),
+    // Kind 'routine': allowed when the chat is clean, asks when it holds outside words. The card shows the whole text.
+    describe: (input) => ({ kind: 'routine', target: text(input.to, 60), preview: `Hand to ${text(input.to, 60) || 'another Tic'}: ${text(input.task, HAND_TASK_CHARS)}${text(input.context, HAND_CONTEXT_CHARS) ? `\n\nContext: ${text(input.context, HAND_CONTEXT_CHARS)}` : ''}` }),
     run: async (input, context) => {
       const to = text(input.to, 60);
       const task = text(input.task, HAND_TASK_CHARS);

@@ -228,10 +228,22 @@ export async function keepLearned(ticId: string, factId: string): Promise<void> 
   });
 }
 
-/** The person says a learned fact is wrong: it is removed, and not learned again from the same messages. */
-export async function forgetLearned(ticId: string, factId: string): Promise<void> {
+/** What it takes to put a forgotten learned fact back: where its line is, and the dismissal to lift. */
+export interface LearnedUndo {
+  entryId: string;
+  factId: string;
+  key: string;
+  from: string[];
+}
+
+/**
+ * The person says a learned fact is wrong: it is removed, and not learned again from the same messages. Returns what was
+ * removed, so the change can be taken back; null when there was nothing to remove.
+ */
+export async function forgetLearned(ticId: string, factId: string): Promise<{ item: MemoryItem; learned: LearnedUndo } | null> {
   const { entryId, fact } = await findFact(ticId, factId);
-  if (fact.decided) return;
+  if (fact.decided) return null;
+  const removed = (await readState(ticId)).memory.find((item) => item.id === factId);
   await updateState(ticId, (state) => { state.memory = state.memory.filter((item) => item.id !== factId); });
   const key = norm(fact.text);
   await updateMark(ticId, (mark) => {
@@ -240,6 +252,23 @@ export async function forgetLearned(ticId: string, factId: string): Promise<void
   await patchEntry(ticId, entryId, (entry) => {
     const target = entry.learned?.find((item) => item.id === factId);
     if (target) target.decided = 'forgotten';
+  });
+  return removed ? { item: { ...removed }, learned: { entryId, factId, key, from: fact.from } } : null;
+}
+
+/** True while the fact is still forgotten: the only state it can be put back from. */
+export async function isLearnedForgotten(ticId: string, factId: string): Promise<boolean> {
+  return findFact(ticId, factId).then(({ fact }) => fact.decided === 'forgotten', () => false);
+}
+
+/** Puts a forgotten fact back in use: its line says so, and the dismissal from its messages is lifted. */
+export async function restoreLearned(ticId: string, undo: LearnedUndo): Promise<void> {
+  await updateMark(ticId, (mark) => {
+    mark.dismissed = (mark.dismissed ?? []).filter((item) => !(item.key === undo.key && item.from.join() === undo.from.join()));
+  });
+  await patchEntry(ticId, undo.entryId, (entry) => {
+    const target = entry.learned?.find((item) => item.id === undo.factId);
+    if (target) delete target.decided;
   });
 }
 

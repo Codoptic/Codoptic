@@ -4,7 +4,7 @@ import { Dialog, Segmented } from '@/components/ui';
 import { ActivityPanel } from './ActivityPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { MemoryPanel } from './MemoryPanel';
-import { UndoNotice } from './UndoNotice';
+import { UndoNotice } from '@/components/ui/UndoNotice';
 import { SkillsPanel } from './SkillsPanel';
 import { RoutinesPanel } from './RoutinesPanel';
 import { RulesPanel } from './RulesPanel';

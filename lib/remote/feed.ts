@@ -221,10 +221,11 @@ export class RunFeed {
     this.changed.add(call.item);
   }
 
-  private finish(event: { toolCallId: string; output: unknown; error?: string }): void {
+  private finish(event: { toolCallId: string; output: unknown; error?: string; undo?: FeedStep['undo'] }): void {
     const call = this.calls.get(event.toolCallId);
     if (!call) return;
     call.step.state = event.error ? 'failed' : 'done';
+    if (event.undo) call.step.undo = event.undo;
     const line = describeToolCall({ id: event.toolCallId, name: call.name, input: call.input, output: event.output, error: event.error, status: event.error ? 'error' : 'success', createdAt: call.at } as never);
     if (line.detail) call.step.detail = clip(line.detail);
     this.changed.add(call.item);

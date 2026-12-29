@@ -130,7 +130,14 @@ export interface HomeView { now: number; paused: boolean; /** Nothing asks for p
 export interface RecapLine { runId: string; at: number; tone: FeedTone; text: string }
 
 export type FeedTone = 'plain' | 'good' | 'bad' | 'wait';
-export interface FeedStep { id: string; label: string; state: 'running' | 'done' | 'failed'; detail?: string }
+export interface FeedStep {
+  id: string;
+  label: string;
+  state: 'running' | 'done' | 'failed';
+  detail?: string;
+  /** An Undo for this step's change (a memory saved), while the server still accepts it. */
+  undo?: { token: string; label: string; expiresAt: number; path: string };
+}
 export interface FeedItem {
   id: string;
   at: number;

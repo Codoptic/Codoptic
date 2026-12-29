@@ -223,3 +223,31 @@ describe('Tic helpers', () => {
     expect(whenOf(new Date(2027, 0, 20, 9, 5).getTime(), now)).toMatch(/Jan/);
   });
 });
+
+describe('Tic screen: a link to one Tic’s chat', () => {
+  afterEach(() => window.history.replaceState({}, '', '/'));
+
+  it('opens the Tic named in ?tic= when it is one of the person’s', async () => {
+    view = viewOf({ tics: [tic, other], tic: other });
+    window.history.replaceState({}, '', '/tic?tic=tic_2');
+    await render();
+    await flush();
+    expect(calls.some((call) => call.method === 'GET' && call.url.includes('tic=tic_2'))).toBe(true);
+  });
+
+  it('ignores a ?tic= that is not a plain Tic id, and opens the default Tic', async () => {
+    window.history.replaceState({}, '', '/tic?tic=../../etc');
+    await render();
+    await flush();
+    expect(calls.some((call) => call.url.includes('tic=')) ).toBe(false);
+    expect(textOf()).toContain('Tic');
+  });
+
+  it('asks for an unknown but well-formed Tic id without breaking the screen', async () => {
+    window.history.replaceState({}, '', '/tic?tic=tic_gone');
+    await render();
+    await flush();
+    expect(calls.some((call) => call.method === 'GET' && call.url.includes('tic=tic_gone'))).toBe(true);
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});

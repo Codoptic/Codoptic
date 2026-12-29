@@ -13,7 +13,8 @@ import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
 import { discardRecording, RecordingError, startRecording, stopRecording, writeSteps, type RecordingView, type SharedTab } from './skillRecording';
 import { forgetLearned, keepLearned } from './learn';
-import { undoMemory } from './memoryUndo';
+import { offerUndo, undoMemory } from './memoryUndo';
+import { dropHandsTo } from './service';
 import type { SkillWordsShape } from './skillFacts';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
@@ -105,7 +106,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'feedback': return rateTic(action.tic, action.entry, action.rating, action.reason);
       case 'settings': await changeSettings(action.tic, action.change); return { ok: true };
       case 'saveTic': return { ok: true, tic: (await saveTic({ id: action.tic, name: action.name, colour: action.colour, about: action.about })).id };
-      case 'removeTic': await removeTic(action.tic); return { ok: true };
+      case 'removeTic': await dropHandsTo(action.tic); await removeTic(action.tic); return { ok: true };
       case 'memory.forget': await forgetMemory(action.tic, action.id); return { ok: true };
       case 'memory.edit': await editMemory(action.tic, action.id, action.text); return { ok: true };
       case 'memory.confirm': await confirmMemory(action.tic, action.id); return { ok: true };
@@ -114,7 +115,11 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         return undone.ok ? { ok: true } : { ok: false, error: undone.why };
       }
       case 'learned.keep': await keepLearned(action.tic, action.id); return { ok: true };
-      case 'learned.forget': await forgetLearned(action.tic, action.id); return { ok: true };
+      case 'learned.forget': {
+        const removed = await forgetLearned(action.tic, action.id);
+        if (removed) offerUndo(action.tic, { kind: 'forgotten', item: removed.item, learned: removed.learned }, `Forgot “${removed.item.text}”`);
+        return { ok: true };
+      }
       case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
       case 'task.remove': await removeTask(action.tic, action.id); return { ok: true };
       case 'rule.remove': await removeRule(action.tic, action.tool, action.target); return { ok: true };

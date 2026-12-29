@@ -6,6 +6,7 @@ import { type FileCheckpoint } from '../checkpointManager';
 import type { DiskSkill } from '../skillFormat';
 import { type AutonomyLevel } from '@/lib/code-space/domain';
 import { type AgentSSEEvent } from '@/lib/code-space/agent/types';
+import type { CodeSpaceUndo } from '@/lib/code-space/core';
 import { type AgentEventType } from '../events';
 import {
   type PatchHistoryEntry,
@@ -48,6 +49,8 @@ export interface ToolExecutionResult {
   images?: ToolImage[];
   /** Pictures (ids in the attachment store, so no event carries their bytes) and links a tool server returned, for the person's tool line. */
   media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
+  /** An Undo for a change this call made, such as a memory saved. */
+  undo?: CodeSpaceUndo;
 }
 
 export interface RecoverableToolFailure {

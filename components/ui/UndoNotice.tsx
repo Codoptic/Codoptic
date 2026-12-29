@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Button } from '@/components/ui';
+import { Button } from './Button';
 
 /** What the server can still take back: the words of the change, and how long the person has to press Undo. */
 export interface UndoOffer {

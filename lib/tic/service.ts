@@ -27,7 +27,7 @@ import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
-import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
+import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
 import { readRemote } from '@/lib/remote/store';
@@ -221,12 +221,17 @@ async function handOver(fromId: string, chain: string[], request: HandRequest): 
   if (chain.includes(target.id)) return failed(`${target.name} already has this task, so it is not handed back.`);
   const from = tics.find((item) => item.id === fromId);
   const handed: HandedFrom = {
+    id: newId('hand'),
     from: fromId,
     fromName: from?.name ?? 'Another Tic',
+    toName: target.name,
     chain: [...chain, target.id],
     private: factsOf(segment(await readThread(fromId))).private,
     task: request.task,
   };
+  // Recorded before it queues or runs, so its result can never arrive before it is known.
+  const hand: HandOut = { id: handed.id, toId: target.id, toName: target.name, task: request.task.slice(0, 500), private: handed.private, at: Date.now() };
+  await updateState(fromId, (state) => { state.handsOut = [...(state.handsOut ?? []), hand]; });
   const task = request.context ? `${request.task}\n\nContext: ${request.context}` : request.task;
   const words = `Handed over by ${handed.fromName}: ${task}`;
   const settings = await readSettings(target.id);
@@ -238,6 +243,7 @@ async function handOver(fromId: string, chain: string[], request: HandRequest): 
         state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via: 'tic', handed }];
       });
     } catch (error) {
+      await updateState(fromId, (state) => { state.handsOut = (state.handsOut ?? []).filter((item) => item.id !== handed.id); });
       return failed(error instanceof Error ? error.message : 'It could not be handed over.');
     }
     if (!settings.paused && !busy(target.id)) afterTurn(target.id);
@@ -261,12 +267,57 @@ async function reportBack(ticId: string, handed: HandedFrom, reply: Entry | null
   const name = (await listTics()).find((item) => item.id === ticId)?.name ?? 'The other Tic';
   const isPrivate = handed.private || factsOf(segment(await readThread(ticId))).private;
   const said = reply?.text.trim() ? reply.text.trim().slice(0, RESULT_CHARS) : 'It stopped before it had an answer. Its chat shows what it did.';
-  await appendEntry(handed.from, {
-    role: 'note',
-    text: `${name} replied to: ${handed.task.slice(0, 200)}\n\n${said}\n\nOpen ${name}’s chat: /tic?tic=${ticId}`,
-    untrusted: true,
-    ...(isPrivate ? { private: true } : {}),
+  await settleHand(handed.from, handed.id, `${name} replied to: ${handed.task.slice(0, 200)}\n\n${said}\n\nOpen ${name}’s chat: /tic?tic=${ticId}`, { private: isPrivate, untrusted: true });
+}
+
+/** The words that end a hand-off that never ran, in the asking chat. */
+const notDone = (handed: HandedFrom, why: string): string => `The task handed to ${handed.toName} was not done: ${handed.task.slice(0, 200)}. ${why}`;
+
+/**
+ * Ends one hand-off in the chat that handed it over: its record goes and one note is written. Returns false when it was
+ * already ended, or the Tic that handed it over has been removed (a note must never bring it back).
+ */
+async function settleHand(fromId: string, handId: string, words: string, flags: { private: boolean; untrusted: boolean }): Promise<boolean> {
+  if (!(await listTics()).some((item) => item.id === fromId)) return false;
+  const ended = await updateState(fromId, (state) => {
+    const had = (state.handsOut ?? []).some((item) => item.id === handId);
+    state.handsOut = (state.handsOut ?? []).filter((item) => item.id !== handId);
+    return had;
   });
+  if (!ended) return false;
+  await appendEntry(fromId, { role: 'note', text: words, ...(flags.untrusted ? { untrusted: true } : {}), ...(flags.private ? { private: true } : {}) });
+  return true;
+}
+
+/** A Tic is removed: every hand-off waiting on it is ended in the chat that handed it over. Called before the removal. */
+export async function dropHandsTo(receiverId: string): Promise<void> {
+  const tics = await listTics();
+  const receiver = tics.find((item) => item.id === receiverId);
+  for (const tic of tics) {
+    if (tic.id === receiverId) continue;
+    for (const hand of (await readState(tic.id)).handsOut ?? []) {
+      if (hand.toId !== receiverId) continue;
+      await settleHand(tic.id, hand.id, `The task handed to ${receiver?.name ?? 'another Tic'} was not done, because ${receiver?.name ?? 'that Tic'} was removed: ${hand.task.slice(0, 200)}.`, { private: hand.private, untrusted: false });
+    }
+  }
+}
+
+/**
+ * Once, when the server starts: a hand-off whose run was lost with the restart is ended in its chat, and one still queued is
+ * kept and run, so nothing waits silently.
+ */
+export async function recoverHands(): Promise<void> {
+  const tics = await listTics();
+  for (const tic of tics) {
+    for (const hand of (await readState(tic.id)).handsOut ?? []) {
+      const receiver = await readState(hand.toId);
+      if ((receiver.queue ?? []).some((item) => item.handed?.id === hand.id) || busy(hand.toId)) continue;
+      await settleHand(tic.id, hand.id, `Codoptic restarted before ${hand.toName} finished, so the task may not have been done: ${hand.task.slice(0, 200)}.`, { private: hand.private, untrusted: false });
+    }
+  }
+  for (const tic of tics) {
+    if ((await readState(tic.id)).queue?.some((item) => item.handed)) afterTurn(tic.id);
+  }
 }
 
 /** Runs the messages that waited while Tic was busy, in order. Stops at pause, and keeps the rest for later. */
@@ -342,10 +393,15 @@ export async function redirect(ticId: string, message: string, via: Via, skillId
   return { queued: true };
 }
 
-/** Takes a message out of the queue before it runs. */
-export const unqueue = (ticId: string, id: string) => updateState(ticId, (state) => {
-  state.queue = (state.queue ?? []).filter((item) => item.id !== id);
-});
+/** Takes a message out of the queue before it runs. A hand-off taken out is reported to the chat that handed it over. */
+export async function unqueue(ticId: string, id: string): Promise<void> {
+  const removed = await updateState(ticId, (state) => {
+    const item = (state.queue ?? []).find((entry) => entry.id === id);
+    state.queue = (state.queue ?? []).filter((entry) => entry.id !== id);
+    return item;
+  });
+  if (removed?.handed) await settleHand(removed.handed.from, removed.handed.id, notDone(removed.handed, 'It was taken out of the queue before it ran.'), { private: removed.handed.private, untrusted: false });
+}
 
 /** A message answered before this returns: what channels send back. */
 export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[] } = {}): Promise<Entry | null> {
@@ -363,7 +419,10 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
 export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via): Promise<{ ok: boolean; why?: string }> {
   if ((await readSettings(ticId)).paused) return { ok: false, why: PAUSED_ANSWER };
   return inSlot(ticId, async () => {
-    const result = await turn(ticId, via, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, await deps(ticId), signal));
+    // An approved hand-off keeps the chain it was asked in: its loop and hop limits still hold.
+    const chain = (await readState(ticId)).approvals.find((item) => item.id === approvalId)?.chain;
+    const base = await deps(ticId);
+    const result = await turn(ticId, via, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, chain ? { ...base, handoff: handoffFor(ticId, chain) } : base, signal));
     afterTurn(ticId);
     if (!result) return { ok: false, why: 'It could not be done.' };
     return result.ok ? { ok: true } : { ok: false, why: result.why };
@@ -373,12 +432,16 @@ export async function answer(ticId: string, approvalId: string, yes: boolean, re
 /** Stops the running turn. Messages still waiting are not run: their words are handed back to be sent or dropped. */
 export async function stop(ticId: string): Promise<string[]> {
   const waiting = await updateState(ticId, (state) => {
-    const texts = (state.queue ?? []).map((item) => item.text);
+    const items = state.queue ?? [];
     state.queue = [];
-    return texts;
+    return items;
   });
+  // A waiting hand-off is never handed back to the composer: its asking chat is told it was not done.
+  for (const item of waiting) {
+    if (item.handed) await settleHand(item.handed.from, item.handed.id, notDone(item.handed, 'It was stopped before it started.'), { private: item.handed.private, untrusted: false });
+  }
   stopTurn(ticId);
-  return waiting;
+  return waiting.filter((item) => !item.handed).map((item) => item.text);
 }
 
 /**
@@ -763,6 +826,7 @@ async function toChannels(ticId: string, title: string, message: string, notice:
 /** Once, when the server starts. */
 export async function startTic(): Promise<void> {
   const tic = await firstTic();
+  await recoverHands().catch(() => undefined);
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));

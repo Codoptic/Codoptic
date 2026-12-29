@@ -1,10 +1,12 @@
 'use client';
 
-import { BookOpen, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, FileDiff, Folder, GitBranch, GitPullRequest, GitPullRequestCreate, LoaderCircle, NotebookPen, Plug, RefreshCw, ShieldCheck, Wrench, type LucideIcon } from 'lucide-react';
+import { BookOpen, ChevronRight, CircleCheck, CircleDashed, CircleX, ExternalLink, FileDiff, Folder, GitBranch, GitPullRequest, GitPullRequestCreate, LoaderCircle, NotebookPen, Plug, RefreshCw, ShieldCheck, Trash2, Wrench, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { IconButton } from '@/components/ui';
 import { fetchToolServers, type ToolServerList } from '@/lib/code-space/client/toolServersRequests';
-import type { CodeSpaceProject } from '@/lib/code-space/core';
+import type { CodeSpaceProject, CodeSpaceUndo } from '@/lib/code-space/core';
+import { UndoLine } from '@/components/ui/UndoLine';
+import { forgetProjectMemory, undoProjectMemoryChange } from './memoryRequests';
 import type { ProjectDetails, PullRequest } from '@/lib/code-space/runtime/projectDetails';
 import { webAddress } from '@/lib/security/webAddress';
 
@@ -62,6 +64,8 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
   const [pull, setPull] = useState<PullRequest | null | undefined>(undefined);
   const [servers, setServers] = useState<ToolServerList['servers'] | null>(null);
   const [serverProblem, setServerProblem] = useState<string | null>(null);
+  const [memoryUndo, setMemoryUndo] = useState<CodeSpaceUndo | null>(null);
+  const [memoryProblem, setMemoryProblem] = useState<string | null>(null);
 
   const look = useCallback(async () => {
     if (!root) return;
@@ -69,6 +73,25 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
     if (answer?.ok) setDetails(answer.body);
     setProblem(answer?.ok ? null : (answer?.body.error ?? 'The project details could not be read.'));
   }, [root]);
+  /** Forgets one memory for this project. The Undo it returns works for a few seconds, on the line under the list. */
+  const forget = async (file: string) => {
+    if (!root) return;
+    setMemoryProblem(null);
+    const answer = await forgetProjectMemory(root, file);
+    if (!answer.ok) {
+      setMemoryProblem(answer.error);
+      return;
+    }
+    setMemoryUndo(answer.value.undo);
+    void look();
+  };
+  /** Takes the forget back. A refused Undo returns its reason to the line; a taken-back one refreshes the list. */
+  const takeBack = async (token: string): Promise<string | null> => {
+    if (!root) return 'The project is not open.';
+    const failure = await undoProjectMemoryChange(root, token);
+    if (!failure) void look();
+    return failure;
+  };
   const lookFar = useCallback(async () => {
     if (!root) return;
     setPull(undefined);
@@ -103,7 +126,19 @@ export function DetailsPane({ project, changeCount, busy, onShowChanges, onOpenF
         <p className="truncate pb-1 pl-7 text-[13px] text-ink-400" title={root}>{root}</p>
         {git && <Row icon={GitBranch} tone="text-accent-cool" label={git.branch} value={git.ahead ? `${git.ahead} to push` : undefined} />}
         {details?.instructions.map((file) => <Row key={file} icon={BookOpen} label={file} value="Instructions" onClick={() => onOpenFile(file)} />)}
-        {details?.notes.map((file) => <Row key={file} icon={NotebookPen} label={file.slice('memories/'.length)} value="Memory" onClick={() => onOpenFile(file)} />)}
+        {details?.notes.map((file) => {
+          const name = file.slice('memories/'.length);
+          return (
+            <div key={file} className="flex min-w-0 items-center">
+              <div className="min-w-0 flex-1">
+                <Row icon={NotebookPen} label={name} value="Memory" onClick={() => onOpenFile(file)} />
+              </div>
+              <IconButton icon={Trash2} label={`Forget ${name}`} tip="Forget this memory" size="sm" onClick={() => void forget(file)} />
+            </div>
+          );
+        })}
+        {memoryProblem ? <p role="alert" className="px-1 text-[13px] text-warn">{memoryProblem}</p> : null}
+        {memoryUndo ? <UndoLine key={memoryUndo.token} undo={memoryUndo} onUndo={takeBack} /> : null}
         {details && !details.instructions.length && <Row icon={BookOpen} label="No instructions yet" value="Write them" onClick={() => onAsk('Read this project and write an AGENTS.md for it: how to build, test and run it, how it is organised, and the conventions its code follows. Keep it under 80 lines.')} />}
         <Row icon={ShieldCheck} label="Permission rules" onClick={onOpenRules} />
       </Card>

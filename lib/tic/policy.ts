@@ -55,6 +55,8 @@ export interface ThreadFacts {
   private: boolean;
   /** It has read words that someone else wrote: mail, a message, a web page, a shared file. */
   untrusted: boolean;
+  /** The conversation is a task another Tic handed over: its words are that Tic's, so it asks before it changes anything. */
+  handed?: boolean;
   /** Addresses the person typed or a search returned, which may be opened even so. */
   knownAddresses?: ReadonlySet<string>;
   /** Addresses a search or a page listed, as written: the model did not put them together. */
@@ -79,7 +81,8 @@ const READ_SOMEONE_ELSE = 'This conversation has read something someone else wro
 function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRule[]): Verdict {
   const { kind, target, toOwner } = action;
   if (kind === 'read' || kind === 'note') return ALLOW;
-  if (kind === 'change') return ALLOW;
+  // A task another Tic handed over is not the person's words: its changes wait for the person.
+  if (kind === 'change') return thread.handed ? ask('This was handed over by another Tic, so check it first.') : ALLOW;
   if (kind === 'reach') {
     // Nothing private to carry out and nobody else's words asking for it.
     if (!thread.private && !thread.untrusted) return ALLOW;

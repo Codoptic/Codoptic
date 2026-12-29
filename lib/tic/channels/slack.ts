@@ -86,7 +86,7 @@ export interface SlackDeps {
   /** Cuts a message into words and diagram pictures. Left out in production, so the real drawing is used. */
   pieces?: (message: string) => Promise<MessagePiece[]>;
   /** Keep and Forget for learned facts. Left out in production, so learn.ts is used. */
-  learned?: { keep: (ticId: string, factId: string) => Promise<void>; forget: (ticId: string, factId: string) => Promise<void> };
+  learned?: { keep: (ticId: string, factId: string) => Promise<void>; forget: (ticId: string, factId: string) => Promise<unknown> };
 }
 
 interface PairingFile {

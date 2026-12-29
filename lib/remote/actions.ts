@@ -12,6 +12,7 @@ import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
 import { RunAgentSchema } from '@/lib/code-space/runtime/run/schemas';
 import { getParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
 import { projectRootForRun } from '@/lib/code-space/runtime/approvalRoots';
+import { undoMemoryChange } from '@/lib/code-space/runtime/memoryUndo';
 import { ProjectManager } from '@/lib/code-space/runtime/projectManager';
 import { abortRun } from '@/lib/code-space/runtime/runAbortRegistry';
 import { listRunRecords, readRunRecord } from '@/lib/code-space/runtime/runIndex';
@@ -65,6 +66,8 @@ export const POLICY_REQUEST = 'changes-auto';
 export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), /** For longer than once: until the run ends, or a rule kept for the project. */ keep: z.enum(['run', 'always']).optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
+  // Takes back a memory save or forget the run made, inside its few seconds. The server checks the memory is still as it was.
+  z.strictObject({ do: z.literal('memory.undo'), requestId, runId: id, token: z.string().regex(/^[a-f0-9]{32}$/) }),
   z.strictObject({ do: z.literal('answer'), requestId, runId: id, questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() }),
   z.strictObject({ do: z.literal('answers'), requestId, runId: id, answers: z.array(z.strictObject({ questionId: id, picks: z.array(z.string().max(2_000)).max(12), text: text.optional() })).min(1).max(20) }),
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
@@ -161,6 +164,12 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (action.keep && (call.everyTime || call.grant || (action.keep === 'always' && !call.suggestedRule))) return no('not_possible', 'This can only be approved once.');
       const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.keep === 'always' ? 'always' : action.site || action.keep ? 'session' : 'once', ...(action.values ? { values: action.values } : {}) });
       return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : action.site ? 'Approved. The site is allowed for this run.' : action.keep === 'always' ? 'Approved, and always in this project.' : action.keep ? 'Approved until this work ends.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
+    }
+    case 'memory.undo': {
+      const root = await projectRootForRun(action.runId);
+      if (!root) return no('gone', 'That run is no longer here.');
+      const undone = await undoMemoryChange(root, action.token);
+      return undone.ok ? yes('Undone.') : no('gone', undone.why);
     }
     case 'decline': {
       const call = getParkedToolCall(action.toolCallId);
