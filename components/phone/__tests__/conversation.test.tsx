@@ -181,6 +181,14 @@ describe('an open session on the phone', () => {
     expect(bodies).toEqual([expect.objectContaining({ do: 'queued', id: 'q1', to: 'remove' })]);
   });
 
+  it('renders a person’s message as markdown, the same way the desktop chat does', async () => {
+    items[0] = { id: 'i1', at: 1, kind: 'you', text: 'Fix **the login**' };
+    await show();
+    expect(host.querySelector('strong')?.textContent).toBe('the login');
+    expect(host.textContent).not.toContain('**the login**');
+    items[0] = { id: 'i1', at: 1, kind: 'you', text: 'Fix the login' };
+  });
+
   it('says the model is taking a while after 45 seconds with no new words', async () => {
     vi.useFakeTimers();
     try {

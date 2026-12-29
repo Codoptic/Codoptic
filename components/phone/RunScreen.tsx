@@ -540,7 +540,7 @@ function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefi
     case 'you': return (
       <li className="ml-8 space-y-1.5">
         {item.files && <AttachedFiles files={item.files} route="/api/phone/attachment" />}
-        <div className="ml-auto w-fit max-w-full whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : item.text}</div>
+        <div className="ml-auto w-fit max-w-full break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><span className="sr-only">You: </span>{item.text.length > 700 ? <Long text={item.text} /> : <Words text={item.text} asTyped />}</div>
         <div className="-mr-2 flex justify-end"><MessageActions text={item.text} mine runId={runId} sessionRunId={shotRun} busy={busy} files={item.files?.length} onFrom={onFrom} /></div>
       </li>
     );
@@ -595,5 +595,5 @@ function Said({ text }: { text: string }) {
 
 function Long({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
-  return <>{open ? text : `${text.slice(0, 500).trimEnd()}…`}<IconButton icon={open ? ChevronUp : ChevronDown} className="mt-1 !h-11 !w-11" label={open ? 'Show less' : 'Show all'} tip={open ? 'Show less' : 'Show all'} aria-expanded={open} onClick={() => setOpen(!open)} /></>;
+  return <>{open ? <Words text={text} asTyped /> : <div className="line-clamp-3"><Words text={text} asTyped /></div>}<IconButton icon={open ? ChevronUp : ChevronDown} className="mt-1 !h-11 !w-11" label={open ? 'Show less' : 'Show all'} tip={open ? 'Show less' : 'Show all'} aria-expanded={open} onClick={() => setOpen(!open)} /></>;
 }

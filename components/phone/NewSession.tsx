@@ -16,7 +16,7 @@ import { phoneTranscribe, send, type Line } from './connection';
 import { FileButton, FileTray, useFileDraft } from './FileDraft';
 import { FolderSheet } from './FolderSheet';
 import { keep, keptAt } from './kept';
-import { LineState } from './parts';
+import { LineState, Words } from './parts';
 import { addWords } from './RunScreen';
 import { addressOf } from './place';
 import { useDraft } from './useDraft';
@@ -190,7 +190,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-4 py-4">
         {sending !== null ? (
           <>
-            <div className="ml-auto w-fit max-w-[calc(100%-2rem)] whitespace-pre-wrap break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100"><span className="sr-only">You: </span>{sending}</div>
+            <div className="ml-auto w-fit max-w-[calc(100%-2rem)] break-words rounded-2xl rounded-br-md bg-accent/15 px-4 py-2.5 text-base leading-6 text-ink-100 [&_p]:whitespace-pre-wrap"><span className="sr-only">You: </span><Words text={sending} asTyped /></div>
             {names.length > 0 && <p className="mt-1.5 text-right text-sm text-ink-400">{names.join(', ')}</p>}
             <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />Starting</p>
           </>

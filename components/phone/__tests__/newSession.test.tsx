@@ -73,6 +73,19 @@ describe('a new session on the phone', () => {
     expect(started).toHaveBeenCalledWith('run-1');
   });
 
+  it('renders the first message as markdown while the session is starting', async () => {
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      asked.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      if (url === '/api/phone/start') return new Promise(() => undefined);
+      return new Response(JSON.stringify(answers(url)), { status: 200, headers: { 'content-type': 'application/json' } });
+    });
+    await show();
+    type(box(), 'Fix **the cart**');
+    await submit();
+    expect(host.querySelector('strong')?.textContent).toBe('the cart');
+    expect(host.textContent).not.toContain('**the cart**');
+  });
+
   it('gives the words back when it did not start', async () => {
     refuse = true;
     await show();
