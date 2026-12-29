@@ -62,4 +62,36 @@ describe('CustomPromptPanel', () => {
     await act(async () => { back!.click(); });
     expect(container.textContent).toContain('Describe the diagram');
   });
+
+  it('renders clarifying questions as markdown', async () => {
+    window.localStorage.setItem(CACHE, JSON.stringify({
+      prompt: 'A login flow',
+      step: 'questions',
+      diagramStyle: 'single',
+      instructionMode: false,
+      clarify: {
+        intent_summary: 'Show how a person **signs in**.',
+        questions: [{
+          id: 'q1',
+          question: 'Who uses `login`?',
+          rationale: 'The **actors** change the diagram.',
+          options: [{ label: 'A person', description: 'Someone using the app' }],
+          allow_multiple: false,
+        }],
+      },
+      answers: {},
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<CustomPromptPanel diagramStyle="single" onDiagramStyleChange={() => undefined} />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['signs in', 'actors']);
+    expect(container.querySelector('code')?.textContent).toBe('login');
+    expect(container.textContent).not.toContain('**signs in**');
+  });
 });

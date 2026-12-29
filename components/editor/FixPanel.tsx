@@ -5,6 +5,7 @@ import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, MessageCircleQuestion, Plus, Wrench } from 'lucide-react';
 import { Button, Field, IconButton, field } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { useDiagramStore } from '@/lib/state/store';
 import { ModelRow } from '../settings/ModelRow';
 import { AnalysisAnimation } from '../agent/AnalysisAnimation';
@@ -374,15 +375,16 @@ export function FixPanel({ onFixApplied }: Props) {
           <>
             <div className="flex items-start gap-1">
               <IconButton icon={ArrowLeft} label="Back to the description" tip="Back" onClick={startOver} />
-              <p className="min-w-0 flex-1 py-2 text-ink-300">{clarify.intent_summary}</p>
+              <MarkdownRenderer markdown={clarify.intent_summary} className="min-w-0 flex-1 py-2 text-ink-300" contentClassName="text-sm leading-6" />
             </div>
             {clarify.questions.map((q) => {
               const ans = answers[q.id] ?? { selected: new Set<string>(), custom: '' };
               return (
                 <fieldset key={q.id} className="border-t border-ink-700 pt-3">
                   <legend className="sr-only">{q.question}</legend>
-                  <p aria-hidden className="text-sm font-medium text-ink-100">{q.question}</p>
-                  {(q.rationale || q.allow_multiple) && <p className="mt-0.5 text-ink-400">{[q.allow_multiple ? 'Pick any number.' : '', q.rationale].filter(Boolean).join(' ')}</p>}
+                  <MarkdownRenderer markdown={q.question} className="text-sm font-medium text-ink-100" contentClassName="text-sm leading-6" />
+                  {q.allow_multiple && <p className="mt-0.5 text-ink-400">Pick any number.</p>}
+                  {q.rationale && <MarkdownRenderer markdown={q.rationale} className="mt-0.5 text-ink-400" contentClassName="text-[13px] leading-5" />}
                   <div className="mt-2 space-y-1">
                     {q.options.map((opt) => (
                       <label key={opt.label} className="ui-target flex min-h-10 cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 hover:bg-ink-850 has-[:checked]:bg-accent/15">

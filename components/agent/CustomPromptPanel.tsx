@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, ArrowRight, BookOpenText } from 'lucide-react';
 import { Button, IconButton } from '@/components/ui';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { useDiagramStore, type MultiLayerOutput } from '@/lib/state/store';
 import {
   abortGenerationRun,
@@ -590,7 +591,7 @@ export function CustomPromptPanel({
           <div className="space-y-4">
             <div className="rounded-md border border-accent/30 bg-accent/5 px-3 py-2">
               <div className="text-[13px] text-accent">Restated intent</div>
-              <div className="mt-1 text-sm text-ink-200">{clarify.intent_summary}</div>
+              <MarkdownRenderer markdown={clarify.intent_summary} className="mt-1 text-ink-200" contentClassName="text-sm leading-6" />
             </div>
 
             {clarify.questions.map((q, idx) => {
@@ -599,14 +600,14 @@ export function CustomPromptPanel({
                 <fieldset key={q.id} className="space-y-2 rounded-lg border border-ink-700 bg-ink-850 p-3">
                   <legend className="flex flex-wrap items-baseline gap-2 px-1">
                     <span className="text-[13px] text-ink-400">Question {idx + 1}</span>
-                    <span className="text-sm text-ink-100">{q.question}</span>
+                    <MarkdownRenderer markdown={q.question} className="text-ink-100" contentClassName="text-sm leading-6" />
                     {q.allow_multiple && (
                       <span className="rounded-sm border border-ink-700 px-1.5 py-0.5 text-[13px] text-ink-400">
                         choose any
                       </span>
                     )}
                   </legend>
-                  {q.rationale && <div className="text-[13px] text-ink-400">{q.rationale}</div>}
+                  {q.rationale && <MarkdownRenderer markdown={q.rationale} className="text-ink-400" contentClassName="text-[13px] leading-5" />}
 
                   <div className="grid gap-2 sm:grid-cols-2">
                     {/* The suggested option leads, so the one-tap answer is where the eye lands first. */}

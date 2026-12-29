@@ -44,4 +44,31 @@ describe('FixPanel', () => {
     expect(again?.getAttribute('aria-label')).toBe('Another change');
     expect(again?.textContent?.trim()).toBe('');
   });
+
+  it('renders clarifying questions as markdown', async () => {
+    window.localStorage.setItem('codoptic:fix-panel:v1', JSON.stringify({
+      changeDescription: 'add a cache',
+      step: 'questions',
+      clarify: {
+        intent_summary: 'Cache the **login** check.',
+        questions: [{
+          id: 'q1',
+          question: 'Which `session` store?',
+          rationale: 'The **store** changes the diagram.',
+          options: [{ label: 'Memory', description: 'Keep it in process' }],
+          allow_multiple: false,
+        }],
+      },
+      answers: {},
+    }));
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<FixPanel onFixApplied={() => undefined} />);
+    });
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['login', 'store']);
+    expect(container.querySelector('code')?.textContent).toBe('session');
+    expect(container.textContent).not.toContain('**login**');
+  });
 });
