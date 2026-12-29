@@ -3,8 +3,8 @@
 import { providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, BookOpenText } from 'lucide-react';
-import { Button } from '@/components/ui';
+import { ArrowLeft, ArrowRight, BookOpenText } from 'lucide-react';
+import { Button, IconButton } from '@/components/ui';
 import { useDiagramStore, type MultiLayerOutput } from '@/lib/state/store';
 import {
   abortGenerationRun,
@@ -546,14 +546,7 @@ export function CustomPromptPanel({
             {step === 'generating' && 'Working'}
           </h2>
           {step === 'questions' && (
-            <Button
-              tone="plain"
-              filled={false}
-              icon={undefined}
-              onClick={() => void goBackToPrompt()}
-            >
-              Back to prompt
-            </Button>
+            <IconButton icon={ArrowLeft} label="Back to prompt" tip="Back to prompt" onClick={() => void goBackToPrompt()} />
           )}
         </div>
 
