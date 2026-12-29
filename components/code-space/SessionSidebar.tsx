@@ -1,6 +1,6 @@
 'use client';
 
-import { Archive, ArchiveRestore, ChevronRight, CircleDot, Ellipsis, Folder, FolderInput, FolderOutput, FolderPlus, GitBranch, GitFork, LoaderCircle, Moon, PackagePlus, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronRight, CircleDot, Columns2, Ellipsis, Folder, FolderInput, FolderOutput, FolderPlus, GitBranch, GitFork, LoaderCircle, Moon, PackagePlus, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { AgentMark } from '@/components/agents/AgentMark';
@@ -43,6 +43,8 @@ export interface SessionSidebarProps {
   /** A new conversation in this project, or in the open one. */
   onNewSession: (projectId?: string) => void;
   onSelectSession: (session: CodeSpaceAgentSession) => void;
+  /** Split view: opens the conversation beside the one in view. Absent where there is no split (the phone). */
+  onOpenBeside?: (session: CodeSpaceAgentSession) => void;
   /** Opens a conversation that was started elsewhere. */
   onOpenState: (state: ConversationState) => void;
   onRenameSession: (session: CodeSpaceAgentSession) => void;
@@ -134,6 +136,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
       ...(kept && !active && kept.messages.length && (unread || look.mark === 'none') ? [{ id: 'unread', label: unread ? 'Mark as read' : 'Mark as unread', icon: CircleDot, shortcut: 'U', onSelect: () => props.onChangeSession(kept, { seenAt: unread ? Date.now() : 0 }) }] : []),
       { id: 'rename', label: 'Rename', icon: Pencil, tone: 'change', shortcut: 'R', onSelect: () => (session ? props.onRenameSession(session) : state && props.onRenameState(state)) },
       { id: 'move', label: 'Move', icon: FolderOutput, separated: true, disabled: Boolean(held) || !elsewhere.length, hint: held ?? (elsewhere.length ? undefined : 'Add another project first'), items: elsewhere.map((project) => ({ id: project.id, label: project.name, hint: elsewhere.filter((other) => other.name === project.name).length > 1 ? project.rootPath : undefined, icon: Folder, onSelect: () => props.onMoveConversation(item.id, project) })) },
+      ...(props.onOpenBeside && session ? [{ id: 'beside', label: 'Open beside', icon: Columns2, hint: 'Shows it next to the one you have open', onSelect: () => props.onOpenBeside?.(session) }] : []),
       { id: 'fork', label: 'Fork', icon: GitFork, tone: 'go', shortcut: 'F', disabled: !session, hint: session ? undefined : 'Open it first', onSelect: () => session && props.onForkSession(session) },
       ...(!item.archived && !working ? [{ id: 'archive', label: 'Archive', icon: Archive, shortcut: 'A', separated: true, onSelect: () => mark({ archived: true, pinned: false }) }] : []),
       { id: 'delete', label: 'Delete', icon: Trash2, tone: 'stop', shortcut: 'Backspace', separated: item.archived || working, disabled: working, hint: working ? STOP_FIRST : undefined, onSelect: () => setToDelete(item) },
@@ -147,7 +150,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
             <RenameField label="Conversation name" value={session.title} onDone={(title) => props.onFinishRename(session, title)} />
           </div>
         ) : (
-        <button type="button" onClick={() => (session ? props.onSelectSession(session) : state && props.onOpenState(state))} onDoubleClick={() => session && props.onRenameSession(session)} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
+        <button type="button" onClick={(event) => { if (event.metaKey && session && props.onOpenBeside) { props.onOpenBeside(session); return; } if (session) props.onSelectSession(session); else if (state) props.onOpenState(state); }} onDoubleClick={() => session && props.onRenameSession(session)} aria-current={active ? 'true' : undefined} title={item.title} className="ui-row flex min-h-8 min-w-0 flex-1 items-center gap-2 rounded-md pl-2 pr-2 text-left">
           <Mark {...look} />
           <span className={`min-w-0 flex-1 truncate text-[13px] leading-5 ${active || look.mark === 'unread' || look.mark === 'needs' ? 'text-ink-100' : 'text-ink-300'} ${look.mark === 'unread' ? 'font-medium' : ''}`}>{item.title}</span>
           {session?.copyBranch && <span role="img" aria-label={`Works in its own copy, on branch ${session.copyBranch}`} title={`Own copy on branch ${session.copyBranch}`} className="shrink-0 text-accent-cool"><GitBranch size={16} aria-hidden /></span>}
