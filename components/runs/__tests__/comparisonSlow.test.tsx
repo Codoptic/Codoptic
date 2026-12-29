@@ -27,6 +27,14 @@ describe('a working comparison', () => {
   });
   afterEach(() => { act(() => root.unmount()); host.remove(); });
 
+  it('renders a finished copy’s summary as markdown', () => {
+    act(() => root.render(<ul><ComparisonItem comparison={comparison({
+      tries: [{ index: 0, providerId: 'openai', model: 'test-a', state: 'done', files: [], verified: true, summary: 'Patched **the login check**.' }],
+    })} busy={null} act={async () => {}} /></ul>));
+    expect(host.querySelector('strong')?.textContent).toBe('the login check');
+    expect(host.textContent).not.toContain('**the login check**');
+  });
+
   it('says the model is taking a while after 45 seconds with no new copy progress', async () => {
     vi.useFakeTimers();
     try {

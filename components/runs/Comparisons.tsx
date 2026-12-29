@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { FileDiff, GitCompare, Square, Trash2, Check } from 'lucide-react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -76,7 +77,7 @@ function Try({ comparison, item, busy, act, onKeep }: { comparison: BoardCompari
           {fileCount(item.files.length)}, +{added} −{removed} · {item.verified ? 'its checks passed' : 'its checks did not pass or did not run'}
         </p>
       )}
-      {item.summary && <p className="mt-1 whitespace-pre-wrap text-[13px] text-ink-400">{item.summary}</p>}
+      {item.summary && <MarkdownRenderer markdown={item.summary} className="mt-1 text-ink-400" contentClassName="text-[13px] leading-5" />}
       {(item.error || error) && <p className="mt-1 text-[13px] text-danger">{item.error ?? error}</p>}
       {diff && <DiffView text={diff.text} cut={diff.cut} />}
     </li>
