@@ -1,6 +1,8 @@
 'use client';
 
-import { useMemo, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { Fragment, useMemo, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import type { Pluggable } from 'unified';
+import { markdownParts } from '@/lib/markdown/bounds';
 import { htmlSanitizeSchema } from '@/lib/markdown/html';
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
@@ -203,12 +205,25 @@ export function MarkdownRenderer({
     return merged;
   }, [components, componentsOverride, theme, references, onReference]);
 
+  const parts = useMemo(() => markdownParts(markdown), [markdown]);
+  const remarkPlugins = useMemo(
+    () => [[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])] as Pluggable[],
+    [asTyped, references],
+  );
+
   return (
     <article className={`${className} break-words text-sm leading-7 text-ink-100`}>
       <div className={contentClassName}>
-        <ReactMarkdown components={mergedComponents} rehypePlugins={[[rehypeSanitize, htmlSanitizeSchema]]} remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])]}>
-          {markdown}
-        </ReactMarkdown>
+        {parts.map((part, index) => part.kind === 'plain' ? (
+          // Too costly to parse as Markdown: its own words, every character, so nothing is lost (lib/markdown/bounds.ts).
+          <p key={index} className="my-3 whitespace-pre-wrap break-words leading-7 text-ink-200">{part.text}</p>
+        ) : (
+          <Fragment key={index}>
+            <ReactMarkdown components={mergedComponents} rehypePlugins={[[rehypeSanitize, htmlSanitizeSchema]]} remarkPlugins={remarkPlugins}>
+              {part.text}
+            </ReactMarkdown>
+          </Fragment>
+        ))}
       </div>
     </article>
   );

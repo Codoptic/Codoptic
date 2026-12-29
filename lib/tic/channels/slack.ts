@@ -85,6 +85,11 @@ export interface SlackDeps {
   media?: Pick<SlackMediaDeps, 'describe' | 'transcribe'>;
   /** Cuts a message into words and diagram pictures. Left out in production, so the real drawing is used. */
   pieces?: (message: string) => Promise<MessagePiece[]>;
+  /**
+   * Checked right before each send of a queued answer, after any wait: false means Slack was switched off, re-paired or given
+   * another token since the message arrived, so nothing more is posted. Left out for setup, pairing and learned-fact sends.
+   */
+  gate?: () => Promise<boolean>;
   /** Keep and Forget for learned facts. Left out in production, so learn.ts is used. */
   learned?: { keep: (ticId: string, factId: string) => Promise<void>; forget: (ticId: string, factId: string) => Promise<unknown> };
 }
@@ -357,27 +362,30 @@ function enqueue(ticId: string, work: () => Promise<void>): void {
 
 /** Posts a message, spaced so one channel gets no more than a message a second. Returns the new message's timestamp. */
 /** Waits until this channel may take another write, so posts and edits stay inside Slack's one-a-second pace. */
-async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<void> {
+async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<boolean> {
   const last = lastPost.get(`${ticId}:${channel}`) ?? 0;
   const wait = last + CHANNEL_GAP_MS - deps.now();
   if (wait > 0) await deps.sleep(wait);
+  // Checked after the wait, so the state is the one at the moment of the send.
+  if (deps.gate && !(await deps.gate())) return false;
   lastPost.set(`${ticId}:${channel}`, deps.now());
+  return true;
 }
 
 async function post(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<string | undefined> {
-  await pace(deps, ticId, channel);
+  if (!(await pace(deps, ticId, channel))) return undefined;
   const reply = await callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null);
   return reply?.ok ? asText(reply.data.ts) : undefined;
 }
 
 async function update(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
-  await pace(deps, ticId, channel);
+  if (!(await pace(deps, ticId, channel))) return false;
   const reply = await callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(blocks ? { blocks } : {}) }).catch(() => null);
   return !!reply?.ok;
 }
 
 async function remove(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string): Promise<void> {
-  await pace(deps, ticId, channel);
+  if (!(await pace(deps, ticId, channel))) return;
   await callWithRetry(deps, token, 'chat.delete', { channel, ts }).catch(() => null);
 }
 
@@ -412,14 +420,17 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
 
 /** A picture by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
 async function sharePicture(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, png: Buffer): Promise<boolean> {
+  if (deps.gate && !(await deps.gate())) return false;
   const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename: 'diagram.png', length: png.length }).catch(() => null);
   const uploadUrl = started?.ok ? asText(started.data.upload_url) : undefined;
   const fileId = started?.ok ? asText(started.data.file_id) : undefined;
   if (!uploadUrl || !fileId) return false;
+  if (deps.gate && !(await deps.gate())) return false;
   const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': 'image/png' }, body: new Uint8Array(png) })
     .then((response) => response.ok)
     .catch(() => false);
   if (!sent) return false;
+  if (deps.gate && !(await deps.gate())) return false;
   const shared = await callWithRetry(deps, token, 'files.completeUploadExternal', {
     files: [{ id: fileId, title: 'Diagram' }],
     channel_id: channel,
@@ -557,7 +568,9 @@ function startProgress(deps: SlackDeps, token: string, ticId: string, channel: s
 }
 
 /** A message from the paired person, in a direct message or a channel mention. The reply goes where the words came from. */
-async function answerOwner(ticId: string, token: string, deps: SlackDeps, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean }): Promise<void> {
+async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, armed: Armed, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean }): Promise<void> {
+  // Every send in this answer goes through the gate, so a switched-off or re-paired Slack posts nothing more.
+  const deps: SlackDeps = { ...sourceDeps, gate: () => stillArmed(sourceDeps, ticId, armed) };
   const placeholder = await post(deps, token, ticId, job.channel, WORKING, job.threadTs ? { thread_ts: job.threadTs } : {});
   const started = deps.now();
 
@@ -577,6 +590,8 @@ async function answerOwner(ticId: string, token: string, deps: SlackDeps, job: {
     return;
   }
 
+  // The model is not called at all once Slack has been switched off: no answer is written that cannot be sent.
+  if (!(await deps.gate!())) return;
   const stopProgress = placeholder ? startProgress(deps, token, ticId, job.channel, placeholder) : async () => undefined;
   let reply: Entry | null;
   try {
@@ -611,7 +626,20 @@ async function answerOwner(ticId: string, token: string, deps: SlackDeps, job: {
   }
 }
 
-async function handleEvent(ticId: string, token: string, payload: EventsPayload, deps: SlackDeps): Promise<void> {
+/** The bot token and the paired person when a message arrived. */
+interface Armed { token: string; userId?: string }
+
+async function armedAt(ticId: string, token: string): Promise<Armed> {
+  return { token, userId: (await readSettings(ticId)).slack?.userId };
+}
+
+/** True only while Slack is still on, with the same bot token and the same paired person as when the message arrived. */
+async function stillArmed(deps: SlackDeps, ticId: string, armed: Armed): Promise<boolean> {
+  const [settings, token] = await Promise.all([readSettings(ticId), deps.keychain.get(SLACK_BOT_ACCOUNT)]);
+  return settings.slack?.on === true && armed.userId !== undefined && settings.slack.userId === armed.userId && token === armed.token;
+}
+
+async function handleEvent(ticId: string, token: string, payload: EventsPayload, deps: SlackDeps, armed: Armed): Promise<void> {
   const event = payload.event;
   if (!event || (event.type !== 'message' && event.type !== 'app_mention')) return;
   const key = payload.event_id ?? `${event.channel}:${event.ts}`;
@@ -640,7 +668,7 @@ async function handleEvent(ticId: string, token: string, payload: EventsPayload,
   }
 
   const text = (event.text ?? '').replace(/^\s*<@[A-Z0-9]+>\s*/, '').trim();
-  await answerOwner(ticId, token, deps, {
+  await answerOwner(ticId, token, deps, armed, {
     channel: event.channel,
     threadTs: shared ? event.thread_ts ?? event.ts : undefined,
     shared,
@@ -802,7 +830,9 @@ function runConnection(ticId: string, socket: SocketLike, botToken: string, deps
       }
       if (frame.type === 'events_api') {
         const payload = frame.payload as EventsPayload;
-        enqueue(ticId, () => handleEvent(ticId, botToken, payload, deps));
+        // What Slack was paired and switched on with when the message arrived: the queued answer is sent only while it still holds.
+        const arrival = armedAt(ticId, botToken);
+        enqueue(ticId, async () => handleEvent(ticId, botToken, payload, deps, await arrival));
       } else if (frame.type === 'interactive') {
         const payload = frame.payload as InteractivePayload;
         enqueue(ticId, () => handleInteractive(ticId, botToken, payload, deps));
