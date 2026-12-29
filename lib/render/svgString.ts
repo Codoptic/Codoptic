@@ -9,7 +9,7 @@
 
 import type { Diagram, IRGroup, IRNode, IREdge, Point } from '../ir/types';
 import type { LayoutResult, LayoutRect } from '../layout/elk';
-import { paletteFor, THEME } from './theme';
+import { paletteFor, themeFor, type RenderThemeMode } from './theme';
 import { getIcon } from '../icons/registry';
 import { MARKER_DEFS, edgeEndStyle } from './markers';
 import { edgeLabelSize, GROUP_TITLE_FONT_SIZE, groupTitleWithin } from '../layout/measure';
@@ -22,6 +22,8 @@ const ICON_SIZE = 14;
 
 export interface RenderOptions {
   padding?: number;
+  /** Dark is the app's own look. Light is for pictures placed on a white page, such as email and Telegram. */
+  mode?: RenderThemeMode;
   withBackground?: boolean;
   overrides?: {
     nodes?: Record<string, Partial<LayoutRect>>;
@@ -86,7 +88,7 @@ function renderGroup(g: IRGroup, layout: LayoutResult, opts: RenderOptions, grou
   const rect = rectFor(g.id, layout, opts.overrides);
   if (!rect) return '';
   const color = effectiveColor(g, groupsById);
-  const pal = paletteFor(color);
+  const pal = paletteFor(color, opts.mode);
   const titleSize = groupTitleWithin(g.label ?? g.name, rect.width - 20);
   const { title } = titleSize;
   const icon = getIcon(g.icon);
@@ -120,7 +122,7 @@ function renderNode(n: IRNode, layout: LayoutResult, opts: RenderOptions, groups
   const rect = rectFor(n.id, layout, opts.overrides);
   if (!rect) return '';
   const color = effectiveColor(n, groupsById);
-  return nodeMarkup(n, rect, { palette: paletteFor(color), selected: false, selectionRing: THEME.selectionRing, color });
+  return nodeMarkup(n, rect, { palette: paletteFor(color, opts.mode), selected: false, selectionRing: themeFor(opts.mode).selectionRing, color });
 }
 
 function renderEdge(
@@ -134,6 +136,7 @@ function renderEdge(
   boxOf: (id: string) => LayoutRect | undefined,
   drawn: Point[],
 ): string {
+  const T = themeFor(opts.mode);
   const plainRouted = routeEdgePath(edge, layout, opts.overrides, edgeOffsets.get(edge.id) ?? 0);
   if (!plainRouted?.path) return '';
   const endpoint = (id: string) => {
@@ -160,9 +163,9 @@ function renderEdge(
     label = `<g data-kind="edge-label" transform="translate(${labelCenter.x}, ${labelCenter.y})">
         <rect x="${-labelSize.width / 2}" y="${-labelSize.height / 2}"
               width="${labelSize.width}" height="${labelSize.height}"
-              rx="5" ry="5" fill="${THEME.background}" fill-opacity="0.86"
-              stroke="${THEME.edgeStroke}" stroke-opacity="0.35" stroke-width="0.8" />
-        <text x="0" y="0" fill="${THEME.labelFill}" font-size="9.5"
+              rx="5" ry="5" fill="${T.background}" fill-opacity="0.86"
+              stroke="${T.edgeStroke}" stroke-opacity="0.35" stroke-width="0.8" />
+        <text x="0" y="0" fill="${T.labelFill}" font-size="9.5"
               font-family="Inter, sans-serif" text-anchor="middle"
               dominant-baseline="middle">${escapeXml(edge.label)}</text>
       </g>`;
@@ -170,7 +173,7 @@ function renderEdge(
 
   return `
     <g data-id="${escapeXml(edge.id)}" data-kind="edge">
-      <path d="${routed.path}" fill="none" stroke="${THEME.edgeStroke}" stroke-width="${strokeWidth}"
+      <path d="${routed.path}" fill="none" stroke="${T.edgeStroke}" stroke-width="${strokeWidth}"
             stroke-linejoin="round" stroke-linecap="round"${dash}${markerEnd}${markerStart} />
       ${label}
     </g>`;
@@ -186,7 +189,7 @@ export function renderSvg(diagram: Diagram, layout: LayoutResult, opts: RenderOp
   let body: string;
   const drawn: Point[] = [];
   if (layout.sequence) {
-    body = sequenceMarkup(diagram, layout, { mode: 'dark' });
+    body = sequenceMarkup(diagram, layout, { mode: opts.mode ?? 'dark' });
   } else {
     const groupsXml = sortedGroups.map((g) => renderGroup(g, layout, opts, groupsById)).join('\n');
     const nodesXml = diagram.nodes.map((n) => renderNode(n, layout, opts, groupsById)).join('\n');
@@ -212,7 +215,7 @@ export function renderSvg(diagram: Diagram, layout: LayoutResult, opts: RenderOp
   const height = drawn.reduce((most, point) => Math.max(most, point.y), bbox.y + bbox.height) + padding - minY;
 
   const background = opts.withBackground
-    ? `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${THEME.background}" />`
+    ? `<rect x="${minX}" y="${minY}" width="${width}" height="${height}" fill="${themeFor(opts.mode).background}" />`
     : '';
 
   return `<?xml version="1.0" encoding="UTF-8"?>

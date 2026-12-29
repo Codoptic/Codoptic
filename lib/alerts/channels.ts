@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { markdownMail } from '@/lib/outbound/email';
+import { markdownMailWithPictures } from '@/lib/outbound/email';
 import type { NtfyMessage } from './message';
 import { ALERT_HEADER, newAlertMessageId } from './replies';
 import { recorded } from './sentLog';
@@ -58,7 +58,7 @@ async function email(settings: AlertSettings, secrets: AlertSecrets, mail: Mail)
       to,
       subject: fitSubject(mail.subject),
       // A message given as words only, such as a confirmation, is drawn here.
-      ...(mail.html ? { text: mail.text, html: mail.html } : markdownMail(mail.text)),
+      ...(mail.html ? { text: mail.text, html: mail.html } : await markdownMailWithPictures(mail.text)),
       messageId: newAlertMessageId(account.user),
       headers: { [ALERT_HEADER]: '1', 'Auto-Submitted': 'auto-generated' },
     });

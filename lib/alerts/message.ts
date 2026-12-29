@@ -2,6 +2,9 @@ import type { CodeSpaceClarifyingQuestion } from '@/lib/code-space/core';
 import { questionLabels } from '@/lib/code-space/clarificationAnswers';
 import { escapeHtml, markdownHtml } from '@/lib/outbound/email';
 import { plainText } from '@/lib/outbound/markdown';
+import { withDiagramWords } from '@/lib/outbound/diagramSpans';
+
+const DIAGRAM_WORDS = 'Diagram: open it in Codoptic';
 import { redactSecretText } from '@/lib/security/secrets';
 import { REPLY_MARKER } from './replies';
 
@@ -76,8 +79,10 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
   const buttons = message.choices.slice(0, NTFY_BUTTONS);
   // Numbered when the buttons cannot say it all: a cut label, a description, or more answers than buttons.
   const list = message.choices.some((choice) => /^\d+$/.test(choice.say)) ? message.choices.map((choice) => `${choice.say}. ${choice.label}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${choice.description}` : ''}`) : [];
+  // A diagram has no place on a phone notification: its words say where to see it.
+  const body = message.body ? withDiagramWords(message.body, DIAGRAM_WORDS) : undefined;
   const text = [
-    message.body ?? message.task,
+    body ?? message.task,
     message.detail && clip(message.detail, NTFY_DETAIL_CHARS),
     list.join('\n'),
     reply && message.ownWords && `${message.ownWords} For Other, tap this message and write.`,
