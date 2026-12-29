@@ -174,8 +174,9 @@ describe('split view in the workspace', () => {
   });
 
   it('asks to keep changes only in the conversation that proposed them, whichever pane is active', async () => {
-    const gate = { runId: 'run-a', sessionId: 'a', awaitingConfirmation: true, filesChanged: ['index.ts'], files: [{ path: 'index.ts', deleted: false, unifiedDiff: '--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-a\n+b\n' }] };
-    store.sessions = [{ ...store.sessions[0]!, diffConfirmation: gate as never }, store.sessions[1]!];
+    const unifiedDiff = '--- a/index.ts\n+++ b/index.ts\n@@ -1 +1 @@\n-a\n+b\n';
+    const gate = { runId: 'run-a', sessionId: 'a', isGit: true, summary: '', unifiedDiff, files: [{ path: 'index.ts', deleted: false, unifiedDiff }] };
+    store.sessions = [{ ...store.sessions[0]!, diffConfirmation: gate }, store.sessions[1]!];
     window.localStorage.setItem(PREFS, JSON.stringify({ activeProjectId: store.projects[0]!.id, activeSessionId: 'a' }));
     window.localStorage.setItem(SPLIT, JSON.stringify({ a: 'a', b: 'b', ratio: 0.5, active: 'a' }));
     await mountWorkspace();
