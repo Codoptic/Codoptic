@@ -161,6 +161,8 @@ interface Draft extends SkillWords {
   tic: string;
   outside: boolean;
   private: boolean;
+  /** The person decides at Keep whether it holds private details. Only a recording's draft has this. */
+  choosePrivate?: boolean;
   at: number;
 }
 
@@ -171,6 +173,7 @@ export interface SkillDraft extends SkillWords {
   draft: string;
   outside: boolean;
   private: boolean;
+  choosePrivate?: boolean;
 }
 
 export type DraftReply = { ok: true; draft: SkillDraft } | { ok: false; error: string };
@@ -239,9 +242,9 @@ export async function draftSkill(ticId: string, entryId: string, model: TicModel
 }
 
 /** Holds drafted words until Keep, the same as a draft of a reply. Used for the words of a recording. */
-export function stashDraft(ticId: string, words: SkillWords, flags: { outside: boolean; private: boolean }): string {
+export function stashDraft(ticId: string, words: SkillWords, flags: { outside: boolean; private: boolean; choosePrivate?: boolean }): string {
   const id = newId('draft');
-  drafts.set(id, { ...words, tic: ticId, outside: flags.outside, private: flags.private, at: Date.now() });
+  drafts.set(id, { ...words, tic: ticId, outside: flags.outside, private: flags.private, ...(flags.choosePrivate ? { choosePrivate: true } : {}), at: Date.now() });
   while (drafts.size > DRAFTS_MAX) drafts.delete(drafts.keys().next().value as string);
   return id;
 }
@@ -255,9 +258,12 @@ export async function keepSkill(ticId: string, draftId: string, input: unknown):
   }
   const words = parseWords(input);
   const now = Date.now();
+  // A recording's draft holds private details unless the person, having read every line, says it does not. Other drafts keep their flag.
+  const choice = typeof input === 'object' && input !== null ? (input as { private?: unknown }).private : undefined;
+  const holdsPrivate = draft.choosePrivate && typeof choice === 'boolean' ? choice : draft.private;
   const skill: Skill = {
     id: newId('skill'), ...words, createdAt: now, updatedAt: now,
-    ...(draft.outside ? { outside: true } : {}), ...(draft.private ? { private: true } : {}),
+    ...(draft.outside ? { outside: true } : {}), ...(holdsPrivate ? { private: true } : {}),
   };
   await writeSkill(ticId, skill, true);
   drafts.delete(draftId);

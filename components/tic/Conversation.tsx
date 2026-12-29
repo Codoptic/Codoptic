@@ -52,6 +52,7 @@ export interface ConversationProps {
   onRate?: ThreadActions['onRate'];
   /** Drafts a reply into a saved how-to, and the reply being drafted. */
   onSaveSkill?: ThreadActions['onSaveSkill'];
+  onStartRecording?: ThreadActions['onStartRecording'];
   savingSkill?: string | null;
   onKeepFact?: ThreadActions['onKeepFact'];
   onForgetFact?: ThreadActions['onForgetFact'];
@@ -100,7 +101,7 @@ export function Conversation(props: ConversationProps) {
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
   const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
-  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact };
+  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">

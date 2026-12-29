@@ -11,7 +11,7 @@ import { removeTic, saveTic } from './store';
 import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
 import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
-import { discardRecording, RecordingError, startRecording, stopRecording, writeSteps, type RecordingView, type SharedTab } from './skillRecording';
+import { asksToWatch, discardRecording, offerRecording, RecordingError, startRecording, stopRecording, writeSteps, type RecordingView, type SharedTab } from './skillRecording';
 import { forgetLearned, keepLearned } from './learn';
 import { undoMemory } from './memoryUndo';
 import type { SkillWordsShape } from './skillFacts';
@@ -64,7 +64,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
   // Saved how-tos. Drafting writes nothing; only skill.keep (a new one) and skill.edit change the folder, and the limits are checked in lib/tic/skills.ts.
   z.object({ do: z.literal('skill.draft'), tic: id, entry: id }).strict(),
-  z.object({ do: z.literal('skill.keep'), tic: id, draft: id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
+  z.object({ do: z.literal('skill.keep'), tic: id, draft: id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000), private: z.boolean().optional() }).strict(),
   z.object({ do: z.literal('skill.edit'), tic: id, id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
   z.object({ do: z.literal('skill.remove'), tic: id, id }).strict(),
   // "Show Tic how": watch one shared tab on this Mac while the person does a task, then check the steps and draft the how-to.
@@ -81,7 +81,7 @@ export type TicReply =
   | { ok: false; error: string; code?: string; tabs?: SharedTab[] };
 
 /** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */
-export type SkillDraftView = SkillWordsShape & { draft: string; outside: boolean; private: boolean; /** Said when the words could not be written and the steps are kept as recorded. */ note?: string };
+export type SkillDraftView = SkillWordsShape & { draft: string; outside: boolean; private: boolean; /** The person chooses at Keep whether it holds private details. */ choosePrivate?: boolean; /** Said when the words could not be written and the steps are kept as recorded. */ note?: string };
 
 export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
   try {
@@ -89,6 +89,8 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       // Sent while Tic is busy, the message waits its turn: the reply says so.
       case 'say':
       case 'redirect': {
+        // Asked by the person to be watched: Tic offers the Start card and starts nothing itself.
+        if (action.do === 'say' && asksToWatch(action.text)) { await offerRecording(action.tic, action.text, via); return { ok: true, queued: false }; }
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
         const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill) : await say(action.tic, composed.text, via, action.skill, action.heard);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
@@ -131,7 +133,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         const made = await draftHowTo(action.tic, action.entry);
         return made.ok ? { ok: true, draft: made.draft } : { ok: false, error: made.error };
       }
-      case 'skill.keep': await keepSkill(action.tic, action.draft, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
+      case 'skill.keep': await keepSkill(action.tic, action.draft, { name: action.name, when: action.when, steps: action.steps, private: action.private }); return { ok: true };
       case 'skill.edit': await editSkill(action.tic, action.id, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
       case 'skill.remove': await removeSkill(action.tic, action.id); return { ok: true };
       case 'record.start': return { ok: true, recording: await startRecording(action.tic, via, { browser: action.browser, tab: action.tab }) };

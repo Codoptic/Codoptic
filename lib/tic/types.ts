@@ -44,6 +44,8 @@ export interface Entry {
   failed?: boolean;
   /** Holds the person's mail, messages, calendar, contacts or files. */
   private?: boolean;
+  /** Tic offers a card in the conversation: "record" is the Show Tic how Start card. Set only by Tic's own fixed words. */
+  offer?: 'record';
   /** Words someone other than the person wrote. */
   untrusted?: boolean;
   /** The approval this entry is about. */

@@ -14,7 +14,7 @@ import type { TicModel } from './loop';
 import { DRAFT_LIFE_MS, parseDraftText, stashDraft, type SkillDraft } from './skills';
 import { SKILL_NAME_MAX, SKILL_STEPS_MAX, type SkillWordsShape } from './skillFacts';
 import { shared } from './shared';
-import { newId } from './store';
+import { appendEntry, newId } from './store';
 
 /** The longest a recording runs by itself. The extension stops at the same time, so the two cannot disagree for long. */
 export const RECORD_MS = 10 * 60_000;
@@ -74,6 +74,7 @@ const olderThan = (version: string | undefined) => {
 
 /** A step as a line of the review. Quoted words are the page's own, shown as they read. */
 export function lineOf(step: RecordedStep): string {
+  if (step.kind === 'skipped') return SKIPPED_LINE;
   if (step.kind === 'page') return `Open ${step.address}`;
   if (step.kind === 'fill') return step.label ? `Fill in “${step.label}”` : 'Fill in a field';
   if (step.kind === 'click') return step.name ? `Click “${step.name}” (${step.role})` : `Click a ${step.role}`;
@@ -82,6 +83,18 @@ export function lineOf(step: RecordedStep): string {
 }
 
 const lineIdOf = () => newId('line');
+
+/** The one line Tic says when asked to be watched. It is fixed words: nothing a model or a page wrote. */
+export const WATCH_OFFER = 'I can watch you do it once. Start when you are ready, and I will keep the steps for you to check.';
+/** Whether the person's own message asks to be watched. Only a message the person typed is read this way. */
+export const asksToWatch = (text: string): boolean => /\b(watch me|show (?:you|tic) how|record (?:what|this|me))\b/i.test(text);
+/** Answers a request to be watched with the same Start card as the Skills panel. Nothing starts here: the person presses Start. */
+export async function offerRecording(ticId: string, text: string, via: 'phone' | 'mac'): Promise<void> {
+  await appendEntry(ticId, { role: 'you', text, via });
+  await appendEntry(ticId, { role: 'tic', text: WATCH_OFFER, offer: 'record' });
+}
+/** What stands in for a step that looked private. It never says what the step was; the person fills it in or removes it. */
+export const SKIPPED_LINE = 'A step was left out because it looked private';
 
 /**
  * The browser to watch: the one asked for, else the default and then the others, skipping Safari, which cannot record. Throws
@@ -257,11 +270,11 @@ export async function draftFromRecording(ticId: string, input: unknown, model: T
   }
   const fallback: SkillWordsShape = { name: 'Recorded how-to'.slice(0, SKILL_NAME_MAX), when: '', steps: markdown };
   const made = words ?? fallback;
-  const draft = stashDraft(ticId, made, { outside: true, private: true });
+  const draft = stashDraft(ticId, made, { outside: true, private: true, choosePrivate: true });
   if (!current || current.state === 'review') sessions.delete(ticId);
   return {
     ok: true,
-    draft: { draft, ...made, outside: true, private: true },
+    draft: { draft, ...made, outside: true, private: true, choosePrivate: true },
     ...(words ? {} : { note: 'Tic could not write the words, so the steps are kept as they were recorded. Check them before you keep it.' }),
   };
 }

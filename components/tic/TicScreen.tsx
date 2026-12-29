@@ -235,7 +235,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   };
 
   /** The one save: Keep, with the words the person checked. Returns the error to show, or null once kept. */
-  const keepDraft = async (words: SkillWordsShape): Promise<string | null> => {
+  const keepDraft = async (words: SkillWordsShape & { private?: boolean }): Promise<string | null> => {
     if (!draftOf) return null;
     const reply = await act({ do: 'skill.keep', tic: tic.id, draft: draftOf.draft, ...words });
     if (reply.ok) { setDraftOf(null); return null; }
@@ -338,6 +338,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             onStop={() => void stopTic()}
             onUnqueue={(id) => void run({ do: 'unqueue', tic: tic.id, id })}
             onSaveSkill={(entryId) => void saveAsSkill(entryId)}
+            onStartRecording={() => setRecordOpen(true)}
             savingSkill={drafting}
             onKeepFact={(factId) => void run({ do: 'learned.keep', tic: tic.id, id: factId })}
             onForgetFact={(factId) => void run({ do: 'learned.forget', tic: tic.id, id: factId })}
@@ -369,6 +370,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
               initial={{ name: draftOf.name, when: draftOf.when, steps: draftOf.steps }}
               outside={draftOf.outside}
               private={draftOf.private}
+              choosePrivate={draftOf.choosePrivate}
               note={draftOf.note}
               onSave={keepDraft}
               onClose={() => setDraftOf(null)}
