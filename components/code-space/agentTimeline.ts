@@ -1,3 +1,4 @@
+import type { CodeSpaceUndo } from '@/lib/code-space/core';
 import { splitAttached, type AttachedFile } from '@/lib/remote/attachmentLimits';
 import { compactDiff, diffLines } from '@/lib/text/diffLines';
 import type { AgentRunFeedEntry, CodeSpaceAgentSession } from '@/lib/code-space/core';
@@ -61,6 +62,8 @@ export interface AgentToolLine {
   pictures?: string[];
   /** Links a tool server returned that the person may open: http and https only. */
   links?: Array<{ uri: string; name: string }>;
+  /** An Undo for this call's change (a memory saved), shown on the line until it lapses. */
+  undo?: CodeSpaceUndo;
 }
 
 /** The address as a safe link, or null for any other scheme (javascript:, file:, data:) or a broken address. */
@@ -365,6 +368,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     ...(report ? { reportHref: report } : {}),
     ...(pictures.length ? { pictures } : {}),
     ...(links.length ? { links } : {}),
+    ...(call.undo ? { undo: call.undo } : {}),
     filePath: call.name === 'read_file' && path ? path : undefined,
   };
 }

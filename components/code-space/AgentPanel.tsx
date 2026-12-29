@@ -8,6 +8,8 @@ import { downloadTextFile } from '@/lib/export/download';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
+import { UndoLine } from '@/components/ui/UndoLine';
+import { undoProjectMemoryChange } from './memoryRequests';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
@@ -381,9 +383,11 @@ function ToolPicture({ picture, label }: { picture: string; label: string }) {
 export function ToolGroup({
   item,
   onOpenFile,
+  onUndo,
 }: {
   item: Extract<AgentTimelineItem, { kind: 'tool_group' }>;
   onOpenFile?: (filePath: string) => void;
+  onUndo?: (token: string) => Promise<string | null>;
 }) {
   const [open, setOpen] = useState(false);
   const [openCall, setOpenCall] = useState<string | null>(null);
@@ -427,6 +431,8 @@ export function ToolGroup({
           </div>
         ) : null,
       )}
+      {/* On the collapsed line too: a memory just saved must be undoable without opening the group. */}
+      {onUndo ? item.calls.map((call) => (call.undo ? <UndoLine key={`undo:${call.undo.token}`} undo={call.undo} onUndo={onUndo} /> : null)) : null}
       {open ? (
         <ul className="mt-1 space-y-0.5 border-l border-ink-700 pl-3 text-[13px] font-normal">
           {item.calls.map((call) => {
@@ -1125,7 +1131,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'tool_group') {
-      return <ToolGroup key={item.id} item={item} onOpenFile={onOpenDiffFile} />;
+      return <ToolGroup key={item.id} item={item} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} />;
     }
 
     if (item.kind === 'run_details') {

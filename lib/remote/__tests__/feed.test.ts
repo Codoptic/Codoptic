@@ -73,6 +73,14 @@ describe('RunFeed', () => {
     expect(feed.items[0]!.steps!.map((step) => [step.label, step.state])).toEqual([['Read src/a.ts', 'done'], ['Ran npm test', 'failed']]);
   });
 
+  it('puts the Undo for a memory just saved on its step, so the phone can take it back', () => {
+    const feed = new RunFeed();
+    const undo = { token: 'c'.repeat(32), label: 'Saved memory memories/prefs.md', expiresAt: 9_000_000_000_000, path: 'memories/prefs.md' };
+    feed.add(page({ type: 'tool_start', toolCallId: 'm', tool: 'propose_memory_update', input: { path: 'memories/prefs.md' } }));
+    feed.add(page({ type: 'tool_result', toolCallId: 'm', tool: 'propose_memory_update', output: 'Saved memory memories/prefs.md.', durationMs: 1, undo }));
+    expect(feed.items[0]!.steps![0]).toMatchObject({ state: 'done', undo });
+  });
+
   it('sends only what changed, and reads each stored event once', () => {
     const feed = new RunFeed({ text: 'Go', at: 0 });
     feed.add(event('user.steering', { messages: [{ text: 'Also the tests' }] }, 5));

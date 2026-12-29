@@ -28,6 +28,7 @@ import { runRecap, waitsFor, type RunRecap as Recap } from '@/lib/remote/runReca
 import { brief, doing } from './brief';
 import { ChangesSheet } from './ChangesSheet';
 import { phoneTranscribe, requestId, send, type Line, type RunFeedState } from './connection';
+import { MemoryStepUndo } from './MemoryStepUndo';
 import type { Held } from './kept';
 import { useDraft } from './useDraft';
 import { useVisibleView, visibleStyle } from './viewport';
@@ -565,6 +566,8 @@ function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefi
               ))}
             </ol>
           </details>
+          {/* Outside the folded list: a memory just saved or forgotten can be taken back without opening the steps. */}
+          {runId && steps.map((step) => (step.undo ? <MemoryStepUndo key={`undo:${step.undo.token}`} runId={runId} undo={step.undo} /> : null))}
         </li>
       );
     }
