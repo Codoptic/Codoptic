@@ -40,7 +40,8 @@ afterEach(async () => {
   await rm(tmpDir, { recursive: true, force: true });
 });
 
-async function run(summaries: string[], testBody: string, success = true, command = 'node --test 2>&1 | tail -30'): Promise<{ results: string[]; summary: string | undefined }> {
+// The reporter is named because Node 22 and 24 differ: Node 22 prints TAP into a pipe, where the failing name sits above its stack trace and `tail` cuts it off.
+async function run(summaries: string[], testBody: string, success = true, command = 'node --test --test-reporter=spec 2>&1 | tail -30'): Promise<{ results: string[]; summary: string | undefined }> {
   await writeFile(path.join(tmpDir, 'a.test.mjs'), `import { it } from 'node:test';\nimport assert from 'node:assert/strict';\n${testBody}\n`, 'utf8');
   await writeFile(path.join(tmpDir, 'src.mjs'), 'export const a = 1;\n', 'utf8');
   await writeFile(path.join(tmpDir, 'package.json'), JSON.stringify({ type: 'module', scripts: { test: 'node --test' } }), 'utf8');

@@ -700,7 +700,11 @@ export function takeCwdMarker(output: string, marker: string): { output: string;
   // With every pipe kept, one entry per command that started; the last belongs to the trailer.
   const entries = tab >= 0 && body.slice(0, tab).includes(';') ? body.slice(0, tab).split(';').slice(0, -1).map(codes) : undefined;
   const stages = tab < 0 ? undefined : entries ? entries.at(-1) : codes(body.slice(0, tab));
-  const pipes = entries?.filter((entry) => entry.length > 1);
+  // A pipe of n commands starts n records, each holding the codes from before it. Bash 5 keeps PIPESTATUS around the trap, so
+  // those records repeat (bash 3.2 on macOS overwrites it). Stepping back by each entry's length reads every pipe once on both.
+  const ran: number[][] = [];
+  if (entries) for (let index = entries.length - 1; index >= 0 && entries[index]!.length; index -= entries[index]!.length) ran.unshift(entries[index]!);
+  const pipes = entries ? ran.filter((entry) => entry.length > 1) : undefined;
   const before = output.slice(0, at).replace(/\n$/, '');
   const after = end < 0 ? '' : output.slice(end + 1);
   return { output: `${before}${after ? `\n${after}` : ''}`.trim(), cwd: cwd || undefined, ...(stages?.length ? { stages } : {}), ...(pipes?.length ? { pipes } : {}) };

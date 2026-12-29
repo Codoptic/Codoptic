@@ -24,9 +24,17 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      # ripgrep backs search_text; the tests exercise it rather than only the in-process fallback.
-      - run: sudo apt-get update && sudo apt-get install -y ripgrep
+      # ripgrep backs search_text; the tests exercise it rather than only the in-process fallback. lsof is how a probe sees a port.
+      - run: sudo apt-get update && sudo apt-get install -y ripgrep lsof
       - run: npm ci
+      # The screen check and feature tests open real pages, and so does the smoke test after the build.
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      # The tests that merge and commit run git as the runner does for a person, who has a name set.
+      - name: Git identity for the tests
+        run: |
+          git config --global user.name 'Codoptic CI'
+          git config --global user.email 'ci@codoptic.invalid'
       - name: Typecheck
         run: npm run typecheck
       - name: Lint
@@ -44,7 +52,5 @@ jobs:
       # sends a task and waits for the answer, so a broken wiring between the pieces fails here even when every unit test passes.
       - name: Build
         run: npm run build
-      - name: Install Chromium for the browser smoke test
-        run: npx playwright install --with-deps chromium
       - name: Browser smoke test
         run: npm run test:e2e

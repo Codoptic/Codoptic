@@ -51,7 +51,7 @@ export function isRecognisedCheckCommand(command: string): boolean {
 export function ranNoTests(output: string): boolean {
   if (!output) return false;
   return [
-    /^\s*ℹ tests 0\s*$/m, // node --test
+    /^\s*(?:ℹ|#) tests 0\s*$/m, // node --test, and its TAP form (the default on Node 22 when not a terminal)
     /No (?:affected )?test files found/i, // vitest, and vitest related
     /^\s*Tests\s+no tests\b/im, // vitest
     /No tests found/i, // jest
@@ -107,6 +107,7 @@ export function failedTestList(output: string): { names: string[]; total: number
     if (clean && !found.includes(short)) found.push(short);
   };
   for (const match of output.matchAll(/^\s*✖ (?!failing tests:)(.+?) \(\d+(?:\.\d+)?ms\)\s*$/gm)) add(match[1]); // node --test
+  for (const match of output.matchAll(/^\s*not ok \d+ - (?!.*# (?:TODO|SKIP)\b)(.+?)\s*$/gm)) add(match[1]); // node --test, TAP
   for (const match of output.matchAll(/^\s*FAIL\s+\S+ > (.+?)\s*$/gm)) add(match[1]); // vitest
   for (const match of output.matchAll(/^\s*✕ (.+?)(?: \(\d+ ?ms\))?\s*$/gm)) add(match[1]); // jest
   for (const match of output.matchAll(/^FAILED (\S+?)(?: - .*)?$/gm)) add(match[1]); // pytest

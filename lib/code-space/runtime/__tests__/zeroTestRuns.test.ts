@@ -7,6 +7,7 @@ import { ranNoTests } from '../checkCommands';
 describe('a test run that ran no tests', () => {
   it.each([
     ['node --test', '> fixture@1.0.0 test\n> node --test\n\nℹ tests 0\nℹ suites 0\nℹ pass 0\nℹ fail 0\n'],
+    ['node --test on Node 22', 'TAP version 13\n1..0\n# tests 0\n# suites 0\n# pass 0\n# fail 0\n'],
     ['vitest', 'No test files found, exiting with code 1'],
     ['vitest', ' Test Files  no tests\n      Tests  no tests'],
     ['jest', 'No tests found, exiting with code 0'],

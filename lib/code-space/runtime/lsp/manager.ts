@@ -84,7 +84,8 @@ export function stopGroupsWithGrace(pids: number[], graceMs: number = EXIT_KILL_
   if (!group.length || process.platform === 'win32') return;
   try {
     const targets = group.map((pid) => `-${pid}`).join(' ');
-    const helper = spawn('/bin/sh', ['-c', `sleep ${Math.max(0.05, graceMs / 1000)}; kill -KILL -- ${targets} 2>/dev/null; exit 0`], { detached: true, stdio: 'ignore' });
+    // `-s KILL`: dash, which is /bin/sh on Ubuntu, reads `kill -KILL -- -pid` as an illegal number and kills nothing.
+    const helper = spawn('/bin/sh', ['-c', `sleep ${Math.max(0.05, graceMs / 1000)}; kill -s KILL -- ${targets} 2>/dev/null; exit 0`], { detached: true, stdio: 'ignore' });
     helper.unref();
   } catch {
     // The helper could not start; SIGTERM was still sent.

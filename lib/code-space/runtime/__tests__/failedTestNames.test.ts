@@ -8,6 +8,7 @@ import { buildCodeCompletionResponse } from '@/lib/code-space/agent/runResponses
 describe('failedTestNames', () => {
   it.each([
     ['node --test', '✔ no discount keeps the price (0.2ms)\n✔ 10 percent off 200 (0.04ms)\n✖ loyalty tier pricing (0.29ms)\nℹ tests 3\nℹ fail 1\n✖ failing tests:\n\ntest at test/d.test.mjs:5:1\n✖ loyalty tier pricing (0.29ms)\n  AssertionError', ['loyalty tier pricing']],
+    ['node --test on Node 22', 'TAP version 13\n# Subtest: cart\n    not ok 1 - loyalty tier pricing\n    not ok 2 - later # TODO\nnot ok 1 - cart\n# tests 2\n# fail 1\n', ['loyalty tier pricing', 'cart']],
     ['vitest', ' FAIL  src/a.test.ts > cart > adds tax\n FAIL  src/a.test.ts > cart > rounds\n Test Files  1 failed (1)', ['cart > adds tax', 'cart > rounds']],
     ['jest', '  ✕ adds tax (3 ms)\n  ✓ rounds (1 ms)\nTests: 1 failed, 1 passed, 2 total', ['adds tax']],
     ['pytest', 'FAILED tests/test_cart.py::test_adds_tax - assert 1 == 2\n=== 1 failed, 3 passed in 0.2s ===', ['tests/test_cart.py::test_adds_tax']],

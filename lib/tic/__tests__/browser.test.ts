@@ -259,6 +259,7 @@ function findChromium(): string | undefined {
     // Not in this Playwright's list: look at what is downloaded.
   }
   const root = process.env.PLAYWRIGHT_BROWSERS_PATH || path.join(os.homedir(), 'Library', 'Caches', 'ms-playwright');
+  if (!existsSync(root)) return undefined;
   const builds = readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && /^chromium-\d+$/.test(entry.name))
     .map((entry) => entry.name)

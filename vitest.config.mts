@@ -2,6 +2,9 @@ import { defineConfig } from 'vitest/config';
 import path from 'node:path';
 
 export default defineConfig({
+  // Node 22 leaves `sqlite` out of `module.builtinModules`, so Vite tries to bundle it for the happy-dom environment and the
+  // test file fails to load. Node 24 lists it. The README promises Node 22.13, and CI runs 22.
+  plugins: [{ name: 'external-node-sqlite', enforce: 'pre', resolveId: (id) => (id === 'node:sqlite' ? { id, external: true } : null) }],
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname),

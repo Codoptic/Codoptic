@@ -11,6 +11,7 @@ import { applyLayeredCompact } from '../compactionEngine';
 import { buildCleanCriticPrompt } from '../cleanCritic';
 import { modelForRole, shouldSwitchModel } from '../roleRouting';
 import { seatbeltWorks, wrapSandboxedCommand } from '../sandboxRuntime';
+import { linuxSandboxKind } from '../sandboxLinux';
 import { parseMcpToolName, shouldUseToolSearch } from '../mcpRuntime';
 import { McpManager } from '../mcp/manager';
 import { enqueueSteer, drainSteerQueue } from '../steerQueue';
@@ -327,6 +328,7 @@ describe('ledger-steered harness', () => {
     const wrapped = wrapSandboxedCommand('node', ['-e', '1'], tmpDir);
     // Seatbelt cannot start inside another sandbox, in which case commands run unwrapped (and the run says so).
     if (process.platform === 'darwin' && seatbeltWorks()) expect(wrapped.command).toBe('sandbox-exec');
+    else if (process.platform === 'linux' && linuxSandboxKind()) expect(['bwrap', 'python3']).toContain(wrapped.command);
     else expect(wrapped.command).toBe('node');
     if (previous === undefined) delete process.env.CODE_SPACE_SANDBOX;
     else process.env.CODE_SPACE_SANDBOX = previous;

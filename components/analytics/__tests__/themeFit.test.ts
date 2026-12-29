@@ -58,7 +58,8 @@ describe('Pixel Garden fits its stage', () => {
     expect(GARDEN_MONTH_PX).toBe(13);
     expect(GARDEN_MONTH_GAP).toBeGreaterThanOrEqual(36);
     const labels = gardenMonthMarks(buildSampleReport({ days: 365 }).days).map((mark) => mark.label);
-    expect(labels).toEqual(expect.arrayContaining(['June', 'July', 'Sept']));
+    // Node's locale data differs between releases: June or Jun, July or Jul, Sept or Sep.
+    for (const month of [/^June?$/, /^July?$/, /^Sept?$/]) expect(labels).toContainEqual(expect.stringMatching(month));
   });
 });
 
