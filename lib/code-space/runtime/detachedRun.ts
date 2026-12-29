@@ -1,4 +1,5 @@
 import { longTimeout } from './longTimer';
+import type { EffortLevel } from '@/lib/agent/providers/effort';
 import type { RunAgent } from './run/schemas';
 import { randomBytes } from 'node:crypto';
 import type { ToolImage } from '@/lib/agent/providers/types';
@@ -24,6 +25,8 @@ export interface DetachedRunInput {
   model?: string;
   /** Let the model think before each step. */
   thinking?: boolean;
+  /** How hard it thinks (effort.ts). Wins over `thinking` when set. */
+  effort?: EffortLevel;
   /** The conversation that started it, when a run did. */
   startedBy?: string;
   /** Work in the run's own copy of the project, so it does not share files with another run there. */
@@ -73,6 +76,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
         ...(input.images?.length ? { images: input.images } : {}),
         // A model is one of FreeRouter's, so the provider is named with it.
         ...(input.model ? { model: input.model, providerId: 'freerouter' as const } : {}),
+        ...(input.effort ? { effort: input.effort } : {}),
         ...(input.thinking ? { thinking: true } : {}),
       });
       let runId: string | undefined;

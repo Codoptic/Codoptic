@@ -1,4 +1,5 @@
 import { skillHint } from '../skills';
+import { runEffortFor } from '../runEffort';
 import { type ContextGraphResult } from '../contextGraphEngine';
 import { instructionPaths } from '../instructionLoader';
 import { resolveRunSkills } from '../skillLoader';
@@ -100,7 +101,7 @@ export async function finishAsk(
     contextWindow: request.localContextWindow,
     thinking: request.thinking,
   };
-  if (request.thinking) ctx.thinking = 'on';
+  Object.assign(ctx, runEffortFor(request));
   const loop = new CodeAgentLoop(new ToolExecutor(ctx.registry, ctx.permission));
   loop.seed(
     buildCodeSystemPrompt(

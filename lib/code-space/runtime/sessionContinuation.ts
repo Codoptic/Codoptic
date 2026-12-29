@@ -215,7 +215,7 @@ export async function listAwayRuns(): Promise<AwayRun[]> {
 
 export interface ContinueMore {
   /** What the person chose for this message and those after it. `agent` null: back to Codoptic's own; absent: the saved agent goes on. */
-  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'providerId' | 'autonomy'>> & { agent?: RunAgent | null };
+  setup?: Partial<Pick<AgentRuntimeRequest, 'mode' | 'model' | 'thinking' | 'effort' | 'providerId' | 'autonomy'>> & { agent?: RunAgent | null };
   /** The conversation was just taken back to before the run `to`; `from` was its newest run until then. */
   wentBack?: { to: string; from: string };
 }

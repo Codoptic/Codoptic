@@ -1119,7 +1119,9 @@ export class SubagentRunner implements HelperControls {
       verdictEvidence: helper.verdictEvidence,
       readOnlyShell: (helper.readOnly || helper.ownedFiles?.length) && helper.tools.some((spec) => spec.name === 'run_command') ? true : undefined,
       // A writer's turns carry decided work (its spec part, the files it calls into): no thinking before each answer.
-      ...(helper.ownedFiles?.length ? { thinking: 'off' as const } : this.parentCtx.thinking === 'on' ? { thinking: 'on' as const } : {}),
+      ...(helper.ownedFiles?.length
+        ? { thinking: 'off' as const }
+        : this.parentCtx.thinking === 'on' ? { thinking: 'on' as const, ...(this.parentCtx.effort ? { effort: this.parentCtx.effort } : {}) } : {}),
       // No nested spawning — subagents cannot recursively spawn.
     };
   }

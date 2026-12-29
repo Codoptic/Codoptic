@@ -1,5 +1,6 @@
 'use client';
 
+import type { EffortLevel } from '@/lib/agent/providers/effort';
 import type { CodeSpaceAgentSession, CodeSpaceBottomTab, CodeSpaceEditorTab, CodeSpaceProject } from './core';
 import { detectCodeSpaceLanguage } from './core';
 import { normalizeCodeSpaceAgentMode, type CodeSpaceAgentMode } from './agentModes';
@@ -17,7 +18,10 @@ export interface CodeSpaceLayoutPreferences {
   activeSessionId?: string | null;
   activeTabId?: string | null;
   agentMode?: CodeSpaceAgentMode;
+  /** Kept for older builds: true when the effort is not Off. */
   thinking?: boolean;
+  /** How hard the model thinks (effort.ts). A saved on/off `thinking` from before levels reads as Medium or Off. */
+  effort?: EffortLevel;
   instruction?: string;
   leftSidebarVisible?: boolean;
   rightSidebarVisible?: boolean;

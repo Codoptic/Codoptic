@@ -7,6 +7,8 @@ import { DIAGRAM_ATTACHMENT_MAX_CHARS } from '@/lib/code-space/mentions/diagramM
 import { PicturesSchema } from '@/lib/code-space/images/pictures';
 import { FILE_BYTES_MAX, FILE_COUNT_MAX } from '@/lib/remote/attachmentLimits';
 
+export const EffortLevelSchema = z.enum(['off', 'low', 'medium', 'high']);
+
 export const ResumeValidationRequestSchema = z.object({
   runId: z.string(),
   projectRoot: z.string(),
@@ -18,6 +20,7 @@ export const ResumeValidationRequestSchema = z.object({
   /** The most changes the run may make, when the caller sets one. None otherwise. */
   maxToolCalls: z.number().int().min(1).optional(),
   thinking: z.boolean().optional(),
+  effort: EffortLevelSchema.optional(),
   decision: z.enum(['confirm', 'cancel']).optional().default('confirm'),
   /** Files the person already kept or turned down one by one: they stay as they are on disk. */
   decided: z.array(z.string()).max(5_000).optional().default([]),
@@ -81,6 +84,8 @@ export const AgentRuntimeRequestSchema = z.object({
   autonomy: AutonomyLevelSchema.optional().default('auto_safe_tools'),
   /** Let the model think before each step, where it can. The one setting for how a run works; every run is thorough. */
   thinking: z.boolean().optional(),
+  /** How hard the model thinks: off, low, medium or high (effort.ts). Wins over `thinking` when set. */
+  effort: EffortLevelSchema.optional(),
   attachments: z.array(RuntimeAttachmentSchema).optional().default([]),
   /** Pictures the person attached to this prompt (up to five). The server sniffs each one; see lib/code-space/images/pictures.ts. */
   images: PicturesSchema.optional(),
