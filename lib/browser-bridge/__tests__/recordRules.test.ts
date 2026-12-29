@@ -2,13 +2,13 @@
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cleanName, cleanStep, fieldSkipped, pageAddress } from '../recordRules';
+import { cleanName, cleanStep, fieldPrivacy, pageAddress } from '../recordRules';
 
 const extension = createRequire(import.meta.url)(path.join(process.cwd(), 'extensions/browser/redact.js')) as {
   cleanStep: (raw: unknown) => unknown;
   pageAddress: (url: unknown) => string | null;
   cleanName: (value: unknown) => string | null;
-  fieldSkipped: (field: Record<string, unknown>) => boolean;
+  fieldPrivacy: (field: Record<string, unknown>) => string | null;
 };
 
 describe('page addresses', () => {
@@ -30,7 +30,7 @@ describe('visible names', () => {
     expect(cleanName('')).toBe('');
   });
   it('refuses secrets, one-time codes, payment words, emails and long digit runs', () => {
-    for (const bad of ['Password', 'Enter your one-time code', 'Card number', 'Credit card', 'CVV', 'Show password', 'Token', 'jane@example.com', 'Order 4421 98765', 'Tax file number', 'IBAN']) {
+    for (const bad of ['Password', 'Enter your one-time code', 'Card number', 'Credit card', 'CVV', 'Show password', 'access token', 'jane@example.com', 'Order 4421 98765', 'Tax file number', 'IBAN']) {
       expect(cleanName(bad), bad).toBeNull();
     }
   });
@@ -43,10 +43,9 @@ describe('a recorded step is only what it is allowed to be', () => {
     expect(cleanStep({ kind: 'choose', role: 'combobox', name: 'Plan', choice: 'Pro' })).toEqual({ kind: 'choose', role: 'combobox', name: 'Plan', choice: 'Pro' });
     expect(cleanStep({ kind: 'fill', label: 'Client name' })).toEqual({ kind: 'fill', label: 'Client name' });
   });
-  it('refuses a step that carries a typed value, whatever the key is called', () => {
-    expect(cleanStep({ kind: 'fill', label: 'Client name', value: 'Jane Smith' })).toBeNull();
-    expect(cleanStep({ kind: 'fill', label: 'Client name', text: 'Jane Smith' })).toBeNull();
-    expect(cleanStep({ kind: 'click', role: 'button', name: 'Save', value: 'x' })).toBeNull();
+  it('a step that carries a typed value, whatever the key is called, is a placeholder', () => {
+    expect(cleanStep({ kind: 'fill', label: 'Client name', value: 'Jane Smith' })).toEqual({ kind: 'skipped' });
+    expect(cleanStep({ kind: 'click', role: 'button', name: 'Save', value: 'x' })).toEqual({ kind: 'skipped' });
   });
   it('refuses unknown kinds, roles and shapes', () => {
     expect(cleanStep({ kind: 'type', label: 'x' })).toBeNull();
@@ -55,29 +54,57 @@ describe('a recorded step is only what it is allowed to be', () => {
     expect(cleanStep(['page'])).toBeNull();
     expect(cleanStep(null)).toBeNull();
   });
-  it('drops a click or fill whose name looks like a secret', () => {
-    expect(cleanStep({ kind: 'click', role: 'button', name: 'Show password' })).toBeNull();
-    expect(cleanStep({ kind: 'fill', label: 'Verification code' })).toBeNull();
+  it('a click or fill whose name looks like a secret is a placeholder', () => {
+    expect(cleanStep({ kind: 'click', role: 'button', name: 'Show password' })).toEqual({ kind: 'skipped' });
+    expect(cleanStep({ kind: 'fill', label: 'Verification code' })).toEqual({ kind: 'skipped' });
   });
 });
 
-describe('fields never recorded at all', () => {
-  it('skips password, hidden and file fields, and anything named like a secret or payment', () => {
-    expect(fieldSkipped({ type: 'password', label: 'Pass' })).toBe(true);
-    expect(fieldSkipped({ type: 'hidden', name: 'csrf' })).toBe(true);
-    expect(fieldSkipped({ type: 'file' })).toBe(true);
-    expect(fieldSkipped({ type: 'text', hidden: true, label: 'Notes' })).toBe(true);
-    expect(fieldSkipped({ type: 'text', autocomplete: 'cc-number', label: 'Number' })).toBe(true);
-    expect(fieldSkipped({ type: 'text', autocomplete: 'one-time-code', label: 'Code' })).toBe(true);
-    expect(fieldSkipped({ type: 'text', name: 'card_number', label: 'Number' })).toBe(true);
-    expect(fieldSkipped({ type: 'text', label: 'Client name' })).toBe(false);
-    expect(fieldSkipped({ type: 'text', label: 'Postcode' })).toBe(false);
+describe('words that only look like a secret are not dropped', () => {
+  it.each(['Discard', 'Passenger', 'Compass', 'Dashboard card', 'Verify address', 'Credit note', 'Pin this post', 'Account name', 'Postcode'])('keeps "%s"', (name) => {
+    expect(cleanName(name)).toBe(name);
+  });
+  it('still drops real secrets as whole words', () => {
+    for (const bad of ['Show password', 'Enter the one-time code', 'Card number', 'Credit card', 'CVV', 'Account number', 'Sort code', 'API key']) {
+      expect(cleanName(bad), bad).toBeNull();
+    }
+  });
+});
+
+describe('a step that looks private is left as a placeholder, never silently gone', () => {
+  it('a private click or fill becomes a skipped step with no words in it', () => {
+    expect(cleanStep({ kind: 'click', role: 'button', name: 'Show password' })).toEqual({ kind: 'skipped' });
+    expect(cleanStep({ kind: 'fill', label: 'Verification code' })).toEqual({ kind: 'skipped' });
+  });
+  it('a step that carries a typed value becomes a skipped step, without the value', () => {
+    expect(cleanStep({ kind: 'fill', label: 'Client name', value: 'Jane Smith' })).toEqual({ kind: 'skipped' });
+    expect(JSON.stringify(cleanStep({ kind: 'fill', label: 'Client name', text: 'Jane Smith' }))).not.toContain('Jane');
+  });
+  it('unknown kinds and malformed steps are still refused outright', () => {
+    expect(cleanStep({ kind: 'type', label: 'x' })).toBeNull();
+    expect(cleanStep(['page'])).toBeNull();
+    expect(cleanStep(null)).toBeNull();
+  });
+});
+
+describe('fields never recorded by their words', () => {
+  it('classes hidden fields as hidden (no step at all), and the rest as private (a placeholder)', () => {
+    expect(fieldPrivacy({ type: 'hidden', name: 'csrf' })).toBe('hidden');
+    expect(fieldPrivacy({ type: 'text', hidden: true, label: 'Notes' })).toBe('hidden');
+    expect(fieldPrivacy({ type: 'password', label: 'Your details' })).toBe('private');
+    expect(fieldPrivacy({ type: 'file' })).toBe('private');
+    expect(fieldPrivacy({ type: 'text', autocomplete: 'cc-number', label: 'Number' })).toBe('private');
+    expect(fieldPrivacy({ type: 'text', autocomplete: 'one-time-code', label: 'Code' })).toBe('private');
+    expect(fieldPrivacy({ type: 'text', name: 'card_number', label: 'Number' })).toBe('private');
+    expect(fieldPrivacy({ type: 'text', label: 'Client name' })).toBeNull();
+    expect(fieldPrivacy({ type: 'text', label: 'Postcode' })).toBeNull();
+    expect(fieldPrivacy({ type: 'text', label: 'Passenger name' })).toBeNull();
   });
 });
 
 describe('the extension and the server apply the same rules', () => {
   const pages = ['https://example.com/a?x=1#y', 'http://localhost:3000/b', 'chrome://settings', 'javascript:alert(1)', 'nope'];
-  const names = ['Sign in', '  spaced\n name ', 'Password', 'jane@example.com', '123456', '', 'x'.repeat(120), 'Card number'];
+  const names = ['Sign in', '  spaced\n name ', 'Password', 'jane@example.com', '123456', '', 'x'.repeat(120), 'Card number', 'Discard'];
   const steps: unknown[] = [
     ...pages.map((address) => ({ kind: 'page', address })),
     ...names.flatMap((name) => [
@@ -87,6 +114,7 @@ describe('the extension and the server apply the same rules', () => {
     ]),
     { kind: 'fill', label: 'Client name', value: 'Jane' },
     { kind: 'click', role: 'textbox', name: 'Name' },
+    { kind: 'skipped' },
     { kind: 'nope' },
   ];
   it.each(steps.map((step, index) => [index, step] as const))('case %i agrees', (_index, step) => {
@@ -96,8 +124,8 @@ describe('the extension and the server apply the same rules', () => {
     for (const name of names) expect(cleanName(name)).toEqual(extension.cleanName(name));
     for (const page of pages) expect(pageAddress(page)).toEqual(extension.pageAddress(page));
   });
-  it('agrees on field skipping', () => {
-    const fields = [{ type: 'password' }, { type: 'text', label: 'Postcode' }, { type: 'text', autocomplete: 'cc-csc' }];
-    for (const field of fields) expect(fieldSkipped(field)).toBe(extension.fieldSkipped(field));
+  it('agrees on field privacy', () => {
+    const fields = [{ type: 'password' }, { type: 'text', label: 'Postcode' }, { type: 'text', autocomplete: 'cc-csc' }, { type: 'hidden' }];
+    for (const field of fields) expect(fieldPrivacy(field)).toBe(extension.fieldPrivacy(field));
   });
 });

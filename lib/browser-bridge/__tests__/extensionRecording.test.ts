@@ -122,7 +122,7 @@ describe('one tab, watched on purpose', () => {
     expect((await bridge.call('record', { tabId: 9, on: true })).error).toMatchObject({ code: 'busy' });
   });
 
-  it('keeps only steps from the top frame of the recorded tab, and only those the rules allow', async () => {
+  it('keeps only steps from the top frame of the recorded tab; private-looking steps become placeholders', async () => {
     await bridge.call('record', { tabId: 7, on: true });
     bridge.posted.length = 0;
     bridge.sendPage({ codopticRecord: { kind: 'click', role: 'button', name: 'Save' } }, TOP);
@@ -132,8 +132,12 @@ describe('one tab, watched on purpose', () => {
     bridge.sendPage({ codopticRecord: { kind: 'fill', label: 'Card number' } }, TOP);
     bridge.sendPage({ codopticRecord: { kind: 'click', role: 'button', name: 'Show password' } }, TOP);
     bridge.sendPage({ codopticRecord: { kind: 'choose', role: 'combobox', name: 'Plan', choice: 'Pro' } }, TOP);
+    // A private-looking step is a placeholder with no words in it, never silently gone.
     expect(recSteps(bridge.posted)).toEqual([
       { kind: 'click', role: 'button', name: 'Save' },
+      { kind: 'skipped' },
+      { kind: 'skipped' },
+      { kind: 'skipped' },
       { kind: 'choose', role: 'combobox', name: 'Plan', choice: 'Pro' },
     ]);
     expect(JSON.stringify(bridge.posted)).not.toContain('Jane');
@@ -148,6 +152,27 @@ describe('one tab, watched on purpose', () => {
     await new Promise((resolve) => setImmediate(resolve));
     expect(bridge.scripts).toHaveLength(2);
     expect(recSteps(bridge.posted)).toEqual([{ kind: 'page', address: 'https://shop.example.com/checkout' }]);
+  });
+});
+
+describe('pages that change address without a full load', () => {
+  it('records each new address of the watched tab once, with the same address rules, and no re-injection', async () => {
+    await bridge.call('record', { tabId: 7, on: true });
+    bridge.posted.length = 0;
+    bridge.tabUpdated(7, { url: 'https://shop.example.com/app/orders?page=2' }, { url: 'https://shop.example.com/app/orders?page=2' });
+    bridge.tabUpdated(7, { url: 'https://shop.example.com/app/orders?page=3' }, { url: 'https://shop.example.com/app/orders?page=3' });
+    bridge.tabUpdated(7, { url: 'https://shop.example.com/app/orders/9#top' }, { url: 'https://shop.example.com/app/orders/9#top' });
+    bridge.tabUpdated(7, { url: 'chrome://settings' }, { url: 'chrome://settings' });
+    expect(recSteps(bridge.posted)).toEqual([
+      { kind: 'page', address: 'https://shop.example.com/app/orders' },
+      { kind: 'page', address: 'https://shop.example.com/app/orders/9' },
+    ]);
+    expect(bridge.scripts).toHaveLength(1);
+  });
+
+  it('ignores address changes in a tab that is not being recorded', () => {
+    bridge.tabUpdated(9, { url: 'https://crm.example.org/other' }, { url: 'https://crm.example.org/other' });
+    expect(recSteps(bridge.posted)).toEqual([]);
   });
 });
 
@@ -179,6 +204,18 @@ describe('every way a recording ends', () => {
     expect(recStopped(bridge.posted)).toEqual([]);
     expect(bridge.scripts.at(-1)).toMatchObject({ target: { tabId: 7, frameIds: [0] } });
     expect(bridge.scripts.at(-1)?.func).toBeTypeOf('function');
+  });
+
+  it('a server restart releases the page: its mark and listeners are taken out, and nothing more is kept', async () => {
+    await bridge.call('record', { tabId: 7, on: true });
+    bridge.posted.length = 0;
+    bridge.disconnect();
+    await new Promise((resolve) => setImmediate(resolve));
+    const release = bridge.scripts.at(-1);
+    expect(release).toMatchObject({ target: { tabId: 7, frameIds: [0] } });
+    expect(String(release?.func)).toContain('__codopticRecorderStop');
+    bridge.sendPage({ codopticRecord: { kind: 'click', role: 'button', name: 'Save' } }, TOP);
+    expect(recSteps(bridge.posted)).toEqual([]);
   });
 
   it('stops when the person pauses Codoptic in the browser, and stopping is always allowed', async () => {

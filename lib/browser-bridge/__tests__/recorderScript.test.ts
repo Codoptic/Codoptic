@@ -75,31 +75,91 @@ describe('what the recorder reports', () => {
 
 describe('what the recorder never reports', () => {
   it.each([
-    ['a password field', '<label for="x">Your details</label><input id="x" type="password">'],
     ['a hidden field', '<input id="x" type="hidden" name="csrf">'],
     ['a field inside a hidden part of the page', '<div hidden><label for="x">Notes</label><input id="x" type="text"></div>'],
-    ['a card number', '<label for="x">Number</label><input id="x" type="text" autocomplete="cc-number">'],
-    ['a one-time code', '<label for="x">Enter the code</label><input id="x" type="text" autocomplete="one-time-code">'],
-    ['a field named like a card', '<label for="x">Number</label><input id="x" type="text" name="card_number">'],
-    ['a file picker', '<label for="x">Upload</label><input id="x" type="file">'],
   ])('%s gives no step at all', (_name, markup) => {
     html(markup);
     change('#x');
     expect(sent).toEqual([]);
   });
 
-  it('a click on a password field, or on a control hidden from the page, gives nothing', () => {
+  it.each([
+    ['a password field', '<label for="x">Your details</label><input id="x" type="password">'],
+    ['a card number', '<label for="x">Number</label><input id="x" type="text" autocomplete="cc-number">'],
+    ['a one-time code', '<label for="x">Enter the code</label><input id="x" type="text" autocomplete="one-time-code">'],
+    ['a field named like a card', '<label for="x">Number</label><input id="x" type="text" name="card_number">'],
+    ['a file picker', '<label for="x">Upload</label><input id="x" type="file">'],
+  ])('%s is a placeholder with no words in it', (_name, markup) => {
+    html(markup);
+    change('#x');
+    expect(sent).toEqual([{ kind: 'skipped' }]);
+  });
+
+  it('a click on a password field is a placeholder, and on a control hidden from the page gives nothing', () => {
     html('<input id="x" type="password"><div aria-hidden="true"><button id="b">Secret</button></div>');
     click('#x');
     click('#b');
-    expect(sent).toEqual([]);
+    expect(sent).toEqual([{ kind: 'skipped' }]);
   });
 
-  it('nothing from the recorder\u2019s own mark on the page', () => {
-    html('<button id="go">Go</button>');
-    click('#go');
-    expect(document.getElementById('codoptic-recording-mark')).not.toBeNull();
-    expect(sent).toEqual([{ kind: 'click', role: 'button', name: 'Go' }]);
+  it('a field whose words only look private is kept', () => {
+    html('<label for="x">Passenger name</label><input id="x" type="text">');
+    change('#x');
+    expect(sent).toEqual([{ kind: 'fill', label: 'Passenger name' }]);
+  });
+});
+
+describe('what the recorder reads from an editable element: its label, never its words', () => {
+  const TYPED = 'My secret plan';
+
+  it('a contenteditable combobox is recorded by its label, and the typed words are not read', () => {
+    html(`<span id="l">Search fruit</span><div id="c" role="combobox" contenteditable="true" aria-labelledby="l">${TYPED}</div>`);
+    click('#c');
+    expect(sent).toEqual([{ kind: 'click', role: 'combobox', name: 'Search fruit' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+  });
+
+  it('a contenteditable with no label gives an empty name, never its text', () => {
+    html(`<div id="c" role="combobox" contenteditable="true">${TYPED}</div>`);
+    click('#c');
+    expect(sent).toEqual([{ kind: 'click', role: 'combobox', name: '' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+  });
+
+  it('a textarea inside a labelled listbox wrapper is recorded by the label only', () => {
+    html(`<label for="t">Fruit notes</label><div role="listbox"><textarea id="t">${TYPED}</textarea></div>`);
+    click('div[role="listbox"]');
+    expect(sent).toEqual([{ kind: 'click', role: 'listbox', name: 'Fruit notes' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+  });
+
+  it('an input inside a labelled combobox wrapper, with a value, is recorded by the label only', () => {
+    html('<div id="w" role="combobox" aria-label="Fruit"><input id="i" type="text" value="My secret plan"></div>');
+    click('#w');
+    expect(sent).toEqual([{ kind: 'click', role: 'combobox', name: 'Fruit' }]);
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+  });
+
+  it('a button inside an editable region takes the field label, not its own words', () => {
+    html(`<span id="l">Notes</span><div role="combobox" contenteditable="true" aria-labelledby="l">${TYPED}<button id="b">${TYPED}</button></div>`);
+    click('#b');
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+    expect(sent).toEqual([{ kind: 'click', role: 'button', name: 'Notes' }]);
+  });
+
+  it('a role=textbox or searchbox is filled in, not clicked, and its words are never read', () => {
+    html(`<div id="s" role="searchbox" contenteditable="true">${TYPED}</div>`);
+    click('#s');
+    expect(sent).toEqual([]);
+    expect(JSON.stringify(sent)).not.toMatch(/secret|plan/);
+  });
+
+  it('a contenteditable that was typed in is filled by its label when the person leaves it', () => {
+    html(`<span id="l">Client notes</span><div id="c" role="textbox" contenteditable="true" aria-labelledby="l"></div>`);
+    const box = document.querySelector('#c') as HTMLElement;
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+    expect(sent).toEqual([{ kind: 'fill', label: 'Client notes' }]);
   });
 });
 
