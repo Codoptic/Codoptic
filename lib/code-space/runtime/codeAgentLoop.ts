@@ -1,4 +1,5 @@
 import { withToday } from './today';
+import { turnEffort } from './runEffort';
 import { isFallingAsleep } from './tools/waitTool';
 import { pageHeld } from '@/lib/browser-bridge/session';
 import { loadWake } from './wakes/store';
@@ -1665,8 +1666,8 @@ export class CodeAgentLoop {
             // A reply that continues a file carries content already decided. Nemotron Super VL thought, unstreamed, for 72% of
             // such a reply's tokens; in sys18 one reply of 4,456 tokens wrote 114 characters.
             ...(ctx.longWrite || ctx.thinking === 'off' || this.skipThinking ? { thinking: 'off' as const } : ctx.thinking === 'on' ? { thinking: 'on' as const, silentThinkingMs: SILENT_THINKING_MS } : {}),
-            // The level the run was started with (effort.ts). Not sent on a turn that is thinking off, so those keep their behaviour.
-            ...(ctx.effort && ctx.effort !== 'off' && !ctx.longWrite && ctx.thinking !== 'off' && !this.skipThinking ? { effort: ctx.effort } : {}),
+            // The level the run was started with (effort.ts), kept off the turns that are thinking off (see turnEffort).
+            ...turnEffort(ctx, this.skipThinking),
             ...(ctx.longWrite?.path ? { begin: `${LONG_WRITE_START}\n` } : {}),
       })) {
         if (event.type === 'status') {
