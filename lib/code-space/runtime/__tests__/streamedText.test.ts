@@ -35,3 +35,18 @@ describe('unshownRemainder', () => {
     expect(unshownRemainder(emit, 'Done.\n\nValidation: 1 passed.')).toBe('');
   });
 });
+
+describe('what is left to say keeps its shape', () => {
+  it('keeps a list as a list, and code whole', () => {
+    const emit = {};
+    noteShownText(emit, 'Some other words.');
+    const answer = 'Done:\n- one: added a total.\n- two: added a test.\n\n```ts\nconst a = 1;\n\nconst b = 2;\n```';
+    expect(unshownRemainder(emit, answer)).toBe(answer);
+  });
+
+  it('drops only the sentences already shown', () => {
+    const emit = {};
+    noteShownText(emit, '- one: added a total.');
+    expect(unshownRemainder(emit, '- one: added a total.\n- two: added a test.')).toBe('- two: added a test.');
+  });
+});

@@ -177,7 +177,8 @@ export async function runValidationPhase(
   let pictureDescribed = false;
   const runScreenChecks = async (): Promise<ValidationRunResult[]> => {
     if (documentationOnly || signal?.aborted) return [];
-    await emitRuntime('browser.preview.started', { url: '' });
+    // The live view opens itself on this event, so it is sent with the first real page, not before one is known to exist.
+    let opened = false;
     const outcome = await runScreenCheck({
       root,
       runId,
@@ -186,6 +187,10 @@ export async function runValidationPhase(
       terminal: ctx.terminal ?? new TerminalRunner(),
       signal,
       onScreenshot: async (shot: ScreenShot) => {
+        if (!opened) {
+          opened = true;
+          await emitRuntime('browser.preview.started', { url: shot.url });
+        }
         ctx.artifacts.set(shot.artifact.artifactId, shot.artifact);
         ctx.contextLedger?.addArtifact('browser', shot.artifact);
         await emitRuntime('browser.screenshot.created', { artifact: shot.artifact, url: shot.url, title: shot.title });

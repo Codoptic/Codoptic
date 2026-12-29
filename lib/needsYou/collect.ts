@@ -58,6 +58,8 @@ export function groupNeeds(items: readonly NeedItem[], dismissed: Record<string,
 
 const codeHref = (sessionId: string) => `/code?session=${encodeURIComponent(sessionId)}`;
 const folderName = (root: string) => root.split('/').filter(Boolean).pop() || 'Codoptic';
+/** A task that ends in a full stop reads badly before a colon. */
+const named = (text: string) => text.trim().replace(/[.:\s]+$/, '');
 const ticHref = (ticId: string) => `/tic?tic=${encodeURIComponent(ticId)}`;
 
 /** Each source is read on its own. A source that throws is named in `unreadable`; the others still count. */
@@ -119,9 +121,9 @@ async function codeRuns(): Promise<NeedItem[]> {
     } else if (need.kind === 'question') {
       out.push({ id: `question:${need.runId}`, group: 'waiting', kind: 'question', who, what: need.message.headline, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });
     } else if (need.kind === 'review') {
-      out.push({ id: `review:${need.runId}`, group: 'ready', kind: 'review', who, what: `${need.task}: changes to keep or undo`, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });
+      out.push({ id: `review:${need.runId}`, group: 'ready', kind: 'review', who, what: `${named(need.task)}: changes to keep or undo`, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: false });
     } else if (need.kind === 'interrupted') {
-      out.push({ id: `interrupted:${need.runId}`, group: 'wrong', kind: 'cut_off', who, what: `${need.task}: cut off. It can carry on.`, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: true });
+      out.push({ id: `interrupted:${need.runId}`, group: 'wrong', kind: 'cut_off', who, what: `${named(need.task)}: cut off. It can carry on.`, since: need.since, at: need.since, href, runId: need.runId, sessionId: need.sessionId, dismissable: true });
     }
   }
   for (const run of view.runs) {
@@ -148,8 +150,8 @@ async function goalItems(): Promise<NeedItem[]> {
     if (goal.kind !== 'goal') continue;
     const who = `Goal in ${folderName(goal.projectRoot)}`;
     const href = codeHref(goal.sessionId);
-    if (goal.status === 'waiting') out.push({ id: `goal:${goal.sessionId}`, group: 'waiting', kind: 'goal_waiting', who, what: `${goal.condition}${goal.note ? `: ${goal.note}` : ''}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: false });
-    else if (goal.status === 'failed' || goal.status === 'stalled' || goal.status === 'out_of_time') out.push({ id: `goal-stopped:${goal.sessionId}`, group: 'wrong', kind: 'goal_stopped', who, what: `${goal.condition}: ${goal.note ?? 'stopped before it was met'}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: true });
+    if (goal.status === 'waiting') out.push({ id: `goal:${goal.sessionId}`, group: 'waiting', kind: 'goal_waiting', who, what: `${named(goal.condition)}${goal.note ? `: ${goal.note}` : ''}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: false });
+    else if (goal.status === 'failed' || goal.status === 'stalled' || goal.status === 'out_of_time') out.push({ id: `goal-stopped:${goal.sessionId}`, group: 'wrong', kind: 'goal_stopped', who, what: `${named(goal.condition)}: ${goal.note ?? 'stopped before it was met'}`, since: goal.updatedAt, at: goal.updatedAt, href, runId: goal.runId, sessionId: goal.sessionId, dismissable: true });
   }
   return out;
 }
@@ -160,8 +162,8 @@ async function reportItems(): Promise<NeedItem[]> {
     if (report.status !== 'partial') continue;
     const href = `/research/${encodeURIComponent(report.id)}`;
     const name = report.title || report.question;
-    if (report.stage === 'plan_ready') out.push({ id: `report-plan:${report.id}`, group: 'waiting', kind: 'report_plan', who: 'Research', what: `${name}: the plan is ready to check before any page is read`, since: report.updatedAt, at: report.updatedAt, href, dismissable: false });
-    else if (report.stage !== 'done') out.push({ id: `report:${report.id}`, group: 'wrong', kind: 'report_stopped', who: 'Research', what: `${name}: stopped before the report was written. It can carry on.`, since: report.updatedAt, at: report.updatedAt, href, dismissable: true });
+    if (report.stage === 'plan_ready') out.push({ id: `report-plan:${report.id}`, group: 'waiting', kind: 'report_plan', who: 'Research', what: `${named(name)}: the plan is ready to check before any page is read`, since: report.updatedAt, at: report.updatedAt, href, dismissable: false });
+    else if (report.stage !== 'done') out.push({ id: `report:${report.id}`, group: 'wrong', kind: 'report_stopped', who: 'Research', what: `${named(name)}: stopped before the report was written. It can carry on.`, since: report.updatedAt, at: report.updatedAt, href, dismissable: true });
   }
   return out;
 }
@@ -174,9 +176,9 @@ async function reviewItems(now: number): Promise<NeedItem[]> {
     const who = review.audit ? 'Security audit' : 'Review';
     if (review.state === 'done' && !review.seenAt) {
       const real = review.findings.filter((finding) => finding.ruling === 'real').length;
-      out.push({ id: `review-ready:${review.id}`, group: 'ready', kind: 'review_ready', who, what: `${review.title}: finished${real ? `, ${real} to look at` : ''}`, since: review.endedAt ?? review.updatedAt, at: review.updatedAt, href: `/runs#reviews/${encodeURIComponent(review.id)}`, reviewId: review.id, dismissable: false });
+      out.push({ id: `review-ready:${review.id}`, group: 'ready', kind: 'review_ready', who, what: `${named(review.title)}: finished${real ? `, ${real} to look at` : ''}`, since: review.endedAt ?? review.updatedAt, at: review.updatedAt, href: `/runs#reviews/${encodeURIComponent(review.id)}`, reviewId: review.id, dismissable: false });
     } else if (review.state === 'failed') {
-      out.push({ id: `review-failed:${review.id}`, group: 'wrong', kind: 'review_failed', who, what: `${review.title}: stopped${review.error ? `. ${review.error}` : ''}`, since: review.updatedAt, at: review.updatedAt, href: `/runs#reviews/${encodeURIComponent(review.id)}`, reviewId: review.id, dismissable: true });
+      out.push({ id: `review-failed:${review.id}`, group: 'wrong', kind: 'review_failed', who, what: `${named(review.title)}: stopped${review.error ? `. ${review.error}` : ''}`, since: review.updatedAt, at: review.updatedAt, href: `/runs#reviews/${encodeURIComponent(review.id)}`, reviewId: review.id, dismissable: true });
     }
   }
   return out;

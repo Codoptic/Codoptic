@@ -1,5 +1,8 @@
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { toPublicError } from '@/lib/code-space/runtime/publicErrors';
+import { longTimeout } from '@/lib/code-space/runtime/longTimer';
+import { maxRunMs } from '@/lib/code-space/runtime/runTimeLimit';
+import { CLIENT_KIND_HEADER, isHeadlessClient } from '@/lib/code-space/runtime/runClients';
 import { NextRequest } from 'next/server';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { AgentRuntime, ResumeValidationRequestSchema } from '@/lib/code-space/runtime/agentRuntime';
@@ -38,10 +41,13 @@ export async function POST(req: NextRequest) {
         writer.write(encodeSseEvent(event));
       };
       try {
+        // As for the run itself, leaving the page does not stop the check: it can take minutes, and the person has already said
+        // "Keep". Stop reaches it through the run's own registry. A command-line client cannot come back, so its check ends with it.
+        const headless = isHeadlessClient(req.headers.get(CLIENT_KIND_HEADER));
         await agentRuntime.resumeValidation(
           { ...body.data, projectRoot: guarded.resolved },
           send,
-          req.signal,
+          headless ? req.signal : longTimeout(maxRunMs()),
         );
       } catch (error) {
         const message = toPublicError(error, 'Validation could not run.').message;
