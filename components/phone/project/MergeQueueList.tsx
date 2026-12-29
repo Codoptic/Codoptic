@@ -1,0 +1,75 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Button } from '@/components/ui';
+import type { QueueItem, QueueState } from '@/lib/code-space/runtime/mergeQueue';
+
+/** The project's merge queue on the phone: what waits, what is held and why, and the actions a person needs. Shown only when it has copies. */
+const WORD: Record<QueueItem['status'], string> = { waiting: 'Waiting', running: 'Merging now', merged: 'Merged', held: 'Held', skipped: 'Skipped' };
+const base = (projectId: string) => `/api/phone/projects/${encodeURIComponent(projectId)}/queue`;
+
+export function MergeQueueList({ projectId }: { projectId: string }) {
+  const [queue, setQueue] = useState<QueueState | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const apply = useCallback((reply: { queue?: QueueState; reason?: string; merged?: string[]; held?: string[]; ok?: boolean }, name: string) => {
+    if (reply.queue) setQueue(reply.queue);
+    if ((name === 'run' || name === 'all') && reply.ok) setNote(`${reply.merged?.length ?? 0} merged, ${reply.held?.length ?? 0} held.`);
+    else setNote(reply.reason ?? null);
+  }, []);
+
+  const act = useCallback(async (name: string, body: Record<string, unknown>) => {
+    setBusy(name);
+    const answer = await fetch(base(projectId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).catch(() => null);
+    const reply = answer ? await answer.json().catch(() => ({ ok: false, reason: 'Your Mac did not answer clearly.' })) : { ok: false, reason: 'No answer from your Mac. Nothing was changed; check the connection.' };
+    setBusy(null);
+    apply(reply, name);
+  }, [projectId, apply]);
+
+  useEffect(() => {
+    let live = true;
+    fetch(base(projectId), { cache: 'no-store' }).then((answer) => answer.json()).then((reply: { queue?: QueueState }) => {
+      if (live && reply.queue) setQueue(reply.queue);
+    }).catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [projectId]);
+
+  const items = queue?.items.filter((item) => item.status !== 'merged') ?? [];
+  if (!queue || queue.items.length === 0) return null;
+  const waiting = items.filter((item) => item.status === 'waiting').length;
+  const SMALL = 'inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-3 text-[14px] font-medium text-ink-100 active:bg-ink-800 disabled:opacity-50';
+
+  return (
+    <section aria-label="Merge queue" className="rounded-xl border border-ink-700 bg-ink-900 px-3 py-3 text-[14px] text-ink-200">
+      <p className="font-semibold text-ink-100">Merge queue</p>
+      {queue.paused && <p className="mt-1 text-ink-300">Paused. Nothing starts until you resume.</p>}
+      {queue.waitingFor && <p className="mt-1 break-words text-warn">The queue waits. {queue.waitingFor} Commit or put them aside, then merge again.</p>}
+      <ol className="mt-2 space-y-2">
+        {items.map((item, index) => (
+          <li key={item.id} className="min-w-0 rounded-lg border border-ink-800 bg-ink-950 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="w-5 shrink-0 text-right tabular-nums text-ink-400">{index + 1}</span>
+              <span className="min-w-0 flex-1 truncate text-ink-100">{item.title}</span>
+              <span className={`shrink-0 ${item.status === 'held' ? 'text-warn' : 'text-ink-400'}`}>{WORD[item.status]}</span>
+            </div>
+            {item.reason && <p className={`mt-1 break-words ${item.status === 'held' ? 'text-warn' : 'text-ink-400'}`}>{item.reason}</p>}
+            <div className="mt-2 flex flex-wrap gap-2">
+              {item.status === 'held' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('retry', { action: 'retry', id: item.id })}>Retry</button>}
+              {item.status === 'held' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('skip', { action: 'skip', id: item.id })}>Skip</button>}
+              {item.status !== 'running' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('remove', { action: 'remove', id: item.id })}>Remove</button>}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button tone="go" filled className="min-h-11" disabled={busy !== null || queue.paused || waiting === 0} busy={busy === 'run'} onClick={() => void act('run', { action: 'run', mode: 'next' })}>Merge next</Button>
+        <Button className="min-h-11" disabled={busy !== null || queue.paused || waiting === 0} busy={busy === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
+      </div>
+      <button type="button" className={`${SMALL} mt-2 w-full justify-center`} disabled={busy !== null} onClick={() => void act('pause', { action: queue.paused ? 'resume' : 'pause' })}>{queue.paused ? 'Resume the queue' : 'Pause the queue'}</button>
+      {note && <p role="status" className="mt-2 break-words text-ink-200">{note}</p>}
+    </section>
+  );
+}

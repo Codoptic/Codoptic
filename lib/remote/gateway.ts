@@ -48,7 +48,7 @@ const APP_GET = [
   // A picture the run took, such as the Simulator. The artifact id travels in the query.
   /^\/api\/phone\/runs\/[^/]{1,200}\/shot$/,
   // A project on this Mac, by its id: its files, its git state and its pull request. Paths travel in the query.
-  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|find|git|diff|pull)$/,
+  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|find|git|diff|pull|conflicts|queue)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/stream)?$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
   // Code reviews of a phone project. Read only.
@@ -58,7 +58,7 @@ const APP_GET = [
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
 const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
-  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git)$/,
+  /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git|conflicts|queue)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
   // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.
   /^\/api\/phone\/research\/[^/]{1,200}\/(resume|followup)$/,

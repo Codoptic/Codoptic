@@ -415,14 +415,32 @@ export const mergedSince = (root: string, sessionId: string, at: number): boolea
 
 export type MergeOutcome =
   | { ok: true; merged: string; into: string }
-  | { ok: false; reason: string; conflicts?: string[]; dirty?: string[] };
+  | { ok: false; reason: string; conflicts?: string[]; dirty?: string[]; /** A merge is held open in the scratch folder for the conflict screen. */ open?: boolean };
+
+/** The scratch folder a copy's merge is made in. Its id is fixed, so the conflict screen and the queue find the same merge. */
+export const copyMergeId = (sessionId: string): string => `merge-${copyIdFor(sessionId)}`;
+
+/** The scratch folder of a copy's merge, when one is open there (a merge that conflicted and was kept). */
+export function openCopyMergeRoot(root: string, sessionId: string): string | undefined {
+  const folder = worktreePath(root, copyMergeId(sessionId));
+  return existsSync(folder) && gitIn(folder, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']).status === 0 ? folder : undefined;
+}
+
+/** Records that the copy's work was merged at this time (what the card and the queue read). */
+export function markCopyMerged(root: string, sessionId: string): void {
+  const record = readRecord(root, sessionId);
+  if (record) writeRecord(root, { ...record, mergedAt: Date.now() });
+}
+
+/** The copy's record, or undefined when it has none. */
+export const copyRecordFor = (root: string, sessionId: string): CopyRecord | undefined => readRecord(root, sessionId);
 
 /**
  * Merges the conversation's branch into the branch it started from. The merge is made in a throwaway folder first, so a
  * conflict leaves the person's folder exactly as it was and names the files. Only when it is clean is the branch moved, and
  * the folder brought up to it, which refuses (and changes nothing) if a local change would be overwritten.
  */
-export function mergeSessionCopy(root: string, sessionId: string): MergeOutcome {
+export function mergeSessionCopy(root: string, sessionId: string, options: { keepOnConflict?: boolean } = {}): MergeOutcome {
   const record = readRecord(root, sessionId);
   if (!record) return { ok: false, reason: 'This conversation has no copy to merge.' };
   const { branch, from } = record;
@@ -437,13 +455,20 @@ export function mergeSessionCopy(root: string, sessionId: string): MergeOutcome 
   const overlap = dirty.filter((file) => touched.includes(file));
   if (overlap.length) return { ok: false, reason: `Your uncommitted changes in ${overlap.join(', ')} would be changed by this merge. Commit or put them aside first, then merge.`, dirty: overlap };
 
-  const scratchId = `merge-${copyIdFor(sessionId)}`;
+  const scratchId = copyMergeId(sessionId);
   const scratch = worktreePath(root, scratchId);
+  // A merge held open from an earlier conflict is not thrown away: its conflicts are settled on the conflict screen first.
+  if (openCopyMergeRoot(root, sessionId)) {
+    const open = gitIn(scratch, ['diff', '--name-only', '--diff-filter=U']).stdout.split('\n').filter(Boolean);
+    return { ok: false, open: true, conflicts: open, reason: 'A merge of this copy is already open. Settle its conflicts on the conflict screen first.' };
+  }
   if (existsSync(scratch)) removeWorktree(root, scratchId);
   if (gitIn(root, ['worktree', 'add', '--detach', scratch, from]).status !== 0) return { ok: false, reason: 'Could not make a scratch folder for the merge. Nothing was changed.' };
   const merged = gitIn(scratch, [...identityFor(scratch), 'merge', '--no-edit', '--no-ff', '-m', `Merge ${branch} into ${from}`, branch]);
   if (merged.status !== 0) {
     const conflicts = gitIn(scratch, ['diff', '--name-only', '--diff-filter=U']).stdout.split('\n').filter(Boolean);
+    // Kept for the conflict screen: the person's folder is still unchanged until the merge is finished there.
+    if (options.keepOnConflict && conflicts.length) return { ok: false, open: true, conflicts, reason: `These files conflict: ${conflicts.join(', ')}. Settle them on the conflict screen. Your folder is not changed until then.` };
     gitIn(scratch, ['merge', '--abort']);
     removeWorktree(root, scratchId);
     return { ok: false, reason: conflicts.length ? `These files conflict: ${conflicts.join(', ')}. Nothing was changed; resolve them on the branch and merge again.` : 'The merge could not be made. Nothing was changed.', conflicts };

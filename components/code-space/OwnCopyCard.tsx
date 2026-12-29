@@ -1,9 +1,11 @@
 'use client';
 
-import { Bot, FileDiff, GitBranch, GitMerge, Trash2 } from 'lucide-react';
+import { FileDiff, GitBranch, GitMerge, ListPlus, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { IconButton } from '@/components/ui';
+import { MERGE_QUEUE_CHANGED } from './MergeQueuePanel';
 import { Tooltip } from '@/components/ui/Tooltip';
+import { ConflictScreen } from './ConflictScreen';
 
 interface CopyStatus {
   branch: string;
@@ -22,6 +24,8 @@ interface CopyCall {
   into?: string;
   reason?: string;
   conflicts?: string[];
+  /** The merge is held open for the conflict screen. */
+  open?: boolean;
   removed?: boolean;
   needsConfirm?: boolean;
   unsaved?: string[];
@@ -54,6 +58,8 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   const [origin, setOrigin] = useState<{ startedFrom?: string; from?: string; stackedOn?: string } | null>(null);
   // Set by a merge that conflicts, until a merge goes through: the card then offers to have the conversation resolve them.
   const [conflicted, setConflicted] = useState(false);
+  // Open while a conflicting merge is settled on the conflict screen.
+  const [screen, setScreen] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const call = (action: CopyAction, extra: Record<string, unknown> = {}): Promise<CopyCall> => postCopy(projectRoot, sessionId, action, extra);
@@ -85,13 +91,20 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
   });
 
   const merge = () => run(async () => {
-    const answer = await call('merge');
+    const answer = await call('merge', { keep: true });
     setUnsaved(null);
     // A reply with no outcome in it is not a result: read the branch instead.
     if (!answer.ok && !answer.reason) throw new Error('The merge reply had no outcome.');
     if (answer.ok) {
       setConflicted(false);
       setNote(`Merged into ${answer.into ?? 'the branch it started from'}.`);
+      return;
+    }
+    // A conflict is settled on the conflict screen; the folder is not changed until that merge is finished.
+    if (answer.open) {
+      setConflicted(true);
+      setScreen(true);
+      setNote(answer.reason ?? null);
       return;
     }
     setConflicted(Boolean(answer.conflicts?.length));
@@ -107,9 +120,12 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       : `The result of the merge is not known. ${waiting} changed ${waiting === 1 ? 'file is' : 'files are'} still waiting on the branch.`;
   });
 
-  const resolve = () => run(async () => {
-    const answer = await call('resolve');
-    setNote(answer.ok ? `Sent to the conversation: it is resolving the conflicts on ${branch}. Merge again when it has finished.` : answer.reason ?? answer.error ?? 'Nothing was sent.');
+  // Adds the copy to the project's merge queue; the queue panel is told to read it again.
+  const queueCopy = () => run(async () => {
+    const response = await fetch('/api/code-space/merge-queue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ projectRoot, action: 'add', sessionId }) });
+    const answer = (await response.json().catch(() => ({ ok: false, reason: 'The queue could not be read.' }))) as { ok?: boolean; reason?: string };
+    if (answer.ok) window.dispatchEvent(new Event(MERGE_QUEUE_CHANGED));
+    setNote(answer.ok ? `${branch} is in the merge queue. It merges in order, after it is brought up to date and its checks pass.` : answer.reason ?? 'The copy was not queued.');
   });
 
   const remove = (force: boolean) => run(async () => {
@@ -142,14 +158,15 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
       {problem && <p role="status" className="mt-1 text-warn">{problem}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <IconButton icon={FileDiff} label="See the changes" tone="plain" busy={busy} onClick={() => void seeChanges()} />
-        <Tooltip text={`Merges ${branch} into ${status?.from ?? 'the branch it started from'} in your folder. A conflict stops it and changes nothing.`} side="bottom">
+        <Tooltip text={`Merges ${branch} into ${status?.from ?? 'the branch it started from'} in your folder. A conflict opens the conflict screen; your folder changes only when the merge is finished.`} side="bottom">
           <button type="button" disabled={busy} onClick={() => void merge()} className={BUTTON}><GitMerge size={16} aria-hidden />Merge into {status?.from ?? 'the branch it started from'}</button>
         </Tooltip>
         {conflicted && (
-          <Tooltip text={`Sends the conversation to merge ${status?.from ?? 'the branch it started from'} into ${branch} and fix the conflicts there. Merge again after it finishes.`} side="bottom">
-            <button type="button" disabled={busy} onClick={() => void resolve()} className={BUTTON}><Bot size={16} aria-hidden />Resolve the conflicts</button>
-          </Tooltip>
+          <button type="button" disabled={busy} onClick={() => setScreen(true)} className={BUTTON}>Open the conflict screen</button>
         )}
+        <Tooltip text="Adds this copy to the project's merge queue. The queue merges copies one at a time, in order." side="bottom">
+          <button type="button" disabled={busy} onClick={() => void queueCopy()} className={BUTTON}><ListPlus size={16} aria-hidden />Add to the merge queue</button>
+        </Tooltip>
         <IconButton icon={Trash2} label="Delete the copy" tone="stop" disabled={busy} onClick={() => void remove(false)} />
       </div>
       {status && (
@@ -167,6 +184,19 @@ export function OwnCopyCard({ projectRoot, sessionId, branch, problem, removed }
         </div>
       )}
       {note && <p role="status" className="mt-2 break-words text-ink-200">{note}</p>}
+      {screen && (
+        <ConflictScreen
+          projectRoot={projectRoot}
+          target={{ kind: 'copy', sessionId }}
+          title={`Conflicts: ${branch} into ${status?.from ?? 'the project'}`}
+          onClose={() => setScreen(false)}
+          onMerged={(said) => {
+            setScreen(false);
+            setConflicted(false);
+            setNote(said);
+          }}
+        />
+      )}
     </section>
   );
 }

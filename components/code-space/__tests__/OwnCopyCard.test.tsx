@@ -99,14 +99,14 @@ it('after a merge whose reply was lost, it reads the branch again and does not c
   expect(note).toContain('not known');
 });
 
-it('after a merge that conflicts, offers to send the conversation to resolve them on the branch, and says it was sent', async () => {
-  answers.push({ ok: false, reason: 'These files conflict: app.txt. Nothing was changed; resolve them on the branch and merge again.', conflicts: ['app.txt'] });
-  answers.push({ ok: true });
+it('after a merge that conflicts, keeps the merge open and offers the conflict screen', async () => {
+  answers.push({ ok: false, open: true, reason: 'These files conflict: app.txt. Settle them on the conflict screen. Your folder is not changed until then.', conflicts: ['app.txt'] });
   await show();
   await press('Merge into the branch it started from');
-  await press('Resolve the conflicts');
-  expect(calls[2]).toMatchObject({ action: 'resolve', sessionId: 'sess-1', projectRoot: '/work/demo' });
-  expect(document.querySelector('[role="status"]')?.textContent).toContain('Sent to the conversation');
+  // A conflict is kept for the conflict screen, not undone, so the merge asks for that.
+  expect(calls[1]).toMatchObject({ action: 'merge', keep: true, sessionId: 'sess-1', projectRoot: '/work/demo' });
+  expect(document.querySelector('[role="status"]')?.textContent).toContain('Settle them on the conflict screen');
+  expect(document.body.textContent).toContain('Open the conflict screen');
 });
 
 it('says, as the card opens, which unsaved changes in the project folder the copy does not have', async () => {
