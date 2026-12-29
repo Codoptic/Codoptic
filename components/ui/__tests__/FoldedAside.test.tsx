@@ -19,6 +19,12 @@ it('folds long talk between steps, never the answer of a turn', () => {
   expect([...folded]).toEqual(['thinking']);
 });
 
+it('never folds a table, code or a diagram, which were made to be read', () => {
+  for (const made of ['| a | b |\n|---|---|\n| 1 | 2 |', '```mermaid\nflowchart LR\nA-->B\n```', '## Changed files']) {
+    expect([...longAsides([{ id: 'made', said: 'agent', text: `${long}\n\n${made}` }, { id: 'answer', said: 'agent', text: 'Done.' }])]).toEqual([]);
+  }
+});
+
 it('keeps every word and opens on request', () => {
   const box = document.createElement('div');
   const root = createRoot(box);

@@ -5,6 +5,9 @@ import React, { useState } from 'react';
 /** Talk between two steps longer than this is folded: some models write their thinking there as ordinary text. */
 export const ASIDE_LIMIT = 600;
 
+/** Code, a diagram, a table or a heading is something made for the reader, not thinking, wherever in the turn it was said. */
+const MADE_TO_READ = /^\s{0,3}(?:```|~~~|#{1,6}\s|\|.*\|)/m;
+
 /**
  * The ids of long messages that more words follow in the same turn. The last message of a turn is the answer, so it is never
  * folded, and neither is one still being written.
@@ -16,7 +19,7 @@ export function longAsides(items: ReadonlyArray<{ id: string; said: 'person' | '
     const item = items[index]!;
     if (item.said === 'person') moreFollows = false;
     if (item.said !== 'agent') continue;
-    if (moreFollows && (item.text?.length ?? 0) > ASIDE_LIMIT) folded.add(item.id);
+    if (moreFollows && item.text && item.text.length > ASIDE_LIMIT && !MADE_TO_READ.test(item.text)) folded.add(item.id);
     moreFollows = true;
   }
   return folded;
