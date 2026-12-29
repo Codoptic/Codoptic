@@ -3,7 +3,7 @@ import path from 'node:path';
 import { abortMerge, continueMerge, uncommittedOutsideMerge } from './branchMerge';
 import { copyIdFor, copyRecordFor, currentBranch, markCopyMerged, openCopyMergeRoot, copyMergeId } from './sessionCopy';
 import { removeWorktree, worktreePath } from './worktreeManager';
-import { gitIn, unmergedPaths, viewOf, type ConflictFileView } from './mergeFiles';
+import { gitIn, leftoverMarkers, unmergedPaths, viewOf, type ConflictFileView } from './mergeFiles';
 
 /**
  * The open merge or rebase a conflict screen works on: in the project's own folder, or in the copy's scratch folder when a
@@ -64,6 +64,11 @@ function hasMarkers(root: string, file: string): boolean {
 export async function continueOperation(root: string, checks: Checks, own: string[] = []): Promise<{ ok: true; done: boolean; commit?: string; note?: string } | { ok: false; reason: string }> {
   const operation = operationIn(root);
   if (!operation) return { ok: false, reason: 'No merge or rebase is open here.' };
+  // A file that was changed but is no longer in conflict may still hold markers the merge did not write: that is refused.
+  const open = new Set(unmergedPaths(root));
+  const changed = (gitIn(root, ['diff', '--name-only', 'HEAD']).stdout ?? '').split('\n').filter((file) => file && !open.has(file));
+  const leftover = changed.filter((file) => leftoverMarkers(root, file));
+  if (leftover.length) return { ok: false, reason: `${leftover.join(', ')} still has conflict markers in it. Remove them, then finish again.` };
   if (operation === 'merge') {
     const made = await continueMerge(root, checks, own);
     return made.ok ? { ok: true, done: true, commit: made.commit } : made;
