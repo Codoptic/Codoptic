@@ -126,6 +126,27 @@ export function reconcileSplit(split: SplitState | null, live: ReadonlySet<strin
   return { ...split, slots, active };
 }
 
+/**
+ * Brings the split in line with the conversation on screen and the live conversations. Used after every change to either.
+ * - A conversation that was deleted or archived closes its pane; the other one becomes the one on screen.
+ * - A conversation already in a pane is focused, never shown twice.
+ * - A conversation chosen elsewhere (the list, a link, a new one) takes the place of the active pane.
+ */
+export function followScreen(
+  split: SplitState | null,
+  activeSessionId: string | null,
+  live: ReadonlySet<string>,
+): { split: SplitState | null; activeSessionId: string | null } {
+  const kept = reconcileSplit(split, live);
+  if (!kept) return { split: kept, activeSessionId };
+  const slot = slotOf(kept, activeSessionId);
+  if (slot) return { split: activate(kept, slot), activeSessionId };
+  if (activeSessionId && live.has(activeSessionId)) {
+    return { split: { ...kept, slots: { ...kept.slots, [kept.active]: activeSessionId } }, activeSessionId };
+  }
+  return { split: kept, activeSessionId: activeSessionIdOf(kept) };
+}
+
 /** Whether the split is shown as two panes. Otherwise the active pane is shown alone, with a way to switch. */
 export function fitsTwo(containerPx: number): boolean {
   return containerPx >= SPLIT_MIN_WIDTH_PX;

@@ -64,6 +64,8 @@ import { ResizeHandle } from './workspace/ResizeHandle';
 import { useSharedMarks } from './workspace/useSharedMarks';
 import { changeConversationList, useConversationStates, type ConversationState } from '@/lib/code-space/client/conversationStates';
 import { SessionSidebar } from './SessionSidebar';
+import { SplitConversations } from './SplitConversations';
+import { activate, activeSessionIdOf, closePane, followScreen, openBeside, readSplit, slotOf, writeSplit, type SplitSlot, type SplitState } from './workspace/splitView';
 import type { AgentChoice } from './agentChoice';
 import { groupConversations } from './sidebarGroups';
 import { FileTree } from './FileTree';
@@ -118,6 +120,9 @@ export function CodeSpaceWorkspace() {
   const [workTab, setWorkTab] = useState<WorkTab>('changes');
   const [panelDialog, setPanelDialog] = useState<{ which: 'rules' | 'servers'; at: number } | null>(null);
   const [openedCount, setOpenedCount] = useState(0);
+  // Split view: two conversations side by side on the desktop. The conversation on screen is always the active pane's.
+  const [split, setSplit] = useState<SplitState | null>(null);
+  const splitProjectSynced = useRef(false);
   const viewportWidth = useViewportWidth();
   const narrow = viewportWidth < 768;
   const drawer = viewportWidth < 1100;
@@ -366,6 +371,26 @@ export function CodeSpaceWorkspace() {
     if (sessionsHydrated) reattachInFlightSessions();
   }, [sessionsHydrated, reattachInFlightSessions]);
 
+  // ---- split view ---------------------------------------------------------------------------------
+  // The split follows the conversation on screen. A conversation that was deleted or archived closes its pane with no message,
+  // and the other pane becomes the one on screen. A conversation chosen elsewhere takes the active pane's place, and one that is
+  // already in a pane is focused rather than shown twice.
+  useEffect(() => {
+    if (!sessionsHydrated) return;
+    const live = new Set(sessions.filter((session) => !session.archived).map((session) => session.id));
+    const next = followScreen(split, activeSessionId, live);
+    const kept = next.split;
+    if (!splitProjectSynced.current) {
+      splitProjectSynced.current = true;
+      // Restored from before a reload: the active pane's project comes back with it, so its files and branch do too.
+      const restored = sessions.find((session) => session.id === activeSessionIdOf(kept));
+      if (restored?.projectId && restored.projectId !== activeProjectId) setActiveProjectId(restored.projectId);
+    }
+    if (next.split !== split) setSplit(next.split);
+    if (next.activeSessionId !== activeSessionId) setActiveSessionId(next.activeSessionId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeSessionId, split, sessions, sessionsHydrated]);
+
   // ---- preferences + hydration ------------------------------------------------------------------
 
   useEffect(() => {
@@ -376,12 +401,20 @@ export function CodeSpaceWorkspace() {
   // Nothing is saved until the saved preferences are read. Saving on mount wrote the defaults over them, and React's
   // development double-run of effects then read those defaults back: a reload reset widths, mode and word wrap.
   const [preferencesRead, setPreferencesRead] = useState(false);
+  // The split is saved once the saved preferences are read, so the restore above is never overwritten by the empty first state.
+  useEffect(() => {
+    if (!preferencesRead) return;
+    writeSplit(split);
+  }, [split, preferencesRead]);
 
   useEffect(() => {
     const preferences = readCodeSpacePreferences();
     setPreferencesRead(true);
     setActiveProjectId(preferences.activeProjectId ?? null);
     setActiveSessionId(preferences.activeSessionId ?? null);
+    const restoredSplit = readSplit();
+    setSplit(restoredSplit);
+    if (restoredSplit) setActiveSessionId(restoredSplit.slots[restoredSplit.active]);
     setAgentMode(normalizeCodeSpaceAgentMode(preferences.agentMode));
     setThinkingOn(preferences.thinking === true);
     setLeftVisible(preferences.leftSidebarVisible ?? true);
@@ -529,9 +562,10 @@ export function CodeSpaceWorkspace() {
     async (session: CodeSpaceAgentSession) => {
       if (!(await removeFromList([session.id]))) return;
       const remaining = await sessionStore.removeSession(session.id);
-      setActiveSessionId((activeId) => (activeId === session.id ? (remaining[0]?.id ?? null) : activeId));
+      // In a split, the other pane takes the place (see the split effect); no other conversation is put on screen here.
+      if (!slotOf(split, session.id)) setActiveSessionId((activeId) => (activeId === session.id ? (remaining[0]?.id ?? null) : activeId));
     },
-    [removeFromList, sessionStore],
+    [removeFromList, sessionStore, split],
   );
 
   // Edit-prompt rewind (see performEditPromptRewind): the chat is only cut back when the file restore worked.
@@ -746,6 +780,44 @@ export function CodeSpaceWorkspace() {
     setActiveSessionId(session.id);
     setDrawerOpen(false);
   };
+  // ---- split view actions ----------------------------------------------------------------------
+  const paneTitle = (sessionId: string | null) => sessions.find((session) => session.id === sessionId)?.title || 'New conversation';
+  /** Makes a pane the conversation on screen. Its project comes with it, so its files and branch do too. */
+  const activatePane = (slot: SplitSlot) => {
+    const id = split?.slots[slot];
+    if (!id) return;
+    const session = sessions.find((item) => item.id === id);
+    if (session?.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
+    setSplit((current) => activate(current, slot));
+    setActiveSessionId(id);
+  };
+  /** Shows a conversation beside the one in view. One already showing is focused. */
+  const openBesideSession = (sessionId: string) => {
+    const session = sessions.find((item) => item.id === sessionId);
+    if (!session) return;
+    if (session.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
+    setSplit((current) => openBeside(current, sessionId, activeSessionId));
+    setActiveSessionId(sessionId);
+    setDrawerOpen(false);
+  };
+  /** A new conversation in the same project, beside the one in view. */
+  const newConversationBeside = () => {
+    if (!activeProjectId) return;
+    const session = createSession(activeProjectId);
+    updateSession(session);
+    setSplit((current) => openBeside(current, session.id, activeSessionId));
+    setActiveSessionId(session.id);
+  };
+  /** Closes one pane. The other stays as it was; closing the active pane makes the other one the conversation on screen. */
+  const closeSplitPane = (slot: SplitSlot) => {
+    const next = closePane(split, slot);
+    setSplit(next);
+    const id = activeSessionIdOf(next);
+    if (!id) return;
+    const session = sessions.find((item) => item.id === id);
+    if (session?.projectId && session.projectId !== activeProjectId) setActiveProjectId(session.projectId);
+    setActiveSessionId(id);
+  };
   /** A conversation started from a phone, a schedule or another run: it is brought in here and its run is followed from the start. */
   const openFromElsewhere = async (state: ConversationState) => {
     if (state.folderGone) {
@@ -851,6 +923,8 @@ export function CodeSpaceWorkspace() {
   }, [showWork]);
   const showLeft = leftVisible && !drawer;
   const panels = fitPanelWidths(viewportWidth, leftWidth, rightWidth, showLeft, rightVisible);
+  // A phone, or a window too narrow for two conversations, shows one panel. The split is kept and comes back when there is room.
+  const splitShown = narrow ? null : split;
   const showConversation = !rightVisible || (!narrow && !workExpanded);
   const errorBanner = error ? (
           <p role="alert" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-danger/50 bg-danger/10 py-1 pl-4 pr-2 text-[13px] text-danger">
@@ -941,6 +1015,7 @@ export function CodeSpaceWorkspace() {
       onRemoveProject={projectActions.setProjectToDelete}
       onNewSession={newConversation}
       onSelectSession={openConversation}
+      onOpenBeside={narrow ? undefined : (session) => openBesideSession(session.id)}
       onOpenState={(state) => void openFromElsewhere(state)}
       onChangeSession={(session, change) => {
         patchSession(session.id, (current) => ({ ...current, ...change }));
@@ -961,42 +1036,24 @@ export function CodeSpaceWorkspace() {
     />
   );
 
-  return (
-    <main className="code-space-workbench relative flex min-h-0 flex-1 overflow-hidden bg-ink-950 text-ink-200">
-      {showLeft && sidebar(panels.left)}
-      {showLeft && <ResizeHandle label="Width of the conversation list" grows="right" width={panels.left} {...SESSIONS_WIDTH} onChange={setLeftWidth} />}
-      {drawer && drawerOpen && (
-        <div
-          ref={drawerRef}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Conversations"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape') setDrawerOpen(false);
-          }}
-          className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]"
-          onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}
-        >
-          <div className="flex min-h-0 border-r border-ink-700 shadow-2xl">{sidebar('min(320px, calc(100vw - 56px))')}</div>
-        </div>
-      )}
-
-      <section aria-label="Conversation" inert={drawerShown || undefined} className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
-        {errorBanner}
-        <AgentPanel
-          session={activeSession}
+  // One conversation's panel. The active pane gets the workspace's live state; any other pane gets its own conversation's approvals and run.
+  const renderAgentPanel = (paneSession: CodeSpaceAgentSession | null, paneActive: boolean) => (
+    <AgentPanel
+          session={paneSession}
+          paneActive={paneActive}
+          onOpenBeside={narrow ? undefined : newConversationBeside}
           loading={!sessionsHydrated}
-          pendingApprovals={agentRun.pendingApprovals}
+          pendingApprovals={paneActive ? agentRun.pendingApprovals : agentRun.approvalsFor(paneSession?.id)}
           onApprovalResolved={(toolCallId) => agentRun.setPendingApprovals((current) => current.filter((item) => item.toolCallId !== toolCallId))}
           sessions={sessions.filter((session) => !session.projectId || session.projectId === activeProjectId)}
           projectKnowledgeGraph={activeProjectKnowledgeGraph}
           activeProjectName={activeProject?.name}
           projectRootPath={activeProject?.rootPath ?? undefined}
           projectBar={{ projects, activeProject, onSelectProject: setActiveProjectId, onOpenFolder: folderBrowser.openBrowser, onBranchSwitched: () => void afterBranchSwitch(), ownCopy: activeProject?.git ? { on: ownCopyOn, onChange: setOwnCopy, from: copyFrom, onFromChange: setCopyFromDraft } : undefined }}
-          isRunning={agentRunning}
-          reattached={sessionReattached}
-          reconnecting={agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}
-          toolBudget={activeSession?.toolBudget ?? 50}
+          isRunning={paneActive ? agentRunning : agentRun.isRunningFor(paneSession?.id)}
+          reattached={paneActive ? sessionReattached : !!paneSession && agentRun.reattachedSessionIds.includes(paneSession.id)}
+          reconnecting={paneActive && agentRun.connection?.kind === 'reconnecting' ? { attempt: agentRun.connection.attempt, max: agentRun.connection.maxAttempts } : null}
+          toolBudget={paneSession?.toolBudget ?? 50}
           pendingDiffs={pendingDiffs}
           appliedDiffs={agentChangesets}
           providerSummary={`${provider.provider}/${
@@ -1007,7 +1064,7 @@ export function CodeSpaceWorkspace() {
           thinking={thinking}
           onExecutionPolicyChange={setExecutionPolicy}
           onThinkingChange={changeThinking}
-          agent={agentOn}
+          agent={paneActive ? agentOn : paneSession?.agent}
           onAgentChange={setAgent}
           onOpenModelConfig={() => setProviderConfigOpen(true)}
           onGenerateDiagram={routeToSystemDiagram}
@@ -1051,9 +1108,42 @@ export function CodeSpaceWorkspace() {
           openFiles={tabs.map((tab) => tab.path).filter(Boolean)}
           currentEditorFilePath={activeTab?.path}
           filePaths={flatFilePaths}
-          draftPrompt={promptDraft}
-          draftPromptVersion={promptDraftVersion}
-          openDialog={panelDialog}
+          draftPrompt={paneActive ? promptDraft : undefined}
+          draftPromptVersion={paneActive ? promptDraftVersion : undefined}
+          openDialog={paneActive ? panelDialog : null}
+        />
+  );
+
+  return (
+    <main className="code-space-workbench relative flex min-h-0 flex-1 overflow-hidden bg-ink-950 text-ink-200">
+      {showLeft && sidebar(panels.left)}
+      {showLeft && <ResizeHandle label="Width of the conversation list" grows="right" width={panels.left} {...SESSIONS_WIDTH} onChange={setLeftWidth} />}
+      {drawer && drawerOpen && (
+        <div
+          ref={drawerRef}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Conversations"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setDrawerOpen(false);
+          }}
+          className="absolute inset-0 z-40 flex bg-[rgb(8_9_14/0.6)]"
+          onMouseDown={(event) => event.target === event.currentTarget && setDrawerOpen(false)}
+        >
+          <div className="flex min-h-0 border-r border-ink-700 shadow-2xl">{sidebar('min(320px, calc(100vw - 56px))')}</div>
+        </div>
+      )}
+
+      <section aria-label="Conversation" inert={drawerShown || undefined} className={`min-w-0 flex-1 flex-col ${showConversation ? 'flex' : 'hidden'}`}>
+        {errorBanner}
+        <SplitConversations
+          split={splitShown}
+          fallbackSessionId={activeSession?.id ?? null}
+          titles={{ a: paneTitle(splitShown?.slots.a ?? null), b: paneTitle(splitShown?.slots.b ?? null) }}
+          renderPane={(slot, sessionId, paneActive) => renderAgentPanel(paneActive ? activeSession : sessions.find((item) => item.id === sessionId) ?? null, paneActive)}
+          onActivate={activatePane}
+          onClose={closeSplitPane}
+          onRatio={(ratio) => setSplit((current) => (current ? { ...current, ratio } : current))}
         />
       </section>
 

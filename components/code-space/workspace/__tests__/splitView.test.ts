@@ -8,6 +8,7 @@ import {
   clampRatio,
   closePane,
   fitsTwo,
+  followScreen,
   minRatio,
   openBeside,
   parseSplit,
@@ -157,5 +158,49 @@ describe('storage', () => {
   it('keeps a saved size inside the usable range', () => {
     expect(parseSplit(JSON.stringify({ a: 'x', b: 'y', ratio: 5, active: 'a' }))?.ratio).toBe(0.9);
     expect(parseSplit(JSON.stringify({ a: 'x', b: 'y', ratio: 'wide' }))?.ratio).toBe(0.5);
+  });
+});
+
+describe('followScreen: the split and the conversation on screen agree', () => {
+  const live = (...ids: string[]) => new Set(ids);
+
+  it('focuses a conversation already in a pane instead of showing it twice', () => {
+    const result = followScreen(both('b'), 'one', live('one', 'two'));
+    expect(result.activeSessionId).toBe('one');
+    expect(result.split?.active).toBe('a');
+    expect(result.split?.slots).toEqual({ a: 'one', b: 'two' });
+  });
+
+  it('a conversation chosen elsewhere takes the place of the active pane, and the other pane stays', () => {
+    const result = followScreen(both('b'), 'three', live('one', 'two', 'three'));
+    expect(result.split?.slots).toEqual({ a: 'one', b: 'three' });
+    expect(result.activeSessionId).toBe('three');
+  });
+
+  it('a deleted conversation closes its pane and the other one comes on screen, with no error', () => {
+    const result = followScreen(both('b'), 'two', live('one'));
+    expect(result.split).toEqual({ slots: { a: 'one', b: null }, ratio: 0.5, active: 'a' });
+    expect(result.activeSessionId).toBe('one');
+  });
+
+  it('an archived conversation closes its pane the same way', () => {
+    const result = followScreen(both('a'), 'one', live('two'));
+    expect(result.activeSessionId).toBe('two');
+    expect(result.split?.slots).toEqual({ a: null, b: 'two' });
+  });
+
+  it('keeps the other pane untouched when the inactive one is deleted', () => {
+    const split = both('a', 0.3);
+    const result = followScreen(split, 'one', live('one'));
+    expect(result.split).toEqual({ slots: { a: 'one', b: null }, ratio: 0.3, active: 'a' });
+    expect(result.activeSessionId).toBe('one');
+  });
+
+  it('with no split, the conversation on screen is left alone', () => {
+    expect(followScreen(null, 'one', live('one'))).toEqual({ split: null, activeSessionId: 'one' });
+  });
+
+  it('ends the split when nothing in it is left', () => {
+    expect(followScreen(both('a'), 'one', live())).toEqual({ split: null, activeSessionId: 'one' });
   });
 });
