@@ -101,11 +101,11 @@ describe('models page', () => {
     stubLine({ 'GET /api/phone/settings/models': { providers: [{ id: 'freerouter', state: 'env' }], models: ['fr-code'], defaults: { model: '', effort: 'off' } } });
     const dom = await render(<ModelsPage live onSaid={() => undefined} />);
     const radio = (name: string) => [...dom.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find((item) => item.textContent?.trim() === name)!;
-    expect(radio('Off').getAttribute('aria-checked')).toBe('true');
+    expect(radio('Default').getAttribute('aria-checked')).toBe('true');
     await act(async () => radio('High').click());
     // The POST gets no answer from the stub, so the page must go back.
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-    expect(radio('Off').getAttribute('aria-checked')).toBe('true');
+    expect(radio('Default').getAttribute('aria-checked')).toBe('true');
     expect(dom.textContent).toContain('Not saved.');
   });
 });

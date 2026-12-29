@@ -1,5 +1,5 @@
 import { isProgressEvent } from './types';
-import { EFFORT_LABELS, effortRefusedBy, rememberEffortRefusal, type EffortLevel } from './effort';
+import { EFFORT_LABELS, effortRefusalKind, effortRefusedBy, rememberEffortRefusal, type EffortLevel } from './effort';
 import { OpenAIProvider } from './openai';
 import { AnthropicProvider } from './anthropic';
 import { GeminiProvider } from './gemini';
@@ -246,6 +246,8 @@ export async function chatTurnWithTools(
     maxStatedWaitMs?: number;
     /** What the reply is for, in the usage record. See noteReply. */
     usage?: UsageContext | false;
+    /** See ChatWithToolsParams.effort. */
+    effort?: EffortLevel;
   } = {},
 ): Promise<AssistantTurn> {
   const provider = makeProvider(session.id, {
@@ -263,14 +265,17 @@ export async function chatTurnWithTools(
   const started = Date.now();
   const turn = await withRetry(
     () =>
-      provider.chatWithTools!({
-        model: session.model,
-        messages: names.messages,
-        tools: names.tools,
-        toolChoice: opts.toolChoice,
-        maxTokens: opts.maxTokens ?? session.maxTokens,
-        signal: opts.signal,
-      }),
+      sendWithEffort(session, opts.effort, (effort) =>
+        provider.chatWithTools!({
+          model: session.model,
+          messages: names.messages,
+          tools: names.tools,
+          toolChoice: opts.toolChoice,
+          maxTokens: opts.maxTokens ?? session.maxTokens,
+          signal: opts.signal,
+          ...(effort ? { effort } : {}),
+        }),
+      ),
     { signal: opts.signal, onRetry: opts.onRetry, cooldownKey: cooldownKey(session), retryBudget: opts.retryBudget, maxStatedWaitMs: opts.maxStatedWaitMs },
   );
   const decoded = names.decodeTurn(turn);
@@ -374,8 +379,8 @@ async function* liveChatTurnWithToolsStream(
     ...(opts.asksAgain ? { asksAgain: true } : {}),
     ...(opts.begin ? { begin: opts.begin } : {}),
     ...(opts.promptCacheKey ? { promptCacheKey: opts.promptCacheKey } : {}),
-    // Off sends nothing, and a model that refused the level once is not sent it again (see withEffortFallback).
-    ...(opts.effort && opts.effort !== 'off' && !effortRefusedBy(session.id, session.model) ? { effort: opts.effort } : {}),
+    // A model that refused this form of the setting (a level, or Off) once is not sent it again (see withEffortFallback).
+    ...(opts.effort && !effortRefusedBy(session.id, session.model, effortRefusalKind(opts.effort)) ? { effort: opts.effort } : {}),
   };
   // One budget for this model call: the stream attempt spends one, and the non-stream retries spend the rest (audit F7).
   const retryBudget = new RetryBudget(MODEL_CALL_ATTEMPTS);
@@ -409,6 +414,26 @@ async function* liveChatTurnWithToolsStream(
 }
 
 /**
+ * One non-streamed call with the level. A 400 on the level is retried once without it, and the model is not sent that form
+ * of the setting again (the same rule as withEffortFallback). Used by the non-streamed fallback as well.
+ */
+async function sendWithEffort<T>(
+  session: ProviderSession,
+  effort: EffortLevel | undefined,
+  call: (effort: EffortLevel | undefined) => Promise<T>,
+): Promise<T> {
+  if (!effort || effortRefusedBy(session.id, session.model, effortRefusalKind(effort))) return call(undefined);
+  try {
+    return await call(effort);
+  } catch (err) {
+    if ((err as { status?: number })?.status !== 400) throw err;
+  }
+  const result = await call(undefined);
+  rememberEffortRefusal(session.id, session.model, effortRefusalKind(effort));
+  return result;
+}
+
+/**
  * Sends the effort level. A provider that refuses it with a 400, before any answer has started, gets the same turn once more
  * without it, and that model is not sent the level again. The refusal is kept only when that retry works, so an unrelated 400
  * is not held against the model.
@@ -435,7 +460,7 @@ async function* withEffortFallback<P extends { effort?: EffortLevel }>(
   yield { type: 'status', message: `${session.model} does not take the ${EFFORT_LABELS[params.effort].toLowerCase()} effort setting; asking it without.` };
   const { effort: _dropped, ...withoutEffort } = params;
   yield* run(withoutEffort as P);
-  rememberEffortRefusal(session.id, session.model);
+  rememberEffortRefusal(session.id, session.model, effortRefusalKind(params.effort));
 }
 
 function cooldownKey(session: ProviderSession): string {

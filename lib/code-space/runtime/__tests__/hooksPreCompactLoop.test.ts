@@ -81,7 +81,7 @@ async function scriptedReads(count: number): Promise<void> {
   let call = 0;
   mockedTurn.mockImplementation(async () => {
     call += 1;
-    if (call <= count) return turn({ text: `Reading ${call}. ${'working notes '.repeat(250)}`, toolCalls: [{ id: `r${call}`, name: 'read_file', input: { path: `module${call - 1}.txt` } }] });
+    if (call <= count) return turn({ text: `Reading ${call}. ${Array.from({ length: 250 }, (_, note) => `note ${String(note).padStart(4, '0')}, `).join('')}`, toolCalls: [{ id: `r${call}`, name: 'read_file', input: { path: `module${call - 1}.txt` } }] });
     return turn({ stopReason: 'end_turn', toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Read all modules.' } }] });
   });
 }

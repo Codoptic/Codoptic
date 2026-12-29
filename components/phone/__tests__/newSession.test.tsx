@@ -11,7 +11,10 @@ const slashAt = (text: string, caret: number) => signAt('/', text, caret);
 const shop = { id: 'p1', name: 'shop', folder: '~/Work' };
 const asked: Array<{ url: string; body: Record<string, unknown> | null }> = [];
 let refuse = false;
+/** What Settings holds on the Mac for new phone sessions. */
+let macDefaults: { model: string; effort: string } = { model: '', effort: 'off' };
 const answers = (url: string): unknown => {
+  if (url.startsWith('/api/phone/settings/models')) return { providers: [], models: [], defaults: macDefaults };
   if (url.startsWith('/api/phone/projects')) return { projects: [shop, { id: 'p2', name: 'notes', folder: '~/Work' }] };
   if (url.startsWith('/api/phone/branches')) return { branches: [{ name: 'main', current: true }, { name: 'next', current: false }] };
   if (url.startsWith('/api/phone/commands')) return { commands: [{ name: 'review', description: 'Looks for faults' }, { name: 'qa-tester', description: 'Tests it' }] };
@@ -63,13 +66,23 @@ describe('a new session on the phone', () => {
   const submit = async () => { act(() => { box().closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); }); await settle(); };
   const startOf = () => asked.find((item) => item.url === '/api/phone/start')?.body;
 
+  it('sends no effort the person did not pick: the Mac default applies, and the phone shows it', async () => {
+    macDefaults = { model: '', effort: 'medium' };
+    await show();
+    expect(host.textContent).toContain('medium effort');
+    type(box(), 'Fix the cart');
+    await submit();
+    expect(startOf()).not.toHaveProperty('effort');
+    macDefaults = { model: '', effort: 'off' };
+  });
+
   it('needs only words: the last folder, its branch and Code are chosen already', async () => {
     await show();
     expect(labelled('Folder: shop')).toBeTruthy();
     expect(labelled('Branch: main')).toBeTruthy();
     type(box(), 'Fix the cart');
     await submit();
-    expect(startOf()).toEqual({ requestId: expect.any(String), project: 'p1', prompt: 'Fix the cart', mode: 'code', effort: 'off' });
+    expect(startOf()).toEqual({ requestId: expect.any(String), project: 'p1', prompt: 'Fix the cart', mode: 'code' });
     expect(started).toHaveBeenCalledWith('run-1');
   });
 

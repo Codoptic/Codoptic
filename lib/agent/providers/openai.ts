@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import { effortFieldsFor } from './effort';
 import type {
   AssistantTurn,
   ChatWithToolsStreamEvent,
@@ -99,6 +100,8 @@ export class OpenAIProvider implements Provider {
     const baseBody: any = {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
+      // How hard the model thinks (effort.ts); a turn that is thinking off sends no level.
+      ...effortFieldsFor('openai', params.model, { effort: params.effort, thinkingOff: params.thinking === 'off' }),
     };
     if (params.tools.length) {
       baseBody.tools = buildOpenAIToolSpecs(params.tools);
@@ -123,6 +126,8 @@ export class OpenAIProvider implements Provider {
     const baseBody: any = {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
+      // How hard the model thinks (effort.ts); a turn that is thinking off sends no level.
+      ...effortFieldsFor('openai', params.model, { effort: params.effort, thinkingOff: params.thinking === 'off' }),
       stream: true,
       // Ask for real token counts; the final chunk then carries `usage` (with empty choices).
       stream_options: { include_usage: true },

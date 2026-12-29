@@ -1,4 +1,5 @@
 import { beginHelperWork, noteHelperDraft } from './helperWork';
+import { helperEffort } from './runEffort';
 import { loadRetainedHelpers, persistRetainedHelper } from './helperRetain';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
@@ -1121,7 +1122,9 @@ export class SubagentRunner implements HelperControls {
       // A writer's turns carry decided work (its spec part, the files it calls into): no thinking before each answer.
       ...(helper.ownedFiles?.length
         ? { thinking: 'off' as const }
-        : this.parentCtx.thinking === 'on' ? { thinking: 'on' as const, ...(this.parentCtx.effort ? { effort: this.parentCtx.effort } : {}) } : {}),
+        : this.parentCtx.thinking === 'on' ? { thinking: 'on' as const } : {}),
+      // The run's level, which a helper takes whatever its own thinking (helperEffort).
+      ...helperEffort(this.parentCtx, helper),
       // No nested spawning — subagents cannot recursively spawn.
     };
   }

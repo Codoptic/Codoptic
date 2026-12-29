@@ -46,7 +46,7 @@ describe('a model that refuses the effort setting', () => {
     const statuses = await run('high');
     expect(sent).toEqual(['high', undefined]);
     expect(statuses.join(' ')).toContain('does not take the high effort setting');
-    expect(effortRefusedBy('freerouter', session.model)).toBe(true);
+    expect(effortRefusedBy('freerouter', session.model, 'level')).toBe(true);
 
     sent = [];
     await run('high');
@@ -56,12 +56,37 @@ describe('a model that refuses the effort setting', () => {
   it('is not remembered when the retry fails too', async () => {
     script('400', '400');
     await expect(run('high')).rejects.toThrow();
-    expect(effortRefusedBy('freerouter', session.model)).toBe(false);
+    expect(effortRefusedBy('freerouter', session.model, 'level')).toBe(false);
   });
 
-  it('sends nothing for Off', async () => {
+  it('passes Off on to the provider, which sends only the model\'s own off form', async () => {
     script('ok');
     await run('off' as never);
-    expect(sent).toEqual([undefined]);
+    expect(sent).toEqual(['off']);
+  });
+
+  it('keeps a refused Off apart from the levels, which still go to that model', async () => {
+    script('400', 'ok', 'ok');
+    await run('off' as never);
+    expect(effortRefusedBy('freerouter', session.model, 'off')).toBe(true);
+    expect(effortRefusedBy('freerouter', session.model, 'level')).toBe(false);
+    sent = [];
+    await run('high');
+    expect(sent).toEqual(['high']);
+  });
+});
+
+describe('the non-streamed fallback carries the level', () => {
+  it('sends the level to the provider call, and retries without it on a 400', async () => {
+    const seen: Array<string | undefined> = [];
+    vi.spyOn(FreeRouterProvider.prototype, 'chatWithTools').mockImplementation((async (params: { effort?: string }) => {
+      seen.push(params.effort);
+      if (seen.length === 1) throw Object.assign(new Error('reasoning_effort is not supported'), { status: 400 });
+      return { text: 'ok', toolCalls: [], stopReason: 'end_turn' };
+    }) as never);
+    const { chatTurnWithTools } = await import('../index');
+    await chatTurnWithTools(session, [{ role: 'user', content: 'hi' }], [], { effort: 'high', usage: false });
+    expect(seen).toEqual(['high', undefined]);
+    expect(effortRefusedBy('freerouter', session.model, 'level')).toBe(true);
   });
 });

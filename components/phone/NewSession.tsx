@@ -1,6 +1,6 @@
 'use client';
 
-import { EFFORT_LABELS, effortFromSavedThinking, type EffortLevel } from '@/lib/agent/providers/effort';
+import { effortFromSavedThinking, effortLabel } from '@/lib/agent/providers/effort';
 import { AtSign, ChevronDown, ChevronLeft, Check, Copy, Folder, GitBranch, ListChecks, Loader2, MessageCircleQuestion, Mic, Plus, RotateCw, Send, Sparkles, SquareCode, Target, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AgentMark } from '@/components/agents/AgentMark';
@@ -21,7 +21,7 @@ import { LineState, Words } from './parts';
 import { addWords } from './RunScreen';
 import { addressOf } from './place';
 import { useDraft } from './useDraft';
-import { AgentList, AgentModelList, ModeList, ModelList, MODES, ROW, shortModel, useAgents, type AgentPick, type Setup } from './SetupSheet';
+import { AgentList, AgentModelList, ModeList, ModelList, MODES, ROW, shortModel, useAgents, usePhoneEffortDefault, type AgentPick, type Setup } from './SetupSheet';
 import { useSuggest } from './Suggest';
 import { parseReviewCommand, reviewSourceOf } from '@/lib/code-space/client/reviewCommand';
 import { APP_COMMANDS, parseAppCommand } from '@/lib/code-space/client/appCommands';
@@ -45,7 +45,10 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
   const [projects, setProjects] = useState<PhoneProject[] | null>(null);
   const [project, setProject] = useState<PhoneProject | null>(null);
   const [text, setText] = useState('');
-  const [setup, setSetup] = useState<Setup>({ mode: 'code', model: '', effort: 'off' });
+  const [setup, setSetup] = useState<Setup>({ mode: 'code', model: '' });
+  // The Mac's default effort, shown until this phone picks one.
+  const macEffort = usePhoneEffortDefault();
+  const shownEffort = setup.effort ?? macEffort;
   const [sandboxOpen, setSandboxOpen] = useState(false);
   const [keysOpen, setKeysOpen] = useState(false);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -96,7 +99,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
   // Nothing chosen on this phone yet: start from the defaults kept in Settings.
   useEffect(() => {
     if (keptAt<Setup>('setup')) return;
-    fetch('/api/phone/settings/models').then((answer) => (answer.ok ? answer.json() : null)).then((value: { defaults?: { model: string; effort: EffortLevel } } | null) => { if (value?.defaults && !keptAt<Setup>('setup')) setSetup((now) => ({ ...now, ...value.defaults })); }, () => undefined);
+    fetch('/api/phone/settings/models').then((answer) => (answer.ok ? answer.json() : null)).then((value: { defaults?: { model: string } } | null) => { if (value?.defaults && !keptAt<Setup>('setup')) setSetup((now) => ({ ...now, model: value.defaults!.model as Setup['model'] })); }, () => undefined);
   }, []);
   const change = (next: Partial<Setup>) => setSetup((now) => { const value = { ...now, ...next }; keep('setup', value); return value; });
 
@@ -189,7 +192,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
       // Another agent takes its own model and effort; Codoptic's model and thinking do not go with it.
       ...(outside ? { agent: { id: outside.id, ...(outside.model ? { model: outside.model } : {}), ...(outside.effort ? { effort: outside.effort } : {}) } } : {}),
       ...(setup.model && !outside ? { model: setup.model } : {}),
-      ...(outside ? {} : { effort: setup.effort }),
+      ...(outside || setup.effort === undefined ? {} : { effort: setup.effort }),
     });
     if (!result.ok) {
       setSending(null);
@@ -235,7 +238,7 @@ export function NewSession({ live, full, policy = 'auto', line, heardAt, onRetry
           {setup.mode === 'code' && <Chip mark={agent?.id ?? 'codoptic'} label="Agent" value={agentName(agent?.id ?? 'codoptic')} disabled={sending !== null} onClick={() => setSheet('agent')} />}
           {outside
             ? <Chip icon={Sparkles} label="Model" value={`${outside.model ? shortModel(outside.model) : 'Default'}${outside.effort ? `, ${outside.effort}` : ''}`} disabled={sending !== null} onClick={() => setSheet('model')} />
-            : <Chip icon={Sparkles} label="Model" value={`${setup.model ? shortModel(setup.model) : 'Default'}${setup.effort === 'off' ? '' : `, ${EFFORT_LABELS[setup.effort].toLowerCase()} effort`}`} disabled={sending !== null} onClick={() => setSheet('model')} />}
+            : <Chip icon={Sparkles} label="Model" value={`${setup.model ? shortModel(setup.model) : 'Default'}${shownEffort === 'off' ? '' : `, ${effortLabel(shownEffort, 'freerouter', setup.model).toLowerCase()} effort`}`} disabled={sending !== null} onClick={() => setSheet('model')} />}
         </div>
         <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
         <FileTray items={files.items} error={files.error} busy={files.busy} onRemove={files.remove} />

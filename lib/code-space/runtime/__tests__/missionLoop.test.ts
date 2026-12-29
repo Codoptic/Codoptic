@@ -96,7 +96,7 @@ async function scriptedReads(count: number): Promise<void> {
     seenRequests.push(messages.map((message) => ({ ...message })));
     call += 1;
     if (call <= count) {
-      return turn({ text: `Reading module ${call - 1}. ${'working notes '.repeat(250)}`, toolCalls: [{ id: `r${call}`, name: 'read_file', input: { path: `module${call - 1}.txt` } }] });
+      return turn({ text: `Reading module ${call - 1}. ${Array.from({ length: 250 }, (_, note) => `note ${String(note).padStart(4, '0')}, `).join('')}`, toolCalls: [{ id: `r${call}`, name: 'read_file', input: { path: `module${call - 1}.txt` } }] });
     }
     return turn({ stopReason: 'end_turn', toolCalls: [{ id: 'done', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Read all modules.' } }] });
   });

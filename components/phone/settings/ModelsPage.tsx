@@ -1,6 +1,6 @@
 'use client';
 
-import { EFFORT_OPTIONS } from '@/lib/agent/providers/effort';
+import { EFFORT_OPTIONS, effortLabel } from '@/lib/agent/providers/effort';
 import { useState } from 'react';
 import { Field, field, Segmented } from '@/components/ui';
 import type { ActResult } from '@/lib/remote/types';
@@ -76,7 +76,7 @@ export function ModelsPage({ live, onSaid }: PageProps) {
             <Segmented
               label="Effort"
               value={view.defaults.effort}
-              options={EFFORT_OPTIONS}
+              options={EFFORT_OPTIONS.map((item) => (item.id === 'off' ? { ...item, label: effortLabel('off', 'freerouter', '') } : item))}
               onChange={(effort) => { if (live && !busy) void save({ ...view.defaults, effort }, view.defaults, (now) => ({ ...now, defaults: { ...now.defaults, effort } })); }}
               className="w-full"
             />

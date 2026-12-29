@@ -46,8 +46,8 @@ describe('what each model takes', () => {
     expect(effortChoices('local', 'qwen3:4b')).toEqual(['off', 'medium']);
   });
 
-  it('offers no Off to a model that cannot turn thinking off', () => {
-    expect(effortChoices('local', 'gpt-oss:20b')).toEqual(['low', 'medium', 'high']);
+  it('offers Default, not Off, to a model that cannot turn thinking off', () => {
+    expect(effortChoices('local', 'gpt-oss:20b')).toEqual(['off', 'low', 'medium', 'high']);
   });
 
   it('offers no setting for a provider that takes none', () => {
@@ -58,7 +58,7 @@ describe('what each model takes', () => {
   it('moves a level the model does not take to the nearest one it takes', () => {
     expect(fitEffort('high', ['off', 'medium'])).toBe('medium');
     expect(fitEffort('low', ['off', 'medium'])).toBe('medium');
-    expect(fitEffort('off', ['low', 'medium', 'high'])).toBe('low');
+    expect(fitEffort('off', ['low', 'medium', 'high'])).toBeUndefined();
     expect(fitEffort('high', [])).toBeUndefined();
   });
 });
@@ -94,9 +94,10 @@ describe('a refused parameter is remembered per model', () => {
   beforeEach(() => forgetEffortRefusals());
 
   it('is kept for that model only', () => {
-    expect(effortRefusedBy('anthropic', 'claude-haiku-4-5')).toBe(false);
-    rememberEffortRefusal('anthropic', 'claude-haiku-4-5');
-    expect(effortRefusedBy('anthropic', 'claude-haiku-4-5')).toBe(true);
-    expect(effortRefusedBy('anthropic', 'claude-opus-5-5')).toBe(false);
+    expect(effortRefusedBy('anthropic', 'claude-haiku-4-5', 'level')).toBe(false);
+    rememberEffortRefusal('anthropic', 'claude-haiku-4-5', 'level');
+    expect(effortRefusedBy('anthropic', 'claude-haiku-4-5', 'level')).toBe(true);
+    expect(effortRefusedBy('anthropic', 'claude-opus-5-5', 'level')).toBe(false);
+    expect(effortRefusedBy('anthropic', 'claude-haiku-4-5', 'off')).toBe(false);
   });
 });
