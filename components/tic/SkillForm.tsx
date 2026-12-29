@@ -13,6 +13,8 @@ export interface SkillFormProps {
   outside: boolean;
   /** Drafted from private data: read only on this Mac. */
   private: boolean;
+  /** Said above the words, such as why the steps were kept as recorded. */
+  note?: string;
   /** Keep or Save. Resolves to an error to show, or null once it is saved. */
   onSave: (words: SkillWordsShape) => Promise<string | null>;
   onClose: () => void;
@@ -20,7 +22,7 @@ export interface SkillFormProps {
 }
 
 /** The words of one how-to, for Keep (a new one) and for Edit. Nothing is saved until the person taps the save button. */
-export function SkillForm({ title, description, initial, outside, private: onlyHere, onSave, onClose, saveLabel = 'Keep' }: SkillFormProps) {
+export function SkillForm({ title, description, initial, outside, private: onlyHere, note, onSave, onClose, saveLabel = 'Keep' }: SkillFormProps) {
   const ids = useId();
   const [words, setWords] = useState<SkillWordsShape>(initial);
   const [busy, setBusy] = useState(false);
@@ -39,6 +41,7 @@ export function SkillForm({ title, description, initial, outside, private: onlyH
       <div className="space-y-4">
         {outside && <p className="rounded-xl border border-warn/50 bg-warn/10 px-3 py-2 text-[14px] leading-5 text-ink-100">Made from words someone else wrote. Tic reads it as information, and still asks before it acts.</p>}
         {onlyHere && <p className="text-[14px] leading-5 text-ink-300">Kept on this Mac. Only the model on this Mac reads it.</p>}
+        {note && <p className="rounded-xl border border-ink-600 px-3 py-2 text-[14px] leading-5 text-ink-200">{note}</p>}
         <div>
           <label htmlFor={`${ids}-name`} className="mb-1 block text-[15px] text-ink-200">Name</label>
           <input id={`${ids}-name`} value={words.name} maxLength={SKILL_NAME_MAX} onChange={(event) => setWords({ ...words, name: event.target.value })} className={`${field} block min-h-11 w-full`} />

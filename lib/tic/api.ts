@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
-import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
+import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
 import { TicSettingsSchema } from './settings';
 import { AttachmentRefSchema, composeMessage, discardStaged } from './attachments';
@@ -11,6 +11,7 @@ import { removeTic, saveTic } from './store';
 import { FEEDBACK_REASON_MAX, type Via, ROUTINE_CHANNELS } from './types';
 import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
+import { discardRecording, RecordingError, startRecording, stopRecording, writeSteps, type RecordingView, type SharedTab } from './skillRecording';
 import { forgetLearned, keepLearned } from './learn';
 import { undoMemory } from './memoryUndo';
 import type { SkillWordsShape } from './skillFacts';
@@ -66,13 +67,21 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('skill.keep'), tic: id, draft: id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
   z.object({ do: z.literal('skill.edit'), tic: id, id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000) }).strict(),
   z.object({ do: z.literal('skill.remove'), tic: id, id }).strict(),
+  // "Show Tic how": watch one shared tab on this Mac while the person does a task, then check the steps and draft the how-to.
+  z.object({ do: z.literal('record.start'), tic: id, browser: z.string().max(20).optional(), tab: z.number().int().min(0).optional() }).strict(),
+  z.object({ do: z.literal('record.stop'), tic: id }).strict(),
+  z.object({ do: z.literal('record.cancel'), tic: id }).strict(),
+  z.object({ do: z.literal('record.write'), tic: id }).strict(),
+  z.object({ do: z.literal('record.draft'), tic: id, lines: z.array(z.object({ text: z.string().max(400), varies: z.boolean().optional() }).strict()).max(60) }).strict(),
 ]);
 
 export type TicAction = z.infer<typeof TicActionSchema>;
-export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView } | { ok: false; error: string };
+export type TicReply =
+  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string }
+  | { ok: false; error: string; code?: string; tabs?: SharedTab[] };
 
 /** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */
-export type SkillDraftView = SkillWordsShape & { draft: string; outside: boolean; private: boolean };
+export type SkillDraftView = SkillWordsShape & { draft: string; outside: boolean; private: boolean; /** Said when the words could not be written and the steps are kept as recorded. */ note?: string };
 
 export async function performTicAction(action: TicAction, via: Extract<Via, 'phone' | 'mac'>): Promise<TicReply> {
   try {
@@ -125,8 +134,17 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'skill.keep': await keepSkill(action.tic, action.draft, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
       case 'skill.edit': await editSkill(action.tic, action.id, { name: action.name, when: action.when, steps: action.steps }); return { ok: true };
       case 'skill.remove': await removeSkill(action.tic, action.id); return { ok: true };
+      case 'record.start': return { ok: true, recording: await startRecording(action.tic, via, { browser: action.browser, tab: action.tab }) };
+      case 'record.stop': return { ok: true, recording: await stopRecording(action.tic) };
+      case 'record.cancel': await discardRecording(action.tic); return { ok: true, recording: null };
+      case 'record.write': return { ok: true, recording: writeSteps(action.tic) };
+      case 'record.draft': {
+        const made = await draftRecordedHowTo(action.tic, action.lines);
+        return { ok: true, draft: made.draft, ...(made.note ? { note: made.note } : {}) };
+      }
     }
   } catch (error) {
+    if (error instanceof RecordingError) return { ok: false, error: error.message, code: error.code, ...(error.tabs ? { tabs: error.tabs } : {}) };
     return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };
   }
 }

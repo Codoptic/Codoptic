@@ -1,13 +1,14 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { SkillDraftView, TicAction } from '@/lib/tic/api';
+import type { TicAction, TicReply as ServerTicReply } from '@/lib/tic/api';
 import { confirmId } from '@/lib/tic/confirmId';
 import { applyDelta, mergeSnapshot } from './liveState';
 import type { ChatAction, ChoiceEntry, LiveTurn, StreamEvent, TicLiveView } from './liveTypes';
 import { followStream, pause, retryDelayMs } from './stream';
 
-export type TicReply = { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView } | { ok: false; error: string };
+/** The server's reply to a Tic action, as the screen reads it. */
+export type TicReply = ServerTicReply;
 
 /** Busy Tic is looked at every two seconds, idle Tic every fifteen. A press counts as busy for a little while, before the server says so. */
 export const FAST_MS = 2_000;

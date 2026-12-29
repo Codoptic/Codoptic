@@ -37,6 +37,7 @@ import { redactSecretsDeep } from '@/lib/security/secrets';
 import { asUsageRun, inUsageRun, limitState, nextMidnight, routineTag, USAGE_TAG, usageLines, type TicUsage } from './usage';
 import { shared } from './shared';
 import { draftSkill, listSkills, skillRef, withSaveMarks } from './skills';
+import { draftFromRecording, recordingOf, type RecordingView } from './skillRecording';
 import type { Skill, ViewEntry } from './skillFacts';
 
 export { busy };
@@ -453,6 +454,8 @@ export interface TicView {
   entries: ViewEntry[];
   /** The person's saved how-tos, oldest first. */
   skills: Skill[];
+  /** "Show Tic how": what is being watched, or the steps waiting to be checked. Null when there is nothing. */
+  recording: RecordingView | null;
   approvals: Approval[];
   tasks: TicState['tasks'];
   memory: TicState['memory'];
@@ -517,6 +520,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
     // is shown here; earlier ones are listed and read on their own.
     entries: withSaveMarks(current).slice(-200),
     skills,
+    recording: recordingOf(tic.id),
     conversations: pastConversations(thread),
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
@@ -544,6 +548,8 @@ export async function ticExport(wanted?: string, now = new Date()): Promise<{ fi
 
 /** A reply drafted into a how-to for the person to check. Nothing is kept until they tap Keep. */
 export const draftHowTo = async (ticId: string, entryId: string, signal?: AbortSignal) => draftSkill(ticId, entryId, modelFor(await readSettings(ticId)), signal);
+/** The steps the person checked, drafted into a how-to; the model is the one this Tic's settings choose. */
+export const draftRecordedHowTo = async (ticId: string, lines: unknown, signal?: AbortSignal) => draftFromRecording(ticId, lines, modelFor(await readSettings(ticId)), signal);
 
 /** One earlier conversation, read only, by the id the list gave. Empty when there is no such conversation. */
 export async function ticConversation(wanted: string | undefined, conversationId: string): Promise<{ entries: Entry[] }> {

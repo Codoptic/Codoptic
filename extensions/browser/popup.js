@@ -13,7 +13,10 @@ async function ask(what) {
   $('share').textContent = now.shared ? 'Take this tab back' : 'Let Codoptic use this tab';
   $('share').disabled = !now.shareable && !now.shared;
   $('pause').textContent = now.paused ? 'Resume' : 'Pause in this browser';
+  $('stopRec').hidden = !(now.recording ?? []).length;
+  $('hint').textContent = (now.recording ?? []).length ? 'Codoptic is recording the steps in this tab. Stop when you are done.' : $('hint').textContent;
 }
 $('share').addEventListener('click', () => ask(now.shared ? 'unshare' : 'share'));
 $('pause').addEventListener('click', () => ask(now.paused ? 'resume' : 'pause'));
+$('stopRec').addEventListener('click', () => ask('stopRecording'));
 ask('status').then(() => { if (now.status !== 'online') setTimeout(() => ask('status'), 1500); });

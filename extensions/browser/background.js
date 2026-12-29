@@ -2,6 +2,8 @@
  * Carries out what Codoptic on this computer asks, only in tabs of the "Codoptic" group. It talks to one program,
  * the local Codoptic helper the browser starts for this extension alone; web pages and other extensions cannot reach it.
  */
+importScripts('redact.js');
+const rules = self.CodopticRedact;
 const HOST = 'com.codoptic.bridge';
 const GROUP = 'Codoptic';
 /** Several runs share the group, so this only stops one that opens tabs without end. */
@@ -31,6 +33,9 @@ const hands = new Map();
 const asking = new Set();
 /** One thing at a time in a tab, so the person's click and the agent's never mix into each other. */
 const queues = new Map();
+/** The one tab being recorded for "Show Tic how": its timer, and the address of the page it is on. */
+const RECORD_MS = 10 * 60_000;
+const recording = new Map();
 function inTurn(tabId, work) {
   const mine = (queues.get(tabId) ?? Promise.resolve()).then(work, work);
   queues.set(tabId, mine.catch(() => undefined));
@@ -69,6 +74,7 @@ function connect() {
     // Not set up yet, or the browser is still starting. Tried again soon, then less often; the alarm goes on once this worker sleeps.
     why = chrome.runtime.lastError?.message ?? '';
     port = null;
+    for (const id of [...recording.keys()]) void stopRecording(id, 'bridge');
     setTimeout(connect, wait);
     wait = Math.min(wait * 2, 30_000);
     status = 'offline';
@@ -624,21 +630,59 @@ const methods = {
     attached.delete(tabId);
     return { ok: true };
   },
+  /** "Show Tic how": starts or stops recording the one tab. Only steps the redaction rules allow leave the browser. */
+  async record({ tabId, on }) {
+    if (!on) { await stopRecording(tabId, 'asked'); return { ok: true }; }
+    if (recording.size) throw fail('busy', 'Codoptic is already recording a tab. Stop that one first.');
+    const tab = await mine(tabId);
+    const address = rules.pageAddress(tab.url || tab.pendingUrl);
+    const timer = setTimeout(() => void stopRecording(tabId, 'timeout'), RECORD_MS);
+    recording.set(tabId, { address, timer });
+    try {
+      await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['redact.js', 'recorder.js'] });
+    } catch {
+      clearTimeout(timer);
+      recording.delete(tabId);
+      throw fail('failed', 'This page does not let Codoptic watch it. Try a page with a web address.');
+    }
+    await chrome.action.setBadgeBackgroundColor({ tabId, color: '#8a1c1c' }).catch(() => undefined);
+    await chrome.action.setBadgeText({ tabId, text: 'REC' }).catch(() => undefined);
+    if (address) sendStep(tabId, { kind: 'page', address });
+    return { ok: true, address: address ?? '', untilMs: RECORD_MS };
+  },
   /** The run is over: hand every tab back, so the browser's bar goes away. */
   async rest() { for (const id of [...attached]) await release(id); return { ok: true }; },
   async reload() { setTimeout(() => chrome.runtime.reload(), 200); return { ok: true }; },
   async ping() { return { ok: true, paused: await paused() }; },
 };
 
+/** One step to Codoptic, after the rules have checked it here as well. */
+function sendStep(tabId, raw) {
+  const step = rules.cleanStep(raw);
+  if (step) port?.postMessage({ event: 'rec', tabId, step });
+}
+
+/** Ends a recording: the page's mark and listeners go, the badge clears, and Codoptic is told why. */
+async function stopRecording(tabId, why) {
+  const was = recording.get(tabId);
+  if (!was) return;
+  clearTimeout(was.timer);
+  recording.delete(tabId);
+  await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, func: () => globalThis.__codopticRecorderStop?.() }).catch(() => undefined);
+  await chrome.action.setBadgeText({ tabId, text: '' }).catch(() => undefined);
+  port?.postMessage({ event: 'recStopped', tabId, why });
+}
+
 async function run(method, params) {
   if (!Object.hasOwn(methods, method)) throw fail('unknown', 'This extension is older than Codoptic. Update it in Settings.');
-  const ending = ['ping', 'rest', 'reload'].includes(method) || (method === 'cast' && !params.on);
+  const ending = ['ping', 'rest', 'reload'].includes(method) || ((method === 'cast' || method === 'record') && !params.on);
   if (!ending && (await paused())) throw fail('paused', 'The person paused Codoptic in this browser. Do not try again until they resume it.');
   return methods[method](params);
 }
 
 async function setPaused(on) {
   await chrome.storage.local.set({ paused: on });
+  if (on) for (const id of [...recording.keys()]) await stopRecording(id, 'paused');
   if (on) for (const id of [...attached]) await release(id);
   badge();
   port?.postMessage({ event: 'paused', paused: on });
@@ -646,9 +690,16 @@ async function setPaused(on) {
 
 // Only this extension's own pop-up can send these: no page is allowed to message it.
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
+  // A recorded click, choice or field change from the page's own top frame. Nothing else from a page is taken.
+  if (message && message.codopticRecord !== undefined) {
+    const tabId = sender.tab?.id;
+    if (tabId !== undefined && sender.frameId === 0 && recording.has(tabId)) sendStep(tabId, message.codopticRecord);
+    return false;
+  }
   // Only the extension's own menu may ask, never a script running in a page.
   if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL(''))) return false;
   (async () => {
+    if (message.do === 'stopRecording') for (const id of [...recording.keys()]) await stopRecording(id, 'asked');
     if (message.do === 'pause') await setPaused(true);
     if (message.do === 'resume') await setPaused(false);
     if (message.do === 'share') {
@@ -662,11 +713,12 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     connect();
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const list = await ours();
-    reply({ status, why, paused: await paused(), tabs: list.length, shareable: /^https?:/.test(tab?.url ?? ''), shared: list.some((t) => t.id === tab?.id) });
+    reply({ status, why, paused: await paused(), tabs: list.length, shareable: /^https?:/.test(tab?.url ?? ''), shared: list.some((t) => t.id === tab?.id), recording: [...recording.keys()] });
   })();
   return true;
 });
 chrome.tabs.onRemoved.addListener((id) => {
+  if (recording.has(id)) void stopRecording(id, 'closed');
   for (const of of [attached, dialogs, casting, logs, queues]) of.delete(id);
   if (relayed.delete(id)) port?.postMessage({ event: 'cdpGone', tabId: id });
 });
@@ -675,6 +727,17 @@ chrome.tabs.onUpdated.addListener(async (id, changed) => {
   if (changed.groupId === undefined || !attached.has(id) || (await ours()).some((tab) => tab.id === id)) return;
   if (relayed.has(id)) port?.postMessage({ event: 'cdpGone', tabId: id });
   await release(id);
+});
+// A recorded tab that loads another page: its listeners went with the old page, so they go back in and the new address is kept.
+chrome.tabs.onUpdated.addListener(async (id, changed, tab) => {
+  const was = recording.get(id);
+  if (!was || changed.status !== 'complete') return;
+  const address = rules.pageAddress(tab.url);
+  await chrome.scripting.executeScript({ target: { tabId: id, frameIds: [0] }, files: ['redact.js', 'recorder.js'] }).catch(() => undefined);
+  if (address && address !== was.address && recording.has(id)) {
+    was.address = address;
+    sendStep(id, { kind: 'page', address });
+  }
 });
 chrome.alarms.create('connect', { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(connect);
