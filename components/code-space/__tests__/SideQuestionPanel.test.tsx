@@ -197,6 +197,23 @@ describe('SideQuestionPanel', () => {
     for (let index = 1; index <= 7; index++) expect(container!.textContent).toContain(`Question ${index}?`);
   });
 
+  it('renders a side answer as markdown while it is still arriving', async () => {
+    const encoder = new TextEncoder();
+    let push: ((chunk: string) => void) | undefined;
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream({
+      start(controller) {
+        push = (chunk) => controller.enqueue(encoder.encode(chunk));
+      },
+    }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
+    render();
+    act(() => buttonWith('Ask about this run').click());
+    await ask('What changed?');
+    await act(async () => { push!(frames({ type: 'delta', delta: 'It patched **the session check**.' })); });
+    await flush();
+    expect(container!.querySelector('strong')?.textContent).toBe('the session check');
+    expect(container!.textContent).not.toContain('**the session check**');
+  });
+
   it('says a side answer is taking a while after 45 seconds with no new words', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(new ReadableStream({ start() {} }), { status: 200, headers: { 'Content-Type': 'text/event-stream' } }));
     vi.useFakeTimers();

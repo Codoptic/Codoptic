@@ -230,7 +230,7 @@ export function SideQuestionPanel({ runId, sessionId, projectRoot, asked = null 
                 <li key={item.id}>
                   <p className="font-medium text-ink-100">{item.question}</p>
                   <div className="mt-1 text-ink-200" aria-busy={item.status === 'streaming'}>
-                    {item.status === 'done' && item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.answer || (item.status === 'streaming' ? (takingAWhile && item.id === streaming?.id ? 'The model is taking a while. You can stop it.' : 'Answering…') : ''))}
+                    {item.answer ? <MarkdownRenderer markdown={item.answer} className="text-ink-200" contentClassName="text-[13px] leading-5" /> : (item.status === 'streaming' ? (takingAWhile && item.id === streaming?.id ? 'The model is taking a while. You can stop it.' : 'Answering…') : '')}
                   </div>
                   {item.status === 'streaming' && (
                     <IconButton icon={Square} tone="stop" size="sm" label="Stop this side answer" tip="Stop this side answer" onClick={() => { controllers.current.get(item.id)?.abort(); patch(item.id, (current) => ({ ...current, status: 'error', error: 'Stopped.' })); }} />
