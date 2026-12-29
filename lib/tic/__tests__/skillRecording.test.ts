@@ -13,7 +13,7 @@ import { scripted, turn, useStateDir } from './adversary-harness';
 
 vi.mock('@/lib/browser-bridge/session', () => ({ pickDriver: vi.fn() }));
 vi.mock('@/lib/browser-bridge/install', () => ({ readBrowserSettings: vi.fn(() => ({ defaultBrowser: 'chrome', connected: [], safari: false })) }));
-vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ connected: true, paused: false, extension: '1.5.1', profiles: 1 })) }));
+vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ connected: true, paused: false, extension: '1.5.2', profiles: 1 })) }));
 
 useStateDir();
 
@@ -58,7 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   browser = fakeBrowser(ONE);
   vi.mocked(pickDriver).mockImplementation(() => browser);
-  vi.mocked(linkStatus).mockImplementation(() => ({ connected: true, paused: false, extension: '1.5.1', profiles: 1 }));
+  vi.mocked(linkStatus).mockImplementation(() => ({ connected: true, paused: false, extension: '1.5.2', profiles: 1 }));
 });
 afterEach(() => {
   vi.useRealTimers();

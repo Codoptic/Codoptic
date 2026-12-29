@@ -44,7 +44,7 @@ function load(): Harness {
   };
   const chrome = {
     runtime: {
-      id: 'ext', connectNative: () => port, getManifest: () => ({ version: '1.5.1' }), getURL: (file: string) => `${EXTENSION_URL}${file}`, lastError: undefined,
+      id: 'ext', connectNative: () => port, getManifest: () => ({ version: '1.5.2' }), getURL: (file: string) => `${EXTENSION_URL}${file}`, lastError: undefined,
       onMessage: { addListener: (fn: (typeof runtimeListeners)[number]) => runtimeListeners.push(fn) },
       onStartup: { addListener: () => undefined }, onInstalled: { addListener: () => undefined },
     },
