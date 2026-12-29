@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { htmlSanitizeSchema } from '@/lib/markdown/html';
 import ReactMarkdown from 'react-markdown';
 import { remarkAsTyped, remarkHtmlAsText, remarkLiteralIntraword } from '@/components/composer/asTyped';
 import { MERMAID_SETTLE_MS, MermaidDiagram, mermaidSource } from '@/components/markdown/Mermaid';
@@ -75,7 +76,7 @@ export function Words({ text, showAddress = false, asTyped = false }: { text: st
     <div className="phone-words min-w-0 break-words text-base leading-6 text-ink-200">
       <ReactMarkdown
         remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText]}
-        rehypePlugins={[rehypeSanitize]}
+        rehypePlugins={[[rehypeSanitize, htmlSanitizeSchema]]}
         components={{
           a: ({ href, children }) => (webAddress(href) ? <><a href={webAddress(href) ?? undefined} target="_blank" rel="noopener noreferrer" className="text-accent underline underline-offset-2">{children}</a>{showAddress && <span className="text-ink-400"> ({new URL(webAddress(href)!).host})</span>}</> : <span>{children}</span>),
           img: ({ alt }) => <span className="text-ink-400">[picture{alt ? `: ${alt}` : ''}]</span>,

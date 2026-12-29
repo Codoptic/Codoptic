@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import remarkParse from 'remark-parse';
 import { unified } from 'unified';
 import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
+import { transformHtml } from '@/lib/markdown/html';
 
 // One tilde means "about" far more often than it means struck out.
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -24,6 +25,7 @@ export function parseMarkdown(source: string): Root {
     if (PILED_UP.test(source)) throw new Error('Nested too deeply.');
     const tree = parser.parse(source);
     keepIntrawordStarsLiteral(tree, source);
+    transformHtml(tree, false);
     return normalise(tree, source);
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };

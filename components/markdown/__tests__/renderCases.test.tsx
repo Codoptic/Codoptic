@@ -46,6 +46,23 @@ describe('in-app Markdown, case by case', () => {
     expect(out).not.toContain('<div>b');
   });
 
+  it.each([
+    ['<kbd>Ctrl</kbd>', '<kbd>Ctrl</kbd>'],
+    ['H<sub>2</sub>O and x<sup>2</sup>', 'H<sub>2</sub>O'],
+    ['<mark>hit</mark> <u>under</u> <s>old</s> <b>bold</b> <i>it</i>', '<mark>hit</mark>'],
+    ['<details><summary>More</summary>\n\nHidden words\n\n</details>', '<summary>More</summary>'],
+  ])('draws the allowed tags of %s as elements, without attributes', (markdown, expected) => {
+    expect(html(markdown)).toContain(expected);
+  });
+
+  it('keeps an allowed tag with attributes, or with no closing tag, as characters', () => {
+    const out = html('<kbd onclick="x()">a</kbd> and <kbd>unclosed while streaming');
+    // Shown as characters: no element with that attribute is made.
+    expect(out).not.toMatch(/<kbd[ >]/);
+    expect(out).toContain('&lt;kbd onclick=');
+    expect(out).toContain('&lt;kbd&gt;unclosed while streaming');
+  });
+
   it('turns a line break tag into a line break and shows other tags as text', () => {
     const out = html('one<br>two');
     expect(out).toContain('<br');

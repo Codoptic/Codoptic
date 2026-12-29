@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, type MouseEvent, type ReactElement, type ReactNode } from 'react';
+import { htmlSanitizeSchema } from '@/lib/markdown/html';
 import type { Components } from 'react-markdown';
 import ReactMarkdown from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
@@ -205,7 +206,7 @@ export function MarkdownRenderer({
   return (
     <article className={`${className} break-words text-sm leading-7 text-ink-100`}>
       <div className={contentClassName}>
-        <ReactMarkdown components={mergedComponents} rehypePlugins={[rehypeSanitize]} remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])]}>
+        <ReactMarkdown components={mergedComponents} rehypePlugins={[[rehypeSanitize, htmlSanitizeSchema]]} remarkPlugins={[[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])]}>
           {markdown}
         </ReactMarkdown>
       </div>
