@@ -39,4 +39,22 @@ describe('MissionSections', () => {
     expect(container.querySelector('code')?.textContent).toBe('session');
     expect(container.textContent).not.toContain('**login**');
   });
+
+  it('renders a round note as markdown', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(<MissionSections mission={{
+        ...mission,
+        rounds: [{ n: 1, at: 1, ms: 1000, shown: 1, of: 2, failed: [], files: 1, note: 'Kept the **login** check.' }],
+        roundCount: 1,
+      }} />);
+    });
+    await act(async () => {
+      container!.querySelector('button')!.click();
+    });
+    expect([...container.querySelectorAll('strong')].map((node) => node.textContent)).toContain('login');
+    expect(container.textContent).not.toContain('**login** check');
+  });
 });

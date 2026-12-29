@@ -47,7 +47,7 @@ function RoundLine({ round }: { round: MissionView['rounds'][number] }) {
       {open && (
         <div id={detailId} className="space-y-1 pb-2 pl-6 text-[13px] leading-5 text-ink-300">
           {round.failed.length > 0 && <p>Failed: {round.failed.join(', ')}</p>}
-          {round.note && <p className="break-words">{round.note}</p>}
+          {round.note && <MarkdownRenderer markdown={round.note} className="text-ink-300" contentClassName="text-[13px] leading-5" />}
           <p className="text-ink-400">{when(round.at)}</p>
         </div>
       )}
