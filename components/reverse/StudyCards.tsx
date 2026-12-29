@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { BookOpen, ChevronDown, ChevronUp, GitBranch, Loader2 } from 'lucide-react';
-import { Button, IconButton } from '@/components/ui';
+import { IconButton } from '@/components/ui';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 import { studyRefsFromToolCalls, type StudyRef } from '@/lib/reverse/studyRefs';
@@ -75,9 +75,7 @@ function StudyCard({ study, projectRoot }: { study: StudyRef; projectRoot: strin
           {load.state === 'ready' && (
             <>
               {load.diagram && (
-                <Button icon={GitBranch} tone="change" onClick={() => openDiagram(load.diagram as string)}>
-                  Open the diagram
-                </Button>
+                <IconButton icon={GitBranch} label="Open the diagram" tip="Open the diagram" tone="change" onClick={() => openDiagram(load.diagram as string)} />
               )}
               <div className="max-h-[60vh] overflow-auto rounded-lg bg-ink-900 px-3 py-2">
                 <MarkdownRenderer markdown={load.markdown} />
