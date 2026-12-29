@@ -22,7 +22,7 @@ export async function markRequirement(host: ToolHost, call: ToolCall, ctx: CodeA
     ctx.work.observe('run_command', input, shown, []);
     ran += `Ran it now:\n${shown.content.slice(0, 3_000)}\n\n`;
   }
-  const result = ctx.work.mark(call.input);
+  const result = ctx.work.mark({ ...call.input, proposing: ctx.autonomy === 'suggest_only' });
   // Several ids in one call are judged one by one, so some may be met although the call as a whole is refused.
   void ctx.emit({ type: 'coverage_updated', contract: ctx.work.contract });
   if (!result.ok) return { content: ran + result.error, isError: true, recoverable: true };

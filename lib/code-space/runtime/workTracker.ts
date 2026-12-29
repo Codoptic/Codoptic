@@ -92,6 +92,8 @@ export type MarkInput = {
   reason?: unknown;
   evidence?: unknown;
   files?: unknown;
+  /** Set by the tool, never by the model: this run only proposes, so no check can run on its edits. */
+  proposing?: boolean;
 };
 
 export type DeclareInput = {
@@ -131,6 +133,9 @@ function freshState(contract: ImplementationContract): LedgerState {
 }
 
 export const workFile = (root: string, sessionId: string): string => projectStatePath(root, 'work', `${sessionId.replace(/[^A-Za-z0-9_.-]/g, '_').slice(0, 80) || 'session'}.json`);
+
+/** Why a requirement is not checked in a run that only proposes. */
+export const CHECKED_AFTER_KEEP = 'the project\u2019s checks run after you keep the change';
 
 export class WorkTracker {
   private saving: Promise<void> = Promise.resolve();
@@ -307,6 +312,7 @@ export class WorkTracker {
       // prose, was refused again, and spent three replies on one mark (dls rebuild of 27 December 2026).
       const passed = this.checkPassedSince(Math.max(cutoff, source.seq));
       if (passed) (proven as RequirementEvidence[]).push(passed);
+      else if (input.proposing) return this.markOne(id, { ...input, status: 'unchecked', reason: CHECKED_AFTER_KEEP });
       else return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
     }
     const absent = this.namedButAbsent(requirement.text);
@@ -436,7 +442,13 @@ export class WorkTracker {
       this.save();
       return `Cannot complete yet: declare the work first. ${DECLARE_FIRST} Then close each requirement with mark_requirement and call attempt_completion again.`;
     }
-    // A proposal is not on disk, so no command can show it works until the person keeps it.
+    // A proposal is not on disk, so no command can show it works until the person keeps it. Asking the model to prove or sort each
+    // requirement here cost four replies and 100 of 194 seconds on a two-file change (30 December 2026), and every one ended
+    // "not checked" anyway. They are recorded as that, the person sees them, and the check after Keep does the proving.
+    if (proposing && Object.keys(s.editSeq).length) {
+      for (const item of s.contract.requirements) if (item.status === 'open') Object.assign(item, { status: 'unchecked', reason: CHECKED_AFTER_KEEP, evidence: [] });
+      this.touch();
+    }
     const problems = this.problems(proposing);
     if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
     this.state.completionHolds += 1;

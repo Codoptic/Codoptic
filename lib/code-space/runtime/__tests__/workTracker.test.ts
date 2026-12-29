@@ -441,4 +441,21 @@ describe('an action that was itself asked for', () => {
       expect(tracker.mark({ id: 'R1', status: 'met', evidence: { tool: name } })).toMatchObject({ ok: false, error: expect.stringContaining('cannot be cited') });
     }
   });
+
+  it('records what a proposal cannot show as checked after Keep, and does not send it back', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Add it'));
+    tracker.declare({ kind: 'feature', requirements: ['largest returns the highest price', 'tests are added'] });
+    edit(tracker, 'src/a.ts');
+    expect(tracker.completionHold(true, true)).toBeNull();
+    expect(tracker.blockers()).toHaveLength(2);
+    expect(tracker.blockers()[0]).toMatch(/Not checked: largest returns the highest price \(.*after you keep/);
+  });
+
+  it('still asks when a proposal run changed nothing, and when a run that can check left one open', async () => {
+    const tracker = await WorkTracker.open(null, 's', createImplementationContract('Add it'));
+    tracker.declare({ kind: 'feature', requirements: ['largest returns the highest price'] });
+    expect(tracker.completionHold(true, true)).toMatch(/still open/);
+    edit(tracker, 'src/a.ts');
+    expect(tracker.completionHold(true)).toMatch(/still open/);
+  });
 });
