@@ -48,7 +48,8 @@ function inline(nodes: PhrasingContent[]): string {
         const address = linkAddress(node.url);
         // Slack shows the words and opens the address on a tap, so the address is not written out again.
         if (!address || !label) return escapeSlack(label || node.url);
-        return `<${address.href}|${escapeSlack(label)}>`;
+        // Slack ends a link address at its first |, < or >, so those are percent-encoded: the address stays one link and opens the same page.
+        return `<${address.href.replace(/[|<>]/g, encodeURIComponent)}|${escapeSlack(label)}>`;
       }
       default: return escapeSlack(plainInline([node]));
     }

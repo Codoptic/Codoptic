@@ -16,6 +16,17 @@ describe('Slack mrkdwn', () => {
     expect(slackText('[https://example.com](https://example.com)')).toBe('<https://example.com/|https://example.com>');
   });
 
+  it('percent-encodes |, < and > in a link address, so the address cannot end the link early', () => {
+    const text = slackText('[docs](https://a.example/x|y|docs?q=<tag>)');
+    // One link: the address has no bare | or < or >, and the label is the words only.
+    expect(text).toBe('<https://a.example/x%7Cy%7Cdocs?q=%3Ctag%3E|docs>');
+    expect(text.match(/\|/g)).toHaveLength(1);
+  });
+
+  it('keeps a | or > in the label as words, with > escaped and the address intact', () => {
+    expect(slackText('[a|b > c](https://a.example/x)')).toBe('<https://a.example/x|a|b &gt; c>');
+  });
+
   it('keeps code and mermaid as fenced blocks, escaped', () => {
     expect(slackText('```\nif (a < b) run()\n```')).toBe('```\nif (a &lt; b) run()\n```');
     expect(slackText('```mermaid\ngraph TD; A-->B\n```')).toContain('```\ngraph TD; A--&gt;B\n```');
