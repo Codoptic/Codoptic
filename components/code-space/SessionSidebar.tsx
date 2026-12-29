@@ -1,5 +1,6 @@
 'use client';
 
+import { SESSION_DRAG_TYPE } from './workspace/splitView';
 import { Archive, ArchiveRestore, ChevronRight, CircleDot, Columns2, Ellipsis, Folder, FolderInput, FolderOutput, FolderPlus, GitBranch, GitFork, LoaderCircle, Moon, PackagePlus, PanelLeftClose, Pencil, Pin, PinOff, Plus, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
@@ -143,7 +144,7 @@ export function SessionSidebar(props: SessionSidebarProps) {
     ];
     const agent = session?.agent?.id ?? state?.agent;
     return (
-      <li key={item.id} onContextMenu={openRowMenu} onKeyDown={(event) => { if (event.key === 'F2' && session && item.id !== props.renamingId) { event.preventDefault(); props.onRenameSession(session); } }} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
+      <li key={item.id} draggable={Boolean(props.onOpenBeside && session)} onDragStart={(event) => { if (!session || !props.onOpenBeside) return; event.dataTransfer.setData(SESSION_DRAG_TYPE, session.id); event.dataTransfer.effectAllowed = 'copyMove'; }} onContextMenu={openRowMenu} onKeyDown={(event) => { if (event.key === 'F2' && session && item.id !== props.renamingId) { event.preventDefault(); props.onRenameSession(session); } }} className={`group/row relative flex items-center rounded-md ${active ? 'bg-ink-700/70' : 'hover:bg-ink-800 focus-within:bg-ink-800'}`}>
         {session && props.renamingId === session.id ? (
           <div className="flex min-h-8 min-w-0 flex-1 items-center gap-2 pl-2 pr-2">
             <Mark {...look} />

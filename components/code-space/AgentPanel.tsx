@@ -146,7 +146,7 @@ interface AgentPanelProps {
   /** Split view: this conversation is the active pane. Only the active pane answers the window-level shortcuts. */
   paneActive?: boolean;
   /** Split view: opens another conversation beside this one. */
-  onOpenBeside?: () => void;
+  onOpenBeside?: (sessionId: string | null) => void;
   onShowChanges?: () => void;
   onShowTasks?: () => void;
   onShowDetails?: () => void;
@@ -513,6 +513,12 @@ function RunDetails({ item }: { item: Extract<AgentTimelineItem, { kind: 'run_de
   );
 }
 
+/**
+ * Unsent text per conversation. A pane that shows another conversation (or is replaced) keeps each conversation's words with it:
+ * they come back when that conversation is shown again. In memory only, so a reload clears them.
+ */
+const composerDrafts = new Map<string, { text: string; mentions: SelectedMention[] }>();
+
 export function AgentPanel({
   session,
   loading = false,
@@ -592,7 +598,7 @@ export function AgentPanel({
   // The other agents are asked only once the agent list is opened or one is chosen, so a plain conversation starts no program.
   const [agentsWanted, setAgentsWanted] = useState(false);
   const agents = useAgentViews(agentsWanted || Boolean(agent));
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(() => composerDrafts.get(session?.id ?? '')?.text ?? '');
   const [rulesOpen, setRulesOpen] = useState(false);
   const [toolServersOpen, setToolServersOpen] = useState(false);
   const [stopAsked, setStopAsked] = useState(false);
@@ -628,7 +634,25 @@ export function AgentPanel({
     if (others.length) void documents.add(others);
   };
   const drop = useFileDrop(attach);
-  const [promptMentions, setPromptMentions] = useState<SelectedMention[]>([]);
+  const [promptMentions, setPromptMentions] = useState<SelectedMention[]>(() => composerDrafts.get(session?.id ?? '')?.mentions ?? []);
+  // The composer's words for the conversation shown now, and which conversation that is (see composerDrafts).
+  const composerNow = useRef({ text: prompt, mentions: promptMentions });
+  const composerOwner = useRef(session?.id ?? '');
+  useEffect(() => {
+    composerNow.current = { text: prompt, mentions: promptMentions };
+  });
+  useEffect(() => {
+    const owner = session?.id ?? '';
+    if (composerOwner.current === owner) return;
+    composerDrafts.set(composerOwner.current, composerNow.current);
+    composerOwner.current = owner;
+    const saved = composerDrafts.get(owner);
+    setPrompt(saved?.text ?? '');
+    setPromptMentions(saved?.mentions ?? []);
+  }, [session?.id]);
+  useEffect(() => () => {
+    composerDrafts.set(composerOwner.current, composerNow.current);
+  }, []);
   const [reviewNotice, setReviewNotice] = useState<{ text: string; done?: boolean; failed?: boolean } | null>(null);
   const [commandDialog, setCommandDialog] = useState<'usage' | 'help' | 'skills' | 'rewind' | 'resume' | 'agents' | 'hooks' | 'status' | 'doctor' | 'recap' | 'sandbox' | 'keybindings' | 'debug' | 'eval-review' | 'effort' | null>(null);
   const [sideAsked, setSideAsked] = useState<{ text: string; at: number } | null>(null);
@@ -1311,11 +1335,22 @@ export function AgentPanel({
   const stopClock = useNow(stopAsked && isRunning);
 
   return (
-    <div {...drop.handlers} className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
+    <div {...drop.handlers} data-agent-panel className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
       <DropCover over={drop.over} label="Drop files or pictures to attach" />
       <header className="flex h-12 shrink-0 items-center gap-1 border-b border-ink-700 bg-ink-900 px-1.5">
         {onShowSessions && <IconButton icon={PanelLeftOpen} label="Show conversations" shortcut="⌘B" side="bottom" onClick={onShowSessions} />}
-        {onOpenBeside && <IconButton icon={Columns2} label="Open a conversation beside this one" side="bottom" onClick={onOpenBeside} />}
+        {onOpenBeside && (
+          <Menu
+            label="Open beside"
+            width={280}
+            align="start"
+            items={[
+              { id: 'new', label: 'New conversation', hint: 'Starts an empty one in this project', onSelect: () => onOpenBeside(null) },
+              ...(conversations?.() ?? []).filter((item) => item.id !== session?.id).slice(0, 5).map((item) => ({ id: item.id, label: item.title || 'Untitled conversation', hint: item.project || undefined, onSelect: () => onOpenBeside(item.id) })),
+            ]}
+            trigger={(menu) => <IconButton {...menu} icon={Columns2} label="Open a conversation beside this one" side="bottom" />}
+          />
+        )}
         <h1 className="flex min-w-0 flex-1 text-sm font-semibold text-ink-100">
           {session && renamingId === session.id && onFinishRename ? (
             <RenameField label="Conversation name" value={session.title} className="max-w-xs" onDone={(title) => onFinishRename(session, title)} />
@@ -1511,10 +1546,12 @@ export function AgentPanel({
             icon={Check}
             label="Dismiss"
             size="sm"
-            onClick={() => {
+            onClick={(event) => {
+              // This pane's own panel, found before the notice goes. Focus goes to this pane's message box, never another pane's.
+              const panel = event.currentTarget.closest('[data-agent-panel]');
               setReviewNotice(null);
               // The button is removed with the notice, so focus goes to the message box rather than the page.
-              document.querySelector<HTMLElement>('[data-agent-composer] [contenteditable="true"]')?.focus();
+              panel?.querySelector<HTMLElement>('[data-agent-composer] [contenteditable="true"]')?.focus();
             }}
           />
         </p>

@@ -11,6 +11,8 @@ import {
   followScreen,
   minRatio,
   openBeside,
+  openBesideOn,
+  sideFor,
   parseSplit,
   readSplit,
   reconcileSplit,
@@ -202,5 +204,24 @@ describe('followScreen: the split and the conversation on screen agree', () => {
 
   it('ends the split when nothing in it is left', () => {
     expect(followScreen(both('a'), 'one', live())).toEqual({ split: null, activeSessionId: 'one' });
+  });
+});
+
+describe('dropping a conversation on a side', () => {
+  it('reads the half of the area the pointer is over', () => {
+    expect(sideFor(100, 1000)).toBe('left');
+    expect(sideFor(600, 1000)).toBe('right');
+  });
+
+  it('a drop on the right opens it beside the one in view, on the right', () => {
+    expect(openBesideOn(null, 'two', 'one', 'right')).toEqual({ slots: { a: 'one', b: 'two' }, ratio: 0.5, active: 'b' });
+  });
+
+  it('a drop on the left puts it on the left, with the one in view moved right', () => {
+    expect(openBesideOn(null, 'two', 'one', 'left')).toEqual({ slots: { a: 'two', b: 'one' }, ratio: 0.5, active: 'a' });
+  });
+
+  it('a conversation already in a pane is focused, wherever it is dropped', () => {
+    expect(openBesideOn(both('b'), 'one', 'two', 'left')).toEqual({ ...both('b'), active: 'a' });
   });
 });
