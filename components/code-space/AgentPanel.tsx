@@ -76,7 +76,8 @@ import { VoiceBar } from './voice/VoiceBar';
 import Link from 'next/link';
 import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, reviewSourceOf, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
-import { startReview } from '@/components/runs/runsApi';
+import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
+import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
 import { planBranch } from './workspace/branchConversation';
 import { useRegisterPaletteCommands } from '@/components/command-palette/CommandPaletteProvider';
@@ -842,6 +843,26 @@ export function AgentPanel({
     setReviewNotice(started.ok ? { text: 'The review is running.', done: true } : { text: started.error });
   };
 
+  // `/security-audit`: the same as a review, a background audit of the project or of the folders named in it.
+  const runAudit = async (scope: string[], root: string) => {
+    setPrompt('');
+    setPromptMentions([]);
+    setReviewNotice({ text: 'Starting the audit…' });
+    const { provider } = useDiagramStore.getState();
+    const started = await startAudit({
+      projectRoot: root,
+      projectName: root.split('/').filter(Boolean).pop() ?? root,
+      scope,
+      model: {
+        providerId: provider.provider,
+        model: provider.customModel?.trim() || provider.model || getProviderDefaultModel(provider.provider),
+        apiKey: provider.apiKey || getApiKey(provider.provider) || undefined,
+        endpoint: provider.endpoint?.trim() || undefined,
+      },
+    });
+    setReviewNotice(started.ok ? { text: 'The audit is running. Its report is in Reviews.', done: true } : { text: started.error });
+  };
+
   const messageReferences = useMemo(() => ({ commands: commandNames, servers: [...new Set(serverResources.map((resource) => resource.server))] }), [commandNames, serverResources]);
   const openMentionedFile = (mention: SelectedMention) => {
     window.dispatchEvent(new CustomEvent('code-space:open-plan-file', { detail: { filePath: mention.relativePath } }));
@@ -1000,6 +1021,12 @@ export function AgentPanel({
     if (!value) return;
     const app = parseAppCommand(value, ownCommandNames);
     if (app) return runAppCommand(app.name, app.rest);
+    const audit = parseAuditCommand(value);
+    if (audit) {
+      if ('error' in audit) setReviewNotice({ text: audit.error });
+      else if (projectRootPath) void runAudit(audit.scope, projectRootPath);
+      return;
+    }
     const review = parseReviewCommand(value);
     if (review && projectRootPath) {
       void runReview(review, projectRootPath);

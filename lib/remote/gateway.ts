@@ -68,6 +68,8 @@ const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|ti
   // A side question, a folder added to the conversation, and a code review. None of them names a folder on the Mac.
   /^\/api\/phone\/runs\/[^/]{1,200}\/(side|dirs)$/,
   /^\/api\/phone\/reviews(\/[^/]{1,200})?$/,
+  // A security audit of a phone project. It names the project, never a folder.
+  /^\/api\/phone\/audits$/,
   /^\/api\/phone\/helpers$/,
 ];
 /** The phone app is one page, which reads what to show from the query. */

@@ -1,6 +1,9 @@
 import { z } from 'zod';
 import { stopReview, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
+import { dismissFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
+import { resolveProviderCredentials } from '@/lib/code-space/runtime/run/shared';
+import { FREE_ROUTER_MODELS } from '@/lib/agent/utils/provider-models';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { phoneProjects } from '@/lib/remote/actions';
 import { notThePhone, phoneCaller } from '@/lib/remote/gate';
@@ -13,6 +16,8 @@ const Body = z.union([
   z.object({ stop: z.literal(true) }),
   z.object({ fix: z.literal(true) }),
   z.object({ finding: z.number().int().nonnegative(), ticked: z.boolean() }),
+  z.object({ resume: z.literal(true) }),
+  z.object({ dismiss: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(500) }),
 ]);
 
 async function owned(id: string): Promise<CodeReview | null> {
@@ -46,6 +51,17 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if ('fix' in action.data) {
     const started = await startFix(review.id);
     return started.ok ? Response.json({ runId: started.runId }, { status: 202 }) : Response.json({ error: started.error }, { status: 400 });
+  }
+  if ('dismiss' in action.data) {
+    const done = await dismissFinding(review.id, action.data.dismiss, action.data.reason);
+    return done.ok ? Response.json({ ok: true }) : Response.json({ error: done.error }, { status: 400 });
+  }
+  if ('resume' in action.data) {
+    const chosen = FREE_ROUTER_MODELS[0]!;
+    const credentials = await resolveProviderCredentials(review.projectRoot, { providerId: 'freerouter', apiKey: '', model: chosen }).catch(() => null);
+    if (!credentials) return Response.json({ error: 'The audit could not be carried on: the model is not set up on this Mac.' }, { status: 400 });
+    const carried = await resumeAudit(review.id, { session: { id: 'freerouter', model: chosen, apiKey: credentials.apiKey || 'local', endpoint: credentials.endpoint } });
+    return carried.ok ? Response.json({ id: review.id }, { status: 202 }) : Response.json({ error: carried.error }, { status: 400 });
   }
   return Response.json({ stopped: stopReview(review.id) });
 }
