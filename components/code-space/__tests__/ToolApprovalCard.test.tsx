@@ -245,12 +245,13 @@ describe('when the request declines itself', () => {
 });
 
 describe('when the live screen is the person\'s turn', () => {
-  it('puts Open the screen on an icon and keeps Done as words', () => {
+  it('puts Open the screen on an icon and keeps Mark done as words', () => {
     mount([{ ...approval('a'), yours: true, tool: 'user_browser', reason: 'Enter the code on the live page.' }], () => {});
     const open = Array.from(container!.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Open the screen' || button.textContent?.trim() === 'Open the screen');
     expect(open).toBeTruthy();
     expect(open?.getAttribute('aria-label')).toBe('Open the screen');
     expect(open?.textContent?.trim()).toBe('');
-    expect(container!.textContent).toContain('Done');
+    expect(container!.textContent).toContain('Mark done');
+    expect(container!.querySelector('button[aria-label="Skip"]')).toBeTruthy();
   });
 });

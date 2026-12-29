@@ -22,7 +22,7 @@ const HEIGHT = 60;
 const MARK_COLOR: Record<RunMark['kind'], string> = { failed: 'rgb(var(--danger))', passed: 'rgb(var(--accent-cool))', model: 'rgb(var(--ink-100))', goal: 'rgb(var(--accent))' };
 
 /** The current time, ticking once a second while the run is going. */
-function useNow(running: boolean): number {
+export function useNow(running: boolean): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!running) return;

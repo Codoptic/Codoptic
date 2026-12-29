@@ -8,6 +8,8 @@ export interface SteerMessage {
   text: string;
   mode: SteerMode;
   createdAt: number;
+  /** Instructions the agent reads with the message; the person's own bubble shows only `text`. */
+  note?: string;
 }
 
 const queues = processShared('steerQueue.queues', () => new Map<string, SteerMessage[]>());
@@ -41,13 +43,14 @@ export function hasPendingSteer(runId: string): boolean {
 /** Messages a run can have waiting. Past this the newest is refused, so a flood cannot grow the queue without limit (F-15). */
 export const MAX_WAITING_STEERS = 100;
 
-export function enqueueSteer(runId: string, text: string, mode: SteerMode = 'queue'): SteerMessage {
+export function enqueueSteer(runId: string, text: string, mode: SteerMode = 'queue', note?: string): SteerMessage {
   if ((queues.get(runId) ?? []).length >= MAX_WAITING_STEERS) throw new Error('Too many messages are waiting for this run. Let it take the ones it has first.');
   const message: SteerMessage = {
     id: `steer:${runId}:${Date.now()}:${Math.random().toString(36).slice(2, 6)}`,
     text: text.trim(),
     mode,
     createdAt: Date.now(),
+    ...(note?.trim() ? { note: note.trim() } : {}),
   };
   const existing = queues.get(runId) ?? [];
   existing.push(message);
@@ -145,6 +148,6 @@ export function formatSteerInjection(messages: SteerMessage[]): string {
   if (!messages.length) return '';
   return [
     'User steering (keep going unless interrupt was requested; do not restart from scratch):',
-    ...messages.map((item) => `- [${item.mode}] ${item.text}`),
+    ...messages.map((item) => (item.note ? `- [${item.mode}] ${item.text}\n  Note for you, not the person's words: ${item.note}` : `- [${item.mode}] ${item.text}`)),
   ].join('\n');
 }

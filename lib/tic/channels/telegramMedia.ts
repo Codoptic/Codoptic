@@ -19,9 +19,9 @@ const FILE_PATH = /^[A-Za-z0-9_./-]{1,300}$/;
 const OGG = Buffer.from('OggS');
 
 const GENERIC_FETCH = 'Telegram would not send that file. Send it again.';
-const NO_SPEECH = 'I could not turn that voice note into words. Speech to text is not set up or is not answering. Type the message, or try again later.';
-const NOT_HEARD = 'I could not hear any words in that voice note. Send it again, or type it.';
-const NOT_OGG = 'That voice note could not be read. Send it again.';
+const NO_SPEECH = 'Tic could not turn that voice note into words. Speech to text is not set up or is not answering. Type the message, or try again later.';
+const NOT_HEARD = 'Tic could not hear any words in that voice note. Send it again, or type it.';
+const NOT_OGG = 'Tic could not read that voice note. Send it again.';
 const LONG_VOICE = 'That voice note is too long to read. Send a shorter one.';
 const FORWARDED_VOICE = 'I don’t listen to forwarded voice notes, because it is someone else’s voice. Tell me what it said, or record your own.';
 

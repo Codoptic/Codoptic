@@ -165,6 +165,16 @@ export interface ImplementationContract {
   taskKind?: TaskKind;
 }
 
+/** A mark on a finished reply. `reason` is the person's own words, given with a bad mark. */
+export interface ReplyFeedback {
+  rating: 'good' | 'bad';
+  reason?: string;
+  at: number;
+}
+
+/** Longest reason the person can give for a bad reply. */
+export const REPLY_REASON_MAX = 500;
+
 export interface CodeSpaceMessage {
   id: string;
   role: 'user' | 'assistant' | 'system' | 'tool' | 'reasoning';
@@ -180,6 +190,8 @@ export interface CodeSpaceMessage {
     attachments?: AttachedFile[];
     /** The project was busy with another run, and this conversation's run can work in its own copy instead. */
     offerOwnCopy?: boolean;
+    /** The person's good or bad mark on a finished reply, kept on this Mac. A bad reason is only offered as a lesson to keep. */
+    feedback?: ReplyFeedback;
   };
 }
 

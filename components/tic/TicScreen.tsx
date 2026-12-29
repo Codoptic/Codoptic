@@ -373,8 +373,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       {talking && (
         <VoiceMode
           transcribe={transcribe ?? sendToMac}
-          say={async (text) => {
-            const reply = await act({ do: 'say', tic: tic.id, text });
+          say={async (text, heard) => {
+            const reply = await act(heard ? { do: 'say', tic: tic.id, text, heard } : { do: 'say', tic: tic.id, text });
             return reply.ok ? { ok: true } : { ok: false, error: reply.error };
           }}
           liveText={live?.text ?? null}

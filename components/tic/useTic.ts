@@ -127,10 +127,10 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       const response = await fetch(`${urlFor(ticId)}&conversation=${encodeURIComponent(id)}`, { cache: 'no-store' });
       if (response.status === 401) { unauthorised.current?.(); return null; }
       const body = (await response.json().catch(() => null)) as { entries?: ChoiceEntry[] } | null;
-      if (!response.ok || !body || !Array.isArray(body.entries)) { setError('Could not open that conversation.'); return null; }
+      if (!response.ok || !body || !Array.isArray(body.entries)) return null;
       return body.entries;
     } catch {
-      setError("Can't reach Tic just now.");
+      // History says what failed and offers Try again, so the page-wide error line stays clear.
       return null;
     }
   }, [urlFor]);

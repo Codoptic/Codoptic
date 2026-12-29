@@ -1,7 +1,7 @@
 'use client';
 
-import { Mic, MicOff, Square, X } from 'lucide-react';
-import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { Mic, MicOff, Square, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { microphoneProblem, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { IconButton } from '@/components/ui';
 import { Face, type FaceLook, type FaceState } from './Face';
@@ -10,8 +10,8 @@ import { heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
 export interface VoiceModeProps {
   /** Turns the recording into words: the existing cloud transcription. */
   transcribe: Transcribe;
-  /** Sends the person's words to Tic. Resolves with ok, or why it did not go. */
-  say: (text: string) => Promise<{ ok: boolean; error?: string }>;
+  /** Sends the person's words to Tic. `interrupted` is what Tic had read aloud before they spoke over it. Resolves with ok, or why it did not go. */
+  say: (text: string, interrupted?: string) => Promise<{ ok: boolean; error?: string }>;
   /** The reply being written, as it streams. Null when there is none. */
   liveText: string | null;
   /** The person's message being answered now, so an earlier reply is not read as the answer. */
@@ -34,6 +34,11 @@ const CAP_MS = 60_000;
 /** Speech at arm's length is well above this; a muted microphone is below it. */
 const SPEECH_LEVEL = 0.015;
 const METER_MS = 50;
+/** Speaking over Tic counts only when the sound stays above this level for BARGE_MS: a cough is shorter, and Tic's own voice is weaker after echo cancellation. */
+const BARGE_LEVEL = 0.05;
+const BARGE_MS = 400;
+/** Saved on this Mac: on by default. */
+const BARGE_KEY = 'codoptic.tic.interruptBySpeech';
 /** If the browser has not started a sentence by then, it needs a tap (iOS). */
 const SPEAK_START_MS = 3000;
 const RECORDING_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
@@ -63,6 +68,14 @@ function needsTap(): boolean {
   return typeof navigator !== 'undefined' && /iPhone|iPad|iPod/.test(navigator.userAgent);
 }
 
+function interruptBySpeechOn(): boolean {
+  try {
+    return window.localStorage.getItem(BARGE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
 function releaseTracks(mic: Mic) {
   mic.stream.getTracks().forEach((track) => track.stop());
   void mic.ctx?.close().catch(() => undefined);
@@ -79,6 +92,7 @@ function stopMeter(mic: Mic) {
  */
 export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiting, colour, look, onClose }: VoiceModeProps) {
   const [s, dispatch] = useReducer(turnReducer, undefined, initialTurn);
+  const [bargeIn, setBargeIn] = useState(interruptBySpeechOn);
   const latest = useRef({ transcribe, say, onClose });
   const mic = useRef<Mic | null>(null);
   /** Changes on every open and drop, so a late microphone or result is released or ignored. */
@@ -262,6 +276,55 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     dispatch({ type: 'waiting', on: waiting });
   }, [waiting]);
 
+  // While Tic is read aloud, a sustained sound from the microphone is the person speaking over it. Echo cancellation is
+  // asked of the browser, so Tic's own voice from the speaker should not reach the threshold.
+  const bargeOn = s.phase === 'speaking' && bargeIn && !s.muted;
+  useEffect(() => {
+    if (!bargeOn) return;
+    let gone = false;
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
+    let timer: ReturnType<typeof setInterval> | null = null;
+    void navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).then((got) => {
+      if (gone) {
+        got.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      stream = got;
+      try {
+        ctx = new AudioContext();
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        ctx.createMediaStreamSource(got).connect(analyser);
+        const wave = new Float32Array(analyser.fftSize);
+        let since: number | null = null;
+        timer = setInterval(() => {
+          analyser.getFloatTimeDomainData(wave);
+          let sum = 0;
+          for (const value of wave) sum += value * value;
+          const at = Date.now();
+          if (Math.sqrt(sum / wave.length) <= BARGE_LEVEL) {
+            since = null;
+            return;
+          }
+          since ??= at;
+          if (at - since >= BARGE_MS) {
+            cancelSpeech();
+            dispatch({ type: 'interrupt' });
+          }
+        }, METER_MS);
+      } catch {
+        // Without a meter Tic simply finishes; the Stop button still works.
+      }
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+      if (timer !== null) clearInterval(timer);
+      stream?.getTracks().forEach((track) => track.stop());
+      void ctx?.close().catch(() => undefined);
+    };
+  }, [bargeOn, cancelSpeech]);
+
   // Words go to Tic once; the result comes back for this turn only.
   const sentTurn = useRef<number | null>(null);
   useEffect(() => {
@@ -271,11 +334,13 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     sentTurn.current = s.turn;
     const turn = s.turn;
     const baseline = replyId.current;
-    void latest.current.say(s.words).then(
+    const heard = s.interrupted;
+    const sent = heard ? latest.current.say(s.words, heard) : latest.current.say(s.words);
+    void sent.then(
       (result) => dispatch({ type: 'sent', turn, ok: result.ok, error: result.error, baseline }),
       () => dispatch({ type: 'sent', turn, ok: false, baseline }),
     );
-  }, [s.phase, s.sending, s.turn, s.words]);
+  }, [s.phase, s.sending, s.turn, s.words, s.interrupted]);
 
   // An approval stops any sentence being read: the approval line is said instead.
   useEffect(() => {
@@ -329,6 +394,15 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     cancelSpeech();
     dispatch({ type: 'stop' });
   };
+  const toggleBargeIn = () => {
+    const next = !bargeIn;
+    setBargeIn(next);
+    try {
+      window.localStorage.setItem(BARGE_KEY, next ? 'on' : 'off');
+    } catch {
+      // Without storage the choice lasts for this sheet only.
+    }
+  };
   const onFace = () => {
     if (s.phase === 'speaking') return stopSpeaking();
     if (s.phase === 'off') {
@@ -357,7 +431,9 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         : s.phase === 'speaking' ? 'Speaking'
           : s.phase === 'waiting' ? 'Waiting for you'
             : s.muted ? 'Mic muted' : 'Paused';
-  const faceLabel = s.phase === 'speaking' ? 'Stop speaking' : s.phase === 'off' ? 'Start listening' : 'Tic';
+  const faceLabel = s.phase === 'speaking' ? 'Stop speaking' : 'Start listening';
+  // The face is a button only when a tap does something: stop speaking, or start listening after a pause.
+  const faceTappable = s.phase === 'speaking' || s.phase === 'off';
   const shown = s.turn > 0 ? (liveText ?? reply?.text ?? '') : '';
 
   return (
@@ -367,9 +443,15 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         <IconButton icon={X} tone="plain" className="!h-11 !w-11" label="Close" tip="Close" onClick={close} />
       </div>
       <div className="flex min-h-0 w-full max-w-md flex-1 flex-col items-center justify-center gap-4">
-        <button type="button" aria-label={faceLabel} onClick={onFace} className="flex items-center justify-center rounded-full p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
-          <Face state={face} colour={colour} look={look} size={168} decorative className="h-[min(168px,36vh)] w-[min(168px,36vh)]" />
-        </button>
+        {faceTappable ? (
+          <button type="button" aria-label={faceLabel} onClick={onFace} className="flex items-center justify-center rounded-full p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
+            <Face state={face} colour={colour} look={look} size={168} decorative className="h-[min(168px,36vh)] w-[min(168px,36vh)]" />
+          </button>
+        ) : (
+          <div className="flex items-center justify-center p-3">
+            <Face state={face} colour={colour} look={look} size={168} decorative className="h-[min(168px,36vh)] w-[min(168px,36vh)]" />
+          </div>
+        )}
         <p role="status" className="text-xl font-semibold">{status}</p>
         {s.note && <p className="max-w-sm text-center text-sm text-warn">{s.note}</p>}
         {s.turn > 0 && (
@@ -381,6 +463,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       </div>
       <div className="flex w-full max-w-md shrink-0 flex-wrap items-center justify-center gap-3">
         <IconButton icon={s.muted ? MicOff : Mic} tone={s.muted ? 'warn' : 'plain'} className="!h-11 !w-11" pressed={s.muted} label={s.muted ? 'Unmute mic' : 'Mute mic'} tip={s.muted ? 'Unmute mic' : 'Mute mic'} onClick={() => dispatch({ type: 'mute', on: !s.muted })} />
+        <IconButton icon={bargeIn ? Volume2 : VolumeX} tone="plain" className="!h-11 !w-11" pressed={bargeIn} label={bargeIn ? 'Speaking over Tic stops it: on' : 'Speaking over Tic stops it: off'} tip={bargeIn ? 'Speaking over Tic stops it: on' : 'Speaking over Tic stops it: off'} onClick={toggleBargeIn} />
         {s.phase === 'speaking' && (
           <IconButton icon={Square} tone="stop" filled className="!h-11 !w-11" label="Stop speaking" tip="Stop speaking" onClick={stopSpeaking} />
         )}

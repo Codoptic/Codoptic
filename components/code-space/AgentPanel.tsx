@@ -7,7 +7,8 @@ import { conversationFileName, conversationJson, conversationMarkdown } from '@/
 import { downloadTextFile } from '@/lib/export/download';
 import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, ChevronUp, Columns2, Copy, Cpu, Download, Ellipsis, ExternalLink, FileDiff, FileSearch, FilePen, FoldVertical, Folder, FolderInput, GitBranch, Layers, Loader2, Mic, Minimize2, PanelLeftOpen, PanelRightOpen, Pencil, Plug, RefreshCw, Share2, ShieldCheck, Square, Undo2, Workflow } from 'lucide-react';
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
-import type { CodeSpaceAgentSession, CodeSpaceMessage } from '@/lib/code-space/core';
+import type { CodeSpaceAgentSession, CodeSpaceMessage, ReplyFeedback } from '@/lib/code-space/core';
+import { ReplyRating } from './ReplyRating';
 import type { CodeSpaceAgentMode } from '@/lib/code-space/agentModes';
 import { getCodeSpaceExecutionPolicyMeta, type CodeSpaceExecutionPolicy } from '@/lib/code-space/executionPolicy';
 import { buildPlanImplementationPrompt, type CodeSpacePromptOptions } from '@/lib/code-space/planBuild';
@@ -27,7 +28,7 @@ import { MissionBoard } from './MissionBoard';
 import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
 import { APP_COMMANDS, INIT_REQUEST, cdRequest, parseAppCommand, loopRequest, simplifyRequest, subtaskRequest, type AppCommandName } from '@/lib/code-space/client/appCommands';
 import { RequirementChecklist } from './RequirementChecklist';
-import { Elapsed, RunHeader } from './RunHeader';
+import { Elapsed, RunHeader, useNow } from './RunHeader';
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog';
 import { needsStopAsk } from '@/components/shared/stopRule';
 import { formatDuration } from '@/lib/code-space/runInfo';
@@ -166,6 +167,8 @@ interface AgentPanelProps {
   onEditPrompt: (messageId: string) => void;
   /** Start a new conversation from this message (see planBranch for which messages allow it). */
   onBranchFromMessage?: (messageId: string, name?: string) => void;
+  /** Marks a finished reply good or bad (null clears it). A bad reason is saved with the reply and never applied on its own. */
+  onRateReply?: (messageId: string, feedback: ReplyFeedback | null) => void;
   onCancelRun: () => void;
   /** Try again after the connection to a still-running task was lost. */
   onReconnect?: () => void;
@@ -556,6 +559,7 @@ export function AgentPanel({
   onClarifyingAnswersChange,
   onEditPrompt,
   onBranchFromMessage,
+  onRateReply,
   onCancelRun,
   onReconnect,
   onAcceptDiff,
@@ -990,8 +994,8 @@ export function AgentPanel({
         void fetch(`/api/code-space/sessions/${encodeURIComponent(session.id)}/dirs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ root: projectRootPath, path: rest }) })
           .then(async (answer) => {
             const body = await answer.json().catch(() => null) as { said?: string; error?: string } | null;
-            say(answer.ok ? (body?.said ?? 'Folder added.') : (body?.error ?? 'That folder could not be added.'));
-          }, () => say('That folder could not be added.'));
+            say(answer.ok ? (body?.said ?? 'Folder added.') : (body?.error ?? 'That folder could not be added. Check that it still exists, then try again.'));
+          }, () => say('That folder could not be added. Check that it still exists, then try again.'));
         return;
       }
       case 'model':
@@ -1124,7 +1128,7 @@ export function AgentPanel({
           </div>
           <div className="mt-0.5 flex justify-end">
             <IconButton icon={copiedMessageId === item.messageId ? Check : Copy} label="Copy prompt" tip={copiedMessageId === item.messageId ? 'Copied' : 'Copy'} size="sm" onClick={() => void handleCopyPrompt(syntheticMessage)} />
-            <IconButton icon={Undo2} label="Edit prompt and rewind context" tip="Go back to here and edit" size="sm" disabled={isRunning} onClick={() => onEditPrompt(item.messageId)} />
+            <IconButton icon={Undo2} label="Edit this message" tip="Edit and start again from here" size="sm" disabled={isRunning} onClick={() => onEditPrompt(item.messageId)} />
             {session && projectRootPath && (
               <>
                 <IconButton icon={Minimize2} label="Shorten up to here" tip="Shorten up to here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'upTo', role: 'user', text: session.messages.find((message) => message.id === item.messageId)?.content ?? item.content })} />
@@ -1160,6 +1164,19 @@ export function AgentPanel({
             <IconButton icon={FoldVertical} label="Shorten from here" tip="Shorten from here" size="sm" disabled={isRunning} onClick={() => setShorten({ side: 'from', role: 'assistant', text: item.content })} />
             {canBranch && onBranchFromMessage && item.messageId && <BranchButton session={session} messageId={item.messageId} onBranch={onBranchFromMessage} />}
           </div>
+          {!isRunning && item.messageId && onRateReply && (
+            <ReplyRating
+              mark={session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
+              onRate={(rating, reason) => {
+                const messageId = item.messageId!;
+                onRateReply(messageId, rating ? { rating, ...(reason ? { reason } : {}), at: Date.now() } : null);
+              }}
+              onKeep={async (reason) => {
+                const response = await fetch('/api/code-space/learning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath: projectRootPath, runId: session.messages.find((message) => message.id === item.messageId)?.metadata?.runId ?? session.id, reason }) }).catch(() => null);
+                return response?.ok ? 'Sent to Learning. Nothing is kept until you approve it there.' : 'That could not be sent. Try again.';
+              }}
+            />
+          )}
         </div>
       );
     }
@@ -1272,6 +1289,8 @@ export function AgentPanel({
 
   const canExport = Boolean(session?.messages.length);
   const decisions = pendingApprovals.length > 0 || hasClarifyingQuestions || Boolean(diffConfirmation && onDiffDecision);
+  // The stop dialog's time ticks while it is open, instead of showing the time when the render happened.
+  const stopClock = useNow(stopAsked && isRunning);
 
   return (
     <div {...drop.handlers} className="relative flex h-full min-w-0 flex-col bg-ink-950 text-sm text-ink-100">
@@ -1502,7 +1521,7 @@ export function AgentPanel({
         <div className="rounded-2xl border border-ink-600 bg-ink-900 px-3 pb-1.5 pt-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.12)] focus-within:border-accent">
           <PictureTray items={pictures.items} error={pictures.error} busy={pictures.busy} onRemove={pictures.remove} />
           <div className="empty:hidden [&>div]:mb-2"><FileTray items={documents.items} error={documents.error} busy={documents.busy} onRemove={documents.remove} /></div>
-          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Add to the work. Send now interrupts the step' : 'Add to the work. ⌘⏎ sends it now') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
+          <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); }} onSubmit={(nextValue, nextMentions, options) => send(nextValue, nextMentions, options?.now)} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
             {voice.state !== 'idle' ? <VoiceBar voice={voice} /> : <>
@@ -1558,7 +1577,7 @@ export function AgentPanel({
       <ConfirmDialog
         open={stopAsked && isRunning}
         title="Stop this run?"
-        message={`It has worked for ${formatDuration(Date.now() - (session?.runInfo?.startedAt ?? Date.now()))}. Edits already made stay. You can send a message later to carry on.`}
+        message={`It has worked for ${formatDuration(stopClock - (session?.runInfo?.startedAt ?? stopClock))}. Edits already made stay. You can send a message later to carry on.`}
         confirmLabel="Stop the run"
         onCancel={() => setStopAsked(false)}
         onConfirm={() => {

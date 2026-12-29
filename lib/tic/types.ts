@@ -106,6 +106,8 @@ export interface Queued {
   redirect?: boolean;
   /** The how-to chosen for this message, copied when it was sent. */
   skill?: SkillRef;
+  /** What Tic had read aloud before the person spoke over it, copied when it was sent. */
+  interrupted?: string;
 }
 
 /** Most messages that may wait at once. */

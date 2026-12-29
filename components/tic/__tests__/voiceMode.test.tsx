@@ -366,7 +366,8 @@ describe('VoiceMode', () => {
     await update({ liveText: 'Sure. ' });
     expect(status()).toBe('Speaking');
     expect(said()).toEqual(['Sure.']);
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    // While Tic speaks, a second microphone listens for the person speaking over it (barge-in), so it is opened here.
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
 
     await finishLast();
     expect(status()).toBe('Thinking');
@@ -374,7 +375,8 @@ describe('VoiceMode', () => {
     expect(said()).toEqual(['Sure.', 'Done.']);
     await finishLast();
     expect(status()).toBe('Listening');
-    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    // Listen, barge-in while each sentence is read, and listen again: four microphones in all.
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
   });
 
   it('does not send a turn with no speech in it', async () => {

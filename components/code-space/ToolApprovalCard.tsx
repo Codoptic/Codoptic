@@ -216,7 +216,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                   {item.yours && <IconButton icon={MonitorPlay} label="Open the screen" tip="Open the screen" tone="go" onClick={showScreen} />}
                   {item.setup
                     ? <Button icon={Settings2} tone="go" filled busy={busy === item.toolCallId} disabled={disabled} onClick={() => setSettingUp(item.toolCallId)}>Set up</Button>
-                    : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Done' : 'Allow once'}</Button>}
+                    : <Button icon={Check} tone="good" filled={!item.yours} busy={busy === item.toolCallId} disabled={disabled} onClick={() => void decide(item.toolCallId, 'once')}>{item.yours ? 'Mark done' : 'Allow once'}</Button>}
                   {!item.yours && (!item.everyTime || item.site) && <Menu
                     label="Allow for longer"
                     side="top"
@@ -229,7 +229,7 @@ export function ToolApprovalCard({ approvals, onResolved }: ToolApprovalCardProp
                     trigger={(props) => <IconButton {...props} icon={ChevronDown} label="Allow for longer" disabled={disabled} />}
                   />}
                   <span className="flex-1" />
-                  <IconButton icon={X} label={item.yours ? 'Skip it' : 'Decline'} tone="stop" disabled={disabled} onClick={() => item.yours ? void decide(item.toolCallId, 'reject') : setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
+                  <IconButton icon={X} label={item.yours ? 'Skip' : 'Decline'} tone="stop" disabled={disabled} onClick={() => item.yours ? void decide(item.toolCallId, 'reject') : setReasons((current) => ({ ...current, [item.toolCallId]: '' }))} />
                 </div>
               )}
             </li>

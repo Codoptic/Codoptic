@@ -44,6 +44,10 @@ export interface TurnState {
   waitingBlock: boolean;
   /** One short line for the person: a problem, or what to do next. */
   note: string | null;
+  /** The words of this reply already read aloud, so far. */
+  spoken: string;
+  /** What Tic had said when the person spoke over it or pressed stop. Sent with their next words, once, so the model knows what was heard. */
+  interrupted: string | null;
 }
 
 export type TurnEvent =
@@ -61,6 +65,8 @@ export type TurnEvent =
   | { type: 'busy'; on: boolean; asked?: string | null }
   | { type: 'said' }
   | { type: 'stop' }
+  /** The person spoke over Tic while it was being read. */
+  | { type: 'interrupt' }
   | { type: 'waiting'; on: boolean }
   | { type: 'mute'; on: boolean }
   | { type: 'tap' }
@@ -85,6 +91,8 @@ export function initialTurn(): TurnState {
     silenced: false,
     waitingBlock: false,
     note: null,
+    spoken: '',
+    interrupted: null,
   };
 }
 
@@ -118,6 +126,11 @@ export function speakable(text: string): string {
 /** What a speech model wrote for sounds, such as "[music]", removed. Empty when nothing was said. */
 export function heardWords(text: string): string {
   return text.replace(/\[[^\]]*\]/g, ' ').replace(/^\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+}
+
+/** What the person has heard of the reply: the sentences read, and the one being read when they spoke over it. */
+function heardSoFar(s: TurnState): string {
+  return [s.spoken, s.queue[0]].filter(Boolean).join(' ');
 }
 
 /** Where the turn goes next once its queue and its reply are settled. */
@@ -176,6 +189,7 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
         queue: [],
         readChars: 0,
         silenced: false,
+        spoken: '',
         note: null,
       };
 
@@ -188,7 +202,7 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
     case 'sent': {
       if (event.turn !== s.turn || !s.sending) return s;
       if (!event.ok) return { ...s, phase: 'listening', sending: false, note: event.error ?? 'Could not send that to Tic. Try again.' };
-      return { ...s, sending: false, baseline: event.baseline, awaitingReply: true };
+      return { ...s, sending: false, baseline: event.baseline, awaitingReply: true, interrupted: null };
     }
 
     case 'live': {
@@ -213,13 +227,19 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
     case 'said': {
       if (s.phase !== 'speaking' && s.phase !== 'waiting') return s;
       const queue = s.queue.slice(1);
-      if (s.phase === 'waiting') return { ...s, queue };
-      return settle({ ...s, queue });
+      const spoken = s.queue[0] !== undefined ? [s.spoken, s.queue[0]].filter(Boolean).join(' ') : s.spoken;
+      if (s.phase === 'waiting') return { ...s, queue, spoken };
+      return settle({ ...s, queue, spoken });
     }
 
     case 'stop':
       if (s.phase !== 'speaking' && s.phase !== 'waiting') return s;
-      return settle({ ...s, queue: [], silenced: true, phase: 'thinking' });
+      return settle({ ...s, queue: [], silenced: true, phase: 'thinking', interrupted: heardSoFar(s) });
+
+    case 'interrupt':
+      // The person spoke over the reply: it stops here, and their words are listened for at once.
+      if (s.phase !== 'speaking') return s;
+      return { ...s, phase: 'listening', queue: [], silenced: true, heard: true, interrupted: heardSoFar(s), note: null };
 
     case 'waiting':
       if (event.on) return { ...s, phase: 'waiting', heard: false, queue: [APPROVAL_LINE], waitingBlock: true };

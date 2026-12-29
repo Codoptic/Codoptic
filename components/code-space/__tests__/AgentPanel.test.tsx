@@ -415,7 +415,7 @@ describe('AgentPanel', () => {
     const { container } = renderPanel(vi.fn(), { session, sessions: [session], onEditPrompt });
 
     const copyButton = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Copy prompt');
-    const editButton = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Edit prompt and rewind context');
+    const editButton = Array.from(container.querySelectorAll('button')).find((button) => button.getAttribute('aria-label') === 'Edit this message');
 
     await act(async () => {
       copyButton?.dispatchEvent(new MouseEvent('click', { bubbles: true }));

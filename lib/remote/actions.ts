@@ -68,6 +68,8 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('review'), requestId, runId: id, keep: z.boolean() }),
   z.strictObject({
     do: z.literal('say'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional(),
+    /** Instructions for the agent that the person did not type: kept out of their bubble, read by the agent with the message. */
+    note: z.string().trim().min(1).max(4_000).optional(),
     /** While it works: cut in now. Otherwise the message waits for the agent's next step and can still be changed. */
     now: z.boolean().optional(),
     /** For this message and those after it. A working run keeps what it has. */
@@ -78,7 +80,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('queued'), requestId, runId: id, id, to: z.enum(['edit', 'remove', 'now']), text: text.optional() }),
   z.strictObject({ do: z.literal('edit'), requestId, runId: id, text, images: PicturesSchema.optional(), files: AttachmentsSchema.optional() }),
   z.strictObject({ do: z.literal('branch'), requestId, runId: id, text }),
-  z.strictObject({ do: z.literal('fork'), requestId, runId: id }),
+  z.strictObject({ do: z.literal('fork'), requestId, runId: id, name: z.string().trim().min(1).max(200).optional() }),
   z.strictObject({ do: z.literal('move'), requestId, sessionId: id, project: id }),
   z.strictObject({ do: z.literal('pin'), requestId, sessionId: id, on: z.boolean() }),
   z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
@@ -187,7 +189,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (action.do === 'say' && isLive(action.runId)) {
         try {
           // A message reaches a working agent as words, so its pictures go as files the agent opens.
-          const message = enqueueSteer(action.runId, withFiles(words, await storePictures(action.images ?? [])), action.now ? 'steer' : 'queue');
+          const message = enqueueSteer(action.runId, withFiles(words, await storePictures(action.images ?? [])), action.now ? 'steer' : 'queue', action.note);
           await getEventStore().emit({ type: 'user.steering', runId: action.runId, payload: message });
         } catch (error) {
           return no('not_possible', (error as Error).message);
@@ -204,7 +206,7 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
     case 'queued': return changeQueued(action);
     case 'edit': return editMessage(action.runId, withFiles(action.text, await storeAttachments(action.files ?? [])), action.images);
     case 'branch': return branchFrom(action.runId, action.text);
-    case 'fork': return forkConversation(action.runId);
+    case 'fork': return forkConversation(action.runId, action.name);
     case 'move': return movePhoneConversation(action.sessionId, action.project);
     case 'pin':
       await pinConversation(action.sessionId, action.on);

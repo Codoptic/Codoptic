@@ -2,6 +2,7 @@
  * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
+import { nextMidnight } from './usage';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
@@ -43,6 +44,13 @@ export interface Incoming {
   private?: boolean;
   /** A saved how-to the person chose for this message. Its steps go to the model as a note; they never change a rule. */
   skill?: SkillRef;
+  /** What Tic had read aloud before the person spoke over it. The model is told how much was heard; the person sees nothing. */
+  interrupted?: string;
+}
+
+/** The note that says how much of Tic's last reply the person heard before they spoke over it. */
+export function interruptedNote(heard: string): string {
+  return `The person spoke over your last reply. They heard only this much of it, read aloud:\n${JSON.stringify(heard)}\nThe rest was not heard. Do not assume they know it. Answer what they say now; if the part they missed still matters, say it in a line.`;
 }
 
 /** The note that puts a chosen how-to's steps in front of the model. The rules are said again so the note cannot read as one. */
@@ -155,7 +163,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const { dailyTokens, paused } = await readSettings(ticId);
     if (paused) return last;
     if (dailyTokens !== undefined && deps.tokensToday && deps.tokensToday() >= dailyTokens) {
-      return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s limit of ${dailyTokens.toLocaleString('en-AU')} tokens, so it has stopped until it resets at midnight.` });
+      const resets = new Date(nextMidnight(new Date(deps.now?.() ?? Date.now()))).toLocaleString('en-AU', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+      return appendEntry(ticId, { role: 'tic', text: `Tic has used today’s token limit of ${dailyTokens.toLocaleString('en-AU')}. Counts start again at midnight (${resets}).` });
     }
     // A stop that came while the reads above were running is honoured before the model is called.
     signal?.throwIfAborted();
@@ -230,6 +239,10 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
     // Nothing is written for a Tic that does not exist.
     await profile(ticId);
     await lapseApprovals(ticId, deps.now?.() ?? Date.now());
+    // What was heard of the last reply comes before the person's words, so the model reads it first.
+    if (incoming.interrupted) {
+      await appendEntry(ticId, { role: 'note', text: interruptedNote(incoming.interrupted), shown: '' });
+    }
     await appendEntry(ticId, {
       role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
       ...(incoming.untrusted ? { untrusted: true } : {}), ...(incoming.private ? { private: true } : {}),
