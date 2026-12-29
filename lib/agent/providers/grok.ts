@@ -1,4 +1,5 @@
 import type { AssistantTurn, ChatParams, ChatWithToolsParams, Provider, ProviderConfig, ValidationResult } from './types';
+import { effortFieldsFor } from './effort';
 import { makeRetryError } from './retry';
 import { resolveMaxTokens, withMaxTokenKeyRetry } from './maxTokens';
 import { buildOpenAIToolMessages, buildOpenAIToolSpecs, parseOpenAIToolResponse } from './openaiCompat';
@@ -71,6 +72,7 @@ export class GrokProvider implements Provider {
     const baseBody: Record<string, unknown> = {
       model: params.model,
       messages: buildOpenAIToolMessages(params.messages),
+      ...effortFieldsFor('grok', params.model, { effort: params.effort, thinkingOff: params.thinking === 'off' }),
     };
     if (params.tools.length) {
       baseBody.tools = buildOpenAIToolSpecs(params.tools);

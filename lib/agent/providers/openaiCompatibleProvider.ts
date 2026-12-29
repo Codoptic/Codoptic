@@ -9,7 +9,7 @@ import type {
   ToolStopReason,
   ValidationResult,
 } from './types';
-import { effortWire } from './effort';
+import { effortFieldsFor } from './effort';
 import { isProgressEvent, type ChatMessage } from './types';
 import { resolveMaxTokens } from './maxTokens';
 import {
@@ -397,6 +397,12 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return undefined;
   }
 
+  /** The effort fields (effort.ts). Off sends this model's own switch first; a turn that is thinking off sends no level. */
+  private effortFields(params: ChatWithToolsParams): Record<string, unknown> | undefined {
+    const ownSwitch = params.effort === 'off' ? this.thinkingSwitch(params.model) : undefined;
+    return ownSwitch ?? effortFieldsFor(this.id, params.model, { effort: params.effort, thinkingOff: params.thinking === 'off' });
+  }
+
   private thinkingOffFields(params: ChatWithToolsParams, model = params.model): Record<string, unknown> | undefined {
     if (params.thinking === 'on' || (params.thinking !== 'off' && !this.options.thinkingOffFirst) || this.pool.refusedThinkingSwitch(model)) return undefined;
     return this.thinkingSwitch(model);
@@ -430,7 +436,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
       max_tokens: this.outputTokens(params.maxTokens),
       ...begun,
       ...this.thinkingOffFields(params),
-      ...(params.thinking === 'off' ? undefined : effortWire(this.id, params.model, params.effort)),
+      ...this.effortFields(params),
     };
     if (stream) {
       body.stream = true;
