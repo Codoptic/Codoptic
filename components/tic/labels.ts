@@ -17,6 +17,21 @@ export const KIND_WORDS: Record<ActionKind, string> = {
   never: 'Run',
 };
 
+/** The approve button names the action, so a habit click cannot approve something the person did not read. */
+export const APPROVE_WORDS: Record<ActionKind, string> = {
+  send: 'Yes, send it',
+  delete: 'Yes, delete it',
+  buy: 'Yes, buy it',
+  share: 'Yes, share it',
+  reach: 'Yes, open it',
+  read: 'Yes, run it',
+  note: 'Yes, save it',
+  remember: 'Yes, remember it',
+  routine: 'Yes, schedule it',
+  change: 'Yes, make the change',
+  never: 'Yes, run it',
+};
+
 export const ALLOWED_WORDS: Record<AuditRow['by'], string> = {
   free: 'No ask needed',
   rule: 'By a rule',

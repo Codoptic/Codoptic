@@ -2,11 +2,11 @@
 
 import { Words } from '@/components/phone/parts';
 import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
-import { KIND_WORDS, clockOf } from './labels';
+import { APPROVE_WORDS, KIND_WORDS, clockOf } from './labels';
 import { LiveReply } from './LiveReply';
 import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
 import { Starters } from './Starters';
@@ -64,6 +64,15 @@ export function Conversation(props: ConversationProps) {
   const [behind, setBehind] = useState(false);
   const size = entries.length + approvals.length + pending.length + queued.length;
   const growth = `${live?.text.length ?? 0}:${live?.steps.length ?? 0}`;
+  // A new approval is announced once, in a polite line beside the list. Approvals already here when the page opens are not.
+  const [seenApprovals, setSeenApprovals] = useState<string[]>(() => approvals.map((approval) => approval.id));
+  const [notice, setNotice] = useState('');
+  const freshApprovals = approvals.filter((approval) => !seenApprovals.includes(approval.id));
+  if (freshApprovals.length > 0) {
+    const first = freshApprovals[0]!;
+    setSeenApprovals([...seenApprovals, ...freshApprovals.map((approval) => approval.id)]);
+    setNotice(`Tic is waiting for your yes. ${KIND_WORDS[first.kind]}: ${first.preview.split('\n')[0]}`);
+  }
 
   useLayoutEffect(() => {
     if (nearEnd.current) {
@@ -138,6 +147,7 @@ export function Conversation(props: ConversationProps) {
             ))}
           </ol>
         )}
+        <p role="status" className="sr-only">{notice}</p>
         {busy && !live && !empty && (
           <p role="status" className="mt-3 flex items-center gap-2 text-[15px] text-ink-300">
             <LoaderCircle size={18} aria-hidden className="motion-safe:animate-spin text-accent" />
@@ -164,16 +174,17 @@ export function Conversation(props: ConversationProps) {
 
 function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approval; busy: boolean; disabled: boolean; onAnswer: ConversationProps['onAnswer'] }) {
   const lock = busy || disabled;
+  const previewId = useId();
   return (
-    <section role="group" aria-label="Waiting for your yes" className="rounded-2xl border border-warn/60 bg-warn/10 p-4">
+    <section role="group" aria-labelledby={previewId} className="rounded-2xl border border-warn/60 bg-warn/10 p-4">
       <div className="flex flex-wrap items-center gap-2">
         <span className="rounded-md border border-warn/60 px-2 py-0.5 text-[13px] font-semibold leading-5 text-warn">{KIND_WORDS[approval.kind]}</span>
         <p className="text-[13px] font-semibold text-warn">Waiting for your yes</p>
       </div>
-      <p className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
+      <p id={previewId} className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
       <p className="mt-2 text-[15px] leading-6 text-ink-300"><span className="font-medium text-ink-200">Why: </span>{approval.why}</p>
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled} onClick={() => onAnswer(approval, true, false)}>Approve</Button>
+        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled} onClick={() => onAnswer(approval, true, false)}>{APPROVE_WORDS[approval.kind]}</Button>
         <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
         {approval.canRemember && (
           <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock} onClick={() => onAnswer(approval, true, true)}>

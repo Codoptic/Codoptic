@@ -180,7 +180,7 @@ describe('Tic approvals: short kind and the remember choice', () => {
     await render();
     expect(textOf()).toContain('Send');
     expect(button('Always for sam@example.com')).toBeTruthy();
-    expect(button('Approve')).toBeTruthy();
+    expect(button('Yes, send it')).toBeTruthy();
     expect(button('Decline')).toBeTruthy();
   });
 

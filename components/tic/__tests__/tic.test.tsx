@@ -76,13 +76,16 @@ describe('Tic screen: conversation and approvals', () => {
     expect(container.querySelector('[aria-label="Tic"]')).toBeTruthy();
   });
 
-  it('shows the exact preview and why, with Approve and Decline, and no Always when it cannot be remembered', async () => {
+  it('shows the exact preview and why, with a named approve and Decline, and no Always when it cannot be remembered', async () => {
     view = viewOf({ approvals: [{ id: 'ap_1', tool: 'mail.send', kind: 'send', preview: 'Send to Sam: "See you at 10"', why: 'You asked me to reply.', canRemember: false, status: 'waiting' }] });
     await render();
-    const card = container.querySelector('[aria-label="Waiting for your yes"]') as HTMLElement;
+    const card = container.querySelector('[role="group"][aria-labelledby]') as HTMLElement;
+    // The group is named by its preview, so a screen reader says what is being approved.
+    expect(card.getAttribute('aria-labelledby')).toBeTruthy();
+    expect(document.getElementById(card.getAttribute('aria-labelledby')!)?.textContent).toBe('Send to Sam: "See you at 10"');
     expect(card.textContent).toContain('Send to Sam: "See you at 10"');
     expect(card.textContent).toContain('You asked me to reply.');
-    expect(button('Approve')).toBeTruthy();
+    expect(button('Yes, send it')).toBeTruthy();
     expect(button('Decline')).toBeTruthy();
     expect(button('Always for this')).toBeUndefined();
   });
@@ -93,10 +96,10 @@ describe('Tic screen: conversation and approvals', () => {
     expect(button('Always for this')).toBeTruthy();
   });
 
-  it('posts the answer with the approval id when Approve is pressed', async () => {
+  it('posts the answer with the approval id when the approve button is pressed', async () => {
     view = viewOf({ approvals: [{ id: 'ap_1', tool: 'x', kind: 'send', preview: 'p', why: 'w', canRemember: false, status: 'waiting' }] });
     await render();
-    await act(async () => { button('Approve')!.click(); });
+    await act(async () => { button('Yes, send it')!.click(); });
     const post = calls.find((call) => call.method === 'POST');
     expect(post?.url).toBe('/api/tic?tic=tic_1');
     expect(post?.body).toEqual({ do: 'answer', tic: 'tic_1', approval: 'ap_1', yes: true });
