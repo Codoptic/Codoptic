@@ -44,6 +44,8 @@ export interface TicScreenProps {
   onUnauthorised?: () => void;
   /** The phone's passkey check for a given request; answers null when passed, else why not. */
   confirm?: (request: string) => Promise<string | null>;
+  /** The Tic to open first, from Needs you. The page's own ?tic= still wins when it is there. */
+  initialTic?: string;
   className?: string;
 }
 
@@ -69,8 +71,8 @@ export function nextCheckWords(routines: readonly Routine[], now: number): strin
 }
 
 /** Tic's own screen: the conversation, the box, approvals, history and the places behind them. Shared by the Mac page and the phone. */
-export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnauthorised, confirm, className = '' }: TicScreenProps) {
-  const [picked, setPicked] = useState<string | null>(null);
+export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnauthorised, confirm, className = '', initialTic }: TicScreenProps) {
+  const [picked, setPicked] = useState<string | null>(initialTic && /^[a-z0-9_-]{1,64}$/i.test(initialTic) ? initialTic : null);
   // A link from another Tic's reply (/tic?tic=…) opens that Tic's chat.
   useEffect(() => {
     const wanted = new URLSearchParams(window.location.search).get('tic');

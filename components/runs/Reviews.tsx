@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ExternalLink, ListChecks, Square, Trash2 } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
@@ -97,8 +97,17 @@ export function ReviewItem({ review, busy, act }: { review: BoardReview; busy: s
     const timer = setTimeout(() => setTakingAWhile(true), SLOW_REPLY_MS);
     return () => clearTimeout(timer);
   }, [review.state, progress]);
+  // Its findings are on screen here, so a finished review counts as read: opening its record takes it off Needs you.
+  useEffect(() => {
+    if (review.state === 'done') void fetch(`/api/code-space/reviews/${encodeURIComponent(review.id)}`).catch(() => undefined);
+  }, [review.state, review.id]);
+  const row = useRef<HTMLLIElement>(null);
+  // Needs you links to one review: /runs#reviews/<id>.
+  useEffect(() => {
+    if (window.location.hash === `#reviews/${encodeURIComponent(review.id)}`) row.current?.scrollIntoView?.({ block: 'start' });
+  }, [review.id]);
   return (
-    <li className="border-t border-ink-700 py-3">
+    <li ref={row} className="border-t border-ink-700 py-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">

@@ -14,7 +14,7 @@ import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const item = (over: Partial<NeedItem>): NeedItem => ({ id: 'x', group: 'waiting', kind: 'approval', who: 'Code agent in Codoptic', what: 'Run a command', since: Date.now() - 12 * 60_000, at: 1, href: '/code', dismissable: false, ...over });
-const view = (waiting: NeedItem[], wrong: NeedItem[] = []): NeedsYouView => ({ groups: { waiting, ready: [], wrong }, count: waiting.length + wrong.length });
+const view = (waiting: NeedItem[], wrong: NeedItem[] = []): NeedsYouView => ({ groups: { waiting, ready: [], wrong }, count: waiting.length + wrong.length, unreadable: [] });
 
 function respond(body: unknown) {
   return vi.fn(async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } }));
@@ -36,7 +36,7 @@ describe('Needs you on the phone', () => {
     host = document.createElement('div');
     document.body.appendChild(host);
     root = createRoot(host);
-    const base = { home: null, onClose: () => undefined, onDecide: () => undefined, onOpenRun: () => undefined, onOpenTic: () => undefined, onOpenReports: () => undefined };
+    const base = { home: null, onClose: () => undefined, onDecide: () => undefined, onOpenRun: () => undefined, onOpenTic: () => undefined, onOpenReview: () => undefined, onOpenReports: () => undefined };
     await act(async () => root!.render(<NeedsYouSheet {...base} {...props} />));
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   }
@@ -66,5 +66,19 @@ describe('Needs you on the phone', () => {
     const answer = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Answer');
     await act(async () => answer!.click());
     expect(onDecide).toHaveBeenCalledWith(need);
+  });
+
+  it('opens the Tic the row belongs to', async () => {
+    const onOpenTic = vi.fn();
+    await mount({ onOpenTic }, view([item({ id: 'tic-approval:a1', kind: 'tic_approval', who: 'Tic (Work)', what: 'Send mail', href: '/tic?tic=work', ticId: 'work' })]));
+    const open = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Open');
+    await act(async () => open!.click());
+    expect(onOpenTic).toHaveBeenCalledWith('work');
+  });
+
+  it('a private Tic line is counted, with no button and nothing from the chat', async () => {
+    await mount({}, view([item({ id: 'tic-private:secret', kind: 'tic_private', who: 'Tic', what: 'Tic is waiting for you on your Mac', href: '/tic' })]));
+    expect(host!.textContent).toContain('Tic is waiting for you on your Mac');
+    expect(host!.querySelectorAll('li button').length).toBe(0);
   });
 });

@@ -11,7 +11,7 @@ import type { NeedGroup, NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 export const NEEDS_CHANGED = 'needs-you:changed';
 export const announceNeedsChanged = () => window.dispatchEvent(new Event(NEEDS_CHANGED));
 
-const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0 };
+const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
 
 /** The list, grouped. Approve or decline here where the tool call allows it; otherwise open the exact spot. */
 export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
@@ -53,7 +53,7 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
     setView((current) => {
       if (!current) return current;
       const groups = Object.fromEntries(GROUP_ORDER.map((group) => [group, current.groups[group].filter((row) => row.id !== item.id)])) as Record<NeedGroup, NeedItem[]>;
-      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0) };
+      return { groups, count: GROUP_ORDER.reduce((sum, group) => sum + groups[group].length, 0), unreadable: current.unreadable };
     });
     announceNeedsChanged();
   };
@@ -84,6 +84,7 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={640}>
       <div ref={rootRef} className="space-y-6">
+        {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
         {status && <p role="status" aria-live="polite" className="rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100">{status}</p>}
         {view && empty && <p className="py-8 text-center text-[15px] text-ink-300">{EMPTY_NOTE}</p>}
         {!view && <p className="py-8 text-center text-[15px] text-ink-400">Loading</p>}

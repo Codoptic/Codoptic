@@ -3,9 +3,9 @@
 export type NeedGroup = 'waiting' | 'ready' | 'wrong';
 
 export type NeedKind =
-  | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'goal_waiting'
-  | 'review' | 'plan' | 'merge' | 'report_plan'
-  | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped'
+  | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'tic_private' | 'goal_waiting'
+  | 'review' | 'plan' | 'merge' | 'report_plan' | 'review_ready'
+  | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped' | 'review_failed'
   | 'queue_approval' | 'queue_conflict' | 'queue_held';
 
 export interface NeedItem {
@@ -23,9 +23,13 @@ export interface NeedItem {
   at: number;
   /** The Mac page that shows it at the exact spot. */
   href: string;
-  /** The Code Space run or conversation it belongs to, so the phone can open it. */
+  /** The Code Space run or conversation it belongs to, so the phone can open it. One row per session and cause. */
   runId?: string;
   sessionId?: string;
+  /** The Tic it belongs to, so the page opens that one. */
+  ticId?: string;
+  /** The review or audit it is about. */
+  reviewId?: string;
   /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
   decide?: { toolCallId: string };
   /** The person can wave it away. */
@@ -35,4 +39,6 @@ export interface NeedItem {
 export interface NeedsYouView {
   groups: Record<NeedGroup, NeedItem[]>;
   count: number;
+  /** Parts that could not be read this time, by name. The rest of the list is still shown. */
+  unreadable: string[];
 }

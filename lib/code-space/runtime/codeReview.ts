@@ -97,6 +97,8 @@ const ReviewSchema = z.object({
   autonomy: FixAutonomySchema.optional(),
   fix: FixSchema.optional(),
   audit: AuditSchema.optional(),
+  /** When the person last opened it. Absent until then: a finished review nobody has opened still waits for them. */
+  seenAt: z.number().optional(),
 });
 export type CodeReview = z.infer<typeof ReviewSchema>;
 
@@ -104,6 +106,9 @@ export const reviewStore = recordStore<CodeReview>('_reviews', ReviewSchema, (re
 const store = reviewStore;
 export const loadReview = store.load;
 export const listReviews = store.list;
+
+/** Marks a review as opened by the person. Once marked, it no longer waits in Needs you. */
+export const markReviewSeen = (id: string) => store.update(id, (record) => { if (record.seenAt === undefined) record.seenAt = Date.now(); }).catch(() => undefined);
 
 const run = (command: string, args: string[], cwd: string, env?: Record<string, string>) => {
   const result = spawnSync(command, args, { cwd, encoding: 'utf8', timeout: 90_000, maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...env } });

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { stopReview, type CodeReview } from '@/lib/code-space/runtime/codeReview';
+import { markReviewSeen, stopReview, type CodeReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
 import { phoneAutonomy } from '@/lib/remote/phonePolicy';
 import { deleteReview, dismissFinding, restoreFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
@@ -35,6 +35,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   if (!phoneCaller(req)) return notThePhone();
   const review = await owned(decodeURIComponent((await params).id));
   if (!review) return Response.json({ error: 'There is no such review.' }, { status: 404 });
+  if (!review.seenAt) await markReviewSeen(review.id);
   return Response.json({ review: phoneReview(review) });
 }
 

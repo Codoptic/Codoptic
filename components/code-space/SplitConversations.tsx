@@ -80,7 +80,7 @@ export function SplitConversations({ split, fallbackSessionId, titles, renderPan
         className={`min-h-0 min-w-0 flex-col ${inactiveNarrow ? 'hidden' : 'flex'}`}
         style={fits ? { flex: `${slot === 'a' ? ratio : 1 - ratio} 1 0px` } : { flex: '1 1 0px' }}
       >
-        {twoPanes && (
+        {fits && (
           <div className={`flex h-8 shrink-0 items-center gap-2 border-b border-b-ink-700 px-3 text-[13px] ${active ? 'border-t-2 border-t-accent text-ink-100' : 'text-ink-400'}`}>
             <span className="min-w-0 flex-1 truncate" title={titles[slot]}>
               {titles[slot]}
@@ -99,15 +99,17 @@ export function SplitConversations({ split, fallbackSessionId, titles, renderPan
       {twoPanes && !fits && (
         <div role="group" aria-label="Switch conversation" className="flex h-9 shrink-0 items-center gap-1 border-b border-ink-700 px-2">
           {(['a', 'b'] as const).map((slot) => (
+            <div key={slot} className={`flex min-w-0 flex-1 items-center rounded-md ${split!.active === slot ? 'bg-ink-700/70' : ''}`}>
             <button
-              key={slot}
               type="button"
               aria-pressed={split!.active === slot}
               onClick={() => onActivate(slot)}
-              className={`ui-row min-h-8 min-w-0 flex-1 truncate rounded-md px-2 text-left text-[13px] ${split!.active === slot ? 'bg-ink-700/70 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
+              className={`ui-row min-h-8 min-w-0 flex-1 truncate rounded-md px-2 text-left text-[13px] ${split!.active === slot ? 'text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
             >
               {titles[slot]}
             </button>
+            <IconButton icon={X} label={`Close ${titles[slot]}`} size="sm" onClick={() => onClose(slot)} />
+            </div>
           ))}
         </div>
       )}

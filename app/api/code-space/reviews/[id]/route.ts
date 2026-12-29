@@ -1,4 +1,4 @@
-import { loadReview, stopReview } from '@/lib/code-space/runtime/codeReview';
+import { loadReview, markReviewSeen, stopReview } from '@/lib/code-space/runtime/codeReview';
 import { loadReviewView, setFindingTicked, startFix } from '@/lib/code-space/runtime/reviewFix';
 import { deleteReview, dismissFinding, restoreFinding, resumeAudit } from '@/lib/code-space/runtime/securityAudit';
 import { ModelTargetSchema, checkTargets, saidPlainly } from '@/lib/code-space/runtime/modelTarget';
@@ -23,6 +23,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   const { id } = await params;
   const review = await loadReviewView(id);
   if (!review) return Response.json({ error: 'There is no such review.' }, { status: 404 });
+  // Opening a review is what the person does with it, so it stops waiting in Needs you.
+  if (!review.seenAt) await markReviewSeen(id);
   return Response.json({ review });
 }
 
