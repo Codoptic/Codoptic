@@ -2,6 +2,7 @@
 
 import type { RunRecord } from '@/lib/tic/live';
 import type { Approval, AuditRow, Queued } from '@/lib/tic/types';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { attachedLabel } from './attachFormat';
 import { ALLOWED_WORDS, clockOf, toolWords, VIA_WORDS, whenOf } from './labels';
 import { EmptyNote } from './shared';
@@ -69,7 +70,7 @@ export function ActivityPanel({ rows, now, live, queued = [], approvals = [], re
                       {index === 0 && item.redirect ? 'Next, after the change of direction' : `In the queue, ${index + 1}`}
                       {` · ${VIA_WORDS[item.via]} · ${clockOf(item.at)}`}
                     </p>
-                    <p className="break-words text-[15px] leading-6 text-ink-200">{attachedLabel(item.text)}</p>
+                    <MarkdownRenderer markdown={attachedLabel(item.text)} className="text-ink-200" contentClassName="text-[15px] leading-6" asTyped />
                   </li>
                 ))}
               </ol>

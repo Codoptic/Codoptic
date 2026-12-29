@@ -181,6 +181,12 @@ describe('an open session on the phone', () => {
     expect(bodies).toEqual([expect.objectContaining({ do: 'queued', id: 'q1', to: 'remove' })]);
   });
 
+  it('renders a queued message as markdown', async () => {
+    await show({ live: true, state: 'working', queued: [{ id: 'q1', text: 'use **blue**' }] });
+    expect(host.querySelector('strong')?.textContent).toBe('blue');
+    expect(host.textContent).not.toContain('**blue**');
+  });
+
   it('renders a person’s message as markdown, the same way the desktop chat does', async () => {
     items[0] = { id: 'i1', at: 1, kind: 'you', text: 'Fix **the login**' };
     await show();

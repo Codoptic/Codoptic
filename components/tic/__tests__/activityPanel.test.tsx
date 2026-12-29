@@ -36,6 +36,25 @@ describe('the activity panel', () => {
     host.remove();
   });
 
+  it('renders a queued message as markdown', () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    act(() => root.render(
+      <ActivityPanel
+        rows={[]}
+        now={now}
+        live={null}
+        queued={[{ id: 'q1', text: 'use **blue**', at: now, via: 'phone' }]}
+        approvals={[]}
+        recent={[]}
+      />,
+    ));
+    expect(host.querySelector('strong')?.textContent).toBe('blue');
+    expect(host.textContent).not.toContain('**blue**');
+    act(() => root.unmount());
+    host.remove();
+  });
+
   it('lists recent runs by step name and outcome only, with no words from the steps', () => {
     const host = document.body.appendChild(document.createElement('div'));
     const root = createRoot(host);
