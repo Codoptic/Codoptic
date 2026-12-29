@@ -125,3 +125,11 @@ it('keeps the surviving pane mounted, not remounted, when the other one closes',
   expect(host.querySelector('[data-testid="panel-b"]')).toBe(survivor);
   expect(host.querySelector('[role="separator"]')).toBeNull();
 });
+
+it('keeps the first conversation mounted when a second one is opened beside it', () => {
+  const view = renderSplit({ split: null, fallbackSessionId: 'one' });
+  const first = host.querySelector<HTMLElement>('[data-testid="panel-a"]')!;
+  view.rerender({ split: { slots: { a: 'one', b: 'two' }, ratio: 0.5, active: 'b' } });
+  expect(host.querySelector('[data-testid="panel-a"]')).toBe(first);
+  expect(host.querySelector('[data-testid="panel-b"]')?.getAttribute('data-session')).toBe('two');
+});
