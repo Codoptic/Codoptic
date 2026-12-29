@@ -1,12 +1,13 @@
 'use client';
 
-import { ChevronLeft, ClipboardList, GitBranch, GitMerge, Hammer, MessageSquarePlus, RotateCw, Send, Trash2, Wand2, type LucideIcon } from 'lucide-react';
+import { ChevronLeft, ClipboardList, GitBranch, GitMerge, Hammer, ListPlus, MessageSquarePlus, RotateCw, Send, Trash2, Wand2, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import type { ActResult, CopyView, PlanView } from '@/lib/remote/types';
 import { send } from './connection';
 import { keep, keptAt } from './kept';
 import { ago, Counts, useNow, Waiting, Words } from './parts';
+import { ConflictSheet } from './project/ConflictSheet';
 
 /** Something a finished run leaves to decide, above the message box. */
 export function DecideRow({ icon: Icon, title, hint, onOpen }: { icon: LucideIcon; title: string; hint: string; onOpen: () => void }) {
@@ -158,13 +159,15 @@ export function CopySheet({ runId, live, onClose, onSaid }: { runId: string; liv
   };
   const off = !live || busy !== null;
   const into = copy?.into;
+  const [settling, setSettling] = useState(false);
   const actions = !copy ? undefined : step === 'conflict' ? (
-    <><Button className="flex-1" onClick={() => { setProblem(null); setStep('look'); }}>Not now</Button><Button icon={Wand2} tone="go" filled className="flex-[1.6]" busy={busy === 'solve'} disabled={off} onClick={() => void act('solve', { do: 'say', mode: 'code', text: `Merge the branch ${into} into this branch, resolve the conflicts so both sides' work is kept, run the project's checks, and commit. Do not change ${into} itself.` })}>Let the agent solve it</Button></>
+    <><Button className="flex-1" onClick={() => { setProblem(null); setStep('look'); }}>Not now</Button><Button tone="go" filled className="flex-1" disabled={off || !copy.projectId} onClick={() => setSettling(true)}>Settle the conflicts</Button><Button icon={Wand2} className="flex-1" busy={busy === 'solve'} disabled={off} onClick={() => { if (window.confirm('Choices made on this phone are not used. The agent resolves the conflicts from the branch. Continue?')) void act('solve', { do: 'say', mode: 'code', text: `Merge the branch ${into} into this branch, resolve the conflicts so both sides' work is kept, run the project's checks, and commit. Do not change ${into} itself.` }); }}>Let the agent solve it</Button></>
   ) : step === 'lose' ? (
     <><Button className="flex-1" onClick={() => { setProblem(null); setStep('look'); }}>Keep the copy</Button><Button icon={Trash2} tone="stop" filled className="flex-1" busy={busy === 'force'} disabled={off} onClick={() => void act('force', { do: 'copy', to: 'delete', force: true })}>Delete anyway</Button></>
   ) : (
     <>
       {copy.folder && <Button icon={Trash2} tone="stop" className="flex-1" busy={busy === 'delete'} disabled={off} onClick={() => void act('delete', { do: 'copy', to: 'delete' })}>Delete copy</Button>}
+      {copy.files.length > 0 && <Button icon={ListPlus} className="min-w-0 flex-1" busy={busy === 'queue'} disabled={off} onClick={() => void act('queue', { do: 'copy', to: 'queue' })}><span className="truncate">Add to the merge queue</span></Button>}
       {into && <Button icon={GitMerge} tone="go" filled className="min-w-0 flex-[1.4]" busy={busy === 'merge'} disabled={off || !copy.files.length} onClick={() => void act('merge', { do: 'copy', to: 'merge' })}><span className="truncate">Merge into {into}</span></Button>}
     </>
   );
@@ -179,6 +182,9 @@ export function CopySheet({ runId, live, onClose, onSaid }: { runId: string; liv
         </ul>
       )}
       {copy?.folder && <p className="mt-3 text-sm leading-5 text-ink-400">Deleting the copy removes only its folder. The branch keeps the work.</p>}
+      {settling && copy?.projectId && copy.sessionId && (
+        <ConflictSheet projectId={copy.projectId} sessionId={copy.sessionId} onClose={() => setSettling(false)} onDone={(said) => { setSettling(false); setStep('look'); setProblem(null); setCopy(null); void load(); onSaid({ ok: true, said }); }} />
+      )}
     </Dialog>
   );
 }

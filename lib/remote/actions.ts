@@ -84,7 +84,7 @@ export const ActSchema = z.discriminatedUnion('do', [
   z.strictObject({ do: z.literal('task_note'), requestId, runId: id, task: z.string().min(1).max(300), text: z.string().trim().min(1).max(4_000) }),
   z.strictObject({ do: z.literal('build'), requestId, runId: id }),
   z.strictObject({ do: z.literal('revise'), requestId, runId: id, version: z.number().int().min(1).max(1_000), comments: z.array(z.strictObject({ step: z.number().int().min(0).max(500).optional(), text: z.string().trim().min(1).max(1_000) })).min(1).max(30) }),
-  z.strictObject({ do: z.literal('copy'), requestId, runId: id, to: z.enum(['merge', 'delete']), force: z.boolean().optional() }),
+  z.strictObject({ do: z.literal('copy'), requestId, runId: id, to: z.enum(['merge', 'delete', 'queue']), force: z.boolean().optional() }),
   z.strictObject({ do: z.literal('stop'), requestId, runId: id }),
   z.strictObject({ do: z.literal('finish'), requestId, runId: id }),
   z.strictObject({ do: z.literal('pause'), requestId, paused: z.boolean() }),

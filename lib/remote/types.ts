@@ -155,7 +155,7 @@ export interface PlanView {
   versions: Array<{ version: number; at: number; asked?: string; changed?: string }>;
 }
 /** A session's own copy of the project. `into`: the branch it started from. `folder`: its folder is still there. */
-export interface CopyView { branch: string; into?: string; folder: boolean; files: Array<{ path: string; added: number; removed: number }> }
+export interface CopyView { branch: string; into?: string; folder: boolean; files: Array<{ path: string; added: number; removed: number }>; /** For the conflict screen and the merge queue on the phone. */ projectId?: string; sessionId?: string }
 export interface PlanStep { id: string; text: string; done: boolean }
 /** What the run works towards, when the person gave it a finish line. Times are in milliseconds of working time. */
 export interface GoalProgress { condition: string; status: string; note?: string; maxMs: number; usedMs: number; checks: number; lastReason?: string; /** What the mission document holds. */ mission?: MissionView; at: number }

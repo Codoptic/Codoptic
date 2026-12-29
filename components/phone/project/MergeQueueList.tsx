@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
+import { ConflictSheet } from './ConflictSheet';
 import type { QueueItem, QueueState } from '@/lib/code-space/runtime/mergeQueue';
 
 /** The project's merge queue on the phone: what waits, what is held and why, and the actions a person needs. Shown only when it has copies. */
@@ -12,6 +13,8 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [settling, setSettling] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<string | null>(null);
 
   const apply = useCallback((reply: { queue?: QueueState; reason?: string; merged?: string[]; held?: string[]; ok?: boolean }, name: string) => {
     if (reply.queue) setQueue(reply.queue);
@@ -27,15 +30,21 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
     apply(reply, name);
   }, [projectId, apply]);
 
-  useEffect(() => {
-    let live = true;
+  // Reads the saved queue (and what is being checked) from the Mac.
+  const reload = useCallback(() => {
     fetch(base(projectId), { cache: 'no-store' }).then((answer) => answer.json()).then((reply: { queue?: QueueState }) => {
-      if (live && reply.queue) setQueue(reply.queue);
+      if (reply.queue) setQueue(reply.queue);
     }).catch(() => undefined);
-    return () => {
-      live = false;
-    };
   }, [projectId]);
+
+  useEffect(() => {
+    reload();
+    // While a check runs, read again so the list shows it finish.
+    const running = queue?.items.some((item) => item.status === 'running');
+    if (!running) return undefined;
+    const timer = window.setInterval(reload, 3000);
+    return () => window.clearInterval(timer);
+  }, [reload, queue]);
 
   const items = queue?.items.filter((item) => item.status !== 'merged') ?? [];
   if (!queue || queue.items.length === 0) return null;
@@ -57,6 +66,11 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
             </div>
             {item.reason && <p className={`mt-1 break-words ${item.status === 'held' ? 'text-warn' : 'text-ink-400'}`}>{item.reason}</p>}
             <div className="mt-2 flex flex-wrap gap-2">
+              {item.status === 'held' && item.hold === 'conflict' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => setSettling(item.sessionId)}>Settle the conflict</button>}
+              {item.status === 'held' && item.hold === 'approval' && item.pending && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('approve', { action: 'approve', id: item.id, command: item.pending })}>{`Run ${item.pending}`}</button>}
+              {item.status === 'held' && item.hold === 'checks' && (confirming === item.id
+                ? <><span className="text-warn">Merge although the checks fail?</span><button type="button" className={SMALL} disabled={busy !== null} onClick={() => { setConfirming(null); void act('merge_anyway', { action: 'merge_anyway', id: item.id }); }}>Yes, merge anyway</button></>
+                : <button type="button" className={SMALL} disabled={busy !== null} onClick={() => setConfirming(item.id)}>Merge anyway</button>)}
               {item.status === 'held' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('retry', { action: 'retry', id: item.id })}>Retry</button>}
               {item.status === 'held' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('skip', { action: 'skip', id: item.id })}>Skip</button>}
               {item.status !== 'running' && <button type="button" className={SMALL} disabled={busy !== null} onClick={() => void act('remove', { action: 'remove', id: item.id })}>Remove</button>}
@@ -69,7 +83,9 @@ export function MergeQueueList({ projectId }: { projectId: string }) {
         <Button className="min-h-11" disabled={busy !== null || queue.paused || waiting === 0} busy={busy === 'all'} onClick={() => void act('all', { action: 'run', mode: 'all' })}>Merge all that pass</Button>
       </div>
       <button type="button" className={`${SMALL} mt-2 w-full justify-center`} disabled={busy !== null} onClick={() => void act('pause', { action: queue.paused ? 'resume' : 'pause' })}>{queue.paused ? 'Resume the queue' : 'Pause the queue'}</button>
+      {busy === null && queue.items.some((item) => item.status === 'running') && <button type="button" className={`${SMALL} mt-2 w-full justify-center`} onClick={() => void act('stop', { action: 'stop' })}>Stop the check</button>}
       {note && <p role="status" className="mt-2 break-words text-ink-200">{note}</p>}
+      {settling && <ConflictSheet projectId={projectId} sessionId={settling} onClose={() => setSettling(null)} onDone={(said) => { setSettling(null); setNote(said); reload(); }} />}
     </section>
   );
 }

@@ -24,14 +24,15 @@ const base = (projectId: string) => `/api/phone/projects/${encodeURIComponent(pr
 const CHOICE = 'inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-3 text-[14px] font-medium text-ink-100 active:bg-ink-800 disabled:opacity-50';
 const CHOSEN = 'border-accent bg-accent/15 text-accent';
 
-async function ask(projectId: string, request: Record<string, unknown>): Promise<Reply> {
-  const answer = await fetch(base(projectId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target: { kind: 'folder' }, request }) }).catch(() => null);
+async function ask(projectId: string, target: { kind: 'folder' } | { kind: 'copy'; sessionId: string }, request: Record<string, unknown>): Promise<Reply> {
+  const answer = await fetch(base(projectId), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ target, request }) }).catch(() => null);
   if (!answer) return { ok: false, reason: 'No answer from your Mac. Nothing was changed; check the connection and try again.' };
   return (await answer.json().catch(() => ({ ok: false, reason: 'Your Mac did not answer clearly. Check the merge before you try again.' }))) as Reply;
 }
 
-/** The conflicts of the folder's open merge, one file at a time. Nothing is written until a file is saved. */
-export function ConflictSheet({ projectId, onClose, onDone }: { projectId: string; onClose: () => void; onDone: (note: string) => void }) {
+/** The conflicts of a held merge, one file at a time: the project folder's, or a copy's when `sessionId` is given. Nothing is written until a file is saved. */
+export function ConflictSheet({ projectId, sessionId, onClose, onDone }: { projectId: string; sessionId?: string; onClose: () => void; onDone: (note: string) => void }) {
+  const target = sessionId ? { kind: 'copy' as const, sessionId } : { kind: 'folder' as const };
   const [reply, setReply] = useState<Reply | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [choices, setChoices] = useState<Record<string, Array<Choice | undefined>>>({});
@@ -47,7 +48,7 @@ export function ConflictSheet({ projectId, onClose, onDone }: { projectId: strin
 
   const run = useCallback(async (name: string, request: Record<string, unknown>) => {
     setBusy(name);
-    const next = await ask(projectId, request);
+    const next = await ask(projectId, target, request);
     setBusy(null);
     return next;
   }, [projectId]);
