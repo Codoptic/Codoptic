@@ -126,6 +126,19 @@ describe('ReportView', () => {
     expect(el.querySelectorAll('a[href^="javascript" i]')).toHaveLength(0);
   });
 
+  it('renders an opened claim and its note as markdown', () => {
+    const el = render(record({
+      claims: [{ id: 'c1', text: 'Latency fell **40%** after the change [1].', citations: [1], findings: ['F1'], status: 'partly', inBody: true, note: 'The source says **about** 40%.' }],
+      markdown: '# Latency\n\n## Result\nLatency fell **40%** after the change [1].\n\n## Sources\n1. Report',
+      markedMarkdown: '# Latency\n\n## Result\nLatency fell **40%** after the change [1]. {{claim:c1}}\n\n## Sources\n1. Report',
+    }));
+    act(() => el.querySelector<HTMLButtonElement>('[aria-label="Partly: see the evidence"]')?.click());
+    const claim = el.querySelector('[aria-label="Claim"]');
+    expect([...claim!.querySelectorAll('strong')].map((node) => node.textContent)).toEqual(['40%', 'about']);
+    expect(claim!.textContent).not.toContain('**40%**');
+    expect(claim!.textContent).not.toContain('**about**');
+  });
+
   it('marks a removed claim under the sections, with its reason', () => {
     const removed = record({
       claims: [

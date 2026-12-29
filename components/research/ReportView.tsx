@@ -7,6 +7,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, X, XCircle, type LucideIcon } from 'lucide-react';
+import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { useModelSettings } from '@/components/runs/StartForms';
@@ -446,8 +447,8 @@ function Detail({
           <Icon size={16} aria-hidden />
           {meta.label}
         </p>
-        <p className="text-ink-100">{claim.text.replace(/\s*\[F?\d+\]/g, '').trim()}</p>
-        {claim.note ? <p className="text-ink-400">{claim.note}</p> : null}
+        <MarkdownRenderer markdown={claim.text.replace(/\s*\[F?\d+\]/g, '').trim()} className="text-ink-100" contentClassName="text-sm leading-6" />
+        {claim.note ? <MarkdownRenderer markdown={claim.note} className="text-ink-400" contentClassName="text-sm leading-6" /> : null}
         {quotes.map((f) => (
           <blockquote key={f.id} className="border-l-2 border-ink-700 pl-2 text-ink-400">
             “{f.quote}” <span className="text-xs">[{f.source}]</span>
