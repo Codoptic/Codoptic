@@ -2,7 +2,7 @@
 
 import { Words } from '@/components/phone/parts';
 import { ArrowDown, Check, LoaderCircle, Square, TriangleAlert, X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import type { Approval } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
@@ -64,6 +64,8 @@ export function Conversation(props: ConversationProps) {
   const box = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
   const nearEnd = useRef(true);
+  const lastTop = useRef(0);
+  const words = useRef<HTMLDivElement>(null);
   const [behind, setBehind] = useState(false);
   const size = entries.length + approvals.length + pending.length + queued.length;
   const growth = `${live?.text.length ?? 0}:${live?.steps.length ?? 0}`;
@@ -86,11 +88,35 @@ export function Conversation(props: ConversationProps) {
     }
   }, [size, growth]);
 
+  // Sending is asking to see the answer, wherever the person had scrolled to.
+  const sent = pending.length;
+  const sentBefore = useRef(sent);
+  useLayoutEffect(() => {
+    if (sent > sentBefore.current) {
+      nearEnd.current = true;
+      setBehind(false);
+      end.current?.scrollIntoView?.({ block: 'end' });
+    }
+    sentBefore.current = sent;
+  }, [sent]);
+
+  // A diagram or a picture takes its height only once it is drawn. Without this the newest words were pushed out of sight.
+  useEffect(() => {
+    if (!words.current || typeof ResizeObserver === 'undefined') return undefined;
+    const grown = new ResizeObserver(() => { if (nearEnd.current) end.current?.scrollIntoView?.({ block: 'end' }); });
+    grown.observe(words.current);
+    return () => grown.disconnect();
+  }, []);
+
   const follow = () => {
     const el = box.current;
     if (!el) return;
-    nearEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
-    if (nearEnd.current) setBehind(false);
+    // Only scrolling up is leaving the end: words that grow below leave the position where it was.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+      nearEnd.current = true;
+      setBehind(false);
+    } else if (el.scrollTop < lastTop.current - 1) nearEnd.current = false;
+    lastTop.current = el.scrollTop;
   };
 
   const latest = () => {
@@ -106,6 +132,7 @@ export function Conversation(props: ConversationProps) {
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
         <p className="mb-4 text-center text-[13px] leading-5 text-ink-400">{TRUST_LINE}</p>
+        <div ref={words}>
         {empty ? (
           <div className="mx-auto flex w-full max-w-sm flex-col items-center space-y-2 pt-2 text-center">
             <Face state={face.state} colour={face.colour} look={face.look} size={64} name={name} />
@@ -150,6 +177,7 @@ export function Conversation(props: ConversationProps) {
             ))}
           </ol>
         )}
+        </div>
         <p role="status" className="sr-only">{notice}</p>
         {busy && !live && !empty && (
           <p role="status" className="mt-3 flex items-center gap-2 text-[15px] text-ink-300">

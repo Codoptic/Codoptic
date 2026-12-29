@@ -1,5 +1,6 @@
 'use client';
 
+import { answersOf } from '@/components/ui/FoldedAside';
 import { whenIt } from '@/lib/code-space/wakeTime';
 import { ArrowDown, AtSign, BellOff, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleAlert, CircleCheck, CircleDashed, CircleHelp, Ellipsis, FileDiff, History, Loader2, Mic, Moon, RotateCw, Send, Square, Sunrise, Target, ThumbsDown, ThumbsUp, Trash2, Wrench } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -390,7 +391,7 @@ export function RunScreen({ run, feed, needs, live, line, heardAt, held, onHold,
         {earlier.parts.some((part) => part.items.length) && items[0] && <When at={items[0].at} />}
         {recap && <RunRecapCard recap={recap} />}
         <ol className="space-y-4" aria-label="What happened">
-          {withRun(items, feed.runId, !run?.live).map(({ item, runId }, index) => <Item key={item.id} item={item} short={!all && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} onRate={run && !run.live ? rate : undefined} />)}
+          {withRun(items, feed.runId, !run?.live).map(({ item, runId, answered, last }, index) => <Item key={item.id} item={item} short={!all && !answered && index < items.length - 2} runId={run?.canSay ? runId : undefined} shotRun={feed.runId} busy={!live || Boolean(run?.live)} onFrom={setFrom} onRate={last && run && !run.live ? rate : undefined} />)}
         </ol>
         {run?.state === 'working' && feed.loaded && <p role="status" className="mt-4 flex items-center gap-2 text-sm text-ink-400"><span aria-hidden className="h-2 w-2 rounded-full bg-accent motion-safe:animate-pulse" />{takingAWhile ? 'The model is taking a while. You can stop it.' : <>Working{run.model ? ` with ${run.model.split('/').pop()}` : ''}</>}</p>}
         {run?.state === 'blocked' && <p role="status" className="mt-4 text-sm leading-5 text-warn">{run.note ?? 'The model is not answering. Codoptic keeps trying.'}</p>}
@@ -513,7 +514,7 @@ function Usage({ run, now }: { run: RunView; now: number }) {
 export const addWords = (now: string, words: string): string => (now.trim() ? `${now.trimEnd()} ${words}` : words).slice(0, 8_000);
 
 /** Good and bad under a finished reply. Bad may carry a short reason. Every target is 44 px. */
-function PhoneReplyRating({ mark, onRate }: { mark?: FeedItem['mark']; onRate: (rating: 'good' | 'bad' | 'clear', reason?: string) => void }) {
+function PhoneReplyRating({ mark, onRate, children }: { mark?: FeedItem['mark']; onRate: (rating: 'good' | 'bad' | 'clear', reason?: string) => void; /** The reply's other buttons, on the same row. */ children?: React.ReactNode }) {
   const [asking, setAsking] = useState(false);
   const [words, setWords] = useState(mark?.reason ?? '');
   const good = mark?.rating === 'good';
@@ -523,6 +524,7 @@ function PhoneReplyRating({ mark, onRate }: { mark?: FeedItem['mark']; onRate: (
       <div className="flex">
         <button type="button" aria-label="Good reply" aria-pressed={good} title={good ? 'Good reply. Tap to clear' : 'Good reply'} onClick={() => { setAsking(false); onRate(good ? 'clear' : 'good'); }} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-300 active:bg-ink-800 aria-pressed:text-accent-cool"><ThumbsUp size={20} aria-hidden /></button>
         <button type="button" aria-label="Bad reply" aria-pressed={bad} title={bad ? 'Bad reply. Tap to clear' : 'Bad reply'} onClick={() => { if (bad) { setAsking(false); onRate('clear'); return; } setWords(mark?.reason ?? ''); setAsking(true); onRate('bad'); }} className="inline-flex h-11 w-11 items-center justify-center rounded-full text-ink-300 active:bg-ink-800 aria-pressed:text-danger"><ThumbsDown size={20} aria-hidden /></button>
+        {children}
       </div>
       {asking && (
         <form className="mt-1 space-y-2 rounded-2xl border border-ink-700 bg-ink-900 p-3" onSubmit={(event) => { event.preventDefault(); setAsking(false); onRate('bad', words.trim() || undefined); }}>
@@ -592,9 +594,10 @@ function Goal({ goal, live }: { goal: GoalProgress; live: boolean }) {
 }
 
 /** Which items a person can go back to or branch from: the message a run began with, and the last answer it gave. */
-function withRun(items: FeedItem[], runId: string, ended: boolean): Array<{ item: FeedItem; runId?: string }> {
+function withRun(items: FeedItem[], runId: string, ended: boolean): Array<{ item: FeedItem; runId?: string; /** The last thing said before a turn ended: shown whole. */ answered: boolean; /** The run's final reply, the only one a mark is kept for. */ last: boolean }> {
+  const answers = answersOf(items.map((item) => ({ id: item.id, said: item.kind === 'you' || item.kind === 'end' ? 'person' as const : item.kind === 'agent' ? 'agent' as const : 'other' as const })));
   const answer = ended ? items.findLast((item) => item.kind === 'agent') : undefined;
-  return items.map((item, index) => ({ item, ...((index === 0 && item.kind === 'you' && item.id === 'i1') || item === answer ? { runId } : {}) }));
+  return items.map((item, index) => ({ item, answered: ended && answers.has(item.id), last: item === answer, ...((index === 0 && item.kind === 'you' && item.id === 'i1') || item === answer ? { runId } : {}) }));
 }
 
 function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefined, onRate }: { item: FeedItem; short?: boolean; runId?: string; shotRun?: string; busy?: boolean; onFrom?: (from: FromMessage) => void; onRate?: (rating: 'good' | 'bad' | 'clear', reason?: string) => void }) {
@@ -607,7 +610,15 @@ function Item({ item, short, runId, shotRun, busy = false, onFrom = () => undefi
         <div className="-mr-2 flex justify-end"><MessageActions text={item.text} mine runId={runId} sessionRunId={shotRun} busy={busy} files={item.files?.length} onFrom={onFrom} /></div>
       </li>
     );
-    case 'agent': return <li>{onRate && <PhoneReplyRating mark={item.mark} onRate={onRate} />}{short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}<div className="-ml-2 mt-1 flex"><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} sessionRunId={shotRun} busy={busy} onFrom={onFrom} /></div></li>;
+    case 'agent': {
+      const actions = <><ReadAloud text={item.text} /><MessageActions text={item.text} mine={false} runId={runId} sessionRunId={shotRun} busy={busy} onFrom={onFrom} /></>;
+      return (
+        <li>
+          {short && item.text.length > 280 ? <Said text={item.text} /> : <Words text={item.text} />}
+          {onRate ? <PhoneReplyRating mark={item.mark} onRate={onRate}>{actions}</PhoneReplyRating> : <div className="-ml-2 mt-1 flex">{actions}</div>}
+        </li>
+      );
+    }
     case 'steps': {
       const steps = item.steps ?? [];
       const failed = steps.filter((step) => step.state === 'failed').length;

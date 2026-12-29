@@ -20,7 +20,7 @@ export function NeedsYouLink({ refreshKey, onOpen }: { refreshKey: unknown; onOp
   }, [refreshKey]);
   if (count === 0) return null;
   return (
-    <button type="button" onClick={onOpen} className="flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-ink-700 bg-ink-900 px-4 text-left text-[15px] font-semibold text-ink-100">
+    <button type="button" onClick={onOpen} className="mb-5 flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border border-ink-700 bg-ink-900 px-4 text-left text-[15px] font-semibold text-ink-100">
       Needs you
       <span className="flex items-center gap-2 text-warn">{count} waiting<ChevronRight size={18} aria-hidden /></span>
     </button>
