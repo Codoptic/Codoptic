@@ -40,10 +40,12 @@ export interface TicPanelProps {
   mac: boolean;
   /** Downloads the memories and the current conversation as a Markdown file. */
   onExport: () => void;
+  /** Opens "Show Tic how": the person does a task once while Tic watches one tab. */
+  onShowHow: () => void;
 }
 
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
-export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport }: TicPanelProps) {
+export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow }: TicPanelProps) {
   const tic = view.tic;
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
@@ -61,7 +63,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
-        {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} />}
+        {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}
         {tab === 'activity' && <ActivityPanel rows={view.activity} now={Date.now()} live={working} queued={view.queued} approvals={view.approvals} recent={view.recent} />}
         {tab === 'settings' && (

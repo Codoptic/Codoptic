@@ -12,6 +12,8 @@ import { SkillForm } from './SkillForm';
 import { Composer } from './Composer';
 import { Conversation, type PendingMessage } from './Conversation';
 import { UndoNotice } from './UndoNotice';
+import { RecordDialog } from './RecordDialog';
+import { RecordingBanner } from './RecordingBanner';
 import { useAttachDraft, type Stage } from './attachDraft';
 import type { RichInputHandle } from '@/components/composer/RichInput';
 import { DropCover, useFileDrop } from '@/components/composer/useFileDrop';
@@ -91,6 +93,8 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   /** The reply whose how-to is being drafted, and the draft waiting for Keep. */
   const [drafting, setDrafting] = useState<string | null>(null);
   const [draftOf, setDraftOf] = useState<SkillDraftView | null>(null);
+  /** "Show Tic how": the dialog that watches a tab and checks the steps. */
+  const [recordOpen, setRecordOpen] = useState(false);
   const [making, setMaking] = useState(false);
   const [starting, setStarting] = useState(false);
   const [pausing, setPausing] = useState(false);
@@ -308,6 +312,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
           <div className="shrink-0 px-4 pt-2 empty:hidden">
             <UndoNotice undo={view.memoryUndo} onUndo={(token) => void run({ do: 'memory.undo', tic: tic.id, token })} />
           </div>
+          <RecordingBanner tic={tic.id} recording={view.recording ?? null} act={run} onCheck={() => setRecordOpen(true)} />
           <Conversation
             name={tic.name}
             entries={entries}
@@ -364,9 +369,13 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
               initial={{ name: draftOf.name, when: draftOf.when, steps: draftOf.steps }}
               outside={draftOf.outside}
               private={draftOf.private}
+              note={draftOf.note}
               onSave={keepDraft}
               onClose={() => setDraftOf(null)}
             />
+          )}
+          {recordOpen && (
+            <RecordDialog tic={tic} recording={view.recording ?? null} act={run} onDraft={(made) => { setRecordOpen(false); setDraftOf(made); }} onClose={() => setRecordOpen(false)} />
           )}
         </>
       )}
@@ -388,7 +397,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         />
       )}
       {panel && (
-        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} working={live} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} />
+        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} working={live} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} onShowHow={() => { setPanel(null); setRecordOpen(true); }} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
       {starting && (

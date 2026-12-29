@@ -10,14 +10,23 @@ import { SkillForm } from './SkillForm';
 import { EmptyNote, type Act } from './shared';
 
 /** Tic's saved how-tos. The person can read, change or remove any of them. Nothing here saves one by itself. */
-export function SkillsPanel({ tic, skills, live, act }: { tic: TicProfile; skills: Skill[]; live: boolean; act: Act }) {
+export function SkillsPanel({ tic, skills, live, act, onShowHow }: { tic: TicProfile; skills: Skill[]; live: boolean; act: Act; onShowHow: () => void }) {
+  const how = <Button className="min-h-11" disabled={!live} onClick={onShowHow}>Show Tic how</Button>;
   if (skills.length === 0) {
-    return <EmptyNote>After Tic finishes a task that took a few steps, tap Save as a skill on its reply. Nothing is kept until you tap Keep.</EmptyNote>;
+    return (
+      <div className="space-y-3">
+        {how}
+        <EmptyNote>After Tic finishes a task that took a few steps, tap Save as a skill on its reply, or show Tic a task once with Show Tic how. Nothing is kept until you tap Keep.</EmptyNote>
+      </div>
+    );
   }
   return (
-    <ul aria-label="Saved how-tos" className="space-y-3">
-      {skills.map((skill) => <SkillRow key={skill.id} tic={tic} skill={skill} live={live} act={act} />)}
-    </ul>
+    <div className="space-y-3">
+      {how}
+      <ul aria-label="Saved how-tos" className="space-y-3">
+        {skills.map((skill) => <SkillRow key={skill.id} tic={tic} skill={skill} live={live} act={act} />)}
+      </ul>
+    </div>
   );
 }
 
