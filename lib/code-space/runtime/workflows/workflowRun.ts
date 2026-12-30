@@ -26,6 +26,9 @@ export interface WorkflowTurnResult {
   summary: string;
   merged: string[];
   held: Array<{ node: string; branch: string; reason: string }>;
+  files: string[];
+  /** The failure's reason, when the run failed or was paused by a limit. */
+  reason?: string;
 }
 
 const SYMBOL: Record<string, string> = { done: 'done', reused: 'done (kept from before)', running: 'running', retrying: 'retrying', failed: 'failed', skipped: 'not run', stopped: 'stopped', pending: 'waiting' };
@@ -73,7 +76,9 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
   const summary = [`Workflow /${call.workflow.name}: ${outcome.status}.`, ...lines, ...(merged.length ? [`Merged into the project: ${merged.join(', ')}.`] : []), ...held.map((item) => `Held, not merged: ${item.node} (${item.branch}): ${item.reason}`), endNote].join('\n');
   await send('workflow.finished', { status: outcome.status, merged, held, ran: outcome.ran, reused: outcome.reused, summary });
   await chain;
-  return { runId, status: outcome.status, summary, merged, held };
+  const files = outcome.merge?.files ?? [];
+  const reason = outcome.status === 'failed' ? lines.find((line) => line.includes(': failed')) ?? 'A step failed.' : outcome.status === 'paused_limit' ? 'Paused by a model limit.' : undefined;
+  return { runId, status: outcome.status, summary, merged, held, files, ...(reason ? { reason } : {}) };
 }
 
 /**
@@ -85,11 +90,14 @@ export async function runWorkflowForChat(
   deps: WorkflowTurnDeps & { emit: (event: { type: 'agent_done'; summary: string; filesChanged: string[] }) => unknown },
 ): Promise<WorkflowTurnResult> {
   const result = await runWorkflowTurn(call, deps);
-  if (result.status === 'stopped') {
-    await deps.emitRuntime('run.cancelled', { status: 'cancelled', reason: 'stopped', filesChanged: [], summary: result.summary });
+  // The run ends the way its status says: a failed or paused run is not completed, and the files merged are its changes.
+  if (result.status === 'done') {
+    await deps.emitRuntime('run.completed', { status: 'needs_review', phase: 'needs_review', summary: result.summary, filesChanged: result.files });
+  } else if (result.status === 'stopped') {
+    await deps.emitRuntime('run.cancelled', { status: 'cancelled', reason: 'stopped', filesChanged: result.files, summary: result.summary });
   } else {
-    await deps.emitRuntime('run.completed', { status: 'needs_review', phase: 'needs_review', summary: result.summary, filesChanged: [] });
+    await deps.emitRuntime('run.failed', { message: result.reason ?? result.summary, kind: result.status === 'paused_limit' ? 'rate_limit' : undefined });
   }
-  await deps.emit({ type: 'agent_done', summary: result.summary, filesChanged: [] });
+  await deps.emit({ type: 'agent_done', summary: result.summary, filesChanged: result.files });
   return result;
 }

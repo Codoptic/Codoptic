@@ -43,7 +43,7 @@ describe('merging the branches of a run', () => {
       { node: 'edit-a', branch: 'wf-a', changedFiles: ['a.txt'] },
       { node: 'edit-b', branch: 'wf-b', changedFiles: ['b.txt'] },
     ], { checks: passing });
-    expect(result).toEqual({ merged: ['edit-a', 'edit-b'], held: [] });
+    expect(result).toEqual({ merged: ['edit-a', 'edit-b'], held: [], files: ['a.txt', 'b.txt'] });
     expect(git(repo, ['show', 'HEAD:a.txt'])).toBe('a');
     expect(git(repo, ['show', 'HEAD:b.txt'])).toBe('b');
   });
@@ -75,6 +75,24 @@ describe('merging the branches of a run', () => {
     expect(result.held).toEqual([expect.objectContaining({ node: 'bad', reason: expect.stringContaining('test failed: bad.txt') })]);
     expect(git(repo, ['show', 'HEAD:good.txt'])).toBe('good');
     expect(() => git(repo, ['show', 'HEAD:bad.txt'])).toThrow();
+    expect(result.files).toEqual(['good.txt']);
+  });
+
+  it('leaves the merge and the person\'s commit alone when they commit while the checks run', async () => {
+    await branch('wf-bad', 'bad.txt', 'bad\n');
+    const checks = async (dir: string) => {
+      // The person commits in the project while the checks run: the tree is clean again, but HEAD has moved.
+      await writeFile(path.join(dir, 'person.txt'), 'mine\n');
+      git(dir, ['add', '.']);
+      git(dir, ['commit', '-q', '-m', 'person work']);
+      return { ok: false, output: 'test failed: bad.txt' };
+    };
+    const result = await mergeWorkBranches(repo, [{ node: 'bad', branch: 'wf-bad', changedFiles: ['bad.txt'] }], { checks });
+    expect(result.merged).toEqual([]);
+    expect(result.held).toEqual([expect.objectContaining({ node: 'bad', reason: expect.stringContaining('nothing was undone') })]);
+    expect(git(repo, ['show', 'HEAD:person.txt'])).toBe('mine');
+    expect(git(repo, ['log', '--format=%s', '-1', 'HEAD'])).toBe('person work');
+    expect(git(repo, ['show', 'HEAD:bad.txt'])).toBe('bad');
   });
 
   it('merges nothing and holds every branch while the person has uncommitted changes', async () => {

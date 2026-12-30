@@ -24,6 +24,8 @@ export interface HeldBranch {
 export interface MergeEnd {
   merged: string[];
   held: HeldBranch[];
+  /** Every file the merged branches changed, once each, for the run's Changes list. */
+  files: string[];
 }
 
 export interface MergeDeps {
@@ -52,6 +54,7 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
   const d: MergeDeps = { ...defaultMergeDeps, ...deps };
   const merged: string[] = [];
   const held: HeldBranch[] = [];
+  const files = new Set<string>();
   for (const work of works) {
     const before = d.head(root);
     const outcome = d.merge(root, work.branch);
@@ -64,16 +67,19 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
       held.push({ node: work.node, branch: work.branch, reason: `conflicts in ${files}; the merge was not made` });
       continue;
     }
+    // The commit the merge left. Only that commit is ours to take back.
+    const madeHead = d.head(root);
     const changed = outcome.status === 'merged' ? outcome.files : work.changedFiles;
     const verdict = await d.checks(root, changed);
     if (verdict.ok) {
       merged.push(work.node);
+      for (const file of changed) files.add(file);
       continue;
     }
-    // The merge commit is ours. It is undone only when the project is still clean, so nothing the person did is lost.
-    const undone = d.clean(root) && d.reset(root, before);
+    // Undone only when HEAD is still the merge and the tree is clean. A commit the person made during the checks stays.
+    const undone = d.head(root) === madeHead && d.clean(root) && d.reset(root, before);
     const reason = `the project's checks failed after this merge: ${verdict.output.split('\n').slice(0, 6).join(' ')}${undone ? ' (the merge was undone)' : ' (the merge is still in the project: the folder changed during the checks, so nothing was undone)'}`;
     held.push({ node: work.node, branch: work.branch, reason });
   }
-  return { merged, held };
+  return { merged, held, files: [...files] };
 }
