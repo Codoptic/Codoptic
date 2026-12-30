@@ -117,7 +117,7 @@ async function saveInProject(job: JobRecord, dest: Extract<NonNullable<JobRecord
 async function saveInTic(job: JobRecord, dest: Extract<NonNullable<JobRecord['destination']>, { kind: 'tic' }>): Promise<void> {
   const folder = ticFilesFolder();
   await mkdir(path.join(folder, 'images'), { recursive: true, mode: 0o700 });
-  for (const [index, output] of job.outputs.entries()) {
+  for (const output of job.outputs) {
     const bytes = new Uint8Array(await readFile(output.file));
     const type = outputFormatOf(bytes);
     if (!type) throw new Error('the picture bytes do not match a PNG, JPEG or WebP');

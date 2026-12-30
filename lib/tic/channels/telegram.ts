@@ -21,6 +21,7 @@ import type { Approval, LearnedFact } from '../types';
 import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
 import { shared } from '../shared';
 import { registerChannelSender } from '../channelReplies';
+import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
@@ -82,6 +83,8 @@ interface TelegramMessage {
   message_id: number;
   from?: TelegramUser;
   chat: TelegramChat;
+  /** The message this one replies to, when the person replied to one. */
+  reply_to_message?: { message_id: number };
   text?: string;
   caption?: string;
   forward_date?: number;
@@ -296,7 +299,11 @@ export async function sendFileToOwner(ticId: string, file: Extract<CheckedFile, 
   form.append(picture ? 'photo' : 'document', new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.file.name);
   try {
     const response = await deps.fetch(`${API}/bot${token}/${picture ? 'sendPhoto' : 'sendDocument'}`, { method: 'POST', body: form });
-    const json = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    const json = (await response.json().catch(() => null)) as { ok?: boolean; result?: { message_id?: number } } | null;
+    // The id Telegram gives the picture is kept, so a reply to it is about this picture.
+    if (json?.ok === true && json.result?.message_id !== undefined) {
+      await recordSentPicture(ticId, { channel: 'telegram', chat: String(chatId), messageId: String(json.result.message_id), path: file.file.path, name: file.file.name }).catch(() => undefined);
+    }
     return json?.ok === true;
   } catch {
     return false;
@@ -489,6 +496,10 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
       return undefined;
     }
   }
+  // A reply to a picture, or a message after one, is about that picture: Tic is told which one, in words.
+  const replied = message.reply_to_message?.message_id;
+  const about = await pictureForReply(ticId, 'telegram', String(chatId), replied === undefined ? undefined : String(replied));
+  if (about) body = `${replyContext(about, replied !== undefined)}\n${body}`;
 
   const started = deps.now();
   // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.

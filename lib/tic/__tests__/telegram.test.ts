@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settleOpen } from '../openMessages';
-import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { adoptEnvToken, removeTelegram, saveTelegramToken, sendFileToOwner, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
 import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
@@ -653,5 +653,30 @@ describe('stop and change of direction on Telegram', () => {
     } finally {
       endTurn(TIC, running, 'stopped');
     }
+  });
+});
+
+describe('pictures on Telegram', () => {
+  const picture = { ok: true as const, file: { path: 'images/fox.png', mime: 'image/png', name: 'fox.png', size: 4 }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), size: 4, mime: 'image/png' };
+
+  it('a reply to a picture Tic sent reaches Tic with the picture named, and the words after it', async () => {
+    const telegram = fakeTelegram((method) => (method === 'sendPhoto' ? ok({ message_id: 77 }) : ok({})));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    expect(await sendFileToOwner(TIC, picture, d)).toBe(true);
+    const { d: inbound } = await runBatches([[privateMessage(20, OWNER, 'make it darker', { reply_to_message: { message_id: 77 } })]]);
+    expect(inbound.asks[0]!.text).toContain('images/fox.png');
+    expect(inbound.asks[0]!.text).toMatch(/make it darker$/);
+  });
+
+  it('a message with no reply is about the last picture sent to the chat, within a day', async () => {
+    const telegram = fakeTelegram((method) => (method === 'sendPhoto' ? ok({ message_id: 78 }) : ok({})));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    await sendFileToOwner(TIC, picture, d);
+    const { d: inbound } = await runBatches([[privateMessage(21, OWNER, 'again, but brighter')]]);
+    expect(inbound.asks[0]!.text).toContain('images/fox.png');
   });
 });
