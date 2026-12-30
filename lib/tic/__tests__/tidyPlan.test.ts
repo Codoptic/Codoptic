@@ -139,9 +139,9 @@ describe('scanning a folder', () => {
     await writeFile(path.join(root, '.hidden.pdf'), 'h');
     const scanned = await scanFolder(root);
     expect(scanned.files.map((item) => item.name)).toEqual(['real.pdf']);
+    expect(scanned.folders.map((item) => item.name)).toEqual(['Folder']);
     const why = Object.fromEntries(scanned.skipped.map((item) => [item.name, item.why]));
     expect(why['link.pdf']).toMatch(/link, not followed/);
-    expect(why.Folder).toMatch(/folder/);
     expect(why['Tool.app']).toMatch(/app/);
     expect(why['.hidden.pdf']).toMatch(/Hidden/);
   });
@@ -184,5 +184,61 @@ describe('hashing for duplicates', () => {
     // The first name in order is kept; "copy of one.pdf" sorts before "one.pdf", so the plain one is the duplicate.
     expect(result.plan.duplicates.map((move) => move.from)).toEqual(['one.pdf']);
     expect(result.plan.moves.map((move) => move.from)).toEqual(['copy of one.pdf', 'other.pdf']);
+  });
+});
+
+describe('loose subfolders', () => {
+  async function makeTree(entries: Record<string, string>): Promise<string> {
+    const root = await tempDir('tic-tidy-tree-');
+    for (const [rel, content] of Object.entries(entries)) {
+      const full = path.join(root, rel);
+      await mkdir(path.dirname(full), { recursive: true });
+      await writeFile(full, content);
+      await utimes(full, past, past);
+    }
+    for (const dirName of Object.keys(entries).map((rel) => rel.split('/')[0] ?? '')) {
+      if (dirName) await utimes(path.join(root, dirName), past, past);
+    }
+    return root;
+  }
+  const past = new Date('2026-01-01T00:00:00Z');
+
+  it('moves a subfolder that holds one kind of file as one item, and leaves a mixed one', async () => {
+    const root = await makeTree({ 'Holiday/a.jpg': 'a', 'Holiday/b.jpg': 'bb', 'Work/plan.pdf': 'p', 'Work/budget.xlsx': 'x' });
+    const { plan } = await planFolder(root, { now: NOW, home: '/Users/nobody-here', hash: true });
+    const holiday = plan.moves.find((move) => move.from === 'Holiday');
+    expect(holiday).toMatchObject({ to: 'Photos/Holiday', isDir: true });
+    expect(plan.leftAlone.find((item) => item.name === 'Work')?.why).toMatch(/Mixed contents/);
+  });
+
+  it('leaves a folder with Git inside alone', async () => {
+    const root = await makeTree({ 'Repo/.git/HEAD': 'ref', 'Repo/a.pdf': 'p' });
+    const { plan } = await planFolder(root, { now: NOW, home: '/Users/nobody-here' });
+    expect(plan.moves.find((move) => move.from === 'Repo')).toBeUndefined();
+    expect(plan.leftAlone.find((item) => item.name === 'Repo')?.why).toMatch(/Git/);
+  });
+
+  it('does not reorganise inside a folder unless a depth is asked for', async () => {
+    const root = await makeTree({ 'Mixed/a.jpg': 'a', 'Mixed/notes.md': 'n' });
+    const shallow = (await planFolder(root, { now: NOW, home: '/Users/nobody-here', depth: 0 })).plan;
+    expect(shallow.moves.map((move) => move.from)).toEqual([]);
+    const deep = (await planFolder(root, { now: NOW, home: '/Users/nobody-here', depth: 1 })).plan;
+    expect(deep.moves.map((move) => move.to).sort()).toEqual(['Mixed/Documents/notes.md', 'Mixed/Photos/a.jpg']);
+  });
+
+  it('reorganises only as deep as the depth asked for', async () => {
+    const root = await makeTree({ 'Top/Deep/Inner/x.jpg': 'x', 'Top/y.md': 'y', 'Top/Deep/z.md': 'z' });
+    const plan = (await planFolder(root, { now: NOW, home: '/Users/nobody-here', depth: 1 })).plan;
+    expect(plan.moves.map((move) => move.from)).toEqual(['Top/y.md']);
+    const deeper = (await planFolder(root, { now: NOW, home: '/Users/nobody-here', depth: 3 })).plan;
+    expect(deeper.moves.map((move) => move.to).sort()).toEqual(['Top/Deep/Documents/z.md', 'Top/Deep/Inner/Photos/x.jpg', 'Top/Documents/y.md']);
+  });
+
+  it('gives two files with identical names one destination each, comparing names without case as macOS does', () => {
+    // Two names that differ only by case cannot both sit in one folder on macOS, so the second must get a number.
+    const result = planOf([file('Invoice.pdf'), file('INVOICE.pdf')]);
+    const destinations = result.moves.map((move) => move.to.toLowerCase());
+    expect(new Set(destinations).size).toBe(2);
+    expect(result.moves.find((move) => move.from === 'INVOICE.pdf')?.renamed).toMatch(/already exists/);
   });
 });

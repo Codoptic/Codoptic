@@ -6,8 +6,9 @@ import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import { newPlanId } from './journal';
-import { buildPlan, type Plan, type Scanned } from './plan';
+import { buildPlan, type FolderItem, type Plan, type Scanned, type Skipped } from './plan';
 import { guardFolder, scanFolder } from './scan';
+import { folderVerdict, nestedFiles, walkSubtree } from './folders';
 
 export interface PlanFolderOptions {
   now?: number;
@@ -16,6 +17,8 @@ export interface PlanFolderOptions {
   /** Whether to look for exact duplicates by content. Off, only sizes are compared, so no duplicates are found. */
   hash?: boolean;
   leaveOut?: string[];
+  /** How many folders deep to reorganise the files inside subfolders that stay put. 0 leaves them alone. */
+  depth?: number;
 }
 
 async function sha256(file: string): Promise<string> {
@@ -46,12 +49,28 @@ export async function planFolder(root: string, options: PlanFolderOptions = {}):
   const now = options.now ?? Date.now();
   const refusal = await guardFolder(root, options.home);
   if (refusal) throw new Error(refusal);
-  const { files, skipped } = await scanFolder(root);
+  const scanned = await scanFolder(root);
+  const skipped: Skipped[] = [...scanned.skipped];
+  const folders: FolderItem[] = [];
+  const nested: Scanned[] = [];
+  for (const dir of scanned.folders) {
+    const sub = await walkSubtree(dir.path);
+    const verdict = folderVerdict(sub, now);
+    const base = { name: dir.name, path: dir.path, size: sub.bytes, digest: sub.digest };
+    if ('group' in verdict) {
+      folders.push({ ...base, group: verdict.group });
+      continue;
+    }
+    folders.push({ ...base, why: verdict.why });
+    if ((options.depth ?? 0) > 0) nested.push(...(await nestedFiles(dir.path, dir.name, options.depth ?? 0, skipped)));
+  }
+  const files = [...scanned.files, ...nested];
   const digests = options.hash ? await hashSameSize(files) : new Map<string, string>();
   const plan = buildPlan({
     root: path.resolve(root),
     files,
     skipped,
+    folders,
     now,
     id: newPlanId(),
     leaveOut: options.leaveOut,

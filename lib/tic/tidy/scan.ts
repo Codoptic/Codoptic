@@ -45,9 +45,10 @@ export async function guardFolder(root: string, home = os.homedir()): Promise<st
 }
 
 /** The plain files at the top of the folder, and what is left alone there with a reason. */
-export async function scanFolder(root: string): Promise<{ files: Scanned[]; skipped: Skipped[] }> {
+export async function scanFolder(root: string): Promise<{ files: Scanned[]; skipped: Skipped[]; folders: { name: string; path: string }[] }> {
   const files: Scanned[] = [];
   const skipped: Skipped[] = [];
+  const folders: { name: string; path: string }[] = [];
   const entries = await readdir(root, { withFileTypes: true });
   for (const entry of entries) {
     const name = entry.name;
@@ -61,7 +62,8 @@ export async function scanFolder(root: string): Promise<{ files: Scanned[]; skip
     if (info.isSymbolicLink()) {
       skipped.push({ name, why: 'A link, not followed, so left alone.' });
     } else if (info.isDirectory()) {
-      skipped.push({ name, why: name.endsWith('.app') ? 'An app, left alone.' : 'A folder, left as it is.' });
+      if (name.endsWith('.app')) skipped.push({ name, why: 'An app, left alone.' });
+      else folders.push({ name, path: full });
     } else if (info.isFile()) {
       // A file that is listed but has no blocks on disk is a cloud placeholder: moving it would download nothing, so it stays.
       if (info.blocks === 0 && info.size > 0) skipped.push({ name, why: 'Not downloaded from iCloud, so left alone.' });
@@ -70,5 +72,5 @@ export async function scanFolder(root: string): Promise<{ files: Scanned[]; skip
       skipped.push({ name, why: 'Not a plain file, left alone.' });
     }
   }
-  return { files, skipped };
+  return { files, skipped, folders };
 }

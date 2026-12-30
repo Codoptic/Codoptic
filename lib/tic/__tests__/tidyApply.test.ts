@@ -182,3 +182,35 @@ async function latestRunId(): Promise<string> {
   const metas = (await readdir(path.join(stateDir, 'tic', 'tidy', 'runs'))).filter((name) => name.endsWith('.meta.json')).sort();
   return (metas[metas.length - 1] ?? '').replace(/\.meta\.json$/, '');
 }
+
+describe('moving a loose subfolder as one item', () => {
+  it('moves the folder whole, and undo puts it back with its contents', async () => {
+    await mkdir(path.join(root, 'Holiday'));
+    await writeFile(path.join(root, 'Holiday', 'a.jpg'), 'aa');
+    await writeFile(path.join(root, 'Holiday', 'b.jpg'), 'bbb');
+    await utimes(path.join(root, 'Holiday', 'a.jpg'), past, past);
+    await utimes(path.join(root, 'Holiday', 'b.jpg'), past, past);
+    await utimes(path.join(root, 'Holiday'), past, past);
+    const plan = await planAndSave();
+    const report = await applyPlan(plan.id);
+    expect(report.moved).toBe(1);
+    expect(await listing(path.join(root, 'Photos', 'Holiday'))).toEqual(['a.jpg', 'b.jpg']);
+    const undone = await undoRun(report.runId);
+    expect(undone.restored).toBe(1);
+    expect(await listing()).toEqual(['Holiday']);
+    expect(await readFile(path.join(root, 'Holiday', 'b.jpg'), 'utf8')).toBe('bbb');
+  });
+
+  it('leaves a folder alone when something inside changed between the plan and the yes', async () => {
+    await mkdir(path.join(root, 'Holiday'));
+    await writeFile(path.join(root, 'Holiday', 'a.jpg'), 'aa');
+    await utimes(path.join(root, 'Holiday', 'a.jpg'), past, past);
+    await utimes(path.join(root, 'Holiday'), past, past);
+    const plan = await planAndSave();
+    await writeFile(path.join(root, 'Holiday', 'new.jpg'), 'added after the plan');
+    const report = await applyPlan(plan.id);
+    expect(report.moved).toBe(0);
+    expect(report.skipped[0]?.why).toMatch(/Changed since the plan/);
+    expect(await listing(path.join(root, 'Holiday'))).toEqual(['a.jpg', 'new.jpg']);
+  });
+});

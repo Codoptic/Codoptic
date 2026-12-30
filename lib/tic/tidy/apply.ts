@@ -4,10 +4,11 @@
  * name that already exists fails, so an existing file is never replaced.
  */
 import { constants } from 'node:fs';
-import { copyFile, link, lstat, mkdir, readdir, rmdir, unlink, utimes } from 'node:fs/promises';
+import { copyFile, link, lstat, mkdir, readdir, rename, rmdir, unlink, utimes } from 'node:fs/promises';
 import path from 'node:path';
 import { appendEntry, newRunId, lastRunId, linkPlanToRun, loadPlan, readEntries, readMeta, runOfPlan, setLastRun, writeMeta, type JournalEntry, type RunMeta } from './journal';
 import { RECENT_MS, type Plan, type PlannedMove, type Skipped } from './plan';
+import { walkSubtree } from './folders';
 
 /** How long the person may take a tidy-up back. */
 export const UNDO_DAYS = 30;
@@ -78,6 +79,12 @@ async function makeFolders(root: string, relativeDir: string): Promise<string[]>
 async function refusal(src: string, dst: string, move: PlannedMove, now: number): Promise<string | undefined> {
   const info = await lstat(src).catch(() => null);
   if (!info) return 'Gone since the plan, so not moved.';
+  if (move.isDir) {
+    if (!info.isDirectory()) return 'No longer a folder, so left as it is.';
+    if ((await walkSubtree(src)).digest !== move.digest) return 'Changed since the plan, so left as it is. Plan again to move it.';
+    if (await exists(dst)) return 'A file with that name is now in the folder, so it stays where it is.';
+    return undefined;
+  }
   if (!info.isFile() || info.isSymbolicLink()) return 'No longer a plain file, so left as it is.';
   if (!sameAs(info, move.size, move.mtimeMs)) return 'Changed since the plan, so left as it is. Plan again to move it.';
   if (now - info.mtimeMs < RECENT_MS) return 'Changed in the last minute, so left for now.';
@@ -103,16 +110,19 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
     }
     const made = await makeFolders(plan.root, path.dirname(move.to));
     // The step is written before it happens, so a crash after this line is found and finished later.
-    await appendEntry(runId, { t: 'intent', i: index, from: move.from, to: move.to, size: move.size, mtimeMs: move.mtimeMs, made });
+    await appendEntry(runId, { t: 'intent', i: index, from: move.from, to: move.to, size: move.size, mtimeMs: move.mtimeMs, made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}) });
     try {
-      await addName(src, dst);
+      if (move.isDir) await rename(src, dst);
+      else await addName(src, dst);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: 'A file with that name is now in the folder, so it stays where it is.' });
       continue;
     }
-    hooks.afterLink?.(index);
-    await unlink(src);
+    if (!move.isDir) {
+      hooks.afterLink?.(index);
+      await unlink(src);
+    }
     await appendEntry(runId, { t: 'done', i: index });
     moved += 1;
     hooks.afterStep?.(moved);
@@ -131,6 +141,17 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
     const dst = path.join(plan.root, entry.to);
     const srcInfo = await lstat(src).catch(() => null);
     const dstInfo = await lstat(dst).catch(() => null);
+    if (entry.isDir) {
+      // A folder moves in one step, so it is either at the old name or the new one.
+      const digestOk = dstInfo?.isDirectory() && (await walkSubtree(dst)).digest === entry.digest;
+      if (!srcInfo && digestOk) await appendEntry(runId, { t: 'done', i: entry.i });
+      else if (srcInfo && !dstInfo && (await walkSubtree(src)).digest === entry.digest) {
+        await rename(src, dst);
+        await appendEntry(runId, { t: 'done', i: entry.i });
+      } else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
+      finished += 1;
+      continue;
+    }
     const srcMatches = srcInfo !== null && sameAs(srcInfo, entry.size, entry.mtimeMs);
     const dstMatches = dstInfo !== null && sameAs(dstInfo, entry.size, entry.mtimeMs);
     if (!srcInfo && dstMatches) {
@@ -223,6 +244,18 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
     const src = path.join(plan.root, entry.from);
     const dst = path.join(plan.root, entry.to);
     const info = await lstat(dst).catch(() => null);
+    if (entry.isDir) {
+      if (!info) kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
+      else if ((await walkSubtree(dst)).digest !== entry.digest) kept.push({ name: entry.from, why: 'Changed since Tic moved it, so left where it is.' });
+      else if (await exists(src)) kept.push({ name: entry.from, why: 'Something has taken its old place, so it stays where it is.' });
+      else {
+        await rename(dst, src);
+        await appendEntry(id, { t: 'undone', i: entry.i });
+        restored += 1;
+        madeFolders.push(...entry.made);
+      }
+      continue;
+    }
     if (!info) {
       kept.push({ name: entry.from, why: 'Gone from its new place, so it cannot go back.' });
     } else if (!sameAs(info, entry.size, entry.mtimeMs)) {

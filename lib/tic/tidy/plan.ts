@@ -12,6 +12,8 @@ export interface Scanned {
   path: string;
   size: number;
   mtimeMs: number;
+  /** The subfolder it lives in, relative to the folder tidied, when it was found inside one. */
+  folder?: string;
 }
 
 /** Something left where it is, and why, in the person's words. */
@@ -30,6 +32,19 @@ export interface PlannedMove {
   mtimeMs: number;
   /** What changed in the name, when it did. */
   renamed?: string;
+  /** A whole subfolder moved as one item. Its `digest` must still match when the move runs. */
+  isDir?: boolean;
+  digest?: string;
+}
+
+/** A loose subfolder, already looked at. `why` says it stays; otherwise it moves to `group`. */
+export interface FolderItem {
+  name: string;
+  path: string;
+  size: number;
+  digest: string;
+  group?: Group;
+  why?: string;
 }
 
 export interface PlanGroup {
@@ -60,6 +75,8 @@ export interface PlanOptions {
   id?: string;
   /** Group names the person asked to leave as they are, such as "Photos". */
   leaveOut?: string[];
+  /** Loose subfolders, decided by the caller. */
+  folders?: FolderItem[];
   /** Whether a path under the folder is already taken (relative, with `/`). */
   taken?: (relative: string) => boolean;
   /** The content hash of a file, when it was worked out for same-size files. Left out, no duplicates are found. */
@@ -162,12 +179,13 @@ export function buildPlan(options: PlanOptions): Plan {
   const ordered = [...candidates].sort((a, b) => (a.group === b.group ? a.file.name.localeCompare(b.file.name) : GROUPS.indexOf(a.group) - GROUPS.indexOf(b.group)));
   for (const { file, group } of ordered) {
     const isCopy = duplicatePaths.has(file.path);
-    const folder = isCopy ? DUPLICATES_FOLDER : group;
+    const inside = file.folder ? `${file.folder}/` : '';
+    const folder = isCopy ? `${inside}${DUPLICATES_FOLDER}` : `${inside}${group}`;
     const fitted = fitName(file.name);
     const placed = freeName(folder, fitted.name, taken, reserved);
     const reasons = [fitted.shortened ? 'Name shortened to fit' : '', placed.renamed ?? ''].filter(Boolean).join('; ');
     const move: PlannedMove = {
-      from: file.name,
+      from: `${inside}${file.name}`,
       to: `${folder}/${placed.name}`,
       group: isCopy ? 'Duplicates' : group,
       size: file.size,
@@ -175,6 +193,28 @@ export function buildPlan(options: PlanOptions): Plan {
       ...(reasons ? { renamed: reasons } : {}),
     };
     (isCopy ? duplicates : moves).push(move);
+  }
+
+  for (const item of options.folders ?? []) {
+    if (item.why || !item.group) {
+      leftAlone.push({ name: item.name, why: item.why ?? 'Not sorted, left as it is.' });
+      continue;
+    }
+    if (leaveOut.has(lower(item.group))) {
+      leftAlone.push({ name: item.name, why: `Left out at your request (${item.group}).` });
+      continue;
+    }
+    const placed = freeName(item.group, item.name, taken, reserved);
+    moves.push({
+      from: item.name,
+      to: `${item.group}/${placed.name}`,
+      group: item.group,
+      size: item.size,
+      mtimeMs: 0,
+      isDir: true,
+      digest: item.digest,
+      ...(placed.renamed ? { renamed: placed.renamed } : {}),
+    });
   }
 
   const groups: PlanGroup[] = GROUPS.map((name) => {
