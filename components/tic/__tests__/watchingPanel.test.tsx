@@ -99,3 +99,12 @@ describe('the Watching list', () => {
     expect(onExample).toHaveBeenCalledWith(WATCHING_EXAMPLE);
   });
 });
+
+describe('a stopped folder in Watching', () => {
+  it('does not say a scheduled run is still to come when the folder has been stopped', () => {
+    const stoppedView: WatchingView = { ...view, rules: [{ id: 'r2', folder: '/example/Desktop', what: 'Tidies new files on Desktop.', stopped: true, paused: false, lastRunAt: undefined }] };
+    const el = mount(<WatchingPanel tic={tic} view={stoppedView} now={now} live act={async () => ({ ok: true })} onExample={() => undefined} />);
+    expect(el.textContent).toMatch(/Stopped/);
+    expect(el.textContent).not.toMatch(/No scheduled run yet/);
+  });
+});

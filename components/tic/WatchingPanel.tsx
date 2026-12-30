@@ -89,7 +89,8 @@ export function WatchingPanel({ tic, view, now, live, act, onExample }: Watching
                     {rule.stopped ? <Badge tone="plain">Stopped</Badge> : rule.paused ? <Badge tone="warn">Paused</Badge> : null}
                   </div>
                   <p className="mt-1 break-words text-[15px] leading-6 text-ink-300">{rule.problem ?? rule.what}</p>
-                  <p className="text-[13px] leading-5 text-ink-400">{rule.lastRunAt === undefined ? 'No scheduled run yet' : `Last ran ${whenOf(rule.lastRunAt, now)}`}</p>
+                  {/* A stopped folder will not run again, so "No scheduled run yet" is left out for it. */}
+                  {!rule.stopped || rule.lastRunAt !== undefined ? <p className="text-[13px] leading-5 text-ink-400">{rule.lastRunAt === undefined ? 'No scheduled run yet' : `Last ran ${whenOf(rule.lastRunAt, now)}`}</p> : null}
                   {!rule.stopped && !rule.problem && (
                     <div className="mt-2 flex flex-wrap gap-2">
                       {rule.paused ? (

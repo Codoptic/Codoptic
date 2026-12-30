@@ -72,7 +72,7 @@ export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, ac
           value={tab}
           options={PANELS.map((item) => (item.id === 'tasks' && open > 0 ? { ...item, count: open } : item))}
           onChange={onTab}
-          className="w-full"
+          className="w-full flex-wrap"
         />
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
