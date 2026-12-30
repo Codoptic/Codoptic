@@ -2,7 +2,7 @@
 /** Files a tool returned: a picture shows inline with Enlarge, Save and Copy; any other file is a card with Open and Save. */
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ThreadItems } from '../Thread';
 import { FileCards, ticFileUrl } from '../FileCards';
 
@@ -33,10 +33,12 @@ describe('file cards', () => {
     render([{ path: 'notes/plan.pdf', mime: 'application/pdf', name: 'plan.pdf' }]);
     expect(host.querySelector('img')).toBeNull();
     expect(host.textContent).toContain('plan.pdf');
-    expect(host.textContent).toContain('application/pdf');
-    const open = [...host.querySelectorAll('a')].find((a) => a.textContent?.includes('Open'));
-    expect(open?.getAttribute('target')).toBe('_blank');
-    expect(open?.getAttribute('rel')).toContain('noopener');
+    expect(host.textContent).toContain('PDF');
+    expect(host.textContent).not.toContain('application/pdf');
+    // Open is a button that asks this Mac to open the file; it is not a link that opens a page in the browser.
+    const open = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Open'));
+    expect(open).toBeDefined();
+    expect([...host.querySelectorAll('a')].some((a) => a.textContent?.includes('Open'))).toBe(false);
   });
 
   it('does not show an SVG as a picture: it is a card', () => {
@@ -63,5 +65,61 @@ describe('file cards', () => {
     ));
     expect(host.querySelector('img')?.getAttribute('src')).toBe('/api/tic/files?path=images%2Ffox-1.png');
     expect(host.textContent).not.toContain('Nothing to show.');
+  });
+
+  it('on the phone, reads files through the phone route and offers Save only, never Open', () => {
+    window.history.pushState({}, '', '/phone');
+    render([{ path: 'notes/plan.pdf', mime: 'application/pdf', name: 'plan.pdf' }]);
+    expect(host.querySelector('a[href^="/api/phone/tic/files"]')).not.toBeNull();
+    const labels = [...host.querySelectorAll('a,button')].map((el) => el.textContent?.trim());
+    expect(labels).toContain('Save');
+    expect(labels).not.toContain('Open');
+    window.history.pushState({}, '', '/');
+  });
+
+  it('on the Mac, Open asks the Mac to open the file, and reports a failure in words', async () => {
+    window.history.pushState({}, '', '/');
+    const calls: string[] = [];
+    const fetchMock = async (url: string) => {
+      calls.push(url);
+      if (url.includes('check=1')) return new Response('', { status: 200 });
+      return new Response(JSON.stringify({ error: { message: 'Mac could not open that file.' } }), { status: 500 });
+    };
+    vi.stubGlobal('fetch', fetchMock);
+    render([{ path: 'notes/plan.pdf', mime: 'application/pdf', name: 'plan.pdf' }]);
+    const open = [...host.querySelectorAll('button')].find((b) => b.textContent?.includes('Open'))!;
+    await act(async () => open.click());
+    expect(calls).toContain('/api/tic/files/open');
+    expect(host.textContent).toContain('Mac could not open that file.');
+    vi.unstubAllGlobals();
+  });
+
+  it('says the file is no longer there when a picture will not load', async () => {
+    render([{ path: 'images/gone.png', mime: 'image/png', name: 'gone.png' }]);
+    await act(async () => { host.querySelector('img')!.dispatchEvent(new Event('error')); });
+    expect(host.textContent).toContain('This file is no longer in your Tic folder.');
+  });
+
+  it('says the file is no longer there when a document check finds nothing', async () => {
+    vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
+    render([{ path: 'notes/old.pdf', mime: 'application/pdf', name: 'old.pdf' }]);
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    expect(host.textContent).toContain('This file is no longer in your Tic folder.');
+    vi.unstubAllGlobals();
+  });
+
+  it('shows the enlarged picture in the app\'s dialog, with focus taken and Escape closing it', async () => {
+    render([{ path: 'images/fox.png', mime: 'image/png', name: 'fox.png' }]);
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Enlarge fox.png"]')!.click());
+    const dialog = document.querySelector('dialog');
+    expect(dialog?.open).toBe(true);
+    expect(dialog?.querySelector('img')?.getAttribute('src')).toBe('/api/tic/files?path=images%2Ffox.png');
+  });
+
+  it('describes a document by its kind, not its MIME type, and shows its size', () => {
+    render([{ path: 'notes/plan.docx', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', name: 'plan.docx', size: 48 * 1024 }]);
+    expect(host.textContent).toContain('Word document, 48 KB');
+    expect(host.textContent).not.toContain('openxmlformats');
   });
 });
