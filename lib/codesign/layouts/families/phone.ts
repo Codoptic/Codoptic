@@ -7,6 +7,7 @@ import { colour, el, group, px, words } from '../build';
 import type { BuildCtx, Layout } from '../types';
 import type { DesignElement } from '../../types';
 import { icon } from '../parts';
+import { iconFor } from '../icon-words';
 import { body, col, defineLayout, root, withStyle } from './common';
 
 type Pair = { value: string; label: string };
@@ -29,8 +30,14 @@ function button(c: BuildCtx, name: string): DesignElement | undefined {
   }, [text]) : undefined;
 }
 
+/** The icon over a tab's label, from the tab's own words. A tab whose words name no icon has none. */
+function tabGlyph(i: number, label: string, on: boolean): DesignElement[] {
+  const name = iconFor(label);
+  return name ? [icon(`tab-icon-${i}`, name, { size: 26, colourName: on ? 'accent' : 'muted' })] : [];
+}
+
 /** A tab bar: an icon over a label for each tab. The first tab is the current one. */
-function tabBar(c: BuildCtx, tabs: string[], icons: string[]): DesignElement | undefined {
+function tabBar(c: BuildCtx, tabs: string[]): DesignElement | undefined {
   if (tabs.length === 0) return undefined;
   const items = tabs.map((t, i) => {
     const on = i === 0;
@@ -38,7 +45,7 @@ function tabBar(c: BuildCtx, tabs: string[], icons: string[]): DesignElement | u
     return group(`tab-${i}`, {
       display: 'flex', 'flex-direction': 'column', 'align-items': 'center', gap: px(4), 'min-height': px(48), 'min-width': px(44), flex: '1 1 0',
     }, [
-      icon(`tab-icon-${i}`, icons[i % icons.length]!, { size: 26, colourName: on ? 'accent' : 'muted' }),
+      ...tabGlyph(i, t, on),
       words(`tab-label-${i}`, 'label', t, c.theme, c.scale, 0, { colour: ink, align: 'center' }),
     ])!;
   });
@@ -67,20 +74,26 @@ function fieldsOf(c: BuildCtx, name: string, error?: boolean): DesignElement[] {
 }
 
 /** A row with a round icon, a name and a value on the right. */
-function iconRow(c: BuildCtx, i: number, icons: string[], p: Pair, rowPad = 14): DesignElement {
+function iconRow(c: BuildCtx, i: number, p: Pair, rowPad = 14): DesignElement {
+  // The icon comes from the row's own words. A row whose words name no icon has no round badge at all.
+  const glyph = iconFor(`${p.label} ${p.value}`);
   return group(`row-${i}`, {
     display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(14), padding: `${px(rowPad)} 0`,
     'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'align-self': 'stretch',
   }, [
-    group(`row-${i}-icon`, { width: px(44), height: px(44), 'border-radius': '50%', background: colour('surface'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
-      icon(`row-${i}-glyph`, icons[i % icons.length]!, { size: 22, colourName: 'accent' }),
-    ]),
+    ...(glyph ? [group(`row-${i}-icon`, { width: px(44), height: px(44), 'border-radius': '50%', background: colour('surface'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
+      icon(`row-${i}-glyph`, glyph, { size: 22, colourName: 'accent' }),
+    ])] : []),
     words(`row-${i}-label`, 'body', p.label, c.theme, c.scale, 0, { colour: colour('ink'), id: `row-${i}-label` }),
     group(`row-${i}-value-wrap`, { 'margin-left': 'auto', display: 'flex' }, [words(`row-${i}-value`, 'body', p.value, c.theme, c.scale, 0, { colour: colour('ink'), weight: 600, align: 'right' })]),
   ])!;
 }
 
-const ICONS = ['bolt', 'truck', 'cup', 'book', 'leaf'];
+/** The icon before a home-screen card, from the card's own words. A card whose words name no icon has none. */
+function stackGlyph(i: number, words: string): DesignElement[] {
+  const name = iconFor(words);
+  return name ? [icon(`stack-icon-${i}`, name, { size: 24, colourName: 'accent' })] : [];
+}
 
 export const PHONE_LAYOUTS: Layout[] = [
   defineLayout({
@@ -99,16 +112,17 @@ export const PHONE_LAYOUTS: Layout[] = [
         display: 'flex', 'flex-direction': 'column', gap: px(10), background: colour('accent'), 'border-radius': px(c.theme.radius.lg),
         padding: px(24), 'align-self': 'stretch', 'box-sizing': 'border-box',
       }, [main]) : undefined;
+      const stackWords = (c.content['ph_home_stack'] as string[] | undefined) ?? [];
       const stackItems = c.list('ph_home_stack', 'body', { colour: colour('ink') }).map((it, i) => group(`stack-card-${i}`, {
         display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(14), background: colour('surface'),
         'border-radius': px(c.theme.radius.md), padding: px(16), 'align-self': 'stretch', 'box-sizing': 'border-box',
-      }, [icon(`stack-icon-${i}`, ICONS[i % ICONS.length]!, { size: 24, colourName: 'accent' }), it])!);
+      }, [...stackGlyph(i, stackWords[i] ?? ''), it])!);
       const stackEl = stackItems.length ? col('ph-stack', stackItems, 10) : undefined;
       return screen(c, [
         c.text('ph_home_greeting', 'title'),
         card,
         stackEl,
-        group('tabs-wrap', { 'margin-top': 'auto', 'align-self': 'stretch' }, [tabBar(c, (c.content['ph_home_tabs'] as string[] | undefined) ?? [], ['home', 'search', 'message', 'user'])]),
+        group('tabs-wrap', { 'margin-top': 'auto', 'align-self': 'stretch' }, [tabBar(c, (c.content['ph_home_tabs'] as string[] | undefined) ?? [])]),
       ]);
     },
   }),
@@ -132,7 +146,7 @@ export const PHONE_LAYOUTS: Layout[] = [
       const pairs = (c.content['ph_list_rows'] as Pair[] | undefined) ?? [];
       // Six to eight rows tighten their padding, so eight rows still fit the screen between the heading and the tab area.
       const rowPad = pairs.length > 5 ? 10 : 14;
-      const rows = pairs.map((p, i) => iconRow(c, i, ICONS, p, rowPad));
+      const rows = pairs.map((p, i) => iconRow(c, i, p, rowPad));
       return screen(c, [
         c.text('ph_list_title', 'title'),
         searchBox,
