@@ -350,6 +350,7 @@ export function useAgentRun(params: UseAgentRunParams) {
       const model = resolveModel(provider);
       const apiKey = resolveApiKey(provider);
       const agentPromptContent = options.agentPrompt ?? userPrompt;
+      const idempotencyKey = options.idempotencyKey ?? `send-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       // Root Cause vs Logic: instructions were leaking into the chat feed, so stored user messages stay concise and
       // we only merge the customization text while preparing the agent payload. The optional `agentPrompt` override
       // lets us deliver plan guidance without exposing it in the UI.
@@ -393,12 +394,20 @@ export function useAgentRun(params: UseAgentRunParams) {
         readError: readAgentErrorResponse,
         abortedBuildMessage: buildPlanPath ? 'Build was aborted before completion.' : undefined,
         labels: AGENT_STREAM_LABELS,
-        // The request never left the device: keep the person's message, marked for a Retry, instead of a raw network error.
-        onNotSent: () => deps.updateSessionMessage(sessionWithPrompt.id, userMessage.id, (message) => ({ ...message, metadata: { ...message.metadata, notSent: true } })),
+        // The request never reached the agent: keep the person's message with what was sent, marked for a Retry, and leave the
+        // conversation as it was before, not failed or blocked.
+        onNotSent: ({ reason }) => {
+          deps.updateSessionMessage(sessionWithPrompt.id, userMessage.id, (message) => ({
+            ...message,
+            metadata: { ...message.metadata, notSent: true, notSentReason: reason, retry: { mentions: attachments, options: { ...options, idempotencyKey } } },
+          }));
+          deps.patchSession(sessionWithPrompt.id, (current) => ({ ...current, status: session.status, updatedAt: Date.now() }));
+        },
         openInitial: (signal) =>
           fetch('/api/code-space/agent', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            // The same key on a retry: the server refuses a second copy of a request it already took.
+            headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
             body: JSON.stringify({
               sessionId: sessionWithPrompt.id,
               projectRoot: project.rootPath,

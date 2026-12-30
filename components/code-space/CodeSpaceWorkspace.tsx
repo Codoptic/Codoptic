@@ -1145,7 +1145,10 @@ export function CodeSpaceWorkspace() {
             const message = retried?.messages.find((item) => item.id === messageId && item.metadata?.notSent);
             if (!retried || !message) return;
             patchSession(retried.id, (current) => ({ ...current, messages: current.messages.filter((item) => item.id !== messageId), updatedAt: Date.now() }));
-            void agentRun.handleRunAgent(message.content, [], {});
+            // Sent again with what was sent first: the files, pictures, mentions and options, and the same Idempotency-Key.
+            const retry = message.metadata?.retry;
+            type Send = Parameters<typeof agentRun.handleRunAgent>;
+            void agentRun.handleRunAgent(message.content, (retry?.mentions ?? []) as Send[1], (retry?.options ?? {}) as Send[2]);
           }}
           onBranchFromMessage={(messageId, name) => void handleBranchFromMessage(messageId, activeSession, name)}
           onRateReply={(messageId, feedback) => {

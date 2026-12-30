@@ -1216,7 +1216,7 @@ export function AgentPanel({
           </div>
           {item.notSent && (
             <div role="status" className="mt-1 flex flex-wrap items-center justify-end gap-2 text-[13px] text-warn">
-              <span>You are offline. Your message is kept.</span>
+              <span>{item.notSentReason === 'offline' ? 'You are offline. Your message is kept.' : 'Codoptic could not be reached. Your message is kept.'}</span>
               <button type="button" disabled={isRunning || !onRetryNotSent} onClick={() => onRetryNotSent?.(item.messageId)} className="inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Retry</button>
             </div>
           )}

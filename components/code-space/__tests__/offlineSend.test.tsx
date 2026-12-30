@@ -29,7 +29,30 @@ describe('a message sent while offline', () => {
       onNotSent,
     });
     expect(onNotSent).toHaveBeenCalledTimes(1);
+    expect(onNotSent).toHaveBeenCalledWith({ reason: 'unreachable' });
     expect(env.getSession().messages.map((message) => message.content)).not.toContain('⚠ Failed to fetch');
+    expect(env.lifecycle.failureRecorded).toBe(false);
+    expect(env.lifecycle.terminalSeen).toBe(true);
+  });
+
+  it('says the device is offline when the browser reports no network', async () => {
+    const env = makeEnv();
+    const onNotSent = vi.fn();
+    await executeRunStream({
+      lifecycle: env.lifecycle,
+      deps: env.deps,
+      state: env.state,
+      signal: new AbortController().signal,
+      openInitial: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+      openResume: async () => new Response(null, { status: 500 }),
+      getRunId: () => null,
+      readError: async () => 'unused',
+      isOffline: () => true,
+      onNotSent,
+    });
+    expect(onNotSent).toHaveBeenCalledWith({ reason: 'offline' });
   });
 });
 
@@ -44,14 +67,14 @@ describe('AgentPanel for a message that was not sent', () => {
     container = null;
   });
 
-  it('says you are offline and the message is kept, with one Retry for that message', () => {
+  it('says Codoptic could not be reached when the device is online, and keeps the message with one Retry', () => {
     const session: CodeSpaceAgentSession = {
       id: 'session-1',
       projectId: 'project-1',
       title: 'New conversation',
       status: 'blocked',
       mode: 'code',
-      messages: [{ id: 'u1', role: 'user', content: 'hello offline', createdAt: Date.now(), metadata: { notSent: true } }],
+      messages: [{ id: 'u1', role: 'user', content: 'hello offline', createdAt: Date.now(), metadata: { notSent: true, notSentReason: 'unreachable' } }],
       toolCalls: [],
       plan: [],
       clarifyingQuestions: [],
@@ -101,7 +124,8 @@ describe('AgentPanel for a message that was not sent', () => {
       );
     });
     expect(container.textContent).not.toContain('Failed to fetch');
-    expect(container.textContent).toContain('You are offline. Your message is kept.');
+    expect(container.textContent).toContain('Codoptic could not be reached. Your message is kept.');
+    expect(container.textContent).not.toContain('You are offline');
     const retry = Array.from(container.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Retry');
     expect(retry).toBeDefined();
     act(() => retry?.click());

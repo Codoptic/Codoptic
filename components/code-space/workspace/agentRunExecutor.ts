@@ -75,8 +75,11 @@ export interface ExecuteRunStreamParams {
   waitForWake?: (signal: AbortSignal) => Promise<void>;
   isOffline?: () => boolean;
   waitForOnline?: (signal: AbortSignal) => Promise<void>;
-  /** The first request failed before it reached the server (offline): the message is kept, not sent, and no run started. */
-  onNotSent?: () => void;
+  /**
+   * The first request failed before a run started: the message is kept, not sent. `offline` when the browser reports no
+   * network; `unreachable` when the browser is online but Codoptic's server could not be reached.
+   */
+  onNotSent?: (info: { reason: 'offline' | 'unreachable' }) => void;
 }
 
 /** Drives one agent/validation stream to completion: reconnect on drop, classify the ending, settle the run. */
@@ -161,8 +164,11 @@ export async function executeRunStream(params: ExecuteRunStreamParams): Promise<
       if (lifecycle.isCurrent()) lifecycle.failRun(params.abortedBuildMessage ?? labels.aborted);
     } else if (err instanceof Error && !params.getRunId() && isNetworkFailure(err)) {
       // No run was made, so nothing was sent: the message is kept for a Retry, with no error line and no second send.
-      params.onNotSent?.();
-      lifecycle.failRun('');
+      // The conversation is not left as failed or blocked: it is simply idle again.
+      const offline = (params.isOffline ?? (() => isOffline()))();
+      lifecycle.markTerminal();
+      params.onNotSent?.({ reason: offline ? 'offline' : 'unreachable' });
+      lifecycle.settleRun();
     } else if (err instanceof Error) {
       lifecycle.failRun(err.message);
     }

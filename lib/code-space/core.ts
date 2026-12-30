@@ -206,8 +206,12 @@ export interface CodeSpaceMessage {
     feedback?: ReplyFeedback;
     /** Up to three suggested next messages the finished reply named. Pressing one only fills the message box. */
     followUps?: string[];
-    /** The request never left this device (no network), so the agent did not get it. The person can retry it once. */
+    /** The request never reached the agent, so it was not sent. The person can retry it once. */
     notSent?: boolean;
+    /** `offline`: the browser has no network. `unreachable`: online, but Codoptic's server could not be reached. */
+    notSentReason?: 'offline' | 'unreachable';
+    /** What was sent with the request, kept so a retry sends the same thing again. */
+    retry?: { mentions: unknown[]; options: unknown };
   };
 }
 
