@@ -164,6 +164,18 @@ export function plainList(items: string[]): string {
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
 }
 
+/** From this many samples on one board, the reply names the group ("all six prices") rather than every value. */
+const GROUP_AT = 5;
+const NUMBER_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+
+/** "all six prices" when every value is money, else "all six figures". */
+function groupOf(items: string[]): string {
+  const count = items.length;
+  const word = count < NUMBER_WORDS.length ? NUMBER_WORDS[count] : String(count);
+  const money = items.every((i) => /^(A\$|AU\$|US\$|NZ\$|\$|£|€)/.test(i));
+  return `all ${word} ${money ? 'prices' : 'figures'}`;
+}
+
 /** The reply line that names the samples by board, in plain words. Empty when there are none. */
 export function samplesLine(samples: Sample[]): string {
   const boards = new Map<string, string[]>();
@@ -173,5 +185,6 @@ export function samplesLine(samples: Sample[]): string {
     boards.set(s.boardName, list);
   }
   if (boards.size === 0) return '';
-  return `Samples to replace: ${[...boards].map(([name, items]) => `${name}: ${plainList(items)}.`).join(' ')}`;
+  const named = [...boards].map(([name, items]) => `${name}: ${items.length >= GROUP_AT ? groupOf(items) : plainList(items)}.`);
+  return `Samples to replace: ${named.join(' ')}`;
 }

@@ -108,3 +108,11 @@ describe('the sample mark', () => {
     expect(ATTR_SET.has('data-sample')).toBe(true);
   });
 });
+
+describe('a board with many invented prices is named as a group', () => {
+  it('six invented prices on a price list are named as all six prices', () => {
+    const rows = ['$25', '$35', '$45', '$55', '$65', '$75'].map((p, i) => el(`p${i}`, p));
+    const line = samplesLine(inventedFacts(design([board('b1', 'Price list', rows)]), 'Kestrel Print Shop prices per 100'));
+    expect(line).toBe('Samples to replace: Price list: all six prices.');
+  });
+});
