@@ -24,7 +24,7 @@ export const SCALES: Record<ScaleKey, ScaleTable> = {
     heading: { size: 40, line: 1.2, face: 'body' },
     lead: { size: 30, line: 1.35, face: 'body' },
     body: { size: 22, line: 1.45, face: 'body' },
-    small: { size: 20, line: 1.4, face: 'body' },
+    small: { size: 22, line: 1.4, face: 'body' },
     label: { size: 20, line: 1.2, face: 'body', caps: true, tracking: 0.14 },
     figure: { size: 168, line: 1, face: 'display' },
     quote: { size: 56, line: 1.2, face: 'display' },

@@ -77,7 +77,7 @@ export const PRINT_LAYOUTS = [
       const pointList = points.length ? group('points', stack(12, { 'border-top': `${c.theme.weight.rule}px solid ${colour('line')}`, 'padding-top': px(16), 'margin-top': 'auto' }), points) : undefined;
       const main = col('main', [
         col('memo-head', [
-          c.text('title', 'title'),
+          c.text('title', 'hero'),
           c.text('section', 'heading', { colour: colour('accent') }),
           c.text('commentary', 'lead'),
         ], 22),

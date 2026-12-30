@@ -1,7 +1,7 @@
 /** Posters: 1080 by 1528, a tall print-style board with a strong title and one clear call to action. */
 import { colour, group, px, stack, words } from '../build';
 import type { BuildCtx } from '../types';
-import { bar, body, col, defineLayout, footer, line, root, withStyle } from './common';
+import { bar, body, col, defineLayout, footer, line, root } from './common';
 
 const button = (c: BuildCtx, name: string) => {
   const text = c.text(name, 'lead', { colour: colour('on-accent') });
@@ -128,7 +128,7 @@ export const POSTER_LAYOUTS = [
           c.text('title', 'heading'),
           c.text('lead', 'lead', { colour: colour('muted') }),
         ], { 'justify-content': 'center', gap: px(24) }),
-        withStyle(footer('foot', button(c, 'cta'), undefined), { 'padding-bottom': px(c.size.margin) }),
+        group('foot-wrap', { 'padding-bottom': px(c.size.margin) }, [footer('foot', button(c, 'cta'), undefined)]),
       ], { pad: [0, c.size.margin], justify: 'space-between', gap: c.size.gutter });
     },
   }),

@@ -89,7 +89,7 @@ export const SOCIAL_LAYOUTS = [
       ];
       if (key === 'wide') {
         return root(c, [
-          col('words', words, 14, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0' }),
+          col('words', words, 14, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `${px(c.size.margin)} ${px(c.size.gutter)} ${px(c.size.margin)} ${px(c.size.margin)}` }),
           picture ? group('visual', { flex: '0 0 46%', display: 'flex', 'min-height': '0' }, [picture]) : undefined,
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }

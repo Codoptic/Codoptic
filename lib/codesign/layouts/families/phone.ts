@@ -88,12 +88,12 @@ export const PHONE_LAYOUTS = [
     ],
     build(c) {
       const items = c.list('items', 'body', { colour: colour('ink') });
-      const rows = items.map((item, i) => group(`option-${i}`, { display: 'flex', 'align-items': 'center', padding: `${px(18)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'min-width': '0' }, [item]));
+      const rows = items.map((item, i) => group(`option-${i}`, { display: 'flex', 'align-items': 'center', padding: `${px(26)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'min-width': '0' }, [item]));
       return root(c, [
-        c.text('title', 'heading'),
-        group('options', stack(0), rows),
-        c.text('footnote', 'small', { colour: colour('muted') }),
-      ], { justify: 'flex-start', gap: 20 });
+        c.text('title', 'title'),
+        group('options', stack(0, { flex: '1 1 auto', 'justify-content': 'flex-start' }), rows),
+        group('foot-wrap', { 'margin-top': 'auto' }, [c.text('footnote', 'small', { colour: colour('muted') })]),
+      ], { justify: 'flex-start', gap: 24 });
     },
   }),
 
@@ -109,16 +109,16 @@ export const PHONE_LAYOUTS = [
     ],
     build(c) {
       const figures = c.figures('figures', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
-      const figureRow = figures.length ? group('figures', grid2(figures.length, c.size.gutter), figures.map((f) => withStyle(f, { padding: px(14), background: colour('surface'), 'border-radius': px(c.theme.radius.md) }))) : undefined;
+      const figureRow = figures.length ? group('figures', grid2(figures.length, c.size.gutter), figures.map((f) => withStyle(f, { padding: px(22), background: colour('surface'), 'border-radius': px(c.theme.radius.md) }))) : undefined;
       const items = c.list('items', 'body', { colour: colour('ink') });
-      const list = items.length ? group('items', stack(0), items.map((it, i) => group(`recent-${i}`, { padding: `${px(14)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }, [it]))) : undefined;
+      const list = items.length ? group('items', stack(0), items.map((it, i) => group(`recent-${i}`, { padding: `${px(22)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }, [it]))) : undefined;
       const tabs = c.list('tabs', 'label', { colour: colour('muted') });
       const tabBar = tabs.length ? group('tabs', { display: 'flex', 'justify-content': 'space-around', 'border-top': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding-top': px(12) }, tabs) : undefined;
       return root(c, [
         c.text('title', 'heading'),
         figureRow,
-        list ? group('list-wrap', { 'margin-top': px(28), display: 'flex', 'flex-direction': 'column' }, [list]) : undefined,
-        tabBar ? group('tabs-wrap', { 'margin-top': 'auto' }, [tabBar]) : undefined,
+        list ? group('list-wrap', { 'margin-top': px(28), display: 'flex', 'flex-direction': 'column', flex: '1 1 auto' }, [list]) : undefined,
+        tabBar ? group('tabs-wrap', { 'margin-top': px(16) }, [tabBar]) : undefined,
       ], { justify: 'flex-start', gap: 20 });
     },
   }),

@@ -33,7 +33,7 @@ export const WEB_LAYOUTS = [
         c.text('title', 'hero'),
         c.text('lead', 'lead', { colour: colour('muted') }),
         cta(c, 'cta'),
-      ], 28, { 'justify-content': 'center', flex: '1 1 0', 'min-width': '0' });
+      ], 28, { 'justify-content': 'center', 'align-items': 'flex-start', flex: '1 1 0', 'min-width': '0' });
       const visual = picture ? group('visual', { flex: '0 0 42%', display: 'flex', 'min-height': '0', height: px(SECTION_HEIGHT - c.size.margin * 2) }, [picture]) : undefined;
       return section(root(c, [line('body', [text, visual], c.size.gutter * 3, { 'align-items': 'center', flex: '1 1 auto' })], { justify: 'center' }));
     },
