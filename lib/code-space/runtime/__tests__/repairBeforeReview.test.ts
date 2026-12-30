@@ -5,6 +5,9 @@ import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import { AgentRuntime } from '../agentRuntime';
 
+// The model's replies here are a fixed list, with none for the question whether the person asked for a change. They did.
+vi.mock('@/lib/code-space/runtime/changeAsked', () => ({ changeJudge: () => ({ begin: () => {}, wanted: async () => true, answered: async () => false }) }));
+
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
   return {

@@ -8,6 +8,7 @@ import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
+import { changeJudge } from '../changeAsked';
 import { instructionPaths } from '../instructionLoader';
 import { refreshRunSkills, resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
@@ -531,6 +532,12 @@ async function runCode(
       signal,
     });
     return;
+  }
+  // A goal, an approved plan, a schedule and a run that goes on by itself all have work to do. For the rest, the words are asked about.
+  if (!goal && !buildPlanPath && !request.unattended && !ctx.goesOnByItself) {
+    const said = [...request.messages.slice(0, -1), { role: 'user' as const, content: prompt }]
+      .flatMap((item) => (item.role === 'user' || item.role === 'assistant' ? [{ role: item.role, content: item.content }] : []));
+    ctx.changeJudge = changeJudge(session, said, signal, (usage) => ctx.spendMeter?.record(usage));
   }
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {
