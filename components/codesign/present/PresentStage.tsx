@@ -21,7 +21,8 @@ import {
 } from './presentModel';
 
 const BEZEL = 24;
-const BUTTON = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-3 text-sm text-ink-100 hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40';
+/** The stage is dark in both themes, so a white slide always has a dark edge round it. */
+const BUTTON = 'inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg px-3 text-sm text-[#eceef2] hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#7aa2ff] disabled:opacity-40';
 
 /** The presentation of a design: slides with keys and clicks, a prototype that follows its links, or a web page at three widths. Escape always leaves. */
 export function PresentStage({ design, mode, assets, onExit }: { design: Design; mode: PresentMode; assets: Record<string, string>; onExit: () => void }) {
@@ -32,6 +33,27 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const [widthId, setWidthId] = useState<string>('desktop');
   const [, setStates] = useState<Record<string, string>>(() => ({ ...design.states }));
   const [box, setBox] = useState({ w: 0, h: 0 });
+  // The bars fade after two seconds without movement, a key or a focus, and come back on any of them.
+  const [awake, setAwake] = useState(true);
+  const [focusWithin, setFocusWithin] = useState(false);
+  const idleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wake = useCallback(() => {
+    setAwake(true);
+    if (idleTimer.current) clearTimeout(idleTimer.current);
+    idleTimer.current = setTimeout(() => setAwake(false), 2000);
+  }, []);
+  useEffect(() => {
+    idleTimer.current = setTimeout(() => setAwake(false), 2000);
+    const onMove = () => wake();
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('keydown', onMove);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('keydown', onMove);
+      if (idleTimer.current) clearTimeout(idleTimer.current);
+    };
+  }, [wake]);
+  const barsShown = awake || focusWithin;
   const stage = useRef<HTMLDivElement>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const link = useRef<FrameLink | null>(null);
@@ -44,7 +66,7 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const shownH = current?.h ?? 1;
   const framed = mode === 'prototype' && shownW <= DEVICE_FRAME_MAX_W;
   const pad = framed ? BEZEL * 2 : 0;
-  const scale = fitScale(shownW + pad, shownH + pad, Math.max(1, box.w - 32), Math.max(1, box.h - 96));
+  const scale = fitScale(shownW + pad, shownH + pad, Math.max(1, box.w), Math.max(1, box.h));
 
   // The frame's document changes only when the board does. A named state is sent to the frame, so the view keeps its place.
   const boardKey = current?.id ?? '';
@@ -186,40 +208,16 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const title = current?.name ?? design.title;
 
   return (
-    <section aria-label={`Presenting ${design.title}`} className="fixed inset-0 z-50 flex flex-col bg-ink-950 text-ink-100">
-      <div className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-        <div className="flex min-w-0 items-center gap-2">
-          {mode === 'prototype' && history.length > 0 ? (
-            <button type="button" className={BUTTON} onClick={() => { const back = goBack(history); setHistory(back.history); if (back.target) setBoardId(back.target); }}>
-              <ChevronLeft size={18} strokeWidth={1.8} aria-hidden />
-              Back
-            </button>
-          ) : null}
-          <span className="truncate font-medium">{design.title}</span>
-          <span className="truncate text-ink-400">{title}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          {mode === 'web' ? (
-            <div role="radiogroup" aria-label="Width" className="flex items-center gap-1">
-              {PRESENT_WIDTHS.map((w) => (
-                <label key={w.id} className={`${BUTTON} cursor-pointer ${widthId === w.id ? 'bg-white/15' : ''}`}>
-                  <input type="radio" name={`${liveId}-width`} value={w.id} checked={widthId === w.id} onChange={() => setWidthId(w.id)} className="sr-only" />
-                  <MonitorSmartphone size={16} strokeWidth={1.8} aria-hidden />
-                  {w.label}
-                </label>
-              ))}
-            </div>
-          ) : null}
-          {mode !== 'prototype' ? <button type="button" className={BUTTON} onClick={openNotes} aria-label="Open speaker notes (N)"><StickyNote size={16} strokeWidth={1.8} aria-hidden />Notes</button> : null}
-          <button type="button" className={BUTTON} onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)} aria-label="Full screen (F)"><Maximize2 size={16} strokeWidth={1.8} aria-hidden /></button>
-          <button type="button" className={BUTTON} onClick={exit} aria-label="Leave the presentation (Escape)"><X size={18} strokeWidth={1.8} aria-hidden />Leave</button>
-        </div>
-      </div>
-
-      <div ref={stage} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-4">
+    <section
+      aria-label={`Presenting ${design.title}`}
+      onFocus={() => { setFocusWithin(true); wake(); }}
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false); }}
+      className="fixed inset-0 z-50 overflow-hidden bg-[#0b0b0d] text-[#eceef2]"
+    >
+      <div ref={stage} className="absolute inset-0 flex items-center justify-center">
         {current ? (
           <div
-            className={framed ? 'rounded-[44px] border border-ink-600 bg-ink-700 shadow-2xl' : 'shadow-2xl'}
+            className={framed ? 'rounded-[44px] border border-[#3a3d46] bg-[#2a2c33] shadow-2xl' : 'shadow-2xl'}
             style={{ boxSizing: 'border-box', width: (shownW + pad) * scale, height: (shownH + pad) * scale, padding: framed ? BEZEL * scale : 0 }}
           >
             {/* The screen box is exactly the scaled size; the board inside is drawn at full size and scaled from its top-left corner. */}
@@ -239,18 +237,47 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
             </div>
           </div>
         ) : (
-          <p className="text-ink-300">This design has no boards to show.</p>
+          <p className="text-[#c9ccd4]">This design has no boards to show.</p>
         )}
       </div>
 
-      <div className="flex items-center gap-3 px-3 py-2 text-sm">
+      <div className={`absolute inset-x-0 top-0 flex items-center justify-between gap-3 bg-gradient-to-b from-black/80 to-transparent px-3 py-2 text-sm transition-opacity duration-300 ${barsShown ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+        <div className="flex min-w-0 items-center gap-2">
+          {mode === 'prototype' && history.length > 0 ? (
+            <button type="button" className={BUTTON} onClick={() => { const back = goBack(history); setHistory(back.history); if (back.target) setBoardId(back.target); }}>
+              <ChevronLeft size={18} strokeWidth={1.8} aria-hidden />
+              Back
+            </button>
+          ) : null}
+          <span className="truncate font-medium">{design.title}</span>
+          <span className="truncate text-[#9da2ad]">{title}</span>
+        </div>
+        <div className="flex items-center gap-1">
+          {mode === 'web' ? (
+            <div role="radiogroup" aria-label="Width" className="flex items-center gap-1">
+              {PRESENT_WIDTHS.map((w) => (
+                <label key={w.id} className={`${BUTTON} cursor-pointer ${widthId === w.id ? 'bg-white/15' : ''}`}>
+                  <input type="radio" name={`${liveId}-width`} value={w.id} checked={widthId === w.id} onChange={() => setWidthId(w.id)} className="sr-only" />
+                  <MonitorSmartphone size={16} strokeWidth={1.8} aria-hidden />
+                  {w.label}
+                </label>
+              ))}
+            </div>
+          ) : null}
+          {mode !== 'prototype' ? <button type="button" className={BUTTON} onClick={openNotes} aria-label="Open speaker notes (N)"><StickyNote size={16} strokeWidth={1.8} aria-hidden />Notes</button> : null}
+          <button type="button" className={BUTTON} onClick={() => void document.documentElement.requestFullscreen?.().catch(() => undefined)} aria-label="Full screen (F)"><Maximize2 size={16} strokeWidth={1.8} aria-hidden /></button>
+          <button type="button" className={BUTTON} onClick={exit} aria-label="Leave the presentation (Escape)"><X size={18} strokeWidth={1.8} aria-hidden />Leave</button>
+        </div>
+      </div>
+
+      <div className={`absolute inset-x-0 bottom-0 flex items-center gap-3 bg-gradient-to-t from-black/80 to-transparent px-3 py-2 text-sm transition-opacity duration-300 ${barsShown ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
         <button type="button" className={BUTTON} onClick={() => (mode === 'prototype' ? setBoardId(boards[Math.max(0, position - 1)]?.id ?? boardId) : step(-1))} disabled={position <= 0} aria-label="Previous board">
           <ChevronLeft size={18} strokeWidth={1.8} aria-hidden />
         </button>
         <div role="progressbar" aria-label="Progress" aria-valuemin={1} aria-valuemax={Math.max(1, total)} aria-valuenow={Math.max(0, position) + 1} aria-valuetext={progressText(Math.max(0, position), total)} className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/15">
-          <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${progress}%` }} />
+          <div className="h-full rounded-full bg-[#7aa2ff] transition-[width]" style={{ width: `${progress}%` }} />
         </div>
-        <span id={liveId} aria-live="polite" className="min-w-20 text-right tabular-nums text-ink-300">{progressText(Math.max(0, position), total)}</span>
+        <span id={liveId} aria-live="polite" className="min-w-20 text-right tabular-nums text-[#b9bdc7]">{progressText(Math.max(0, position), total)}</span>
         <button type="button" className={BUTTON} onClick={() => (mode === 'prototype' ? setBoardId(boards[Math.min(boards.length - 1, position + 1)]?.id ?? boardId) : step(1))} disabled={position >= total - 1} aria-label="Next board">
           <ChevronRight size={18} strokeWidth={1.8} aria-hidden />
         </button>

@@ -37,7 +37,7 @@ function PresentRoute({ id }: { id: string }) {
 
   if (failed) {
     return (
-      <main className="grid min-h-screen place-items-center bg-ink-950 p-6 text-center text-ink-100">
+      <main className="grid min-h-screen place-items-center bg-[#0b0b0d] p-6 text-center text-[#eceef2]">
         <div className="grid gap-3">
           <p role="alert" className="text-base">This design could not be opened for presenting.</p>
           <button type="button" onClick={() => router.push('/codesign')} className="min-h-11 rounded-lg border border-ink-700 px-4 text-sm">Back to designs</button>
@@ -45,7 +45,7 @@ function PresentRoute({ id }: { id: string }) {
       </main>
     );
   }
-  if (!design) return <main role="status" className="grid min-h-screen place-items-center bg-ink-950 text-sm text-ink-300">Getting the design ready…</main>;
+  if (!design) return <main role="status" className="grid min-h-screen place-items-center bg-[#0b0b0d] text-sm text-[#b9bdc7]">Getting the design ready…</main>;
   if (search.get('view') === 'notes') return <NotesView design={design} assets={assets} />;
   return <PresentStage design={design} mode={presentModeOf(design, search.get('mode') ?? undefined)} assets={assets} onExit={() => router.push(`/codesign/${id}`)} />;
 }
