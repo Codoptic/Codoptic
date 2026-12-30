@@ -64,7 +64,7 @@ export interface ReplyInput extends TurnChanges {
 export function turnReply(input: ReplyInput): string {
   const changed = input.made.length + input.changed.length > 0;
   const saved = input.saved ?? changed;
-  let text = input.broken ? completeSentences(input.text) : input.text.trim();
+  const text = input.broken ? completeSentences(input.text) : input.text.trim();
   // The model's own sample lines go, and any sentence that claims a save goes when nothing was saved.
   const own = sentencesOf(text).filter((s) => !OWN_SAMPLE_LINE.test(s) && (saved || !CLAIM.test(s))).join(' ');
   const parts: string[] = [];
