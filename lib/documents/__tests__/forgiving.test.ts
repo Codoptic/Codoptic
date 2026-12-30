@@ -92,4 +92,14 @@ describe('make_document takes what a small model sends, read as the names it mea
     const out = forgiveDocument(doc) as { pages: { newPage?: boolean }[] };
     expect(out.pages.map((p) => p.newPage)).toEqual([undefined, undefined, undefined, true]);
   });
+
+  it('reads a column format from its header and values when the model sets none', () => {
+    const doc = {
+      kind: 'sheet', title: 'Budget', theme: 'plain',
+      sheets: [{ name: 'Costs', columns: ['Item', 'Unit cost', 'Share', 'Quantity'], rows: [['Beds', 600, 0.25, 12], ['Tank', 2400, 0.5, 1]] }],
+    };
+    const out = forgiveDocument(doc) as { sheets: { columns: { header: string; format?: string }[] }[] };
+    const formats = Object.fromEntries(out.sheets[0].columns.map((c) => [c.header, c.format]));
+    expect(formats).toEqual({ Item: undefined, 'Unit cost': 'currency', Share: 'percent', Quantity: 'number' });
+  });
 });

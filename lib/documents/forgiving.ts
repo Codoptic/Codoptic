@@ -68,11 +68,27 @@ function forgiveCell(cell: unknown): unknown {
   return cell;
 }
 
+/** A format read from the header and the values: money words give currency, percent words or fractions give percent, other numbers give number. */
+function inferFormat(header: string, values: unknown[]): string | undefined {
+  const numbers = values.filter((v): v is number => typeof v === 'number');
+  if (numbers.length === 0) return undefined;
+  if (/cost|price|total|amount|budget|spend|fee|pay|\$|£|€|revenue/i.test(header)) return 'currency';
+  if (/%|percent|rate|share|ratio/i.test(header)) return 'percent';
+  return 'number';
+}
+
 function forgiveSheet(sheet: unknown, index = 0): unknown {
   if (!isObject(sheet)) return sheet;
   const out: Loose = { ...sheet };
   if (typeof sheet.name !== 'string' || !sheet.name.trim()) out.name = `Sheet${index + 1}`;
-  if (Array.isArray(sheet.columns)) out.columns = sheet.columns.map((c) => (typeof c === 'string' ? { header: c } : c));
+  if (Array.isArray(sheet.columns)) {
+    const rows = Array.isArray(sheet.rows) ? (sheet.rows as unknown[]) : [];
+    out.columns = sheet.columns.map((c, i) => {
+      const col: Loose = typeof c === 'string' ? { header: c } : { ...(c as Loose) };
+      if (!col.format) col.format = inferFormat(String(col.header ?? ''), rows.map((r) => (Array.isArray(r) ? r[i] : undefined)));
+      return col;
+    });
+  }
   if (Array.isArray(sheet.rows)) out.rows = sheet.rows.map((row) => (Array.isArray(row) ? row.map(forgiveCell) : row));
   return out;
 }
