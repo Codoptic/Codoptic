@@ -1,5 +1,5 @@
 import { processShared } from '@/lib/processShared';
-import { lookAtPullRequest, watchMainOnce, type MainDeps } from './watch';
+import { closeBreakIfFixed, lookAtPullRequest, watchMainOnce, type MainDeps } from './watch';
 import { advanceIssueRun, startIssueRun } from './runIssue';
 import { decideStart } from './intake';
 import { listLedger, updateLedger, type LedgerEntry } from './ledger';
@@ -91,6 +91,7 @@ export async function lookAtProject(file: DeliveryFile, deps: LoopDeps): Promise
     for (const entry of await listLedger(root)) {
       if (entry.state === 'pr_open') await lookAtPullRequest(root, entry, deps, file.settings.watchMain);
       if (file.settings.watchMain && entry.state === 'merged') await watchMainOnce(root, file.projectName, entry, deps);
+      if (entry.kind === 'break' && entry.state === 'broken') await closeBreakIfFixed(root, entry, deps);
     }
     state.gaps.set(root, { ...(state.gaps.get(root) ?? gap), nextWatchAt: now + WATCH_POLL_MS });
   }

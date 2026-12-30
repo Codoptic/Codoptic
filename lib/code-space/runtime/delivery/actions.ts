@@ -1,7 +1,7 @@
 import { readDeliveryFile } from './settings';
 import { listLedger, type LedgerEntry } from './ledger';
 import { openIssuePullRequest } from './runIssue';
-import { startRepair, breakKeyOf } from './watch';
+import { startRepair, breakKeyOf, repairKeyOf } from './watch';
 import { realLoopDeps } from './production';
 
 /**
@@ -25,13 +25,15 @@ export async function approveOpen(projectRoot: string, key: string, mode: 'revie
 export async function startFixForBreak(projectRoot: string, key: string): Promise<Outcome<{ runKey: string }>> {
   const file = await readDeliveryFile(projectRoot);
   if (!file) return { ok: false, status: 404, error: 'Start work from issues is not set up for this project.' };
-  const brk = (await listLedger(projectRoot)).find((item) => item.key === key && item.kind === 'break');
+  // A break waiting for the person, or a repair that failed and may be tried again.
+  const brk = (await listLedger(projectRoot)).find((item) => item.key === key && (item.kind === 'break' || (item.kind === 'repair' && item.state === 'failed')));
   if (!brk || !brk.brokenCheck || !brk.brokenFirstBad || !brk.brokenLastGood) return { ok: false, status: 404, error: 'That break is not in the list.' };
-  if (brk.key !== breakKeyOf(brk.brokenCheck, brk.brokenFirstBad)) return { ok: false, status: 409, error: 'That break record does not match its commit.' };
+  const expected = brk.kind === 'break' ? breakKeyOf(brk.brokenCheck, brk.brokenFirstBad) : repairKeyOf(brk.brokenCheck, brk.brokenFirstBad);
+  if (brk.key !== expected) return { ok: false, status: 409, error: 'That break record does not match its commit.' };
   const started = await startRepair(
     projectRoot,
     file.projectName,
-    { check: brk.brokenCheck, lastGood: brk.brokenLastGood, firstBad: brk.brokenFirstBad, issue: brk.issue, url: brk.url, kind: 'fix', culpritOurs: false },
+    { check: brk.brokenCheck, lastGood: brk.brokenLastGood, firstBad: brk.brokenFirstBad, issue: brk.issue, url: brk.url, kind: 'fix', culpritOurs: brk.culpritOurs === true, retryFailed: true },
     realLoopDeps(),
   );
   if (!started) return { ok: false, status: 409, error: 'A fix for this break has already started.' };

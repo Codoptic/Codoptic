@@ -13,6 +13,7 @@ const ACTION_WORDS: Record<DeliveryLine['action'], string> = {
   open_draft: 'Open as draft',
   retry: 'Add the label again to retry',
   start_fix: 'Start a fix',
+  retry_fix: 'Try the fix again',
   none: '',
 };
 
@@ -126,9 +127,9 @@ export function DeliveryBoard({ projects }: { projects: ProjectChoice[] }) {
                         <Button disabled={busy} onClick={() => void act(view, line, 'review')}>Open for review</Button>
                         <Button disabled={busy} onClick={() => void act(view, line, 'draft')}>Open as draft</Button>
                       </div>
-                    ) : line.action === 'start_fix' ? (
+                    ) : line.action === 'start_fix' || line.action === 'retry_fix' ? (
                       <div className="flex flex-wrap gap-2">
-                        <Button disabled={busy} onClick={() => void startFix(view, line)}>{ACTION_WORDS.start_fix}</Button>
+                        <Button disabled={busy} onClick={() => void startFix(view, line)}>{ACTION_WORDS[line.action === 'retry_fix' ? 'retry_fix' : 'start_fix']}</Button>
                       </div>
                     ) : line.action === 'retry' ? (
                       <p className="text-xs text-neutral-600">{ACTION_WORDS.retry}</p>

@@ -21,6 +21,17 @@ describe('the one-place page', () => {
     expect(line.waitingFor).toContain('nothing is merged');
   });
 
+  it('a failed repair of main offers Try the fix again; a closed break says main is healthy again', () => {
+    const failedRepair = entry('failed', { kind: 'repair', reason: 'The copy could not be made' });
+    expect(lineFor(failedRepair)).toMatchObject({ action: 'retry_fix', needsYou: true });
+    const closed = entry('closed', { kind: 'break', reason: '"test" passes again on M3, so this break is closed.' });
+    const line = lineFor(closed);
+    expect(line.current).toBe('Healthy');
+    expect(line.done).toEqual(['Issue', 'Working', 'Pull request', 'Merged']);
+    expect(line.waitingFor).toContain('passes again on M3');
+    expect(line.action).toBe('none');
+  });
+
   it('a failed or interrupted run offers a retry, a skipped one offers none', () => {
     expect(lineFor(entry('failed')).action).toBe('retry');
     expect(lineFor(entry('interrupted')).action).toBe('retry');

@@ -83,10 +83,13 @@ export async function updateLedger(projectRoot: string, key: string, change: (cu
  * Adds a start only if no start for this key exists. Returns false when one does, so two looks at once cannot start two runs.
  * Also refuses while a run for the same issue is still going.
  */
-export async function claimStart(projectRoot: string, entry: LedgerEntry, options: { sameIssueCheck?: boolean } = {}): Promise<{ ok: true } | { ok: false; why: string }> {
+export async function claimStart(projectRoot: string, entry: LedgerEntry, options: { sameIssueCheck?: boolean; replaceFailed?: boolean } = {}): Promise<{ ok: true } | { ok: false; why: string }> {
   return withFileLock(ledgerFile(projectRoot), async () => {
-    const entries = await readAll(projectRoot);
-    if (entries.some((existing) => existing.key === entry.key)) return { ok: false as const, why: 'already started' };
+    let entries = await readAll(projectRoot);
+    const same = entries.find((existing) => existing.key === entry.key);
+    // A person may start a failed repair again from the page; the failed record is replaced, nothing else is.
+    if (same && !(options.replaceFailed && same.state === 'failed')) return { ok: false as const, why: 'already started' };
+    if (same) entries = entries.filter((existing) => existing.key !== entry.key);
     // A repair of main may come while an earlier run for the same issue is still going: each break has its own record.
     if (options.sameIssueCheck !== false && entries.some((existing) => existing.issue === entry.issue && RUN_LIVE.has(existing.state))) return { ok: false as const, why: 'an earlier run for this issue is still going' };
     entries.push(entry);

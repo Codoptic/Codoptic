@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { checkLine, PROOF_END, PROOF_START, proofSection, withProof } from '../proof';
 import { diagnoseMain, chooseRepair, type MainRun } from '../watchMain';
-import { lookAtPullRequest, startRepair, watchMainOnce, type MainDeps } from '../watch';
+import { closeBreakIfFixed, lookAtPullRequest, startRepair, watchMainOnce, type MainDeps } from '../watch';
 import { listLedger, updateLedger, type LedgerEntry } from '../ledger';
 
 let stateDir: string;
@@ -198,6 +198,38 @@ describe('watching main', () => {
     const second = await startRepair(projectRoot, 'app', { check: 'test', lastGood: 'M1', firstBad: 'M2', issue: 5, url: 'u', kind: 'fix', culpritOurs: false }, deps);
     expect(first).not.toBeNull();
     expect(second).toBeNull();
+    expect(starts).toHaveLength(1);
+  });
+
+  it('a break closes once the check passes again on a later default-branch commit, and the ledger records it', async () => {
+    const now = { t: 5_000 };
+    const runs = [run('test', 'M0', 'success', 1), run('test', 'M1', 'success', 2), run('test', 'M2', 'failure', 3)];
+    const deps = mainDeps(now, runs, ['M2', 'M1', 'M0'], [], []);
+    const entry = await updateLedger(projectRoot, 'issue#5:2', () => merged({ mergedSha: 'M1', parentSha: 'M0' }));
+    await watchMainOnce(projectRoot, 'app', entry, deps);
+    const brk = (await listLedger(projectRoot)).find((item) => item.kind === 'break')!;
+    // Still failing on the newest commit: the break stays open.
+    const stillBad = await closeBreakIfFixed(projectRoot, brk, mainDeps(now, [...runs, run('test', 'M3', 'failure', 4)], ['M3', 'M2', 'M1', 'M0'], [], []));
+    expect(stillBad.state).toBe('broken');
+    // Passes again on M3, a later commit: closed, and the ledger says so.
+    const fixed = await closeBreakIfFixed(projectRoot, brk, mainDeps(now, [...runs, run('test', 'M3', 'success', 4)], ['M3', 'M2', 'M1', 'M0'], [], []));
+    expect(fixed).toMatchObject({ state: 'closed' });
+    expect(fixed.reason).toContain('passes again on M3');
+    expect((await listLedger(projectRoot)).find((item) => item.key === brk.key)).toMatchObject({ state: 'closed' });
+  });
+
+  it('a failed repair can be started again from the page, and not otherwise', async () => {
+    const now = { t: 5_000 };
+    const runs = [run('test', 'M0', 'success', 1), run('test', 'M1', 'success', 2), run('test', 'M2', 'failure', 3)];
+    const starts: Array<{ prompt: string; cwd: string }> = [];
+    const deps = mainDeps(now, runs, ['M2', 'M1', 'M0'], starts, []);
+    const input = { check: 'test', lastGood: 'M1', firstBad: 'M2', issue: 5, url: 'u', kind: 'fix' as const, culpritOurs: false };
+    const failedCopy = { ...deps, copy: async () => ({ ok: false as const, why: 'the copy could not be made' }) };
+    const failed = await startRepair(projectRoot, 'app', input, failedCopy);
+    expect(failed).toMatchObject({ state: 'failed' });
+    expect(await startRepair(projectRoot, 'app', input, deps)).toBeNull();
+    const again = await startRepair(projectRoot, 'app', { ...input, retryFailed: true }, deps);
+    expect(again).toMatchObject({ state: 'working' });
     expect(starts).toHaveLength(1);
   });
 

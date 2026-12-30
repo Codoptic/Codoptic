@@ -1,5 +1,5 @@
 import { claimStart, updateLedger, type LedgerEntry } from './ledger';
-import { diagnoseMain, chooseRepair, WATCH_MS, type MainRun } from './watchMain';
+import { diagnoseMain, chooseRepair, FAILING, WATCH_MS, type MainRun } from './watchMain';
 import { launchRun, repairPrompt, type DeliveryDeps } from './runIssue';
 
 /**
@@ -44,7 +44,7 @@ export async function lookAtPullRequest(projectRoot: string, entry: LedgerEntry,
 }
 
 /** Starts the fix or revert for a break, once: the record is claimed before the copy is made. Null when it already exists. */
-export function startRepair(projectRoot: string, projectName: string, input: { check: string; lastGood: string; firstBad: string; issue: number; url: string; kind: 'fix' | 'revert'; culpritOurs: boolean }, deps: DeliveryDeps) {
+export function startRepair(projectRoot: string, projectName: string, input: { check: string; lastGood: string; firstBad: string; issue: number; url: string; kind: 'fix' | 'revert'; culpritOurs: boolean; retryFailed?: boolean }, deps: DeliveryDeps) {
   return launchRun(
     projectRoot,
     projectName,
@@ -55,11 +55,31 @@ export function startRepair(projectRoot: string, projectName: string, input: { c
       url: input.url,
       kind: 'repair',
       sameIssueCheck: false,
+      retryFailed: input.retryFailed,
       extra: { brokenCheck: input.check, brokenLastGood: input.lastGood, brokenFirstBad: input.firstBad, culpritOurs: input.culpritOurs },
       prompt: () => repairPrompt({ check: input.check, lastGood: input.lastGood, firstBad: input.firstBad, kind: input.kind }),
     },
     deps,
   );
+}
+
+/**
+ * A break closes once its check passes again on a later commit of the default branch: the newest commit that ran the check
+ * after the break must have a passing run and no failing one. The ledger records the close.
+ */
+export async function closeBreakIfFixed(projectRoot: string, entry: LedgerEntry, deps: MainDeps): Promise<LedgerEntry> {
+  if (entry.kind !== 'break' || entry.state !== 'broken' || !entry.brokenCheck || !entry.brokenFirstBad) return entry;
+  const view = await deps.mainView(projectRoot);
+  if (!view.ok) return entry;
+  const badAt = view.commits.indexOf(entry.brokenFirstBad);
+  if (badAt <= 0) return entry;
+  const check = entry.brokenCheck;
+  const newer = view.commits.slice(0, badAt);
+  const at = newer.find((sha) => view.runs.some((run) => run.name === check && run.sha === sha && (run.conclusion === 'success' || FAILING.has(run.conclusion))));
+  if (!at) return entry;
+  const atSha = view.runs.filter((run) => run.name === check && run.sha === at);
+  if (atSha.some((run) => FAILING.has(run.conclusion)) || !atSha.some((run) => run.conclusion === 'success')) return entry;
+  return set(projectRoot, entry.key, deps, { state: 'closed', reason: `"${check}" passes again on ${at.slice(0, 7)}, so this break is closed.` });
 }
 
 /** One look at main for a merged entry: healthy once the watch ends clean, or a break recorded once and acted on as it is owned. */

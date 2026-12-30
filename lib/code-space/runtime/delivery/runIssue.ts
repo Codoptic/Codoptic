@@ -69,6 +69,8 @@ export interface RunSpec {
   prompt: (branch: string) => string;
   /** Repairs of main may come while an earlier run for the same issue is still going. */
   sameIssueCheck?: boolean;
+  /** A person asked again for a repair that failed: its failed record is replaced. */
+  retryFailed?: boolean;
   extra?: Partial<LedgerEntry>;
 }
 
@@ -76,7 +78,7 @@ export async function launchRun(projectRoot: string, projectName: string, spec: 
   const claimed = await claimStart(
     projectRoot,
     { key: spec.key, issue: spec.issue, title: spec.title.slice(0, 300), url: spec.url, state: 'starting', kind: spec.kind, reason: 'Starting a run in its own copy.', startedAt: deps.now(), updatedAt: deps.now(), ...spec.extra },
-    { sameIssueCheck: spec.sameIssueCheck },
+    { sameIssueCheck: spec.sameIssueCheck, replaceFailed: spec.retryFailed },
   );
   if (!claimed.ok) return null;
   const set = (change: Partial<LedgerEntry>) => updateLedger(projectRoot, spec.key, (current) => ({ ...(current as LedgerEntry), ...change, updatedAt: deps.now() }));

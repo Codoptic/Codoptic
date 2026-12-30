@@ -7,7 +7,7 @@ import type { LedgerEntry, Lifecycle } from './ledger';
 export const STAGES = ['Issue', 'Working', 'Pull request', 'Merged', 'Healthy'] as const;
 export type Stage = (typeof STAGES)[number];
 
-export type NextAction = 'open_review' | 'open_draft' | 'retry' | 'start_fix' | 'none';
+export type NextAction = 'open_review' | 'open_draft' | 'retry' | 'retry_fix' | 'start_fix' | 'none';
 
 export interface DeliveryLine {
   key: string;
@@ -41,9 +41,15 @@ const STAGE_OF: Partial<Record<Lifecycle, { done: Stage[]; current: Stage | null
 };
 
 export function lineFor(entry: LedgerEntry): DeliveryLine {
-  const stage = STAGE_OF[entry.state] ?? { done: [], current: null, waiting: entry.reason, action: 'none' as const, needsYou: false };
-  // A break from someone else's commit: nothing started, and the person may start a fix from here.
-  const action: NextAction = entry.kind === 'break' && entry.culpritOurs === false && entry.state === 'broken' ? 'start_fix' : stage.action;
+  // A closed break: main passes again, so the item is at Healthy.
+  const fallback: { done: Stage[]; current: Stage | null; waiting: string; action: NextAction; needsYou: boolean } = { done: [], current: null, waiting: entry.reason, action: 'none', needsYou: false };
+  const stage = entry.kind === 'break' && entry.state === 'closed'
+    ? { done: ['Issue', 'Working', 'Pull request', 'Merged'] as Stage[], current: 'Healthy' as Stage, waiting: 'Main is healthy again', action: 'none' as NextAction, needsYou: false }
+    : STAGE_OF[entry.state] ?? fallback;
+  // A break from someone else's commit: nothing started, and the person may start a fix from here. A failed repair of main may be tried again.
+  const action: NextAction = entry.kind === 'break' && entry.culpritOurs === false && entry.state === 'broken'
+    ? 'start_fix'
+    : entry.kind === 'repair' && entry.state === 'failed' ? 'retry_fix' : stage.action;
   return {
     key: entry.key,
     issue: entry.issue,
