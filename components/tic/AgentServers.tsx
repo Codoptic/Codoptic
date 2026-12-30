@@ -18,7 +18,7 @@ export function AgentServers({ ticId, current, connections, live, act }: { ticId
     setSaving(false);
   };
   return (
-    <section aria-labelledby="agent-servers" className="space-y-2">
+    <section aria-labelledby="agent-servers" className="space-y-2 pb-2">
       <h4 id="agent-servers" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Servers and plugins it may use</h4>
       {connections.length === 0 ? (
         <p className="text-[14px] leading-6 text-ink-300">None on your list yet. Connect one under Connections below.</p>
