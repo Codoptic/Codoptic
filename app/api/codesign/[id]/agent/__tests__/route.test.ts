@@ -21,4 +21,9 @@ describe('the design turn route', () => {
   it('refuses fields it does not know, so a typo cannot change the model call', async () => {
     expect((await request({ message: 'Hello', modle: 'other' })).status).toBe(400);
   });
+
+  it('refuses more than three attachments before any model call', async () => {
+    const pic = { name: 'a.png', data: 'iVBORw0KGgo=' };
+    expect((await request({ message: 'Hello', attachments: [pic, pic, pic, pic] })).status).toBe(400);
+  });
 });
