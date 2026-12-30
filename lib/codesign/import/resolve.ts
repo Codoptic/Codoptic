@@ -109,7 +109,10 @@ const RESOLVE_IN_PAGE = `(args) => {
       if (n === 'style' || n === 'class' || n === 'id' || n.startsWith('on')) continue;
       attrs.push(' ' + n + '="' + esc(a.value) + '"');
     }
-    const style = declare(cs, tag);
+    // Text that wraps needs its own height: a fixed height from this layout would make the next block overlap it.
+    const textOnly = Array.from(node.children).every((c) => c.nodeType !== 1);
+    let style = declare(cs, tag);
+    if (textOnly) style = style.split(';').filter((d) => !/^(height|min-height|max-height):/.test(d)).join(';');
     attrs.push(' style="' + esc(style) + '"');
     if (VOID.has(tag)) return '<' + tag + attrs.join('') + '>';
     const before = pseudo(node, '::before');

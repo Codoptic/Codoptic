@@ -68,6 +68,14 @@ const cases: Array<{ name: string; w: number; h: number; html: string }> = [
   },
 ];
 
+describe('text keeps room to wrap (item 1)', () => {
+  it('writes no fixed height on a paragraph of words, so a wrapped line cannot run into the next block', async () => {
+    const r = await resolvePage('<p style="width:200px;font-size:20px">A long paragraph of words that wraps across several lines inside a narrow column.</p><p>Next</p>', { w: 400, h: 300 });
+    expect(r.html).not.toMatch(/<p style="[^"]*height:/);
+    expect(r.html).toMatch(/width:200px/);
+  }, 60_000);
+});
+
 describe('a model page keeps its look on the board (item 1)', () => {
   let browser: Browser | undefined;
   afterAll(async () => {
