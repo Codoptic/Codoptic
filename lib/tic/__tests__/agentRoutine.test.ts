@@ -7,7 +7,7 @@ import { dropAgent, putAgent, timingFor } from '../agents/agentRoutine';
 import { listRoutines } from '../routines';
 import { listTics, saveTic } from '../store';
 
-const spec = (over: Partial<AgentSpec> = {}): AgentSpec => {
+const spec = (over: Partial<AgentSpec & { paused: boolean }> = {}): AgentSpec & { paused?: boolean } => {
   const { name: _n, ...rest } = blankAgent({ name: 'x', purpose: 'Send the weekly numbers', instructions: 'Send the weekly numbers to the two people.', tools: ['gmail_send'], sendsTo: ['sam@example.com'], limits: { minutes: 5, steps: 10, sendsPerDay: 1 } });
   return { ...rest, ...over };
 };

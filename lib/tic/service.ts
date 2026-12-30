@@ -14,6 +14,7 @@ import { imageTools } from './tools/image';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { agentTools } from './tools/agents';
+import { allAgentCards, type AgentCard } from './agents/agentView';
 import { connectServerTools } from './tools/connectServer';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
@@ -633,6 +634,8 @@ export async function ticUsage(ticId: string, now = new Date()): Promise<TicUsag
 
 export interface TicView {
   tics: TicProfile[];
+  /** Every agent on the person's Tics: its plain summary, schedule, agreement and what it did. */
+  agents: AgentCard[];
   tic: TicProfile;
   entries: ViewEntry[];
   /** The person's saved how-tos, oldest first. */
@@ -697,7 +700,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics, agents: await allAgentCards(knownToolNames()), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation

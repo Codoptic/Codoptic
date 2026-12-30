@@ -11,7 +11,7 @@ import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearse, type RehearsalRunner } from '../agents/rehearsal';
 import { listTics, newId, saveTic } from '../store';
-import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
+import { object, text, type TicTool, type ToolOutcome } from '../tool';
 import type { TicProfile } from '../types';
 
 export interface AgentToolDeps {

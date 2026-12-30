@@ -1,0 +1,42 @@
+/**
+ * The screen's actions on an agent: pause and resume, take the agreement back, import a file (after the person has seen
+ * its review), and remove the agent. Each one reuses the store and routine functions; none sends anything.
+ */
+import { listTics, saveTic } from '../store';
+import { putAgent, dropAgent } from './agentRoutine';
+import { importAgent, type ImportReview } from './shareAgent';
+import { loadGrants, revokeGrant, saveGrants } from './grants';
+
+export async function setAgentPaused(ticId: string, paused: boolean): Promise<void> {
+  const tic = (await listTics()).find((item) => item.id === ticId);
+  if (!tic?.agent) throw new Error('That Tic has no agent.');
+  const spec: Partial<NonNullable<typeof tic.agent>> = { ...tic.agent };
+  delete spec.paused;
+  delete spec.routineId;
+  await putAgent(ticId, { ...(spec as Omit<NonNullable<typeof tic.agent>, 'paused' | 'routineId'>), paused });
+}
+
+/** Takes every agreed send back at once. Nothing is sent under the agreement after this. */
+export async function takeBackAgreement(ticId: string, now = Date.now()): Promise<number> {
+  const grants = await loadGrants(ticId);
+  const active = grants.filter((grant) => grant.revokedAt === undefined);
+  await saveGrants(ticId, grants.map((grant) => revokeGrant(grant, now)));
+  return active.length;
+}
+
+/** Makes a Tic from an agent file. The file's own grant is never used: the agent starts paused, with nothing agreed. */
+export async function importAgentFile(text: string, acknowledged: boolean): Promise<{ ok: true; review: ImportReview; tic: string } | { ok: false; reason: string }> {
+  const outcome = importAgent(text);
+  if (!outcome.ok) return { ok: false, reason: outcome.reason };
+  if (outcome.review.flags.length && !acknowledged) return { ok: false, reason: 'Read the lines flagged in the review first, then confirm.' };
+  const taken = new Set((await listTics()).map((tic) => tic.name.toLowerCase()));
+  let name = outcome.review.agent.name;
+  for (let n = 2; taken.has(name.toLowerCase()); n += 1) name = `${outcome.review.agent.name.slice(0, 70)} ${n}`;
+  const tic = await saveTic({ name, colour: 'violet', about: outcome.review.agent.purpose });
+  const { name: _name, ...spec } = outcome.review.agent;
+  // The file's recipients are what it asks for. They stay a request: no grant is made, and it starts paused.
+  await putAgent(tic.id, { ...spec, paused: true });
+  return { ok: true, review: outcome.review, tic: tic.id };
+}
+
+export { dropAgent };
