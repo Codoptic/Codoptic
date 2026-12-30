@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
-import { escapeSlack, slackText, splitSlack } from '@/lib/outbound/slack';
+import { escapeSlack, slackBlocks, slackText, SLACK_PIECE_LIMIT, splitSlack } from '@/lib/outbound/slack';
 import { ask, answer as answerApproval } from '../service';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
@@ -403,9 +403,22 @@ async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<bo
 /** What became of one post: its timestamp, refused by Slack, or not sent at all because Slack was switched off in the meantime. */
 type Posted = { kind: 'sent'; ts?: string } | { kind: 'failed' } | { kind: 'gated' };
 
+/** Errors that a plain resend would not fix: a slow-down (paced, not retried here) and a token that is missing or refused. */
+const NO_PLAIN_RESEND = new Set(['ratelimited', 'not_authed', 'invalid_auth', 'token_revoked', 'token_expired', 'account_inactive', 'missing_token']);
+
+/**
+ * A message with blocks that Slack does not take (for any reason but a slow-down or a missing token) is sent once more with the
+ * same text and no blocks, so its words still arrive. The text is the plain form, so nothing is lost.
+ */
+async function withPlainFallback(attempt: (withBlocks: boolean) => Promise<ApiReply | null>, hasBlocks: boolean): Promise<ApiReply | null> {
+  const first = await attempt(hasBlocks);
+  if (!hasBlocks || first?.ok || (first && NO_PLAIN_RESEND.has(first.error))) return first;
+  return attempt(false);
+}
+
 async function postOutcome(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<Posted> {
   if (!(await pace(deps, ticId, channel))) return { kind: 'gated' };
-  const reply = await callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null);
+  const reply = await withPlainFallback((withBlocks) => callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(withBlocks && extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null), !!extra.blocks);
   return reply?.ok ? { kind: 'sent', ts: asText(reply.data.ts) } : { kind: 'failed' };
 }
 
@@ -416,7 +429,7 @@ async function post(deps: SlackDeps, token: string, ticId: string, channel: stri
 
 async function update(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
   if (!(await pace(deps, ticId, channel))) return false;
-  const reply = await callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(blocks ? { blocks } : {}) }).catch(() => null);
+  const reply = await withPlainFallback((withBlocks) => callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(withBlocks && blocks ? { blocks } : {}) }).catch(() => null), !!blocks);
   return !!reply?.ok;
 }
 
@@ -458,10 +471,13 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
       }
       continue;
     }
-    for (const chunk of splitSlack(slackText(piece.source))) {
-      if (first && (await update(deps, token, ticId, channel, first, chunk))) { first = undefined; sentAny = true; continue; }
+    // A piece with a table goes as Slack's table block when it fits; its plain text is still sent with it as the fallback.
+    const whole = slackText(piece.source);
+    const native = whole.length <= SLACK_PIECE_LIMIT ? slackBlocks(piece.source) : null;
+    for (const chunk of native ? [whole] : splitSlack(whole)) {
+      if (first && (await update(deps, token, ticId, channel, first, chunk, native ?? undefined))) { first = undefined; sentAny = true; continue; }
       first = undefined;
-      const posted = await postOutcome(deps, token, ticId, channel, chunk, threadExtra);
+      const posted = await postOutcome(deps, token, ticId, channel, chunk, native ? { ...threadExtra, blocks: native } : threadExtra);
       if (posted.kind === 'gated') return;
       if (posted.kind === 'failed') return stopped();
       sentAny = true;
@@ -472,19 +488,24 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
 
 /** A picture by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
 async function sharePicture(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, png: Buffer): Promise<boolean> {
+  return shareFile(deps, token, channel, threadTs, png, 'diagram.png', 'Diagram', 'image/png');
+}
+
+/** A file by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
+async function shareFile(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, bytes: Buffer, filename: string, title: string, mime: string): Promise<boolean> {
   if (deps.gate && !(await deps.gate())) return false;
-  const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename: 'diagram.png', length: png.length }).catch(() => null);
+  const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename, length: bytes.length }).catch(() => null);
   const uploadUrl = started?.ok ? asText(started.data.upload_url) : undefined;
   const fileId = started?.ok ? asText(started.data.file_id) : undefined;
   if (!uploadUrl || !fileId) return false;
   if (deps.gate && !(await deps.gate())) return false;
-  const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': 'image/png' }, body: new Uint8Array(png) })
+  const sent = await deps.fetch(uploadUrl, { method: 'POST', headers: { 'content-type': mime }, body: new Uint8Array(bytes) })
     .then((response) => response.ok)
     .catch(() => false);
   if (!sent) return false;
   if (deps.gate && !(await deps.gate())) return false;
   const shared = await callWithRetry(deps, token, 'files.completeUploadExternal', {
-    files: [{ id: fileId, title: 'Diagram' }],
+    files: [{ id: fileId, title }],
     channel_id: channel,
     ...(threadTs ? { thread_ts: threadTs } : {}),
   }).catch(() => null);
@@ -760,6 +781,12 @@ async function handleEvent(ticId: string, token: string, payload: EventsPayload,
   });
 }
 
+/** Whether an approval is settled: answered, lapsed, or no longer there. One still waiting keeps its buttons. */
+async function approvalSettled(ticId: string, approvalId: string, now: number): Promise<boolean> {
+  const item = (await readState(ticId)).approvals.find((approval) => approval.id === approvalId);
+  return !item || item.status !== 'waiting' || item.expiresAt <= now;
+}
+
 async function handleInteractive(ticId: string, token: string, payload: InteractivePayload, deps: SlackDeps): Promise<void> {
   const settings = await readSettings(ticId);
   const slack = settings.slack;
@@ -777,8 +804,10 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
     const learned = deps.learned ?? { keep: keepLearned, forget: forgetLearned };
     const outcome = await (keep ? learned.keep(ticId, factId) : learned.forget(ticId, factId)).then(
       () => (keep ? 'Kept.' : 'Forgotten.'),
-      (error: unknown) => (error instanceof Error ? error.message : 'It could not be done.'),
+      () => null,
     );
+    // Only a fact that was really kept or forgotten loses its buttons; a failed try keeps them, so it can be pressed again.
+    if (!outcome) return;
     // Updated in place: the buttons go, so the fact cannot be answered twice.
     const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
     await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
@@ -790,6 +819,11 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
   if (answered.has(approvalId)) return;
   answered.add(approvalId);
   const result = await deps.answer(ticId, approvalId, match[2] === 'y', false, 'slack');
+  // The buttons go only when the approval is settled. A paused or failed answer leaves it waiting, so it may be pressed again.
+  if (!result.ok && !(await approvalSettled(ticId, approvalId, deps.now()))) {
+    answered.delete(approvalId);
+    return;
+  }
   const outcome = result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That is no longer waiting.');
   // Updated in place: the buttons go, so the answer cannot be given twice.
   const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
@@ -931,4 +965,14 @@ function runConnection(ticId: string, socket: SocketLike, botToken: string, deps
       }
     });
   });
+}
+
+/** A checked file to the owner's direct message, by Slack's current upload flow. */
+export async function sendFileToOwnerSlack(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<SlackDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings] = await Promise.all([deps.keychain.get(SLACK_BOT_ACCOUNT), readSettings(ticId)]);
+  if (!token || !settings.slack?.userId) return false;
+  const channel = await directChannel(deps, token, ticId);
+  if (!channel) return false;
+  return shareFile(deps, token, channel, undefined, file.bytes, file.file.name, file.file.name, file.mime);
 }

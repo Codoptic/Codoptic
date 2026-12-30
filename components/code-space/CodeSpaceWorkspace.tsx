@@ -71,6 +71,8 @@ import type { AgentChoice } from './agentChoice';
 import { groupConversations } from './sidebarGroups';
 import { FileTree } from './FileTree';
 import { ChangesPane, fileChanges } from './ChangesPane';
+import { KeybindingsDialog } from './CommandDialogs';
+import { useShortcutSheet } from './useShortcutSheet';
 import { DetailsPane } from './DetailsPane';
 import { TasksPane } from './TasksPane';
 import { useTasks } from './useTasks';
@@ -261,6 +263,7 @@ export function CodeSpaceWorkspace() {
     setError,
   });
   const folderBrowser = useFolderBrowser({ localPath, openLocalProject: projectActions.openLocalProject, request, setError });
+  const shortcuts = useShortcutSheet();
 
   // Motivation vs Logic: The @ mention picker needs every project file/folder available, not
   // just the ones the user has expanded in the explorer. We keep flatFilePaths as a seed (so the
@@ -1139,6 +1142,17 @@ export function CodeSpaceWorkspace() {
           onRemoveQueued={agentRun.handleRemoveQueued}
           onClarifyingAnswersChange={handleClarifyingAnswersChange}
           onEditPrompt={(messageId) => void handleEditPrompt(messageId)}
+          onRetryNotSent={(messageId) => {
+            // The earlier copy is taken out first, so the retry is the only copy the agent receives.
+            const retried = paneSession ?? activeSession;
+            const message = retried?.messages.find((item) => item.id === messageId && item.metadata?.notSent);
+            if (!retried || !message) return;
+            patchSession(retried.id, (current) => ({ ...current, messages: current.messages.filter((item) => item.id !== messageId), updatedAt: Date.now() }));
+            // Sent again with what was sent first: the files, pictures, mentions and options, and the same Idempotency-Key.
+            const retry = message.metadata?.retry;
+            type Send = Parameters<typeof agentRun.handleRunAgent>;
+            void agentRun.handleRunAgent(message.content, (retry?.mentions ?? []) as Send[1], (retry?.options ?? {}) as Send[2]);
+          }}
           onBranchFromMessage={(messageId, name) => void handleBranchFromMessage(messageId, activeSession, name)}
           onRateReply={(messageId, feedback) => {
             const rated = paneSession ?? activeSession;
@@ -1341,6 +1355,7 @@ export function CodeSpaceWorkspace() {
       {knowledgeGraphModalOpen && visibleKnowledgeGraph && (
         <KnowledgeGraphDialog graph={visibleKnowledgeGraph} onClose={() => setKnowledgeGraphModalOpen(false)} />
       )}
+      {shortcuts.open && <KeybindingsDialog onClose={shortcuts.hide} />}
       {folderBrowser.open && (
         <FolderBrowserDialog
           folderBrowserRoot={folderBrowser.root}
@@ -1353,6 +1368,8 @@ export function CodeSpaceWorkspace() {
           loadFolderBrowserEntries={folderBrowser.loadEntries}
           closeFolderBrowser={folderBrowser.closeBrowser}
           handleFolderBrowserSelect={folderBrowser.selectFolder}
+          recentFolders={folderBrowser.recent}
+          openRecentFolder={folderBrowser.openRecent}
         />
       )}
       {modalOpen && (

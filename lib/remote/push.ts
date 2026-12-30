@@ -2,6 +2,11 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { composeAlert, type Alert } from '@/lib/alerts/service';
 import { brief } from '@/lib/alerts/message';
 import { redactSecretText } from '@/lib/security/secrets';
+import { cutWords, phoneText } from '@/lib/outbound/markdown';
+import { approvalAnswerable } from '@/lib/needsYou/answerable';
+import type { ParkedToolCall } from '@/lib/code-space/runtime/pendingToolApproval';
+import { answerActions, type NotificationAction } from './answerActions';
+import { home } from './inbox';
 import { ALL_ALERTS, PushSubscriptionSchema, readRemote, readRemoteSecrets, updateRemote, updateRemoteSecrets, type Phone, type PhoneAlerts, type PushSubscription } from './store';
 
 /**
@@ -52,7 +57,7 @@ export type AlertKind = keyof PhoneAlerts;
 /** Whether a phone wants this kind. A kind with no switch (a message this list does not name) goes to every phone. */
 export const wantsAlert = (phone: Pick<Phone, 'alerts'>, kind?: AlertKind): boolean => !kind || (phone.alerts ?? ALL_ALERTS)[kind];
 
-export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean }
+export interface PushNote { title: string; body: string; path: string; tag: string; urgent?: boolean; /** Answer buttons for one approval. Each token is single-use. */ actions?: NotificationAction[] }
 
 /** Sends to every phone that asked for it. A phone whose subscription has ended is taken off the list. */
 export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<number> {
@@ -62,8 +67,11 @@ export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<nu
   await pushKey();
   const { vapidPublic, vapidPrivate, url } = await readRemoteSecrets();
   if (!vapidPublic || !vapidPrivate || !url) return 0;
-  const { urgent, ...shown } = note;
-  const payload = JSON.stringify({ ...shown, title: redactSecretText(note.title).slice(0, 120), body: redactSecretText(note.body).slice(0, 600) });
+  const { urgent, actions, ...shown } = note;
+  // Redacted in full before it is shortened, so a secret cut in half cannot slip through.
+  // The buttons travel inside the encrypted payload, with their tokens. The title and body are the only text a phone shows.
+  const buttons = actions?.length ? { actions: actions.map(({ action, title, token }) => ({ action, title, token })) } : {};
+  const payload = JSON.stringify({ ...shown, title: redactSecretText(note.title).slice(0, 120), body: cutWords(redactSecretText(note.body), 600), ...buttons });
   const sent = await Promise.all(phones.map(async (phone) => {
     try {
       await sendNotification(phone.push!, payload, { vapidDetails: { subject: url, publicKey: vapidPublic, privateKey: vapidPrivate }, TTL: 24 * 60 * 60, urgency: urgent ? 'high' : 'normal', timeout: 15_000 });
@@ -90,13 +98,22 @@ const KIND_OF: Partial<Record<Alert['event'], AlertKind>> = { needsYou: 'needs',
 
 export async function pushAlert(alert: Alert): Promise<void> {
   const { message } = await composeAlert(alert);
-  const what = message.detail ? brief(message.detail, 160) : message.body ? brief(message.body, 220) : '';
+  // The detail is a command and stays as written; the run's words are Markdown and are read as plain words.
+  const what = message.detail ? brief(message.detail, 160) : message.body ? brief(phoneText(message.body), 220) : '';
   await pushToPhones({
     title: message.headline,
-    body: [`${message.project}: ${brief(message.task, 80)}`, what].filter(Boolean).join('\n'),
+    body: [`${message.project}: ${brief(phoneText(message.task), 80)}`, what].filter(Boolean).join('\n'),
     path: alert.run.runId ? runPath(alert.run.runId) : '/phone',
     // A later message about the same run takes the place of the earlier one.
     tag: `run:${alert.run.runId}`,
     urgent: message.urgent,
+    actions: alert.event === 'needsYou' && alert.call ? await answerButtons(alert.call) : [],
   }, KIND_OF[alert.event]);
+}
+
+/** Approve and Decline for a waiting approval, only where the Needs list would answer it in place. Empty otherwise. */
+export async function answerButtons(call: ParkedToolCall): Promise<NotificationAction[]> {
+  const view = await home().catch(() => null);
+  const need = view?.needs.find((item) => item.toolCallId === call.toolCallId);
+  return need ? answerActions({ toolCallId: call.toolCallId, runId: call.runId }, approvalAnswerable(need)) : [];
 }

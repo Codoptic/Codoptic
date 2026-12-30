@@ -13,6 +13,7 @@ import { enqueueSteer } from '@/lib/code-space/runtime/steerQueue';
 import { processShared } from '@/lib/processShared';
 import { requestText } from '@/lib/code-space/requestText';
 import { redactSecretText } from '@/lib/security/secrets';
+import { phoneText } from '@/lib/outbound/markdown';
 import { formatTokens } from '@/lib/analytics/format';
 import { answerQuestion, continueSession, nextQuestion, readContinuation } from '@/lib/code-space/runtime/sessionContinuation';
 import { questionLabels, readClarificationAnswer } from '@/lib/code-space/clarificationAnswers';
@@ -497,7 +498,7 @@ async function askWhich(text: string, codes: string[]): Promise<void> {
   const choices = codes.map((code, index) => ({ code, label: brief(names[index] ?? runs[index]?.title ?? `Conversation ${index + 1}`, 40), about: runs[index]?.projectName ?? 'No project' }));
   await sendNtfy(settings, secrets, {
     title: 'Who is this for?',
-    message: redactSecretText([`“${brief(text, 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label} (${choice.about})`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
+    message: redactSecretText([`“${brief(phoneText(text), 160)}”`, choices.map((choice, index) => `${index + 1}. ${choice.label} (${choice.about})`).join('\n'), 'Nothing has been sent yet.'].join('\n\n')),
     priority: 4,
     tags: ['raised_hand'],
     actions: choices.map((choice, index) => ({ action: 'http' as const, label: `${index + 1}. ${redactSecretText(choice.label)}`.slice(0, 40), url: replyUrl(settings, secrets), method: 'POST' as const, body: `${choice.code} WORDS-${id}`, clear: true as const })),

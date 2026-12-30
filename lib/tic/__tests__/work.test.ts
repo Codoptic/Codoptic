@@ -333,6 +333,18 @@ describe('code_task', () => {
     expect(assessed.preview).toContain(instruction);
   });
 
+  it('says the words leave this Mac only when the conversation is private', async () => {
+    const t = tools(undefined, fakeCode(projects).port);
+    const instruction = 'Fix the header';
+    const privateChat = await t.code_task!.assess!({ project: 'Site', instruction }, { private: true });
+    expect(privateChat.preview).toContain('The task’s words go to a model outside this Mac, because this conversation is private.');
+    const openChat = await t.code_task!.assess!({ project: 'Site', instruction }, { private: false });
+    expect(openChat.preview).not.toContain('outside this Mac');
+    // Without the flag, the approval keeps the warning: the safe reading.
+    const unknown = await t.code_task!.assess!({ project: 'Site', instruction });
+    expect(unknown.preview).toContain('outside this Mac');
+  });
+
   it('starts a code run on the project in code mode, with no Full Access or copy settings', async () => {
     const code = fakeCode(projects);
     const result = await run(tools(undefined, code.port).code_task!, { project: 'site', instruction: 'Fix the header' });

@@ -17,6 +17,8 @@ const Body = z.object({
   maxHours: z.number().min(0.05).max(12).default(2),
   /** The person's own setting. Commands it does not cover wait for an approval, which the run board shows. */
   autonomy: AutonomyLevelSchema.default('auto_safe_tools'),
+  /** 'manual': the person keeps one result. 'auto': the evidence chooses, and keeps the winner when one passes. */
+  choose: z.enum(['manual', 'auto']).default('manual'),
 });
 
 /** Gives one task to several models, each in its own copy of the last commit. Answers as soon as they are started. */
@@ -36,7 +38,7 @@ export async function POST(req: Request) {
     sessionId: 'comparison', projectRoot: checked.root, projectName, messages: [{ role: 'user', content: task }], autonomy,
   });
   try {
-    const { comparison } = await startComparison(request, models, maxHours * 60 * 60_000);
+    const { comparison } = await startComparison(request, models, maxHours * 60 * 60_000, undefined, { choose: body.data.choose });
     return Response.json({ id: comparison.id }, { status: 202 });
   } catch (error) {
     return Response.json({ error: saidPlainly(error, 'The comparison could not be started.') }, { status: 400 });

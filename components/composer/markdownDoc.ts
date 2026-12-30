@@ -14,8 +14,17 @@ export interface DocNode {
   marks?: DocMark[];
 }
 
-/** How a mention chip is written in the message. */
-export const mentionMarkdown = (attrs: Record<string, unknown>): string => `[${String(attrs.label ?? '')}](${String(attrs.path ?? '')})`;
+/**
+ * How a mention chip is written in the message. A bracket in the label is escaped, and a space, bracket, parenthesis or percent in
+ * the path is percent-encoded: the link renderer decodes the path again, so the file is still reached. Messages saved before this
+ * was done are left as they are.
+ */
+export const mentionMarkdown = (attrs: Record<string, unknown>): string => {
+  const label = String(attrs.label ?? '').replace(/[[\]\\]/g, '\\$&');
+  // Every character here is ASCII; encodeURIComponent would leave ( ) as they are.
+  const path = String(attrs.path ?? '').replace(/[%\s()[\]<>]/g, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')}`);
+  return `[${label}](${path})`;
+};
 
 /** Outermost first. Code is last because nothing can be marked inside it. */
 const MARK_ORDER = ['bold', 'italic', 'strike', 'code'];

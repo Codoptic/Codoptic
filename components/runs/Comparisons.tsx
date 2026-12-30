@@ -70,6 +70,11 @@ function Try({ comparison, item, busy, act, onKeep }: { comparison: BoardCompari
               <Check size={16} aria-hidden /> Keep
             </Button>
           )}
+          {item.state === 'done' && comparison.kept !== undefined && comparison.kept !== item.index && !comparison.discarded && item.files.length > 0 && (
+            <Button disabled={busy === comparison.id} onClick={() => act(comparison.id, () => actOnComparison(comparison.id, { action: 'switch', try: item.index }), 'That result could not be put in place. Your files are as they were.')}>
+              Use this one
+            </Button>
+          )}
         </div>
       </div>
       {item.state === 'done' && (
@@ -108,8 +113,15 @@ export function ComparisonItem({ comparison, busy, act }: { comparison: BoardCom
           </div>
           <p className="mt-0.5 text-[13px] text-ink-400">
             {comparison.projectName} · started {when(comparison.createdAt)}
+            {comparison.choose === 'auto' && ' · automatic'}
             {comparison.discarded && ' · copies discarded'}
           </p>
+          {comparison.choice && (
+            <p role="status" className="mt-1 text-[13px] leading-5 text-ink-200">
+              {comparison.choice.keepProblem ? `Not kept by itself: ${comparison.choice.keepProblem}` : comparison.choice.reason}
+              {comparison.choice.keptBy === 'automatic' && comparison.kept !== undefined && ' Kept automatically; use another try to switch.'}
+            </p>
+          )}
           {running && takingAWhile && <p role="status" className="mt-1 text-[13px] text-ink-400">The model is taking a while. You can stop it.</p>}
         </div>
         {!comparison.discarded &&
