@@ -10,6 +10,8 @@ import { factsIn, givenSet, isGiven, norm, slotRoleOf, type Fact } from './inven
 
 /** The kinds that tell the reader something is true, so a made-up number on them is a false claim. */
 const CLAIMS: ReadonlySet<PlanKind> = new Set(['deck', 'report', 'poster', 'social', 'web']);
+/** The same, for a board that is already drawn: the layout families those kinds are built from. */
+export const CLAIM_FAMILIES: ReadonlySet<string> = new Set(['slide', 'report', 'poster', 'social', 'web']);
 /** Fewer points than this is not a chart. */
 const CHART_POINTS = 3;
 /** Facts a writer can leave out by saying the point in words. A name or a source line may be the writer's own title. */

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { ID_RE } from '../allow';
 import { makeCtx, themeTokens } from './build';
 import { findLayout, layoutIds } from './catalogue';
+import { forgiveShape } from './forgive';
 import { capacityAt, MAX_STEPS, SIZES, STEP_FACTOR } from './scale';
 import { THEMES, themeById } from './themes';
 import type { DesignElement, DesignNode } from '../types';
@@ -194,9 +195,10 @@ export function fillLayout(layoutId: string, input: FillInput, extra: Record<str
   for (const slot of layout.slots) {
     const value = content[slot.name];
     if (value === undefined) continue;
-    const result = slotSchema(slot).safeParse(value);
+    const result = slotSchema(slot).safeParse(forgiveShape(slot, value));
     if (!result.success) {
-      for (const issue of result.error.issues) errors.push(issue.message);
+      // A message with no slot name in it helps nobody: the shape was wrong, so the hint says which shape is wanted.
+      for (const issue of result.error.issues) errors.push(/^Invalid input/.test(issue.message) ? `${slot.name} has the wrong shape. ${slot.hint}` : issue.message);
       continue;
     }
     parsedContent[slot.name] = result.data;

@@ -4,6 +4,7 @@
  * MAX_BUILD_ATTEMPTS times. A board that still fails is drawn with the nearest layout of its family that the same words fit.
  * Each board is saved as soon as it is ready, at its planned place on the canvas.
  */
+import { fromJsonText } from '../layouts/forgive';
 import type { AssistantTurn, ChatMessage, ToolCall } from '@/lib/agent/providers/types';
 import { findLayout, layoutsOf, SIZES } from '../layouts';
 import type { Layout, SizeKey } from '../layouts';
@@ -110,7 +111,8 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
       messages.push({ role: 'user', content: `Call fill_board now for board "${board.name}".` });
       continue;
     }
-    const input = (call.input ?? {}) as Record<string, unknown>;
+    const input = { ...(call.input ?? {}) } as Record<string, unknown>;
+    input.content = fromJsonText(input.content);
     messages.push({ role: 'assistant', content: turn.text, toolCalls: [call] });
     // A board of a campaign takes the campaign's words in code, cut to fit its slots, so the sizes say the same thing.
     const layout = findLayout(board.layout);

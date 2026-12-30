@@ -7,7 +7,9 @@
 import type { Board, BoardBoxes, BoardKind, ChangeRequest, ChangeResult, Design, DesignElement, DesignNode, DesignOp, Token } from '../types';
 import { checkDesign } from '../checks';
 import { markerIn } from '../checks/content';
-import { walkVisible } from '../checks/context';
+import { directTextOf, walkVisible } from '../checks/context';
+import { findLayout } from '../layouts';
+import { CLAIM_FAMILIES, factsNotGiven } from './figures';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
 import { tidyStyles } from './style-names';
@@ -226,6 +228,9 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
   }
 
   const res = port.apply(request(d, ops, `Changed ${touched.join(', ')}`, port));
+  // An edit is where a made-up address or a "100 more orchards" slipped in after the boards were built. Said at once, it is put right now.
+  const added = factsAdded(board, ops, port.given?.());
+  if (added.length) notes.push(`Not in the person's words: ${added.join(', ')}. If you made ${added.length === 1 ? 'it' : 'them'} up, say it in words with no figure, name or address.`);
   const noted = notes.length ? ` ${notes.join(' ')}` : '';
   if (res.ok) return { text: `Changed ${touched.length} element${touched.length === 1 ? '' : 's'} on ${board.id}: ${touched.join(', ')}.${noted}` };
   if (res.why === 'stale') {
@@ -237,6 +242,13 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
     };
   }
   return refused(res, board.id, 'The change was not made');
+}
+
+/** The facts these changes put on a board that tells the reader something is true, when the person never gave them. */
+function factsAdded(board: Board, ops: DesignOp[], given: string | undefined): string[] {
+  if (given === undefined || !CLAIM_FAMILIES.has(findLayout(board.fill?.layout ?? '')?.family ?? '')) return [];
+  const words = ops.flatMap((op) => (op.op === 'text' ? [op.text] : op.op === 'insert' ? [...walkVisible(op.element)].map((visit) => directTextOf(visit.el)) : []));
+  return factsNotGiven({ words }, given).slice(0, 6);
 }
 
 /** Turns one change into operations. Where an element goes is counted without the element itself, so a move inside its own parent lands where the words say. */

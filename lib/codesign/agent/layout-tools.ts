@@ -3,6 +3,7 @@
  * drawn from the library's named slots, so a small model writes words and numbers and never HTML. Errors name the field to
  * change, and only that board is sent again.
  */
+import { fromJsonText } from '../layouts/forgive';
 import { choose, findLayout, layoutIds, sizeFromWords, toolLines } from '../layouts';
 import { layoutWithoutPicture, pictureAvailable, standInNote } from '../layouts/pictureless';
 import type { BriefFacts, FillOk, Family, SizeKey } from '../layouts';
@@ -127,7 +128,8 @@ function withoutMissingPictures(d: Design, content: Record<string, unknown>): { 
 }
 
 /** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
-export async function fillBoardTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
+export async function fillBoardTool(sent: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
+  const input: Record<string, unknown> = { ...sent, content: fromJsonText(sent.content) };
   // A picture layout with no picture in the design and none that can be made is drawn as its stand-in.
   let stood = layoutWithoutPicture(text(input.layout), pictureAvailable(d.assets, !!port.makePicture));
   const layoutId = stood.id;
