@@ -5,6 +5,7 @@
  * If the network drops, unsent changes wait and go when the connection returns. If the server refuses one because someone
  * else changed the same part, the server's present state is shown and the person is told, so nothing is silently lost.
  */
+import { useFadingNotice } from './useFadingNotice';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeResult, Design, DesignOp } from '@/lib/codesign/types';
 import { getDesign, redo as redoOnServer, sendChange, undo as undoOnServer } from './api';
@@ -18,6 +19,8 @@ export function useDesign(id: string) {
   const [design, setDesign] = useState<Design | null>(null);
   const [sync, setSync] = useState<Sync>('loading');
   const [notice, setNotice] = useState<string | null>(null);
+  // A notice goes by itself after six seconds; a conflict message is longer, so it gets the same time to be read.
+  useFadingNotice(notice, () => setNotice(null), 6000);
   const latest = useRef<Design | null>(null);
   /** The last revision the server confirmed. Each queued change is sent on top of it, so a run of changes never refuses itself. */
   const serverRevision = useRef(0);
