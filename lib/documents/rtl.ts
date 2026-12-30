@@ -44,9 +44,12 @@ export function rightToLeftDocx(bytes: Buffer): Promise<Buffer> {
 /** Adds bidi to every paragraph's properties (in schema order) and bidiVisual to every table. */
 export function markWordXml(xml: string): string {
   let out = xml.replace(/<w:pPr>([\s\S]*?)<\/w:pPr>/g, (whole, inner: string) => {
-    if (inner.includes('<w:bidi/>')) return whole;
-    const at = inner.search(/<w:(adjustRightInd|snapToGrid|spacing|ind|contextualSpacing|mirrorIndents|suppressOverlap|jc|textDirection|textAlignment|textboxTightWrap|outlineLvl|divId|cnfStyle|rPr|sectPr|pPrChange)\b/);
-    const next = at < 0 ? inner + '<w:bidi/>' : inner.slice(0, at) + '<w:bidi/>' + inner.slice(at);
+    // A visual alignment written for left-to-right text (right, left) becomes start and end, which mean right and left
+    // in a right-to-left paragraph. Writing "right" there would put a Word or LibreOffice paragraph on the left.
+    const aligned = inner.replace(/<w:jc w:val="right"\/>/g, '<w:jc w:val="start"/>').replace(/<w:jc w:val="left"\/>/g, '<w:jc w:val="end"/>');
+    if (aligned.includes('<w:bidi/>')) return aligned === inner ? whole : `<w:pPr>${aligned}</w:pPr>`;
+    const at = aligned.search(/<w:(adjustRightInd|snapToGrid|spacing|ind|contextualSpacing|mirrorIndents|suppressOverlap|jc|textDirection|textAlignment|textboxTightWrap|outlineLvl|divId|cnfStyle|rPr|sectPr|pPrChange)\b/);
+    const next = at < 0 ? aligned + '<w:bidi/>' : aligned.slice(0, at) + '<w:bidi/>' + aligned.slice(at);
     return `<w:pPr>${next}</w:pPr>`;
   });
   // Paragraphs without properties get them, with the mark.

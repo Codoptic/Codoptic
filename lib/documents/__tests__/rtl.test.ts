@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import unzipper from 'unzipper';
 import { createDocument } from '../index';
-import { isRightToLeft } from '../rtl';
+import { isRightToLeft, markWordXml } from '../rtl';
 
 const arabicReport = { kind: 'report', title: 'خطة الحديقة المشتركة', theme: 'plain', pages: [
   { title: 'الملخص', blocks: [
@@ -51,5 +51,15 @@ describe('right to left', () => {
     expect(r.ok, JSON.stringify(r.errors)).toBe(true);
     const sheet = await part(r.path!, 'xl/worksheets/sheet1.xml');
     expect(sheet).toMatch(/<sheetView [^>]*rightToLeft="1"/);
+  });
+
+  it('turns a visual right or left alignment into start or end, so a right-to-left header stays on the right', () => {
+    const cell = '<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/></w:numPr><w:jc w:val="right"/></w:pPr><w:r><w:t>x</w:t></w:r></w:p>';
+    const out = markWordXml(cell);
+    expect(out).toContain('<w:jc w:val="start"/>');
+    expect(out).not.toMatch(/<w:jc w:val="right"\/>/);
+    expect(out.indexOf('<w:bidi/>')).toBeLessThan(out.indexOf('<w:jc '));
+    expect(markWordXml('<w:p><w:pPr><w:jc w:val="left"/></w:pPr></w:p>')).toContain('<w:jc w:val="end"/>');
+    expect(markWordXml('<w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p>')).toContain('<w:jc w:val="center"/>');
   });
 });
