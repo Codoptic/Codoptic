@@ -69,3 +69,19 @@ describe('waitForPtySession matches only output that arrived since the last writ
     }
   });
 });
+
+describe('waitForPtySession does not match output a previous wait already returned', () => {
+  it('does not match again a pattern the earlier wait already matched, with nothing written since', async () => {
+    const session = fakeSession('wait-already-seen', 'old\n');
+    try {
+      writePtySession(session.id, 'make\n');
+      print(session, 'build READY\n');
+      const first = await waitForPtySession(session.id, { pattern: 'READY', timeoutMs: 5_000, pollMs: 50 });
+      expect(first!.matched).toBe(true);
+      const second = await waitForPtySession(session.id, { pattern: 'READY', timeoutMs: 300, pollMs: 50 });
+      expect(second!.matched).toBe(false);
+    } finally {
+      disposePtySession(session.id);
+    }
+  });
+});

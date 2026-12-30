@@ -31,6 +31,8 @@ export interface PtySession {
   folder?: FolderState;
   /** Output length when the last write arrived. A wait matches only output after it. */
   writeMark?: number;
+  /** Output length when the last wait returned. A later wait does not match output the earlier one already reported. */
+  waitMark?: number;
   /** The last input number a phone sent. A repeat is not written again. */
   phoneInputSeq: number;
   listeners: Set<(event: PtyOutputEvent) => void>;
@@ -246,6 +248,12 @@ function outputSince(session: PtySession, mark: number): string {
   return mark <= session.outputBase ? all : all.slice(mark - session.outputBase);
 }
 
+/** Where a wait starts matching: after the last write, and after anything an earlier wait already returned. */
+function waitFrom(session: PtySession, startEnd: number): number {
+  if (session.writeMark === undefined) return startEnd;
+  return Math.max(session.writeMark, session.waitMark ?? 0);
+}
+
 export async function waitForPtySession(
   sessionId: string,
   options: { pattern?: string; timeoutMs?: number; pollMs?: number } = {},
@@ -261,11 +269,15 @@ export async function waitForPtySession(
     const snapshot = readPtySession(sessionId, 24_000);
     if (!snapshot) return null;
     // Output printed before the last write is the reply to an earlier command, not this one.
-    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, session.writeMark ?? startEnd)) : snapshot.exited;
-    if (matched || snapshot.exited) return { ...snapshot, matched };
+    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, waitFrom(session, startEnd))) : snapshot.exited;
+    if (matched || snapshot.exited) {
+      session.waitMark = session.outputEnd;
+      return { ...snapshot, matched };
+    }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   const snapshot = readPtySession(sessionId, 24_000);
+  session.waitMark = session.outputEnd;
   return snapshot ? { ...snapshot, matched: false } : null;
 }
 
