@@ -6,6 +6,8 @@ import { limitFromError, type LimitSignal } from './workflowLimits';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
 import { combineBranches, type BaseSource, type BaseStart } from './workflowBase';
+import { defaultWorkflowCheckDeps, type WorkflowCheckDeps } from './workflowChecks';
+import type { CommandCheckOutcome } from './workflowCommandCheck';
 import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
 
 /**
@@ -28,6 +30,11 @@ export interface WorkflowEvent {
   node: string;
   state: NodeEventState;
   detail?: string;
+  /** A command check: the command, and the last lines of its output when it failed. */
+  command?: string;
+  lines?: string[];
+  /** A command that needs the person's OK before it runs: send it back as `approved` to go on. */
+  approve?: string;
 }
 
 export interface WorkflowOptions {
@@ -51,6 +58,10 @@ export interface WorkflowOptions {
   mergeDeps?: Partial<MergeDeps>;
   /** Steps running at once, from 1 to 8. Default 4. */
   maxParallel?: number;
+  /** Command checks the person has approved, by the text shown for them. */
+  approved?: string[];
+  /** Replaces the copies and the command runs of a command check. For tests. */
+  checks?: Partial<WorkflowCheckDeps>;
   onEvent?: (event: WorkflowEvent) => void;
 }
 
@@ -65,6 +76,8 @@ export interface WorkflowOutcome {
   status: RunStatus | 'refused';
   reason?: string;
   nodes: NodeOutcome[];
+  /** Commands that wait for the person's OK. Resume with them in `approved`. */
+  approvals?: Array<{ node: string; command: string; key: string }>;
   /** The end-of-run merge of write steps' branches. Undefined when no write step produced one. */
   merge?: MergeEnd;
   /** When paused by a limit that stated its reset: milliseconds until it. Undefined when it did not say. */
@@ -95,6 +108,8 @@ interface Node {
   branch?: string;
   changedFiles?: string[];
   detail?: string;
+  /** A failed or stopped step's own branch from an earlier run: a run again starts from it. */
+  resumeFrom?: string;
 }
 
 /** A helper's reply. `failure` (on SubagentResult) is the helper's typed failure: its provider kind and any stated wait. */
@@ -117,7 +132,10 @@ function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFai
   return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
 }
 
-type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[]; endedEarly?: boolean } | ({ ok: false; reason: string; stalled?: boolean } & Partial<TypedFailure>);
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[]; endedEarly?: boolean } | ({ ok: false; reason: string; stalled?: boolean; branch?: string; approval?: { command: string; key: string }; lines?: string[]; command?: string } & Partial<TypedFailure>);
+
+/** The outcome of a step's command check, as the engine reads it. */
+type CheckVerdict = { ok: true } | { ok: false; reason: string; lines?: string[]; command?: string; approval?: { command: string; key: string } };
 
 const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
 
@@ -157,6 +175,7 @@ const clampParallel = (value: number | undefined): number => Math.max(1, Math.mi
 export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOutcome> {
   const { workflow, runner, runsDir, signal, onEvent } = options;
   const maxParallel = clampParallel(options.maxParallel);
+  const checks: WorkflowCheckDeps = { ...defaultWorkflowCheckDeps, ...options.checks };
   let runId: string;
   let run: RunRecord;
   let prior = new Map<string, NodeRecord>();
@@ -197,10 +216,11 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   }
   const running = new Map<string, Promise<void>>();
   let paused = false;
+  const approvals: Array<{ node: string; command: string; key: string }> = [];
   let resumeInMs: number | undefined;
   let ran = 0;
   let reused = 0;
-  const emit = (node: Node, state: NodeEventState, detail?: string) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}) });
+  const emit = (node: Node, state: NodeEventState, detail?: string, extra: Partial<WorkflowEvent> = {}) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}), ...extra });
   const dep = (name: string): Node | undefined => nodes.get(name);
 
   /** The key of a finished node or group: the step definition, its inputs, its item and the keys of what it waited for. */
@@ -309,10 +329,45 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
 
   /** The commit a step's copy starts from. Several writing steps are combined; when they cannot be, the step does not start. */
   const baseFor = (node: Node): BaseStart => {
+    if (node.resumeFrom) return { ok: true, ref: node.resumeFrom, release: () => {} };
     const sources = sourcesOf(node);
     if (sources.length > 1 && !options.projectRoot) return { ok: false, reason: 'Could not combine the work of the steps it needs: there is no project folder.' };
     if (!options.projectRoot) return { ok: true, ...(sources[0] ? { ref: sources[0].branch } : {}), release: () => {} };
     return combineBranches(options.projectRoot, run.runId, sources);
+  };
+
+  /** Runs a step's command checks (or the workflow's final checks), in order, in one copy of `ref`, and reads the result. */
+  const checkStep = async (label: string, ref: string | undefined, commands: string[]): Promise<CheckVerdict> => {
+    const first = commands[0] ?? '';
+    if (!options.projectRoot) return { ok: false, reason: `Failed: the check \`${first}\` needs a project folder to run in`, command: first };
+    const copy = checks.copy(options.projectRoot, ref, label);
+    if (!copy.ok) return { ok: false, reason: `Failed: the check \`${first}\` could not start: ${copy.reason}`, command: first };
+    try {
+      for (const command of commands) {
+        const outcome: CommandCheckOutcome = await checks.run({ root: options.projectRoot, dir: copy.dir, command, approved: options.approved ?? [], ...(signal ? { signal } : {}) });
+        if (outcome.status === 'passed') continue;
+        if (outcome.status === 'needs_approval') return { ok: false, reason: `waiting for your OK to run \`${outcome.command}\``, command: outcome.command, approval: { command: outcome.command, key: outcome.key } };
+        if (outcome.status === 'stopped') return { ok: false, reason: `Failed: \`${outcome.command}\` was stopped`, command: outcome.command };
+        if (outcome.status === 'timed_out') return { ok: false, reason: `Failed: \`${outcome.command}\` ran longer than its time limit`, command: outcome.command };
+        if (outcome.reason === 'no tests found') return { ok: false, reason: `Failed: no tests found by \`${outcome.command}\``, command: outcome.command, lines: outcome.lines };
+        return { ok: false, reason: outcome.reason ? `Failed: \`${outcome.command}\`: ${outcome.reason}` : `Failed: \`${outcome.command}\` fails`, command: outcome.command, lines: outcome.lines };
+      }
+      return { ok: true };
+    } finally {
+      copy.release();
+    }
+  };
+
+  /** The prompt of a repair try: the step's own instruction, then the check's last lines. */
+  const repairPrompt = (prompt: string, command: string, lines: string[]): string =>
+    `${prompt}\n\nYour last attempt did not pass its check, \`${command}\`. The last lines of its output:\n${lines.join('\n') || '(no output)'}\n\nFix the work so that the check passes.`;
+
+  /** The workflow's final check, run on the branches of every writing step combined, before anything goes into the project. */
+  const finalCheckOf = (works: Array<{ node: string; branch: string; changedFiles: string[] }>): Promise<CheckVerdict> | CheckVerdict => {
+    const commands = workflow.finalChecks ?? [];
+    const start = checks.combine(options.projectRoot!, runId, works.map((work) => ({ step: work.node, branch: work.branch, changedFiles: work.changedFiles })));
+    if (!start.ok) return { ok: false, reason: start.reason };
+    return checkStep('final-check', start.ref, commands).finally(() => start.release());
   };
 
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
@@ -325,7 +380,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     }
   };
 
-  const attemptWith = async (node: Node, prompt: string, base: string | undefined): Promise<Attempt> => {
+  const attemptWith = async (node: Node, prompt: string, base: string | undefined, repaired = false): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
     let reply: HelperReply;
     try {
@@ -343,7 +398,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
     if (!reply.success && reply.stalled && reply.branch) return stalledAttempt(node, reply);
-    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...typedFailure(reply) };
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', branch: reply.branch, ...typedFailure(reply) };
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
     if (node.step.check.kind === 'list') {
@@ -351,6 +406,18 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       if (!parsed) return { ok: false, reason: 'Failed: the step did not return a JSON list (up to 200 items)' };
       list = parsed;
     } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
+    if (node.step.check.kind === 'command') {
+      const commands = node.step.check.commands;
+      const verdict = await checkStep(node.name, reply.branch ?? base, commands);
+      const command = verdict.ok ? '' : verdict.command ?? commands[0] ?? '';
+      if (!verdict.ok) {
+        const failure: Attempt = { ok: false, reason: verdict.reason, branch: reply.branch, command: verdict.command ?? command, ...(verdict.lines ? { lines: verdict.lines } : {}), ...(verdict.approval ? { approval: verdict.approval } : {}) };
+        // One repair try, from the same copy, for a step that can change files. A step that is waiting for approval, or stopped, does not get one.
+        if (verdict.approval || !writes || repaired || signal?.aborted) return failure;
+        emit(node, 'retrying', verdict.reason, { command, lines: verdict.lines ?? [] });
+        return attemptWith(node, repairPrompt(prompt, command, verdict.lines ?? []), reply.branch ?? base, true);
+      }
+    }
     if (node.step.check.kind === 'review') {
       let verdict: HelperReply;
       try {
@@ -373,15 +440,20 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   const stalledAttempt = async (node: Node, reply: HelperReply): Promise<Attempt> => {
     const branch = reply.branch!;
     const kept = `Its edits are kept on branch ${branch}, so the step can be run again from there.`;
-    if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true };
+    if (node.step.check.kind === 'command') {
+      const verdict = await checkStep(node.name, branch, node.step.check.commands);
+      if (!verdict.ok) return { ok: false, reason: `Stopped early, and ${verdict.reason.replace(/^Failed: /, '')}. ${kept}`, stalled: true, branch, command: verdict.command, ...(verdict.lines ? { lines: verdict.lines } : {}) };
+      return { ok: true, result: reply.summary ?? '', branch, ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}), endedEarly: true };
+    }
+    if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true, branch };
     let verdict: HelperReply;
     try {
       verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
     } catch (error) {
-      return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true };
+      return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true, branch };
     }
     const judged = verdict.success ? verdictOf(verdict.summary ?? '') : { pass: false, reason: verdict.summary || 'the check could not run' };
-    if (!judged.pass) return { ok: false, reason: `Stopped early, and the check did not pass: ${judged.reason}. ${kept}`, stalled: true };
+    if (!judged.pass) return { ok: false, reason: `Stopped early, and the check did not pass: ${judged.reason}. ${kept}`, stalled: true, branch };
     return { ok: true, result: reply.summary ?? '', branch, ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}), endedEarly: true };
   };
 
@@ -389,12 +461,13 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     const results: Record<string, string> = {};
     for (const name of node.step.results) results[name] = dep(name)?.result ?? '';
     const group = node.group ? dep(node.group) : undefined;
-    return renderPrompt({
+    const rendered = renderPrompt({
       step: node.step,
       inputs: run.inputs,
       results,
       ...(node.group !== undefined ? { item: { value: node.item, index: node.index ?? 0, total: group?.children.length ?? 0 } } : {}),
     });
+    return node.resumeFrom ? `${rendered}\n\nAn earlier run of this step stopped or failed. Its edits are already in your copy: continue from them rather than starting over.` : rendered;
   };
 
   const execute = async (node: Node): Promise<void> => {
@@ -405,6 +478,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       emit(node, 'retrying', attempt.reason);
       attempt = await attemptStep(node, prompt);
     }
+    const extra = (failure: Attempt): Partial<WorkflowEvent> => (failure.ok ? {} : { ...(failure.command ? { command: failure.command } : {}), ...(failure.lines ? { lines: failure.lines } : {}) });
     if (attempt.ok) {
       node.state = 'done';
       node.result = attempt.result;
@@ -417,8 +491,18 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     } else if (signal?.aborted) {
       node.state = 'stopped';
       node.detail = attempt.reason;
+      node.branch = attempt.branch;
       save(node, 'stopped');
-      emit(node, 'stopped', attempt.reason);
+      emit(node, 'stopped', attempt.reason, extra(attempt));
+    } else if (attempt.approval) {
+      // Kept as stopped, with its branch: Resume starts it again from its own work, once the command is approved.
+      // Stopped rather than waiting, so this run does not start it again.
+      node.state = 'stopped';
+      node.detail = `waiting for your OK to run ${attempt.approval.command}`;
+      node.branch = attempt.branch;
+      approvals.push({ node: node.name, command: attempt.approval.command, key: attempt.approval.key });
+      save(node, 'stopped');
+      emit(node, 'stopped', node.detail, { command: attempt.approval.command, approve: attempt.approval.key });
     } else if (attempt.limit || (!attempt.typed && isLimit(attempt.reason))) {
       // Left waiting, not failed: Resume starts it, and what depends on it, from here.
       node.state = 'waiting';
@@ -430,8 +514,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     } else {
       node.state = 'failed';
       node.detail = attempt.reason;
+      node.branch = attempt.branch;
       save(node, 'failed');
-      emit(node, 'failed', attempt.reason);
+      emit(node, 'failed', attempt.reason, extra(attempt));
     }
     if (node.group) refreshGroup(dep(node.group)!);
   };
@@ -445,6 +530,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       if (!node.step.needs.every((name) => dep(name)?.state === 'done')) continue;
       node.key = keyOf(node);
       const saved = prior.get(node.name);
+      // A step that failed or stopped with its own branch starts again from that branch, when nothing it waits for has changed.
+      if (saved && saved.state !== 'done' && saved.key === node.key && saved.branch) node.resumeFrom = saved.branch;
       if (saved && saved.state === 'done' && saved.key === node.key) {
         node.state = 'done';
         node.result = saved.result;
@@ -496,16 +583,26 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   const works = [...nodes.values()].filter((node) => node.state === 'done' && node.branch).map((node) => ({ node: node.name, branch: node.branch!, changedFiles: node.changedFiles ?? [] }));
   let merge: MergeEnd | undefined;
   if (options.projectRoot && works.length && (status === 'done' || status === 'failed')) {
-    merge = await mergeWorkBranches(options.projectRoot, works, options.mergeDeps);
-    // Each merged node keeps its merge commit on its record, so undo reverts those exact commits after a restart.
-    for (const item of merge.commits) {
-      const stored = loadRun(runsDir, runId)?.nodes.get(item.node);
-      if (stored) saveNode(runsDir, runId, { ...stored, mergeCommit: item.sha });
+    // The final check runs on the combined result first. When it fails, or waits for approval, nothing goes into the project.
+    const verdict = workflow.finalChecks?.length ? await finalCheckOf(works) : { ok: true as const };
+    if (!verdict.ok) {
+      const why = verdict.approval ? `the final check waits for your OK to run ${verdict.approval.command}` : `the final check did not pass: ${verdict.reason}`;
+      merge = { merged: [], files: [], commits: [], held: works.map((work) => ({ node: work.node, branch: work.branch, reason: `${why}, so nothing was merged` })) };
+      if (verdict.approval) approvals.push({ node: 'final-check', command: verdict.approval.command, key: verdict.approval.key });
+      onEvent?.({ runId, node: 'final-check', state: verdict.approval ? 'stopped' : 'failed', detail: why, ...(verdict.command ? { command: verdict.command } : {}), ...(verdict.lines ? { lines: verdict.lines } : {}), ...(verdict.approval ? { approve: verdict.approval.key } : {}) });
+      status = verdict.approval ? 'stopped' : 'failed';
+    } else {
+      merge = await mergeWorkBranches(options.projectRoot, works, options.mergeDeps);
+      // Each merged node keeps its merge commit on its record, so undo reverts those exact commits after a restart.
+      for (const item of merge.commits) {
+        const stored = loadRun(runsDir, runId)?.nodes.get(item.node);
+        if (stored) saveNode(runsDir, runId, { ...stored, mergeCommit: item.sha });
+      }
+      for (const held of merge.held) {
+        onEvent?.({ runId, node: held.node, state: 'failed', detail: `held, not merged (${held.branch}): ${held.reason}` });
+      }
+      if (merge.held.length) status = 'failed';
     }
-    for (const held of merge.held) {
-      onEvent?.({ runId, node: held.node, state: 'failed', detail: `held, not merged (${held.branch}): ${held.reason}` });
-    }
-    if (merge.held.length) status = 'failed';
   }
   run.status = status;
   saveRun(runsDir, run);
@@ -515,7 +612,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     state: node.state === 'waiting' || node.state === 'running' ? 'pending' : node.state,
     ...(node.detail ? { detail: node.detail } : {}),
   }));
-  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}) };
+  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(approvals.length ? { approvals } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}) };
 }
 
 export interface RunToEndOptions {
