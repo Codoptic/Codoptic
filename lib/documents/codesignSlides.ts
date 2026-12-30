@@ -292,7 +292,8 @@ function pictureAssets(pictures: Map<string, PictureInfo>): { ids: Map<string, s
  * words off the page is drawn again, with smaller type and then another layout, up to three attempts. If it still fails the
  * file is handed over with a note that says so.
  */
-export async function codesignSlides(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<CodesignSlides | { ok: false; errors: string[] }> {
+export async function codesignSlides(doc: DocumentModel, pictures: Map<string, PictureInfo>, options: { check?: boolean } = {}): Promise<CodesignSlides | { ok: false; errors: string[] }> {
+  if (options.check === false) return drawDeck(doc, pictures, 0);
   let last: CodesignSlides | undefined;
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const out = await drawDeck(doc, pictures, attempt);

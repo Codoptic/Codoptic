@@ -110,3 +110,25 @@ export async function drawWithLibreOffice(file: Uint8Array, name: string): Promi
 export async function checkDrawnFile(file: Uint8Array, name: string): Promise<DrawnIssue[]> {
   return checkDrawnPages(await readDrawnPages(await drawWithLibreOffice(file, name)));
 }
+
+/** Draws many files in one LibreOffice run and returns the issues of each, in the same order. */
+export async function checkDrawnFiles(files: Array<{ name: string; bytes: Uint8Array }>): Promise<DrawnIssue[][]> {
+  const dir = await mkdtemp(join(tmpdir(), 'codoptic-draw-'));
+  try {
+    const paths: string[] = [];
+    for (const f of files) {
+      const src = join(dir, f.name);
+      await writeFile(src, f.bytes);
+      paths.push(src);
+    }
+    await run('soffice', ['-env:UserInstallation=file://' + join(dir, 'profile'), '--headless', '--convert-to', 'pdf', '--outdir', dir, ...paths], { timeout: 600_000 });
+    const out: DrawnIssue[][] = [];
+    for (const f of files) {
+      const pdf = new Uint8Array(await readFile(join(dir, f.name.replace(/\.[^.]+$/, '') + '.pdf')));
+      out.push(checkDrawnPages(await readDrawnPages(pdf)));
+    }
+    return out;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
