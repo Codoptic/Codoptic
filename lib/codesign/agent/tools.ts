@@ -6,6 +6,8 @@
  */
 import type { Board, BoardBoxes, BoardKind, ChangeRequest, ChangeResult, Design, DesignElement, DesignNode, DesignOp, Token } from '../types';
 import { checkDesign } from '../checks';
+import { fixPictures } from './pictures-fix';
+import { applyDefaults } from './defaults';
 
 /** What the core provides. The route wires the real one; tests pass a fake. */
 export interface ToolPort {
@@ -146,11 +148,13 @@ function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput 
   if (!(w > 0 && h > 0 && w <= 10000 && h <= 10000)) return { text: 'The width and height must be numbers between 1 and 10000. Write the board again with real sizes.', isError: true };
   const parsed = port.parseBoardHtml(text(input.html));
   if (!parsed.ok) return { text: `The HTML could not be read: ${parsed.error}. Write the board again as plain HTML with elements, and no scripts.`, isError: true };
+  const pictureNotes = [...fixPictures(parsed.root, d.assets), ...applyDefaults(parsed.root, d.tokens)];
   const x = d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0) + (d.boards.length ? 80 : 0);
   const board: Board = { id: port.newId(), name, page: d.pages[0]?.id ?? 'p1', kind, x, y: 0, w, h, root: parsed.root };
   const res = port.apply(request(d, [{ op: 'board.add', board }], `Added ${name}`, port));
   if (!res.ok) return refused(res, board.id, 'The board was not added');
-  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)} Check it with check_board before you finish.` };
+  const notes = pictureNotes.map((n) => ` ${n}`).join('');
+  return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.` };
 }
 
 // --- changing -----------------------------------------------------------

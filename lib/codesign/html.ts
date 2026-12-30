@@ -42,7 +42,7 @@ export const MAX_HTML_CHARS = 2_000_000;
 /** Tags with no children in HTML. Their open tag is the whole element. */
 const VOID = new Set(['br', 'img', 'input', 'hr', 'wbr', 'col']);
 /** Tags whose content is never shown or run: dropped with everything inside. */
-const DROP_WITH_CONTENT = new Set(['script', 'iframe', 'frameset', 'object', 'embed', 'applet', 'noscript', 'template', 'foreignobject', 'use', 'frame', 'meta', 'link', 'base', 'param', 'source', 'track']);
+const DROP_WITH_CONTENT = new Set(['title', 'script', 'iframe', 'frameset', 'object', 'embed', 'applet', 'noscript', 'template', 'foreignobject', 'use', 'frame', 'meta', 'link', 'base', 'param', 'source', 'track']);
 /** Tags that only wrap a document; their content is kept with no report. */
 const SILENT_WRAP = new Set(['html', 'body', 'head', '!doctype']);
 /** Dropped tags that have no content of their own, so only the tag itself goes. */
@@ -201,6 +201,7 @@ function tokenize(html: string, dropped: Dropped[]): Token[] {
 }
 
 function dropReason(name: string): string {
+  if (name === 'title') return 'The page title is not content, so its text was removed.';
   if (name === 'script') return 'Scripts are not allowed, so the script was removed.';
   if (['iframe', 'frame', 'frameset', 'object', 'embed', 'applet'].includes(name)) return 'Frames and embedded pages are not allowed, so it was removed.';
   if (name === 'noscript' || name === 'template') return 'Hidden script content is not allowed, so it was removed.';
