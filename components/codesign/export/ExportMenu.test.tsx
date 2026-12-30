@@ -56,3 +56,22 @@ it('closes on Escape and gives focus back to the Export button', async () => {
   expect(dialog()).toBeNull();
   await act(async () => root.unmount());
 });
+
+it('says before the export that PowerPoint needs one file per size when the boards differ', async () => {
+  const root = await mount([{ id: 'b1', name: 'Slide', w: 1920, h: 1080 }, { id: 'b2', name: 'Post', w: 1080, h: 1080 }]);
+  await act(async () => button('Export').click());
+  const pptx = [...document.querySelectorAll('input[type="radio"]')].find((i) => i.closest('label')?.textContent?.startsWith('PowerPoint')) as HTMLInputElement;
+  await act(async () => { pptx.click(); });
+  const note = document.querySelector('[role="note"]')?.textContent ?? '';
+  expect(note).toMatch(/^These boards are in Two sizes\. PowerPoint keeps one slide size per file/);
+  await act(async () => root.unmount());
+});
+
+it('does not say so when every chosen board has one size', async () => {
+  const root = await mount([{ id: 'b1', name: 'Slide', w: 1920, h: 1080 }, { id: 'b2', name: 'Two', w: 1920, h: 1080 }]);
+  await act(async () => button('Export').click());
+  const pptx = [...document.querySelectorAll('input[type="radio"]')].find((i) => i.closest('label')?.textContent?.startsWith('PowerPoint')) as HTMLInputElement;
+  await act(async () => { pptx.click(); });
+  expect(document.querySelector('[role="note"]')).toBeNull();
+  await act(async () => root.unmount());
+});
