@@ -9,13 +9,33 @@ export const SIZES: Record<SizeKey, SizeSpec> = {
   page: { key: 'page', name: 'Page', w: 794, h: 1123, kind: 'document', scale: 'page', margin: 56, gutter: 24 },
   'page-landscape': { key: 'page-landscape', name: 'Page landscape', w: 1123, h: 794, kind: 'document', scale: 'page', margin: 56, gutter: 24 },
   poster: { key: 'poster', name: 'Poster', w: 1080, h: 1528, kind: 'poster', scale: 'poster', margin: 90, gutter: 40 },
+  'poster-wide': { key: 'poster-wide', name: 'Poster wide', w: 1528, h: 1080, kind: 'poster', scale: 'poster-wide', margin: 90, gutter: 40 },
   square: { key: 'square', name: 'Square', w: 1080, h: 1080, kind: 'social', scale: 'social-square', margin: 72, gutter: 32 },
+  upright: { key: 'upright', name: 'Upright', w: 1080, h: 1350, kind: 'social', scale: 'social-square', margin: 72, gutter: 32 },
   story: { key: 'story', name: 'Story', w: 1080, h: 1920, kind: 'social', scale: 'social-story', margin: 88, gutter: 32 },
   wide: { key: 'wide', name: 'Wide', w: 1200, h: 630, kind: 'social', scale: 'social-wide', margin: 56, gutter: 28 },
   phone: { key: 'phone', name: 'Phone', w: 390, h: 844, kind: 'screen', scale: 'phone', margin: 24, gutter: 14 },
   web: { key: 'web', name: 'Web section', w: 1440, h: 900, fluid: true, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
   screen: { key: 'screen', name: 'Screen', w: 1440, h: 900, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
 };
+
+/** The upright poster's type scale. */
+const POSTER_UPRIGHT: ScaleTable = {
+    hero: { size: 260, line: 1, face: 'display' },
+    title: { size: 128, line: 1.1, face: 'display' },
+    heading: { size: 66, line: 1.12, face: 'display' },
+    lead: { size: 46, line: 1.2, face: 'body' },
+    body: { size: 36, line: 1.3, face: 'body' },
+    small: { size: 30, line: 1.3, face: 'body' },
+    label: { size: 30, line: 1.25, face: 'body', caps: true, tracking: 0.12 },
+    figure: { size: 330, line: 1, face: 'display' },
+    quote: { size: 84, line: 1.05, face: 'display' },
+};
+
+/** The wide poster is 0.7 as tall, so its type is the upright scale at 0.72 in size, line heights kept. */
+const POSTER_WIDE: ScaleTable = Object.fromEntries(
+  Object.entries(POSTER_UPRIGHT).map(([role, st]) => [role, { ...st, size: Math.round(st.size * 0.72 * 10) / 10 }]),
+) as ScaleTable;
 
 export const SCALES: Record<ScaleKey, ScaleTable> = {
   slide: {
@@ -40,17 +60,8 @@ export const SCALES: Record<ScaleKey, ScaleTable> = {
     figure: { size: 52, line: 1.0, face: 'display' },
     quote: { size: 22, line: 1.3, face: 'display' },
   },
-  poster: {
-    hero: { size: 260, line: 1, face: 'display' },
-    title: { size: 128, line: 1.1, face: 'display' },
-    heading: { size: 66, line: 1.12, face: 'display' },
-    lead: { size: 46, line: 1.2, face: 'body' },
-    body: { size: 36, line: 1.3, face: 'body' },
-    small: { size: 30, line: 1.3, face: 'body' },
-    label: { size: 30, line: 1.25, face: 'body', caps: true, tracking: 0.12 },
-    figure: { size: 330, line: 1, face: 'display' },
-    quote: { size: 84, line: 1.05, face: 'display' },
-  },
+  poster: POSTER_UPRIGHT,
+  'poster-wide': POSTER_WIDE,
   'social-square': {
     hero: { size: 150, line: 1, face: 'display' },
     title: { size: 96, line: 1.1, face: 'display' },
