@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { commandOf, runCommandCheck, type CommandRun } from '../workflowCommandCheck';
+import { commandOf, runCommandCheck, splitCommand, type CommandRun } from '../workflowCommandCheck';
 
 // The runner is faked: no program is started. The real one is the project's TerminalRunner, reached through the same policy.
 function runnerReturning(status: 'passed' | 'failed', output: string, extra: { timedOut?: boolean } = {}): { calls: number; run: CommandRun } {
@@ -23,11 +23,23 @@ describe('commandOf', () => {
     expect(commandOf('npm run test -- --run')).toMatchObject({ command: 'npm', args: ['run', 'test', '--', '--run'] });
   });
 
-  it('refuses a command that chains, pipes or redirects', () => {
+  it('refuses a command that chains, pipes or redirects, and says to use several check lines', () => {
     expect(commandOf('npm test && npm run lint')).toBeNull();
     expect(commandOf('npm test | tee out.txt')).toBeNull();
     expect(commandOf('npm test > out.txt')).toBeNull();
     expect(commandOf('   ')).toBeNull();
+    const chained = splitCommand('npm test && npm run lint');
+    expect(chained).toEqual({ ok: false, reason: expect.stringContaining('several check: command: lines') });
+  });
+
+  it('keeps quoted words together, without their quote marks', () => {
+    expect(commandOf('npm test -- -t "two words"')).toMatchObject({ command: 'npm', args: ['test', '--', '-t', 'two words'] });
+    expect(commandOf("node 'my dir/x.js'")).toMatchObject({ command: 'node', args: ['my dir/x.js'] });
+    expect(commandOf('npx vitest -t "a && b"')).toMatchObject({ args: ['vitest', '-t', 'a && b'] });
+  });
+
+  it('refuses an unclosed quote with a plain reason', () => {
+    expect(splitCommand('npm test -- -t "two words')).toEqual({ ok: false, reason: 'a quote is not closed' });
   });
 });
 
@@ -46,6 +58,21 @@ describe('runCommandCheck', () => {
       expect(outcome.lines.at(-1)).toBe('line 29');
       expect(outcome.lines.length).toBeLessThanOrEqual(20);
     }
+  });
+
+  it('passes a workspace where one package has no tests and the others passed', async () => {
+    const output = 'packages/a: No test files found, exiting with code 0\npackages/b: Test Files  2 passed (2)\n Tests  14 passed (14)';
+    const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', output)));
+    expect(outcome.status).toBe('passed');
+  });
+
+  it('fails a run where no test ran at all, even when the output is otherwise empty', async () => {
+    const outcome = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', 'Test Files  0 passed (0)\nNo test files found')));
+    expect(outcome).toMatchObject({ status: 'failed', reason: 'no tests found' });
+    const empty = await runCommandCheck({ ...base, command: 'npm test' }, fake(runnerReturning('passed', '')));
+    expect(empty).toMatchObject({ status: 'failed', reason: 'no tests found' });
+    const silentLint = await runCommandCheck({ ...base, command: 'npx eslint .' }, fake(runnerReturning('passed', '')));
+    expect(silentLint.status).toBe('passed');
   });
 
   it('does not pass a command that exits 0 but finds no tests', async () => {
@@ -78,6 +105,7 @@ describe('runCommandCheck', () => {
 
   it('fails a command that is not a plain program', async () => {
     const outcome = await runCommandCheck({ ...base, command: 'npm test && rm x' }, fake(runnerReturning('passed', '')));
-    expect(outcome).toMatchObject({ status: 'failed', reason: 'not a plain command' });
+    expect(outcome).toMatchObject({ status: 'failed' });
+    expect(outcome.status === 'failed' && outcome.reason).toContain('several check: command: lines');
   });
 });

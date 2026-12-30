@@ -36,15 +36,71 @@ export interface CommandCheckDeps {
 }
 
 const NO_TESTS = /\bno tests? (?:were |was )?found\b|\bno test files found\b|\bno tests ran\b|^#\s*tests\s+0\b/im;
-const SHELL_WORDS = /[&|;<>`$()]/;
+/** A count of passed tests anywhere in the output: one package of a workspace may have none while another ran. */
+const RAN = /\b[1-9]\d* passed\b|#\s*pass\s+[1-9]/i;
+const TEST_PROGRAMS = /^(test|vitest|jest|pytest|mocha|ava|tap)$/;
+const OPERATOR = /[&|;<>`$()]/;
+const REFUSED_OPERATOR = 'a command check runs one program, so use several check: command: lines instead of && | ; < > or $( )';
+
+export type SplitResult = { ok: true; program: string; args: string[] } | { ok: false; reason: string };
+
+/**
+ * Splits a command check into its program and arguments, the way a shell reads quotes: "two words" and 'a b' are one argument,
+ * a backslash outside quotes escapes the next character. A shell operator outside quotes is refused, and so is an unclosed quote.
+ */
+export function splitCommand(text: string): SplitResult {
+  const words: string[] = [];
+  let word = '';
+  let inWord = false;
+  let quote: '"' | "'" | null = null;
+  for (let index = 0; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quote === "'") {
+      if (char === "'") quote = null;
+      else word += char;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === '"') quote = null;
+      else if (char === '\\' && (text[index + 1] === '"' || text[index + 1] === '\\')) {
+        word += text[index + 1];
+        index += 1;
+      } else word += char;
+      continue;
+    }
+    if (char === '"' || char === "'") {
+      quote = char;
+      inWord = true;
+      continue;
+    }
+    if (char === '\\' && index + 1 < text.length) {
+      word += text[index + 1];
+      index += 1;
+      inWord = true;
+      continue;
+    }
+    if (/\s/.test(char)) {
+      if (inWord) words.push(word);
+      word = '';
+      inWord = false;
+      continue;
+    }
+    if (OPERATOR.test(char)) return { ok: false, reason: REFUSED_OPERATOR };
+    word += char;
+    inWord = true;
+  }
+  if (quote) return { ok: false, reason: 'a quote is not closed' };
+  if (inWord) words.push(word);
+  const [program, ...args] = words;
+  if (!program) return { ok: false, reason: 'the command is empty' };
+  return { ok: true, program, args };
+}
 
 /** The one program a command check runs, or null when the text is not a plain command. */
 export function commandOf(text: string): TerminalCommand | null {
-  const trimmed = text.trim();
-  if (!trimmed || SHELL_WORDS.test(trimmed)) return null;
-  const [program, ...args] = trimmed.split(/\s+/);
-  if (!program) return null;
-  return { kind: 'test', command: program, args, reason: 'a workflow step check' };
+  const split = splitCommand(text);
+  if (!split.ok) return null;
+  return { kind: 'test', command: split.program, args: split.args, reason: 'a workflow step check' };
 }
 
 export const defaultCommandCheckDeps: CommandCheckDeps = {
@@ -56,8 +112,9 @@ export const defaultCommandCheckDeps: CommandCheckDeps = {
 
 export async function runCommandCheck(input: CommandCheckInput, given: Partial<CommandCheckDeps> = {}): Promise<CommandCheckOutcome> {
   const deps = { ...defaultCommandCheckDeps, ...given };
-  const command = commandOf(input.command);
-  if (!command) return { status: 'failed', command: input.command.trim(), lines: [], reason: 'not a plain command' };
+  const split = splitCommand(input.command);
+  if (!split.ok) return { status: 'failed', command: input.command.trim(), lines: [], reason: split.reason };
+  const command: TerminalCommand = { kind: 'test', command: split.program, args: split.args, reason: 'a workflow step check' };
   const shown = formatCommand(command);
   const body = scriptBodyOf(command, input.dir);
   const key = body ? `${shown} #${createHash('sha256').update(body).digest('hex').slice(0, 12)}` : shown;
@@ -70,6 +127,8 @@ export async function runCommandCheck(input: CommandCheckInput, given: Partial<C
   if (input.signal?.aborted) return { status: 'stopped', command: shown };
   if (result.timedOut) return { status: 'timed_out', command: shown };
   if (result.status !== 'passed') return { status: 'failed', command: shown, lines: tailOf(result.output) };
-  if (NO_TESTS.test(result.output)) return { status: 'failed', command: shown, lines: tailOf(result.output), reason: 'no tests found' };
+  // Nothing ran: no passed-test count anywhere. An empty run of a test command is nothing run too; a silent lint is not.
+  const nothingRan = !RAN.test(result.output) && (NO_TESTS.test(result.output) || (result.output.trim() === '' && [command.command, ...command.args].some((word) => TEST_PROGRAMS.test(word))));
+  if (nothingRan) return { status: 'failed', command: shown, lines: tailOf(result.output), reason: 'no tests found' };
   return { status: 'passed', command: shown };
 }
