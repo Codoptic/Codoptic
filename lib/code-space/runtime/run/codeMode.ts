@@ -12,6 +12,9 @@ import { changeJudge } from '../changeAsked';
 import { instructionPaths } from '../instructionLoader';
 import { refreshRunSkills, resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
+import { currentAppSeams, finishAppRun, planAppRun } from '../mcp/appRun';
+import { SIGN_IN_CODE } from '../mcp/appNotices';
+import { parseMcpToolName } from '../mcpRuntime';
 import { requestMcpToolChangeApproval } from '../mcp/approvalPrompt';
 import { isFullAccess } from '../fullAccess';
 import { preloadedMcpNames } from '../mcp/loadout';
@@ -397,7 +400,10 @@ async function runCode(
     const said = redactSecretText(reason).replace(/\s+/g, ' ').slice(0, 300);
     await emit({ type: 'agent_status', status: { id: `status:${runId}:tool-server:${server}`, title: server === 'configuration' ? 'A tool server setting was not used.' : `The tool server “${server.slice(0, 80)}” is not available in this run.`, detail: said, phase: 'setup', status: 'warning', createdAt: Date.now() } });
   };
+  // The Plugins page is read once before any server starts: an app switched off for the coding agent is not started (appRun.ts).
+  const appPlan = await planAppRun();
   const runMcp = await startRunMcp(root, mcpWorkspaceTrusted(loadedInstructions), undefined, {
+    include: (server) => appPlan.include(server),
     onFailure: (server, reason) => void serverFailed(server, reason),
     // A tool added during the run: the card is raised now. Full Access accepts it there and then, so it is offered at once.
     onHeld: async (server, held) => {
@@ -408,6 +414,14 @@ async function runCode(
     },
   });
   holder.cleanup = () => runMcp.manager.close();
+  // What each app tool may do, from the Plugins page's answers (appRun.ts). A tool of another server keeps today's rule.
+  const appRun = await finishAppRun(
+    appPlan,
+    runMcp.manager.toolSpecs().map((spec) => ({ name: spec.name, server: parseMcpToolName(spec.name)?.server ?? '' })),
+    new Set(runMcp.servers.filter((server) => server.scope === 'user').map((server) => server.name)),
+    currentAppSeams(),
+    () => new Set(runMcp.manager.startFailures().filter((failure) => failure.code === SIGN_IN_CODE).map((failure) => failure.server)),
+  );
   // An approved server that changed a tool, or added one, since the person accepted it: its tools are held back and the person is asked.
   // An approved server that could not start gives the model no tools: say so, with the reason, instead of leaving it silent.
   for (const failure of runMcp.manager.startFailures()) await serverFailed(failure.server, failure.reason);
@@ -422,6 +436,7 @@ async function runCode(
     diskSkills,
     liveSkills: true,
     mcp: runMcp.manager,
+    appRun,
     root,
     extraDirs,
     mainRoot: request.projectRoot,
@@ -640,7 +655,7 @@ async function runCode(
     await removeScratchFiles(root, ctx.scratchFiles ?? []);
     await runMcp.manager.close();
   };
-  const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name);
+  const mcpNames = runMcp.manager.toolSpecs().map((spec) => spec.name).filter((name) => appRun.visible(name));
   const preloaded = preloadedMcpNames(mcpNames);
   // A browser or Mac apps the person set up are offered from the start: a model that has to guess such a tool guesses its inputs too.
   const browsers = readBrowserSettings();
@@ -663,7 +678,7 @@ async function runCode(
   const offlineNotes = [...runMcp.manager.signInNotices(), ...runMcp.findings.map((finding) => `Configuration not used: ${finding.replace(/\s+/g, ' ').slice(0, 200)}`)];
   const extraNote = extraDirNote(ctx.extraDirs ?? []);
   const schemaNote = request.jsonSchema ? jsonSchemaNote(request.jsonSchema) : '';
-  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, offlineNotes.length ? `MCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
+  const systemPromptWithMcp = [systemPrompt, extraNote, schemaNote, appRun.promptLine(), offlineNotes.length ? `MCP servers that offer no tools in this run, and why:\n${offlineNotes.map((line) => `- ${line}`).join('\n')}` : ''].filter(Boolean).join('\n\n');
   const priorThread = request.sessionId
     ? await loadSessionThread(
         request.sessionId,
