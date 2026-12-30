@@ -16,6 +16,7 @@ import type { ModelLabel } from '@/lib/research/model';
 import type { ResearchRecord } from '@/lib/research/types';
 import { guardPath } from '@/lib/security/pathGuard';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { makeDocumentTicTool } from '@/lib/documents/ticTool';
 import { startResearchJob } from '../researchJob';
 
 export interface ProjectRef {
@@ -192,6 +193,7 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
   };
 
   return [
+    makeDocumentTicTool(folder),
     {
       spec: spec('file_list', 'List the files and folders in Tic\'s own folder, or in one folder inside it.', { path: prop('Optional. A folder inside the Tic folder. Leave out for the top.') }),
       describe: (input) => ({ kind: 'read', target: text(input.path), preview: 'List files in your Tic folder.' }),
