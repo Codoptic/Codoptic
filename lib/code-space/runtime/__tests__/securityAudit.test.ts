@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AskReviewer } from '@/lib/code-space/runtime/codeReview';
 
 const SECRET = 'sk-TESTVALUE0123456789abcdefghij';
@@ -131,6 +131,36 @@ describe('a security audit', () => {
     const after = await loadReview(started.review.id);
     expect(after!.state).toBe('done');
     expect(after!.audit!.parts.every((part) => part.state === 'done')).toBe(true);
+  });
+
+  // Seen under load: Stop ended with the first reviewer that noticed it, and one still at work wrote into the audit carried on after it.
+  it('has nobody still at work once it has stopped', async () => {
+    const { startAudit } = await import('@/lib/code-space/runtime/securityAudit');
+    const { stopReview } = await import('@/lib/code-space/runtime/codeReview');
+    let atWork = 0;
+    let most = 0;
+    let id = '';
+    const slow: AskReviewer = async ({ tool, signal }) => {
+      atWork += 1;
+      const turn = atWork;
+      most = Math.max(most, atWork);
+      try {
+        // The first waits until another is at work as well, then stops the audit.
+        if (turn === 1) await vi.waitFor(() => expect(most).toBeGreaterThan(1), { timeout: 5_000 });
+        if (turn === 1) stopReview(id);
+        // The first notices the stop at once, the others only when their reply has arrived.
+        if (turn > 1) await new Promise((resolve) => setTimeout(resolve, 120));
+        signal.throwIfAborted();
+        return tool.name === 'report_findings' ? ({ findings: [] } as never) : ({ rulings: [] } as never);
+      } finally {
+        atWork -= 1;
+      }
+    };
+    const started = await startAudit({ projectRoot: root, projectName: 'app', scope: [], session }, slow);
+    id = started.review.id;
+    await started.finished;
+    expect(most).toBeGreaterThan(1);
+    expect(atWork).toBe(0);
   });
 });
 

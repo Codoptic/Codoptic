@@ -4,7 +4,9 @@
  * the approval card cannot show their cost yet; Tic asks with the cost shown.
  */
 import { promises as fs } from 'node:fs';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
+import { pictureNameFor } from '@/lib/media/pictureName';
 import type { ToolCall } from '@/lib/agent/providers';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { MODELS } from '@/lib/media/catalog';
@@ -39,7 +41,10 @@ const str = (value: unknown): string => (typeof value === 'string' ? value : '')
 export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: ImageGate, deps: ImageGenDeps = {}): Promise<ToolExecutionResult> {
   const name = call.name === LEGACY_IMAGE_GEN_NAME ? LEGACY_IMAGE_GEN_NAME : IMAGE_GEN_NAME;
   const prompt = str(call.input.prompt).trim();
-  const rel = normalizeContextPath(str(call.input.path));
+  const given = str(call.input.path);
+  // A folder (or a path with no file name) gets its picture named from the request, in that folder.
+  const folder = /[\\/]$/.test(given.trim()) || (given.trim() !== '' && path.posix.extname(normalizeContextPath(given)) === '') ? normalizeContextPath(given) : null;
+  const rel = folder === null ? normalizeContextPath(given) : normalizeContextPath(path.posix.join(folder || 'images', pictureNameFor(prompt, 'png', (candidate) => existsSync(path.join(ctx.root, folder || 'images', candidate)))));
   if (!prompt || !rel) return fail(`${name} requires "prompt" and "path".`);
   const format = EXT_FORMAT[path.posix.extname(rel).toLowerCase()];
   if (!format) return fail(`${name} writes PNG, JPEG or WebP; use a .png, .jpg, .jpeg or .webp path.`);

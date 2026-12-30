@@ -20,3 +20,13 @@ describe('the phone route for a Code Space picture', () => {
     ]) expect([address, phoneGetAllowed(address)]).toEqual([address, false]);
   });
 });
+
+describe('the phone routes for picture jobs', () => {
+  it('opens a job, its picture and its own actions, by job id only', () => {
+    for (const address of ['/api/phone/pictures/jobs/job1234567', '/api/phone/pictures/jobs/job1234567/picture/1']) expect(phoneGetAllowed(address)).toBe(true);
+  });
+
+  it('keeps every other address under the picture routes shut', () => {
+    for (const address of ['/api/phone/pictures/jobs/job1234567/picture/0', '/api/phone/pictures/jobs/../secret', '/api/phone/pictures/settings', '/api/pictures/jobs/job1234567', '/api/phone/pictures/jobs/job1234567/picture/1/extra']) expect([address, phoneGetAllowed(address)]).toEqual([address, false]);
+  });
+});

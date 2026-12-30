@@ -303,7 +303,7 @@ describe('a file written with create_files more: true', () => {
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'a.js', content: 'const a = 1;\n', reason: 'a', more: true }] } }] }),
       turn({ stopReason: 'max_tokens', text: 'const b = 2;\nconst c = 3;\nconst d' }),
       turn({ stopReason: 'end_turn', text: `const d = 4;\nmodule.exports = { a, b, c, d };\n${LONG_WRITE_END}\n` }),
-      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote a.js.' } }] }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote a.js.' } }] }),
     ];
     vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
       histories.push(structuredClone(args[1] as Array<{ role: string; content: string }>));
@@ -457,7 +457,7 @@ describe('a file written with create_files more: true', () => {
     const replies: AssistantTurn[] = [
       turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n', reason: 'spec', more: true }] } }] }),
       turn({ stopReason: 'end_turn', text: `## One\n${LONG_WRITE_END}\n` }),
-      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { summary: 'Wrote SPEC.md.' } }] }),
+      turn({ toolCalls: [{ id: 'c2', name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary: 'Wrote SPEC.md.' } }] }),
     ];
     vi.mocked(chatTurnWithTools).mockImplementation(async (...args: unknown[]) => {
       thinking.push((args[3] as { thinking?: string } | undefined)?.thinking);

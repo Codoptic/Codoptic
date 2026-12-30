@@ -10,6 +10,9 @@ import { emptyJournal, type Journal } from '../loopJournal/journal';
 
 // While the loop journal's own decision says the loop goes on, the run cannot finish: an attempt is answered with what is open.
 
+// The model's replies here are a fixed list, with none for the question whether the person asked for a change. They did.
+vi.mock('@/lib/code-space/runtime/changeAsked', () => ({ changeJudge: () => ({ begin: () => {}, wanted: async () => true, answered: async () => false }) }));
+
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
   return { chatTurnWithTools, chatTurnWithToolsStream: async function* (...args: unknown[]) { yield { type: 'final', turn: await chatTurnWithTools(...args) }; } };

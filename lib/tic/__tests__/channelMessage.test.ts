@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { ticView } from '../api';
 import { busy, endTurn, startTurn, stepStart } from '../live';
+import { visibleEntries } from '../conversations';
 import { channelMessage, resumeQueue, say } from '../service';
 import { registerChannelSender } from '../channelReplies';
 import { startJob, waitForJobs } from '../jobs';
@@ -69,6 +70,30 @@ describe('channelMessage while Tic is working', () => {
     expect((await readState(tic.id)).queue ?? []).toHaveLength(0);
     expect(started).toEqual(['FIRST-MSG']);
     expect((await ticView(tic.id)).recent[0]?.outcome).toBe('stopped');
+  });
+
+  it('stops on a stop word that replies to a picture, and adds no note', async () => {
+    const tic = await firstTic();
+    const started: string[] = [];
+    slowFirstRun(started, []);
+    await say(tic.id, 'FIRST-MSG wait', 'mac');
+    await until(() => started.length === 1 && busy(tic.id), 10_000, 'first run started');
+    const outcome = await channelMessage(tic.id, 'stop', 'telegram', {}, { about: "The person's next message replies to the file images/fox.png." });
+    expect(outcome.text).toMatch(/^Stopped\./);
+    await until(() => !busy(tic.id), 10_000, 'stopped run ended');
+    expect((await readThread(tic.id)).some((entry) => entry.text.includes('fox.png'))).toBe(false);
+  });
+
+  it('tells the model what a reply is about, beside words kept exactly as typed', async () => {
+    const tic = await firstTic();
+    let seen = '';
+    hooks.run = async ({ messages }) => { seen = JSON.stringify(messages); return turn('Darker now.'); };
+    const outcome = await channelMessage(tic.id, 'make it darker', 'telegram', {}, { about: 'It replies to the file images/fox.png.' });
+    expect((await outcome.reply)?.text).toBe('Darker now.');
+    expect(seen).toContain('images/fox.png');
+    const thread = await readThread(tic.id);
+    expect(thread.find((entry) => entry.role === 'you')?.text).toBe('make it darker');
+    expect(visibleEntries(thread).some((entry) => entry.text.includes('fox.png'))).toBe(false);
   });
 
   it('turns a message that replaces the work into a change of direction and gives the channel its reply', async () => {
