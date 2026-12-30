@@ -61,7 +61,10 @@ export function telegramMessage(source: string): Formatted {
           else write(linkWords(label, node.url));
           break;
         }
-        default: if ('children' in node) inline(node.children);
+        default:
+          // A details summary is bold, and the body after it is set apart from it.
+          if ((node as { data?: { hName?: unknown } }).data?.hName === 'summary') { mark('bold', () => inline(node.children)); write(' '); }
+          else if ('children' in node) inline(node.children);
       }
     }
   };

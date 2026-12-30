@@ -32,7 +32,10 @@ function inline(nodes: PhrasingContent[]): string {
         if (!address) return lines(linkWords(plainInline(node.children), node.url));
         return `<a href="${escapeHtml(address.href)}">${inline(node.children) || escapeHtml(node.url)}</a>`;
       }
-      default: return 'children' in node ? inline(node.children) : '';
+      // A details summary is bold, and the body after it is set apart from it.
+      default:
+        if ((node as { data?: { hName?: unknown } }).data?.hName === 'summary') return `<strong>${inline(node.children)}</strong> `;
+        return 'children' in node ? inline(node.children) : '';
     }
   }).join('');
 }
