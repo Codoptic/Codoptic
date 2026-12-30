@@ -107,7 +107,7 @@ describe('an agreed grant lets an agent send, within its bounds', () => {
 
   it('does not lift a send that a person set to ask, nor a once action', () => {
     const { current, grant } = setup();
-    const askRule = [{ scope: { tool: 'mail.send' }, effect: 'ask' as const }];
+    const askRule = [{ id: 'r1', createdAt: 0, scope: { tool: 'mail.send' }, effect: 'ask' as const }];
     expect(decide(send('sam@example.com'), clean, [], askRule, checkGrant(grant, request(current))).verdict).toBe('ask');
     expect(verdictFor(grant, request(current), send('sam@example.com', { once: true }))).toBe('ask');
   });

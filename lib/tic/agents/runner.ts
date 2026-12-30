@@ -100,9 +100,10 @@ export async function runAgentOnce(options: RunOptions): Promise<RunOutcome> {
       failed += 1;
       state = { ...state, inFlight: undefined, failures: state.failures + 1 };
       if (state.failures >= FAILURE_LIMIT) {
-        state = { ...state, stoppedReason: `Stopped itself after ${FAILURE_LIMIT} failures in a row. The last one: ${message}` };
+        const reason = `Stopped itself after ${FAILURE_LIMIT} failures in a row. The last one: ${message}`;
+        state = { ...state, stoppedReason: reason };
         await options.save(state);
-        return { status: 'stopped', reason: state.stoppedReason, state };
+        return { status: 'stopped', reason, state };
       }
       await options.save(state);
     }

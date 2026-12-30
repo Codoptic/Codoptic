@@ -51,7 +51,7 @@ function list(value: unknown, keep: (item: string) => boolean): string[] | null 
 }
 
 /** Turns a model answer into a draft, or null when it cannot be trusted at all. Unknown tools are kept: they show as not connected. */
-export function draftFromAnswer(answer: string, sentence: string): Draft | null {
+export function draftFromAnswer(answer: string): Draft | null {
   const raw = jsonObject(answer);
   if (!raw) return null;
   const name = text(raw.name, AGENT_NAME_MAX);
@@ -101,7 +101,7 @@ export function templateDraft(sentence: string): Draft {
 /** Drafts an agent from one sentence. A failed or unusable model answer gives the template, never an error with no draft. */
 export async function draftAgent(sentence: string, connected: readonly string[], model: ModelCall): Promise<Draft> {
   try {
-    const draft = draftFromAnswer(await model(ask(sentence, connected)), sentence);
+    const draft = draftFromAnswer(await model(ask(sentence, connected)));
     if (draft) return draft;
   } catch {
     // A failed model call falls through to the plain draft below.
@@ -125,7 +125,7 @@ export async function reviseAgent(current: AgentFile, change: string, connected:
   ].join('\n');
   let draft: Draft | null = null;
   try {
-    draft = draftFromAnswer(await model(prompt), change);
+    draft = draftFromAnswer(await model(prompt));
   } catch {
     draft = null;
   }
