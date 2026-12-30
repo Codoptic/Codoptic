@@ -1,6 +1,6 @@
 /**
  * Checks a drawn file: the PDF that LibreOffice makes from a deck or flyer. Every word is read with its position, and the
- * check fails when two text boxes overlap, when a word leaves the page, or when a table crosses a title. Only the drawn
+ * check fails when two text boxes overlap, when a word leaves the page, when a table runs past an edge, or when a table crosses a title. Only the drawn
  * file counts: the boxes the layout computed are not trusted for this.
  */
 import { execFile } from 'node:child_process';
@@ -8,6 +8,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { checkTableFit } from './tableFit';
 
 const run = promisify(execFile);
 
@@ -108,7 +109,8 @@ export async function drawWithLibreOffice(file: Uint8Array, name: string): Promi
 
 /** Draws a file with LibreOffice, reads it back and returns the issues. */
 export async function checkDrawnFile(file: Uint8Array, name: string): Promise<DrawnIssue[]> {
-  return checkDrawnPages(await readDrawnPages(await drawWithLibreOffice(file, name)));
+  const pages = await readDrawnPages(await drawWithLibreOffice(file, name));
+  return [...checkDrawnPages(pages), ...(/\.pptx$/i.test(name) ? checkTableFit(file, pages) : [])];
 }
 
 /** Draws many files in one LibreOffice run and returns the issues of each, in the same order. */
@@ -125,7 +127,8 @@ export async function checkDrawnFiles(files: Array<{ name: string; bytes: Uint8A
     const out: DrawnIssue[][] = [];
     for (const f of files) {
       const pdf = new Uint8Array(await readFile(join(dir, f.name.replace(/\.[^.]+$/, '') + '.pdf')));
-      out.push(checkDrawnPages(await readDrawnPages(pdf)));
+      const pages = await readDrawnPages(pdf);
+      out.push([...checkDrawnPages(pages), ...(/\.pptx$/i.test(f.name) ? checkTableFit(f.bytes, pages) : [])]);
     }
     return out;
   } finally {
