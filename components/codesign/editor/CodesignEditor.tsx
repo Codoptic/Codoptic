@@ -1,16 +1,18 @@
 'use client';
 
 import Link from 'next/link';
-import { ArrowLeft, Maximize2, Minus, Plus, Redo2, StickyNote, Undo2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import type { LucideIcon } from 'lucide-react';
+import { AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
-import type { DesignOp } from '@/lib/codesign/types';
+import type { Board, DesignOp } from '@/lib/codesign/types';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas } from './Canvas';
-import { actionFor } from './shortcuts';
+import { actionFor, editActionFor, nudgeFor } from './shortcuts';
+import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 
 const SYNC_TEXT: Record<Sync, string> = {
   loading: 'Opening…',
@@ -33,6 +35,46 @@ export function CodesignEditor({ id }: { id: string }) {
   const [fitted, setFitted] = useState(false);
 
   const page = pageId ?? design?.pages[0]?.id ?? null;
+  const clipboard = useRef<Board[]>([]);
+  const pasteCount = useRef(0);
+  const chosen: Board[] = design ? design.boards.filter((b) => selected.includes(b.id)) : [];
+
+  const copyBoards = (boards: Board[], label: string, offset: number) => {
+    const ids: string[] = [];
+    const ops: DesignOp[] = boards.map((b) => {
+      const id = newRequestId().slice(0, 12);
+      ids.push(id);
+      return { op: 'board.add', board: duplicateBoard(b, id, () => newRequestId().slice(0, 12), { dx: offset, dy: offset }) };
+    });
+    if (ops.length) act(ops, label);
+    setSelected(ids);
+  };
+
+  const deleteSelected = () => {
+    if (!chosen.length) return;
+    act(chosen.map((b) => ({ op: 'board.remove' as const, board: b.id })), chosen.length === 1 ? 'Deleted a board' : `Deleted ${chosen.length} boards`);
+    setSelected([]);
+  };
+
+  const duplicateSelected = () => copyBoards(chosen, 'Duplicated', 40);
+
+  const copySelected = () => {
+    clipboard.current = chosen;
+  };
+
+  const pasteBoards = () => {
+    if (!clipboard.current.length) return;
+    pasteCount.current += 1;
+    copyBoards(clipboard.current, 'Pasted', 40 * pasteCount.current);
+  };
+
+  const alignSelected = (mode: AlignMode) => act(alignOps(chosen, mode), `Aligned ${chosen.length} boards`);
+  const distributeSelected = (axis: 'x' | 'y') => act(distributeOps(chosen, axis), `Spaced ${chosen.length} boards`);
+  const nudgeSelected = (dx: number, dy: number) => act(chosen.flatMap((b) => nudgeOps(b, dx, dy)), 'Nudged');
+  const toggleLock = () => {
+    const lock = chosen.some((b) => !b.locked);
+    act(chosen.map((b) => ({ op: 'board.set' as const, board: b.id, set: { locked: lock } })), lock ? 'Locked' : 'Unlocked');
+  };
 
   // Stable, and only changes the size when it really changed, so the canvas does not measure in a loop.
   const onSize = useCallback((s: { w: number; h: number }) => {
@@ -72,7 +114,27 @@ export function CodesignEditor({ id }: { id: string }) {
     const down = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'));
-      const action = actionFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, inField });
+      const keyInput = { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, inField };
+      const edit = editActionFor(keyInput);
+      const nudge = nudgeFor(keyInput);
+      if (edit && !panHeld) {
+        e.preventDefault();
+        if (edit === 'delete') deleteSelected();
+        else if (edit === 'duplicate') duplicateSelected();
+        else if (edit === 'copy') copySelected();
+        else pasteBoards();
+        return;
+      }
+      if (nudge && chosen.length) {
+        e.preventDefault();
+        nudgeSelected(nudge.dx, nudge.dy);
+        return;
+      }
+      if (e.key === 'Escape' && !inField) {
+        setSelected([]);
+        return;
+      }
+      const action = actionFor(keyInput);
       if (!action) return;
       if (action === 'undo' || action === 'redo') {
         e.preventDefault();
@@ -104,7 +166,7 @@ export function CodesignEditor({ id }: { id: string }) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [fit, redo, size, undo]);
+  }, [fit, redo, size, undo, chosen, panHeld]);
 
   if (sync === 'missing') {
     return (
@@ -161,6 +223,28 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </div>
       </header>
+      {chosen.length > 0 ? (
+        <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
+          <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
+          {chosen.length > 1 ? (
+            <>
+              <IconButton label="Align left edges" icon={AlignStartVertical} onClick={() => alignSelected('left')} />
+              <IconButton label="Align centres across" icon={AlignCenterVertical} onClick={() => alignSelected('centre-x')} />
+              <IconButton label="Align right edges" icon={AlignEndVertical} onClick={() => alignSelected('right')} />
+              <IconButton label="Align tops" icon={AlignStartHorizontal} onClick={() => alignSelected('top')} />
+              <IconButton label="Align middles" icon={AlignCenterHorizontal} onClick={() => alignSelected('centre-y')} />
+              <IconButton label="Align bottoms" icon={AlignEndHorizontal} onClick={() => alignSelected('bottom')} />
+              <IconButton label="Space evenly across" icon={AlignHorizontalDistributeCenter} onClick={() => distributeSelected('x')} />
+              <IconButton label="Space evenly down" icon={AlignVerticalDistributeCenter} onClick={() => distributeSelected('y')} />
+            </>
+          ) : null}
+          <IconButton label="Duplicate" shortcut="⌘D" icon={Copy} onClick={duplicateSelected} />
+          <IconButton label="Copy" shortcut="⌘C" icon={Copy} onClick={copySelected} />
+          <IconButton label="Paste" shortcut="⌘V" icon={ClipboardPaste} onClick={pasteBoards} />
+          <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
+          <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
+        </div>
+      ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{notice}</span>
@@ -183,5 +267,15 @@ export function CodesignEditor({ id }: { id: string }) {
         <span>{design.boards.filter((b) => b.page === page).length} boards</span>
       </footer>
     </section>
+  );
+}
+
+function IconButton({ label, shortcut, icon: Icon, onClick }: { label: string; shortcut?: string; icon: LucideIcon; onClick: () => void }) {
+  return (
+    <Tooltip text={label} shortcut={shortcut}>
+      <button type="button" onClick={onClick} aria-label={label} className={BUTTON}>
+        <Icon size={16} strokeWidth={1.8} aria-hidden />
+      </button>
+    </Tooltip>
   );
 }
