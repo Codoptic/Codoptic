@@ -379,6 +379,28 @@ export async function removeRoutine(ticId: string, id: string): Promise<void> {
   });
 }
 
+/** Changes what an existing routine says, when it runs, or whether it runs on this Mac. Built-in routines are refused. */
+export async function updateRoutine(ticId: string, id: string, change: { title?: string; instruction?: string; timing?: Timing; private?: boolean }): Promise<void> {
+  await inTurn(routinesFile(ticId), async () => {
+    const records = await readRecords(ticId);
+    const found = records.find((item) => item.id === id);
+    if (!found) throw new Error('That routine is gone.');
+    if (BUILT_IN.has(found.kind)) throw new Error('Built-in routines are set in Settings.');
+    const timing = change.timing ? checkTiming(change.timing) : found.timing;
+    const now = Date.now();
+    const next: Stored = {
+      ...found,
+      ...(change.title ? { title: change.title.trim().slice(0, 120) } : {}),
+      ...(change.instruction ? { instruction: change.instruction.trim().slice(0, 4_000) } : {}),
+      timing,
+      ...(change.timing ? { nextAt: nextOccurrence(timing, now, now) } : {}),
+      ...(change.private !== undefined ? { private: change.private } : {}),
+    };
+    await writeRecords(ticId, records.map((item) => (item.id === id ? next : item)));
+  });
+  poke();
+}
+
 /** Runs a routine now, outside its schedule. Its next slot does not move. */
 export async function runRoutineNow(ticId: string, id: string, run: RunRoutine): Promise<RoutineRun> {
   const record = (await readRecords(ticId)).find((item) => item.id === id);
@@ -521,7 +543,7 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
         continue;
       }
       advance();
-      launch.push(publicOf(record));
+      launch.push({ ...publicOf(record), occurrence: due });
     }
     if (changed) await writeRecords(ticId, records);
     for (const row of rows) await appendRun(ticId, row);

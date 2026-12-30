@@ -31,6 +31,8 @@ export interface LiveTurn {
   steps: LiveStep[];
   /** Why nothing is showing yet, in words for the person, such as a model still loading. */
   waiting?: string;
+  /** Picture jobs this turn started: each shows its own line in the chat while it is made. */
+  jobs?: string[];
 }
 
 export interface LiveSnapshot {
@@ -40,6 +42,7 @@ export interface LiveSnapshot {
   steps: LiveStep[];
   startedAt: number;
   waiting?: string;
+  jobs?: string[];
 }
 
 export type RunOutcome = 'done' | 'stopped' | 'redirected' | 'failed';
@@ -109,6 +112,14 @@ export function changed(ticId?: string): void {
 
 export const busy = (ticId: string): boolean => turns.has(ticId);
 export const currentTurn = (ticId: string): LiveTurn | undefined => turns.get(ticId);
+
+/** Lists a picture job the running turn started, so its line shows while the picture is made. */
+export function addLiveJob(ticId: string, jobId: string): void {
+  const turn = turns.get(ticId);
+  if (!turn) return;
+  turn.jobs = [...(turn.jobs ?? []), jobId];
+  changed(ticId);
+}
 
 export function startTurn(ticId: string, via: Via): LiveTurn {
   const turn: LiveTurn = {
@@ -206,5 +217,5 @@ export function stepEnd(ticId: string, id: string, failed: boolean): void {
 
 export function liveOf(ticId: string): LiveSnapshot | null {
   const turn = turns.get(ticId);
-  return turn ? { turn: turn.id, via: turn.via, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt, ...(turn.waiting ? { waiting: turn.waiting } : {}) } : null;
+  return turn ? { turn: turn.id, via: turn.via, text: turn.text, steps: turn.steps.map((step) => ({ ...step })), startedAt: turn.startedAt, ...(turn.waiting ? { waiting: turn.waiting } : {}), ...(turn.jobs?.length ? { jobs: [...turn.jobs] } : {}) } : null;
 }

@@ -279,6 +279,11 @@ function foldedText(message: ChatMessage): string {
 /** Pictures kept in the thread at once. */
 const MAX_IMAGES_IN_THREAD = 3;
 
+/** Whether a finish call says the work is done: success, or, when that field is left out, the statement that the whole request is complete. */
+function saysDone(input: Record<string, unknown> | undefined): boolean {
+  return input?.success === true || (input?.success === undefined && input?.completedOriginalRequest === true);
+}
+
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
   /** The project memory text this run works from; re-placed after every compaction. */
@@ -299,6 +304,7 @@ export class CodeAgentLoop {
   private transientTurnRetries = 0;
   /** A completion with no file changes is questioned once, then accepted (it may be an answer). */
   private noEditCompletionQuestioned = false;
+  private doneQuestioned = false;
   /** Tool errors a question was already turned back for. */
   private readonly troubleAskedAbout = new Set<string>();
   /** The project's AGENTS.md/CLAUDE.md text is put in the thread once; it used to appear only after the first compaction. */
@@ -331,6 +337,7 @@ export class CodeAgentLoop {
     this.contextPruneCount = 0;
     this.overBudgetTurns = 0;
     this.noEditCompletionQuestioned = false;
+    this.doneQuestioned = false;
     this.constitutionSeeded = false;
     this.replyLimitNoted = false;
     this.messages.push({ role: 'system', content: withToday(systemPrompt) });
@@ -704,6 +711,23 @@ export class CodeAgentLoop {
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
+  /** This turn's calls answer the note that sent a reply without a tool call back. */
+  private answersNote = false;
+
+  /** Nothing was changed yet and the person has not written since the run began, so their first message is what counts. */
+  private stillFirstMessage(ctx: CodeAgentContext): boolean {
+    const untouched = ctx.ledger.size === 0 && ctx.proposedFiles.size === 0 && (ctx.createdDirectories?.size ?? 0) === 0 && !ctx.copiedFiles?.size;
+    return !ctx.isSubagent && untouched && (this.personSpokeAt ?? 0) <= (ctx.runStartedAt ?? 0);
+  }
+
+  private async changeWanted(ctx: CodeAgentContext, files: string[]): Promise<boolean> {
+    return !ctx.changeJudge || !this.stillFirstMessage(ctx) || ctx.changeJudge.wanted(files);
+  }
+
+  private async isTheAnswer(turn: AssistantTurn, ctx: CodeAgentContext): Promise<boolean> {
+    if (!ctx.changeJudge || turn.stopReason !== 'end_turn' || !turn.text.trim() || !this.stillFirstMessage(ctx)) return false;
+    return ctx.changeJudge.answered(turn.text);
+  }
 
   /** When the person last wrote, in this run. A run that goes on by itself (a wake, a restart) starts without a word from them. */
   private personSpokeAt?: number;
@@ -1293,7 +1317,7 @@ export class CodeAgentLoop {
         // The run created exactly one file that is still empty: that is the file the lost reply was filling (re-bench sys10
         // and sys11 both created SPEC.md empty, then lost two whole-spec replies each). It continues as plain replies now,
         // without waiting for the model to ask for that with more: true, which it did not.
-        const open = Array.from(ctx.ledger.entries()).filter(([, entry]) => !entry.existedBefore && !entry.deleted && !entry.afterContent.trim());
+        const open = Array.from(ctx.ledger.entries()).filter(([, entry]) => !entry.existedBefore && !entry.deleted && !entry.sha256 && !entry.afterContent.trim());
         if (open.length === 1 && !ctx.longWrite) {
           const [openPath] = open[0]!;
           ctx.longWrite = { path: openPath, reason: `Write ${openPath}`, replies: 0 };
@@ -1364,7 +1388,10 @@ export class CodeAgentLoop {
         // ("Now I have the picture. Let me write SPEC.md.") and stop, and the run used to end there having written nothing (re-bench r1,
         // writer-score phase A: 13 reads, 247 s, empty SPEC.md). Structural, not a phrase match: any such reply goes back. The main run
         // gets two send-backs in a row; a helper is sent back until it finishes or its turns run out, so a long helper task is not ended by narrated next steps.
+        // Unless it is the answer: nothing was changed, the person asked for no change, and the reply gives what they asked.
+        const answered = await this.isTheAnswer(turn, ctx);
         if (
+          !answered &&
           opts.requireCompletionCall &&
           (turn.stopReason === 'end_turn' || turn.stopReason === 'max_tokens' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
           (ctx.isSubagent || this.textOnlyTurnBacks < 2) &&
@@ -1374,13 +1401,24 @@ export class CodeAgentLoop {
           // The next reply is asked for as a tool call, so the same text is not sent back again.
           this.mustAct = true;
           const finish = opts.finalTool?.name ?? 'attempt_completion';
+          const asked = (ctx.userRequest ?? opts.task ?? '').trim().slice(0, 1_000);
           this.messages.push({
             role: 'user',
             harness: 'note',
             content: [
-              'Your reply called no tool, so nothing was done and the run has not finished.',
-              'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
-              `If the task is finished, call ${finish} with your summary; for a question, put the full answer in the summary.`,
+              // The run cannot tell an answer from a narrated next step, so the note names both. Saying that nothing was done made a model
+              // that had answered look for work: asked for one word, it changed a file nobody had named (30 Dec probe).
+              ...(ctx.isSubagent
+                ? [
+                    'Your reply called no tool, so nothing was done and the run has not finished.',
+                    'Your next reply must be a tool call: if work remains, make it now with your tools, and keep any text to one short sentence.',
+                    `If the task is finished, call ${finish} with your summary; for a question, put the full answer in the summary.`,
+                  ]
+                : [
+                    `Your reply called no tool, so the run is still open.${asked ? ` The person's message: "${asked}"` : ''}`,
+                    `If your reply already gives everything ${asked ? 'that message' : 'the request'} asks for, call ${finish} now with that same answer as the summary. Change no file and run no command it does not ask for.`,
+                    'If it asks for work that is not done yet, do it now with your tools, and keep any text to one short sentence.',
+                  ]),
               // Helpers report to the main agent; they do not ask the person.
               ctx.isSubagent
                 ? `If you are blocked, call ${finish} with success false and say what is missing.`
@@ -1411,17 +1449,19 @@ export class CodeAgentLoop {
           completed: false,
           // A reply with no text and no tool call is not a finished answer; nor is one that ends a run which must finish
           // through attempt_completion (it was sent back twice and still called no tool).
-          success: turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall,
+          success: answered || (turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall),
           summary: turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };
       }
 
+      this.answersNote = this.textOnlyTurnBacks > 0;
       this.textOnlyTurnBacks = 0;
       this.failureTurnBacks = 0;
       this.longTalks = 0;
       // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+      if (ctx.changeJudge && this.stillFirstMessage(ctx)) ctx.changeJudge.begin();
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
       if (!ctx.isSubagent) await ctx.checkAhead?.look();
@@ -1947,7 +1987,7 @@ export class CodeAgentLoop {
           // A completion that reports failure (success: false) after the run already edited is what this gate is asking for when the failure cannot be
           // fixed: refusing it costs turns for nothing (live probe P40: 21 calls and 19 minutes against a test that contradicts another). A model that
           // gives up before any edit is still sent back to replan.
-          if (!(call.input?.success !== true && this.mutationEpoch > 0) && recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
+          if (!(!saysDone(call.input) && this.mutationEpoch > 0) && recoverableDetail && refusals < 2 && !opts.budget.turnsExhausted() && !opts.budget.mutationBudgetExhausted()) {
             this.completionRefusals.set(refusalKey, refusals + 1);
             toolResults.push({
               toolCallId: call.id,
@@ -1987,8 +2027,19 @@ export class CodeAgentLoop {
             continue;
           }
 
-          // Missing success is not success: a completion must say so (GM-4).
-          const success = call.input?.success === true;
+          // Missing success is not success: a completion must say so (GM-4), in either field. One that says neither is asked once, since
+          // reading it as "not done" told the person something the agent had not said.
+          const success = saysDone(call.input);
+          if (typeof call.input?.success !== 'boolean' && !success && this.mutationEpoch > 0 && !this.doneQuestioned) {
+            this.doneQuestioned = true;
+            toolResults.push({
+              toolCallId: call.id,
+              isError: true,
+              content:
+                'Your attempt_completion did not say whether the task is done. Call it again with the same summary: success=true and completedOriginalRequest=true if everything asked for is done, or success=false with what is left.',
+            });
+            continue;
+          }
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
           // The declared reproduction is run here, after the last edit, so the agent need not ask for it in another reply. Nothing is
           // asked of the person: the run is made with nothing asked, and a run that would need approval is not counted.
@@ -2057,7 +2108,8 @@ export class CodeAgentLoop {
           // Root Cause vs Logic: every Code run can edit, so a completion with no edits was always
           // rejected, including the answer to a plain question; the model then ended with bare text and
           // the run was reported as blocked. Ask once (it may have forgotten the edit), then accept.
-          if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned) {
+          // The note after a reply without a tool call asked the same, so a finish call right after it is the answer to that.
+          if (success && canMutateSource && changedNothing && !this.noEditCompletionQuestioned && !this.answersNote) {
             this.noEditCompletionQuestioned = true;
             toolResults.push({
               toolCallId: call.id,
@@ -2325,7 +2377,14 @@ export class CodeAgentLoop {
     } else if (repeatGuard.check(call.name, call.input) === 'block') {
       repeatBlocked = true;
       result = { content: repeatBlockedMessage(call.name, repeatGuard.blockedNear), isError: true, recoverable: true };
-    } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input))) ?? null) !== null) {
+    } else if (EDIT_TOOLS.has(call.name) && !(await this.changeWanted(ctx, pathsOfCall(call.name, call.input)))) {
+      const asked = (ctx.userRequest ?? '').trim().slice(0, 1_000);
+      result = {
+        content: `Not changed: the person's message asks for no change to the files. Their message: "${asked}"\nAnswer it with attempt_completion. If you noticed something worth changing, name it there and offer to do it; the person decides.`,
+        isError: true,
+        recoverable: true,
+      };
+    } else if ((workHold = ctx.work?.editHold(call.name, changedBeforeRun(ctx, pathsOfCall(call.name, call.input)), ctx.isSubagent ? '' : ctx.userRequest ?? opts.task) ?? null) !== null) {
       result = { content: workHold, isError: true, recoverable: true };
     } else if (opts.budget.refusal(call.name) || (mutating && !isCommandTool(call.name) && ctx.parentMutationBudgetExhausted?.())) {
       result = { content: opts.budget.refusal(call.name) ?? 'The run has used up its changes. Finish with the current state and exact blockers.', isError: true };
@@ -2452,6 +2511,7 @@ export class CodeAgentLoop {
       recoverable: result.isError && result.recoverable ? true : undefined,
       ...(result.media ? { media: result.media } : {}),
       ...(result.undo ? { undo: result.undo } : {}),
+      ...(result.saved ? { saved: result.saved } : {}),
     });
     await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
     return { result, stuck };
@@ -2947,6 +3007,8 @@ export async function buildCodeSeedMessage(
     autonomyGuidance,
     autonomyGuidance ? '' : undefined,
     sufficiencyBlock,
+    '',
+    'When the task asks for no change to the files (a greeting, a question, an opinion, a review), answer it and change nothing; say what you noticed, and leave the fixing to the person. What follows is for a task that asks for a change.',
     '',
     'Definition of Done for this implementation run:',
     formatWorkflowDodMarkdown(),

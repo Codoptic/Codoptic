@@ -62,7 +62,7 @@ async function run(script: Array<Partial<AssistantTurn>>, requireCompletionCall 
   return { users, summary: result.summary, calls: call, success: result.success, results };
 }
 
-const TURNED_BACK = /Your reply called no tool, so nothing was done/;
+const TURNED_BACK = /Your reply called no tool, so (?:the run is still open|nothing was done)/;
 
 describe('a reply that calls no tool, when the run must finish through attempt_completion', () => {
   const list = turn({ toolCalls: [{ id: 'l1', name: 'list_files', input: { path: '.' } }] });
@@ -98,6 +98,43 @@ describe('a reply that calls no tool, when the run must finish through attempt_c
   it('resets the count once a tool runs', async () => {
     const { users } = await run([narrate, narrate, list, narrate, narrate, narrate]);
     expect(users.filter((text) => TURNED_BACK.test(text))).toHaveLength(4);
+  });
+});
+
+// Asked to "Reply with the single word ready. Do not use any tool.", a free model answered "ready" in 3 s. The note then said that
+// nothing was done and that its next reply must be a tool call, so it looked for work, changed a file nobody had named and ran for 75 s.
+describe('the note that sends a reply back', () => {
+  const answer = turn({ stopReason: 'end_turn', text: 'ready' });
+  const note = (users: string[]) => users.find((text) => /called no tool/.test(text)) ?? '';
+
+  it('quotes the message and lets an answer that covers it finish the run, with nothing else done', async () => {
+    const { users } = await run([answer, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { summary: 'ready' } }] })]);
+    expect(note(users)).toContain('"build a CLI"');
+    expect(note(users)).toMatch(/already gives everything .* asks for, call attempt_completion now with that same answer/);
+    expect(note(users)).toMatch(/Change no file and run no command it does not ask for/);
+  });
+
+  it('does not say that nothing was done, which sent a model looking for work', async () => {
+    const { users } = await run([answer]);
+    expect(users.join('\n')).not.toMatch(/nothing was done/);
+  });
+
+  it('is the only question an unchanged run gets: the finish call after it is accepted at once', async () => {
+    const { calls, results, success } = await run([answer, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'ready', completedOriginalRequest: true } }] })]);
+    expect(results.join('\n')).not.toMatch(/No files were changed in this run/);
+    expect(calls).toBe(2);
+    expect(success).toBe(true);
+  });
+
+  it('does not stand in for that question once the model has gone on working', async () => {
+    const list = turn({ toolCalls: [{ id: 'l1', name: 'list_files', input: { path: '.' } }] });
+    const { results } = await run([answer, list, turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'ready', completedOriginalRequest: true } }] })]);
+    expect(results.join('\n')).toMatch(/No files were changed in this run/);
+  });
+
+  it('still asks for the work when the message asks for work', async () => {
+    const { users } = await run([turn({ stopReason: 'end_turn', text: 'Let me write the CLI.' })]);
+    expect(note(users)).toMatch(/asks for work that is not done yet, do it now with your tools/);
   });
 });
 
@@ -467,5 +504,34 @@ describe('a successful completion while the task list has open items', () => {
     const done = turn({ toolCalls: [{ id: 't2', name: 'todo_write', input: { todos: [{ text: 'Write SPEC.md', done: true }] } }] });
     const { results } = await run([done, complete]);
     expect(results.some((text) => OPEN.test(text))).toBe(false);
+  });
+});
+
+// 31 Dec 2026: a free model fixed the bug, passed the tests and finished with completedOriginalRequest: true and a summary, with no
+// success field. The person read "Not verified: The agent says part of the task is not done", which it had not said, and every finish
+// check was skipped, since each runs for a success only.
+describe('a finish call that leaves success out', () => {
+  const create = turn({ toolCalls: [{ id: 'c1', name: 'create_files', input: { files: [{ path: 'SPEC.md', content: '# Spec\n' }] } }] });
+  const finish = (id: string, input: Record<string, unknown>) => turn({ toolCalls: [{ id, name: 'attempt_completion', input }] });
+
+  it('is a success when it says the whole request is complete', async () => {
+    const { success, summary, calls } = await run([create, finish('d1', { completedOriginalRequest: true, summary: 'Wrote SPEC.md.' })]);
+    expect({ success, summary, calls }).toEqual({ success: true, summary: 'Wrote SPEC.md.', calls: 2 });
+  });
+
+  it('is asked once, after changes, whether it is done when it says neither', async () => {
+    const { success, results, calls } = await run([create, finish('d1', { summary: 'Wrote SPEC.md.' }), finish('d2', { success: true, completedOriginalRequest: true, summary: 'Wrote SPEC.md.' })]);
+    expect(results.filter((text) => /did not say whether the task is done/.test(text))).toHaveLength(1);
+    expect({ success, calls }).toEqual({ success: true, calls: 3 });
+  });
+
+  it('is not a success when it still does not say', async () => {
+    const { success, calls } = await run([create, finish('d1', { summary: 'Wrote SPEC.md.' }), finish('d2', { summary: 'Wrote SPEC.md.' })]);
+    expect({ success, calls }).toEqual({ success: false, calls: 3 });
+  });
+
+  it('stays a failure when it says so, whatever the other field says', async () => {
+    const { success, calls } = await run([create, finish('d1', { success: false, completedOriginalRequest: true, summary: 'The build is still broken.' })]);
+    expect({ success, calls }).toEqual({ success: false, calls: 2 });
   });
 });

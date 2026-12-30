@@ -3,6 +3,8 @@
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
 import { nextMidnight } from './usage';
+import { grantCheckFor, runCountingSend } from './agents/grantRun';
+import { agentToolLimit } from './agents/toolLimit';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
@@ -17,6 +19,12 @@ import { writeAudit } from './audit';
 import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import type { SkillRef } from './skillFacts';
+
+/** The first line of what was asked, for the record in the conversation. The person has just read the whole of it on the card. */
+const inShort = (preview: string): string => {
+  const line = preview.trim().split('\n')[0]!.trim();
+  return line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line;
+};
 
 export const MAX_STEPS = 16;
 
@@ -65,7 +73,11 @@ export function skillNote(skill: SkillRef): string {
 const ENDING_WAITING = 'Something is waiting for your yes below.';
 const ENDING_STOPPED = 'I stopped before finishing. Ask me to carry on and I will pick up from here.';
 
-const WAITING = 'This needs the person’s yes. Under your reply they see a card saying exactly what will happen, with buttons to allow or decline it. Do not call it again; finish your reply by saying what is waiting.';
+/** Shown to the person in chat while an action waits for a yes. Only the person sees it: it carries no instruction. */
+export const WAITING = 'Waiting for your yes. The card below says exactly what will happen, with buttons to allow or decline it.';
+
+/** The result the model gets for a call that waits. The person never sees it (a tool's words stay out of the chat). */
+export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on the card below. Do not call this tool again for it, and do not try another way. Say in one plain sentence that a yes is needed.';
 
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
@@ -105,17 +117,17 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
     return true;
   });
   if (!added) return;
-  // The screen has the approval card, so this note is for the model only.
-  await appendEntry(ticId, { role: 'note', text: `Waiting for your yes: ${approval.preview}`, shown: '', approvalId: approval.id });
+  // The model is told not to repeat the request; the person sees only the plain sentence, beside the card.
+  await appendEntry(ticId, { role: 'note', text: `Waiting for the person’s yes: ${approval.preview}\nThe card shows it. Do not call the tool again for it.`, shown: WAITING, approvalId: approval.id });
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff']): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) });
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -149,7 +161,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  const mayUse = await agentToolLimit(ticId, via);
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
   const specs = offered.map((tool) => tool.spec);
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
@@ -196,7 +209,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
-    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
     // The words are saved now, so the live copy is cleared: the same words never show twice.
     settleText(ticId);
     last = stepEntry;
@@ -229,19 +242,20 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       const nowFacts = factsOf(segment(await readThread(ticId)));
       const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? []);
+      const grantDecision = await grantCheckFor(ticId, { tool: call.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, call.input, nowFacts, via);
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.
-        await reply({ text: WAITING });
+        await reply({ text: WAITING_FOR_MODEL });
         // A private chat leaves nothing behind, so an approval it gives is for this once and is never remembered.
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff);
+        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant');
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);
@@ -258,6 +272,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, MAX_STEPS - 2); }
   }
   return personStarted ? endWords(ticId, last, askedYes, signal) : last;
+}
+
+/** The buttons are the choices: a line the model wrote as a label for them ("Offering choices:") would show as text with nothing under it. */
+export function withoutChoiceLabel(text: string): string {
+  return text.replace(/\n*[ \t]*(?:offering|offers?|showing|choices|options)\s*(?:choices|options)?\s*:?\s*$/i, '').replace(/\s+$/, '');
 }
 
 /** The last reply's words, or one fixed sentence when even the words-only step said nothing. A question with its choices stays as it is. */
@@ -338,7 +357,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     if (!claimed.approval) return { ok: false, why: claimed.gone === 'lapsed' ? 'That request lapsed. Ask Tic again.' : 'That request was already answered.' };
     const approval = claimed.approval;
     if (!yes) {
-      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${approval.preview}`, approvalId });
+      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${inShort(approval.preview)}`, approvalId });
       return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
     }
     const tool = deps.tools.find((item) => item.spec.name === approval.tool);
@@ -353,12 +372,18 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     await appendEntry(ticId, {
       role: 'note', approvalId,
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
-      shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
+      shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${inShort(approval.preview)}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
       ...(outcome.files?.length ? { files: outcome.files } : {}),
     });
     // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
     if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
-    return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+    const reply = await work(ticId, opts.via, deps, signal);
+    // The result's choices (such as Put it back) go under the words that report it, as they do for a result that needed no yes.
+    if (outcome.choices && reply) {
+      await attachChoices(ticId, reply.id, outcome.choices);
+      return { ok: true, reply: { ...reply, choices: outcome.choices } };
+    }
+    return { ok: true, reply };
   });
 }
