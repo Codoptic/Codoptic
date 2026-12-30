@@ -2,7 +2,7 @@
  * Tic's records, on this Mac only: one folder per Tic under Codoptic's own folder, with the conversation as one line per
  * entry and the rest as one JSON file written atomically. Writes to one Tic happen in turn.
  */
-import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import os from 'node:os';
@@ -168,6 +168,25 @@ export function addToEntry(id: string, entryId: string, words: string): Promise<
 
 /** The most made files the record keeps; an older one is forgotten and reads back as the person's own. */
 const MADE_FILES_MAX = 500;
+
+/** Records that Tic itself created this folder, by its inode and birth time, so a folder the person renamed or made again does not match. */
+export async function markMadeFolder(id: string, folder: string): Promise<void> {
+  const info = await stat(folder).catch(() => null);
+  if (!info?.isDirectory()) return;
+  await updateState(id, (state) => {
+    const kept = Object.entries(state.madeFolders ?? {}).filter(([name]) => existsSync(name));
+    kept.push([folder, { ino: info.ino, birth: info.birthtimeMs }]);
+    state.madeFolders = Object.fromEntries(kept.slice(-MADE_FILES_MAX));
+  });
+}
+
+/** True only when Tic created this very folder: the record exists and the inode and birth time still match. */
+export async function madeFolderMark(id: string, folder: string): Promise<boolean> {
+  const kept = (await readState(id)).madeFolders?.[folder];
+  if (!kept) return false;
+  const info = await stat(folder).catch(() => null);
+  return Boolean(info?.isDirectory() && info.ino === kept.ino && info.birthtimeMs === kept.birth);
+}
 
 async function digestOf(file: string): Promise<string | null> {
   try {

@@ -4,12 +4,13 @@
  */
 import { randomBytes } from 'node:crypto';
 import { copyFile, lstat, mkdir, readFile, readdir, realpath, stat, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import type { Dirent } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
-import { madeFileMark, markMadeFile } from '../store';
+import { madeFileMark, madeFolderMark, markMadeFile, markMadeFolder } from '../store';
 import { isSecretFilePath } from '@/lib/code-space/runtime/repoMap';
 import { clipGoal } from '@/lib/code-space/runtime/missionStore';
 import type { DetachedRunInput, DetachedStart } from '@/lib/code-space/runtime/detachedRun';
@@ -127,7 +128,10 @@ const liveCode: CodePort = {
   },
 };
 
-/** True when every file under these entries (at any depth, up to a bound) is one Tic wrote in a clean conversation. Over the bound it is not known, so private. */
+/**
+ * True when every entry is Tic's own: each folder was created by Tic (its mark matches this very folder), each file is a clean
+ * file Tic wrote, at any depth, up to a bound. Over the bound it is not known, so private.
+ */
 async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): Promise<boolean> {
   const MAX_FILES = 500;
   let seen = 0;
@@ -135,6 +139,7 @@ async function allCleanTicFiles(ticId: string, dir: string, entries: Dirent[]): 
     for (const item of items) {
       const full = path.join(folderPath, item.name);
       if (item.isDirectory()) {
+        if (!(await madeFolderMark(ticId, full))) return false;
         const inside = await readdir(full, { withFileTypes: true }).catch(() => null);
         if (!inside) return false;
         if (!(await walk(full, inside))) return false;
@@ -193,14 +198,30 @@ export async function locate(root: string, input: unknown, allowRoot = false): P
   return walk(root, parts);
 }
 
+/**
+ * Creates a folder inside Tic's folder. The folders it creates are recorded as Tic's own, unless the conversation is private,
+ * so a later listing can tell them from folders the person made.
+ */
+export async function ensureTicFolder(ticId: string | undefined, root: string, dir: string, isPrivate: boolean): Promise<void> {
+  const missing: string[] = [];
+  let current = path.resolve(dir);
+  const top = path.resolve(root);
+  while (current.startsWith(top + path.sep) && !existsSync(current)) {
+    missing.unshift(current);
+    current = path.dirname(current);
+  }
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  if (ticId && !isPrivate) for (const created of missing) await markMadeFolder(ticId, created);
+}
+
 /** Keeps the old copy of a file under .versions before it is replaced or deleted. Returns where the copy went. */
-async function keepVersion(root: string, parts: string[], full: string): Promise<string> {
+async function keepVersion(root: string, parts: string[], full: string, ticId: string | undefined, isPrivate: boolean): Promise<string> {
   const stamp = `${Date.now()}-${randomBytes(3).toString('hex')}`;
   const named = parts[parts.length - 1]!;
   const versionParts = [VERSIONS, ...parts.slice(0, -1), `${named}.${stamp}`];
   const target = await walk(root, versionParts);
   if (!target.ok) throw new Error(target.why);
-  await mkdir(path.dirname(target.value.full), { recursive: true, mode: 0o700 });
+  await ensureTicFolder(ticId, root, path.dirname(target.value.full), isPrivate);
   await copyFile(full, target.value.full);
   return versionParts.join('/');
 }
@@ -240,7 +261,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           const more = entries.length > LIST_MAX ? `\n${entries.length - LIST_MAX} more not shown.` : '';
           // The names are the person's own unless every one is a file Tic wrote in a conversation that was not private.
           // A folder counts as Tic's own only when every file inside it, at any depth, has a clean mark.
-          const clean = context?.ticId ? await allCleanTicFiles(context.ticId, dir, entries) : entries.every((entry) => entry.isFile());
+          // Without a conversation id the names cannot be shown as clean, so the listing is private.
+          const clean = context?.ticId ? await allCleanTicFiles(context.ticId, dir, entries) : false;
           return { text: `${lines.join('\n')}${more}`, private: clean ? false : true, untrusted: true };
         } catch (error) {
           return problem(error);
@@ -283,8 +305,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           if (existing?.isSymbolicLink()) return failed('That name is a link. Tic does not write through links.');
           if (existing && !existing.isFile()) return failed('That name is a folder, so Tic cannot write it.');
           let kept: string | null = null;
-          if (existing) kept = await keepVersion(folder, parts, full);
-          await mkdir(path.dirname(full), { recursive: true, mode: 0o700 });
+          if (existing) kept = await keepVersion(folder, parts, full, context?.ticId, context?.private === true);
+          await ensureTicFolder(context?.ticId, folder, path.dirname(full), context?.private === true);
           await writeFileAtomic(full, input.content, 0o600);
           if (context?.ticId) await markMadeFile(context.ticId, full, { private: context.private === true });
           return { text: `Saved ${parts.join('/')}.${kept ? ` The old copy is kept at ${kept}.` : ''}` };
@@ -305,7 +327,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           if (!info) return failed('There is no file with that name in your Tic folder.');
           if (info.isSymbolicLink()) return failed('That name is a link. Tic does not delete links.');
           if (!info.isFile()) return failed('That is a folder. Tic deletes single files only.');
-          const kept = await keepVersion(folder, parts, full);
+          // The delete has no conversation to record against. Its old copy sits under .versions, which the listing never shows.
+          const kept = await keepVersion(folder, parts, full, undefined, true);
           await unlink(full);
           return { text: `Deleted ${parts.join('/')}. A copy is kept at ${kept}.` };
         } catch (error) {

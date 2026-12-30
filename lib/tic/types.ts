@@ -244,6 +244,8 @@ export interface HandOut {
 export interface TicState {
   /** Files Tic wrote, by path: the mark of the conversation each was written in, and a hash of it as written (no hash: unknown, so private). */
   madeFiles?: Record<string, { private: boolean; hash?: string }>;
+  /** Folders Tic created in a conversation that was not private: inode and birth time, to tell them from a folder made again. */
+  madeFolders?: Record<string, { ino: number; birth: number }>;
   memory: MemoryItem[];
   tasks: Task[];
   rules: StandingRule[];
