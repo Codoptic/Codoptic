@@ -24,8 +24,8 @@ export interface ProjectRef {
 }
 
 export interface ResearchPort {
-  /** Starts a report in the background and returns its id at once. Web-only, unless `local` (a private conversation: the local model, no web). */
-  start(question: string, options?: { local?: boolean }): Promise<{ id: string }>;
+  /** Starts a report in the background and returns its id at once. Web-only, unless `local`: the local model, no web, and only the named folders under `root`. */
+  start(question: string, options?: { local?: boolean; root?: string; folders?: string[] }): Promise<{ id: string }>;
   record(id: string): Promise<ResearchRecord | null>;
   running(id: string): Promise<boolean>;
   /** Asks a running report to stop; what was found is kept. */
@@ -75,12 +75,14 @@ export const liveResearch: ResearchPort = {
       import('@/lib/tic/model'),
     ]);
     if (options?.local) {
-      // Private words stay on this Mac: the local model writes the report, and no search query goes out.
+      // Private words stay on this Mac: the local model writes the report, no search query goes out, and only the named folders are read.
       const session = await localSession();
       if (!session) throw new NoLocalModel();
       const refused = async () => { throw new Error('Web search is off for a private question.'); };
       const deps = { model: (label: ModelLabel, system: string, user: string, signal?: AbortSignal) => modelFromSession(session)(label, system, user, signal), search: refused, read: refused };
-      const handle = startResearch({ question, deps, web: false, folders: [] });
+      const { readLocalFolders } = await import('@/lib/research/local');
+      const localDocs = options.root && options.folders?.length ? (await readLocalFolders(options.root, options.folders)).docs : [];
+      const handle = startResearch({ question, deps, web: false, folders: options.folders ?? [], localDocs });
       handle.done.catch(() => undefined);
       return { id: handle.id };
     }
@@ -306,25 +308,36 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       },
     },
     {
-      spec: spec('deep_research', 'Start a deep research report on the web, in the background. It can take a while: check it with research_status and read it with research_report.', { question: prop('The question to research.') }, ['question']),
-      // Always a reach: the question goes out to the web, and this tool cannot tell here whether the conversation holds private data.
-      describe: (input) => ({ kind: 'reach', target: text(input.question, 2_000), preview: text(input.question, 2_000) }),
+      spec: spec('deep_research', 'Start a deep research report, in the background; it can take a while (check it with research_status, read it with research_report). By default it searches the web, and the approval shows the exact words that leave this Mac. If the person asks for it to stay private, set keep_private: the local model reads only the folders they name, with no web search.', {
+        question: prop('The question to research.'),
+        keep_private: { type: 'boolean', description: 'True only when the person asks for it to stay on this Mac.' },
+        folders: { type: 'array', items: { type: 'string' }, description: 'Folders or files in Tic’s folder to read, when keep_private is true.' },
+      }, ['question']),
+      // The approval shows the exact words that leave this Mac. The private route sends nothing outside, so it needs no approval.
+      describe: (input) => {
+        const question = text(input.question, 2_000);
+        if (input.keep_private === true) return { kind: 'read', target: question, preview: `Research “${question}” on this Mac only, with the local model and no web search.` };
+        return { kind: 'reach', target: question, preview: `This sends these exact words to the web: “${question}”` };
+      },
       async run(input, context) {
         try {
           const question = text(input.question, 2_000);
           if (!question) return failed('Give the question to research.');
-          // A private conversation is researched on the local model only, with no web search (decided 30 Dec 2026).
-          const local = context.private === true;
+          // Approved (or asked to stay private): the public engine gets only the question. Asked to stay private: the local model
+          // reads the folders the person named, with no web search, so nothing leaves this Mac.
+          const local = input.keep_private === true;
+          const folders = local && Array.isArray(input.folders) ? input.folders.map((item) => text(item, 300)).filter(Boolean).slice(0, 20) : [];
+          const options = local ? { local: true, root: folder, folders } : undefined;
           // The report is started as before; it is then a job, so it runs beside the chat and can be asked about or stopped by name.
-          const { id } = await research.start(question, local ? { local: true } : undefined);
+          const { id } = await research.start(question, options);
           const job = await startResearchJob(context.ticId, question, {
             start: async () => ({ id }),
             running: (reportId) => research.running(reportId),
             record: (reportId) => research.record(reportId),
             stop: (reportId) => research.stop?.(reportId),
           }, { researchId: id, ...(local ? { local: true } : {}) });
-          if (local) return { text: `Started research ${id} on this Mac, with the local model only and no web search, as “${job.name}”. Ask how far it is, or read it with research_report.` };
-          return { text: `Started research ${id} on the web as “${job.name}”. It runs beside our chat. Ask how far it is, or read it with research_report.` };
+          if (local) return { text: `Started research ${id} on this Mac, with the local model and no web search, reading ${folders.length ? folders.join(', ') : 'no folders'}, as “${job.name}”. Ask how far it is, or read it with research_report.` };
+          return { text: `Started research ${id} on the web, with only these words sent: “${question}”, as “${job.name}”. It runs beside our chat. Ask how far it is, or read it with research_report.` };
         } catch (error) {
           const { NoLocalModel } = await import('../model');
           if (error instanceof NoLocalModel) return { text: `${error.message} I can research the public version without the private parts instead, if you give me that question without them.` };

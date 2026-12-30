@@ -9,7 +9,7 @@ import type { ReplyTo } from './types';
 /** The part of lib/research a job needs. Tests use a fake; the real port wraps start, record, running and stopRun. */
 export interface ResearchJobPort {
   /** `local` is set only for a private conversation: the report is then written by the model on this Mac, with web search off. */
-  start(question: string, options?: { local?: boolean }): Promise<{ id: string }>;
+  start(question: string, options?: { local?: boolean; root?: string; folders?: string[] }): Promise<{ id: string }>;
   running(id: string): Promise<boolean>;
   record(id: string): Promise<ResearchRecord | null>;
   stop(id: string): unknown;
@@ -25,6 +25,9 @@ export interface ResearchJobOptions {
   researchId?: string;
   /** Private conversation: the local model only. Kept on the job so a restart keeps the same route. */
   local?: boolean;
+  /** The folders the local model reads, under `root`. */
+  root?: string;
+  folders?: string[];
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
@@ -70,7 +73,7 @@ export function startResearchJob(ticId: string, question: string, port: Research
     ...(options.channel ? { channel: options.channel } : {}),
     ...(options.thread ? { thread: options.thread } : {}),
     run: async (run) => {
-      const id = options.researchId ?? (await port.start(question, options.local ? { local: true } : undefined)).id;
+      const id = options.researchId ?? (await port.start(question, options.local ? { local: true, root: options.root, folders: options.folders } : undefined)).id;
       await run.record(id);
       await run.progress(`Reading sources for report ${id}.`);
       while (await port.running(id)) {

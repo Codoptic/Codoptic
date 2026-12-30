@@ -251,9 +251,9 @@ describe('read_file_elsewhere', () => {
 });
 
 describe('deep_research', () => {
-  it('is always a reach with the question as target and preview', () => {
+  it('is a reach by default, with the exact words that leave this Mac as its preview', () => {
     const described = tools().deep_research!.describe({ question: 'Solar rebates in NSW' });
-    expect(described).toMatchObject({ kind: 'reach', target: 'Solar rebates in NSW', preview: 'Solar rebates in NSW' });
+    expect(described).toMatchObject({ kind: 'reach', target: 'Solar rebates in NSW', preview: 'This sends these exact words to the web: “Solar rebates in NSW”' });
   });
 
   it('asks in a private conversation that has read outside words, and not otherwise', () => {
