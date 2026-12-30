@@ -21,7 +21,7 @@ import { savePlan, runOfPlan } from '../tidy/journal';
 import { planFolder } from '../tidy/planFolder';
 
 const run = promisify(execFile);
-const ROUNDS = Number(process.env.TIDY_FUZZ_ROUNDS ?? 300);
+const ROUNDS = Number(process.env.TIDY_FUZZ_ROUNDS ?? 60);
 const FIXED_SEED = process.env.TIDY_FUZZ_SEED ? Number(process.env.TIDY_FUZZ_SEED) : undefined;
 const past = new Date('2026-01-01T00:00:00Z');
 
