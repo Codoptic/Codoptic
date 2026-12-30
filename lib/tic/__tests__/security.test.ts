@@ -253,6 +253,16 @@ describe('a confirmed action is approved by its own tool call only', () => {
       inspect: async (ref) => (ref === 'e4' ? { ...fp } : null),
       fill: async () => undefined,
       click: async (ref) => { clicked.push(`${ref}:${fp.name}`); },
+      choose: async () => undefined,
+      key: async () => undefined,
+      scroll: async () => ({ atEdge: false }),
+      back: async () => false,
+      takeOpened: async () => null,
+      tabs: async () => [],
+      switchTab: async () => undefined,
+      closeTab: async () => undefined,
+      download: async () => ({ name: 'file.pdf', bytes: 1 }),
+      upload: async () => undefined,
     };
     const tools = browserTools({ launch: async () => ({ page, close: async () => undefined }), idleMs: 60_000 });
     const byName = (name: string) => tools.find((tool) => tool.spec.name === name)!;
