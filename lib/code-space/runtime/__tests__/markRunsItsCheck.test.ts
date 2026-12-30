@@ -34,6 +34,17 @@ describe('marking a requirement runs the check it cites', () => {
     expect(denied.work.contract.requirements[0]!.status).toBe('open');
   });
 
+  it('marks several requirements from one list of ids, with one run of the check', async () => {
+    const work = await WorkTracker.open(null, 's', createImplementationContract('Fix the parser', PLAN));
+    edited(work);
+    const run = vi.fn(async (call: ToolCall) => shown(String(call.input.command)));
+    const input = { ids: ['R1', 'R2'], status: 'met', evidence: [{ command: 'npm test' }] };
+    const result = await markRequirement({} as never, { id: 'c', name: 'mark_requirement', input } as ToolCall, { work, emit: async () => undefined } as unknown as CodeAgentContext, run);
+    expect(result.isError).toBeFalsy();
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(work.contract.requirements.map((item) => item.status)).toEqual(['met', 'met']);
+  });
+
   it('but not one that has passed since, or that failed since: that is known', async () => {
     const passed = await marking([{ command: 'npm test' }], shown, (work) => { edited(work); work.observe('run_command', { command: 'npm test' }, shown('npm test'), []); });
     expect(passed.run).not.toHaveBeenCalled();

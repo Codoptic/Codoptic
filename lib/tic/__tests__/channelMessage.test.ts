@@ -6,6 +6,7 @@ import { busy, endTurn, startTurn, stepStart } from '../live';
 import { channelMessage, resumeQueue, say } from '../service';
 import { registerChannelSender } from '../channelReplies';
 import { startJob, waitForJobs } from '../jobs';
+import { settleOpen, trackReply } from '../openMessages';
 import { firstTic, readState, readThread, updateState } from '../store';
 import { turn, useStateDir } from './adversary-harness';
 
@@ -81,6 +82,21 @@ describe('channelMessage while Tic is working', () => {
     expect(outcome.text).toBe('Got it, changing direction.');
     expect(signals[0]?.aborted).toBe(true);
     await expect(outcome.reply).resolves.toMatchObject({ role: 'tic', text: 'Done with NOW-MSG.' });
+  });
+
+  it('stops at once even when an earlier reply is still being sent over a slow network', async () => {
+    const tic = await firstTic();
+    const started: string[] = [];
+    slowFirstRun(started, []);
+    let release = () => {};
+    trackReply(tic.id, new Promise<void>((resolve) => { release = resolve; }));
+    await say(tic.id, 'FIRST-MSG wait', 'mac');
+    await until(() => started.length === 1 && busy(tic.id), 10_000, 'first run started');
+    const outcome = await Promise.race([channelMessage(tic.id, 'stop', 'telegram', {}), new Promise<null>((resolve) => { setTimeout(() => resolve(null), 3_000); })]);
+    release();
+    expect(outcome?.text).toMatch(/^Stopped\./);
+    await until(() => !busy(tic.id), 10_000, 'stopped run ended');
+    await settleOpen();
   });
 
   it('asks as normal when nothing is running, so a stop word is an ordinary message then', async () => {

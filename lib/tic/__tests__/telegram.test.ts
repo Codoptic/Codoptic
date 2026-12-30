@@ -2,6 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { settleOpen } from '../openMessages';
 import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
 import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
@@ -26,6 +27,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
   await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -569,7 +572,9 @@ describe('replies and updates that go wrong', () => {
     const { join } = await import('node:path');
     const { ticFolder } = await import('../store');
     await mkdir(ticFolder(TIC), { recursive: true });
-    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10], open: 10 }));
+    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10] }));
+    // The message was open when the last process ended: it is in the shared open list (openMessages.ts).
+    await writeFile(join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: 'tg:10', channel: 'telegram', target: String(OWNER), at: 1 }] }));
     const { d, telegram } = await runBatches([[privateMessage(10, OWNER, 'remind me')]]);
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted')));
     expect(d.asks).toHaveLength(0);

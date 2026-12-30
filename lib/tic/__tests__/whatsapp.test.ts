@@ -7,6 +7,7 @@ import {
   linkWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
   type WhatsAppDeps, type WhatsAppLink, type WhatsAppSocket,
 } from '../channels/whatsapp';
+import { settleOpen } from '../openMessages';
 import { credentialFiles, decodeCredentials, encodeCredentials, keyStore, loadCredentials, saveCredentials, whatsAppFolder } from '../channels/whatsappAuth';
 import { WHATSAPP_PIECE } from '../channels/whatsappFormat';
 import { endTurn, startTurn } from '../live';
@@ -35,6 +36,8 @@ beforeEach(async () => {
 afterEach(async () => {
   stops.forEach((stop) => stop());
   stops = [];
+  // Replies still being made write their last lines before the folder is taken away.
+  await settleOpen();
   if (previousStateDir === undefined) delete process.env.CODOPTIC_STATE_DIR;
   else process.env.CODOPTIC_STATE_DIR = previousStateDir;
   await rm(stateDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -360,7 +363,9 @@ describe('answers', () => {
     const { deps, sockets, asks } = makeDeps();
     const tic = newTic();
     await mkdir(ticFolder(tic), { recursive: true });
-    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'], open: 'm6' }));
+    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'] }));
+    // Open when the last process ended: the shared open list holds it (openMessages.ts).
+    await writeFile(path.join(ticFolder(tic), 'open-messages.json'), JSON.stringify({ open: [{ key: 'wa:m6', channel: 'whatsapp', target: OWN, at: 1 }] }));
     await saveCredentials(path.join(stateDir, 'whatsapp'), { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
     stops.push(startWhatsApp(tic, deps));
     await until(() => sockets.length === 1);

@@ -88,6 +88,8 @@ export interface LedgerState {
 
 export type MarkInput = {
   id?: unknown;
+  /** Several requirements the same evidence proves, as a list. Read with id. */
+  ids?: unknown;
   status?: unknown;
   reason?: unknown;
   evidence?: unknown;
@@ -264,7 +266,7 @@ export class WorkTracker {
 
   /** mark_requirement for one id or several ("R1, R3") with the same evidence. Each is judged on its own. */
   mark(input: MarkInput): { ok: true; message: string } | { ok: false; error: string } {
-    const ids = (Array.isArray(input.id) ? input.id : [input.id]).filter((id): id is string => typeof id === 'string').flatMap((id) => id.split(/[\s,]+/)).filter(Boolean);
+    const ids = [input.id, input.ids].flatMap((value) => (Array.isArray(value) ? value : [value])).filter((id): id is string => typeof id === 'string').flatMap((id) => id.split(/[\s,]+/)).filter(Boolean);
     if (ids.length < 2) return this.markOne(ids[0] ?? '', input);
     const results = ids.map((id) => this.markOne(id, input));
     const said = results.map((result) => (result.ok ? result.message : result.error)).join('\n');
@@ -495,6 +497,11 @@ export class WorkTracker {
     const gap = proposing ? null : this.reproductionGap();
     if (gap) out.push(gap);
     return out;
+  }
+
+  /** The declared reproduction, when its run after the last edit is still missing: the harness runs it, not the agent. */
+  reproductionToRerun(): string | null {
+    return this.reproductionGap() === null ? null : this.state.reproduction ?? null;
   }
 
   private reproductionGap(): string | null {
