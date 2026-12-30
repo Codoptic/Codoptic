@@ -31,11 +31,6 @@ export interface LookResult {
   reason?: string;
 }
 
-/** Better means fewer faults, or the same faults and fewer pieces of advice. */
-export function isBetter(now: { faults: number; advice: number }, before: { faults: number; advice: number }): boolean {
-  return now.faults < before.faults || (now.faults === before.faults && now.advice < before.advice);
-}
-
 /**
  * The findings a repair can act on. A font notice (a font the browser did not load) is left out: no edit by the agent can
  * install a font, so it never starts a repair and is never shown to the model.
@@ -44,27 +39,34 @@ export function actionableFindings(findings: Finding[]): Finding[] {
   return findings.filter((f) => f.rule !== 'font');
 }
 
+/**
+ * The faults and advice of one drawn board: the measured checks, the font notices left out, and a picture the store could not
+ * read (a fault, so a repair fixes or replaces it rather than leaving a grey box).
+ */
+export function findingsOf(design: Design, boardId: string, drawn: DrawnBoard): { faults: Finding[]; advice: Finding[] } {
+  const covers = drawn.covers ? { [drawn.board]: drawn.covers } : undefined;
+  const findings = actionableFindings(checkDesign({ design, measured: [drawn], covers }).filter((f) => f.board === boardId));
+  const missing: Finding[] = (drawn.missingPictures ?? []).map((assetId) => ({
+    rule: 'image' as const,
+    level: 'fault' as const,
+    board: boardId,
+    text: `A picture (${assetId}) could not be read from the design, so nothing is drawn in its place. Replace it or remove it.`,
+  }));
+  return { faults: [...findings.filter((f) => f.level === 'fault'), ...missing], advice: findings.filter((f) => f.level === 'advice') };
+}
+
 export async function lookAndFix(ports: LookPorts, boardId: string): Promise<LookResult> {
   let rounds = 0;
   let previous: { ids: string[]; faults: Finding[]; advice: Finding[] } | undefined;
   for (;;) {
     const design = ports.read();
     const boxes = await ports.draw(design);
-    const covers = boxes.covers ? { [boxes.board]: boxes.covers } : undefined;
-    const findings = actionableFindings(checkDesign({ design, measured: [boxes], covers }).filter((f) => f.board === boardId));
-    // A picture the store could not read is a fault here, so repair must fix or replace it rather than leave a grey box.
-    const missing: Finding[] = (boxes.missingPictures ?? []).map((assetId) => ({
-      rule: 'image' as const,
-      level: 'fault' as const,
-      board: boardId,
-      text: `A picture (${assetId}) could not be read from the design, so nothing is drawn in its place. Replace it or remove it.`,
-    }));
-    const faults = [...findings.filter((f) => f.level === 'fault'), ...missing];
-    const advice = findings.filter((f) => f.level === 'advice');
+    const { faults, advice } = findingsOf(design, boardId, boxes);
     const ids = design.boards.map((b) => b.id);
     if (previous) {
       const sameBoards = ids.length === previous.ids.length && ids.every((id, i) => id === previous!.ids[i]);
-      const worse = !isBetter({ faults: faults.length, advice: advice.length }, { faults: previous.faults.length, advice: previous.advice.length });
+      // A round is kept only when the measured faults went down. Advice alone does not keep it.
+      const worse = faults.length >= previous.faults.length;
       if (!sameBoards || worse) {
         await ports.revert?.();
         return {

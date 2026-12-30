@@ -20,7 +20,7 @@ import { checkAttachments, referencePictures, referenceText, refusals, type Atta
 import { buildPlan } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
 import { turnChanges, turnReply } from './reply';
-import { measureFilled } from './measure-filled';
+import { measureBoardBoxes, measureFilled } from './measure-filled';
 import type { ToolPort } from './tools';
 
 
@@ -315,6 +315,8 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
 
   const basePort = createToolPort({
     read: () => working,
+    // check_board draws the board as it is now, so its answer is the real one, during a turn and during a repair.
+    measure: (design, boardId) => measureBoardBoxes(design, boardId),
     makePicture: args.pictures,
     handoff: async (boards) => {
       const staged = await stagePack(args.base.id, boards, working);

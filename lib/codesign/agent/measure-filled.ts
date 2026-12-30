@@ -7,7 +7,7 @@ import type { Browser } from 'playwright';
 import { closeBrowser, drawBoard, openBrowser } from '../look/draw';
 import type { Overflow } from '../layouts/fill';
 import type { FillOk } from '../layouts/types';
-import type { Board, Design, DesignElement, DesignNode } from '../types';
+import type { Board, BoardBoxes, Design, DesignElement, DesignNode } from '../types';
 
 /** The same slack the design check allows before it calls a box too small. */
 const TOLERANCE = 2;
@@ -17,6 +17,18 @@ let shared: Promise<Browser> | undefined;
 function browser(): Promise<Browser> {
   shared ??= openBrowser();
   return shared;
+}
+
+/**
+ * The measured boxes of one board as it is now, drawn in the shared browser. Undefined when it cannot be drawn, so the check
+ * says the box checks were skipped rather than failing the turn.
+ */
+export async function measureBoardBoxes(design: Design, boardId: string): Promise<BoardBoxes | undefined> {
+  try {
+    return (await drawBoard(design, boardId, { browser: await browser() })).boxes;
+  } catch {
+    return undefined;
+  }
 }
 
 /** Closes the shared browser, for tests and shutdown. */
