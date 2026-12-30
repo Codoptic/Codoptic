@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The build checks the types of what it ships. Tests and scripts are checked by `npm run typecheck`, which CI runs first; checking
+  // them here as well took over 2 GB of memory, more than Node allows itself on a machine with 8 GB.
+  typescript: { tsconfigPath: 'tsconfig.build.json' },
   // The idle Next.js dev badge sat over the autonomy chip at 390 px (QA pass 3 QA-10). Errors and Insights still show.
   devIndicators: false,
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
