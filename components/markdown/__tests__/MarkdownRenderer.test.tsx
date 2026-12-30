@@ -102,3 +102,12 @@ describe('links', () => {
     expect(container.textContent).toContain('x');
   });
 });
+
+describe('Python dunder names', () => {
+  it('keeps __init__ as typed, not bold', () => {
+    const { container } = renderMarkdown('Call __init__ and __main__ here.');
+    expect(container.querySelector('strong')).toBeNull();
+    expect(container.textContent).toContain('__init__');
+    expect(container.textContent).toContain('__main__');
+  });
+});
