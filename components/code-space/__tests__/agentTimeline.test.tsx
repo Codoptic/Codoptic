@@ -374,3 +374,28 @@ describe('applied change cards', () => {
     expect(cards).toMatch(/"filePath":"src\/new.ts"[^}]*"added":2,"removed":0,"hunks":1/);
   });
 });
+
+describe('a picture the image tool saved', () => {
+  const call = (over: Record<string, unknown>) => ({
+    id: 'c1', name: 'image_gen', status: 'success', summary: '', output: 'Saved x.png (model).', createdAt: 1, updatedAt: 1, input: { path: 'x.png' }, ...over,
+  }) as unknown as CodeSpaceAgentSession['toolCalls'][number];
+
+  it('takes the saved path from the tool data, so names with spaces, brackets and accents still show a card', async () => {
+    const { describeToolCall } = await import('../agentTimeline');
+    for (const name of ['images/my fox.png', 'art/fox [v2] café.webp', 'a/b/c.jpeg']) {
+      expect(describeToolCall(call({ saved: [name] })).picturePath).toBe(name);
+    }
+  });
+
+  it('shows no card for a file that is not a picture, or for a tool that saved nothing', async () => {
+    const { describeToolCall } = await import('../agentTimeline');
+    expect(describeToolCall(call({ saved: ['notes/run.sh'] })).picturePath).toBeUndefined();
+    expect(describeToolCall(call({ saved: undefined, output: 'Saved images/fox.png (model).' })).picturePath).toBeUndefined();
+  });
+
+  it('gives the line of a picture call the job it started, so the chat can show its progress', async () => {
+    const { describeToolCall } = await import('../agentTimeline');
+    expect(describeToolCall(call({ jobId: 'job1234567', status: 'running' })).jobId).toBe('job1234567');
+    expect(describeToolCall(call({ name: 'read_file', jobId: 'job1234567' })).jobId).toBeUndefined();
+  });
+});

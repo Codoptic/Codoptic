@@ -14,7 +14,7 @@ import { worktreePath } from '../worktreeManager';
 let dir: string;
 let repo: string;
 const pass: ScreenDeps = { checks: async () => ({ ok: true, output: '' }), agent: async () => ({ ok: true }) };
-const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim();
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const read = (file: string) => readFileSync(path.join(repo, file), 'utf8');
 
 beforeEach(async () => {
@@ -213,5 +213,15 @@ describe('a copy merge held open for the screen', () => {
 
   it('hashes a file the same way the screen does', () => {
     expect(hashOf(Buffer.from('x'))).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it('keeps the output of a failing git command on the error, so the test run prints nothing', () => {
+    let failure: unknown;
+    try {
+      git(repo, 'rev-parse', 'no-such-ref-for-this-test');
+    } catch (error) {
+      failure = error;
+    }
+    expect(String((failure as { stderr?: unknown }).stderr ?? '')).toContain('no-such-ref-for-this-test');
   });
 });

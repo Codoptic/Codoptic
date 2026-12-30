@@ -639,7 +639,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       const err = error as Error & { code?: string; cleanup?: boolean };
       // Our own new copy is taken back, so nothing is left in two places; the original stays where it is.
       if (copyOwned) await removeOwnKeeping(src, copyOwned, dst);
-      const why = err.cleanup ? `${plainCause(err.code)} So the file stays where it is.` : err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : `${plainCause(err.code ?? '')} So it stays where it is.`;
+      const why = err.cleanup ? `${plainCause(err.code ?? 'error')} So the file stays where it is.` : err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : `${plainCause(err.code ?? 'error')} So it stays where it is.`;
       kept.push({ name: entry.from, why });
     }
   }

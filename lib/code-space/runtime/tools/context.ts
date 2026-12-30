@@ -53,6 +53,8 @@ export interface ToolExecutionResult {
   media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
   /** An Undo for a change this call made, such as a memory saved. */
   undo?: CodeSpaceUndo;
+  /** Project files this call saved as pictures, as data: the chat shows them as cards without reading the text. */
+  saved?: string[];
 }
 
 export interface RecoverableToolFailure {

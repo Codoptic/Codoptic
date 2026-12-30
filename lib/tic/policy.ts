@@ -7,6 +7,8 @@
  */
 import { createHash } from 'node:crypto';
 import type { PolicyRule } from './types';
+import type { GrantCheck } from './agents/grants';
+import { GRANTABLE_SEND_TOOLS } from './agents/sendScope';
 
 export type ActionKind =
   /** Looks, and changes nothing anywhere. */
@@ -72,7 +74,8 @@ export interface StandingRule {
   createdAt: number;
 }
 
-export type Verdict = { verdict: 'allow' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
+/** `by: 'grant'` marks a send that an agreed grant lifted from a question; every other allow is the person's own yes or a rule. */
+export type Verdict = { verdict: 'allow'; by?: 'grant' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
 
 const ALLOW: Verdict = { verdict: 'allow' };
 const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', why, canRemember });
@@ -122,7 +125,7 @@ export const NEVER_WORDS = 'Tic never moves money, trades, changes security sett
  * built-in judgement; then the person's "ask" rule, which can only add a question; then an "allow" rule, which lifts a
  * built-in question only when the conversation has no outside words and no private data, and never for a once action.
  */
-export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = []): Verdict {
+export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = [], grant?: GrantCheck): Verdict {
   if (action.kind === 'never') return { verdict: 'refuse', why: NEVER_WORDS };
   const effect = effectFor(action, policy);
   if (effect === 'never') return { verdict: 'refuse', why: 'You told Tic never to do this. Change it under Rules in Settings.' };
@@ -130,7 +133,14 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
   if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
+  if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   return base;
+}
+
+/** A grant covers one send that is not to the person, not once-only, not from a hand-over, and not in a conversation with private or outside words. */
+function grantLifts(action: Action, thread: ThreadFacts, grant: GrantCheck | undefined): boolean {
+  return grant?.covers === true && action.kind === 'send' && GRANTABLE_SEND_TOOLS.has(action.tool) && !action.toOwner && !action.once && !thread.handed && !thread.private && !thread.untrusted;
 }
 
 /** A rule for the tool itself beats a rule for its kind. Only one rule can cover a tool, and one a kind. */

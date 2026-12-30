@@ -3,6 +3,8 @@
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
 import { nextMidnight } from './usage';
+import { grantCheckFor, runCountingSend } from './agents/grantRun';
+import { agentToolLimit } from './agents/toolLimit';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
@@ -110,12 +112,12 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff']): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) });
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -149,7 +151,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  const mayUse = await agentToolLimit(ticId, via);
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
   const specs = offered.map((tool) => tool.spec);
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
@@ -229,7 +232,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       const nowFacts = factsOf(segment(await readThread(ticId)));
       const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? []);
+      const grantDecision = await grantCheckFor(ticId, { tool: call.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, call.input, nowFacts, via);
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
@@ -241,7 +245,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff);
+        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant');
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);

@@ -25,3 +25,12 @@ describe('the Pictures section says what happens now', () => {
     for (const route of view.routes) expect(route.note).not.toMatch(/in Settings/);
   });
 });
+
+describe('a finished set up on this Mac', () => {
+  it('makes the local model ready, with no address typed', async () => {
+    const { MANAGED_LOCAL } = await import('../localSetup');
+    const view = picturesView({ key: () => '', localEndpoint: MANAGED_LOCAL }, {}, 0);
+    expect(view.routes.find((r) => r.id === 'local/z-image-turbo')!.ready).toBe(true);
+    expect(view.now.text).toContain('Z-Image Turbo on this Mac');
+  });
+});
