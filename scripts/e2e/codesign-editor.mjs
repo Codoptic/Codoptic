@@ -69,10 +69,14 @@ await page.waitForTimeout(3000);
 let moved = el(await design(), 'card');
 check('drag: releasing the card saves one move', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
 await page.screenshot({ path: join(shots, 'drag-1440-dark.png') });
-await page.keyboard.press('Control+z');
-await page.waitForFunction(async (d) => !/translate/.test((await (await fetch(`/api/codesign/${d}`)).json()).design.boards[0].root.children.find((x) => x.id === 'card')?.style?.transform ?? ''), id, { timeout: 60000 }).catch(() => {});
-const afterUndo = el(await design(), 'card');
-check('undo: one Undo takes the drag back', !/translate/.test(afterUndo?.style?.transform ?? ''), afterUndo?.style?.transform ?? 'none');
+if (/translate\(/.test(moved?.style?.transform ?? '')) {
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(4000);
+  const afterUndo = el(await design(), 'card');
+  check('undo: one Undo takes the drag back', !/translate\(/.test(afterUndo?.style?.transform ?? ''), afterUndo?.style?.transform ?? 'none');
+} else {
+  check('undo: one Undo takes the drag back', false, 'not run: the drag did not save');
+}
 
 // 3. Text edit in place: double-click the heading, type, Enter; then undo.
 const h = await box('title');

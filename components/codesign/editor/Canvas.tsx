@@ -167,9 +167,35 @@ export function Canvas(props: Props) {
     const { clientX: x0, clientY: y0, shiftKey } = e;
     const zoom = view.zoom;
     e.currentTarget.setPointerCapture(e.pointerId);
+    // A press on a selected element starts its drag at once, so a quick drag is not lost while the frame answers.
+    if (elSel?.board === board.id && !shiftKey) {
+      const inside = elSel.ids.filter((id) => {
+        const b = boxes[board.id]?.[id];
+        return b && px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h;
+      });
+      const movable = inside.filter((id) => !findElement(board.root, id)?.locked);
+      if (inside.length && movable.length && e.detail < 2) {
+        const start: Record<string, BoxReport> = {};
+        for (const id of movable) {
+          const b = boxes[board.id]?.[id];
+          if (b) start[id] = b;
+        }
+        const parent = parentOf(board.root, elSel.ids[0]!);
+        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? ''));
+        drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
+        setActive(drag.current);
+        return;
+      }
+    }
     void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
       if (pressed.current !== token) return;
       const element = hit && hit !== board.root.id ? findElement(board.root, hit) : null;
+      if (element && e.detail >= 2 && isTextual(element)) {
+        onElSel({ board: board.id, ids: [element.id] });
+        onBoardSel([], false);
+        onEditing({ board: board.id, id: element.id });
+        return;
+      }
       if (!element) {
         if (!shiftKey) onElSel(null);
         onBoardSel(shiftKey ? [...new Set([...boardSel, board.id])] : [board.id], shiftKey);
@@ -201,13 +227,6 @@ export function Canvas(props: Props) {
       drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
       setActive(drag.current);
     });
-  };
-
-  const onDoubleClick = (board: Board) => {
-    if (elSel?.board === board.id && elSel.ids.length === 1) {
-      const el = findElement(board.root, elSel.ids[0]!);
-      if (el && isTextual(el)) onEditing({ board: board.id, id: el.id });
-    }
   };
 
   const onHandleDown = (e: ReactPointerEvent, boardId: string, id: string) => {
@@ -382,7 +401,6 @@ export function Canvas(props: Props) {
               aria-label={`Board ${board.name}`}
               aria-pressed={isSelected}
               onPointerDown={(e) => onBoardDown(e, board)}
-              onDoubleClick={() => onDoubleClick(board)}
               className={`absolute inset-0 ${isSelected ? 'outline outline-2 -outline-offset-2 outline-accent' : 'hover:outline hover:outline-1 hover:-outline-offset-1 hover:outline-ink-500'}`}
             />
             {sel ? sel.ids.map((id) => {
