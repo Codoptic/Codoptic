@@ -23,7 +23,7 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
-import { recoverJobs, registerRestart } from './jobs';
+import { jobViews, recoverJobs, registerRestart, type TicJobView } from './jobs';
 import { closeOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
@@ -639,6 +639,8 @@ export interface TicView {
   recording: RecordingView | null;
   approvals: Approval[];
   tasks: TicState['tasks'];
+  /** Long work for this conversation, newest first in the page: running, waiting, or ended with its result. */
+  jobs: TicJobView[];
   memory: TicState['memory'];
   rules: TicState['rules'];
   routines: Routine[];
@@ -706,7 +708,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
     conversations: pastConversations(thread),
     channels: await routineChannelsOf(settings),
     queued: state.queue ?? [],
-    approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, memory: state.memory, rules: state.rules,
+    approvals: state.approvals.filter((item) => item.status === 'waiting'), tasks: state.tasks, jobs: await jobViews(tic.id), memory: state.memory, rules: state.rules,
     usage: await ticUsage(tic.id),
   };
 }

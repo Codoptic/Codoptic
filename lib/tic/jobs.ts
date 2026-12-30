@@ -53,6 +53,11 @@ export interface JobRun {
 
 export interface JobOutcome { state: 'done' | 'failed'; summary: string }
 
+/** A job as the job page shows it: its steps are the last few, and Continue is offered only when it can run again safely. */
+export interface TicJobView extends Job {
+  canContinue: boolean;
+}
+
 export interface JobSpec {
   name: string;
   kind: JobKind;
@@ -346,4 +351,13 @@ export function shortName(request: string): string {
     .replace(/^the\s+/i, '')
     .split(/\s+/).filter(Boolean).slice(0, 4).join(' ');
   return words ? words[0]!.toUpperCase() + words.slice(1) : 'Task';
+}
+
+/** The jobs as the job page shows them: the last steps only, and Continue only for a job that can run again safely. */
+export async function jobViews(ticId: string): Promise<TicJobView[]> {
+  return (await listJobs(ticId)).map((job) => ({
+    ...job,
+    trail: job.trail.slice(-20),
+    canContinue: (job.state === 'lost' || job.state === 'stopped') && job.safe === true && Boolean(job.request),
+  }));
 }

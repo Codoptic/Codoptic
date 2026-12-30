@@ -13,11 +13,13 @@ import { TasksPanel } from './TasksPanel';
 import { UsagePanel } from './UsagePanel';
 import type { Act } from './shared';
 import type { PanelTab } from './Header';
+import { JobsPanel } from './JobsPanel';
 import type { TicView } from '@/lib/tic/service';
 import type { LiveTurn } from './liveTypes';
 
 const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
+  { id: 'jobs', label: 'Jobs' },
   { id: 'routines', label: 'Routines' },
   { id: 'memory', label: 'Memory' },
   { id: 'skills', label: 'Skills' },
@@ -61,6 +63,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         />
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
+        {tab === 'jobs' && <JobsPanel tic={tic} jobs={view.jobs} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}

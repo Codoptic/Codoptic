@@ -13,6 +13,7 @@ import { removeWatch } from './watches';
 import { editSkill, keepSkill, removeSkill } from './skills';
 import { asksToWatch, discardRecording, offerRecording, RecordingError, startRecording, stopRecording, writeSteps, type RecordingView, type SharedTab } from './skillRecording';
 import { forgetLearned, keepLearned } from './learn';
+import { continueJob, listJobs, stopJob } from './jobs';
 import { offerUndo, undoMemory } from './memoryUndo';
 import { dropHandsTo } from './service';
 import type { SkillWordsShape } from './skillFacts';
@@ -50,6 +51,9 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('learned.forget'), tic: id, id }).strict(),
   z.object({ do: z.literal('task.done'), tic: id, id, done: z.boolean() }).strict(),
   z.object({ do: z.literal('task.remove'), tic: id, id }).strict(),
+  // The job page: Stop a running job, or Continue one a restart stopped (refused with words when it is not safe to run again).
+  z.object({ do: z.literal('job.stop'), tic: id, id: z.string().min(1).max(80) }).strict(),
+  z.object({ do: z.literal('job.continue'), tic: id, id: z.string().min(1).max(80) }).strict(),
   z.object({ do: z.literal('rule.remove'), tic: id, tool: z.string().max(80), target: z.string().max(300) }).strict(),
   // The person's own rule for one tool or one kind. Never a kind that is refused outright, and only the app sends these.
   z.object({
@@ -127,6 +131,19 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       }
       case 'task.done': await finishTask(action.tic, action.id, action.done); return { ok: true };
       case 'task.remove': await removeTask(action.tic, action.id); return { ok: true };
+      case 'job.stop': await stopJob(action.tic, action.id); return { ok: true };
+      case 'job.continue': {
+        const job = (await listJobs(action.tic)).find((item) => item.id === action.id);
+        if (!job) return { ok: false, error: 'That job is not here any more.' };
+        const result = await continueJob(action.tic, job);
+        if ('started' in result) return { ok: true };
+        const words = {
+          changed: 'What it changed is not known, so it has not run again. Tell me if you want it started again.',
+          'no-request': 'There is nothing saved to start it again from.',
+          'no-restart': 'Tic cannot start this kind of job again yet.',
+        } as const;
+        return { ok: false, error: words[result.refused] };
+      }
       case 'rule.remove': await removeRule(action.tic, action.tool, action.target); return { ok: true };
       case 'policy.add': await addPolicy(action.tic, action.scope, action.effect); return { ok: true };
       case 'policy.remove': await removePolicy(action.tic, action.id); return { ok: true };
