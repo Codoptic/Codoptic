@@ -22,6 +22,7 @@ import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './teleg
 import { shared } from '../shared';
 import { registerChannelSender } from '../channelReplies';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
+import { registerProgressPort } from '../jobProgress';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -652,6 +653,15 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   }
   // A reply to a message queued before a restart goes back to its chat through this poller.
   registerChannelSender('telegram', ticId, (target, text) => sendText(deps, token, Number(target), text).then(() => undefined));
+  // A job's progress is one message here, edited in place as it goes (jobProgress.ts). Telegram keeps edits about three seconds apart.
+  registerProgressPort('telegram', ticId, {
+    gapMs: 3_000,
+    send: async (target, text) => {
+      const res = await callApi<{ message_id: number }>(deps, token, 'sendMessage', { chat_id: Number(target), text });
+      return res.ok ? String(res.result.message_id) : undefined;
+    },
+    edit: async (target, ref, text) => (await callApi(deps, token, 'editMessageText', { chat_id: Number(target), message_id: Number(ref), text })).ok,
+  });
   // Messages open when the last process ended: those still in Tic's queue are answered as usual; the rest are said once here.
   const owner = (await readSettings(ticId)).telegram?.chatId;
   for (const cut of await takeCutOff(ticId, 'telegram', (key) => queuedOpenKey(ticId, key)).catch(() => [])) {

@@ -580,6 +580,33 @@ describe('replies and updates that go wrong', () => {
     expect(d.asks).toHaveLength(0);
   });
 
+  it('shows a job in the owner’s chat as one message that is edited to its result, with how to stop it', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    // The app gives each message its id, so an edit can be checked against the message it changes.
+    const telegram = servingBatches([], (method) => (method === 'sendMessage' ? ok({ message_id: 900 }) : undefined));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('getUpdates').length >= 1);
+    await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'telegram', target: String(OWNER) },
+      run: async (run) => {
+        await run.progress('Reading sources.');
+        return { state: 'done', summary: 'Office leases is ready.' };
+      },
+    });
+    await waitForJobs(TIC);
+    const shown = telegram.of('sendMessage').filter((call) => String(call.body.text).startsWith('Office leases'));
+    expect(shown).toHaveLength(1);
+    expect(String(shown[0]!.body.text)).toContain('Say “stop Office leases” to stop it.');
+    await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Office leases is ready.'));
+    const finalEdit = telegram.of('editMessageText').find((call) => call.body.text === 'Office leases is ready.');
+    expect(finalEdit!.body).toMatchObject({ chat_id: OWNER, message_id: 900 });
+  });
+
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {
     const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));
