@@ -61,13 +61,16 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     ws.spliceRows(1, 0, [sheet.title]);
     const titleRow = ws.getRow(1);
     titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    // The title has its own height and sits in the middle of it, so it does not touch the header row below.
+    titleRow.height = 34;
+    titleRow.getCell(1).alignment = { vertical: 'middle' };
     if (tinted) {
       titleRow.getCell(1).value = { richText: [
         { text: sheet.title, font: { ...titleRow.font } },
         { text: `\n${SHADED_NOTE}`, font: { name: theme.fonts.body, italic: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.muted) } } },
       ] };
-      titleRow.getCell(1).alignment = { wrapText: true, vertical: 'top' };
-      titleRow.height = 36;
+      titleRow.getCell(1).alignment = { wrapText: true, vertical: 'middle' };
+      titleRow.height = 40;
     }
   }
   const shift = (formula: string) => shiftFormula(formula, offset, offsets);
@@ -89,6 +92,10 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
       row.map((cell) => (typeof cell === 'object' ? { formula: shift(cell.formula.replace(/^=/, '')) } : cell)),
     );
     r.font = { name: theme.fonts.body, size: theme.scale.body - 2, bold: total, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    // Body text sits in the middle of its row and is indented from the cell edges, so it does not press on them.
+    r.height = 20;
+    // A figure is right-aligned so its indent is the right edge gap; text is left-aligned with the same indent.
+    r.eachCell((cell, col) => { cell.alignment = { ...(cell.alignment ?? {}), vertical: 'middle', indent: 1, horizontal: isFigure(col - 1) ? 'right' : 'left' }; });
     if (total) r.eachCell((cell) => (cell.border = { top: { style: 'thin', color: { argb: 'FF' + hex(theme.colors.ink) } } }));
     // An empty figure cell is for the person to fill in: a pale fill, and the title says so.
     row.forEach((cell, i) => {
