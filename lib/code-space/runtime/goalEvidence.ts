@@ -34,6 +34,12 @@ const CHANGES_NAMED = 12;
 /** Calls that run something: their output is proof. The others show what a file or page says. */
 const RUNS = new Set(['run_command', 'run_validation_matrix', 'run_script', 'job_output', 'terminal_read', 'terminal_wait', 'browser_preview_check', 'browser_open', 'browser_click', 'browser_type', 'browser_eval', 'browser_console', 'user_browser', 'computer', 'spawn_subagent', 'wait_subagents', 'compile_diagram', 'check_logs', 'pull_request_status']);
 
+/** A helper's report is its own account of a run, so it cannot be quoted as output. */
+const REPORTS = new Set(['spawn_subagent', 'wait_subagents']);
+const squeeze = (text: string) => text.replace(/\s+/g, ' ').trim();
+/** A run's result without the lines that repeat the command and its exit status: a command quoted back is not its output. */
+const outputOf = (result: string) => result.split('\n').filter((line) => !/^(\$ |Exit code )/.test(line)).join('\n');
+
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   const head = Math.floor(max * 0.4);
@@ -176,6 +182,12 @@ export class GoalEvidence {
   progress(): string {
     const outcomes = new Set(this.records.filter((record) => !record.failed).map((record) => digest(`${record.same}${record.result.replace(/\d+/g, '')}`)));
     return `${outcomes.size}:${digest([...this.seen].sort().map((entry) => entry.join(' ')).join('\n'))}`;
+  }
+
+  /** Whether some run printed this line. Looked up in what runs returned, never in what was sent to them. */
+  printed(line: string): boolean {
+    const wanted = squeeze(line);
+    return wanted.length >= 4 && this.records.some((record) => RUNS.has(record.tool) && !REPORTS.has(record.tool) && squeeze(outputOf(record.result)).includes(wanted));
   }
 
   /** The newest calls in full, then what earlier commands printed, oldest first. Each says which files changed after it. */

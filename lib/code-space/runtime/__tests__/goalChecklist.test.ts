@@ -60,3 +60,29 @@ describe('goal judge checklist', () => {
     expect(await judgeGoal(session, { ...input, checklist: ['a', 'b'] })).toBeNull();
   });
 });
+
+describe('a point the independent check could not settle', () => {
+  const session = { id: 'openai' as const, model: 'm', apiKey: '' };
+  const input = { condition: 'c', request: '', summary: '', filesChanged: ['report.mjs'], messages: [], checklist: ['prints JSON', 'keeps the text output'], unsettled: ['prints JSON'] };
+  // What a run really printed: text, not the JSON the judge once said it saw.
+  const printed = (line: string) => 'Total: 230'.includes(line);
+  const judged = async (shown: unknown) => {
+    mocked.mockReset();
+    mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.', shown }));
+    return judgeGoal(session, { ...input, printed });
+  };
+
+  it('stays unmet unless the line quoted for it was really printed', async () => {
+    expect(await judged([{ item: 1, line: '{"total":230}' }])).toEqual({ met: false, unmet: [1], reason: 'No line a run printed shows R1. Run a command whose output shows it.\nNot shown yet:\n- R1. prints JSON' });
+    expect((await judged(undefined))?.met).toBe(false);
+    expect((await judged([{ item: 'R1', line: 'Total: 230' }]))?.met).toBe(true);
+    const [, , tools] = mocked.mock.calls[0]!;
+    expect(JSON.stringify(tools)).toContain('shown');
+  });
+
+  it('asks for no quote when nothing was left open', async () => {
+    mocked.mockReset();
+    mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.' }));
+    expect((await judgeGoal(session, { ...input, unsettled: undefined, printed }))?.met).toBe(true);
+  });
+});

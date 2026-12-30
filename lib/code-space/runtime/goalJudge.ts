@@ -35,6 +35,22 @@ const VERDICT_TOOL: ToolSpec = {
   },
 };
 
+/** The verdict when some points have to be quoted from a run's output. */
+const QUOTED_VERDICT_TOOL: ToolSpec = (() => {
+  const schema = structuredClone(VERDICT_TOOL.inputSchema) as { properties: Record<string, unknown> };
+  schema.properties.shown = { type: 'array', items: { type: 'object', properties: { item: { type: 'integer' }, line: { type: 'string', description: 'One line a run printed, copied exactly, that shows the item holding.' } }, required: ['item', 'line'] }, description: 'For each item you were told to quote and count as held.' };
+  return { ...VERDICT_TOOL, inputSchema: schema as ToolSpec['inputSchema'] };
+})();
+
+/** Items that count as held only with a quoted line that a run really printed. */
+interface Proof { numbers: number[]; printed: (line: string) => boolean }
+
+/** The items to be quoted that were counted as held without a line any run printed. */
+function unquoted(input: Record<string, unknown>, unmet: number[], proof: Proof): number[] {
+  const shown = (Array.isArray(input.shown) ? input.shown : []) as Array<{ item?: unknown; line?: unknown }>;
+  return proof.numbers.filter((number) => !unmet.includes(number) && !shown.some((entry) => Number(String(entry?.item).replace(/^R/i, '')) === number && typeof entry.line === 'string' && proof.printed(entry.line)));
+}
+
 // Asked to judge a whole condition at once, a model passed "tests for each module" on one green test run with 14 of 18
 // modules untested. So the condition is taken apart first, without the evidence, and each item is then judged.
 const CHECKLIST_INSTRUCTIONS = `Turn a goal's finish condition into a checklist. One entry for each thing that must be true, each checkable on its own.
@@ -119,11 +135,17 @@ function readUnmet(value: unknown, count: number): number[] | null {
   return numbers.length ? Array.from(new Set(numbers)) : null;
 }
 
-function readVerdict(input: Record<string, unknown> | null, items: string[]): GoalVerdict | null {
+function readVerdict(input: Record<string, unknown> | null, items: string[], proof?: Proof): GoalVerdict | null {
   if (!input || typeof input.reason !== 'string' || !input.reason.trim()) return null;
   const unmet = readUnmet(input.unmet, items.length);
   if (!unmet) return null;
-  const reason = input.reason.trim().slice(0, 1_500);
+  let reason = input.reason.trim().slice(0, 1_500);
+  // A judge once passed a point by describing output that no run had printed, so its quote is looked up.
+  const missing = proof ? unquoted(input, unmet, proof) : [];
+  if (missing.length) {
+    unmet.push(...missing);
+    reason = `No line a run printed shows ${missing.map((number) => `R${number}`).join(', ')}. Run a command whose output shows it.`;
+  }
   if (!unmet.length) return { met: true, reason, unmet: [] };
   // Named, so the agent is told what is left and not only that something is.
   const named = unmet.map((number) => (items[number - 1] ? `R${number}. ${items[number - 1]}` : '')).filter(Boolean).slice(0, 25);
@@ -183,9 +205,9 @@ function deriveList(session: ProviderSession, input: { condition: string; reques
 }
 
 /** The items a separate check could not settle: reading the code again is not what settles them. */
-function unsettledBlock(items: string[], unsettled: string[] = []): string {
-  const numbers = items.flatMap((item, index) => (unsettled.includes(item) ? [`R${index + 1}`] : []));
-  return numbers.length ? `A separate check could not settle ${numbers.join(', ')}. Count one of these as held only when the output of something that was run shows it.` : '';
+function unsettledBlock(numbers: number[], quoted: boolean): string {
+  if (!numbers.length) return '';
+  return `A separate check could not settle ${numbers.map((number) => `R${number}`).join(', ')}. Count one of these as held only when the output of something that was run shows it.${quoted ? ' For each you count as held, put in "shown" one line of that output, copied exactly.' : ''}`;
 }
 
 /**
@@ -194,7 +216,7 @@ function unsettledBlock(items: string[], unsettled: string[] = []): string {
  */
 export async function judgeGoal(
   session: ProviderSession,
-  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** Points the independent check left open. */ unsettled?: string[]; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
+  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** Points the independent check left open. */ unsettled?: string[]; /** Whether a run printed a line; with it, an open point counts only with a quoted line. */ printed?: (line: string) => boolean; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
   signal?: AbortSignal,
 ): Promise<GoalVerdict | null> {
   const files = filesBlock(input.projectFiles);
@@ -204,17 +226,19 @@ export async function judgeGoal(
   const list = kept ? null : await deriveList(session, input, signal);
   const derived = list?.value ?? null;
   const items = kept ?? derived ?? [input.condition];
+  const open = items.flatMap((item, index) => (input.unsettled?.includes(item) ? [index + 1] : []));
+  const proof = open.length && input.printed ? { numbers: open, printed: input.printed } : undefined;
   const content = [
     `The goal's condition, set by the person:\n${input.condition}`,
     requestBlock(input, 'What they asked for:'),
     `Checklist:\n${items.map((item, index) => `R${index + 1}. ${item}`).join('\n')}`,
-    unsettledBlock(items, input.unsettled),
+    unsettledBlock(open, Boolean(proof)),
     files,
     `Files changed so far: ${input.filesChanged.slice(0, 200).join(', ') || 'none'}`,
     `The agent's summary (a claim):\n${clip(input.summary || '(none)', 3_000)}`,
     `Evidence, oldest first:\n${input.evidence ?? goalEvidence(input.messages)}`,
   ].filter(Boolean).join('\n\n');
-  const answer = await askModels(session, signal, INSTRUCTIONS, content, VERDICT_TOOL, (value) => readVerdict(value, items));
+  const answer = await askModels(session, signal, INSTRUCTIONS, content, proof ? QUOTED_VERDICT_TOOL : VERDICT_TOOL, (value) => readVerdict(value, items, proof));
   const verdict = answer.value;
   const outage = answer.outage ?? list?.outage;
   const permanent = answer.permanent ?? list?.permanent;

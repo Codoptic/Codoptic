@@ -303,7 +303,7 @@ export async function driveToGoal(input: {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
       const unsettled = unsettledNow?.points;
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled }, signal);
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled, printed: ctx.goalEvidence && ((line: string) => ctx.goalEvidence!.printed(line)) }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       settled = result.success && !checks?.problem ? ((await ctx.mission?.settled()) ?? null) : null;

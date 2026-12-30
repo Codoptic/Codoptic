@@ -77,3 +77,17 @@ describe("a goal's own record of what its tools returned", () => {
     expect(await readFile(file, 'utf8')).toContain('kept');
   });
 });
+
+describe('a line quoted as run output', () => {
+  it('counts only when a run printed it, not when it was sent, echoed, read or reported by a helper', async () => {
+    const evidence = await GoalEvidence.open({ sessionId: 'quote', createdAt: 2 }, files);
+    evidence.note(run('node report.mjs --format json'), { content: 'Exit code 0 · 12ms\n$ node report.mjs --format json\nTotal:   230\n  north: 150' }, files);
+    evidence.note(read('notes.txt'), { content: 'prints {"total":230}' }, files);
+    evidence.note({ name: 'spawn_subagent', input: { task: 'try it' } }, { content: 'It printed {"total":230}.' }, files);
+    expect(evidence.printed('Total: 230')).toBe(true);
+    expect(evidence.printed('{"total":230}')).toBe(false);
+    expect(evidence.printed('node report.mjs --format json')).toBe(false);
+    expect(evidence.printed('Exit code 0')).toBe(false);
+    await evidence.saved();
+  });
+});
