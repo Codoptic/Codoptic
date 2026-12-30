@@ -93,6 +93,30 @@ export async function progressOf(condition: string, folder: string): Promise<Pro
   return { done, total: count.total, noun: count.noun };
 }
 
+/** Tells of each change in the count while a turn works. Returns the stop. A count that cannot be read is skipped. */
+export function followCount(read: () => Promise<Progress | null>, tell: (now: Progress) => void | Promise<void>, from?: number, everyMs = 5_000): () => void {
+  let last = from;
+  let reading = false;
+  let stopped = false;
+  const timer = setInterval(() => {
+    if (reading) return;
+    reading = true;
+    void read()
+      .then(async (now) => {
+        if (stopped || !now || now.done === last) return;
+        last = now.done;
+        await tell(now);
+      })
+      .catch(() => undefined)
+      .finally(() => { reading = false; });
+  }, everyMs);
+  timer.unref?.();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
 export async function checkFacts(condition: string, folder: string): Promise<FactCheck> {
   const problems: string[] = [];
   const quotes: string[] = [];

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { goalName, goalOutcomeWords, type GoalState } from '../goal';
-import { checkFacts, progressOf } from '../goalFacts';
+import { checkFacts, followCount, progressOf } from '../goalFacts';
 
 const LINE = 'Keep working until trial/ledgers holds one hundred and twenty ledgers, ledger-01.txt to ledger-120.txt, and trial/report.md has a table of the twelve months.';
 let folder = '';
@@ -71,5 +71,21 @@ describe('a met goal says what was checked', () => {
   it('a stopped goal says in one line how many files were written', () => {
     const state: GoalState = { condition: LINE, turns: 40, startedAt: 0, ended: 'stopped', counts: { done: 110, total: 120, noun: 'ledgers' } };
     expect(goalOutcomeWords(state)).toBe('Stopped. 110 files were written.');
+  });
+});
+
+describe('the count while a turn works', () => {
+  it('is told once for each change, and not after the turn has ended', async () => {
+    const told: number[] = [];
+    let done = 0;
+    const stop = followCount(async () => ({ done, total: 5, noun: 'ledgers' }), (now) => { told.push(now.done); }, 0, 5);
+    const later = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await later(40);
+    done = 3;
+    await later(60);
+    stop();
+    done = 5;
+    await later(40);
+    expect(told).toEqual([3]);
   });
 });

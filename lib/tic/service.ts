@@ -38,7 +38,7 @@ import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { jobViews, listJobs, recoverJobs, registerRestart, startJob, saveGoal, type Job, type TicJobView } from './jobs';
 import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, nextTurnNumber, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
-import { checkFacts, progressOf } from './goalFacts';
+import { checkFacts, followCount, progressOf } from './goalFacts';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
@@ -959,7 +959,9 @@ export async function startGoal(ticId: string, condition: string, options: { res
           await run.progress(before ? `${before.done} of ${before.total} ${before.noun} written. Working on the next.` : `Working on step ${turnNo}.`);
           const since = Date.now();
           // The turn's privacy is not fixed at the start: the conversation's own facts decide each model call, as in chat.
-          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: false }, null, {}, signal);
+          // One turn can write a hundred files, so the line follows the folder while the turn runs, not only when it ends.
+          const stopCounting = followCount(() => progressOf(condition, ticFilesFolder()), (now) => run.progress(`${now.done} of ${now.total} ${now.noun} written. Working on the next.`), before?.done);
+          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: false }, null, {}, signal).finally(stopCounting);
           if (!reply) return null;
           // What the tools returned this turn is the evidence the check needs; a bare claim is not enough to say met.
           const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
@@ -967,10 +969,11 @@ export async function startGoal(ticId: string, condition: string, options: { res
           if (after) await run.progress(`${after.done} of ${after.total} ${after.noun} written.`);
           return { text: reply.text, evidence, ask: parseDecision(reply.text), private: reply.private === true, ...(after ? { counts: after } : {}) };
         },
-        // The check picks its model when it runs, from the conversation as it is then: once private, never a cloud model.
+        // The check picks its model when it runs, from the conversation as it is then: once private, never a cloud model. The main
+        // model checks and the fast one is its backup, so a fast model that is missing never holds up a finished goal.
         judge: async (input, signal) => {
           const privateNow = input.private === true || factsOf(segment(await readThread(ticId))).private === true;
-          const choice = await goalSession({ private: privateNow, local: goalLocal, cloud: async () => cloudSession(true) });
+          const choice = await goalSession({ private: privateNow, local: goalLocal, cloud: async () => cloudSession(false) });
           if ('refused' in choice) throw new NoLocalModel();
           return judgeGoal(choice.session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal);
         },
