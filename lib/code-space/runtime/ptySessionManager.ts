@@ -31,6 +31,8 @@ export interface PtySession {
   folder?: FolderState;
   /** Output length when the last write arrived. A wait matches only output after it. */
   writeMark?: number;
+  /** Output length when the last wait returned. A later wait does not match output the earlier one already reported. */
+  waitMark?: number;
   /** The last input number a phone sent. A repeat is not written again. */
   phoneInputSeq: number;
   listeners: Set<(event: PtyOutputEvent) => void>;
@@ -96,9 +98,12 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
   ensureSweepTimer();
   const map = sessionMap();
   if (map.size >= MAX_SESSIONS) {
-    // A phone's terminal is kept while a laptop or agent shell can go instead.
-    const oldest = [...map.values()].sort((a, b) => Number(a.exitedAt === undefined) - Number(b.exitedAt === undefined) || Number(!!a.phoneId) - Number(!!b.phoneId) || a.lastActiveAt - b.lastActiveAt)[0];
-    if (oldest) disposePtySession(oldest.id);
+    // A shell an agent run is still using is never closed to make room: it would stop without its owner being told. An exited
+    // shell goes first, then the oldest one no run owns (a phone's terminal is kept while a laptop shell can go instead).
+    const candidates = [...map.values()].filter((session) => session.exitedAt !== undefined || !session.ownerRunId);
+    const oldest = candidates.sort((a, b) => Number(a.exitedAt === undefined) - Number(b.exitedAt === undefined) || Number(!!a.phoneId) - Number(!!b.phoneId) || a.lastActiveAt - b.lastActiveAt)[0];
+    if (!oldest) throw new Error(`All ${MAX_SESSIONS} terminals are in use by agent runs. Close one first.`);
+    disposePtySession(oldest.id);
   }
 
   const shell = resolveInteractiveShell();
@@ -246,6 +251,12 @@ function outputSince(session: PtySession, mark: number): string {
   return mark <= session.outputBase ? all : all.slice(mark - session.outputBase);
 }
 
+/** Where a wait starts matching: after the last write, and after anything an earlier wait already returned. */
+function waitFrom(session: PtySession, startEnd: number): number {
+  if (session.writeMark === undefined) return startEnd;
+  return Math.max(session.writeMark, session.waitMark ?? 0);
+}
+
 export async function waitForPtySession(
   sessionId: string,
   options: { pattern?: string; timeoutMs?: number; pollMs?: number } = {},
@@ -261,11 +272,15 @@ export async function waitForPtySession(
     const snapshot = readPtySession(sessionId, 24_000);
     if (!snapshot) return null;
     // Output printed before the last write is the reply to an earlier command, not this one.
-    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, session.writeMark ?? startEnd)) : snapshot.exited;
-    if (matched || snapshot.exited) return { ...snapshot, matched };
+    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, waitFrom(session, startEnd))) : snapshot.exited;
+    if (matched || snapshot.exited) {
+      session.waitMark = session.outputEnd;
+      return { ...snapshot, matched };
+    }
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }
   const snapshot = readPtySession(sessionId, 24_000);
+  session.waitMark = session.outputEnd;
   return snapshot ? { ...snapshot, matched: false } : null;
 }
 

@@ -1,0 +1,101 @@
+import { createHash } from 'node:crypto';
+
+/**
+ * Progress for a helper's loop. A helper that keeps calling tools while its files and its reads stop changing is going
+ * round in place (a runaway journal or a repeated check). It is told once to finish with what it has; if it still makes
+ * no progress it is ended, with the reason. Reading a new file, or changing one, is progress.
+ */
+
+/** Turns with nothing new before the helper is told once to finish. */
+export const IDLE_TELL_TURNS = 6;
+/** Turns after that telling, still with nothing new, before the helper is ended. */
+export const IDLE_END_TURNS = 6;
+
+export interface ProgressInput {
+  ledger: ReadonlyMap<string, { afterContent: string; deleted: boolean }>;
+  readCount: number;
+}
+
+/** A read's identity: the file and the part of it asked for. Reading another part of a file is a new read. */
+export function readKey(input: unknown): string {
+  const args = (input ?? {}) as Record<string, unknown>;
+  const part = (...keys: string[]) => keys.map((key) => String(args[key] ?? '')).join(':');
+  return `${String(args.path ?? '').trim()}|${part('startLine', 'offset')}|${part('endLine', 'limit')}`;
+}
+
+const sha1 = (text: string): string => createHash('sha1').update(text).digest('hex');
+
+/** What the helper has changed and read so far. The same fingerprint means nothing new happened. */
+export function progressFingerprint(input: ProgressInput): string {
+  const files = [...input.ledger.entries()]
+    .map(([path, entry]) => `${path}\u0000${entry.deleted ? 'deleted' : sha1(entry.afterContent)}`)
+    .sort();
+  return sha1(`${files.join('\n')}|reads:${input.readCount}`);
+}
+
+/** One tool call's result, as the loop saw it this turn. */
+export interface ToolOutcome {
+  name: string;
+  input: unknown;
+  output: string;
+  isError?: boolean;
+}
+
+/** Journal bookkeeping counts only when it says something new: a journal rewritten with the same facts makes no progress. */
+const BOOKKEEPING = new Set<string>();
+/** Calls that wait on something other than the model: a background command, an approval. Their turns are not idle. */
+const WAITING = new Set(['job_output', 'wait_for']);
+
+/** A result with the times, durations, temporary paths and process ids removed, so the same answer compares equal. */
+export function normalizeOutput(output: string): string {
+  return output
+    .replace(/\d{4}-\d{2}-\d{2}[T ][\d:.]+Z?/g, '<time>')
+    .replace(/\b\d{1,2}:\d{2}(:\d{2}(\.\d+)?)?\b/g, '<time>')
+    .replace(/\b\d+(\.\d+)?\s?(ms|s|sec|secs|seconds|m|min|minutes)\b/g, '<duration>')
+    .replace(/(\/private)?\/(tmp|var\/folders)\/[^\s'\"),]+/g, '<tmp>')
+    .replace(/\bpid[:= ]\d+/gi, 'pid <n>');
+}
+
+/** A result's identity: the tool, its input and its normalised output. */
+export function outcomeKey(outcome: ToolOutcome): string {
+  return sha1(`${outcome.name}\u0000${JSON.stringify(outcome.input ?? null)}\u0000${normalizeOutput(outcome.output)}`);
+}
+
+export interface ProgressTracker {
+  last?: string;
+  idle: number;
+  told: boolean;
+  /** Every useful result this helper has had, by identity. A result it has not had before is progress. */
+  seen: Set<string>;
+}
+
+export function newProgressTracker(): ProgressTracker {
+  return { idle: 0, told: false, seen: new Set() };
+}
+
+export type ProgressVerdict = 'progress' | 'idle' | 'tell' | 'end' | 'waiting';
+
+export function observeProgress(tracker: ProgressTracker, fingerprint: string, outcomes: ToolOutcome[] = []): ProgressVerdict {
+  // A command still running or a wait for approval is not the helper going round in place.
+  if (outcomes.some((outcome) => WAITING.has(outcome.name) && !outcome.isError)) return 'waiting';
+  let newResult = false;
+  for (const outcome of outcomes) {
+    if (outcome.isError || BOOKKEEPING.has(outcome.name)) continue;
+    const key = outcomeKey(outcome);
+    if (!tracker.seen.has(key)) newResult = true;
+    tracker.seen.add(key);
+  }
+  if (fingerprint !== tracker.last || newResult) {
+    tracker.last = fingerprint;
+    tracker.idle = 0;
+    tracker.told = false;
+    return 'progress';
+  }
+  tracker.idle += 1;
+  if (!tracker.told && tracker.idle >= IDLE_TELL_TURNS) {
+    tracker.told = true;
+    return 'tell';
+  }
+  if (tracker.told && tracker.idle >= IDLE_TELL_TURNS + IDLE_END_TURNS) return 'end';
+  return 'idle';
+}

@@ -36,7 +36,7 @@ export function ResizeHandle({ label, width, min, max, usual, grows, onChange }:
         event.preventDefault();
         onChange(clamp(width + sign * step));
       }}
-      className="group relative z-10 w-px shrink-0 cursor-col-resize touch-none bg-ink-700 before:absolute before:inset-y-0 before:-left-1.5 before:w-3 hover:bg-accent focus-visible:bg-accent"
+      className="group relative z-10 w-px shrink-0 cursor-col-resize touch-none bg-ink-700 before:absolute before:inset-y-0 before:-left-3 before:w-6 hover:bg-accent focus-visible:bg-accent"
     />
   );
 }

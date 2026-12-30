@@ -168,6 +168,8 @@ export interface WorktreeHandoff {
   excluded?: ExcludedFile[];
   /** Why the work could not be saved, when it could not. The folder is kept in that case. */
   problem?: string;
+  /** Nothing git keeps was changed: only ignored output, such as a build, is left in the folder. */
+  nothingToSave?: true;
 }
 
 const COMMIT_IDENTITY = ['-c', 'user.name=Codoptic helper', '-c', 'user.email=helper@codoptic.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null'];
@@ -199,7 +201,7 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   if (plan.error) return { branch: null, files: [], problem: `git status failed: ${plan.error}` };
   if (!plan.files.length) {
     const kept = ignoredLeftBehind(root, dest, dependencyLinks(dest));
-    if (plan.excluded.length || kept.length) return { branch: null, files: [], excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept) };
+    if (plan.excluded.length || kept.length) return { branch: null, files: [], excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept), ...(plan.excluded.length ? {} : { nothingToSave: true as const }) };
     removeWorktree(root, packageId);
     return { branch: null, files: [] };
   }

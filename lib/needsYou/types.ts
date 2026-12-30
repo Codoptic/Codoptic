@@ -6,7 +6,8 @@ export type NeedKind =
   | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'tic_private' | 'goal_waiting'
   | 'review' | 'plan' | 'merge' | 'report_plan' | 'review_ready' | 'delivery_ready' | 'delivery_break'
   | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped' | 'review_failed'
-  | 'queue_approval' | 'queue_conflict' | 'queue_held';
+  | 'queue_approval' | 'queue_conflict' | 'queue_held'
+  | 'workflow_approval' | 'workflow_limit' | 'workflow_stopped';
 
 export interface NeedItem {
   /** Stable key. A dismissed item is matched by it. */
@@ -30,6 +31,8 @@ export interface NeedItem {
   ticId?: string;
   /** The review or audit it is about. */
   reviewId?: string;
+  /** A saved workflow run that waits: Approve (naming the step whose command waits) or Resume, sent by its run id. */
+  resume?: { approve?: string };
   /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
   decide?: { toolCallId: string };
   /** Answers the person can give here, in place: a delivery yes or a fix. Each one is checked on the server. */

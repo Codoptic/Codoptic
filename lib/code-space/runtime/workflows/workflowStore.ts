@@ -20,7 +20,7 @@ export interface StepMeta {
   each?: string;
   mode: 'read' | 'write';
   files?: string[];
-  check: { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string };
+  check: { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; commands: string[] };
   does: string;
   inputs: string[];
 }
@@ -33,6 +33,10 @@ export interface RunRecord {
   startedAt: number;
   updatedAt: number;
   steps: StepMeta[];
+  /** The conversation the run was started in, so Needs you can open it. Missing for a run recorded before this was kept. */
+  sessionId?: string;
+  /** Commands waiting for the person's OK, with the key to send back as `approved`. Empty once they are answered. */
+  approvals?: Array<{ node: string; command: string; key: string }>;
 }
 
 export interface NodeRecord {
@@ -45,6 +49,8 @@ export interface NodeRecord {
   list?: unknown[];
   branch?: string;
   changedFiles?: string[];
+  /** The merge commit that brought this node's branch into the project, once merged. Undo reverts it. */
+  mergeCommit?: string;
   detail?: string;
   finishedAt: number;
 }

@@ -135,6 +135,14 @@ Durable project memory lives in `/memories/`, separate from derived caches such 
 
 At run start, Code Space loads a bounded, relevant subset of these files and cites their paths in the prompt. Agents can list and read memories with safe tools. Memory updates are proposed through `propose_memory_update`; the runtime records the proposal but does not silently write memory files.
 
+## When to use a workflow
+
+A saved workflow is a set of steps, each run by a helper, that you start by name (for example `/review-change`).
+
+- **Good for:** work that splits into parts that do not depend on each other, with a check at the end. The runtime runs independent steps side by side, up to four at a time by default, and each step names its check: a command, a review, or a list.
+- **Not for:** one small change. A single request in the chat is quicker.
+- **If a limit stops it:** a run that is paused by a model limit, or stopped, can be resumed. Send `/<name> run=<run id>` to go on from the first step that did not finish, or press Resume on the run's card. Steps that finished are not run again.
+
 ## Why It Feels Different
 
 Instead of hiding all reasoning inside a single chat response, Codoptic makes the workflow explicit:

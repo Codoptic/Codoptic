@@ -49,6 +49,13 @@ afterEach(() => {
 });
 
 describe('MarkdownRenderer', () => {
+  it('does not show the save marker that a workflow draft carries for the next reply', () => {
+    const draft = 'Draft of /side-by-side-copy:\n\nReply yes to save it.\n<!-- workflow-save-pending {"runId":"wf-1","name":"side-by-side-copy","source":"workflow"} -->';
+    const { container: shown } = renderMarkdown(draft);
+    expect(shown.textContent).toContain('Reply yes to save it.');
+    expect(shown.textContent).not.toContain('workflow-save-pending');
+  });
+
   it('renders links, images, and mermaid diagrams', async () => {
     const markdown = [
       '# Guide',
@@ -109,5 +116,14 @@ describe('Python dunder names', () => {
     expect(container.querySelector('strong')).toBeNull();
     expect(container.textContent).toContain('__init__');
     expect(container.textContent).toContain('__main__');
+  });
+});
+
+describe('footnotes', () => {
+  it('keeps the Footnotes heading for screen readers only, not visible on the page', () => {
+    const { container } = renderMarkdown('A claim[^1].\n\n[^1]: The source.');
+    const heading = [...container.querySelectorAll('h2')].find((element) => element.textContent === 'Footnotes');
+    expect(heading).toBeDefined();
+    expect(heading?.classList.contains('sr-only')).toBe(true);
   });
 });

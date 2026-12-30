@@ -14,6 +14,8 @@ export interface MermaidIssue {
   line: number;
   kind: MermaidIssueKind;
   message: string;
+  /** True when words of the source were left out of the diagram, not only styling. */
+  dropped?: boolean;
 }
 
 export interface MermaidResult {
@@ -823,6 +825,7 @@ export function convertMermaid(source: string): MermaidResult {
         issues.push({
           line: lineNo,
           kind: 'unsupported',
+          dropped: true,
           message: `${lineOf(lineNo)}: could not read "${shortText(stmt)}" (${reason}), so this line was left out.`,
         });
       }

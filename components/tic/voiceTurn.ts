@@ -59,6 +59,8 @@ export type TurnEvent =
   | { type: 'pause' }
   | { type: 'heard'; words: string }
   | { type: 'nothing-heard' }
+  /** The sound was not speech (a tone, a hum, or noise the model dropped): listen again with no note. */
+  | { type: 'quiet' }
   | { type: 'transcribe-failed'; note: string }
   | { type: 'sent'; turn: number; ok: boolean; error?: string; baseline: string | null }
   /** `asked` is the person's message being answered, when the screen knows it. */
@@ -210,6 +212,9 @@ export function turnReducer(s: TurnState, event: TurnEvent): TurnState {
 
     case 'nothing-heard':
       return s.phase === 'thinking' ? { ...s, phase: 'listening', sending: false, note: 'No words were heard. Try again.' } : s;
+
+    case 'quiet':
+      return s.phase === 'thinking' ? { ...s, phase: 'listening', sending: false, note: null } : s;
 
     case 'transcribe-failed':
       return s.phase === 'thinking' ? { ...s, phase: 'listening', sending: false, note: event.note } : s;

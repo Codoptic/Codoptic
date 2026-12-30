@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { webAddress } from '@/lib/security/webAddress';
-import type { Components } from 'react-markdown';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import { AlertTriangle, CheckCircle2, CircleDashed, Copy, Download, HelpCircle, ListChecks, Loader2, MessageSquarePlus, Play, Plus, Printer, Square, Trash2, Wrench, X, XCircle, type LucideIcon } from 'lucide-react';
 import { MarkdownRenderer } from '@/components/markdown/MarkdownRenderer';
 import { Button, ErrorLine, IconButton } from '@/components/ui';
@@ -71,6 +71,11 @@ function withoutSources(markdown: string): string {
 export function checkLine(check: NonNullable<ResearchRecord['check']>): string {
   const rest = [[check.partly, 'partly confirmed'], [check.repaired, 'rewritten'], [check.contradicted, 'contradicted by a source'], [check.removed, 'left out'], [check.uncited, 'not sourced']].filter(([n]) => Number(n) > 0).map(([n, words]) => `${n} ${words}`);
   return `${check.supported} of ${check.checked} statements confirmed by their source.${rest.length ? ` ${rest.join(', ')}.` : ''}`;
+}
+
+/** A title as words: its bold, italic, strike and code are kept, its blocks are flattened, so it can sit inside an h1. */
+function InlineTitle({ markdown }: { markdown: string }) {
+  return <ReactMarkdown allowedElements={['strong', 'em', 'del', 'code']} unwrapDisallowed>{markdown}</ReactMarkdown>;
 }
 
 export function ReportView({ initial }: { initial: ResearchRecord }) {
@@ -262,7 +267,7 @@ export function ReportView({ initial }: { initial: ResearchRecord }) {
     <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
       <article className="min-w-0 flex-1">
         <header className="flex flex-col gap-2 border-b border-ink-700 pb-4">
-          <h1 className="text-[22px] font-semibold leading-8 text-ink-100"><MarkdownRenderer markdown={record.title} className="text-ink-100" contentClassName="text-[22px] font-semibold leading-8" asTyped /></h1>
+          <h1 className="text-[22px] font-semibold leading-8 text-ink-100"><InlineTitle markdown={record.title} /></h1>
           {record.title !== record.question ? <MarkdownRenderer markdown={record.question} className="text-sm text-ink-400" contentClassName="text-sm leading-6" asTyped /> : null}
           <div className="flex flex-wrap items-center gap-3 text-sm">
             <span className={`inline-flex items-center gap-1.5 ${status.tone}`}>

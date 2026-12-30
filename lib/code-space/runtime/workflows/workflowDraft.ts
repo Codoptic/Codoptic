@@ -29,6 +29,7 @@ export function draftWorkflowText(options: { run: RunRecord; nodes: Map<string, 
     if (meta.files?.length) lines.push(`- files: ${meta.files.join(', ')}`);
     if (meta.check.kind === 'list') lines.push('- check: list');
     if (meta.check.kind === 'review') lines.push(`- check: review: ${meta.check.what.replace(/\s+/g, ' ').trim()}`);
+    if (meta.check.kind === 'command') for (const command of meta.check.commands) lines.push(`- check: command: ${command.replace(/\s+/g, ' ').trim()}`);
     lines.push(meta.does.trim(), '');
   }
   const text = `${lines.join('\n').replace(/\n+$/, '')}\n`;

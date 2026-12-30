@@ -309,10 +309,12 @@ export function useAgentRun(params: UseAgentRunParams) {
       const buildPlanPath = options.planRevision ? null : (options.buildPlanPath ?? extractBuildPlanPath(userPrompt));
       const session = p.ensureSession();
       const now = Date.now();
-      const userMessage: CodeSpaceMessage = { id: nowId('msg'), role: 'user', content: userPrompt, createdAt: now };
+      // A command the person did not type (a resume) is shown as its short label; the run still gets the command.
+      const shown = options.shownAs ?? userPrompt;
+      const userMessage: CodeSpaceMessage = { id: nowId('msg'), role: 'user', content: shown, createdAt: now };
       const sessionWithPrompt: CodeSpaceAgentSession = {
         ...session,
-        title: session.messages.length ? session.title : userPrompt.slice(0, 56),
+        title: session.messages.length ? session.title : shown.slice(0, 56),
         status: 'running',
         mode: requestedMode,
         messages: [...session.messages, userMessage],

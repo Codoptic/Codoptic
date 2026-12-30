@@ -37,6 +37,14 @@ describe('Slack mrkdwn', () => {
     expect(slackText('1. first\n2. second')).toBe('1. first\n2. second');
   });
 
+  it('writes nested list items on consecutive lines, with no blank line between them', () => {
+    expect(slackText('- one\n  - two\n    - three\n- four')).toBe('• one\n  • two\n    • three\n• four');
+  });
+
+  it('indents a second paragraph of a numbered item under the item text', () => {
+    expect(slackText('1. first\n\n2. second\n\n   para under two\n\n3. third')).toBe('1. first\n\n2. second\n   para under two\n\n3. third');
+  });
+
   it('shows a literal block exactly, with no Markdown read from it', () => {
     expect(slackLiteral('Waiting for your yes:', 'rm **/*.log')).toBe('*Waiting for your yes:*\n```\nrm **/*.log\n```');
   });
@@ -169,5 +177,17 @@ describe('Slack, the audit rows', () => {
     const pieces = splitSlack(code);
     expect(pieces.length).toBeGreaterThan(1);
     for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(SLACK_PIECE_LIMIT);
+  });
+});
+
+describe('code inside a key tag', () => {
+  it('shows a kbd around code as one code span, not double backticks', () => {
+    expect(slackText('Press <kbd>`x`</kbd> now')).toBe('Press `x` now');
+  });
+});
+
+describe('code and links that hold markup characters', () => {
+  it('writes an ampersand in a link address as an entity, so an entity-like part stays as typed', () => {
+    expect(slackText('[t](https://e.test/?q=a&amp;lt;b)')).toBe('<https://e.test/?q=a&amp;lt;b|t>');
   });
 });

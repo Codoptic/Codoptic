@@ -115,7 +115,7 @@ export function recordEntry(journal: Journal, input: RecordInput, evidenceSince:
   const round = openRound(next, now);
   if (!next.rounds.includes(round)) next.rounds.push(round);
   const due = dueStage(round);
-  if (stage !== due) return { ok: false, reason: `${stage} is out of order: ${due} is next in round ${round.n}.` };
+  if (stage !== due) return { ok: false, reason: `${stage} is out of order: ${due} is next in round ${round.n}. The one call that is right now: loop_journal with do "record" and stage "${due}", with a summary of what ${due} showed.` };
   const summary = (input.summary ?? '').trim();
   if (!summary) return { ok: false, reason: `Say what ${stage} did and what it showed.` };
   if (!hasEvidence(summary)) return { ok: false, reason: `The ${stage} summary names no evidence. Give a count, a file, a command or an exit status.` };

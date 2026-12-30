@@ -70,6 +70,8 @@ const APP_POST = [/^\/api\/phone\/pictures\/jobs\/[A-Za-z0-9_-]{6,80}\/(stop|aga
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
   // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.
   /^\/api\/phone\/research\/[^/]{1,200}\/(resume|followup)$/,
+  // Approve or resume a saved workflow run from Needs you. The run is named by id; the approved command is read from its record.
+  /^\/api\/phone\/workflow-runs\/resume$/,
   /^\/api\/phone\/settings\/(models|keys|alerts|schedules|tools)$/,
   // Tests a saved key with the Mac's check. It sends one short request and changes nothing.
   /^\/api\/phone\/settings\/keys\/check$/,

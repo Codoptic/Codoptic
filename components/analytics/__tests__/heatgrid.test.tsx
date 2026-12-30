@@ -67,6 +67,14 @@ describe('HeatGrid', () => {
     expect(cells[busy]!.getAttribute('aria-label')).toContain(`${formatInt(report.days[busy]!.tokens)} tokens`);
   });
 
+  it('gives every day a pointer target 24px across, 4.5px past each 15px square', () => {
+    const report = buildSampleReport({ days: 30 });
+    const el = mount(<HeatGrid days={report.days} selected={null} onSelect={() => {}} />);
+    const cell = cellsOf(el)[0]!;
+    // The target is the square's ::before, so the class carries the 24px size: 15px square + 2 × 4.5px.
+    expect(cell.className).toContain('before:-inset-[4.5px]');
+  });
+
   it('labels an empty day as no use, and keeps it focusable', () => {
     const report = buildSampleReport({ days: 30 });
     const idle = report.days.findIndex((d) => d.tokens === 0);

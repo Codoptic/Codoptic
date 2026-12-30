@@ -2,7 +2,7 @@ import type { AgentEventType } from '../events';
 import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import { runWorkflowToEnd, type WorkflowEvent } from './workflowEngine';
 import type { WorkflowRunCall } from './workflowChat';
-import { newRunId, type RunStatus } from './workflowStore';
+import { loadRun, newRunId, saveRun, type RunStatus } from './workflowStore';
 
 /**
  * Runs a workflow for a chat run. The steps go through the run's own helper runner, and every step, wait and the end are
@@ -15,6 +15,8 @@ export interface WorkflowTurnDeps {
   spawn: (request: SubagentSpawnRequest) => Promise<SubagentResult>;
   emitRuntime: (type: AgentEventType, payload: unknown) => Promise<void>;
   signal?: AbortSignal;
+  /** The conversation the run was started in. Kept on the run record so Needs you can open it. */
+  sessionId?: string;
   /** For tests: a fixed run id, and a sleep that does not wait. */
   newId?: () => string;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -46,8 +48,18 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
     rerunFrom: call.rerunFrom ?? null,
     steps: call.workflow.workflow.steps.map((step) => ({ id: step.id, needs: step.needs, ...(step.each ? { each: step.each } : {}), mode: step.mode })),
   });
+  // The run record is written when the engine starts; the conversation is added to it then, once, so a restart still knows where the run was.
+  let attached = false;
+  const attachSession = () => {
+    if (attached || !deps.sessionId) return;
+    const loaded = loadRun(deps.runsDir, runId);
+    if (!loaded) return;
+    attached = true;
+    saveRun(deps.runsDir, { ...loaded.run, sessionId: deps.sessionId });
+  };
   const onEvent = (event: WorkflowEvent) => {
-    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), at: Date.now() });
+    attachSession();
+    send('workflow.step', { node: event.node, step: event.node.replace(/\.\d+$/, ''), state: event.state, ...(event.detail ? { detail: event.detail } : {}), ...(event.command ? { command: event.command } : {}), ...(event.lines ? { lines: event.lines } : {}), ...(event.approve ? { approve: event.approve } : {}), ...(event.model ? { model: event.model } : {}), at: Date.now() });
   };
   const outcome = await runWorkflowToEnd(
     {
@@ -59,17 +71,31 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
       runId,
       ...(call.resume !== undefined ? { resume: call.resume } : {}),
       ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}),
+      ...(call.approved?.length ? { approved: call.approved } : {}),
       signal: deps.signal,
       projectRoot: deps.projectRoot,
       onEvent,
     },
     {
       ...(deps.sleep ? { sleep: deps.sleep } : {}),
-      onWait: (ms) => {
+      onWait: (ms, info) => {
+        if (info?.kind === 'model_missing') {
+          const detail = info.long
+            ? `The model ${info.model ?? 'it chose'} has not been available for six hours. The run keeps trying hourly.`
+            : `The model ${info.model ?? 'it chose'} is not available just now. The run tries again in ${Math.round(ms / 60_000)} minutes.`;
+          void send('workflow.waiting', { ms, kind: 'model_missing', ...(info.model ? { model: info.model } : {}), detail });
+          return;
+        }
         void send('workflow.waiting', { ms, detail: `A model limit is in place. Waiting ${Math.ceil(ms / 1000)} seconds, then this run continues by itself.` });
+      },
+      onLongOutage: (info) => {
+        void send('workflow.waiting', { ms: 60 * 60_000, kind: 'model_missing', ...(info.model ? { model: info.model } : {}), long: true, detail: `The model ${info.model ?? 'it chose'} has not been available for six hours. The run keeps trying hourly.` });
       },
     },
   );
+  // What the run still waits for, and its conversation, are kept on the record: Needs you and a restart read them from there.
+  const finishedRecord = loadRun(deps.runsDir, runId);
+  if (finishedRecord) saveRun(deps.runsDir, { ...finishedRecord.run, approvals: outcome.approvals ?? [], ...(deps.sessionId ? { sessionId: deps.sessionId } : {}) });
   const merged = outcome.merge?.merged ?? [];
   const held = outcome.merge?.held ?? [];
   const lines = outcome.nodes.map((node) => `- ${node.node}: ${SYMBOL[node.state] ?? node.state}${node.detail ? ` (${node.detail})` : ''}`);

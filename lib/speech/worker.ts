@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createInterface } from 'node:readline';
+import { keepSpeech, type SpeechSegment } from './speechSegments';
 
 export type LocalSpeechCode = 'not-set-up' | 'no-ffmpeg' | 'bad-audio' | 'model' | 'failed' | 'timeout';
 
@@ -32,6 +33,8 @@ interface Reply {
   event?: string;
   ok?: boolean;
   text?: string;
+  /** Each piece of the text with the model's confidence in it. Absent from older helpers: then the text is used as it is. */
+  segments?: SpeechSegment[];
   code?: string;
   message?: string;
 }
@@ -106,7 +109,8 @@ export class SpeechWorker {
       session.child.stdin?.write(`${JSON.stringify({ id, op: 'transcribe', path: request.file, language: request.language ?? null })}\n`);
     });
     if (!reply.ok) throw fromWorker(reply.code, reply.message);
-    return reply.text ?? '';
+    // Pieces the model heard only as noise (a tone, a hum) are dropped here, so they never reach Tic.
+    return reply.segments ? keepSpeech(reply.segments) : (reply.text ?? '');
   }
 
   /** Waits for the model to load, or fails after `ms` or when the recording is cancelled. */

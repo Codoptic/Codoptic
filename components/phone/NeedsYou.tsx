@@ -3,10 +3,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import { COULD_NOT_DISMISS, COULD_NOT_LOAD, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import { COULD_NOT_DISMISS, COULD_NOT_LOAD, COULD_NOT_SEND, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
 import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
+import { WorkflowSheet } from './WorkflowSheet';
 
 const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
 
@@ -47,6 +48,8 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusAt = useRef<number | null>(null);
+  // A saved workflow run opened from its row: its steps, on the phone, with a way on to the conversation.
+  const [workflowRun, setWorkflowRun] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch('/api/phone/needs', { cache: 'no-store' }).catch(() => null);
@@ -84,6 +87,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const open = (item: NeedItem) => {
     // A private Tic chat has nothing to open on the phone: the line only says it waits on the Mac.
     if (item.kind === 'tic_private') return;
+    if (item.kind.startsWith('workflow_') && item.runId) return setWorkflowRun(item.runId);
     if (item.kind === 'tic_approval' || item.kind === 'tic_question') {
       onClose();
       return onOpenTic(item.ticId);
@@ -104,6 +108,17 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
       onClose();
       onOpenRun(item.runId);
     }
+  };
+
+  // Approve or Resume a saved workflow run in place. The server names the run's step and key from its own record.
+  const resumeRun = async (item: NeedItem) => {
+    if (!item.resume || !item.runId) return;
+    const res = await fetch('/api/phone/workflow-runs/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId: item.runId, ...(item.resume.approve ? { approve: item.resume.approve } : {}) }) }).catch(() => null);
+    if (res?.ok) return leave(item, 'Carrying on the workflow run.');
+    // Say why not, then read the list again: a run that has gone on by itself leaves the list.
+    const body = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+    setProblem(body?.reason ?? COULD_NOT_SEND);
+    await load();
   };
 
   const dismissItem = async (item: NeedItem) => {
@@ -128,6 +143,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const empty = view !== null && list.count === 0;
 
   return (
+    <>
     <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={560}>
       <div ref={rootRef} className="space-y-6">
         {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
@@ -146,6 +162,9 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
                   <div className="flex items-center gap-1 pt-1">
+                    {item.resume && <button type="button" onClick={() => void resumeRun(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
+                      {item.resume.approve ? 'Approve and run' : 'Resume'}
+                    </button>}
                     {item.kind !== 'tic_private' && <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
                       {item.kind === 'approval' || item.kind === 'question' ? 'Answer' : 'Open'}
                     </button>}
@@ -158,5 +177,16 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
         ))}
       </div>
     </Dialog>
+    {workflowRun && (
+      <WorkflowSheet
+        runId={workflowRun}
+        onClose={() => setWorkflowRun(null)}
+        onOpenConversation={() => {
+          onClose();
+          onOpenRun(workflowRun);
+        }}
+      />
+    )}
+    </>
   );
 }

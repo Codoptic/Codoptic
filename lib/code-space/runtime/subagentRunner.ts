@@ -54,6 +54,8 @@ import { safeReadTextFile } from './repoMap';
 import { hashContent } from './patchReview';
 import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
+import { isolatedNoBranchNote } from './helperOutcome';
+import { isModelMissing, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
@@ -103,6 +105,10 @@ export interface SubagentSpawnRequest {
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
+  /** A writer's edits wait for the person's approval even under Review each change (workflow write steps). */
+  approveWrites?: boolean;
+  /** A branch the copy starts from (a writing step's branch, when it builds on an earlier writing step). The last commit when unset. */
+  baseBranch?: string;
   /** Material the helper starts with, after its task. Kept out of the run's events, which record the task. */
   reference?: string;
   /** A provider that cannot answer ends the helper with a typed failure: for a caller that pauses and resumes by itself (a workflow). */
@@ -132,14 +138,18 @@ export interface HelperFailure {
   kind: string;
   retryAfterMs?: number;
   message: string;
+  /** The model a provider could not call, when it named one. */
+  model?: string;
 }
 
 /** A thrown error as a typed failure: the provider's kind, and the wait it asked for when it gave one. */
 export function failureOf(error: unknown): HelperFailure {
   const retryAfterMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+  const model = (error as { model?: unknown } | null)?.model;
   return {
     kind: providerFailureKind(error) ?? 'error',
     ...(typeof retryAfterMs === 'number' && retryAfterMs > 0 ? { retryAfterMs } : {}),
+    ...(typeof model === 'string' && model.length > 0 ? { model } : {}),
     message: error instanceof Error ? error.message : String(error),
   };
 }
@@ -148,6 +158,8 @@ export interface SubagentResult {
   role: string;
   summary: string;
   success: boolean;
+  /** Stopped before it finished, after it had edited files: the edits are on its branch, unchecked. */
+  stalled?: boolean;
   toolCalls: number;
   advisory?: boolean;
   /** A critic's verdict, from record_verdict only. Undefined when none was recorded (audit H-05). */
@@ -155,6 +167,8 @@ export interface SubagentResult {
   /** An isolated helper's work: the branch that holds it and the files it changed. */
   branch?: string;
   changedFiles?: string[];
+  /** Set when it edited files that could not be put on a branch: why, and where they still are. */
+  unsaved?: string;
   /** Changed files, checks and what is not done: shown beside the report to the lead. */
   footer?: string;
   /** Set when the helper failed for good: the typed reason. */
@@ -163,6 +177,8 @@ export interface SubagentResult {
   helperId?: string;
   /** A background start: the summary says what was started, and there is no report yet. */
   background?: boolean;
+  /** The models that answered this helper's turns, in order. The model asked for may not be the one that answered (a free alias). */
+  models?: string[];
 }
 
 const AUTONOMY_RANK: Record<string, number> = {
@@ -550,7 +566,9 @@ export class SubagentRunner implements HelperControls {
   }
 
   private modelFor(role: SubagentRole): string {
-    return modelForRole(roleDefinition(role).lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session));
+    const cheap = process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session);
+    // A cheap model this key cannot use is skipped for a while, so each helper does not fail on it first.
+    return modelForRole(roleDefinition(role).lane, this.session.model, cheap && !isModelMissing(cheap) ? cheap : undefined);
   }
 
   /** Resolves once the helpers of an earlier process of this run are known, so views() lists them. */
@@ -1393,11 +1411,12 @@ export class SubagentRunner implements HelperControls {
     const tools = resolveRoleTools(role, readOnly, request.allowedTools, request.disallowedTools, Boolean(ownedFiles));
     // An isolated helper works in its own worktree. It is made first, so a repository that cannot make one is said so
     // before any model call is spent.
-    const isolated = request.isolation === 'worktree' && !readOnly && !request.root;
+    // A read-only helper may be given a copy too (a workflow's read step after a writing step): it has no edits, so its copy is removed when it ends.
+    const isolated = request.isolation === 'worktree' && !request.root;
     let isolation: HelperFolder | null = null;
     if (isolated) {
       const id = `helper-${this.parentCtx.runId.replace(/[^A-Za-z0-9]/g, '').slice(0, 16)}-${this.spawned}-${Date.now().toString(36)}`;
-      const made = addWorktree(this.parentCtx.root, id);
+      const made = addWorktree(this.parentCtx.root, id, request.baseBranch ?? 'HEAD');
       if (!made.ok) {
         return {
           role,
@@ -1410,7 +1429,13 @@ export class SubagentRunner implements HelperControls {
     }
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
-    const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
+    // A writer that asked for approval (a workflow's write step) under Review each change parks each edit for the person,
+    // and carries on once it is approved. Nothing is written without that answer; the parent's ceiling is kept for everything else.
+    const autonomy: AutonomyLevel = readOnly
+      ? 'suggest_only'
+      : request.approveWrites && this.parentCtx.autonomy === 'suggest_only'
+        ? 'approval_required'
+        : minAutonomy(this.parentCtx.autonomy, 'auto_safe_tools');
     // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
     // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
     // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
@@ -1612,7 +1637,11 @@ export class SubagentRunner implements HelperControls {
           return await turns();
         } catch (error) {
           // The fast model cannot be had just now: the run's own model does the same work.
-          if (providerFailureKind(error) !== 'model_missing' || helper.model !== fastModelFor(this.session) || helper.model === this.session.model) throw error;
+          if (providerFailureKind(error) !== 'model_missing' || ![fastModelFor(this.session), process.env.CODE_SPACE_CHEAP_MODEL?.trim()].includes(helper.model) || helper.model === this.session.model) throw error;
+          markModelMissing(helper.model);
+          if (noteMissingModelOnce(this.parentCtx.runId, helper.model)) {
+            await this.parentCtx.emitRuntime('run.notice', { message: `${helper.model} is not available to this key, so helpers use ${this.session.model} instead.` });
+          }
           helper.model = this.session.model;
           return turns();
         }
@@ -1688,7 +1717,7 @@ export class SubagentRunner implements HelperControls {
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
       } else {
-        summary += '\n\nThis helper worked in its own copy and changed no files.';
+        summary += `\n\n${isolatedNoBranchNote(Array.from(childCtx.ledger.keys()))}`;
       }
     }
     const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');
@@ -1714,8 +1743,10 @@ export class SubagentRunner implements HelperControls {
       verdict: childCtx.recordedVerdict,
       footer,
       ...(failure ? { failure } : {}),
-      ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
+      ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : handoff?.problem && !handoff.nothingToSave ? { unsaved: handoff.problem } : {}),
+      ...(result.stopReason === 'stalled' ? { stalled: true } : {}),
       ...(continuable ? { helperId: helper.id } : {}),
+      ...(loop.servedModels().length ? { models: loop.servedModels() } : {}),
     };
   }
 }
