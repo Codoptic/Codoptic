@@ -3,6 +3,7 @@
 import { Mic, MicOff, Square, Volume2, VolumeX, X } from 'lucide-react';
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
 import { microphoneProblem, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
+import Link from 'next/link';
 import { IconButton } from '@/components/ui';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { echoes, heardWords, initialTurn, speakable, turnReducer } from './voiceTurn';
@@ -106,6 +107,8 @@ function stopMeter(mic: Mic) {
 export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiting, colour, look, onClose }: VoiceModeProps) {
   const [s, dispatch] = useReducer(turnReducer, undefined, initialTurn);
   const [bargeIn, setBargeIn] = useState(interruptBySpeechOn);
+  /** The note is about speech to text, so it links to where the speech setting is. */
+  const [speechProblem, setSpeechProblem] = useState(false);
   const latest = useRef({ transcribe, say, onClose });
   const mic = useRef<Mic | null>(null);
   /** Changes on every open and drop, so a late microphone or result is released or ignored. */
@@ -167,6 +170,12 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
     try {
       const data = await latest.current.transcribe(recording, controller.signal);
       if (controller.signal.aborted) return;
+      if (!data.ok && data.error) {
+        // The server's own words, such as "Speech on this Mac is not set up yet."
+        setSpeechProblem(true);
+        dispatch({ type: 'transcribe-failed', note: data.error });
+        return;
+      }
       if (!data.ok || typeof data.text !== 'string') throw new Error('not transcribed');
       const words = heardWords(data.text);
       const said = spokenOver.current;
@@ -175,6 +184,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
       dispatch(words ? { type: 'heard', words } : { type: 'nothing-heard' });
     } catch {
       if (controller.signal.aborted) return;
+      setSpeechProblem(true);
       dispatch({ type: 'transcribe-failed', note: 'Those words could not be read. Try again.' });
     }
   }, [falseAlarm]);
@@ -183,6 +193,7 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
   const endTurn = useCallback((current: Mic) => {
     if (mic.current !== current) return;
     mic.current = null;
+    setSpeechProblem(false);
     generation.current += 1;
     stopMeter(current);
     const finished = new Promise<Blob>((resolve) => {
@@ -505,6 +516,11 @@ export function VoiceMode({ transcribe, say, liveText, asked, reply, busy, waiti
         )}
         <p role="status" className="text-xl font-semibold">{status}</p>
         {s.note && <p className="max-w-sm text-center text-sm text-warn">{s.note}</p>}
+        {s.note && speechProblem && (
+          <Link href="/settings#speech" className="ui-target inline-flex min-h-11 items-center text-sm text-accent underline-offset-2 hover:underline">
+            Change where speech is turned into words
+          </Link>
+        )}
         {s.turn > 0 && (
           <div className="max-h-[28vh] w-full overflow-y-auto text-center text-base leading-6 text-ink-300">
             {s.words && <p>You said: {s.words}</p>}
