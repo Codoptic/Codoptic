@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Clapperboard, Plus, Send, Trash2, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { FORMATS, type Format } from '@/lib/costudio/types';
-import { createFilm, listFilms, listTrash, restoreFilm, assetUrl, type FilmSummary } from '../api';
+import { createFilm, listFilms, listTrash, plan, restoreFilm, assetUrl, type FilmSummary } from '../api';
 import { DEFAULT_LENGTH, LENGTH_PRESETS, formatLabel, parseSeconds } from '../model/format';
 
 /** Starts a film in the words people use. Each one fills the sentence box and can be changed before Make film. */
@@ -41,6 +41,7 @@ export function StartPage() {
     setError(null);
     try {
       const made = await createFilm({ idea: idea.trim(), seconds: seconds.seconds, formats: FORMATS.filter((f) => shapes.includes(f)) });
+      await plan(made.id, `plan-${made.id}`);
       router.push(`/costudio/${made.id}`);
     } catch {
       setError('Could not start the film. Check that Codoptic is running on this Mac, then try again.');

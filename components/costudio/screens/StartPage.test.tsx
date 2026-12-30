@@ -9,6 +9,8 @@ const api = vi.hoisted(() => ({
   listFilms: vi.fn(async () => ({ films: [] as unknown[] })),
   listTrash: vi.fn(async () => ({ films: [] as unknown[] })),
   restoreFilm: vi.fn(async () => ({ ok: true })),
+  plan: vi.fn(async () => ({ ok: true })),
+  assetUrl: (a: string) => a,
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/costudio', useRouter: () => ({ push: nav.push }) }));
 vi.mock('../api', () => api);
@@ -62,6 +64,7 @@ it('makes the film with the sentence, the length and the shapes chosen, then ope
   await act(async () => box.querySelector<HTMLInputElement>('input[name="shape"][value="9:16"]')!.click());
   await act(async () => button('Make film').click());
   expect(api.createFilm).toHaveBeenCalledWith({ idea: 'A rainy window and a cup of tea', seconds: 60, formats: ['16:9', '9:16'] });
+  expect(api.plan).toHaveBeenCalledWith('f9', 'plan-f9');
   expect(nav.push).toHaveBeenCalledWith('/costudio/f9');
   root.unmount();
 });
