@@ -1,12 +1,12 @@
 /** Where the phone page is: a tab (Tic opens first), one session open, a project's files, git or terminal, or a page of settings. Kept in the address, so Back and a reload go where they went. */
 export type Tab = 'tic' | 'sessions' | 'new' | 'more';
 export type ProjectView = 'files' | 'git' | 'terminal';
-export type SettingsPage = 'models' | 'agents' | 'analytics' | 'keys' | 'budgets' | 'alerts' | 'schedules' | 'tools' | 'health';
+export type SettingsPage = 'models' | 'agents' | 'analytics' | 'keys' | 'budgets' | 'alerts' | 'schedules' | 'tools' | 'health' | 'plugins';
 export interface Place { tab: Tab; run: string | null; project?: { id: string; name: string; view: ProjectView }; settings?: SettingsPage }
 
 const TABS: readonly Tab[] = ['tic', 'sessions', 'new', 'more'];
 const VIEWS: readonly ProjectView[] = ['files', 'git', 'terminal'];
-const PAGES: readonly SettingsPage[] = ['models', 'agents', 'analytics', 'keys', 'budgets', 'alerts', 'schedules', 'tools', 'health'];
+const PAGES: readonly SettingsPage[] = ['models', 'agents', 'analytics', 'keys', 'budgets', 'alerts', 'schedules', 'tools', 'health', 'plugins'];
 
 /** The place a query string names. Anything unknown is Tic, the first tab. */
 export function placeFrom(search: string): Place {

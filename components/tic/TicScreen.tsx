@@ -30,6 +30,7 @@ import type { ChatAction } from './liveTypes';
 import { NewChatDialog } from './NewChatDialog';
 import { NewTicDialog } from './NewTicDialog';
 import { readDraft, readSending, writeDraft, writeSending } from './drafts';
+import { draftWithAsk, focusAtEnd, takeAsk } from '@/lib/plugins/draft';
 import { heldByServer, orphaned, ORPHAN_MS, type SendingWords } from './sending';
 import { TicPanel } from './TicPanel';
 import { downloadTicExport } from './exportFile';
@@ -165,8 +166,12 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     keptFor.current = ticId;
     replyWatch.current = undefined;
     const kept = readDraft(ticId);
-    draftNow.current = kept;
-    setDraftText(kept);
+    // Words staged by "Ask in Tic" go after the unsent draft, with the caret at the end. They are not saved until the person types.
+    const asked = takeAsk('tic');
+    const next = draftWithAsk(kept, asked);
+    draftNow.current = next;
+    setDraftText(next);
+    if (asked !== null) requestAnimationFrame(() => focusAtEnd(document.querySelector<HTMLElement>('[data-testid="tic-editor"]')));
     pendingFor.current = ticId;
     setPending(readSending(ticId));
   }, [ticId]);
