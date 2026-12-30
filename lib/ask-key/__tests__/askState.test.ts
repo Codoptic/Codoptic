@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSend, initialState, reduce, sentLink, sessionForSend, type AskState } from '../askState';
+import { buildSend, initialState, readDraft, reduce, rememberDraft, sentLink, sessionForSend, type AskState } from '../askState';
 
 describe('the ask page states', () => {
   it('starts idle on Tic, with nothing sent', () => {
@@ -84,5 +84,27 @@ describe('one conversation per task', () => {
 
   it('offers no Follow up until a Code send has gone', () => {
     expect(reduce(initialState(), { type: 'follow', on: true }).followUp).toBe(false);
+  });
+});
+
+describe('the draft', () => {
+  const memory = () => {
+    const items = new Map<string, string>();
+    return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value), removeItem: (key: string) => void items.delete(key) };
+  };
+
+  it('stays when the mode changes, and when a Code send is refused for want of a folder', () => {
+    const typed: AskState = { ...initialState(), draft: 'keep this' };
+    expect(reduce(typed, { type: 'mode', mode: 'code' }).draft).toBe('keep this');
+    expect(reduce({ ...typed, mode: 'code' }, { type: 'send' }).draft).toBe('keep this');
+  });
+
+  it('is kept in the page store, so a hidden and shown box, or a reload, brings it back', () => {
+    const store = memory();
+    expect(readDraft(store)).toBe('');
+    rememberDraft(store, 'half a sentence');
+    expect(readDraft(store)).toBe('half a sentence');
+    rememberDraft(store, '');
+    expect(readDraft(store)).toBe('');
   });
 });

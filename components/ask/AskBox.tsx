@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useReducer, useRef, useState } from 'react';
-import { buildSend, initialState, reduce, sentLink, sessionForSend, type AskFolder, type AskState } from '@/lib/ask-key/askState';
+import { buildSend, initialState, readDraft, reduce, rememberDraft, sentLink, sessionForSend, type AskFolder, type AskState } from '@/lib/ask-key/askState';
 
 /** The ask box page: one text box, Tic or Code, Return sends. Loaded in the small floating box and in a browser tab. */
 interface Project { id: string; name: string; rootPath: string }
@@ -12,6 +12,11 @@ export function AskBox() {
   const [projects] = useProjects();
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { field.current?.focus(); }, []);
+  // What was typed comes back when the box is shown again, or the page reloads.
+  useEffect(() => {
+    const saved = readDraft(window.localStorage);
+    if (saved) dispatch({ type: 'edit', text: saved });
+  }, []);
   useEffect(() => {
     const first = projects[0];
     if (state.mode !== 'code' || state.folder || !first) return;
@@ -38,6 +43,7 @@ export function AskBox() {
       return void dispatch({ type: 'failed', reason: 'refused', message });
     }
     // Tic answers at once. A Code run is started on the server and goes on by itself, so the page does not hold the answer.
+    rememberDraft(window.localStorage, '');
     dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId, tic }), conversation: sessionId });
   };
 
@@ -62,7 +68,10 @@ export function AskBox() {
         ref={field}
         aria-label="Message"
         value={state.draft}
-        onChange={(event) => dispatch({ type: 'edit', text: event.target.value })}
+        onChange={(event) => {
+          rememberDraft(window.localStorage, event.target.value);
+          dispatch({ type: 'edit', text: event.target.value });
+        }}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

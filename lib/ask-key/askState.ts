@@ -81,3 +81,21 @@ export function sentLink(input: { mode: AskMode; sessionId?: string; tic?: strin
 export function sessionForSend(state: AskState, fresh: string): string {
   return state.mode === 'code' && state.followUp && state.conversation ? state.conversation : fresh;
 }
+
+/** The draft kept in the page's own store, so a hidden and shown box, or a reload, brings back what was typed. */
+export const DRAFT_KEY = 'codoptic.askBox.draft';
+export function readDraft(store: Pick<Storage, 'getItem'>): string {
+  try {
+    return store.getItem(DRAFT_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+export function rememberDraft(store: Pick<Storage, 'setItem' | 'removeItem'>, text: string): void {
+  try {
+    if (text) store.setItem(DRAFT_KEY, text);
+    else store.removeItem(DRAFT_KEY);
+  } catch {
+    // A store that refuses writes only loses the kept draft; the box still works.
+  }
+}
