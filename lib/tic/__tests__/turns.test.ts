@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { performTicAction, ticConversation, ticView } from '../api';
 import { busy } from '../live';
-import { ask, changeSettings, say, stop, ticView as viewOf } from '../service';
+import { ask, changeSettings, recoverHands, say, stop, ticView as viewOf } from '../service';
 import { appendEntry, firstTic, readState, readThread, updateState } from '../store';
 import { ticStreamResponse } from '../stream';
 import { redactSecretsDeep } from '@/lib/security/secrets';
@@ -320,5 +320,38 @@ describe('the say reply', () => {
     expect(await performTicAction({ do: 'say', tic: tic.id, text: 'hi' }, 'mac')).toEqual({ ok: true, queued: false });
     await until(() => !busy(tic.id));
     void updateState;
+  });
+});
+
+describe('a channel hears when Tic could not answer', () => {
+  it('gets a plain line when the model fails, and nothing when the owner stops', async () => {
+    const tic = await firstTic();
+    hooks.run = async () => { throw new Error('model down'); };
+    // Routines and other callers still get null for a failure, so they can tell it apart from an answer.
+    expect(await ask(tic.id, 'are you there?', 'routine')).toBeNull();
+    const failed = await ask(tic.id, 'are you there?', 'telegram', {}, { sayFailure: true });
+    expect(failed?.text).toBe('Tic could not answer just now. Try again in a moment.');
+    expect(failed?.failed).toBe(true);
+
+    hooks.run = async ({ signal }) => new Promise<AssistantTurn>((_, reject) => {
+      signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+    const asking = ask(tic.id, 'wait', 'telegram', {}, { sayFailure: true });
+    await until(() => busy(tic.id), 10_000, 'busy for stop');
+    stop(tic.id);
+    expect(await asking).toBeNull();
+  });
+});
+
+describe('queued messages after a restart', () => {
+  it('runs a plain message that was waiting when Tic stopped, once the server starts again', async () => {
+    const tic = await firstTic();
+    await updateState(tic.id, (state) => {
+      state.queue = [{ id: 'q_waiting', text: 'Still waiting', at: 1, via: 'mac' }];
+    });
+    hooks.run = async () => turn('Ran the waiting message.');
+    await recoverHands();
+    await until(async () => (await readThread(tic.id)).some((entry) => entry.text === 'Ran the waiting message.'), 10_000, 'queued reply');
+    expect((await readState(tic.id)).queue ?? []).toEqual([]);
   });
 });

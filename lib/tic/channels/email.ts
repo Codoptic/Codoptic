@@ -307,7 +307,8 @@ async function handleMessage(ticId: string, client: MailClient, config: Stored, 
   if (repliesInLastHour(runtime, deps.now()) >= REPLIES_PER_HOUR) return void (runtime.counts.held += 1);
 
   const facts = quoted || forwarded ? { private: true, untrusted: true } : { private: true };
-  const entry: Entry | null = await deps.ask(ticId, own, 'email', facts);
+  // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
+  const entry: Entry | null = await deps.ask(ticId, own, 'email', facts, { sayFailure: true });
   // A paused Tic has already said so once this hour; that is not a failure.
   if (!entry?.text) return void ((await readSettings(ticId)).paused ? (runtime.counts.held += 1) : (runtime.counts.failed += 1));
 
