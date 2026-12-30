@@ -42,5 +42,16 @@
     return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y), sx, sy };
   }
 
-  return { MARGIN, pictureRegion, blankRegions, cutIn };
+  /** The offset of a frame's origin in the top window, from the steps out of the frame (each the frame's place in its parent). */
+  function offsetOf(steps) {
+    return steps.reduce((sum, step) => ({ x: sum.x + step.left, y: sum.y + step.top }), { x: 0, y: 0 });
+  }
+
+  /** A box in a frame moved into the top window, where the picture is taken. */
+  function toTopBox(box, steps) {
+    const off = offsetOf(steps);
+    return { x: box.x + off.x, y: box.y + off.y, width: box.width, height: box.height };
+  }
+
+  return { MARGIN, pictureRegion, blankRegions, cutIn, offsetOf, toTopBox };
 });

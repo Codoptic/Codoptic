@@ -7,6 +7,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 type Picture = {
   pictureRegion: (box: { x: number; y: number; width: number; height: number }, view: { width: number; height: number }, margin?: number) => { x: number; y: number; width: number; height: number };
   blankRegions: (blanks: Array<{ x: number; y: number; width: number; height: number }>, region: { x: number; y: number }, scale: number) => Array<{ x: number; y: number; width: number; height: number }>;
+  offsetOf: (steps: Array<{ left: number; top: number }>) => { x: number; y: number };
+  toTopBox: (box: { x: number; y: number; width: number; height: number }, steps: Array<{ left: number; top: number }>) => { x: number; y: number; width: number; height: number };
   cutIn: (region: { x: number; y: number; width: number; height: number }, view: { width: number; height: number }, captured: { width: number; height: number }) => { x: number; y: number; w: number; h: number; sx: number; sy: number };
 };
 let Q: Picture;
@@ -65,5 +67,17 @@ describe('cutting the captured picture', () => {
   it('keeps a pick that starts at the very top-left corner inside the capture', () => {
     const cut = Q.cutIn(Q.pictureRegion({ x: 0, y: 0, width: 10, height: 10 }, view), view, { width: 2000, height: 1400 });
     expect(cut).toMatchObject({ x: 0, y: 0, w: 68, h: 68 });
+  });
+});
+
+describe('a pick inside a frame of the same site', () => {
+  it('moves the box to the top window, by each frame the element sits in', () => {
+    expect(Q.offsetOf([])).toEqual({ x: 0, y: 0 });
+    expect(Q.offsetOf([{ left: 100, top: 50 }])).toEqual({ x: 100, y: 50 });
+    expect(Q.offsetOf([{ left: 20, top: 10 }, { left: 100, top: 50 }])).toEqual({ x: 120, y: 60 });
+  });
+
+  it('gives the box in the top window, where the picture is taken', () => {
+    expect(Q.toTopBox({ x: 5, y: 6, width: 30, height: 40 }, [{ left: 100, top: 50 }])).toEqual({ x: 105, y: 56, width: 30, height: 40 });
   });
 });
