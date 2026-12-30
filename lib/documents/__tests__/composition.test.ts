@@ -182,6 +182,8 @@ describe('composition: sheets', () => {
     await wb.xlsx.readFile(r.path!);
     const ws = wb.getWorksheet('Budget')!;
     expect(ws.getRow(4).font?.bold).toBe(true);
+    // A line item with a formula in its cost is not a total: only the row named Total is bold.
+    expect(ws.getRow(2).font?.bold).toBeFalsy();
     expect(ws.getRow(4).getCell(1).border?.top?.style).toBeDefined();
     expect(ws.getRow(2).getCell(2).fill).toBeDefined();
   });
@@ -239,5 +241,30 @@ describe('composition: one body size across a deck', () => {
     const sizes = [two, four].flatMap((p, i) => pageBoxes(p, i + 1, THEMES.editorial).boxes.filter((b) => b.role === 'bullets' || b.role === 'point').map((b) => b.size));
     expect(sizes.length).toBeGreaterThan(0);
     expect(new Set(sizes).size).toBe(1);
+  });
+});
+
+describe('composition: a sheet with a title', () => {
+  it('puts the title in row 1, the header in row 2, and shifts formula references by one row', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'sheet-title-'));
+    const doc: DocumentModel = { kind: 'sheet', title: 'Budget', theme: 'plain', sheets: [{ name: 'Budget', title: 'First-year budget (invented)', columns: [{ header: 'Item' }, { header: 'Cost', format: 'currency' }], rows: [['Venue', 1200], ['Food', 450], ['Total', { formula: 'SUM(B2:B3)' }]] }] };
+    const r = await createDocument(doc, dir, 'budget-title');
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(r.path!);
+    const ws = wb.getWorksheet('Budget')!;
+    expect(ws.getCell('A1').value).toBe('First-year budget (invented)');
+    expect(ws.getCell('A2').value).toBe('Item');
+    expect(ws.getCell('B5').value).toEqual({ formula: 'SUM(B3:B4)', result: undefined });
+    expect(ws.getCell('A5').font?.bold).toBe(true);
+  });
+});
+
+describe('composition: long statements and points fit their boxes', () => {
+  it('sizes a long statement and four long points to fit, without an overflow finding', () => {
+    const statement: Page = { layout: 'statement', blocks: [{ type: 'text', text: 'It costs more in the first year and returns more from the second, once the beds, the tank and the swap are paying their way.' }] };
+    const points: Page = { title: 'Why the case is strong now', blocks: [{ type: 'bullets', items: ['Forty households are on the waiting list for a bed', 'The council grant closes in March and needs a yes first', 'Two volunteers have offered to lead the first season', 'Tools and a shed are already donated by a neighbour'] }] };
+    const doc: DocumentModel = { kind: 'deck', title: 'Long', theme: 'editorial', pages: [{ title: 'Cover', layout: 'title', blocks: [{ type: 'text', text: 'Sub' }] }, statement, points] };
+    const report = checkDocument(doc);
+    expect(report.findings.filter((f) => f.check === 'overflow')).toEqual([]);
   });
 });

@@ -135,7 +135,7 @@ function blockText(block: Block): string {
 
 function blockSize(block: Block, theme: Theme): number {
   if (block.type === 'heading') return theme.scale.heading;
-  if (block.type === 'quote') return theme.scale.heading + 4;
+  if (block.type === 'quote') return theme.scale.title + 6;
   if (block.type === 'stat') return FIGURE_SIZE;
   if (block.type === 'table') return block.rows.length <= 5 ? theme.scale.body + 2 : theme.scale.body;
   if (block.type === 'bullets') return theme.scale.body + 8;
@@ -160,7 +160,7 @@ function stack(items: [Block, number][], x: number, y: number, w: number, bottom
     else if (block.type === 'table') {
       // A short table gets taller rows and larger type, so it fills its space instead of sitting at the top.
       const n = block.rows.length + 1;
-      const rowH = block.rows.length <= 5 ? Math.min(0.85, Math.max(0.42, (bottom - cursor - gap) / n)) : 0.42;
+      const rowH = block.rows.length <= 5 ? Math.min(1.0, Math.max(0.42, (bottom - cursor - gap) / n)) : 0.42;
       h = n * rowH;
     } else if (block.type === 'stat') h = textHeight(block.value, w, size) + textHeight(block.label, w, theme.scale.body) + 0.2;
     else h = textHeight(text, w - (block.type === 'bullets' ? 0.35 : 0), size) + 0.1;
@@ -195,7 +195,10 @@ function pointBoxes(items: [Block, number][], m: number, W: number, top: number,
   const n = pts.length;
   const gap = 0.4;
   const colW = (W - gap * (n - 1)) / n;
-  const size = theme.scale.title;
+  // The largest size at which every point's words fit the height of its column, stepping down from the title size.
+  const boxH = bottom - top - 0.4;
+  let size = theme.scale.title;
+  while (size > theme.scale.body && pts.some(([t]) => textHeight(t, colW, size) + ((size * 1.2) / 72) * 1.1 > boxH)) size -= 2;
   const out: Box[] = [];
   pts.forEach(([text, index], i) => {
     const x = m + i * (colW + gap);
@@ -251,7 +254,10 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
       break;
     case 'statement': {
       const sentence = page.blocks[0]?.type === 'text' ? page.blocks[0].text : titleText;
-      boxes.push({ role: 'title', x: m + 0.4, y: 1.6, w: W - 0.8, h: 4.0, size: theme.scale.display + 14, text: sentence, tone: 'ink', bold: true, align: 'left' });
+      // The largest size at which the sentence fits its four inches, from a display size down.
+      let size = theme.scale.display + 14;
+      while (size > theme.scale.display && textHeight(sentence, W - 0.8, size) > 4.0) size -= 2;
+      boxes.push({ role: 'title', x: m + 0.4, y: 1.6, w: W - 0.8, h: 4.0, size, text: sentence, tone: 'ink', bold: true, align: 'left' });
       break;
     }
     case 'closing':
@@ -309,13 +315,15 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
         .flatMap(([b, i]): [Block, number][] => (b.type === 'bullets' ? b.items.map((t): [Block, number] => [{ type: 'text', text: t }, i]) : [[b, i]]));
       const count = Math.max(1, Math.min(items.length, 5));
       const cellW = (W - 0.3 * (count - 1)) / count;
+      // The steps sit in the middle of the body, not at its top edge with the lower half empty.
+      const stepsTop = Math.max(top, top + (bottom - top - 3.0) / 2 - 0.4);
       items.slice(0, count).forEach(([block, index], i) => {
         const x = m + i * (cellW + 0.3);
-        boxes.push({ role: 'step', block: index, x, y: top, w: cellW, h: 0.12, size: 0, text: '', tone: 'accent' });
+        boxes.push({ role: 'step', block: index, x, y: stepsTop, w: cellW, h: 0.12, size: 0, text: '', tone: 'accent' });
         const isStat = block.type === 'stat';
         const text = block.type === 'stat' ? `${block.value}\n${block.label}` : block.type === 'text' ? block.text : '';
-        if (isStat) boxes.push({ role: 'stat', block: index, x, y: top + 0.3, w: cellW, h: 2.6, size: FIGURE_SIZE, text, tone: 'ink' });
-        else boxes.push({ role: 'point', block: index, x, y: top + 0.4, w: cellW, h: 2.6, size: theme.scale.body + 4, text, num: String(i + 1).padStart(2, '0'), tone: 'ink' });
+        if (isStat) boxes.push({ role: 'stat', block: index, x, y: stepsTop + 0.3, w: cellW, h: 2.6, size: FIGURE_SIZE, text, tone: 'ink' });
+        else boxes.push({ role: 'point', block: index, x, y: stepsTop + 0.4, w: cellW, h: 2.6, size: theme.scale.body + 4, text, num: String(i + 1).padStart(2, '0'), tone: 'ink' });
       });
       break;
     }
