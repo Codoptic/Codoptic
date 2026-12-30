@@ -2,6 +2,7 @@ import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { composeAlert, type Alert } from '@/lib/alerts/service';
 import { brief } from '@/lib/alerts/message';
 import { redactSecretText } from '@/lib/security/secrets';
+import { cutWords, phoneText } from '@/lib/outbound/markdown';
 import { ALL_ALERTS, PushSubscriptionSchema, readRemote, readRemoteSecrets, updateRemote, updateRemoteSecrets, type Phone, type PhoneAlerts, type PushSubscription } from './store';
 
 /**
@@ -63,7 +64,8 @@ export async function pushToPhones(note: PushNote, kind?: AlertKind): Promise<nu
   const { vapidPublic, vapidPrivate, url } = await readRemoteSecrets();
   if (!vapidPublic || !vapidPrivate || !url) return 0;
   const { urgent, ...shown } = note;
-  const payload = JSON.stringify({ ...shown, title: redactSecretText(note.title).slice(0, 120), body: redactSecretText(note.body).slice(0, 600) });
+  // Redacted in full before it is shortened, so a secret cut in half cannot slip through.
+  const payload = JSON.stringify({ ...shown, title: redactSecretText(note.title).slice(0, 120), body: cutWords(redactSecretText(note.body), 600) });
   const sent = await Promise.all(phones.map(async (phone) => {
     try {
       await sendNotification(phone.push!, payload, { vapidDetails: { subject: url, publicKey: vapidPublic, privateKey: vapidPrivate }, TTL: 24 * 60 * 60, urgency: urgent ? 'high' : 'normal', timeout: 15_000 });
@@ -90,10 +92,11 @@ const KIND_OF: Partial<Record<Alert['event'], AlertKind>> = { needsYou: 'needs',
 
 export async function pushAlert(alert: Alert): Promise<void> {
   const { message } = await composeAlert(alert);
-  const what = message.detail ? brief(message.detail, 160) : message.body ? brief(message.body, 220) : '';
+  // The detail is a command and stays as written; the run's words are Markdown and are read as plain words.
+  const what = message.detail ? brief(message.detail, 160) : message.body ? brief(phoneText(message.body), 220) : '';
   await pushToPhones({
     title: message.headline,
-    body: [`${message.project}: ${brief(message.task, 80)}`, what].filter(Boolean).join('\n'),
+    body: [`${message.project}: ${brief(phoneText(message.task), 80)}`, what].filter(Boolean).join('\n'),
     path: alert.run.runId ? runPath(alert.run.runId) : '/phone',
     // A later message about the same run takes the place of the earlier one.
     tag: `run:${alert.run.runId}`,
