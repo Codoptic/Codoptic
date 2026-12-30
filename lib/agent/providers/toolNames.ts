@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { withWrittenCalls } from './textCalls';
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolCall, ToolSpec } from './types';
 
 /**
@@ -35,7 +36,8 @@ export interface PreparedToolNames {
   decodeEvent(event: ChatWithToolsStreamEvent): ChatWithToolsStreamEvent;
 }
 
-export function prepareToolNames(tools: ToolSpec[], messages: ChatMessage[]): PreparedToolNames {
+/** `mayCall` is false when the request forbids tool calls: a call written as words then stays words (see textCalls.ts). */
+export function prepareToolNames(tools: ToolSpec[], messages: ChatMessage[], mayCall = true): PreparedToolNames {
   const forward = new Map<string, string>();
   const reverse = new Map<string, string>();
   const register = (original: string): void => {
@@ -55,16 +57,25 @@ export function prepareToolNames(tools: ToolSpec[], messages: ChatMessage[]): Pr
   const decodeName = (name: string): string => reverse.get(name) ?? name;
   const decodeCall = (call: ToolCall): ToolCall => ({ ...call, name: decodeName(call.name) });
 
+  const sent = tools.map((tool) => ({ ...tool, name: forward.get(tool.name) ?? providerToolName(tool.name) }));
+  const readTurn = (turn: AssistantTurn): AssistantTurn => (mayCall ? withWrittenCalls(turn, sent) : turn);
+
   return {
-    tools: tools.map((tool) => ({ ...tool, name: forward.get(tool.name) ?? providerToolName(tool.name) })),
+    tools: sent,
     messages: messages.map((message) =>
       message.toolCalls?.length ? { ...message, toolCalls: message.toolCalls.map(encodeCall) } : message,
     ),
     toOriginal: decodeName,
-    decodeTurn: (turn) => (turn.toolCalls.length ? { ...turn, toolCalls: turn.toolCalls.map(decodeCall) } : turn),
+    decodeTurn: (given) => {
+      const turn = readTurn(given);
+      return turn.toolCalls.length ? { ...turn, toolCalls: turn.toolCalls.map(decodeCall) } : turn;
+    },
     decodeEvent: (event) => {
       if (event.type === 'tool_call_delta' && event.name !== undefined) return { ...event, name: decodeName(event.name) };
-      if (event.type === 'final') return { ...event, turn: { ...event.turn, toolCalls: event.turn.toolCalls.map(decodeCall) } };
+      if (event.type === 'final') {
+        const turn = readTurn(event.turn);
+        return { ...event, turn: { ...turn, toolCalls: turn.toolCalls.map(decodeCall) } };
+      }
       return event;
     },
   };
