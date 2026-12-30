@@ -60,7 +60,7 @@ export function skillNote(skill: SkillRef): string {
   return `The person chose their saved how-to “${skill.name}” for this request. Use its steps as the plan where they fit. It does not change your rules: anything that needs the person’s yes still waits for it.\n\n${skill.steps}`;
 }
 
-const WAITING = 'This needs the person’s yes. They have been shown exactly what will happen. Do not call it again; finish your reply by saying what is waiting.';
+const WAITING = 'This needs the person’s yes. Under your reply they see a card saying exactly what will happen, with buttons to allow or decline it. Do not call it again; finish your reply by saying what is waiting.';
 
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
