@@ -4,6 +4,8 @@ import * as pty from '@lydell/node-pty';
 import os from 'node:os';
 import { ensureRunTempDir } from './runTempDir';
 import { safeTest } from './safeRegex';
+import { emptyTypedInput, foldTerminalInput, typesCd, type TypedInput } from './terminalInput';
+import { unknownFolder, type FolderState } from './terminalFolder';
 
 export interface PtySession {
   id: string;
@@ -23,6 +25,12 @@ export interface PtySession {
   outputEnd: number;
   lastInputAt: number;
   lastOutputAt: number;
+  /** The input typed since the last completed command, so a command sent in pieces is judged whole. */
+  typed: TypedInput;
+  /** The folder the shell is in, followed from the cd typed into it. Unset means the folder it started in. */
+  folder?: FolderState;
+  /** Output length when the last write arrived. A wait matches only output after it. */
+  writeMark?: number;
   /** The last input number a phone sent. A repeat is not written again. */
   phoneInputSeq: number;
   listeners: Set<(event: PtyOutputEvent) => void>;
@@ -126,6 +134,7 @@ export function createPtySession(rootPath: string, cols = 80, rows = 24, ownerRu
     outputEnd: 0,
     lastInputAt: now,
     lastOutputAt: now,
+    typed: emptyTypedInput(),
     phoneInputSeq: 0,
     listeners: new Set(),
   };
@@ -176,6 +185,11 @@ export function writePtySession(sessionId: string, data: string): boolean {
   const session = getPtySession(sessionId);
   if (!session) return false;
   session.lastInputAt = Date.now();
+  const folded = foldTerminalInput(session.typed, data);
+  session.typed = folded.state;
+  // A cd that reaches the shell by this route is not followed here, so the folder is no longer known.
+  if (folded.completed.some((line) => typesCd(line.text))) session.folder = unknownFolder();
+  session.writeMark = session.outputEnd;
   session.pty.write(data);
   return true;
 }
@@ -226,6 +240,12 @@ export function attachPtyOutput(
   };
 }
 
+/** The buffered output from `mark` on. A mark that the buffer has already cut back past means all of what is kept is newer. */
+function outputSince(session: PtySession, mark: number): string {
+  const all = bufferText(session);
+  return mark <= session.outputBase ? all : all.slice(mark - session.outputBase);
+}
+
 export async function waitForPtySession(
   sessionId: string,
   options: { pattern?: string; timeoutMs?: number; pollMs?: number } = {},
@@ -234,10 +254,14 @@ export async function waitForPtySession(
   const timeoutMs = options.timeoutMs ?? 30_000;
   const pollMs = options.pollMs ?? 250;
   const pattern = options.pattern;
+  const session = sessionMap().get(sessionId);
+  if (!session) return null;
+  const startEnd = session.outputEnd;
   while (Date.now() - startedAt < timeoutMs) {
     const snapshot = readPtySession(sessionId, 24_000);
     if (!snapshot) return null;
-    const matched = pattern ? safeTest(pattern, 'i', snapshot.output) : snapshot.exited;
+    // Output printed before the last write is the reply to an earlier command, not this one.
+    const matched = pattern ? safeTest(pattern, 'i', outputSince(session, session.writeMark ?? startEnd)) : snapshot.exited;
     if (matched || snapshot.exited) return { ...snapshot, matched };
     await new Promise((resolve) => setTimeout(resolve, pollMs));
   }

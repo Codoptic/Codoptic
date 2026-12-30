@@ -52,12 +52,23 @@ async function draw(source: string): Promise<Buffer | null> {
   const layout = await runLayout(diagram, 'auto');
   const svg = renderSvg(diagram, layout, { withBackground: true, padding: 24, mode: 'light' });
   const width = Math.min(PIXELS_MAX, Math.max(PIXELS_MIN, Math.ceil((layout.bbox.width + 48) * 2)));
-  const resvg = new Resvg(svg, {
+  return pictureWithin((at) => Buffer.from(new Resvg(svg, {
     background: '#ffffff',
-    fitTo: { mode: 'width', value: width },
+    fitTo: { mode: 'width', value: at },
     font: { loadSystemFonts: true, defaultFontFamily: SANS, sansSerifFamily: SANS },
-  });
-  return Buffer.from(resvg.render().asPng());
+  }).render().asPng()), width);
+}
+
+/** A picture at most this many bytes: a large diagram is drawn smaller rather than sent as a multi-megabyte attachment. */
+const PNG_BYTES_MAX = 600_000;
+
+/** The picture at the width given, drawn at a lower scale while it is too large. Null when even the smallest is too large. */
+export function pictureWithin(render: (width: number) => Buffer, width: number, maxBytes = PNG_BYTES_MAX): Buffer | null {
+  for (const scale of [1, 0.6, 0.4]) {
+    const png = render(Math.round(width * scale));
+    if (png.length <= maxBytes) return png;
+  }
+  return null;
 }
 
 /** Diagrams drawn for one message, at most this many: a message with more shows the rest as source. */
@@ -72,6 +83,9 @@ export async function diagramPictures(sources: string[]): Promise<Map<string, Bu
 
 export type MessagePiece = { kind: 'text'; source: string } | { kind: 'diagram'; source: string; png: Buffer };
 
+/** Said before a diagram that cannot be drawn, whose source follows it in the words. */
+export const UNDRAWN_NOTE = 'This diagram can be seen in Codoptic. Its source is below.';
+
 /**
  * A message in order, cut at each diagram that could be drawn. A diagram that cannot be drawn stays in the text as its
  * source, so the order and the words are never changed.
@@ -85,7 +99,11 @@ export async function messagePieces(message: string): Promise<MessagePiece[]> {
   let words = '';
   for (const span of spans) {
     const png = pictures.get(span.source) ?? null;
-    if (!png) continue;
+    if (!png) {
+      words += `${message.slice(from, span.start)}${UNDRAWN_NOTE}\n`;
+      from = span.start;
+      continue;
+    }
     words += message.slice(from, span.start);
     if (words.trim()) pieces.push({ kind: 'text', source: words });
     words = '';

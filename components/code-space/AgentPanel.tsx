@@ -177,6 +177,8 @@ interface AgentPanelProps {
   reattached?: boolean;
   onClarifyingAnswersChange?: React.Dispatch<SetStateAction<Record<string, string[]>>>;
   onEditPrompt: (messageId: string) => void;
+  /** Send a message again that never reached the agent (offline). Only offered for such a message. */
+  onRetryNotSent?: (messageId: string) => void;
   /** Start a new conversation from this message (see planBranch for which messages allow it). */
   onBranchFromMessage?: (messageId: string, name?: string) => void;
   /** Marks a finished reply good or bad (null clears it). A bad reason is saved with the reply and never applied on its own. */
@@ -585,6 +587,7 @@ export function AgentPanel({
   reattached = false,
   onClarifyingAnswersChange,
   onEditPrompt,
+  onRetryNotSent,
   onBranchFromMessage,
   onRateReply,
   onCancelRun,
@@ -715,7 +718,11 @@ export function AgentPanel({
       group: 'Slash commands',
       keywords: ['slash', 'command', command.description],
       run: () => messageBox.current?.insertCommand(command.name),
-    })),
+    })).concat([
+      // Help and the keyboard shortcuts are the same dialogs the slash commands /help and /keybindings open.
+      { id: 'code:help', title: 'Help', group: 'Help', keywords: ['help', 'commands', 'what can I do'], run: () => setCommandDialog('help') },
+      { id: 'code:keybindings', title: 'Keyboard shortcuts', group: 'Help', keywords: ['keyboard', 'shortcuts', 'keys', 'keybindings'], run: () => setCommandDialog('keybindings') },
+    ]),
   );
   // Option+V starts speaking and, pressed again, writes it down.
   const voiceKey = voice.state === 'idle' ? voice.start : voice.state === 'listening' ? voice.finish : null;
@@ -1131,6 +1138,8 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
+    // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
+    if (!projectRootPath) return;
     onSubmitPrompt(value, mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     documents.clear();
@@ -1205,6 +1214,12 @@ export function AgentPanel({
               />
             </LongText>
           </div>
+          {item.notSent && (
+            <div role="status" className="mt-1 flex flex-wrap items-center justify-end gap-2 text-[13px] text-warn">
+              <span>{item.notSentReason === 'offline' ? 'You are offline. Your message is kept.' : 'Codoptic could not be reached. Your message is kept.'}</span>
+              <button type="button" disabled={isRunning || !onRetryNotSent} onClick={() => onRetryNotSent?.(item.messageId)} className="inline-flex min-h-9 items-center rounded-lg border border-ink-600 px-3 text-[13px] font-medium text-ink-100 hover:bg-ink-800 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Retry</button>
+            </div>
+          )}
           <div className="mt-0.5 flex justify-end">
             <IconButton icon={copiedMessageId === item.messageId ? Check : Copy} label="Copy prompt" tip={copiedMessageId === item.messageId ? 'Copied' : 'Copy'} size="sm" onClick={() => void handleCopyPrompt(syntheticMessage)} />
             <IconButton icon={Undo2} label="Edit this message" tip="Edit and start again from here" size="sm" disabled={isRunning} onClick={() => onEditPrompt(item.messageId)} />
@@ -1307,12 +1322,13 @@ export function AgentPanel({
             <span className="tabular-nums text-accent-cool">+{item.added}</span>
             <span className="tabular-nums text-danger">-{item.removed}</span>
             <span className="ml-auto flex items-center">
-              {isPending && executionPolicy !== 'auto' ? (
+              {/* While the Keep these changes card is on screen it is the one place to keep or undo the run's changes; the per-file controls stay in the Changes panel. */}
+              {isPending && executionPolicy !== 'auto' && !diffConfirmation ? (
                 <>
                   <IconButton icon={Undo2} label={`Undo the change to ${name}`} tip="Undo this change" tone="stop" size="sm" onClick={() => onRejectDiff(item.diffId)} />
                   <IconButton icon={Check} label={`Keep the change to ${name}`} tip="Keep this change" tone="good" size="sm" onClick={() => onAcceptDiff(item.diffId)} />
                 </>
-              ) : (
+              ) : isPending && diffConfirmation ? null : (
                 <span className="px-1.5 text-ink-400">{PATCH_WORD[item.status] ?? item.status}</span>
               )}
             </span>
@@ -1639,6 +1655,12 @@ export function AgentPanel({
               {followUpsShown.map((text) => (
                 <button key={text} type="button" title="Put this in the message box to edit" onClick={() => { messageBox.current?.insertText(text); spendFollowUps(); }} className="min-h-8 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{text}</button>
               ))}
+            </div>
+          )}
+          {!projectRootPath && projectBar && prompt.trim() && (
+            <div data-testid="no-project-hint" className="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-300">
+              <span role="status">Open a folder to send this. Your message is kept.</span>
+              <Button icon={FolderInput} tone="go" onClick={projectBar.onOpenFolder}>Open a folder</Button>
             </div>
           )}
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />

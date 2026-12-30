@@ -57,6 +57,8 @@ class FakeSlack {
   rateLimits = new Map<string, number>();
   /** A message whose text holds one of these words is refused with the error given, every time. */
   refuseText = new Map<string, string>();
+  /** When set, any post or update that carries blocks is refused with this error, whatever its words. */
+  refuseBlocks: string | null = null;
   messages: Array<{ channel: string; ts: string; text: string; thread_ts?: string; blocks?: unknown[] }> = [];
   private http!: Server;
   private socket: Duplex | null = null;
@@ -156,6 +158,7 @@ class FakeSlack {
     if (method === 'chat.postMessage') {
       const refused = [...this.refuseText].find(([words]) => String(body.text).includes(words));
       if (refused) return reply({ ok: false, error: refused[1] });
+      if (this.refuseBlocks && body.blocks) return reply({ ok: false, error: this.refuseBlocks });
       const ts = `${this.clock++}.000100`;
       this.messages.push({ channel: body.channel, ts, text: body.text, thread_ts: body.thread_ts, blocks: body.blocks });
       return reply({ ok: true, channel: body.channel, ts });
@@ -163,6 +166,7 @@ class FakeSlack {
     if (method === 'chat.update') {
       const found = this.messages.find((item) => item.ts === body.ts && item.channel === body.channel);
       if (!found) return reply({ ok: false, error: 'message_not_found' });
+      if (this.refuseBlocks && body.blocks) return reply({ ok: false, error: this.refuseBlocks });
       found.text = body.text;
       if (body.blocks) found.blocks = body.blocks;
       return reply({ ok: true, channel: body.channel, ts: body.ts });
@@ -555,6 +559,45 @@ describe('answers', () => {
   });
 });
 
+describe('tables in Slack replies', () => {
+  it('sends a table as a native table block, with the plain text kept as the fallback', async () => {
+    const { deps, replyFor } = makeDeps();
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Here are the orders.\n\n| Item | Qty |\n|---|---|\n| Pens | 3 |' };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'orders please' }));
+    // The working note may be replaced in place, so the reply can be a chat.update as well as a chat.postMessage.
+    const withBlocks = () => [...server.ofMethod('chat.postMessage'), ...server.ofMethod('chat.update')].find((call) => Array.isArray(call.body.blocks));
+    await until(() => withBlocks() !== undefined);
+    const sent = withBlocks()!;
+    expect(sent.body.blocks).toEqual([
+      { type: 'section', text: { type: 'mrkdwn', text: 'Here are the orders.' } },
+      { type: 'table', rows: [[{ type: 'raw_text', text: 'Item' }, { type: 'raw_text', text: 'Qty' }], [{ type: 'raw_text', text: 'Pens' }, { type: 'raw_text', text: '3' }]] },
+    ]);
+    expect(String(sent.body.text)).toContain('Pens');
+  });
+});
+
+describe('a table block that Slack refuses', () => {
+  it('sends the same text once more without blocks, so the words are not lost', async () => {
+    const { deps, replyFor } = makeDeps();
+    await pairOwner();
+    server.refuseBlocks = 'invalid_blocks';
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Here are the orders.\n\n| Item | Qty |\n|---|---|\n| Pens | 3 |' };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'orders please' }));
+    await until(() => posted(DM).some((item) => item.text.includes('Pens')));
+    const sent = posted(DM).find((item) => item.text.includes('Pens'))!;
+    expect(sent.blocks).toBeUndefined();
+    expect(sent.text).toContain('Here are the orders.');
+    // The first try carried the blocks, and Slack refused them: the reply is the plain resend.
+    expect([...server.ofMethod('chat.postMessage'), ...server.ofMethod('chat.update')].some((call) => Array.isArray(call.body.blocks))).toBe(true);
+    server.refuseBlocks = null;
+  });
+});
+
 describe('replies and events that go wrong', () => {
   it('retries a piece Slack keeps failing, at most three times, then says the reply was cut short and posts nothing more', async () => {
     const { deps, replyFor, waits } = makeDeps();
@@ -591,19 +634,19 @@ describe('replies and events that go wrong', () => {
 });
 
 describe('approval buttons', () => {
-  async function waitingCard(deps: SlackDeps, replyFor: { current: Entry | null }) {
+  async function waitingCard(deps: SlackDeps, replyFor: { current: Entry | null }, approvalId = 'ap_9') {
     await pairOwner();
     replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Ready.' };
     connect(deps);
     await until(() => server.connected);
     await updateState(TIC, (state) => {
-      state.approvals = [...(state.approvals ?? []), { id: 'ap_9', tool: 'calendar.create', kind: 'write', input: {}, digest: 'd', preview: 'Book lunch', why: 'asked', canRemember: false, status: 'waiting', createdAt: Date.now() + 1000 } as unknown as Approval];
+      state.approvals = [...(state.approvals ?? []), { id: approvalId, tool: 'calendar.create', kind: 'write', input: {}, digest: 'd', preview: 'Book lunch', why: 'asked', canRemember: false, status: 'waiting', createdAt: Date.now() + 1000 } as unknown as Approval];
     });
     server.send(messageEvent({ text: 'book lunch' }));
     await until(() => posted(DM).some((item) => item.blocks !== undefined));
   }
 
-  const click = (user: string, action: 'y' | 'n') => ({
+  const click = (user: string, action: 'y' | 'n', approvalId = 'ap_9') => ({
     type: 'interactive',
     envelope_id: `click_${user}_${action}_${eventSeq++}`,
     payload: {
@@ -612,7 +655,7 @@ describe('approval buttons', () => {
       user: { id: user, team_id: TEAM },
       channel: { id: DM },
       message: { ts: posted(DM).find((item) => item.blocks !== undefined)!.ts, blocks: [] },
-      actions: [{ action_id: `ap:ap_9:${action}`, value: `ap_9:${action}` }],
+      actions: [{ action_id: `ap:${approvalId}:${action}`, value: `${approvalId}:${action}` }],
     },
   });
 
@@ -627,6 +670,19 @@ describe('approval buttons', () => {
     const card = server.messages.find((item) => item.blocks !== undefined)!;
     expect(card.text).toBe('Approved.');
     expect((card.blocks as Array<{ type: string }>).some((block) => block.type === 'actions')).toBe(false);
+  });
+
+  it('keeps the card buttons when the answer is refused while the approval still waits, and takes a press again', async () => {
+    const refused = vi.fn(async () => ({ ok: false, why: 'Tic is paused. Unpause it to carry on.' }));
+    const { deps, replyFor } = makeDeps({ answer: refused as unknown as SlackDeps['answer'] });
+    await waitingCard(deps, replyFor, 'ap_12');
+    const updatesBefore = server.ofMethod('chat.update').length;
+    server.send(click(OWNER, 'y', 'ap_12'));
+    await until(() => refused.mock.calls.length === 1);
+    server.send(click(OWNER, 'y', 'ap_12'));
+    await until(() => refused.mock.calls.length === 2);
+    // The card is changed in place only when the approval is settled, so no further chat.update is sent.
+    expect(server.ofMethod('chat.update')).toHaveLength(updatesBefore);
   });
 
   it('a press by anyone else is ignored', async () => {

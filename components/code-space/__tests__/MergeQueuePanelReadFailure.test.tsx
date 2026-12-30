@@ -34,9 +34,20 @@ afterEach(() => {
 const button = (name: string) => [...host.querySelectorAll('button')].find((node) => (node.getAttribute('aria-label') ?? node.textContent?.trim()) === name) as HTMLButtonElement | undefined;
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
 
-it('says the queue could not be read, with Try again, instead of hiding the section', async () => {
+it('shows nothing when the queue cannot be read and nothing was ever queued in this conversation', async () => {
   answerList = async () => json({ ok: false, reason: 'That project folder does not exist on this Mac.' }, 400);
   await act(async () => root.render(<MergeQueuePanel projectRoot="/work/alpha" />));
+  await settle();
+  expect(host.querySelector('[aria-label="Merge queue"]')).toBeNull();
+  expect(host.innerHTML).toBe('');
+});
+
+it('says the queue could not be read, with Try again, once a queue has been seen', async () => {
+  await act(async () => root.render(<MergeQueuePanel projectRoot="/work/alpha" />));
+  await settle();
+  expect(host.textContent).toContain('Copy one');
+  answerList = async () => json({ ok: false, reason: 'That project folder does not exist on this Mac.' }, 400);
+  act(() => { window.dispatchEvent(new CustomEvent('codoptic-merge-queue-changed', { detail: 'elsewhere' })); });
   await settle();
   expect(host.querySelector('[aria-label="Merge queue"]')).toBeTruthy();
   expect(host.textContent).toContain('The queue could not be read.');

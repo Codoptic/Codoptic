@@ -29,6 +29,28 @@ describe('MemoryManager', () => {
     expect(context.entries.map((entry) => entry.content).join('\n')).not.toContain('secret-value');
   });
 
+  it('ranks a memory that matches the request above recommended files that do not', async () => {
+    await mkdir(path.join(tmpDir, PROJECT_MEMORY_DIR), { recursive: true });
+    for (const file of ['user-preferences.md', 'project-context.md', 'research-notes.md', 'decisions.md']) {
+      await writeFile(path.join(tmpDir, PROJECT_MEMORY_DIR, file), '# Notes\nGeneral notes.\n', 'utf8');
+    }
+    await writeFile(path.join(tmpDir, PROJECT_MEMORY_DIR, 'ledger-notes.md'), '# Billing\nInvoices use the billing ledger.\n', 'utf8');
+
+    const context = await new MemoryManager().collectRelevant(tmpDir, 'fix the billing totals', 4);
+
+    expect(context.entries.map((entry) => entry.path)).toContain('memories/ledger-notes.md');
+    expect(context.entries[0]!.path).toBe('memories/ledger-notes.md');
+  });
+
+  it('still fills the places with recommended files when nothing matches', async () => {
+    await mkdir(path.join(tmpDir, PROJECT_MEMORY_DIR), { recursive: true });
+    for (const file of ['user-preferences.md', 'project-context.md', 'research-notes.md', 'decisions.md']) {
+      await writeFile(path.join(tmpDir, PROJECT_MEMORY_DIR, file), '# Notes\nGeneral notes.\n', 'utf8');
+    }
+    const context = await new MemoryManager().collectRelevant(tmpDir, 'zebra', 4);
+    expect(context.entries.map((entry) => entry.path).sort()).toEqual(['memories/decisions.md', 'memories/project-context.md', 'memories/research-notes.md', 'memories/user-preferences.md']);
+  });
+
   it('normalizes memory paths and rejects traversal or unsupported files', () => {
     expect(normalizeMemoryPath('decisions.md')).toBe('memories/decisions.md');
     expect(normalizeMemoryPath('memories/project-context.md')).toBe('memories/project-context.md');
