@@ -84,7 +84,7 @@ describe.each(CHANNELS)('delivering a file to $via', ({ via, send, words, name }
 describe('a channel that is not one of the four', () => {
   it('does nothing', async () => {
     await writeFile(path.join(folder, 'images', 'fox-3.png'), PNG);
-    await deliverFiles('tic_1', 'app', [{ path: path.join(folder, 'images', 'fox-3.png'), mime: 'image/png', name: 'fox-3.png' }], folder);
+    await deliverFiles('tic_1', 'mac', [{ path: path.join(folder, 'images', 'fox-3.png'), mime: 'image/png', name: 'fox-3.png' }], folder);
     Object.values(fakes).forEach((fake) => expect(fake).not.toHaveBeenCalled());
   });
 });
