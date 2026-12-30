@@ -606,7 +606,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: () => undefined })} /></span>
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>

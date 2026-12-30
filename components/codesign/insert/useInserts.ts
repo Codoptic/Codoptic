@@ -6,6 +6,7 @@ import { newRequestId } from '../client/planChange';
 import { insertPoint } from '../editor/insertElement';
 import { iconElement } from './icons';
 import { chartElement, sampleChart, type ChartKind } from './chart';
+import { tableElement } from './table';
 import { altFromName, checkPictureFile, pictureElement, pictureSize, targetBoard } from './picture';
 import { naturalSize, newAssetId, sendPicture } from './pictureUpload';
 import { screenToWorld, type View } from '../canvas/viewport';
@@ -99,6 +100,12 @@ export function useInserts(ctx: InsertContext) {
     placeAtView(`the ${name} icon`, { w: 48, h: 48 }, (id, at) => iconElement(id, name, at));
   }, [placeAtView]);
 
+  /** Puts a table of three by three at the middle of the view: a heading row and two blank rows. */
+  const placeTable = useCallback(() => {
+    const grid = [['Heading 1', 'Heading 2', 'Heading 3'], ['', '', ''], ['', '', '']];
+    placeAtView('a table', { w: 420, h: 120 }, (id, at) => tableElement(id, grid, at));
+  }, [placeAtView]);
+
   /** Puts a chart of a kind, with sample numbers to type over, at the middle of the view. */
   const placeChart = useCallback((kind: ChartKind) => {
     placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', { w: 432, h: 240 }, (id, at) => chartElement(id, sampleChart(kind), at));
@@ -145,5 +152,5 @@ export function useInserts(ctx: InsertContext) {
     },
   };
 
-  return { note, clearNote: () => setNote(null), choosePicture, openIcons: () => setIconsOpen(true), iconsOpen, closeIcons: () => setIconsOpen(false), placeIcon, placeChart, dropProps };
+  return { note, clearNote: () => setNote(null), choosePicture, openIcons: () => setIconsOpen(true), iconsOpen, closeIcons: () => setIconsOpen(false), placeIcon, placeChart, placeTable, dropProps };
 }
