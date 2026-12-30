@@ -1318,12 +1318,13 @@ export function AgentPanel({
             <span className="tabular-nums text-accent-cool">+{item.added}</span>
             <span className="tabular-nums text-danger">-{item.removed}</span>
             <span className="ml-auto flex items-center">
-              {isPending && executionPolicy !== 'auto' ? (
+              {/* While the Keep these changes card is on screen it is the one place to keep or undo the run's changes; the per-file controls stay in the Changes panel. */}
+              {isPending && executionPolicy !== 'auto' && !diffConfirmation ? (
                 <>
                   <IconButton icon={Undo2} label={`Undo the change to ${name}`} tip="Undo this change" tone="stop" size="sm" onClick={() => onRejectDiff(item.diffId)} />
                   <IconButton icon={Check} label={`Keep the change to ${name}`} tip="Keep this change" tone="good" size="sm" onClick={() => onAcceptDiff(item.diffId)} />
                 </>
-              ) : (
+              ) : isPending && diffConfirmation ? null : (
                 <span className="px-1.5 text-ink-400">{PATCH_WORD[item.status] ?? item.status}</span>
               )}
             </span>
