@@ -90,7 +90,7 @@ async function placeElement(a: PlaceArgs): Promise<void> {
   const mixed = text.length > 0 && el.children.some((c) => isElement(c) && hasWords(c));
 
   if (el.tag === 'svg') return pictureOf(a, 'an svg drawing, kept as a picture');
-  if (el.style['border-radius'] && fill) return pictureOf(a, 'a rounded shape, kept as a picture');
+  if (el.style['border-radius'] && fill) return pictureOf(a, 'a rounded shape, kept as a picture', true);
   if (mixed) return pictureOf(a, 'words mixed with other words in one box, kept as a picture');
 
   if (el.tag === 'img') {
@@ -172,8 +172,23 @@ function growWidth(pos: { x: number; y: number; w: number; h: number }, align: s
   return { ...pos, w: pos.w + extra };
 }
 
-async function pictureOf(a: PlaceArgs, reason: string): Promise<void> {
-  const png = await a.page.locator(`[data-cid="${a.visit.el.id}"]`).screenshot({ type: 'png' });
+/**
+ * A picture of one element. Words inside it are hidden for the shot when they are drawn as live text boxes of their own,
+ * so the words are not printed twice, once in the picture and once on top of it.
+ */
+async function pictureOf(a: PlaceArgs, reason: string, hideWords = false): Promise<void> {
+  const cid = a.visit.el.id;
+  const target = a.page.locator(`[data-cid="${cid}"]`);
+  if (hideWords) {
+    await a.page.evaluate((id) => {
+      const root = document.querySelector(`[data-cid="${id}"]`);
+      root?.querySelectorAll<HTMLElement>('*').forEach((n) => {
+        if ([...n.childNodes].some((c) => c.nodeType === 3 && (c.textContent ?? '').trim())) n.style.visibility = 'hidden';
+      });
+    }, cid);
+  }
+  const png = await target.screenshot({ type: 'png' });
+  if (hideWords) await a.page.evaluate((id) => document.querySelectorAll<HTMLElement>(`[data-cid="${id}"] *`).forEach((n) => (n.style.visibility = '')), cid);
   const b = a.box;
   a.slide.addImage({ data: `data:image/png;base64,${Buffer.from(png).toString('base64')}`, x: b.x / PX_PER_INCH, y: b.y / PX_PER_INCH, w: b.w / PX_PER_INCH, h: b.h / PX_PER_INCH });
   a.report.pictures.push({ board: a.board, element: a.visit.el.id, reason });
