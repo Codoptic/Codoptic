@@ -49,7 +49,7 @@ export const PHONE_LAYOUTS = [
       const rows = c.figures('rows', { role: 'body', labelRole: 'body', colour: colour('ink'), labelColour: colour('ink') })
         .map((r) => withStyle(r, rowStyle(c)));
       return root(c, [
-        c.text('title', 'heading'),
+        c.text('title', 'title'),
         rows.length ? group('rows', stack(0), rows) : undefined,
         c.text('footnote', 'small', { colour: colour('muted') }),
       ], { justify: 'flex-start', gap: 20 });
@@ -117,9 +117,9 @@ export const PHONE_LAYOUTS = [
       return root(c, [
         c.text('title', 'heading'),
         figureRow,
-        list,
-        tabBar,
-      ], { justify: 'space-between', gap: 20 });
+        list ? group('list-wrap', { 'margin-top': px(28), display: 'flex', 'flex-direction': 'column' }, [list]) : undefined,
+        tabBar ? group('tabs-wrap', { 'margin-top': 'auto' }, [tabBar]) : undefined,
+      ], { justify: 'flex-start', gap: 20 });
     },
   }),
 

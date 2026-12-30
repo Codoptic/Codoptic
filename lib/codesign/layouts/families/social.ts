@@ -25,9 +25,8 @@ export const SOCIAL_LAYOUTS = [
       }
       if (key === 'story') {
         return root(c, [
-          body('top', [], { flex: '0 0 30%' }),
-          body('words', [c.text('quote', 'title'), attribution], { 'justify-content': 'flex-start', gap: px(56) }),
-          body('bottom', [], { flex: '1 1 0' }),
+          body('words', [c.text('quote', 'title')], { 'justify-content': 'center' }),
+          footer('by', attribution, undefined),
         ], { justify: 'flex-start', gap: 0 });
       }
       return root(c, [
@@ -115,17 +114,17 @@ export const SOCIAL_LAYOUTS = [
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'list', name: 'bullets', required: true, hint: 'Two to four tips, up to 50 characters each.', max: 50, items: [2, 4] },
+      { kind: 'list', name: 'bullets', required: true, hint: 'Two to four tips, up to 40 characters each.', max: 40, items: [2, 4] },
     ],
     build(c) {
       const key = c.size.key;
-      const tips = c.list('bullets', key === 'story' ? 'heading' : 'lead', { colour: colour('ink') });
+      const tips = c.list('bullets', key === 'wide' ? 'lead' : 'heading', { colour: colour('ink') });
       const cells = tips.map((t, i) => group(`tip-${i}`, stack(12, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(18), 'min-width': '0' }), [t]));
-      const cols = key === 'wide' ? cells.length : key === 'story' ? 1 : 2;
+      const cols = key === 'wide' ? cells.length : 1;
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', key === 'story' ? 'title' : 'heading'),
-        body('tips', [group('grid', grid(`repeat(${Math.max(1, cols)}, minmax(0, 1fr))`, c.size.gutter * 1.5, { 'row-gap': px(c.size.gutter * 1.5) }), cells)], { 'justify-content': 'center' }),
+        body('tips', [group('grid', grid(`repeat(${Math.max(1, cols)}, minmax(0, 1fr))`, c.size.gutter * 1.5, { 'row-gap': px(c.size.gutter), flex: '1 1 auto', 'align-content': 'space-evenly' }), cells)], { 'justify-content': 'center' }),
       ], { justify: 'space-between', gap: c.size.gutter });
     },
   }),

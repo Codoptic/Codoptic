@@ -49,7 +49,7 @@ export const WEB_LAYOUTS = [
     ],
     build(c) {
       const features = c.figures('features', { role: 'heading', labelRole: 'body', colour: colour('ink'), labelColour: colour('muted') });
-      const cells = features.map((f, i) => withStyle(f, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(24), 'min-width': '0' }) as DesignElement);
+      const cells = features.map((f) => withStyle(f, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(24), 'min-width': '0' }) as DesignElement);
       return section(root(c, [
         c.text('title', 'title'),
         body('features', [group('features-grid', grid(`repeat(${cells.length}, minmax(0, 1fr))`, c.size.gutter * 2), cells)], { 'justify-content': 'center', gap: px(32) }),
@@ -88,7 +88,7 @@ export const WEB_LAYOUTS = [
       { kind: 'list', name: 'steps', required: true, hint: 'Three to five steps, up to 70 characters each.', max: 70, items: [3, 5] },
     ],
     build(c) {
-      const items = c.list('steps', 'body', { colour: colour('ink') });
+      const items = c.list('steps', 'lead', { colour: colour('ink') });
       const cells = items.map((item, i) => group(`step-${i}`, stack(18, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(22), 'min-width': '0', flex: '1 1 0' }), [
         words(`step-no-${i}`, 'figure', String(i + 1).padStart(2, '0'), c.theme, c.scale, 0, { colour: colour('accent'), id: `step-no-${i}` }),
         item,
@@ -109,8 +109,8 @@ export const WEB_LAYOUTS = [
       { kind: 'figure', name: 'questions', required: true, hint: 'Two to four questions: value is the question (up to 80 characters), label the answer (up to 200).', max: 80, labelMax: 200, items: [2, 4] },
     ],
     build(c) {
-      const qs = c.figures('questions', { role: 'body', labelRole: 'body', colour: colour('ink'), labelColour: colour('muted') });
-      const cells = qs.map((q, i) => withStyle(q, { 'border-top': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding-top': px(22), 'min-width': '0' }) as DesignElement);
+      const qs = c.figures('questions', { role: 'lead', labelRole: 'body', colour: colour('ink'), labelColour: colour('muted') });
+      const cells = qs.map((q) => withStyle(q, { 'border-top': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding-top': px(22), 'min-width': '0' }) as DesignElement);
       return section(root(c, [
         c.text('title', 'title'),
         group('questions', grid(`repeat(${Math.min(2, Math.max(1, cells.length))}, minmax(0, 1fr))`, c.size.gutter * 3, { 'row-gap': px(c.size.gutter * 2) }), cells),
