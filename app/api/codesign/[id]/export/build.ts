@@ -7,7 +7,7 @@ import { exportBoardImage } from '@/lib/codesign/export/raster';
 import { exportPptx } from '@/lib/codesign/export/pptx';
 import { readAsset } from '@/lib/codesign/store';
 import type { Design } from '@/lib/codesign/types';
-import { exportFileName, exportNotes, formatById, type ExportFormatId } from '@/components/codesign/export/formats';
+import { countWord, exportFileName, exportNotes, formatById, type ExportFormatId } from '@/components/codesign/export/formats';
 
 export interface BuiltExport {
   bytes: Buffer;
@@ -61,16 +61,26 @@ export async function buildExport({ design, format, boardIds, assets, browser }:
 
   if (format === 'pptx') {
     const { bytes, report } = await exportPptx(design, boardIds, { assets, browser });
-    return { bytes, filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: exportNotes(report) };
+    // PowerPoint keeps one slide size for the whole file, so boards of different sizes cannot each keep theirs.
+    const sizes = new Set(boardIds.map((id) => { const b = design.boards.find((x) => x.id === id)!; return `${b.w}x${b.h}`; }));
+    const sizeNote = sizes.size > 1 ? ['The boards are different sizes, but PowerPoint uses one slide size for the whole file, so some slides may be cropped or have space around them.'] : [];
+    return { bytes, filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [...sizeNote, ...exportNotes(report)] };
   }
 
   if (format === 'pdf') {
     const files = await exportPdf(design, boardIds, { assets, browser });
     if (files.length === 1) return { bytes: files[0]!.bytes, filename: exportFileName(design.title, 'pdf'), mime: spec.mime, notes: [] };
     // Boards of different sizes cannot share one PDF page size, so each size is its own file in one ZIP.
-    const names = uniqueNames(files.map((f) => f.name));
+    // The library names each PDF after the raw title, which may hold slashes; each name is made safe here, with its boards.
+    const names = uniqueNames(files.map((f) => exportFileName(design.title, 'pdf', f.boardIds.map(boardName).filter(Boolean).join(', '))));
     const zip = makeZip(files.map((f, i) => ({ name: names[i]!, bytes: f.bytes })));
-    return { bytes: zip, filename: exportFileName(design.title, 'zip'), mime: 'application/zip', notes: [] };
+    const sizes = `${countWord(files.length)} ${files.length === 1 ? 'size' : 'sizes'}`;
+    return {
+      bytes: zip,
+      filename: exportFileName(design.title, 'zip'),
+      mime: 'application/zip',
+      notes: [`The boards are in ${sizes}, so each size is a separate PDF inside one ZIP file.`],
+    };
   }
 
   // Pictures: one board is a picture; several boards are one ZIP of pictures, one per board.

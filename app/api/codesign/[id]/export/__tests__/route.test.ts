@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { applyChange, createDesign } from '@/lib/codesign/store';
+import { applyChange, createDesign, readDesign } from '@/lib/codesign/store';
 import type { DesignOp } from '@/lib/codesign/types';
 import { readZip } from '@/lib/codesign/export/zip';
 import { POST } from '../route';
@@ -99,6 +99,22 @@ describe('the export route: files', () => {
     expect(names).toEqual(['Two boards - Screen 1.png', 'Two boards - Screen 1 (2).png']);
   }, 120_000);
 
+  it('makes one ZIP of PDFs when the boards are different sizes, and says why', async () => {
+    const made = await sampleDesign('Two sizes');
+    const before = (await readDesign(made.id))!;
+    const extra = { id: 'wide', name: 'Wide', page: before.pages[0]!.id, kind: 'screen', x: 600, y: 0, w: 900, h: 500, root: { id: 'wide-root', tag: 'div', style: {}, children: [{ text: 'Wide board' }] } };
+    const added = await applyChange(made.id, { base: before.revision, by: 'person', ops: [{ op: 'board.add', board: extra as never }], requestId: 'seed-two-sizes' });
+    expect(added).toMatchObject({ ok: true });
+    const res = await post(made.id, { format: 'pdf' });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    const files = readZip(Buffer.from(await res.arrayBuffer()));
+    expect(files).toHaveLength(2);
+    expect(files.every((f) => f.bytes.subarray(0, 5).toString('latin1') === '%PDF-')).toBe(true);
+    expect(files.map((f) => f.name)).toEqual(['Two sizes - Screen 1.pdf', 'Two sizes - Wide.pdf']);
+    expect(notesOf(res)).toEqual(['The boards are in Two sizes, so each size is a separate PDF inside one ZIP file.']);
+  }, 120_000);
+
   it('makes a PowerPoint and says plainly what it kept as a picture', async () => {
     const made = await sampleDesign('Deck');
     const res = await post(made.id, { format: 'pptx' });
@@ -106,6 +122,14 @@ describe('the export route: files', () => {
     expect(res.headers.get('content-type')).toContain('presentationml');
     expect(Buffer.from(await res.arrayBuffer()).subarray(0, 2).toString('latin1')).toBe('PK');
     expect(notesOf(res)).toEqual(['One rounded shape was kept as a picture, so it is not editable in PowerPoint.']);
+  }, 120_000);
+
+  it('says when a PowerPoint has boards of different sizes', async () => {
+    const made = await sampleDesign('Mixed deck');
+    const before = (await readDesign(made.id))!;
+    await applyChange(made.id, { base: before.revision, by: 'person', ops: [{ op: 'board.add', board: { id: 'wide2', name: 'Wide', page: before.pages[0]!.id, kind: 'screen', x: 600, y: 0, w: 900, h: 500, root: { id: 'wide2-root', tag: 'div', style: {}, children: [] } } as never }], requestId: 'seed-mixed-deck' });
+    const res = await post(made.id, { format: 'pptx' });
+    expect(notesOf(res)[0]).toMatch(/^The boards are different sizes, but PowerPoint uses one slide size/);
   }, 120_000);
 
   it('makes a web page with no script and no outside address', async () => {
