@@ -11,7 +11,7 @@ import { saveTic } from '../store';
 const NOW = Date.now();
 const clean = { private: false, untrusted: false };
 const send = { tool: 'mail_send', kind: 'send' as const };
-const input = { to: 'sam@example.com', subject: 'Invoice 42' };
+const input = { to: ['sam@example.com'], subject: 'Invoice 42' };
 const ok = (text = 'sent') => async () => ({ text });
 const spec = (over: Partial<AgentSpec> = {}): AgentSpec => {
   const { name: _n, ...rest } = blankAgent({ name: 'Invoices', purpose: 'Chase invoices', instructions: 'Email each client with an unpaid invoice.', tools: ['mail_send'], sendsTo: ['sam@example.com'], limits: { minutes: 5, steps: 10, sendsPerDay: 1 } });
@@ -58,7 +58,7 @@ describe('only a send a grant lifted is counted', () => {
 
   it('a message to the person runs and is not counted', async () => {
     const ticId = await agentWithoutGrant();
-    const outcome = await runCountingSend(ticId, { ...send, toOwner: true }, { to: 'me@example.com' }, clean, 'routine', ok(), false);
+    const outcome = await runCountingSend(ticId, { ...send, toOwner: true }, { to: ['me@example.com'] }, clean, 'routine', ok(), false);
     expect(outcome.text).toBe('sent');
   });
 
@@ -73,6 +73,13 @@ describe('only a send a grant lifted is counted', () => {
     expect(saved?.days[dayKeyOf(Date.now())]).toBe(1);
   });
 
+  it('an address in the body does not block an agreed send to the agreed person', async () => {
+    const { ticId } = await agentWithGrant(1);
+    const body = { to: ['sam@example.com'], subject: 'Invoice 42', body: 'Also tell ceo@example.net, thanks' };
+    const outcome = await runCountingSend(ticId, send, body, clean, 'routine', ok(), true);
+    expect(outcome.text).toBe('sent');
+  });
+
   it('decide reports a grant lift, and a plain allow carries no grant mark', () => {
     const thread = { private: false, untrusted: false };
     const grant = { covers: true as const, why: '' };
@@ -80,5 +87,29 @@ describe('only a send a grant lifted is counted', () => {
     const asked = decide({ tool: 'mail_send', kind: 'send', input, sends: 1 } as never, thread, [], [], undefined);
     expect(asked.verdict).toBe('ask');
     expect('by' in asked).toBe(false);
+  });
+});
+
+describe('recipients are read from the to field only', () => {
+  it('an address written in the body does not block an agreed send, and is not a recipient', async () => {
+    const { toRecipients } = await import('../connectors/recipients');
+    expect(toRecipients({ to: ['sam@example.com'], body: 'Also copy ceo@example.net, thanks' })).toEqual(['sam@example.com']);
+  });
+
+  it('a to list is lowercased and de-duplicated, the same as the send', async () => {
+    const { toRecipients } = await import('../connectors/recipients');
+    expect(toRecipients({ to: ['Sam@Example.com', 'sam@example.com'] })).toEqual(['sam@example.com']);
+  });
+
+  it('a to field the send would refuse gives no recipients at all', async () => {
+    const { toRecipients } = await import('../connectors/recipients');
+    expect(toRecipients({ to: 'not an address' })).toBeNull();
+    expect(toRecipients({ body: 'sam@example.com' })).toBeNull();
+  });
+
+  it('copies are still refused, even when the to field is fine', async () => {
+    const { grantableSend } = await import('../agents/sendScope');
+    const verdict = grantableSend({ tool: 'mail_send', kind: 'send' }, { to: ['sam@example.com'], bcc: ['ceo@example.net'] }, '/tmp/x');
+    expect(verdict.ok).toBe(false);
   });
 });

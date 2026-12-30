@@ -27,7 +27,7 @@ describe('try it: a rehearsal', () => {
     const runner: RehearsalRunner = async (example, call) => {
       const found = await call('invoices.list', {});
       if (example.input === 'Two unpaid invoices') {
-        await call('mail.send', { to: 'sam@example.com', body: 'Please pay' });
+        await call('mail.send', { to: ['sam@example.com'], body: 'Please pay' });
         return 'Two reminders drafted for Sam';
       }
       return `No reminders needed (${found.length > 0 ? 'checked' : 'none'})`;

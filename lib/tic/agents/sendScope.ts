@@ -6,6 +6,7 @@
  */
 import path from 'node:path';
 import type { Action } from '../policy';
+import { toRecipients } from '../connectors/recipients';
 
 const ADDRESSES = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
 export const addressesIn = (input: unknown): string[] => [...new Set((JSON.stringify(input ?? null).match(ADDRESSES) ?? []).map((address) => address.toLowerCase()))];
@@ -46,7 +47,9 @@ export function grantableSend(action: Pick<Action, 'tool' | 'kind' | 'toOwner' |
       return { ok: false, why: 'Copies to other people cannot be agreed in advance.' };
     }
   }
-  const recipients = addressesIn(input);
+  // Only the `to` field is read, with the send tool's own rule. An address in the body is words, not a recipient.
+  const recipients = toRecipients(input);
+  if (!recipients) return { ok: false, why: 'The recipients are not email addresses the send would accept.' };
   if (!recipients.length) return { ok: false, why: 'No recipient is named.' };
   const group = recipients.find((address) => !personAddress(address));
   if (group) return { ok: false, why: `${group} looks like a group address, not a person.` };

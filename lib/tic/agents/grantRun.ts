@@ -9,7 +9,8 @@ import type { ActionKind } from '../policy';
 import type { TicProfile } from '../types';
 import { type AgentFile } from './agentFile';
 import { checkGrant, fingerprintAgent, loadGrants, reserveSend, settleSend, type Grant, type GrantCheck } from './grants';
-import { addressesIn, grantableSend } from './sendScope';
+import { grantableSend } from './sendScope';
+import { toRecipients } from '../connectors/recipients';
 
 /** The channel every agreed send uses. A grant names it, and a send by another channel asks. */
 export const GRANT_CHANNEL = 'email';
@@ -45,7 +46,7 @@ export async function grantCheckFor(ticId: string, action: SendAction, input: Re
     agentId: ticId,
     fingerprint: fingerprintAgent(found.agent),
     channel: GRANT_CHANNEL,
-    recipients: addressesIn(input),
+    recipients: toRecipients(input) ?? [],
     now,
     dayKey: dayKeyOf(now),
     private: facts.private,
@@ -73,7 +74,7 @@ export async function runCountingSend(ticId: string, action: SendAction, input: 
     // The current agent, not the grant's stored copy: a change since the agreement must be seen here.
     fingerprint: fingerprintAgent(found.agent),
     channel: GRANT_CHANNEL,
-    recipients: addressesIn(input),
+    recipients: toRecipients(input) ?? [],
     now: Date.now(),
     dayKey: dayKeyOf(Date.now()),
     private: facts.private,

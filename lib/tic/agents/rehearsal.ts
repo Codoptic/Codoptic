@@ -106,6 +106,7 @@ export async function rehearse(
 
 /** The sentence the person sees for a step that was not run. */
 function previewOf(name: string, input: Record<string, unknown>): string {
-  const target = typeof input.to === 'string' ? ` to ${input.to}` : '';
+  const who = Array.isArray(input.to) ? input.to.filter((item): item is string => typeof item === 'string').join(', ') : typeof input.to === 'string' ? input.to : '';
+  const target = who ? ` to ${who}` : '';
   return `${name}${target}`;
 }

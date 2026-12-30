@@ -22,21 +22,21 @@ const spec = (over: Partial<AgentSpec> = {}): AgentSpec => {
 
 describe('which sends a grant may ever cover', () => {
   it('covers an email to a named person and nothing wider', () => {
-    expect(grantableSend(send, { to: 'sam@example.com' }, ticFolder)).toEqual({ ok: true });
+    expect(grantableSend(send, { to: ['sam@example.com'] }, ticFolder)).toEqual({ ok: true });
   });
 
   it('refuses calendar invitations, public posts, copies, groups, attachments from outside Tic’s folder, messages to the person, and one-time actions', () => {
     const cases: Array<[string, Record<string, unknown>, Partial<typeof send & { toOwner: boolean; once: boolean }>]> = [
       ['gcal_add', { guests: ['sam@example.com'] }, { tool: 'gcal_add' }],
       ['calendar_add', { invitees: ['sam@example.com'] }, { tool: 'calendar_add' }],
-      ['post_public', { to: 'world@example.com' }, { tool: 'post_public', kind: 'share' as never }],
-      ['mail_send', { to: 'sam@example.com', cc: ['boss@example.com'] }, {}],
-      ['mail_send', { to: 'team@example.com' }, {}],
-      ['mail_send', { to: 'accounts@example.com' }, {}],
-      ['mail_send', { to: 'sam@example.com', attachments: ['/Users/someone/Documents/secret.pdf'] }, {}],
-      ['mail_send', { to: 'me@example.com' }, { toOwner: true }],
-      ['mail_send', { to: 'sam@example.com' }, { once: true }],
-      ['browser_press', { to: 'sam@example.com' }, { tool: 'browser_press' }],
+      ['post_public', { to: ['world@example.com'] }, { tool: 'post_public', kind: 'share' as never }],
+      ['mail_send', { to: ['sam@example.com'], cc: ['boss@example.com'] }, {}],
+      ['mail_send', { to: ['team@example.com'] }, {}],
+      ['mail_send', { to: ['accounts@example.com'] }, {}],
+      ['mail_send', { to: ['sam@example.com'], attachments: ['/Users/someone/Documents/secret.pdf'] }, {}],
+      ['mail_send', { to: ['me@example.com'] }, { toOwner: true }],
+      ['mail_send', { to: ['sam@example.com'] }, { once: true }],
+      ['browser_press', { to: ['sam@example.com'] }, { tool: 'browser_press' }],
     ];
     for (const [tool, input, over] of cases) {
       const verdict = grantableSend({ tool: tool as string, kind: (over.kind ?? 'send') as 'send', toOwner: over.toOwner, once: over.once }, input, ticFolder);
@@ -46,8 +46,8 @@ describe('which sends a grant may ever cover', () => {
 
   it('allows an attachment only from inside Tic’s own folder', () => {
     const folder = path.join(os.tmpdir(), 'tic-folder-x');
-    expect(grantableSend(send, { to: 'sam@example.com', attachments: [path.join(folder, 'invoice.pdf')] }, folder)).toEqual({ ok: true });
-    expect(grantableSend(send, { to: 'sam@example.com', attachments: [path.join(folder, '..', 'other.pdf')] }, folder).ok).toBe(false);
+    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, 'invoice.pdf')] }, folder)).toEqual({ ok: true });
+    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, '..', 'other.pdf')] }, folder).ok).toBe(false);
   });
 
   it('knows a person from a group address', () => {
@@ -94,7 +94,7 @@ describe('a counted send', () => {
     return made.grant;
   }
 
-  const input = { to: 'sam@example.com', subject: 'Invoice 42' };
+  const input = { to: ['sam@example.com'], subject: 'Invoice 42' };
   const day = dayKeyOf(Date.now());
 
   it('lets two sends at the last place only one go', async () => {
@@ -142,7 +142,7 @@ describe('a counted send', () => {
     expect(await runCountingSend(ticId, send, input, clean, 'routine', ok())).toMatchObject({ failed: true });
     await saveGrants(ticId, [grant]);
     expect(await runCountingSend(ticId, send, input, clean, 'chat', ok())).toMatchObject({ failed: true, text: expect.stringContaining('own schedule') });
-    expect(await runCountingSend(ticId, send, { to: 'other@example.com' }, clean, 'routine', ok())).toMatchObject({ failed: true });
+    expect(await runCountingSend(ticId, send, { to: ['other@example.com'] }, clean, 'routine', ok())).toMatchObject({ failed: true });
     const tic = (await import('../store')).listTics;
     const current = (await tic()).find((item) => item.id === ticId)!;
     await saveTic({ ...current, agent: { ...current.agent!, paused: true } });
