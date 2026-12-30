@@ -4,6 +4,7 @@ import { getRunAbortSignal, isRunWindingDown } from '@/lib/code-space/runtime/ru
 import { attachClient } from '@/lib/code-space/runtime/runClients';
 
 import { endedByItself, readRunRecord } from '@/lib/code-space/runtime/runIndex';
+import { interruptedMessage } from '@/lib/code-space/runtime/workflows/workflowView';
 
 export const runtime = 'nodejs';
 
@@ -34,7 +35,7 @@ export async function GET(req: Request, { params: paramsPromise }: { params: Pro
         runId: params.runId,
         projectId: last.projectId,
         sessionId: last.sessionId,
-        payload: { message: 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.' },
+        payload: { message: interruptedMessage(events.map((item) => ({ id: item.id, type: item.type, payload: (item.payload ?? {}) as Record<string, unknown>, createdAt: item.createdAt }))) },
       });
     }
   }

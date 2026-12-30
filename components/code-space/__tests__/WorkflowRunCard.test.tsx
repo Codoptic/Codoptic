@@ -62,14 +62,15 @@ describe('WorkflowRunCard', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined }), { onSend });
     act(() => button(el, 'Resume')!.click());
-    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1');
+    // The command goes to the run; the conversation shows a short label, not the command.
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1', 'Resumed research-question');
     expect(button(el, 'Run again from gather')).toBeUndefined();
     // The menu button is a 44 px target, so it can be pressed on a touch screen.
     expect(button(el, 'Actions for gather')!.className).toContain('min-h-11');
     expect(button(el, 'Actions for gather')!.className).toContain('min-w-11');
     act(() => button(el, 'Actions for gather')!.click());
     act(() => button(el, 'Run again from gather')!.click());
-    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather');
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather', 'Ran research-question again from gather');
   });
 
   it('shows a failed step with its reason, and offers Save as workflow after a finished run with two helpers', () => {

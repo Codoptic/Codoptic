@@ -55,7 +55,8 @@ export function WorkflowRunCard({
   /** Another run is going in this conversation, so Resume waits for it. */
   disabled: boolean;
   onStop: () => void;
-  onSend: (text: string) => void;
+  /** Sends the command to the run; `shownAs` is the short label the conversation shows instead of the command. */
+  onSend: (text: string, shownAs?: string) => void;
 }) {
   const live = run.status === 'running' || run.status === 'waiting';
   const canResume = !live && run.status !== 'done' && run.resumeFrom !== undefined;
@@ -88,7 +89,7 @@ export function WorkflowRunCard({
 
       <ol className="mt-3 space-y-1" aria-label="Steps">
         {run.steps.map((step) => (
-          <StepRow key={step.id} step={step} current={run.current === step.id} canRerun={!live && (step.state === 'done' || step.state === 'failed')} disabled={disabled} onRerun={() => onSend(`/${run.workflow} run=${run.runId} from=${step.id}`)} />
+          <StepRow key={step.id} step={step} current={run.current === step.id} canRerun={!live && (step.state === 'done' || step.state === 'failed')} disabled={disabled} onRerun={() => onSend(`/${run.workflow} run=${run.runId} from=${step.id}`, `Ran ${run.workflow} again from ${step.id}`)} />
         ))}
       </ol>
 
@@ -117,7 +118,7 @@ export function WorkflowRunCard({
             </button>
           )}
           {canResume && (
-            <button type="button" disabled={disabled} onClick={() => onSend(`/${run.workflow} run=${run.runId}`)} className={BUTTON}>
+            <button type="button" disabled={disabled} onClick={() => onSend(`/${run.workflow} run=${run.runId}`, `Resumed ${run.workflow}`)} className={BUTTON}>
               Resume
             </button>
           )}

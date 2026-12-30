@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { foldWorkflowRuns, type WorkflowEventLike } from '../workflowView';
+import { foldWorkflowRuns, interruptedMessage, type WorkflowEventLike } from '../workflowView';
 
 let seq = 0;
 function ev(type: string, payload: Record<string, unknown>, at: number): WorkflowEventLike {
@@ -62,5 +62,26 @@ describe('the run card view', () => {
     const runs = foldWorkflowRuns([started(), first, first, other], { live: false });
     expect(runs.map((r) => r.runId)).toEqual(['wf-run-1', 'wf-run-2']);
     expect(runs[0]!.steps.find((s) => s.id === 'gather')!.state).toBe('done');
+  });
+
+  it('shows a step that was running when the run was stopped as stopped, not running', () => {
+    const events = [started(), step('gather', 'done', 1100), step('write-up', 'running', 1200), ev('workflow.finished', { status: 'stopped' }, 1300)];
+    const [run] = foldWorkflowRuns(events, { live: false });
+    expect(run!.status).toBe('stopped');
+    expect(run!.steps.map((s) => [s.id, s.state])).toEqual([['gather', 'done'], ['write-up', 'stopped'], ['check-claims', 'pending']]);
+    expect(run!.current).toBeUndefined();
+    expect(run!.resumeFrom).toBe('write-up');
+  });
+
+  it('shows a step that was running when the server restarted as stopped too', () => {
+    const [run] = foldWorkflowRuns([started(), step('gather', 'running', 1100)], { live: false });
+    expect(run!.status).toBe('interrupted');
+    expect(run!.steps[0]!.state).toBe('stopped');
+  });
+
+  it('tells a person a restarted workflow can be resumed, not that the task must be sent again', () => {
+    expect(interruptedMessage([started(), step('gather', 'running', 1100)])).toMatch(/Resume/);
+    expect(interruptedMessage([started()])).not.toMatch(/Send the task again/);
+    expect(interruptedMessage([{ id: 'x', type: 'run.created', payload: {}, createdAt: 1 }])).toMatch(/Send the task again/);
   });
 });

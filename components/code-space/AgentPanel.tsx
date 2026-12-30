@@ -1413,7 +1413,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'workflow_run') {
-      return <WorkflowRunCard key={item.id} run={item.run} disabled={isRunning} onStop={askStop} onSend={(text) => onSubmitPrompt(text, [])} />;
+      return <WorkflowRunCard key={item.id} run={item.run} disabled={isRunning} onStop={askStop} onSend={(text, shownAs) => onSubmitPrompt(text, [], shownAs ? { shownAs } : undefined)} />;
     }
 
     return (

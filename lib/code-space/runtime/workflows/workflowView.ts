@@ -137,9 +137,6 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
       };
     });
 
-    const current = steps.find((step) => step.state === 'running')?.id;
-    const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
-    const failure = steps.find((step) => step.state === 'failed');
     const endPayload = finished?.payload ?? {};
     const status: WorkflowRunStatus = finished
       ? (String(endPayload.status) as WorkflowRunStatus)
@@ -148,6 +145,12 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         : waiting
           ? 'waiting'
           : 'running';
+    // A run that is no longer live cannot have a step running: the step that was going when it stopped is stopped.
+    const live = status === 'running' || status === 'waiting';
+    if (!live) for (const step of steps) if (step.state === 'running') step.state = 'stopped';
+    const current = steps.find((step) => step.state === 'running')?.id;
+    const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
+    const failure = steps.find((step) => step.state === 'failed');
     const helpersDone = list.filter((item) => item.type === 'workflow.step' && item.payload.state === 'done').length;
     runs.push({
       runId,
@@ -168,3 +171,15 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
   }
   return runs;
 }
+
+/**
+ * What the person reads when a run was cut off by a restart. A workflow run is resumed from its card, so the banner says so;
+ * an ordinary run is started again by sending the task.
+ */
+export function interruptedMessage(events: WorkflowEventLike[]): string {
+  const isWorkflow = events.some((item) => item.type.startsWith('workflow.'));
+  return isWorkflow
+    ? 'The workflow was interrupted (the server restarted before it finished). Resume to carry on from the first step that is not finished.'
+    : 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.';
+}
+
