@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SessionBody } from '@/lib/research/session';
-import { runAgentTurn } from '@/lib/codesign/agent/run';
+import { runTurnWithRepair } from '@/lib/codesign/agent/repair';
 import { pictureMaker } from '@/lib/codesign/agent/pictures';
 import { MAX_ATTACHMENTS } from '@/lib/codesign/agent/attachments';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
@@ -49,7 +49,7 @@ export async function POST(req: Request, { params }: Params) {
         }
       };
       try {
-        const outcome = await runAgentTurn(id, parsed.data, send, req.signal, undefined, await pictureDeps(id));
+        const { turn: outcome } = await runTurnWithRepair(id, parsed.data, send, req.signal, await pictureDeps(id));
         if (outcome.message) send({ type: 'error', message: outcome.message });
       } catch {
         send({ type: 'error', message: 'The agent stopped unexpectedly. Nothing from this turn was saved unless you see a change above.' });
