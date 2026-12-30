@@ -403,8 +403,9 @@ function collectStringSlots(node: unknown, out: StringSlot[]): void {
  * kept). Compaction only summarised threads of 8+ messages and the overflow retry only trimmed old
  * tool turns, so one huge message or one turn of huge results still exceeded the window (audit D1-D3).
  * Returns true when anything was clipped.
+ * With dropTurns, when no single message is large enough to clip, the oldest whole tool turns are dropped (see dropOldestTurn).
  */
-export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): boolean {
+export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number, dropTurns = false): boolean {
   let clipped = false;
   // The system prompt is clipped only when nothing else is left to shorten: a request over the window
   // fails outright, which is worse than a shortened contract.
@@ -435,6 +436,11 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
     });
     const target = best as { size: number; apply: (keep: number) => void } | null;
     if (!target || target.size <= 1_500) {
+      // Many mid-sized results can each be under the clip and still overflow the window together.
+      if (dropTurns && dropOldestTurn(messages)) {
+        clipped = true;
+        continue;
+      }
       if (!spareSystem) break;
       spareSystem = false;
       continue;
@@ -444,6 +450,24 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
     clipped = true;
   }
   return clipped;
+}
+
+/** Marks where turns were dropped, so the model knows its earlier steps are no longer in the thread. */
+const DROPPED_TURNS_NOTE = 'Earlier steps of this work were dropped to fit the context window: their calls and results are not in this thread. Read files again before relying on what they did.';
+
+/**
+ * Drops the oldest tool turn (an assistant call with its results) that is not the newest one. The person's messages and
+ * the newest turn stay, and a call is never separated from its results. Returns false when there is no such turn.
+ */
+function dropOldestTurn(messages: ChatMessage[]): boolean {
+  const turns = messages.flatMap((message, index) => (message.role === 'assistant' && message.toolCalls?.length ? [index] : []));
+  if (turns.length < 2) return false;
+  const start = turns[0]!;
+  let end = start + 1;
+  while (end < messages.length && messages[end]!.role === 'tool') end += 1;
+  const noted = messages.some((message) => message.harness === 'note' && message.content === DROPPED_TURNS_NOTE);
+  messages.splice(start, end - start, ...(noted ? [] : [{ role: 'user' as const, harness: 'note' as const, content: DROPPED_TURNS_NOTE }]));
+  return true;
 }
 
 /**
