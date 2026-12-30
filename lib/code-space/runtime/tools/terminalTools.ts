@@ -624,7 +624,7 @@ export async function runCommand(
   const preview = clipHeadTail(result.output, MAX_TOOL_OUTPUT, artifact.artifactId);
   const hidden = result.status === 'passed' && stages ? hiddenFailure(line, pipes ?? [stages]) : null;
   // Exit 1 from a search or a comparison is its answer ("nothing matched"), so it is not reported as a failed command.
-  const answer = result.status === 'failed' && result.exitCode === 1 && !result.timedOut ? standaloneAnswer(line) : null;
+  const answer = result.status === 'failed' && result.exitCode === 1 && !result.timedOut ? standaloneAnswer(line, result.output) : null;
   const exit =
     result.status === 'skipped'
       ? 'Not run'
@@ -683,12 +683,28 @@ const ANSWER_WORDS: Record<string, string> = {
   '[': 'The condition is false',
 };
 
-/** For a line that is one answer command (`grep -rn x src`), what its exit 1 means; null for any other line. */
-function standaloneAnswer(line: string): string | null {
+/** Output that says a command failed, not that it found nothing: a message from the shell or the tool, or a file it could not open. */
+const REAL_ERROR_OUTPUT = /^(?:cd|zsh|bash|sh|grep|egrep|fgrep|rg|ag):|no such file or directory|permission denied|is a directory|can't cd|cannot /im;
+
+/**
+ * For a line whose exit 1 is an answer ("nothing matched"), what it means; null for any other line, or when the output says the
+ * command failed. Accepted: one answer command, a pipe that ends in one (`cat f | grep x`), and such a command after `cd dir &&`,
+ * because the exit status of a chain is that of its last command.
+ */
+export function standaloneAnswer(line: string, output = ''): string | null {
+  if (REAL_ERROR_OUTPUT.test(output)) return null;
   const parsed = analyzeShellCommand(line.trim().replace(/;\s*$/, ''));
-  if (!parsed.ok || parsed.commands.length !== 1) return null;
-  const name = parsed.commands[0]!.argv[0] ?? '';
-  return ANSWERS_WITH_ONE.has(name) ? ANSWER_WORDS[name]! : null;
+  if (!parsed.ok || parsed.commands.length === 0 || parsed.operators.length !== parsed.commands.length - 1) return null;
+  const last = parsed.commands.length - 1;
+  const name = parsed.commands[last]!.argv[0] ?? '';
+  if (!ANSWERS_WITH_ONE.has(name)) return null;
+  // The last pipe starts at `start`; every command before it must be a cd, joined by &&, so the chain only goes on when they worked.
+  let start = last;
+  while (start > 0 && parsed.operators[start - 1] === '|') start -= 1;
+  for (let at = 0; at < start; at += 1) {
+    if (parsed.commands[at]!.argv[0] !== 'cd' || parsed.operators[at] !== '&&') return null;
+  }
+  return ANSWER_WORDS[name]!;
 }
 
 /**
