@@ -34,6 +34,8 @@ const APP_GET = [
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents|hooks|helpers|sandbox|review-eval)$/,
   // Tic: its conversation, what waits for a yes, tasks and routines.
   /^\/api\/phone\/tic$/,
+  // Tic's files (pictures and documents in Tic's own folder), read only. Opening one on the Mac is not offered here.
+  /^\/api\/phone\/tic\/files$/,
   // The usage numbers and the budgets, read only.
   /^\/api\/phone\/analytics\/(usage|budgets|sources)$/,
   /^\/api\/phone\/runs\/[^/]{1,200}(\/changes|\/screen|\/earlier|\/export|\/plan|\/copy)?$/,
