@@ -92,6 +92,21 @@ describe('make_document', () => {
     const fourth = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Fourth.' }] } }, folder, look);
     expect(fourth.text).toMatch(/already. Hand it over/);
   });
+  it('says when a report with four pages draws as one page, and why', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const report = { kind: 'report', title: 'Four', theme: 'plain', pages: ['A', 'B', 'C', 'D'].map((t) => ({ title: t, blocks: [{ type: 'text', text: `Invented words on ${t}.` }] })) };
+    const oneDrawn: PageLook = async () => {
+      const picture = path.join(folder, 'one-page.png');
+      const png = new PNG({ width: 300, height: 200 });
+      png.data.fill(255);
+      await writeFile(picture, PNG.sync.write(png));
+      return { pictures: [picture] };
+    };
+    const out = await runMakeDocument({ action: 'create', name: 'Four', document: report }, folder, oneDrawn);
+    expect(out.text).toMatch(/draws as 1 page, not 4/);
+    expect(out.text).toMatch(/newPage/);
+  });
+
   it('names a last report page that has only a few lines, so the model can move a block back', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     const out = await runMakeDocument({ action: 'create', name: 'Short', document: plan }, folder, await fixedLook(folder, [0.08, 0.1, 0.8, 0.05]));

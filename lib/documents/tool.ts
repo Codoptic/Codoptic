@@ -34,7 +34,7 @@ export interface MakeDocumentOutcome {
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 export const MAKE_DOCUMENT_SPEC = {
   name: 'make_document',
@@ -134,6 +134,8 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   if (drawn.pictures.length === 0) {
     return { text: `The pages were not drawn, so they were not looked at (${drawn.partial ?? 'no picture was made'}). The file passed the checks.`, files: [] };
   }
+  // A page with no newPage: true shares the page before it, so the file can draw shorter than the pages asked for.
+  const shortNote = drawn.pictures.length < expectedPages ? ` The file draws as ${drawn.pictures.length} page${drawn.pictures.length === 1 ? '' : 's'}, not ${expectedPages}: a page without newPage true shares the page before it; set newPage true on each page that starts a new page.` : '';
   const findings: { page: number; picture: string; finding: LookFinding }[] = [];
   for (const [i, picture] of drawn.pictures.entries()) {
     const measured = lookAtPicture(await readFile(picture));
@@ -146,7 +148,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   const fontNote = await fontsNote(file, outDir);
   if (findings.length === 0) {
     const note = drawn.partial ? ` ${drawn.partial}` : '';
-    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${fontNote}`, files };
+    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${shortNote}${fontNote}`, files };
   }
   const flagged = [...new Set(findings.map((f) => f.page))];
   for (const page of flagged) {
@@ -155,7 +157,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   }
   const list = findings.map((f) => `page ${f.page}: ${f.finding.detail}`).join('; ');
   const last = round === MAX_LOOKS ? ' This was the last look: hand the file over and say what is still open.' : ' Fix these with a change to each named page, then the file is looked at again.';
-  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${fontNote}`, files };
+  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${shortNote}${fontNote}`, files };
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
