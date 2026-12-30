@@ -76,7 +76,7 @@ export interface NtfyMessage {
   priority: number;
   tags: string[];
   click?: string;
-  actions?: Array<{ action: 'http'; label: string; url: string; method: 'POST'; body: string; clear: true }>;
+  actions?: Array<{ action: 'http'; label: string; url: string; method: 'POST'; body: string; clear: true } | { action: 'view'; label: string; url: string; clear: true }>;
 }
 
 /** The phone notification. `replyTo` is where its buttons post; without a code it only tells. */
@@ -107,7 +107,13 @@ export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: 
           click: message.open ?? reply.url,
           actions: buttons.map((choice) => ({ action: 'http' as const, label: redactSecretText(choice.label).slice(0, 40), url: reply.url, method: 'POST' as const, body: `${reply.code} ${choice.say}`, clear: true as const })),
         }
-      : message.open ? { click: message.open } : {}),
+      : message.open
+        ? {
+            click: message.open,
+            // Answers from ntfy are off: one link opens the question where the phone's own sign-in applies.
+            ...(message.choices.length ? { actions: [{ action: 'view' as const, label: 'Open to answer', url: message.open, clear: true as const }] } : {}),
+          }
+        : {}),
   };
 }
 

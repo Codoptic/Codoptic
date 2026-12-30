@@ -14,6 +14,7 @@ import { toDataURL } from 'qrcode';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval, channelMessage } from '../service';
+import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -103,7 +104,7 @@ export interface WhatsAppDeps {
 /** A live, linked connection: the one place Tic reads from and writes to. */
 interface Link { sock: WhatsAppSocket; jid: string; selfIds: Set<string> }
 export type WhatsAppLink = Link;
-interface Seen { ids: string[]; open?: string }
+interface Seen { ids: string[] }
 
 const statusByTic = shared('whatsapp.status', () => new Map<string, { state: WhatsAppState; qr?: string; lastError?: string }>());
 const loops = shared('whatsapp.loops', () => new Map<string, { stop: () => void }>());
@@ -207,17 +208,18 @@ async function wasSentByTic(ticId: string, id: string): Promise<boolean> {
  * Claims a message before it is answered, on disk, so a restart does not answer it again. 'interrupted' is one Tic stopped in the
  * middle of: it is not run again, and the owner is told. Telegram works the same way with its updates.
  */
-async function claimMessage(ticId: string, id: string): Promise<'new' | 'done' | 'interrupted'> {
+/** Takes a message once: seen before, it is skipped. Its answer is open until it is sent (openMessages.ts). */
+async function claimMessage(ticId: string, id: string, remote: string): Promise<'new' | 'done'> {
   const saved = await readJsonFile<Seen>(seenFile(ticId));
   const seen = saved?.ids ?? [];
-  if (seen.includes(id)) return saved?.open === id ? 'interrupted' : 'done';
-  await writeJsonFile(seenFile(ticId), { ids: [...seen, id].slice(-SEEN_KEPT), open: id } satisfies Seen);
+  if (seen.includes(id)) return 'done';
+  await writeJsonFile(seenFile(ticId), { ids: [...seen, id].slice(-SEEN_KEPT) } satisfies Seen);
+  await openMessage(ticId, { key: `wa:${id}`, channel: 'whatsapp', target: remote, at: Date.now() });
   return 'new';
 }
 
-async function closeMessage(ticId: string): Promise<void> {
-  const ids = (await readJsonFile<Seen>(seenFile(ticId)))?.ids ?? [];
-  await writeJsonFile(seenFile(ticId), { ids } satisfies Seen);
+async function closeMessage(ticId: string, id: string): Promise<void> {
+  await closeOpen(ticId, `wa:${id}`);
 }
 
 const asObj = (value: unknown): Obj | undefined => (value && typeof value === 'object' ? (value as Obj) : undefined);
@@ -384,7 +386,7 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
   }
 
   // A stop or a change of direction is read now; the reply is sent when it is ready.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true }, deps.ask);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}` }, deps.ask);
   if (handled.text) await sendText(ticId, link, deps, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, link, deps, handled.reply, started) };
@@ -400,6 +402,9 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */
 async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: WhatsAppDeps): Promise<void> {
   const linkedAt = (await readJsonFile<{ at: number }>(linkedFile(ticId)))?.at ?? 0;
+  // Messages open when the last process ended are said to be cut off, once (openMessages.ts); queued ones are answered as usual.
+  const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
+  for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
   for (const message of upsert.messages ?? []) {
     const remote = message.key?.remoteJid;
     const id = message.key?.id;
@@ -409,13 +414,8 @@ async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: Whats
     const at = asSize(message.messageTimestamp);
     if (at !== undefined && at * 1000 < linkedAt - CLOCK_SLACK_MS) continue;
     if (await wasSentByTic(ticId, id)) continue;
-    const claim = await claimMessage(ticId, id);
+    const claim = await claimMessage(ticId, id, remote);
     if (claim === 'done') continue;
-    if (claim === 'interrupted') {
-      await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
-      await closeMessage(ticId);
-      continue;
-    }
     let delivery: Promise<void> | undefined;
     try {
       delivery = (await answerMessage(ticId, link, message, deps))?.delivery;
@@ -424,9 +424,10 @@ async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: Whats
       setStatus(ticId, { lastError: `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}` });
       await sendText(ticId, link, deps, UNHANDLED).catch(() => false);
     }
-    // A reply still being made closes the message when it is sent, so a restart in the meantime reports it as interrupted.
-    if (delivery) void delivery.catch(() => sendText(ticId, link, deps, UNHANDLED).catch(() => false)).then(() => closeMessage(ticId));
-    else await closeMessage(ticId);
+    // A reply still being made closes the message when it is sent; a restart in the meantime says so once.
+    if (delivery) {
+      trackReply(ticId, delivery.catch(() => sendText(ticId, link, deps, UNHANDLED).catch(() => false)).then(() => closeMessage(ticId, id)));
+    } else await closeMessage(ticId, id);
   }
 }
 
