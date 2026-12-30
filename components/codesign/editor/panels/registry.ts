@@ -17,11 +17,11 @@ import { FindTab } from '@/components/codesign/panels/FindTab';
 
 export const PANELS: PanelDef[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare, component: ChatTab, primary: true },
-  { id: 'properties', label: 'Properties', icon: SlidersHorizontal, component: PropertiesTab, primary: true },
+  { id: 'properties', label: 'Properties', icon: SlidersHorizontal, component: PropertiesTab, primary: true, sheet: true },
   { id: 'tokens', label: 'Tokens', icon: Palette, component: TokensTab, primary: true },
-  { id: 'layers', label: 'Layers', icon: Layers, component: LayersTab, primary: true },
+  { id: 'layers', label: 'Layers', icon: Layers, component: LayersTab, primary: true, sheet: true },
   { id: 'history', label: 'History', icon: History, component: HistoryTab, primary: true },
-  { id: 'comments', label: 'Comments', icon: MessageSquareQuote, component: CommentsTab },
+  { id: 'comments', label: 'Comments', icon: MessageSquareQuote, component: CommentsTab, sheet: true },
   { id: 'find', label: 'Find', icon: Search, component: FindTab },
   { id: 'checks', label: 'Checks', icon: CheckCircle2, component: ChecksTab },
   { id: 'handoff', label: 'Hand to Code', icon: Send, component: HandoffTab },

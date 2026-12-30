@@ -12,6 +12,7 @@ import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { SidePanel } from './SidePanel';
+import { PANELS } from './panels/registry';
 import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
@@ -40,6 +41,8 @@ export function CodesignEditor({ id }: { id: string }) {
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
+  // Properties, Layers and Comments are a sheet over the canvas on a phone, so the selected thing stays in view.
+  const sheetOpen = panel !== null && Boolean(PANELS.find((p) => p.id === panel)?.sheet);
   const holdOther = useCallback((busy: boolean) => hold(busy), [hold]);
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
@@ -314,7 +317,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </div>
       ) : null}
       <div className="relative flex min-h-0 flex-1">
-        <div className={panel ? 'hidden min-h-0 flex-1 md:flex' : 'flex min-h-0 flex-1'}>
+        <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : 'flex min-h-0 flex-1'}>
         <Canvas
           design={design}
           pageId={page}
@@ -335,7 +338,7 @@ export function CodesignEditor({ id }: { id: string }) {
         />
         </div>
         {panel ? (
-          <div className="absolute inset-x-0 top-0 bottom-0 z-20 flex md:static md:z-auto">
+          <div className={sheetOpen ? 'absolute inset-x-0 bottom-0 z-20 flex h-[60%] md:static md:z-auto md:h-auto' : 'absolute inset-x-0 top-0 bottom-0 z-20 flex md:static md:z-auto'}>
             <SidePanel
               design={design}
               tab={panel}

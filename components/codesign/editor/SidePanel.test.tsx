@@ -70,4 +70,54 @@ describe('SidePanel tabs', () => {
     const row = host.querySelector('[role="tablist"]')!.parentElement!;
     expect(row.querySelector('button[aria-label="Close the panel"]')).not.toBeNull();
   });
+
+  it('opens Properties, Layers and Comments as a sheet with a handle, and other panels without one', () => {
+    render('properties');
+    expect(host.querySelector('aside')!.getAttribute('data-sheet')).toBe('true');
+    expect(host.querySelector('[data-sheet-handle]')).not.toBeNull();
+    act(() => root.render(<SidePanel design={buildSample(SAMPLES[1]!).design} tab="find" onTab={vi.fn()} board={null} selected={[]} measured={{}} select={vi.fn()} apply={vi.fn()} draft={vi.fn()} onClose={vi.fn()} />));
+    expect(host.querySelector('aside')!.getAttribute('data-sheet')).toBeNull();
+    expect(host.querySelector('[data-sheet-handle]')).toBeNull();
+  });
+
+  it('closes a sheet with Escape', () => {
+    const onClose = vi.fn();
+    const design = buildSample(SAMPLES[1]!).design;
+    act(() => root.render(<SidePanel design={design} tab="layers" onTab={vi.fn()} board={null} selected={[]} measured={{}} select={vi.fn()} apply={vi.fn()} draft={vi.fn()} onClose={onClose} />));
+    act(() => host.querySelector('aside')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes a sheet when it is dragged down by a good distance, and not for a small move', () => {
+    const onClose = vi.fn();
+    const design = buildSample(SAMPLES[1]!).design;
+    act(() => root.render(<SidePanel design={design} tab="comments" onTab={vi.fn()} board={null} selected={[]} measured={{}} select={vi.fn()} apply={vi.fn()} draft={vi.fn()} onClose={onClose} />));
+    const handle = host.querySelector('[data-sheet-handle]')!;
+    act(() => { handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 300 })); });
+    act(() => { handle.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientY: 310 })); });
+    act(() => { handle.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 310 })); });
+    expect(onClose).not.toHaveBeenCalled();
+    act(() => { handle.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientY: 300 })); });
+    act(() => { handle.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientY: 380 })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('moves focus into a sheet when it opens on a phone, and gives it back when it closes', () => {
+    const realMatch = window.matchMedia;
+    window.matchMedia = ((q: string) => ({ matches: q.includes('767'), media: q, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}, onchange: null, dispatchEvent: () => false })) as unknown as typeof window.matchMedia;
+    try {
+      const opener = document.createElement('button');
+      document.body.appendChild(opener);
+      opener.focus();
+      const design = buildSample(SAMPLES[1]!).design;
+      act(() => root.render(<SidePanel design={design} tab="properties" onTab={vi.fn()} board={null} selected={[]} measured={{}} select={vi.fn()} apply={vi.fn()} draft={vi.fn()} onClose={vi.fn()} />));
+      expect(document.activeElement).toBe(host.querySelector('aside'));
+      act(() => root.unmount());
+      root = createRoot(host);
+      expect(document.activeElement).toBe(opener);
+      opener.remove();
+    } finally {
+      window.matchMedia = realMatch;
+    }
+  });
 });

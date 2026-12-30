@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 import type { BoxReport } from '@/lib/codesign/preview';
 import type { Design, DesignOp } from '@/lib/codesign/types';
@@ -34,6 +34,24 @@ export function SidePanel(props: Props) {
   const rest = PANELS.filter((p) => !p.primary);
   const [menu, setMenu] = useState(false);
   const moreRef = useRef<HTMLButtonElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const dragFrom = useRef<number | null>(null);
+  const sheet = current.sheet === true;
+  // On a phone a sheet takes focus when it opens, and gives it back to whatever opened it when it closes.
+  useEffect(() => {
+    if (!sheet || typeof window === 'undefined' || typeof window.matchMedia !== 'function' || !window.matchMedia('(max-width: 767px)').matches) return;
+    const opener = document.activeElement as HTMLElement | null;
+    asideRef.current?.focus();
+    return () => {
+      if (opener && document.contains(opener)) opener.focus();
+    };
+  }, [sheet]);
+  // A swipe down on the handle of about 60 px or more closes the sheet.
+  const dragEnd = (e: PointerEvent<HTMLDivElement>) => {
+    const from = dragFrom.current;
+    dragFrom.current = null;
+    if (from !== null && e.clientY - from > 60) props.onClose();
+  };
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const shared: PanelProps = {
     design: props.design,
@@ -57,7 +75,26 @@ export function SidePanel(props: Props) {
     tabRefs.current[next]?.focus();
   };
   return (
-    <aside aria-label="Design panel" className="flex h-full min-h-0 w-full flex-col border-l border-ink-800 bg-ink-900 md:w-[340px]">
+    <aside
+      ref={asideRef}
+      aria-label="Design panel"
+      data-sheet={sheet ? 'true' : undefined}
+      tabIndex={sheet ? -1 : undefined}
+      onKeyDown={(e) => { if (sheet && e.key === 'Escape') props.onClose(); }}
+      className={`flex h-full min-h-0 w-full flex-col bg-ink-900 md:w-[340px] md:border-l md:border-ink-800 ${sheet ? 'rounded-t-xl border-t border-ink-700 shadow-2xl focus:outline-none' : 'border-l border-ink-800'}`}
+    >
+      {sheet ? (
+        <div
+          data-sheet-handle
+          role="presentation"
+          onPointerDown={(e) => { dragFrom.current = e.clientY; }}
+          onPointerUp={dragEnd}
+          onPointerCancel={() => { dragFrom.current = null; }}
+          className="flex h-6 shrink-0 touch-none cursor-grab items-center justify-center md:hidden"
+        >
+          <span aria-hidden className="h-1.5 w-10 rounded-full bg-ink-600" />
+        </div>
+      ) : null}
       <div className="flex items-center gap-1 border-b border-ink-800 px-2 py-1">
         <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 items-center gap-1">
           {primary.map((t, index) => {

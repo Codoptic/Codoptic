@@ -31,4 +31,6 @@ export interface PanelDef {
   component: ComponentType<PanelProps>;
   /** Shown as a tab in the panel's row. The others sit behind the More menu, with their names. */
   primary?: boolean;
+  /** On a phone (under 768 px) it opens as a bottom sheet over the canvas, so the selected thing stays in view. */
+  sheet?: boolean;
 }
