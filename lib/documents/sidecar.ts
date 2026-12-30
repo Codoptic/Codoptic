@@ -14,16 +14,18 @@ export type SidecarKind = 'model' | 'looks';
 const within = (child: string, parent: string) => child === parent || child.startsWith(parent + path.sep);
 
 /**
- * The documents state folder. Under test it must never be inside the real home folder: a test that forgets to set
- * CODOPTIC_STATE_DIR fails here instead of writing into the owner's files (this happened on 30 Dec 2026, about 90 files).
+ * The documents state folder. CODOPTIC_STATE_DIR when a script or test sets it; otherwise the app's default folder,
+ * but only inside the Next.js server (NEXT_RUNTIME is replaced with 'nodejs' by the build, and instrumentation.ts
+ * checks the same mark). Any other process gets an error that names the variable, so a script cannot write into
+ * the owner's home folder by accident (30 Dec 2026, about 90 files; 31 Dec 2026, 21 files from a one-off script).
  */
 export function stateRoot(): string {
-  const base = process.env.CODOPTIC_STATE_DIR || path.join(os.homedir(), '.codoptic');
-  const root = path.join(base, 'documents');
-  if (process.env.VITEST && within(path.resolve(root), path.resolve(os.homedir())) && !within(path.resolve(root), path.resolve(os.tmpdir()))) {
-    throw new Error(`A test would write document state into the real home folder (${root}). Set CODOPTIC_STATE_DIR to a temporary folder.`);
+  const configured = process.env.CODOPTIC_STATE_DIR;
+  if (configured) return path.join(configured, 'documents');
+  if (process.env.NEXT_RUNTIME !== 'nodejs') {
+    throw new Error('The document engine needs a state folder: set CODOPTIC_STATE_DIR to a temporary folder (only the Codoptic server uses ~/.codoptic by default).');
   }
-  return root;
+  return path.join(os.homedir(), '.codoptic', 'documents');
 }
 
 /** The state file for one document, named by a hash of its full path, so two files with one name do not share it. */

@@ -17,9 +17,9 @@ describe('where the document state lives', () => {
     expect(stateRoot()).toBe(path.join('/tmp/state-for-test', 'documents'));
   });
 
-  it('refuses to pick the real home folder when no state folder is set under test', () => {
+  it('refuses to pick the real home folder when no state folder is set under test (the error names the variable)', () => {
     delete process.env.CODOPTIC_STATE_DIR;
-    expect(() => stateRoot()).toThrow(/real home/);
+    expect(() => stateRoot()).toThrow(/CODOPTIC_STATE_DIR/);
   });
 });
 
