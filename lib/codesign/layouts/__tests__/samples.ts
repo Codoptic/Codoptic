@@ -6,6 +6,7 @@
  */
 import { capacityAt, MAX_STEPS } from '../scale';
 import type { Content, Layout, SlotSpec, TextSlot } from '../types';
+import { posterSample } from './samples-posters';
 
 export type Variant = 'short' | 'typical' | 'limit' | 'over1' | 'over2';
 export type Scenario = 'farm' | 'bakery' | 'festival' | 'savings' | 'bike';
@@ -589,6 +590,8 @@ export function scenarioFor(layoutId: string): Scenario {
 
 /** Content for every slot of a layout, at one length. Optional slots are included only when `withOptional` is set. */
 export function sampleContent(layout: Layout, variant: Variant = 'typical', withOptional = true, withPicture = true, scenario: Scenario = scenarioFor(layout.id)): Content {
+  const own = posterSample(layout, variant, withOptional, withPicture);
+  if (own) return own;
   const out: Content = {};
   for (const slot of layout.slots as SlotSpec[]) {
     if (!slot.required && !withOptional) continue;
