@@ -20,7 +20,7 @@ import { RefusedWork } from './refusedWork';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
-import { ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
+import { LONG_WORK_TURNS, ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
 import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
@@ -742,7 +742,7 @@ export class CodeAgentLoop {
    */
   /** Opens a helper's own journal once it has worked as long as a run that becomes a mission. */
   private async openHelperJournal(ctx: CodeAgentContext, turnsUsed: number): Promise<void> {
-    if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= 8)) return;
+    if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= LONG_WORK_TURNS)) return;
     // Execute, Test and Revalidate need a command this helper ran. A helper that cannot run one would be held forever.
     if (ctx.allowedToolNames && !ctx.allowedToolNames.has('run_command')) return;
     let opened = false;
