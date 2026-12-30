@@ -34,7 +34,7 @@ function inline(nodes: PhrasingContent[]): string {
       }
       // A details summary is bold, and the body after it is set apart from it.
       default:
-        if ((node as { data?: { hName?: unknown } }).data?.hName === 'summary') return `<strong>${inline(node.children)}</strong> `;
+        if ((node as { data?: { hName?: unknown } }).data?.hName === 'summary') return `<strong>${inline((node as { children: PhrasingContent[] }).children)}</strong> `;
         return 'children' in node ? inline(node.children) : '';
     }
   }).join('');

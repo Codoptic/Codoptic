@@ -50,7 +50,7 @@ export function parseMarkdown(source: string): Root {
     }
     const root: Root = { type: 'root', children };
     transformHtml(root, false);
-    wrapDetails(root);
+    wrapDetails(root as unknown as Element);
     return root;
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
@@ -60,26 +60,29 @@ export function parseMarkdown(source: string): Root {
 const DETAILS_BLOCKS = new Set(['details', 'summary']);
 
 /** The text of a details or summary element is wrapped in paragraphs, as a block is, so every converter reads all of it. */
-function wrapDetails(node: Nodes): void {
-  if (!('children' in node) || !node.children) return;
-  for (const child of node.children) wrapDetails(child as Nodes);
+interface Element { type: string; data?: { hName?: unknown }; children?: Element[] }
+
+/** The allow-listed html elements are not in the mdast types, so they are read here as plain nodes. */
+function wrapDetails(node: Element): void {
+  if (!node.children) return;
+  for (const child of node.children) wrapDetails(child);
   if (node.type !== 'htmlElement' || !DETAILS_BLOCKS.has(String(node.data?.hName))) return;
-  const out: RootContent[] = [];
-  let run: PhrasingContent[] = [];
+  const out: Element[] = [];
+  let run: Element[] = [];
   const flush = () => {
     if (run.length) out.push({ type: 'paragraph', children: run });
     run = [];
   };
-  for (const child of node.children as Array<RootContent | PhrasingContent>) {
+  for (const child of node.children) {
     const inline = child.type === 'text' || child.type === 'break' || (child.type === 'htmlElement' && !DETAILS_BLOCKS.has(String(child.data?.hName)));
-    if (inline) run.push(child as PhrasingContent);
+    if (inline) run.push(child);
     else {
       flush();
-      out.push(child as RootContent);
+      out.push(child);
     }
   }
   flush();
-  (node as { children: RootContent[] }).children = out;
+  node.children = out;
 }
 
 /** References become ordinary links and footnotes become words, so nothing written is dropped when drawn. */
