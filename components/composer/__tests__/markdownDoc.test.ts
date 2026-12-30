@@ -48,3 +48,15 @@ describe('what the editor makes', () => {
     expect(docToMarkdown(doc({ type: 'codeBlock', attrs: { language: null }, content: [text('```\nx')] }, p()))).toBe('````\n```\nx\n````');
   });
 });
+
+describe('mention chips in the sent message', () => {
+  const chip = (label: string, path: string) => doc(p(text('see '), { type: 'mention', attrs: { label, path } }));
+
+  it('writes a path with a space as a link that still reaches the file', () => {
+    expect(docToMarkdown(chip('page.tsx', 'app/my dir/page.tsx'))).toBe('see [page.tsx](app/my%20dir/page.tsx)');
+  });
+
+  it('keeps a bracket in the label and a parenthesis in the path from ending the link early', () => {
+    expect(docToMarkdown(chip('a]b', 'x)y.ts'))).toBe('see [a\\]b](x%29y.ts)');
+  });
+});
