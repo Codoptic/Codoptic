@@ -9,47 +9,13 @@
  */
 import type { Block, Cell, DocumentModel, Page, Sheet, SheetColumn } from './model';
 import { THEME_NAMES, type ThemeName } from './themes';
+import { clean, isObject, linesOf, paragraphsOf, partyLines, textBlock, type Loose, type RecipeResult } from './recipeFields';
+import { formRecipe } from './recipeForms';
 
-export const RECIPES = ['letter', 'brief', 'report', 'budget'] as const;
+export { clean };
+export type { RecipeResult };
+export const RECIPES = ['letter', 'brief', 'report', 'budget', 'minutes', 'invoice', 'quote', 'plan'] as const;
 export type RecipeName = (typeof RECIPES)[number];
-export type RecipeResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };
-
-type Loose = Record<string, unknown>;
-const isObject = (v: unknown): v is Loose => typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/** A placeholder is a bracketed or unfinished word, which is never shown to the person. */
-const PLACEHOLDER = /^\s*(?:[[<{].*[\]>}]|tbc|tba|tbd|xx+|n\/a|\?+)\s*$/i;
-
-/** Text from a field: trimmed, and empty when it is missing, not text, or a placeholder. */
-export function clean(value: unknown): string {
-  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
-  if (typeof value !== 'string') return '';
-  const text = value.replace(/\s+/g, ' ').trim();
-  return PLACEHOLDER.test(text) ? '' : text;
-}
-
-/** Lines from a field that may be text (one line per line break), a list, or an object of named lines. */
-function linesOf(value: unknown): string[] {
-  if (Array.isArray(value)) return value.flatMap(linesOf);
-  if (typeof value === 'string') return value.split(/\r?\n/).map(clean).filter(Boolean);
-  return [];
-}
-
-/** Sender or recipient: an object with a name, role, organisation and address, or plain text lines. */
-function partyLines(value: unknown, keys: string[]): string[] {
-  if (Array.isArray(value)) return value.flatMap((item) => partyLines(item, keys));
-  if (!isObject(value)) return linesOf(value);
-  return keys.flatMap((k) => linesOf(value[k]));
-}
-
-/** A paragraph list: text items, and any stray word that is not text is dropped. */
-function paragraphsOf(value: unknown): string[] {
-  if (typeof value === 'string') return linesOf(value);
-  if (!Array.isArray(value)) return [];
-  return value.map((item) => (isObject(item) ? clean(item.text) : clean(item))).filter(Boolean);
-}
-
-const textBlock = (text: string): Block => ({ type: 'text', text });
 
 function letterRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const errors: string[] = [];
@@ -212,5 +178,6 @@ export function recipeToDocument(input: unknown): RecipeResult {
   if (name === 'brief') return briefRecipe(input, theme);
   if (name === 'report') return reportRecipe(input, theme);
   if (name === 'budget') return budgetRecipe(input, theme);
+  if (name === 'minutes' || name === 'invoice' || name === 'quote' || name === 'plan') return formRecipe(name, input, theme);
   return { ok: false, errors: [`recipe must be one of ${RECIPES.join(', ')}`] };
 }
