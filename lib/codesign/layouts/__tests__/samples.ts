@@ -112,6 +112,11 @@ function textFor(slot: TextSlot | { name: string; max: number }, variant: Varian
 
 const NUMBERS: Record<string, Array<{ value: string; label: string }>> = {
   figure: [{ value: '14', label: 'paying farms' }],
+  kpis: [{ value: '1,240', label: 'sensors live' }, { value: '96%', label: 'readings on time' }, { value: '38', label: 'trial sites' }, { value: '4.6', label: 'average rating' }],
+  rows: [{ value: '$12', label: 'Seedling tray' }, { value: '$18', label: 'Herb bundle' }, { value: '$24', label: 'Salad mix' }, { value: '$31', label: 'Family box' }, { value: '$9', label: 'Wild rice' }],
+  left_rows: [{ value: '$6', label: 'Espresso' }, { value: '$7', label: 'Flat white' }, { value: '$8', label: 'Cocoa' }],
+  right_rows: [{ value: '$5', label: 'Lemon tart' }, { value: '$9', label: 'Seed loaf' }, { value: '$11', label: 'Fruit cake' }],
+  questions: [{ value: 'Who can join the trial?', label: 'Any grower with a field of at least one acre.' }, { value: 'Do I need a contract?', label: 'No. Each month is billed on its own.' }, { value: 'Is my data shared?', label: 'Only with you, unless you invite a partner.' }],
   figures: [{ value: '2.4m', label: 'raised to date' }, { value: '38', label: 'trial sites' }, { value: '91%', label: 'kept after a year' }],
   steps: [{ value: 'Mar', label: 'Pilot in six valleys' }, { value: 'Jun', label: 'First paid contracts' }, { value: 'Sep', label: 'Field team of five' }, { value: 'Dec', label: 'Second product line' }],
   people: [{ value: 'Harper Lynd', label: 'Chief executive' }, { value: 'Noor Ellery', label: 'Head of field work' }, { value: 'Tom Adair', label: 'Engineering lead' }],
@@ -125,6 +130,9 @@ const ITEMS: Record<string, string[]> = {
   next: ['Sign the pilot agreement', 'Choose three sites this month', 'Meet the field team in April'],
   items: ['Sensors installed', 'Calls answered', 'Invoices paid', 'Visits booked'],
   bullets: ['A clear first step', 'Real numbers from the trial', 'A date to decide by'],
+  tabs: ['Home', 'Visits', 'Account', 'Help'],
+  alerts: ['Stock below threshold at three sites', 'Two sensors reported no reading today', 'One invoice is past its due date'],
+  features: ['Live moisture', 'Clear alerts', 'Simple setup', 'Shared reports'],
 };
 
 function listFor(slot: { name: string; items: [number, number]; max: number }, variant: Variant): string[] {
