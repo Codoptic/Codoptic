@@ -15,7 +15,7 @@ vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ conne
 
 import { linkStatus } from '@/lib/browser-bridge/bridge';
 import { pickDriver } from '@/lib/browser-bridge/session';
-import { proxy } from '../../../../../../proxy';
+import { proxy } from '@/proxy';
 import { APPROVAL_COOKIE, getApprovalNonce } from '@/lib/security/approvalAuthority';
 import { API_TOKEN_HEADER, getApiToken } from '@/lib/security/apiToken';
 import { rememberPreview, forgetPreview } from '@/lib/code-space/pointing/preview';

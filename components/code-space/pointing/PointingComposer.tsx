@@ -95,7 +95,8 @@ export function usePointingDraft(sessionId: string | undefined) {
   };
   /** Opens the app's address in a tab Codoptic may use. The person still presses Point to start on it. */
   const openPreview = async () => {
-    const opened = await post<{ ok?: boolean; host?: string; error?: string }>({ do: 'open' }).catch(() => ({ error: 'Codoptic could not reach the browser. Try again.' }));
+    type Opened = { ok?: boolean; host?: string; error?: string };
+    const opened = await post<Opened>({ do: 'open' }).catch((): Opened => ({ error: 'Codoptic could not reach the browser. Try again.' }));
     if (opened.error || !opened.ok) return setNotice(opened.error ?? 'The browser did not open the preview.');
     setOrigin(null);
     setNotice(`Opened ${opened.host} in a Codoptic tab. Press Point at the preview to start.`);
