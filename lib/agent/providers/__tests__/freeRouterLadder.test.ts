@@ -227,3 +227,30 @@ describe('pictures are read once and the run stays on the strong model', () => {
     expect(requests.at(-1)!.text).toContain('image_url');
   });
 });
+
+describe('a rung the gateway does not have is not asked again on every turn', () => {
+  it('skips the 404 rung for the next hour, then asks it once more', async () => {
+    vi.useFakeTimers();
+    try {
+      const { p, seen } = provider((model) =>
+        model === FREE_ROUTER_PREFERRED_MODEL ? json(404, { error: { message: 'model not found' } }) : ok(model),
+      );
+      const turn = () => p.chat({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }] });
+      await turn();
+      expect(seen.filter((m) => m === FREE_ROUTER_PREFERRED_MODEL)).toHaveLength(1);
+      seen.length = 0;
+      await turn();
+      expect(seen).not.toContain(FREE_ROUTER_PREFERRED_MODEL);
+      seen.length = 0;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      await turn();
+      expect(seen).not.toContain(FREE_ROUTER_PREFERRED_MODEL);
+      seen.length = 0;
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      await turn();
+      expect(seen).toContain(FREE_ROUTER_PREFERRED_MODEL);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
