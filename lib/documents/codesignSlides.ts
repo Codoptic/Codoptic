@@ -110,6 +110,27 @@ export function fitTitle(title: string): string {
   return out || title.slice(0, TITLE_MAX);
 }
 
+/** Thousands separators for a figure, so 7200 reads as 7,200. */
+const grouped = (n: number): string => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+
+/**
+ * One sentence that says what a chart shows, from its own figures. Used when the page gives no words, so the caption is never the
+ * page title repeated. Only the document's numbers are used.
+ */
+export function chartSentence(chart: Extract<Block, { type: 'chart' }>, unit?: string): string {
+  const values = chart.series[0]?.values ?? [];
+  const labels = chart.categories;
+  const fmt = (v: number): string => `${unit ?? ''}${grouped(v)}`;
+  if (chart.kind === 'line' && values.length >= 2) {
+    const first = values[0]!;
+    const last = values.at(-1)!;
+    return `${last >= first ? 'Rose' : 'Fell'} from ${fmt(first)} in ${labels[0] ?? ''} to ${fmt(last)} in ${labels.at(-1) ?? ''}.`;
+  }
+  if (values.length === 0) return '';
+  const top = values.indexOf(Math.max(...values));
+  return `${labels[top] ?? ''} is the largest at ${fmt(values[top]!)}.`;
+}
+
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
 function slidePlans(page: Page, index: number, deckTitle: string, picture?: string, currency?: string): Plan[] {
   const blocks = page.blocks;
@@ -120,20 +141,24 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   // The words a generic layout can carry: the title when it was cut, the text blocks, then the list items, so nothing is lost.
   const words = [...(title === fullTitle ? [] : [fullTitle]), ...texts(blocks), ...(list?.items ?? [])];
   // A chart layout takes three to eight points. A chart with fewer keeps its figures as words, and the reply says so.
+  const stat = first(blocks, 'stat');
+  // A stat is kept as words too, so a generic layout still shows its figure when no figure layout takes its label.
+  if (stat) words.push(`${stat.value} ${stat.label}`);
   const small = first(blocks, 'chart');
   if (small && small.series[0] && small.categories.length < 3) words.push(...small.categories.map((c, i) => `${c}: ${small.series[0]!.values[i] ?? ''}`));
   const table = first(blocks, 'table');
   const chart = first(blocks, 'chart');
   // A chart of money keeps the document's currency sign, so its values read as the table's do ($7,200).
   const unit = chart && isMoney(chart, page) ? currency : undefined;
-  const stat = first(blocks, 'stat');
   const quote = first(blocks, 'quote');
   const plans: Plan[] = [];
-  if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
+  // The cover's subtitle never repeats the full title, which is only in the words when it was cut to fit.
+  const coverWords = words.filter((w) => w !== fullTitle);
+  if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: coverWords[0] ?? '', meta: coverWords[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
-  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? title, source: '' } });
+  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
-  if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by), name: quote.by, role: '' } });
+  if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by.split(',')[0]!), name: quote.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
   plans.push({ layout: 'slide-colour-edge', content: { kicker: '', title, lead: words.join('\n'), meta: '' } });
@@ -146,10 +171,12 @@ interface Part { page: Page; i: number; continued: boolean }
 
 /** Most rows one table slide holds at 14 points or more. A table with more is cut into the fewest slides that keep each at most this many, evenly. */
 export const TABLE_ROWS_PER_SLIDE = 10;
+/** Most rows when the title runs to two lines (more than TITLE_MAX characters): the taller title leaves less room for rows. */
+export const TABLE_ROWS_TWO_LINE_TITLE = 8;
 
 /** Table chunks: a table of n rows is cut into the fewest chunks that keep each at most TABLE_ROWS_PER_SLIDE rows, evenly. */
-function chunkRows<T>(rows: T[]): T[][] {
-  const n = Math.ceil(rows.length / TABLE_ROWS_PER_SLIDE);
+function chunkRows<T>(rows: T[], limit = TABLE_ROWS_PER_SLIDE): T[][] {
+  const n = Math.ceil(rows.length / limit);
   const size = Math.ceil(rows.length / n);
   const out: T[][] = [];
   for (let k = 0; k < rows.length; k += size) out.push(rows.slice(k, k + size));
@@ -173,14 +200,15 @@ function splitPage(page: Page, index: number): Part[] {
   for (const p of pages) {
     const table = first(p.page.blocks, 'table');
     const withoutTable = p.page.blocks.filter((b) => b !== table);
-    if (!table || (table.rows.length >= 2 && table.rows.length <= TABLE_ROWS_PER_SLIDE)) { out.push({ page: p.page, i: index, continued: p.continued }); continue; }
+    const limit = (p.page.title?.length ?? 0) > TITLE_MAX ? TABLE_ROWS_TWO_LINE_TITLE : TABLE_ROWS_PER_SLIDE;
+    if (!table || (table.rows.length >= 2 && table.rows.length <= limit)) { out.push({ page: p.page, i: index, continued: p.continued }); continue; }
     if (table.rows.length === 1) {
       const row = table.rows[0]!;
       const items = table.header.map((h, k) => `${h}: ${row[k] ?? ''}`);
       out.push({ page: { ...p.page, blocks: [...withoutTable, { type: 'bullets', items }] }, i: index, continued: p.continued });
       continue;
     }
-    chunkRows(table.rows).forEach((chunk, k) => {
+    chunkRows(table.rows, limit).forEach((chunk, k) => {
       const blocks = k === 0 ? [...withoutTable, { ...table, rows: chunk }] : [{ ...table, rows: chunk }];
       out.push({ page: { title: p.page.title, blocks }, i: index, continued: p.continued || k > 0 });
     });
