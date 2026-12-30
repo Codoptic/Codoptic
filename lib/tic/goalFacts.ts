@@ -66,11 +66,31 @@ async function textOf(folder: string, relative: string): Promise<string | null> 
   return readFile(full, 'utf8').catch(() => null);
 }
 
-/** The amounts a file states as its total: the first "Total" line with a dollar figure. */
+/**
+ * Every amount a line states, with or without cents. On 31 Dec 2026 a report with twelve wrong months was called done because its
+ * ledgers held whole amounts ("Total: 1368") and only amounts with cents were compared.
+ */
+function amountsIn(line: string): number[] {
+  return [...line.matchAll(/(?<![\w.])\$?(\d[\d,]*(?:\.\d+)?)(?![\w])/gu)].map((match) => Number(match[1]!.replace(/,/gu, ''))).filter(Number.isFinite);
+}
+
+/** The amount on a line that names it: one with cents when there is one ("Total for 3 items: $45.00"), else the last number. */
+function amountOf(line: string): number | null {
+  const cents = line.match(/\$?(\d[\d,]*\.\d{2})(?!\d)/u)?.[1];
+  return cents ? Number(cents.replace(/,/gu, '')) : amountsIn(line).at(-1) ?? null;
+}
+
+/** The amount of a table row, as it is written: one with cents when there is one, else the first number after its name. */
+function rowAmount(cells: string): string | null {
+  return cells.match(/\d[\d,]*\.\d{2}(?!\d)/u)?.[0] ?? cells.match(/(?<![\w.])\d[\d,]*(?:\.\d+)?(?!\w)/u)?.[0] ?? null;
+}
+
+const same = (a: number, b: number) => Math.abs(a - b) <= 0.005;
+
+/** The amount a file states as its total: the first "Total" line with a figure. */
 function totalOf(body: string): number | null {
-  const line = body.split('\n').find((item) => /\btotal\b/iu.test(item) && /\$?\d[\d,]*\.\d{2}/u.test(item) && !/grand total/iu.test(item));
-  const amount = line?.match(/\$?(\d[\d,]*\.\d{2})/u)?.[1];
-  return amount ? Number(amount.replace(/,/gu, '')) : null;
+  const line = body.split('\n').find((item) => /\btotal\b/iu.test(item) && !/grand total/iu.test(item) && amountOf(item) !== null);
+  return line === undefined ? null : amountOf(line);
 }
 
 /** Things that are one file each. Rows, ideas and points are inside a file, so a folder's files say nothing about them. */
@@ -214,10 +234,10 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
       for (const [file, body] of bodies) {
         const line = body.split('\n').find((item) => /grand total/iu.test(item));
         if (!line) continue;
-        const stated = line.match(/(\d[\d,]*\.\d{2})/u)?.[1];
-        const statedValue = stated ? Number(stated.replace(/,/gu, '')) : null;
+        const stated = rowAmount(line);
         quotes.push(`${file}: ${line.trim()}`);
-        if (statedValue === null || Math.abs(statedValue - sum) > 0.005) {
+        // Another column (how many ledgers) may stand beside the amount, so the row is right when any of its numbers is the sum.
+        if (!amountsIn(line).some((amount) => same(amount, sum))) {
           problems.push(`The grand total in ${file} is ${stated ?? 'missing'}, but the totals in ${dir} add up to ${sum.toFixed(2)}.`);
         }
       }
@@ -243,17 +263,18 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
           byMonth.set(month.toLowerCase(), Math.round(((byMonth.get(month.toLowerCase()) ?? 0) + total) * 100) / 100);
         }
         if (!byMonth.size) continue;
-        const rows = new Map<string, { text: string; value: number }>();
+        const rows = new Map<string, { text: string; value: string; all: number[] }>();
         for (const line of reportBody.split('\n')) {
-          const row = line.match(/^\|\s*\**([A-Za-z]+)\b[^|]*\|\s*\**\$?(\d[\d,]*\.\d{2})\**\s*\|/u);
-          if (row && byMonth.has(row[1]!.toLowerCase())) rows.set(row[1]!.toLowerCase(), { text: line.trim(), value: Number(row[2]!.replace(/,/gu, '')) });
+          const row = line.match(/^\|\s*\**([A-Za-z]+)\b[^|]*\|(.*)$/u);
+          const value = row ? rowAmount(row[2]!) : null;
+          if (row && value !== null && byMonth.has(row[1]!.toLowerCase())) rows.set(row[1]!.toLowerCase(), { text: line.trim(), value, all: amountsIn(row[2]!) });
         }
         for (const [month, sum] of byMonth) {
           const row = rows.get(month);
           const shown = month.charAt(0).toUpperCase() + month.slice(1);
           if (!row) { problems.push(`${reportName} has no row for ${shown}, but ${dir} has ledgers for it.`); continue; }
           quotes.push(`${reportName}: ${row.text}`);
-          if (Math.abs(row.value - sum) > 0.005) problems.push(`${reportName} gives ${row.value.toFixed(2)} for ${shown}, but the ${dir} ledgers for ${shown} add up to ${sum.toFixed(2)}.`);
+          if (!row.all.some((amount) => same(amount, sum))) problems.push(`${reportName} gives ${row.value} for ${shown}, but the ${dir} ledgers for ${shown} add up to ${sum.toFixed(2)}.`);
         }
       }
     }

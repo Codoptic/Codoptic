@@ -141,6 +141,20 @@ describe('a counted file the goal names is an example, not the report', () => {
     expect((await checkFacts(GOAL, folder)).problems.join(' ')).toContain('trial/report.md gives 301.25 for January');
   });
 
+  it('whole amounts are compared too, and an extra column is not taken for the total', async () => {
+    const write = (january: string, grand: string) => writeFile(path.join(folder, 'trial', 'report.md'), `| Month | Total | Ledgers |\n|---|---|---|\n| January | ${january} | 2 |\n| February | 666 | 1 |\n| **Grand total** | **${grand}** | 3 |\n`);
+    await mkdir(path.join(folder, 'trial', 'ledgers'), { recursive: true });
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-001.txt'), 'Month: January\nItem: 123\nItem: 456\nItem: 789\nTotal: 1368');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-002.txt'), 'Month: January\nItem: 777\nItem: 888\nItem: 999\nTotal: 2664');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-003.txt'), 'Month: February\nItem: 111\nItem: 222\nItem: 333\nTotal: 666');
+    await write('4,032', '4698');
+    expect((await checkFacts(GOAL, folder)).problems).toEqual([]);
+    await write('4,132', '4798');
+    const wrong = (await checkFacts(GOAL, folder)).problems.join(' ');
+    expect(wrong).toContain('for January');
+    expect(wrong).toContain('add up to 4698.00');
+  });
+
   it('a last line asked of one of two named files holds when one of them has it', async () => {
     await writeFile(path.join(folder, 'trial', 'plan.md'), 'A plan\n');
     await writeFile(path.join(folder, 'trial', 'list.md'), 'One\nTotal: 40\n');
