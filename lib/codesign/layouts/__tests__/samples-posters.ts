@@ -38,7 +38,6 @@ const TEXTS: Record<string, Texts> = {
   'poster-drawing': {
     kicker: ['Lantern Fair'],
     title: ['Three nights, one river', 'Three nights'],
-    motif: ['sun', 'stack', 'plant', 'wheel'],
     lead: ['Music, food and boats along the wharf, free to enter.', 'Music and food, free.'],
     foot: ['Harbour wharf, 19 to 21 September'],
   },

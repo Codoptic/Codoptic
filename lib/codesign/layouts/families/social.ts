@@ -149,7 +149,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       return root(c, [
         body('figure-block', figure, { gap: px(12), 'justify-content': 'flex-start' }),
         col('note-block', [note], 0),
-      ], { pad: padFor(c), justify: 'space-between' });
+      ], { pad: padFor(c), justify: 'center', gap: c.size.gutter * 1.5 });
     },
   }),
 
@@ -179,8 +179,8 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const details = col('details', [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('offer', 'heading'),
-        pill(c, 'ends-pill', c.text('ends', 'lead', { colour: colour('on-accent') })),
-        c.text('cta', 'lead', { colour: colour('accent') }),
+        c.text('ends', 'lead', { colour: colour('ink') }),
+        pill(c, 'cta-button', c.text('cta', 'heading', { colour: colour('on-accent') })),
       ], 18);
       const terms = c.text('terms', 'lead', { colour: colour('muted') });
       if (k === 'wide') {
@@ -210,10 +210,10 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         padding: px(c.size.gutter),
         'justify-content': 'center',
         'align-items': 'flex-start',
-        flex: k === 'wide' || k === 'square' ? '0 0 36%' : '1 1 0',
+        flex: k === 'wide' || k === 'square' ? '0 0 36%' : k === 'story' ? '1 1 0' : '1 1 0',
         'min-width': '0',
         ...(k === 'wide' ? { padding: px(c.size.margin) } : {}),
-      }), [c.text('day', 'figure', { colour: colour('on-accent') }), c.text('month', 'heading', { colour: colour('on-accent') })]);
+      }), [c.text('day', 'figure', { colour: colour('on-accent'), ...(k === 'story' ? { extra: { 'font-size': px(Math.round(c.size.h * 0.2)), 'line-height': '1' } } : {}) }), c.text('month', 'heading', { colour: colour('on-accent') })]);
       const detail = (icon: string, id: string, text: DesignElement | undefined) =>
         (text ? group(id, row(c.size.gutter * 0.5, { 'align-items': 'center' }), [posterIcon(`${id}-icon`, icon, { size: c.size.gutter * 1.2, colourName: 'accent' }), text]) : undefined);
       const info = col('info', [
@@ -221,11 +221,11 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         c.text('title', 'heading'),
         detail('map', 'place', c.text('place', 'lead', { colour: colour('muted') })),
         detail('hourglass', 'time', c.text('time', 'lead', { colour: colour('muted') })),
-      ], 18, { 'justify-content': k === 'wide' || k === 'square' ? 'center' : 'flex-end', flex: '1 1 0', 'min-width': '0', 'min-height': '0', ...(k === 'wide' ? { padding: `0 ${px(c.size.margin)}` } : {}) });
+      ], 18, { 'justify-content': k === 'wide' || k === 'square' ? 'center' : 'flex-start', flex: k === 'story' ? '0 0 auto' : '1 1 0', 'min-width': '0', 'min-height': '0', ...(k === 'wide' ? { padding: `0 ${px(c.size.margin)}` } : {}) });
       if (k === 'wide' || k === 'square') {
         return root(c, [dateBlock, info], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: k === 'wide' ? 0 : padFor(c) });
       }
-      return root(c, [dateBlock, info], { pad: padFor(c), justify: 'space-between', gap: c.size.gutter * 1.5 });
+      return root(c, [dateBlock, info], { pad: padFor(c), justify: 'flex-start', gap: c.size.gutter * 1.5 });
     },
   }),
 
@@ -270,12 +270,23 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const k = c.size.key;
+      if (k === 'wide') {
+        // Two columns: the tip large at the left, with the series and step above it; the progress and note at the right.
+        const tipSize = fitSize(String(c.content.tip ?? ''), c.size.w * 0.55 - c.size.margin * 2, c.size.h - c.size.margin * 2, c.scale.title.size, 1.08);
+        const left = col('tip-col', [
+          c.text('series', 'label', { colour: colour('accent') }),
+          c.text('tip', 'title', { extra: { 'font-size': px(tipSize), 'line-height': '1.08' } }),
+          c.text('step', 'label', { colour: colour('muted') }),
+        ], 22, { flex: '0 0 55%', 'justify-content': 'space-between', padding: `0 ${px(c.size.gutter)} 0 ${px(c.size.margin)}`, 'min-width': '0' });
+        const right = col('side-col', [progress(c), c.text('note', 'heading', { colour: colour('ink') })], 28, { flex: '1 1 0', 'justify-content': 'space-between', padding: `0 ${px(c.size.margin)} 0 0`, 'min-width': '0' });
+        return root(c, [left, right], { pad: [c.size.margin, 0], direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+      }
       const header = row(c.size.gutter, { 'justify-content': 'space-between', 'align-items': 'baseline' });
       const top = group('header', header, [
         c.text('series', 'label', { colour: colour('accent') }),
         c.text('step', 'label', { colour: colour('muted') }),
       ]);
-      const tip = body('tip', [c.text('tip', k === 'wide' ? 'heading' : 'title')], { 'justify-content': 'center' });
+      const tip = body('tip', [c.text('tip', 'title')], { 'justify-content': 'center' });
       const foot = col('foot', [progress(c), c.text('note', 'lead', { colour: colour('muted') })], 24);
       return root(c, [top, tip, foot], { pad: padFor(c), justify: 'space-between', gap: c.size.gutter });
     },

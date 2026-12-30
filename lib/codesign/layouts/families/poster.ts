@@ -8,9 +8,14 @@ import type { BuildCtx, Layout } from '../types';
 import type { DesignElement } from '../../types';
 import { frame, placeholder } from '../parts';
 import { fitSize, motif, posterIcon } from '../parts-posters';
-import { body, col, defineLayout, footer, root } from './common';
+import { body, col, defineLayout, footer, root, withStyle } from './common';
 
 const SIZES_POSTER = ['poster', 'poster-wide'] as const;
+
+/** The padding of a block on the wide poster. */
+function m2(c: BuildCtx): number {
+  return c.size.gutter * 0.9;
+}
 
 /** The size at which one unwrapped line fills `width`, capped at `cap` and never below 40 px. */
 function lineFit(text: unknown, width: number, cap: number): number {
@@ -112,6 +117,23 @@ export const POSTER_LAYOUTS: Layout[] = [
           posterIcon(`${id}-icon`, icon, { size: c.size.gutter * 1.8, colourName: ink }),
           ...kids,
         ]);
+      if (wide) {
+        // Two columns: the title large in a block at the left, the date, place and times in blocks stacked at the right.
+        const leftW = Math.round(c.size.w * 0.52);
+        const titleSize = fitSize(String(c.content.title ?? ''), leftW - m2(c) * 2, c.size.h * 0.55, c.scale.title.size, 1.05);
+        const titleBlock = group('title-block', stack(18, { background: colour('accent'), color: colour('on-accent'), padding: px(m2(c)), 'justify-content': 'space-between', 'min-height': '0', flex: '1 1 0' }), [
+          posterIcon('title-block-icon', 'ticket', { size: c.size.gutter * 1.8, colourName: 'on-accent' }),
+          c.text('title', 'title', { colour: colour('on-accent'), extra: { 'font-size': px(titleSize), 'line-height': '1.05' } }),
+        ]);
+        const stacked = [
+          block('date-block', 'accent-2', 'on-accent-2', 'hourglass', [c.text('date', 'title', { colour: colour('on-accent-2'), extra: { 'font-size': px(Math.min(c.scale.heading.size * 1.6, c.size.h * 0.12)), 'line-height': '1.05' } })]),
+          block('place-block', 'accent-3', 'on-accent-3', 'map', [c.text('place', 'heading', { colour: colour('on-accent-3') })]),
+          block('time-block', 'surface', 'ink', 'bell', [c.text('time', 'heading', { colour: colour('ink') })]),
+        ];
+        const side = group('side', stack(c.size.gutter * 0.5, { flex: '1 1 0', 'min-width': '0', 'min-height': '0' }), stacked);
+        const cta = pill(c, 'cta-button', c.text('cta', 'heading'));
+        return root(c, [c.text('kicker', 'label', { colour: colour('accent') }), group('grid', row(c.size.gutter * 0.5, { flex: '1 1 auto', 'min-height': '0' }), [titleBlock, side]), cta], { justify: 'space-between' });
+      }
       const title = block('title-block', 'accent', 'on-accent', 'ticket', [c.text('title', c.size.key === 'poster-wide' ? 'lead' : 'heading', { colour: colour('on-accent') })], { 'grid-column': '1 / span 2' });
       const date = block('date-block', 'accent-2', 'on-accent-2', 'hourglass', [c.text('date', 'heading', { colour: colour('on-accent-2') })]);
       const place = block('place-block', 'accent-3', 'on-accent-3', 'map', [c.text('place', 'body', { colour: colour('on-accent-3') })]);
@@ -130,24 +152,37 @@ export const POSTER_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'poster-drawing', family: 'poster', sizes: [...SIZES_POSTER], defaultSize: 'poster', density: 'open',
-    purpose: 'One large drawn illustration (sun and waves, stacked shapes, a plant or a bicycle wheel) with a title.',
+    purpose: 'One large drawn sun over waves that bleeds off the edge, with a title.',
     avoidWhen: 'The poster needs a real picture or more than two lines of details.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'title', required: true, hint: 'The title, up to 40 characters.', max: 40, role: 'title' },
-      { kind: 'text', name: 'motif', required: false, hint: 'The drawing: one of sun, stack, plant or wheel. Sun is the default.', max: 8, role: 'label' },
-      { kind: 'text', name: 'lead', required: false, hint: 'One line under the drawing, up to 90 characters.', max: 90, role: 'lead' },
+      { kind: 'text', name: 'lead', required: false, hint: 'One line under the title, up to 90 characters.', max: 90, role: 'lead' },
       { kind: 'text', name: 'foot', required: false, hint: 'Where and when, up to 80 characters.', max: 80, role: 'lead' },
     ],
     build(c) {
-      const wide = c.size.key === 'poster-wide';
-      const side = Math.round(Math.min(c.size.w - c.size.margin * 2, c.size.h * (wide ? 0.36 : 0.4)));
-      const art = motif('art', String(c.content.motif ?? 'sun'), side);
-      return root(c, [
-        col('head', [c.text('kicker', 'label', { colour: colour('accent') }), c.text('title', 'title')], 20),
-        body('drawing', [art, c.text('motif', 'label', { colour: colour('muted') }), c.text('lead', 'lead', { colour: colour('muted') })], { 'justify-content': 'center', gap: px(20), 'align-items': 'center' }),
-        footer('foot', c.text('foot', 'lead', { colour: colour('muted') }), undefined),
-      ], { justify: 'space-between' });
+      // The drawing is always the sun: no drawing name is an input, so no name can reach the page.
+      const m = c.size.margin;
+      const kicker = c.text('kicker', 'label', { colour: colour('accent') });
+      const lead = c.text('lead', 'lead', { colour: colour('muted') });
+      const foot = c.text('foot', 'lead', { colour: colour('muted') });
+      if (c.size.key === 'poster-wide') {
+        // Words in a column on the left, the drawing filling the right side and bleeding off the top, bottom and right.
+        const frameW = Math.round(c.size.w * 0.52);
+        const colW = c.size.w - frameW - m * 2;
+        const titleSize = fitSize(String(c.content.title ?? ''), colW, c.size.h * 0.42, c.scale.hero.size, 1);
+        const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
+        const art = withStyle(motif('art', 'sun', c.size.h), { 'flex-shrink': '0' });
+        const frame = group('drawing', { width: px(frameW), height: px(c.size.h), overflow: 'hidden', display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
+        const text = col('text', [kicker, title, lead, foot], 28, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'space-between', padding: `0 ${px(m * 0.6)} 0 ${px(m)}` });
+        return root(c, [text, frame], { pad: [m, 0], direction: 'row', justify: 'space-between', align: 'stretch', gap: m * 0.8 });
+      }
+      // Upright: the title at the top, the drawing bleeding off both sides across the middle, the words at the foot.
+      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - m * 2, c.size.h * 0.22, c.scale.hero.size, 1);
+      const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
+      const art = withStyle(motif('art', 'sun', c.size.w), { 'flex-shrink': '0' });
+      const frame = group('drawing', { height: px(Math.round(c.size.h * 0.44)), width: px(c.size.w), overflow: 'hidden', display: 'flex', 'align-items': 'flex-start', 'flex-shrink': '0', margin: `0 ${px(-m)}` }, [art]);
+      return root(c, [col('head', [kicker, title], 20), frame, col('foot-col', [lead, foot], 16)], { pad: [m, m], justify: 'space-between' });
     },
   }),
 
@@ -163,7 +198,27 @@ export const POSTER_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const m = c.size.margin;
-      const items = c.list('items', c.size.key === 'poster-wide' ? 'body' : 'heading', { colour: colour('ink') });
+      if (c.size.key === 'poster-wide') {
+        // Two columns: the programme title large on an accent panel at the left, the items large in rows at the right.
+        const panelW = Math.round(c.size.w * 0.4);
+        const titleSize = fitSize(String(c.content.title ?? ''), panelW - m * 2, c.size.h * 0.5, c.scale.hero.size, 1.02);
+        const panel = group('header', stack(28, { background: colour('accent'), padding: `${px(m)}`, 'justify-content': 'space-between', 'min-width': '0', width: px(panelW), 'flex-shrink': '0' }), [
+          c.text('kicker', 'label', { colour: colour('on-accent') }),
+          c.text('title', 'title', { colour: colour('on-accent'), extra: { 'font-size': px(titleSize), 'line-height': '1.02' } }),
+          c.text('foot', 'lead', { colour: colour('on-accent') }),
+        ]);
+        const wideItems = c.list('items', 'heading', { colour: colour('ink') });
+        const wideRows = wideItems.map((item, i) => group(`row-${i}`, row(c.size.gutter, {
+          background: colour(i % 2 === 0 ? 'surface' : 'paper'),
+          padding: `${px(c.size.gutter)} ${px(m)}`,
+          'align-items': 'baseline',
+          flex: '1 1 0',
+          'align-content': 'center',
+        }), [words(`num-${i}`, 'heading', String(i + 1).padStart(2, '0'), c.theme, c.scale, 0, { colour: colour('accent') }), item]));
+        const list = group('items', stack(0, { flex: '1 1 auto', 'min-width': '0', 'justify-content': 'center', padding: `${px(m)} 0` }), wideRows);
+        return root(c, [panel, list], { pad: 0, direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+      }
+      const items = c.list('items', 'heading', { colour: colour('ink') });
       const rows = items.map((item, i) => group(`row-${i}`, row(c.size.gutter, {
         background: colour(i % 2 === 0 ? 'surface' : 'paper'),
         padding: `${px(c.size.gutter * 0.7)} ${px(m)}`,
@@ -171,7 +226,7 @@ export const POSTER_LAYOUTS: Layout[] = [
       }), [words(`num-${i}`, 'heading', String(i + 1).padStart(2, '0'), c.theme, c.scale, 0, { colour: colour('accent') }), item]));
       const header = group('header', stack(18, { background: colour('accent'), padding: `${px(m)} ${px(m)}` }), [
         c.text('kicker', 'label', { colour: colour('on-accent') }),
-        c.text('title', c.size.key === 'poster-wide' ? 'lead' : 'heading', { colour: colour('on-accent') }),
+        c.text('title', 'heading', { colour: colour('on-accent') }),
       ]);
       const list = group('items', stack(0, { flex: '1 1 auto', 'justify-content': 'center' }), rows);
       return root(c, [
@@ -193,6 +248,20 @@ export const POSTER_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'lead', required: false, hint: 'One line on the band, up to 120 characters.', max: 120, role: 'lead' },
     ],
     build(c) {
+      if (c.size.key === 'poster-wide') {
+        // Two columns: the picture bleeds off the left, top and bottom; the title large on a calm band at the right.
+        const picW = Math.round(c.size.w * 0.56);
+        const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', picW, c.size.h);
+        const visual = group('visual', { width: px(picW), height: px(c.size.h), display: 'flex', 'flex-shrink': '0', overflow: 'hidden' }, [withStyle(pic, { 'flex-shrink': '0' })]);
+        const bandW = c.size.w - picW;
+        const titleSize = fitSize(String(c.content.title ?? ''), bandW - c.size.margin * 2, c.size.h * 0.5, c.scale.title.size, 1.05);
+        const band = group('band', stack(24, { background: colour('surface'), padding: px(c.size.margin), 'justify-content': 'center', flex: '1 1 0', 'min-width': '0' }), [
+          c.text('kicker', 'label', { colour: colour('accent') }),
+          c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1.05' } }),
+          c.text('lead', 'lead', { colour: colour('muted') }),
+        ]);
+        return root(c, [visual, band], { pad: 0, direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+      }
       const h = Math.round(c.size.h * 0.66);
       const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', c.size.w, h);
       const picBox = group('visual', { height: px(h), display: 'flex', 'flex-shrink': '0' }, [pic]);
