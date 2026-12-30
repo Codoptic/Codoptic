@@ -26,6 +26,13 @@ describe('invented facts: figures, dates and times', () => {
     expect(invented([board('b1', 'The problem', [el('e1', '40% of water is wasted')])], 'Our farms waste water')).toEqual(['40%']);
   });
 
+  it('a year the words do not give is a sample, but this year and a copyright line are not', () => {
+    const now = new Date().getFullYear();
+    expect(invented([board('b1', 'Cover', [el('e1', `Seed Round ${now - 2}`)])], 'A pitch deck')).toEqual([`${now - 2}`]);
+    expect(invented([board('b1', 'Cover', [el('e1', `Annual review ${now - 2}`)])], `Our ${now - 2} annual review`)).toEqual([]);
+    expect(invented([board('b1', 'Home', [el('e1', `Spring ${now}`), el('e2', '© 2019 Juniper')])], 'A landing page')).toEqual([]);
+  });
+
   it('a derived form of a given figure is not a sample', () => {
     expect(invented([board('b1', 'Home', [el('e1', '+6% deposits')])], 'Q3 deposits up 6%')).toEqual([]);
     expect(invented([board('b1', 'Home', [el('e1', 'Raised $2.4m')])], 'We raised 2.4 million')).toEqual([]);

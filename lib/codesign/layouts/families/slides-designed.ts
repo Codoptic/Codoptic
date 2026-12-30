@@ -9,10 +9,13 @@ import type { ChartData, Layout } from '../types';
 import { icon, sparkline } from '../parts';
 import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
+import { BODY_LINE, bodyHeight, bodySize, displayHeight, displaySize, linesOf } from './slide-fit';
 import type { DesignElement } from '../../types';
 
 const sizes = ['slide'] as const;
 const M = 64;
+/** Room kept free under each measured stack, so a line that wraps once more than estimated still stays on the slide. */
+const SLACK = 16;
 
 /** A container that closes up when all of its children are missing. */
 function region(id: string, style: Record<string, string>, children: Array<DesignElement | undefined | false | null>): DesignElement | undefined {
@@ -67,12 +70,12 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'caption', required: false, hint: 'A small caption under the word, up to 80 characters.', max: 80 },
     ],
     build(c) {
-      // The word is as large as the width allows (about 0.6 em a letter), or 62% of the height, whichever is smaller. It sits
+      // The word is as large as the width allows (at most 0.61 em a letter), or the free height, whichever is smaller. It sits
       // at the optical centre of the free height, so a short word fills the slide rather than hanging from the top.
       const word = String(c.content.word ?? '');
-      const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.6));
-      // The word's line is 1.12 em with the display padding, and the caption and kicker take about 80 px of the height.
-      const byHeight = Math.floor((c.size.h - 2 * M - 80) / 1.44);
+      const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.61));
+      // Drawn letters take up to 1.46 em of height in the tallest face, and the caption, the kicker and their gaps about 140 px.
+      const byHeight = Math.floor((c.size.h - 2 * M - 140) / 1.46);
       const size = Math.max(120, Math.min(480, byWidth, byHeight));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
@@ -236,10 +239,23 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'source', required: false, hint: 'Where the figures come from.', max: 60 },
     ],
     build(c) {
-      const chart = c.chart('chart', { id: 'chart', width: 720, height: 340, colours: [colour('chart-1')] });
+      // The chart takes the height the kicker, the title and the gaps leave, up to 340 px; the takeaway steps down until it
+      // fits beside the chart, so neither runs up over the title.
+      const W = c.size.w - 2 * c.size.margin;
+      const inner = c.size.h - 2 * c.size.margin;
+      const titleH = bodyHeight(String(c.content.title ?? ''), c.scale.heading.size, W);
+      const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE : 0;
+      const rowH = inner - SLACK - kickerH - titleH - 28 * ((c.has('kicker') ? 1 : 0) + 1);
+      // A bar chart draws 52 px under its bars for the value and the label, and a line chart about 42 px, so the drawing is that much shorter.
+      const under = (c.content.chart as ChartData | undefined)?.kind === 'line' ? 42 : 52;
+      const chart = c.chart('chart', { id: 'chart', width: 720, height: Math.max(160, Math.floor(Math.min(340, rowH)) - under), colours: [colour('chart-1')] });
+      const sideW = 360;
+      const sourceH = c.has('source') ? bodyHeight(String(c.content.source ?? ''), c.scale.small.size, sideW) : 0;
+      const sideGaps = c.has('source') ? 40 : 20;
+      const takeawaySize = bodySize(String(c.content.takeaway ?? ''), sideW, rowH - SLACK - 64 - sideGaps - sourceH, c.scale.lead.size);
       const side = region('side', { flex: '0 0 360px', display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', gap: px(20) }, [
         bar('side-rule', '64px', c.theme.weight.heavy),
-        c.text('takeaway', 'lead'),
+        c.text('takeaway', 'lead', { extra: { 'font-size': px(takeawaySize) } }),
         c.text('source', 'small', { colour: colour('muted') }),
       ]);
       return root(c, [
@@ -295,14 +311,27 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'list', name: 'after_items', required: true, hint: 'Two to four points for the second side, up to 60 characters each.', max: 60, items: [2, 4] },
     ],
     build(c) {
+      // Both halves take the same sizes: the role's own, or smaller when a long heading and four points would run off the slide.
+      const wide = c.size.w / 2 - 2 * M * 0.8;
+      const linesAt = (text: string, size: number) => Math.max(1, Math.ceil((text.length * size * 0.54) / wide));
+      const tall = (side: 'before' | 'after', f: number) => {
+        const head = c.has(`${side}_head`) ? String(c.content[`${side}_head`]) : '';
+        const items = (c.content[`${side}_items`] ?? []) as string[];
+        const h = c.scale.heading.size * f;
+        const l = c.scale.lead.size * f;
+        return 2 * M + 50 + (head ? linesAt(head, h) * h * c.scale.heading.line + 28 : 0) + items.reduce((sum, item) => sum + linesAt(item, l) * l * c.scale.lead.line, 0) + 20 * (items.length - 1);
+      };
+      let fit = 1;
+      while (fit > 0.68 && Math.max(tall('before', fit), tall('after', fit)) > c.size.h - 24) fit -= 0.04;
+      const sized = (role: 'heading' | 'lead') => (fit < 1 ? { extra: { 'font-size': px(Math.round(c.scale[role].size * fit)) } } : {});
       const half = (id: string, label: DesignElement | undefined, head: DesignElement | undefined, items: DesignElement[], bg: string, fg: string) =>
         region(id, { flex: '1 1 0', background: colour(bg), padding: `${px(M)} ${px(M * 0.8)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(28), 'min-width': '0' }, [
           inColour(label, colour(fg)),
           inColour(head, colour(fg)),
           group(`${id}-items`, { display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-evenly', flex: '1 1 auto', gap: px(20) }, items.map((i) => inColour(i, colour(fg))).filter((k): k is DesignElement => Boolean(k))),
         ]);
-      const before = half('before', c.text('before_label', 'label'), c.text('before_head', 'heading'), c.list('before_items', 'lead'), 'surface', 'ink');
-      const after = half('after', c.text('after_label', 'label'), c.text('after_head', 'heading'), c.list('after_items', 'lead'), 'accent', 'on-accent');
+      const before = half('before', c.text('before_label', 'label'), c.text('before_head', 'heading', sized('heading')), c.list('before_items', 'lead', sized('lead')), 'surface', 'ink');
+      const after = half('after', c.text('after_label', 'label'), c.text('after_head', 'heading', sized('heading')), c.list('after_items', 'lead', sized('lead')), 'accent', 'on-accent');
       return root(c, [region('split', { display: 'flex', 'flex-direction': 'row', flex: '1 1 auto', 'min-height': '0' }, [before, after])], { pad: 0, gap: 0, justify: 'flex-start' });
     },
   }),
@@ -319,6 +348,15 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'role', required: false, hint: 'Their role or place, up to 60 characters.', max: 60 },
     ],
     build(c) {
+      // The quote takes the height the badge and the name leave. Its size steps down until the quote fits that room.
+      const W = c.size.w - 2 * c.size.margin;
+      const inner = c.size.h - 2 * c.size.margin;
+      const whoW = W - 176 - 36;
+      const nameH = linesOf(String(c.content.name ?? ''), c.scale.heading.size, whoW) * c.scale.heading.size * BODY_LINE;
+      const roleH = linesOf(String(c.content.role ?? ''), c.scale.lead.size, whoW) * c.scale.lead.size * BODY_LINE;
+      const byH = Math.max(176, nameH + (c.has('role') ? 6 + roleH : 0));
+      const kickerH = c.has('kicker') ? linesOf(String(c.content.kicker ?? ''), c.scale.heading.size, W) * c.scale.heading.size * BODY_LINE + 48 : 0;
+      const quoteSize = displaySize(String(c.content.quote ?? ''), W, inner - byH - 48 - kickerH, c.scale.quote.size);
       const badge = region('badge', { width: px(176), height: px(176), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
         // The initials span the whole badge, so the box in the file is the badge's width and the two letters never overlap.
         c.text('initials', 'title', { colour: colour('on-accent'), align: 'center', extra: { width: '100%', 'letter-spacing': '0' } }),
@@ -326,7 +364,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       return root(c, [
         // The slide's own title, in the case the person wrote it.
         c.text('kicker', 'heading', { colour: colour('accent') }),
-        region('quote-block', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'min-height': '0' }, [c.text('quote', 'quote')]),
+        region('quote-block', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'min-height': '0' }, [c.text('quote', 'quote', { extra: { 'font-size': px(quoteSize) } })]),
         region('by', { display: 'flex', 'flex-direction': 'row', gap: px(36), 'align-items': 'center' }, [
           badge,
           region('who', stack(6), [c.text('name', 'heading'), c.text('role', 'lead', { colour: colour('muted') })]),
@@ -344,10 +382,20 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'list', name: 'items', required: true, hint: 'Three to six agenda items, up to 48 characters each.', max: 48, items: [3, 6] },
     ],
     build(c) {
+      // The rows share the height the title leaves. The number and the item step down until one row fits its share.
+      const items = (c.content.items as string[] | undefined) ?? [];
+      const n = Math.max(1, items.length);
+      const titleH = displayHeight(String(c.content.title ?? ''), c.scale.title.size, c.size.w - 2 * c.size.margin);
+      const rowsH = c.size.h - 2 * c.size.margin - titleH - 36;
+      // A row has 8 px of padding above and below its words.
+      const rowInner = rowsH / n - 16;
+      const textW = c.size.w - 2 * c.size.margin - 80 - 88 - 40;
+      const numberSize = Math.min(c.scale.heading.size, Math.floor(rowInner / 1.35));
+      const itemSize = Math.min(c.scale.lead.size, ...items.map((t) => bodySize(t, textW, rowInner, c.scale.lead.size)));
       // The item words come from the library's list helper, so a long item steps down the type scale like every other slot.
-      const texts = c.list('items', 'lead', { colour: colour('ink') });
+      const texts = c.list('items', 'lead', { colour: colour('ink'), extra: { 'font-size': px(itemSize) } });
       const rows = texts.map((text, i) => el(`row-${i}`, 'div', { display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(40), padding: `${px(8)} ${px(40)}`, background: colour(i % 2 === 0 ? 'surface' : 'paper'), 'box-sizing': 'border-box', flex: '1 1 0', 'min-height': '0' }, [
-        words(`row-${i}-no`, 'font-display', c.scale.heading.size, 'accent', String(i + 1).padStart(2, '0'), { width: px(88), 'flex-shrink': '0' }),
+        words(`row-${i}-no`, 'font-display', numberSize, 'accent', String(i + 1).padStart(2, '0'), { width: px(88), 'flex-shrink': '0' }),
         text,
       ]));
       return root(c, [c.text('title', 'title'), region('rows', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', 'min-height': '0' }, rows)], { gap: 36 });

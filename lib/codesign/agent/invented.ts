@@ -154,7 +154,7 @@ function quoteLabel(opts: FactOpts): string {
   return /customer|client|testimonial/i.test(opts.label ?? '') ? 'the customer quotation' : 'the quotation';
 }
 
-/** A figure with its unit, or a bare count. Leading zeros, years, ordinals and index numbers are not facts. */
+/** A figure with its unit, or a bare count. Leading zeros, this year, ordinals and index numbers are not facts. */
 function figure(m: RegExpMatchArray, rest: string, whole: string): Fact | undefined {
   const index = m.index ?? 0;
   const before = rest.slice(Math.max(0, index - 12), index);
@@ -166,7 +166,8 @@ function figure(m: RegExpMatchArray, rest: string, whole: string): Fact | undefi
   const currency = (m[2] ?? '') !== '';
   const bare = !currency && unit === '' && dec === '';
   if (bare && digits.length > 1 && digits.startsWith('0')) return undefined;
-  if (bare && /^(19|20)\d\d$/.test(digits)) return undefined;
+  // The year now is on every footer. Another year is a date the words must give: a cover said "Seed Round 2024" of nothing.
+  if (bare && /^(19|20)\d\d$/.test(digits) && (Number(digits) === new Date().getFullYear() || /©\s*$|copyright\s*$/i.test(before))) return undefined;
   if (bare && digits.length === 1 && whole.trim() === digits) return undefined;
   let mult = 1;
   if (/billion|bn/.test(unit)) mult = 1e9;
@@ -197,6 +198,15 @@ export function loneCountIn(el: DesignElement, parent: DesignElement | undefined
   return { kind: 'figure', shown: pct ? `${own}%` : `${own} ${unit}`, key: pct ? `${Number(own)}%` : `${Number(own)}`, norm: norm(`${own} ${unit}`) };
 }
 
+const CHART = /(^|[-_\s])chart([-_\s]|$)/i;
+
+/** A single digit written on a chart is a value, not a step number: a chart grew from 2 to 14 farms, and only the 14 was given. */
+export function chartDigitIn(el: DesignElement, ancestors: readonly DesignElement[]): Fact | undefined {
+  const own = directTextOf(el).trim();
+  if (!/^\d$/.test(own) || ![el, ...ancestors].some((e) => CHART.test(e.id) || CHART.test(e.name ?? ''))) return undefined;
+  return { kind: 'figure', shown: own, key: own, norm: own };
+}
+
 export function isGiven(fact: Fact, given: { keys: Set<string>; text: string }): boolean {
   if (fact.kind === 'quote' || fact.kind === 'name' || fact.kind === 'source') return given.text.includes(fact.norm);
   return given.keys.has(fact.key);
@@ -221,7 +231,7 @@ export function inventedFacts(design: Design, given: string): Sample[] {
       const quoted = visit.el.tag === 'blockquote' && !/^(action|cta|button|title|headline)$/i.test(visit.el.name ?? '') && !said.some((other) => other.el !== visit.el && other.text.includes(pulled));
       const label = `${visit.el.name ?? ''} ${board.name}`;
       // A slot of a role: its whole words must be given, or each figure in them. Otherwise its words are a sample.
-      const lone = loneCountIn(visit.el, visit.ancestors[visit.ancestors.length - 1]);
+      const lone = loneCountIn(visit.el, visit.ancestors[visit.ancestors.length - 1]) ?? chartDigitIn(visit.el, visit.ancestors);
       const facts = [
         ...factsIn(text, { name: visit.el.name, label, quote: quoted }).filter((f) => !isGiven(f, set)),
         ...roleSampleIn(text, visit.el.name, set),

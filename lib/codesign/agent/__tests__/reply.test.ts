@@ -20,7 +20,7 @@ describe('a turn that changed the design ends with a reply', () => {
     const changes = turnChanges(before, after);
     const text = turnReply({ text: '', ...changes });
     expect(text).toMatch(/^Made Price list\./);
-    expect(text).toContain('Check these: Price list: Sourdough price (sample words).');
+    expect(text).toContain('Sample words to replace: Price list (Sourdough price).');
     expect(text).toMatch(/Check the words and figures/);
   });
 
@@ -29,13 +29,14 @@ describe('a turn that changed the design ends with a reply', () => {
     const after = design([board('b1', 'Price list', ['Sourdough price'])]);
     const text = turnReply({ text: 'Your price list is ready.', ...turnChanges(before, after) });
     expect(text.startsWith('Your price list is ready.')).toBe(true);
-    expect(text).toContain('Check these: Price list: Sourdough price (sample words).');
+    expect(text).toContain('Sample words to replace: Price list (Sourdough price).');
   });
 
-  it('does not repeat a Check these line the model already wrote', () => {
+  it('names the sample words once, in place of a line the model already wrote', () => {
     const after = design([board('b1', 'Price list', ['Sourdough price'])]);
     const text = turnReply({ text: 'Done. Check these: Price list: Sourdough price (sample words).', ...turnChanges(design([]), after) });
-    expect(text.match(/Check these/g)?.length).toBe(1);
+    expect(text.match(/Sourdough price/g)?.length).toBe(1);
+    expect(text).not.toContain('Check these');
   });
 
   it('says what changed on an existing board when no board is new', () => {
@@ -43,5 +44,11 @@ describe('a turn that changed the design ends with a reply', () => {
     const after = design([board('b1', 'Menu', undefined, 'new')]);
     const text = turnReply({ text: '', ...turnChanges(before, after) });
     expect(text).toMatch(/^Changed Menu\./);
+  });
+});
+
+describe('boards that could not be drawn', () => {
+  it('are named, with what to do', () => {
+    expect(turnReply({ text: 'Here is your deck.', made: ['Cover'], changed: [], samples: [], missing: ['Traction'] })).toContain('Not drawn yet: Traction. Ask for it and I will try again.');
   });
 });

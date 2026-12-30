@@ -3,6 +3,7 @@
  * saves a picture of one board in Tic's folder, a PDF when the design has several boards, and gives the link to open it.
  * A private or incognito chat uses the local model on this Mac; it is refused only when no local model is running.
  */
+import { boardIdsInOrder } from '@/lib/codesign/order';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
@@ -106,7 +107,7 @@ export function designTools(deps: DesignToolDeps = {}): TicTool[] {
       }
       // A design with several boards also comes back as a PDF, so a chat app can send the whole thing.
       if (design.boards.length > 1) {
-        for (const pdf of await exportPdf(design, design.boards.map((b) => b.id))) {
+        for (const pdf of await exportPdf(design, boardIdsInOrder(design))) {
           const name = `design-${designId}-${pdf.name.replace(/[^A-Za-z0-9 _.-]/g, '').replace(/\s+/g, '-')}`.replace(/\.pdf$/i, '') + '.pdf';
           const file = path.join(folder, name);
           await writeFile(file, pdf.bytes);

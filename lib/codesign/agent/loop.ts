@@ -24,6 +24,8 @@ export type TurnStream = (messages: ChatMessage[], tools: ProviderToolSpec[], si
 export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'tool'; name: string; ok: boolean; summary: string }
+  /** The whole reply once the turn is over, written with what was really saved. It takes the place of the words streamed so far. */
+  | { type: 'reply'; text: string }
   | { type: 'done'; reason: 'answered' | 'steps' | 'stopped' | 'error'; text: string; message?: string };
 
 export interface TurnArgs {
@@ -80,6 +82,7 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const before = args.progress?.() ?? 0;
     let turn: AssistantTurn | undefined;
     let failure: string | undefined;
+    let fresh = true;
     // A stream that breaks off after boards were drawn is asked once more for this step. A second break ends the turn normally,
     // with the boards already saved as its reply; the reply is built from what was saved.
     for (let ask = 1; ask <= 2; ask += 1) {
@@ -87,8 +90,11 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
       try {
         for await (const event of args.stream(messages, tools, args.signal)) {
           if (event.type === 'text_delta') {
-            said += event.delta;
-            emit({ type: 'text', delta: event.delta });
+            // A new step's words start a new paragraph; they used to run on from the last step's ("one board each.I've created").
+            const delta = fresh && said.trim() ? `\n\n${event.delta.trimStart()}` : event.delta;
+            if (event.delta.trim()) fresh = false;
+            said += delta;
+            emit({ type: 'text', delta });
           } else if (event.type === 'final') {
             turn = event.turn;
           }
@@ -112,7 +118,8 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const assistant: ChatMessage = { role: 'assistant', content: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}) };
     messages.push(assistant);
     added.push(assistant);
-    if (turn.toolCalls.length === 0) return finish('answered', said, added, emit);
+    // The answer is what the model said last. What it said on the way ("I'll plan five slides") has been read already.
+    if (turn.toolCalls.length === 0) return finish('answered', turn.text.trim() || said, added, emit);
 
     const results = [];
     for (const call of turn.toolCalls) {

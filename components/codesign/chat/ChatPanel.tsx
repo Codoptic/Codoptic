@@ -62,6 +62,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
         pending = parsed.rest;
         for (const event of parsed.events) {
           if (event.type === 'text') said += event.delta;
+          if (event.type === 'reply') said = event.text;
           setLines((prev) => applyEvent(prev, event));
         }
       }
@@ -116,7 +117,7 @@ export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatP
       <ol className={`${empty ? 'hidden' : 'flex-1 space-y-2 overflow-y-auto'}`} aria-live="polite">
         {lines.map((line, i) => (
           <li key={i} className={isProblem(line) ? 'text-danger' : undefined}>
-            {line.kind === 'user' && <p className="font-medium text-ink-100">{line.text}</p>}
+            {line.kind === 'user' && <p className="ml-auto w-fit max-w-[85%] break-words rounded-2xl rounded-br-md bg-ink-800 px-4 py-2.5 text-ink-100">{line.text}</p>}
             {line.kind === 'assistant' && <p className="whitespace-pre-wrap text-ink-100">{line.text}</p>}
             {line.kind === 'tool' && <p className="text-sm text-ink-400">{line.ok ? '✓' : '✕'} {toolWords(line.summary, line.ok)}</p>}
             {line.kind === 'notice' && <p className={line.tone === 'error' ? 'text-sm text-danger' : 'text-sm text-ink-400'}>{line.text}</p>}

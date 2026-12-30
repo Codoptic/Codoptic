@@ -1,12 +1,17 @@
 /** Slides: 1280 by 720. The classic covers, a section divider, a table and a team. The designed compositions are in slides-designed.ts. Each composition closes up when an optional slot is empty. */
-import { colour, el, group, px, stack, token, words } from '../build';
+import { colour, el, group, px, stack, table as tableEl, token, words } from '../build';
+import type { TableData } from '../types';
+import { STEP_FACTOR } from '../scale';
 import type { DesignElement } from '../../types';
 import type { Layout } from '../types';
 import { fitSize } from '../parts-posters';
 import { bar, body, col, defineLayout, line, root } from './common';
+import { BODY_LINE, bodyHeight, bodySize as bodySizeOf, displayHeight, linesOf } from './slide-fit';
 
 const sizes = ['slide'] as const;
 const M = 72;
+/** Room kept free under each measured stack, so a line that wraps once more than estimated still stays on the slide. */
+const SLACK = 16;
 
 /** The words of a band across the foot of a slide, with the margin kept on both sides and below. */
 function foot(id: string, e: DesignElement | undefined): DesignElement | undefined {
@@ -79,14 +84,17 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const on = colour('on-accent');
+      // The kicker, the rule, two lines of subtitle and the foot take a little over half the height; the title fits in the rest,
+      // at the 1.28 em a line the display faces are drawn with.
+      const heroSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * M, c.size.h * 0.48, c.scale.hero.size, 1.28);
       return root(c, [
         group('top', { padding: `${px(M)} ${px(M)} 0`, 'box-sizing': 'border-box' }, [c.text('kicker', 'label', { colour: on })]),
         // With no kicker above it, the title centres in the free height instead of sinking to the foot and leaving the top empty.
         body('title-block', [
-          c.text('title', 'hero', { colour: on }),
+          c.text('title', 'hero', { colour: on, extra: { 'font-size': px(heroSize) } }),
           bar('rule', '160px', c.theme.weight.heavy, 'on-accent'),
           c.text('subtitle', 'lead', { colour: on }),
-        ], { 'justify-content': c.has('kicker') ? 'flex-end' : 'center', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)}`, 'box-sizing': 'border-box' }),
+        ], { 'justify-content': c.has('kicker') ? 'flex-end' : 'center', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)} ${c.has('meta') ? '0' : px(M)}`, 'box-sizing': 'border-box' }),
         foot('foot', c.text('meta', 'small', { colour: on })),
       ], { paper: 'accent', ink: 'on-accent', pad: 0, gap: 0, justify: 'flex-start' });
     },
@@ -102,14 +110,29 @@ export const SLIDE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'lead', required: false, hint: 'One line on what the section covers, up to 140 characters.', max: 140 },
     ],
     build(c) {
+      // The number, the title and the lead step down together, until the three fit the slide's height with their gaps.
+      const W = c.size.w - 2 * M;
+      const inner = c.size.h - 2 * M;
+      const title = String(c.content.title ?? '');
+      const lead = String(c.content.lead ?? '');
+      const indexOn = c.has('index');
+      const heightOf = (s: { index: number; title: number; lead: number }) =>
+        (indexOn ? displayHeight('0', s.index, W) + 32 : 0) + displayHeight(title, s.title, W) + 4 + 32 + (lead ? 32 + bodyHeight(lead, s.lead, W) : 0);
+      // The number gives way first, then the lead, and the title last, so a short title keeps its size.
+      const candidates = [
+        ...[150, 140, 130, 120, 110, 100, 96].map((index) => ({ index, title: 88, lead: 36 })),
+        ...[32, 28, 26].map((lead) => ({ index: 96, title: 88, lead })),
+        ...[80, 72, 64, 56].map((title) => ({ index: 96, title, lead: 26 })),
+      ];
+      const s = candidates.find((k) => heightOf(k) <= inner - SLACK) ?? candidates[candidates.length - 1]!;
       return root(c, [
-        c.text('index', 'hero', { colour: colour('accent'), extra: { 'font-size': px(150) } }),
+        indexOn ? c.text('index', 'hero', { colour: colour('accent'), extra: { 'font-size': px(s.index) } }) : undefined,
         // With no number, the title centres in the free height instead of sinking to the foot and leaving the top empty.
         body('lower', [
-          c.text('title', 'title'),
+          c.text('title', 'title', { extra: { 'font-size': px(s.title) } }),
           bar('rule', '120px', c.theme.weight.heavy),
-          c.text('lead', 'lead', { colour: colour('muted') }),
-        ], { 'justify-content': c.has('index') ? 'flex-end' : 'center', gap: px(32) }),
+          c.text('lead', 'lead', { colour: colour('muted'), extra: { 'font-size': px(s.lead) } }),
+        ], { 'justify-content': indexOn ? 'flex-end' : 'center', gap: px(32) }),
       ], { justify: 'space-between' });
     },
   }),
@@ -190,7 +213,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'slide-team', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'paper',
-    purpose: 'Two to four people, each with an initial badge, a name and a role, filling the board in one row or a two-by-two grid.',
+    purpose: 'Two to four people, each with an initial badge, a name and a role, in one row.',
     avoidWhen: 'There are more than four people (use a table), or the slide is about the product.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
@@ -199,26 +222,41 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const people = (c.content.people as Array<{ value: string; label: string }> | undefined) ?? [];
-      const columns = people.length === 4 ? 2 : Math.max(1, people.length);
+      const W = c.size.w - 2 * M;
+      const inner = c.size.h - 2 * M;
+      const n = Math.max(1, people.length);
+      const gap = c.size.gutter * 2;
+      const colW = (W - (n - 1) * gap) / n;
+      const titleH = bodyHeight(String(c.content.title ?? ''), c.scale.heading.size, W);
+      const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE : 0;
+      // The people take the room the title and kicker leave; their gaps are the root's gap of 48 px.
+      const roomH = inner - SLACK - kickerH - titleH - 48 * ((c.has('kicker') ? 1 : 0) + 1);
+      // The badge is the largest of 200, 160 or 136 px that leaves the room for a name and a role under it.
+      const badge = [n >= 4 ? 160 : 200, 136, 112].find((b) => b <= roomH * 0.42) ?? 112;
+      const avail = roomH - badge - 36;
+      // The names share one size and the roles share one size, so the row reads as one line of type.
+      const nameSize = Math.min(...people.map((p) => bodySizeOf(p.value, colW, avail * 0.5, c.scale.heading.size)));
+      const nameH = Math.max(...people.map((p) => linesOf(p.value, nameSize, colW))) * nameSize * BODY_LINE;
+      const roleSize = Math.min(...people.map((p) => bodySizeOf(p.label, colW, avail - nameH, c.scale.lead.size)));
       const cards = people.map((p, i) => {
         // The initials come from the name the caller gave, so nothing is invented.
         const initials = p.value.split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase();
-        const badge = el(`person-${i}-badge`, 'div', {
-          width: px(200), height: px(200), 'border-radius': px(999), background: colour('accent'), color: colour('on-accent'),
+        const badgeEl = el(`person-${i}-badge`, 'div', {
+          width: px(badge), height: px(badge), 'border-radius': px(999), background: colour('accent'), color: colour('on-accent'),
           display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0',
-          'font-family': token('font-display'), 'font-size': px(c.scale.title.size * 0.8), 'font-weight': '600',
+          'font-family': token('font-display'), 'font-size': px(Math.round(badge * 0.4)), 'font-weight': '600',
         }, [{ text: initials }]);
-        const name = words(`person-${i}-name`, 'heading', p.value, c.theme, c.scale, c.steps.people ?? 0, { colour: colour('ink') });
-        const role = words(`person-${i}-role`, 'lead', p.label, c.theme, c.scale, 0, { colour: colour('muted') });
+        const name = words(`person-${i}-name`, 'heading', p.value, c.theme, c.scale, 0, { colour: colour('ink'), extra: { 'font-size': px(nameSize) } });
+        const role = words(`person-${i}-role`, 'lead', p.label, c.theme, c.scale, 0, { colour: colour('muted'), extra: { 'font-size': px(roleSize) } });
         // Named for what they hold, so a name nobody gave is found and listed in the reply.
         name.name = `person_${i}_name`;
-        return group(`person-${i}`, stack(18, { 'justify-content': 'flex-end', 'min-width': '0' }), [badge, name, role]);
+        return group(`person-${i}`, stack(18, { 'justify-content': 'flex-end', 'min-width': '0' }), [badgeEl, name, role]);
       });
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'title'),
         people.length
-          ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(c.size.gutter * 2), flex: '1 1 auto', 'min-height': '0' }, cards)
+          ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(gap), flex: '1 1 auto', 'min-height': '0' }, cards)
           : undefined,
       ], { justify: 'flex-start', gap: 48 });
     },

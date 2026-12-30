@@ -7,7 +7,7 @@ import { findingsOf, lookAndFix, type LookResult } from '../look/fix';
 import { applyChange, readDesign } from '../store';
 import { restoreOps } from './restore';
 import type { Design, Finding } from '../types';
-import type { AgentEvent } from './loop';
+import type { AgentEvent, TurnStream } from './loop';
 import { isBrokenBoard, replaceFreeBoard } from './fallback';
 import { repairLayoutByCode } from './layout-repair';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
@@ -119,19 +119,28 @@ export function repairNotes(repair: Record<string, BoardRepair>, names: Record<s
  * A design turn followed by look-and-fix, when the turn saved a change. The repair turns call the agent directly, so a repair
  * never starts another repair.
  */
-export async function runTurnWithRepair(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, pictures?: PictureMaker): Promise<{ turn: TurnOutcome; repair: Record<string, BoardRepair> }> {
+export async function runTurnWithRepair(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, pictures?: PictureMaker, stream?: TurnStream): Promise<{ turn: TurnOutcome; repair: Record<string, BoardRepair> }> {
   // The request and its repairs are one History step, labelled with the person's words.
   const historyKey = `request-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const requestInput: TurnInput = { ...input, historyKey, historyLabel: input.message };
-  const turn = await runAgentTurn(designId, requestInput, emit, signal, undefined, pictures);
-  if (!turn.saved?.ok || signal?.aborted) return { turn, repair: {} };
+  // The turn is over for the person only after the repairs, so its "done" waits for them, and the reply is sent once, as it stands
+  // then: with the sample facts to check and the boards not drawn. Before 31 Dec 2026 that reply never left the server.
+  const turn = await runAgentTurn(designId, requestInput, (e) => { if (e.type !== 'done') emit(e); }, signal, stream, pictures);
+  const close = (text: string): TurnOutcome => {
+    if (text.trim()) emit({ type: 'reply', text });
+    emit({ type: 'done', reason: turn.reason === 'stale' || turn.reason === 'missing' ? 'error' : turn.reason, text, ...(turn.message ? { message: turn.message } : {}) });
+    return { ...turn, text };
+  };
+  if (!turn.saved?.ok || signal?.aborted) return { turn: close(turn.text), repair: {} };
   const boards = (await readDesign(designId))?.boards.map((b) => b.id) ?? [];
+  // What a repair says is not for the person: it said "Fixed both faults" of a repair that was then taken back.
+  const onlyChanges = (e: AgentEvent) => { if (e.type === 'tool') emit(e); };
   const repair = await repairBoards(designId, boards, {
     historyKey,
     signal,
     ask: async (message) => {
       // A repair may only change the board it is about: it cannot add or remove boards.
-      const r = await runAgentTurn(designId, { ...input, message, history: [], attachments: undefined, historyKey, historyLabel: input.message, toolFilter: (name) => !['write_board', 'hand_off_to_code'].includes(name) }, emit, signal, undefined, pictures);
+      const r = await runAgentTurn(designId, { ...input, message, history: [], attachments: undefined, historyKey, historyLabel: input.message, toolFilter: (name) => !['write_board', 'hand_off_to_code'].includes(name) }, onlyChanges, signal, undefined, pictures);
       return r.saved?.ok === true;
     },
   });
@@ -164,6 +173,5 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   const current = await readDesign(designId);
   const names = Object.fromEntries((current?.boards ?? []).map((b) => [b.id, b.name]));
   const notes = repairNotes(repair, names);
-  if (notes.length && !signal?.aborted) emit({ type: 'text', delta: `\n\n${notes.join('\n')}` });
-  return { turn, repair };
+  return { turn: close([turn.text, ...(signal?.aborted ? [] : notes)].filter(Boolean).join('\n\n')), repair };
 }

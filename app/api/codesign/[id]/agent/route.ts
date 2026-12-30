@@ -59,8 +59,8 @@ export async function POST(req: Request, { params }: Params) {
           send({ type: 'done', reason: 'answered', text: undo.text, ...(undo.ok ? {} : { message: undo.text }) });
           return;
         }
-        const { turn: outcome } = await runTurnWithRepair(id, parsed.data, send, req.signal, await pictureDeps(id));
-        if (outcome.message) send({ type: 'error', message: outcome.message });
+        // The reply and the reason a turn ended are both in its last events.
+        await runTurnWithRepair(id, parsed.data, send, req.signal, await pictureDeps(id));
       } catch {
         send({ type: 'error', message: 'The agent stopped unexpectedly. Nothing from this turn was saved unless you see a change above.' });
       } finally {

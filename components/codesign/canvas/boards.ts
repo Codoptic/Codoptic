@@ -2,6 +2,7 @@
  * Adding and moving between boards: where a new board goes, how it is built from the board it copies, and which board the
  * arrow jump lands on. Pure, so the rules are tested without a browser.
  */
+import { readingOrder } from '@/lib/codesign/order';
 import type { Board } from '@/lib/codesign/types';
 
 /** The gap between a new board and the one before it, in board pixels. */
@@ -29,9 +30,9 @@ export function newBoardFrom(source: Board, page: string, at: { x: number; y: nu
   };
 }
 
-/** The board the arrow jump lands on: the next or previous board on the page, in reading order (left to right, then down). */
+/** The board the arrow jump lands on: the next or previous board on the page, in reading order (left to right, then the row below). */
 export function jumpTarget(boards: Board[], current: string, step: 'next' | 'prev'): string | null {
-  const ordered = [...boards].sort((a, b) => a.x - b.x || a.y - b.y);
+  const ordered = readingOrder(boards);
   const at = ordered.findIndex((b) => b.id === current);
   if (at < 0) return null;
   const to = step === 'next' ? at + 1 : at - 1;

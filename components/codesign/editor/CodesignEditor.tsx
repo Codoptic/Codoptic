@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -33,10 +33,14 @@ import { InsertMenu } from '../insert/InsertMenu';
 import { useInserts } from '../insert/useInserts';
 import { IconPicker } from '../insert/IconPicker';
 import { InsertEditor } from '../insert/InsertEditor';
+import { chartSpecOf } from '../insert/chart';
+import { tableGridOf } from '../insert/table';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
+import { readingOrder } from '@/lib/codesign/order';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
 import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
+import { boardNameRect } from './boardNames';
 import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
@@ -474,7 +478,9 @@ export function CodesignEditor({ id }: { id: string }) {
       }
       if (insertMenuFor(keyInput) && !panHeld) {
         e.preventDefault();
-        document.querySelector<HTMLButtonElement>('[data-insert-trigger]')?.click();
+        // Two Insert buttons exist, one per layout: the key opens the one that is on screen.
+        const triggers = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-insert-trigger]'));
+        (triggers.find((t) => t.offsetParent !== null) ?? triggers[0])?.click();
         return;
       }
       const insert = insertFor(keyInput);
@@ -587,6 +593,8 @@ export function CodesignEditor({ id }: { id: string }) {
           return [{ x: at.x + b.x * view.zoom, y: at.y + b.y * view.zoom, w: b.w * view.zoom, h: b.h * view.zoom }];
         })
       : design.boards.filter((b) => b.page === page && !chosen.includes(b)).map((b) => boardScreenRect(b, view));
+  // The bars keep off every board name on the page, so a name is never covered.
+  const nameRects: Rect[] = !barSelected ? [] : design.boards.filter((b) => b.page === page).map((b) => boardNameRect(boardScreenRect(b, view)));
   const barSlotList = barSelected ? barSlots(barState) : [];
   // A single text element gets the text bar over it: the element's own tools (duplicate, delete) stay on the selection bar.
   const textTarget = ((): { board: string; element: DesignElement; box: BoxReport; anchor: Rect } | null => {
@@ -598,13 +606,22 @@ export function CodesignEditor({ id }: { id: string }) {
     return { board: elBoard.id, element, box, anchor: { x: at.x + box.x * view.zoom, y: at.y + box.y * view.zoom, w: box.w * view.zoom, h: box.h * view.zoom } };
   })();
   const barLocked = elementsChosen ? elLocked : chosen.every((b) => b.locked);
+  // A chart or table gets its editor beside it, laid over the canvas, so the canvas never moves while it is edited.
+  const gridTarget = ((): { board: Board; element: DesignElement; anchor: Rect } | null => {
+    if (!elBoard || elIds.length !== 1) return null;
+    const element = findElement(elBoard.root, elIds[0]!);
+    const box = boxes[elBoard.id]?.[elIds[0]!];
+    if (!element || !box) return null;
+    const at = boardScreenRect(elBoard, view);
+    return { board: elBoard, element, anchor: { x: at.x + box.x * view.zoom, y: at.y + box.y * view.zoom, w: box.w * view.zoom, h: box.h * view.zoom } };
+  })();
 
   const zoomPercent = Math.round(view.zoom * 100);
+  const insertItems = insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable });
   const headerItems: HeaderItem[] = [
     { id: 'undo', label: canUndo ? 'Take back' : 'Nothing to take back yet', shortcut: '⌘Z', icon: Undo2, disabled: !canUndo, run: undo },
     { id: 'redo', label: canRedo ? 'Put back' : 'Nothing to put back yet', shortcut: '⇧⌘Z', icon: Redo2, disabled: !canRedo, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
-    { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
@@ -636,7 +653,7 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: inserts.placeTable })} /></span>
+          <span className="hidden md:inline-flex"><InsertMenu items={insertItems} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -664,6 +681,7 @@ export function CodesignEditor({ id }: { id: string }) {
           <button type="button" onClick={addPage} className={BUTTON} aria-label="Add a page">+</button>
         </nav>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          <InsertMenu items={insertItems} />
           {headerItems.filter((item) => PHONE_TOOLBAR.has(item.id)).map((item) => (
             <button key={item.id} type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} className={BUTTON}>
               {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
@@ -672,7 +690,7 @@ export function CodesignEditor({ id }: { id: string }) {
           ))}
         </div>
       </div>
-      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
+      {design ? <ExportMenu designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
       {chosen.length > 0 ? (
         <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
@@ -695,9 +713,6 @@ export function CodesignEditor({ id }: { id: string }) {
           <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
           <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
         </div>
-      ) : null}
-      {elBoard && elIds.length === 1 && findElement(elBoard.root, elIds[0]!) ? (
-        <InsertEditor key={elIds[0]} board={elBoard} element={findElement(elBoard.root, elIds[0]!)!} act={act} />
       ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
@@ -782,7 +797,10 @@ export function CodesignEditor({ id }: { id: string }) {
             room={size}
             onPlaced={setTextBox}
             onMenuOpen={setTextMenuOpen}
-            avoid={design.boards.filter((b) => b.page === page && b.id !== textTarget.board).map((b) => boardScreenRect(b, view))}
+            avoid={design.boards.filter((b) => b.page === page).flatMap((b) => {
+              const at = boardScreenRect(b, view);
+              return b.id === textTarget.board ? [boardNameRect(at)] : [at, boardNameRect(at)];
+            })}
             linkTargets={design.boards.filter((b) => b.page === page).map((b) => ({ label: b.name, href: `#${b.root.id}` }))}
             apply={(ops, label, merge) => act(ops, label, merge)}
           />
@@ -790,7 +808,8 @@ export function CodesignEditor({ id }: { id: string }) {
         <SelectionBar
           anchor={textMenuOpen ? null : barAnchor}
           room={size}
-          others={textTarget && textBox ? [...barOthers, textBox] : barOthers}
+          others={[...nameRects, ...barOthers]}
+          bars={textTarget && textBox ? [textBox] : undefined}
           slots={barSlotList}
           lockedAll={barLocked}
           away={panel !== null}
@@ -805,6 +824,9 @@ export function CodesignEditor({ id }: { id: string }) {
             onCancel: () => setRenaming(null),
           } : undefined}
         />
+        {gridTarget && (chartSpecOf(gridTarget.element) || tableGridOf(gridTarget.element)) ? (
+          <InsertEditor key={gridTarget.element.id} board={gridTarget.board} element={gridTarget.element} act={act} anchor={gridTarget.anchor} room={size} phone={size.w < PHONE_WIDTH} onClose={() => setElSel(null)} />
+        ) : null}
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>

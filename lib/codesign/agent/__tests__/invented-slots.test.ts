@@ -45,4 +45,11 @@ describe('a slot whose role is a person, price, time or date is a sample unless 
     expect(flagged(design(page), 'A quarterly report')).toEqual([]);
     expect(flagged(design([quote('q2', 'pull', 'It changed how we work every day.')]), 'A quarterly report')).toEqual(['q2']);
   });
+
+  it('flags a made-up single digit on a chart, and keeps the given one', () => {
+    const chart: DesignElement = { id: 'chart', tag: 'div', name: 'chart', style: {}, children: [el('v0', 'chart-value-0', '2'), el('v1', 'chart-value-1', '14')] };
+    const step = el('n', 'step_number', '2');
+    const board: Board = { id: 'b', name: 'Traction', page: 'p', kind: 'slide', x: 0, y: 0, w: 1280, h: 720, root: { id: 'r', tag: 'div', style: {}, children: [chart, step] } };
+    expect(flagged({ boards: [board] } as unknown as Design, 'We have 14 paying farms')).toEqual(['v0']);
+  });
 });

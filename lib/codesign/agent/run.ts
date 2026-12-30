@@ -17,9 +17,10 @@ import { runDesignTurn, type AgentEvent, type TurnResult, type TurnStream } from
 import type { PictureMaker } from './pictures';
 import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
-import { buildPlan } from './build';
+import { buildPlan, plannedPositions } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
 import { turnChanges, turnReply } from './reply';
+import type { DesignPlan } from './plan';
 import { measureBoardBoxes, measureFilled } from './measure-filled';
 import type { ToolPort } from './tools';
 
@@ -56,6 +57,8 @@ export interface TurnOutcome {
   refusals?: string[];
   saved?: ChangeResult;
   message?: string;
+  /** Boards of the plan that could not be drawn. */
+  missing?: string[];
 }
 
 /** A provider's refusal of picture input, by its message. */
@@ -117,7 +120,8 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   const picturesNotRead = out.refusals?.some((r) => r.startsWith('The model could not see the attached picture')) ?? false;
   const pictureNote = picturesNotRead ? 'The attached picture was not read, so no colours were taken from it.' : undefined;
   const broken = out.reason === 'stopped' || out.reason === 'error';
-  return { ...out, text: turnReply({ text: out.text, ...changes, invented, broken, saved: changes.made.length + changes.changed.length > 0, pictureNote }) };
+  // A colour or font changed for the whole design is a change too, though no single board differs.
+  return { ...out, text: turnReply({ text: out.text, ...changes, invented, broken, saved: out.saved?.ok === true || changes.made.length + changes.changed.length > 0, pictureNote, missing: out.missing }) };
 }
 
 /** The words the person gave in this design: their message, their earlier messages in the history, and attached text. */
@@ -197,10 +201,12 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
 
   if (run.reason === 'stopped') return { reason: 'stopped', text: run.text, refusals: notes, saved: lastSaved, message: kept ? `Stopped. ${keptLine}` : 'Stopped. Nothing was changed.' };
   if (run.reason === 'error') return { reason: 'error', text: run.text, refusals: notes, saved: lastSaved, message: `${run.message ?? 'The model failed.'}${kept ? ` ${keptLine}` : ' Nothing was changed.'}` };
+  // With boards saved, the reply says what is there and what is not; how the model ran out of steps is of no use to the person.
+  if (run.reason === 'steps' && kept) return { reason: 'answered', text: run.text, refusals: notes, saved: lastSaved, missing: run.missing };
   if (run.reason === 'steps' && run.message) return { reason: 'steps', text: run.text, refusals: notes, saved: lastSaved, message: run.message };
   const picturesSkipped = pictureNote ? ['The model could not see the attached picture, so it was used without it.'] : [];
   if (!kept) return { reason: run.reason, text: run.text, refusals: [...notes, ...picturesSkipped] };
-  return { reason: run.reason, text: run.text, saved: lastSaved, refusals: [...notes, ...picturesSkipped] };
+  return { reason: run.reason, text: run.text, saved: lastSaved, refusals: [...notes, ...picturesSkipped], missing: run.missing };
 }
 
 /** The short prompt a new design gets when the model answered without a tool call. The person's words, cut, and one instruction. */
@@ -255,13 +261,21 @@ interface RunOnce {
  * design (so the person's edits in between are kept) and saved under the request's History key. What was saved stays saved if
  * the turn later stops or fails.
  */
-async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResult['reason']; message?: string; calls: number }> {
+async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResult['reason']; message?: string; calls: number; missing: string[] }> {
   const { saver } = args;
   let working: Design = structuredClone(args.base);
   /** The design as last saved (or as read). Pending ops are replayed on this, never on `working`, which already has them. */
   let baseline: Design = structuredClone(args.base);
   let pending: DesignOp[] = [];
-  let plannedNames: string[] = [];
+  let planned: DesignPlan | undefined;
+  /** Where each planned board goes, so one drawn on a second try still sits in its place in the row. */
+  let places: Map<string, number> | undefined;
+  const before = args.base.boards.length;
+  /** Boards of the plan that are not on the canvas. A board the model added under another name counts as one of them. */
+  const missing = (): string[] => {
+    const names = (planned?.boards ?? []).map((b) => String(b?.name ?? '')).filter((name) => !working.boards.some((b) => b.name === name));
+    return names.slice(0, Math.max(0, (planned?.boards.length ?? 0) - (working.boards.length - before)));
+  };
   let problem: string | undefined;
 
   /**
@@ -332,6 +346,14 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
       return { ok: true, revision: working.revision, applied: out.applied };
     },
   });
+  const build = (plan: DesignPlan) => buildPlan(plan, {
+    port,
+    stream: args.stream,
+    brief: args.user,
+    signal: args.signal,
+    places,
+    report: (line) => args.emit({ type: 'tool', name: 'fill_board', ok: true, summary: line }),
+  });
   const port: ToolPort = {
     ...basePort,
     given: () => args.given ?? args.user,
@@ -340,14 +362,10 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
       problem = (await saveSerial()) ?? problem;
     },
     buildPlan: (plan) => {
-      plannedNames = Array.isArray(plan?.boards) ? plan.boards.map((b) => String(b?.name ?? '')) : [];
-      return buildPlan(plan, {
-        port,
-        stream: args.stream,
-        brief: args.user,
-        signal: args.signal,
-        report: (line) => args.emit({ type: 'tool', name: 'fill_board', ok: true, summary: line }),
-      });
+      planned = Array.isArray(plan?.boards) ? plan : undefined;
+      const right = working.boards.reduce((most, b) => Math.max(most, b.x + b.w), 0);
+      places = planned && new Map(plannedPositions(planned.boards, right, working.boards.length > 0).map((x, i) => [planned!.boards[i]!.name, x]));
+      return build(plan);
     },
   };
   const result = await runDesignTurn({
@@ -361,7 +379,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     emit: args.emit,
     progress: () => saver.saves.length + (pending.length ? 1 : 0),
     // Boards of the plan that are not in the design yet: the turn is not finished while any is owed.
-    remaining: () => plannedNames.filter((name) => !working.boards.some((b) => b.name === name)).length,
+    remaining: () => missing().length,
     afterStep: async () => {
       const note = await saveSerial();
       problem = note ?? problem;
@@ -371,6 +389,12 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
   });
   // Anything the last step left unsaved (for example a change made just before the turn was stopped) is saved, unless stopped.
   if (result.reason !== 'stopped') await saveSerial();
+  // The boards still owed get their own writers once more. A turn used to end with two of five slides never drawn (31 Dec 2026).
+  const owed = missing();
+  if (planned && owed.length && owed.length < planned.boards.length && result.reason !== 'stopped' && result.reason !== 'error' && !args.signal?.aborted) {
+    await build({ ...planned, boards: planned.boards.filter((b) => owed.includes(b.name)) });
+    await saveSerial();
+  }
   const calls = result.added.filter((m) => m.role === 'assistant' && (m.toolCalls?.length ?? 0) > 0).length;
-  return { text: result.text, reason: result.reason, message: result.message ?? problem, calls };
+  return { text: result.text, reason: result.reason, message: result.message ?? problem, calls, missing: missing() };
 }

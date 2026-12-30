@@ -1,12 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import { boardIdsInOrder } from '@/lib/codesign/order';
 import type { PanelProps } from './types';
 
 /** Stages a hand-off for Code. Sending it into a project folder needs a folder the person names and a second press. */
 export function HandoffTab({ design }: PanelProps) {
   const designId = design.id;
-  const boardIds = design.boards.map((b) => b.id);
+  const boardIds = boardIdsInOrder(design);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [staged, setStaged] = useState<{ stamp: string } | null>(null);

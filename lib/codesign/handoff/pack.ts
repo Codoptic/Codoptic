@@ -2,6 +2,7 @@
  * The hand-off package for Code: each chosen board as an offline HTML page, the design's tokens as CSS, its pictures, and a
  * short brief. Building it changes nothing in a project and starts nothing; the person copies it into a project folder.
  */
+import { boardIdsInOrder } from '../order';
 import { readAsset, readDesign } from '../store';
 import { designHtml, tokenCss } from '../export/html';
 import type { Design } from '../types';
@@ -27,7 +28,7 @@ export function boardFileName(name: string, id: string): string {
 export async function buildPack(designId: string, boardIds: string[] | undefined, working?: Design): Promise<Pack | { error: string }> {
   const design = working ?? (await readDesign(designId));
   if (!design) return { error: 'There is no such design.' };
-  const chosen = boardIds?.length ? boardIds : design.boards.map((b) => b.id);
+  const chosen = boardIds?.length ? boardIds : boardIdsInOrder(design);
   const missing = chosen.filter((id) => !design.boards.some((b) => b.id === id));
   if (missing.length) return { error: `No board ${missing.join(', ')} in the design.` };
   if (chosen.length === 0) return { error: 'The design has no boards to hand off.' };
