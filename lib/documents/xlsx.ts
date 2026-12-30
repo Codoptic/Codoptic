@@ -9,6 +9,8 @@ import { themeFor, type Theme } from './themes';
 import { addSheetCharts } from './xlsxChart';
 
 const hex = (c: string): string => c.replace('#', '');
+/** The line on a sheet that has shaded cells, written under its title. */
+const SHADED_NOTE = 'Shaded cells are for you to fill in.';
 const FORMATS: Record<string, string> = { currency: '"$"#,##0.00', number: '#,##0.##', percent: '0.0%', text: '@' };
 
 /** Column letters for a 1-based index: 1 is A, 27 is AA. */
@@ -50,10 +52,23 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
   });
   // A title takes row 1; the header moves to row 2. Formulas in the model count from the header, so they shift down too.
   const offset = sheet.title ? 1 : 0;
+  // A cell in a figure column that is empty is for the person to fill in: it is shaded, and the title says so in one line.
+  // A total row is never shaded, and a typed figure is never shaded.
+  const isTotal = (row: (typeof sheet.rows)[number]) => /^total\b/i.test(String(row[0] ?? ''));
+  const isFigure = (i: number) => { const fmt = sheet.columns[i]?.format; return fmt !== undefined && fmt !== 'text'; };
+  const tinted = sheet.rows.some((row) => !isTotal(row) && row.some((cell, i) => cell === '' && isFigure(i)));
   if (sheet.title) {
     ws.spliceRows(1, 0, [sheet.title]);
     const titleRow = ws.getRow(1);
     titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    if (tinted) {
+      titleRow.getCell(1).value = { richText: [
+        { text: sheet.title, font: { ...titleRow.font } },
+        { text: `\n${SHADED_NOTE}`, font: { name: theme.fonts.body, italic: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.muted) } } },
+      ] };
+      titleRow.getCell(1).alignment = { wrapText: true, vertical: 'top' };
+      titleRow.height = 36;
+    }
   }
   const shift = (formula: string) => shiftFormula(formula, offset, offsets);
   const header = ws.getRow(1 + offset);
@@ -64,7 +79,6 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
   });
   // A total row is the one named Total: bold, with a line above it.
-  const isTotal = (row: (typeof sheet.rows)[number]) => /^total\b/i.test(String(row[0] ?? ''));
   const INPUT_FILL = 'FFFFF2CC';
   sheet.rows.forEach((row) => {
     const total = isTotal(row);
@@ -73,10 +87,9 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
     );
     r.font = { name: theme.fonts.body, size: theme.scale.body - 2, bold: total, color: { argb: 'FF' + hex(theme.colors.ink) } };
     if (total) r.eachCell((cell) => (cell.border = { top: { style: 'thin', color: { argb: 'FF' + hex(theme.colors.ink) } } }));
-    // Typed figures in a column of numbers are inputs: marked with a pale fill so a person knows what to change.
+    // An empty figure cell is for the person to fill in: a pale fill, and the title says so.
     row.forEach((cell, i) => {
-      const fmt = sheet.columns[i]?.format;
-      if (typeof cell === 'number' && fmt && fmt !== 'text' && !total) r.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: INPUT_FILL } };
+      if (cell === '' && isFigure(i) && !total) r.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: INPUT_FILL } };
     });
   });
   sheet.columns.forEach((c, i) => {
