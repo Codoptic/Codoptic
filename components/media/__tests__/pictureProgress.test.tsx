@@ -21,6 +21,7 @@ beforeEach(() => {
   calls = [];
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     calls.push(`${init?.method ?? 'GET'} ${url}`);
+    if (url.includes('/picture/1')) return new Response(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: 'image/png' }));
     const next = answers.length > 1 ? answers.shift()! : answers[0]!;
     return new Response(JSON.stringify({ job: next }), { status: 200, headers: { 'content-type': 'application/json' } });
   });
@@ -61,9 +62,11 @@ describe('the picture line', () => {
     await tick();
     expect(host.textContent).toContain('Picture ready.');
     await act(async () => button('Change it')!.click());
+    await tick();
     await act(async () => button('Use it')!.click());
-    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'a fox' }));
-    expect(used).toHaveBeenCalledTimes(1);
+    await tick();
+    expect(changed).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'a fox' }), expect.any(File));
+    expect(used).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'a fox' }), expect.any(File));
   });
 
   it('Try again makes a new picture from the same words', async () => {
