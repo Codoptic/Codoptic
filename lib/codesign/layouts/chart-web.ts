@@ -82,7 +82,7 @@ export function trendChart(id: string, data: ChartData, theme: Theme, size: Size
   const svg = el(`${id}-plot`, 'svg', { width: px(W), height: px(H), overflow: 'visible', 'flex-shrink': '0' }, plot, { viewBox: `0 0 ${W} ${H}` });
   const shown = labelIndexes(data.labels, W);
   const xLabels = group(`${id}-x`, { display: 'flex', 'flex-direction': 'row', width: px(W), 'justify-content': 'space-between', gap: px(8) },
-    data.labels.map((l, i) => words(`${id}-x-${i}`, 'small', shown.includes(i) ? l : '', theme, scale, 0, { colour: colour('muted'), align: 'center' })).map((w, i) => ({ ...w, style: { ...w.style, flex: '1 1 0', 'min-width': '0' } })));
+    data.labels.map((l, i) => words(`${id}-x-${i}`, 'small', shown.includes(i) ? l : '', theme, scale, 0, { colour: colour('muted'), align: 'center' })).map((w) => ({ ...w, style: { ...w.style, flex: '1 1 0', 'min-width': '0', 'white-space': 'nowrap' } })));
   const legend = series.length >= 2 ? group(`${id}-legend`, { display: 'flex', 'flex-direction': 'row', gap: px(24), 'align-items': 'center' },
     series.map((s, si) => group(`${id}-key-${si}`, { display: 'flex', 'flex-direction': 'row', gap: px(10), 'align-items': 'center' }, [
       el(`${id}-swatch-${si}`, 'div', {

@@ -324,7 +324,10 @@ export const WEB_LAYOUTS: Layout[] = [
       const linkGrid = groups.length ? group('footer-links', isPhone(c) ? grid('repeat(2, minmax(0, 1fr))', 28, { 'row-gap': px(32) }) : { display: 'flex', 'flex-direction': 'row', gap: px(56), flex: '1 1 0', 'min-width': '0', 'justify-content': 'flex-end' }, groups) : undefined;
       const legal = c.text('footer_legal', 'small', { colour: colour('muted') });
       const bottom = legal ? withStyle(legal, { 'border-top': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding-top': px(24) }) : undefined;
-      return band(c, [line('footer-top', [brand, linkGrid], isPhone(c) ? 0 : 96, { 'align-items': 'flex-start', 'justify-content': 'space-between' }), bottom], {
+      const top = isPhone(c)
+        ? col('footer-top', [brand, linkGrid], 36, { 'align-items': 'flex-start' })
+        : line('footer-top', [brand, linkGrid], 96, { 'align-items': 'flex-start', 'justify-content': 'space-between' });
+      return band(c, [top, bottom], {
         paper: 'paper', justify: 'space-between', gap: isPhone(c) ? 36 : 56,
         extra: { 'border-top': `${c.theme.weight.hairline}px solid ${colour('line')}` },
       });
