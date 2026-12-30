@@ -36,6 +36,14 @@ export function isBetter(now: { faults: number; advice: number }, before: { faul
   return now.faults < before.faults || (now.faults === before.faults && now.advice < before.advice);
 }
 
+/**
+ * The findings a repair can act on. A font notice (a font the browser did not load) is left out: no edit by the agent can
+ * install a font, so it never starts a repair and is never shown to the model.
+ */
+export function actionableFindings(findings: Finding[]): Finding[] {
+  return findings.filter((f) => f.rule !== 'font');
+}
+
 export async function lookAndFix(ports: LookPorts, boardId: string): Promise<LookResult> {
   let rounds = 0;
   let previous: { ids: string[]; faults: Finding[]; advice: Finding[] } | undefined;
@@ -43,7 +51,7 @@ export async function lookAndFix(ports: LookPorts, boardId: string): Promise<Loo
     const design = ports.read();
     const boxes = await ports.draw(design);
     const covers = boxes.covers ? { [boxes.board]: boxes.covers } : undefined;
-    const findings = checkDesign({ design, measured: [boxes], covers }).filter((f) => f.board === boardId);
+    const findings = actionableFindings(checkDesign({ design, measured: [boxes], covers }).filter((f) => f.board === boardId));
     const faults = findings.filter((f) => f.level === 'fault');
     const advice = findings.filter((f) => f.level === 'advice');
     const ids = design.boards.map((b) => b.id);
