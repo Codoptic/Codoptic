@@ -180,8 +180,8 @@ describe('redaction: nothing secret, and no local path, reaches GitHub', () => {
       entry,
       false,
       deps(now, log, {
-        evidence: async () => ({ checks: [{ command: `npm test -- --token=${secret}`, result: 'passed' as const }], screenshots: ['/Users/liamle/private/home.png'], visibility: 'PRIVATE' }),
-        pushPictures: async () => ({ ok: false, why: `the push was refused in /Users/liamle/Downloads/secret-copy with ${secret}` }),
+        evidence: async () => ({ checks: [{ command: `npm test -- --token=${secret}`, result: 'passed' as const }], screenshots: ['/Users/someone/private/home.png'], visibility: 'PRIVATE' }),
+        pushPictures: async () => ({ ok: false, why: `the push was refused in /Users/someone/Downloads/secret-copy with ${secret}` }),
         editBody: async (_copy, _url, body) => {
           edits.push(body);
           return { ok: true };
@@ -194,7 +194,7 @@ describe('redaction: nothing secret, and no local path, reaches GitHub', () => {
     expect(sent.body).not.toContain(secret);
     const everything = [sent.title, sent.body, ...edits].join('\n');
     expect(everything).not.toContain(secret);
-    expect(everything).not.toContain('/Users/liamle');
+    expect(everything).not.toContain('/Users/someone');
     expect(everything).toContain('[REDACTED]');
   });
 });

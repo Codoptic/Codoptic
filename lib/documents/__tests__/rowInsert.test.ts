@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { copyFile, readFile } from 'node:fs/promises';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { createDocument } from '../index';
 import { applyDocumentEdits } from '../edit';
 import { shiftFormula } from '../edit/refs';
 import { readDocumentFile } from '../read/index';
@@ -8,7 +8,18 @@ import { findSoffice } from '../render';
 import { workOutFormulas } from '../recalculate';
 import { tempDir } from './fixtures';
 
-const SAMPLE = '/Users/liamle/Downloads/codoptic-agent-bench/docs-samples/sample-budget.xlsx';
+/** A budget with a title, a header, four items, a total and a chart of the costs. Formulas count from the header row, as the engine's model does. Invented figures. */
+async function budgetFile(folder: string, name: string): Promise<string> {
+  const line = (item: string, quantity: number, cost: number, row: number) => [item, quantity, cost, { formula: `B${row}*C${row}` }];
+  const made = await createDocument({ kind: 'sheet', title: 'Budget', theme: 'plain', sheets: [{
+    name: 'Budget', title: 'First-year budget (invented figures)', freezeHeader: true,
+    columns: [{ header: 'Item' }, { header: 'Quantity', format: 'number' }, { header: 'Unit cost', format: 'currency' }, { header: 'Cost', format: 'currency' }],
+    rows: [line('Raised bed', 12, 600, 2), line('Water tank', 1, 2400, 3), line('Hose and fittings', 4, 85, 4), line('Seed and seedlings', 1, 1500, 5), ['Total', '', '', { formula: 'SUM(D2:D5)' }]],
+    chart: { kind: 'bar', title: 'Cost by item', labels: 0, values: [3] },
+  }] }, folder, name);
+  if (!made.ok || !made.path) throw new Error(`the budget was not made: ${made.errors?.join('; ')}`);
+  return made.path;
+}
 
 describe('a formula reference moves when a row is inserted above it', () => {
   it('moves references at or below the row, grows a range that spans it, and leaves strings and functions alone', () => {
@@ -27,8 +38,7 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
   it('moves the formulas and the chart references, keeps the chart, and the totals are right after recalculation', async () => {
     if (!(await findSoffice())) return;
     const folder = await tempDir();
-    const file = path.join(folder, 'Budget.xlsx');
-    await copyFile(SAMPLE, file);
+    const file = await budgetFile(folder, 'Budget');
     const out = await applyDocumentEdits(file, { ops: [{ op: 'insert_row', sheet: 'Budget', row: 4, values: ['Pump', 1, 900, '=B4*C4'] }], track: false });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -53,15 +63,19 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
     const drawing = opened.entries.get('xl/drawings/drawing1.xml')!.toString('utf8');
     const print = opened.entries.get('xl/workbook.xml')!.toString('utf8');
     expect(print).toContain("'Budget'!$A1:$D8");
-    // The chart sat at rows 9 and 25 (counting from 1), below the insert at row 4, so it moves down one row with it.
-    expect(drawing).toContain('<xdr:row>9</xdr:row>');
-    expect(drawing).toContain('<xdr:row>25</xdr:row>');
+    // As in Excel: a corner of the chart at or below the new row (row 4, counted from 0 as 3) moves down one row, and one above it stays.
+    const rowsOf = (xml: string) => [...xml.matchAll(/<xdr:row>(\d+)<\/xdr:row>/g)].map((m) => Number(m[1]));
+    const source = zip.readZip(await readFile(file), zip.ZIP_LIMITS);
+    if (!source.ok) throw new Error(source.reason);
+    const was = rowsOf(source.entries.get('xl/drawings/drawing1.xml')!.toString('utf8'));
+    expect(was).toHaveLength(2);
+    expect(rowsOf(drawing)).toEqual(was.map((row) => (row >= 3 ? row + 1 : row)));
+    expect(was.some((row) => row >= 3)).toBe(true);
   }, 180_000);
 
   it('a change to a cell leaves the chart and its drawing as they were', async () => {
     const folder = await tempDir();
-    const file = path.join(folder, 'Budget.xlsx');
-    await copyFile(SAMPLE, file);
+    const file = await budgetFile(folder, 'Budget');
     const zip = await import('../office/zip');
     const before = zip.readZip(await readFile(file), zip.ZIP_LIMITS);
     const out = await applyDocumentEdits(file, { ops: [{ op: 'set_cell', sheet: 'Budget', ref: 'C4', value: 2600 }], track: false });
@@ -77,8 +91,7 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
 
   it('moves a named range with the row, so a print area grows with the table', async () => {
     const folder = await tempDir();
-    const file = path.join(folder, 'Named.xlsx');
-    await copyFile(SAMPLE, file);
+    const file = await budgetFile(folder, 'Named');
     const out = await applyDocumentEdits(file, { ops: [{ op: 'insert_row', sheet: 'Budget', row: 4, values: [] }], track: false });
     expect(out.ok).toBe(true);
     if (!out.ok) return;
@@ -90,8 +103,7 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
 
   it('refuses an insert where a merged cell would be split, and says why', async () => {
     const folder = await tempDir();
-    const file = path.join(folder, 'Merged.xlsx');
-    await copyFile(SAMPLE, file);
+    const file = await budgetFile(folder, 'Merged');
     const zip = await import('../office/zip');
     const { writeFile } = await import('node:fs/promises');
     const opened = zip.readZip(await readFile(file), zip.ZIP_LIMITS);
