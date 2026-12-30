@@ -89,7 +89,7 @@ const SCRIPTS = {
   const a = JSON.parse(argv[0]);
   for (const c of Application('Calendar').calendars()) {
     const found = c.events.whose({uid: a.id})();
-    if (found.length) return JSON.stringify({title: found[0].summary() || '', start: found[0].startDate().toISOString(), calendar: c.name()});
+    if (found.length) return JSON.stringify({id: a.id, title: found[0].summary() || '', start: found[0].startDate().toISOString(), end: found[0].endDate().toISOString(), location: found[0].location() || '', notes: (found[0].description() || '').slice(0, 5000), calendar: c.name()});
   }
   return JSON.stringify({});
 }`,
@@ -184,6 +184,24 @@ const targetOf = (list: string[]) => [...list].sort().join(', ');
 
 async function callApp(runner: JxaRunner, script: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
   return JSON.parse(await runner(script, [JSON.stringify(args)], signal));
+}
+
+/** What a Tic calendar event looked like, copied before Tic changes or removes it. */
+export interface CalendarSnapshot {
+  id: string;
+  title: string;
+  start: string;
+  end: string;
+  location: string;
+  notes: string;
+  calendar: string;
+}
+
+/** The event as it is in Calendar now, or undefined when no event has that id. */
+export async function calendarSnapshot(id: string, runner: JxaRunner = runOsascript): Promise<CalendarSnapshot | undefined> {
+  const found = (await callApp(runner, SCRIPTS.calendarFind, { id })) as Partial<CalendarSnapshot>;
+  if (!found.title && !found.start) return undefined;
+  return { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '' };
 }
 
 function failure(app: string, error: unknown): ToolOutcome {
