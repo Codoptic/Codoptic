@@ -118,15 +118,16 @@ describe.skipIf(!LIVE)('live design runs on free models', () => {
     await rm(scratch, { recursive: true, force: true });
   });
 
-  for (const model of MODELS) {
-    it(`runs ten briefs on ${model.label}`, async () => {
-      const results: Record<string, unknown>[] = [];
-      for (const brief of LIVE_BRIEFS) {
-        const dir = path.join(OUT, model.label, brief.slug);
-        results.push(await runBrief(model, brief, dir));
-      }
-      await writeFile(path.join(OUT, model.label, 'summary.json'), JSON.stringify(results, null, 2));
-      expect(results).toHaveLength(LIVE_BRIEFS.length);
-    }, 60 * 60 * 1000);
+  // CODESIGN_MODEL and CODESIGN_BRIEFS (slugs, comma-separated) narrow a run. Each brief is its own test: a slow one loses only itself.
+  const wanted = (process.env.CODESIGN_BRIEFS ?? '').split(',').filter(Boolean);
+  for (const model of MODELS.filter((m) => !process.env.CODESIGN_MODEL || m.label === process.env.CODESIGN_MODEL)) {
+    for (const brief of LIVE_BRIEFS.filter((b) => wanted.length === 0 || wanted.includes(b.slug))) {
+      it(`${model.label}: ${brief.slug}`, async () => {
+        const meta = await runBrief(model, brief, path.join(OUT, model.label, brief.slug));
+        console.log(JSON.stringify({ brief: meta.brief, seconds: meta.seconds, reason: meta.reason, error: meta.error, boards: (meta.boards as unknown[]).length, toolCalls: meta.toolCalls, toolErrors: meta.toolErrors, repairRounds: meta.repairRounds, findings: (meta.findingsAfterRepair as unknown[]).length }));
+        expect(meta.error, 'the run ended without an error').toBeUndefined();
+        expect(meta.changedDesign, 'the agent saved a design').toBe(true);
+      }, 30 * 60 * 1000);
+    }
   }
 });
