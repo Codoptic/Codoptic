@@ -34,11 +34,14 @@ export class ContextLedger {
   private readonly entries: ContextLedgerEntry[] = [];
   continuation?: RunContinuation;
 
+  /** Tells this ledger's ids apart from those of another ledger of the same run (each phase of a run has its own). */
+  private readonly phase = Math.random().toString(36).slice(2, 10);
+
   constructor(readonly runId: string) {}
 
   add(entry: Omit<ContextLedgerEntry, 'id' | 'createdAt'> & Partial<Pick<ContextLedgerEntry, 'id' | 'createdAt'>>): ContextLedgerEntry {
     const complete: ContextLedgerEntry = {
-      id: entry.id ?? `ledger:${this.runId}:${this.entries.length + 1}`,
+      id: entry.id ?? `ledger:${this.runId}:${this.phase}:${this.entries.length + 1}`,
       createdAt: entry.createdAt ?? Date.now(),
       kind: entry.kind,
       summary: entry.summary,
