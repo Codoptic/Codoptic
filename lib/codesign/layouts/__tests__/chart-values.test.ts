@@ -39,4 +39,24 @@ describe('a chart holds numbers in values and words in labels, in one unit', () 
     const r = fillLayout(layout.id, { theme: 'paper-serif', size: layout.defaultSize, content });
     expect(r.ok, r.ok ? '' : r.errors.join('\n')).toBe(true);
   });
+
+  it('refuses a bar or line chart of two unlike figures, and says to show them as figures', () => {
+    const { layout, slot } = chartLayout();
+    const content = { ...sampleContent(layout, 'typical', true, false) };
+    content[slot.name] = { kind: 'bars', labels: ['Deposits', 'Arrears'], values: [6, 2.1], unit: '%' };
+    const r = fillLayout(layout.id, { theme: 'paper-serif', size: layout.defaultSize, content });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.join('\n')).toMatch(/needs three or more values of the same measure\. Show two figures as figures instead\./);
+  });
+
+  it('refuses a donut with no positive whole to show a part of', () => {
+    const { layout, slot } = chartLayout();
+    const content = { ...sampleContent(layout, 'typical', true, false) };
+    content[slot.name] = { kind: 'donut', labels: ['Yes', 'No'], values: [0, 0], unit: '%' };
+    const r = fillLayout(layout.id, { theme: 'paper-serif', size: layout.defaultSize, content });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors.join('\n')).toMatch(/needs parts of a whole/);
+  });
 });

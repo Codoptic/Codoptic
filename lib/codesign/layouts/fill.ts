@@ -94,6 +94,13 @@ function slotSchema(slot: SlotSpec): z.ZodType {
         title: z.string().trim().min(1).max(40, { error: `${slot.name} title must be 40 characters or fewer.` }).optional(),
         series: z.array(z.object({ name: z.string().trim().min(1).max(18), values: z.array(z.number().finite().min(0)) })).optional(),
       }).superRefine((c, ctx) => {
+        // Two unlike figures are not a chart. A bar or line chart needs three values of one measure; a donut needs a whole to show parts of.
+        if ((c.kind === 'bars' || c.kind === 'line') && c.values.length < 3) {
+          ctx.addIssue({ code: 'custom', message: `${slot.name} needs three or more values of the same measure. Show two figures as figures instead.` });
+        }
+        if (c.kind === 'donut' && (c.values.length < 2 || c.values.reduce((sum, v) => sum + v, 0) <= 0)) {
+          ctx.addIssue({ code: 'custom', message: `${slot.name} is a donut, so it needs parts of a whole: at least two values that add up to more than zero.` });
+        }
         for (const [si, sr] of (c.series ?? []).entries()) if (sr.values.length !== c.labels.length) ctx.addIssue({ code: 'custom', message: `${slot.name} series ${si + 1} has ${sr.values.length} values for ${c.labels.length} labels.` });
         if (c.labels.length !== c.values.length) ctx.addIssue({ code: 'custom', message: `${slot.name} has ${c.labels.length} labels and ${c.values.length} values. Make them the same length.` });
         if (c.values.length < slot.points[0] || c.values.length > slot.points[1]) {
