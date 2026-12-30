@@ -4,7 +4,7 @@
  */
 import type { DocumentModel, Page, Block } from './model';
 import type { ThemeName } from './themes';
-import { clean, itemsOf, linesOf, money, numberOf, paragraphsOf, partyLines, textBlock, type Loose, type RecipeResult } from './recipeFields';
+import { clean, itemsOf, linesOf, money, numberOf, paragraphsOf, partyLines, startPages, textBlock, type Loose, type RecipeResult } from './recipeFields';
 
 const bullets = (items: string[]): Block => ({ type: 'bullets', items });
 
@@ -49,7 +49,7 @@ function minutesRecipe(r: Loose, theme: ThemeName): RecipeResult {
     title,
     theme,
     minutes: { meeting: meeting || undefined, date: clean(r.date) || undefined, place: clean(r.place) || undefined, attendees: attendees.length ? attendees : undefined },
-    pages,
+    pages: startPages(pages),
   };
   return { ok: true, document, checks };
 }
@@ -143,7 +143,7 @@ function quoteRecipe(r: Loose, theme: ThemeName): RecipeResult {
   pages.push({ title: 'Price', blocks: [{ type: 'table', header: ['Item', 'Quantity', 'Unit price', 'Amount'], rows: priceTable(priced.lines, taxName, rate).rows }] });
   if (timeline.length) pages.push({ title: 'Timeline', blocks: [bullets(timeline)] });
   if (notIncluded.length) pages.push({ title: 'Not included', blocks: [bullets(notIncluded)] });
-  return { ok: true, document: { kind: 'report', title, theme, pages }, checks };
+  return { ok: true, document: { kind: 'report', title, theme, pages: startPages(pages) }, checks };
 }
 
 function planRecipe(r: Loose, theme: ThemeName): RecipeResult {
@@ -166,6 +166,6 @@ function planRecipe(r: Loose, theme: ThemeName): RecipeResult {
   pages.push({ title: 'Phases', blocks: [{ type: 'table', header: ['Phase', 'Dates', 'Deliverables'], rows: phases.map((p) => [p.name, p.dates, p.deliverables.join('; ')]) }] });
   if (risks.length) pages.push({ title: 'Risks', blocks: [{ type: 'table', header: ['Risk', 'How it is handled'], rows: risks }] });
   if (next.length) pages.push({ title: 'Next steps', blocks: [bullets(next)] });
-  return { ok: true, document: { kind: 'report', title: clean(r.title) || summary.slice(0, 60), theme, pages }, checks };
+  return { ok: true, document: { kind: 'report', title: clean(r.title) || summary.slice(0, 60), theme, pages: startPages(pages) }, checks };
 }
 

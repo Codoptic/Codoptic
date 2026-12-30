@@ -2,7 +2,7 @@
  * Field readers shared by the recipes. Text that is missing or still a placeholder is left out and never shown, and
  * a figure that is not a number is left out too. Money is worked out in cents, so totals add up exactly.
  */
-import type { Block, DocumentModel } from './model';
+import type { Block, DocumentModel, Page } from './model';
 
 export type Loose = Record<string, unknown>;
 export type RecipeResult = { ok: true; document: DocumentModel; checks?: string[] } | { ok: false; errors: string[] };
@@ -47,6 +47,11 @@ export function itemsOf(value: unknown): Loose[] {
 }
 
 export const textBlock = (text: string): Block => ({ type: 'text', text });
+
+/** Each page after the first starts on a new page, so sections and parts never share a page. */
+export function startPages(pages: Page[]): Page[] {
+  return pages.map((page, i) => (i === 0 ? page : { ...page, newPage: true }));
+}
 
 /** A number from a field: a number, or text such as "$1,200", "10%" or "2". Undefined when there is no number. */
 export function numberOf(value: unknown): number | undefined {

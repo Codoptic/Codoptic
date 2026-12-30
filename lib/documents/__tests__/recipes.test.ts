@@ -114,6 +114,12 @@ describe('report recipe', () => {
     expect(costs).toEqual(['text', 'table']);
     expect(doc.pages?.[3]?.blocks.map((b) => b.type)).toEqual(['text', 'bullets']);
   });
+
+  it('starts each section on a new page, so the sections do not share pages', () => {
+    const doc = ok(recipeToDocument(report));
+    expect(doc.pages?.[0]?.newPage).toBeUndefined();
+    expect(doc.pages?.slice(1).every((p) => p.newPage === true)).toBe(true);
+  });
 });
 
 describe('budget recipe', () => {
@@ -132,6 +138,17 @@ describe('budget recipe', () => {
     expect(sheet?.rows[0]?.[1]).toBe(600);
     expect(sheet?.rows[1]?.[2]).toBe(1);
     expect(sheet?.rows.at(-1)).toEqual(['Total', '', '', { formula: 'SUM(D2:D3)' }]);
+  });
+
+  it('reads a formula written as text, such as "=B2*C2", as a real formula', () => {
+    const doc = ok(recipeToDocument({
+      recipe: 'budget',
+      title: 'Garden budget',
+      columns: [{ header: 'Item', type: 'text' }, { header: 'Quantity', type: 'number' }, { header: 'Unit cost', type: 'money' }, { header: 'Total', type: 'money', total: true }],
+      rows: [['Raised beds', 12, '$600', '=B2*C2']],
+    }));
+    expect(doc.sheets?.[0]?.rows[0]?.[3]).toEqual({ formula: 'B2*C2' });
+    expect(doc.sheets?.[0]?.rows.at(-1)?.[3]).toEqual({ formula: 'SUM(D2:D2)' });
   });
 });
 

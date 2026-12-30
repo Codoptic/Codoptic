@@ -9,7 +9,7 @@
  */
 import type { Block, Cell, DocumentModel, Page, Sheet, SheetColumn } from './model';
 import { THEME_NAMES, type ThemeName } from './themes';
-import { clean, isObject, linesOf, paragraphsOf, partyLines, textBlock, type Loose, type RecipeResult } from './recipeFields';
+import { clean, isObject, linesOf, paragraphsOf, partyLines, startPages, textBlock, type Loose, type RecipeResult } from './recipeFields';
 import { formRecipe } from './recipeForms';
 
 export { clean };
@@ -111,7 +111,7 @@ function reportRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const steps = linesOf(r.nextSteps);
   if (steps.length) pages.push({ title: 'Next steps', blocks: [{ type: 'bullets', items: steps }] });
   if (errors.length) return { ok: false, errors };
-  return { ok: true, document: { kind: 'report', title, theme, pages } };
+  return { ok: true, document: { kind: 'report', title, theme, pages: startPages(pages) } };
 }
 
 /** The sheet format of each column type. Text and dates are written as they are. */
@@ -122,6 +122,7 @@ const COLUMN_TYPES = Object.keys(FORMAT);
 function numberCell(value: unknown): Cell {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (isObject(value) && typeof value.formula === 'string') return { formula: value.formula };
+  if (typeof value === 'string' && value.trim().startsWith('=') && value.trim().length > 1) return { formula: value.trim().slice(1) };
   if (typeof value === 'string') {
     const n = Number(value.replace(/[$,%\s,]/g, ''));
     if (value.trim() !== '' && Number.isFinite(n)) return n;
