@@ -82,7 +82,8 @@ export function WorkflowRunCard({
   onSend: (text: string, shownAs?: string) => void;
 }) {
   const live = run.status === 'running' || run.status === 'waiting';
-  const canResume = !live && run.status !== 'done' && run.resumeFrom !== undefined;
+  // A failed run is run again from the failed step (its own control), so Resume would be the same action twice.
+  const canResume = !live && run.status !== 'done' && run.status !== 'failed' && run.resumeFrom !== undefined;
   const canSave = run.status === 'done' && run.finishedHelpers >= 2;
   // Whether the run is undone is read from the project's history, after a reload too, and again after an undo or redo is sent.
   const [undoState, setUndoState] = useState<'undone' | 'active' | null>(null);

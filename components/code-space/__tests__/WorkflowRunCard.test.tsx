@@ -113,6 +113,13 @@ describe('WorkflowRunCard', () => {
     expect(button(el, 'Resume')).toBeUndefined();
   });
 
+  it('does not offer Resume on a failed run: the failed step has its own Run again from here', () => {
+    const failedRun = run({ status: 'failed', current: undefined, resumeFrom: 'write-up', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } });
+    const el = render(failedRun, { onSend: vi.fn() });
+    expect(button(el, 'Resume')).toBeUndefined();
+    expect(button(el, 'Run again from write-up')).toBeDefined();
+  });
+
   it('sends the run id with Resume after a stop, and with a step for Run again from here', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined }), { onSend });
