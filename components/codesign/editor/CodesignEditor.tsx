@@ -14,6 +14,7 @@ import { fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, zoomAt, zoomTo, type View }
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { ExportMenu } from '../export/ExportMenu';
 import { PhoneMoreMenu } from './PhoneMoreMenu';
+import { headerSlotClass, headerTextClass } from './headerWidth';
 import { HandToCode } from '../export/HandToCode';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
@@ -85,6 +86,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
   // Where the text bar sits, so the selection bar keeps clear of it.
   const [textBox, setTextBox] = useState<Rect | null>(null);
+  const [textMenuOpen, setTextMenuOpen] = useState(false);
   // Chosen before the first measure, so the board fits the space the panel leaves.
   const [panel, setPanelState] = useState<string | null>(() => (typeof window === 'undefined' ? null : startPanel(window.innerWidth, readRememberedPanel())));
   const setPanel = (next: string | null) => {
@@ -623,21 +625,21 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
-          <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
             ) : (
-              <span key={item.id} className={item.desktopOnly ? 'hidden lg:inline-flex' : PHONE_HIDDEN.has(item.id) ? 'hidden md:inline-flex' : 'inline-flex'}>
+              <span key={item.id} className={headerSlotClass(item, PHONE_HIDDEN.has(item.id))}>
                 <Tooltip text={item.label} shortcut={item.shortcut}>
                   <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
                     {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
-                    {item.text ? <span className={item.icon && !item.alwaysText ? 'hidden lg:inline' : undefined}>{item.text}</span> : null}
+                    {item.text ? <span className={headerTextClass(item)}>{item.text}</span> : null}
                   </button>
                 </Tooltip>
               </span>
             ),
           )}
+          <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} onPresent={() => router.push(`/codesign/${design?.id ?? id}/present`)} onActual={() => setView((v) => zoomTo(v, size, 1))} />
         </div>
       </header>
       <div role="toolbar" aria-label="Pages and view" className="flex items-center gap-1 border-b border-ink-800 px-3 py-1 md:hidden">
@@ -757,11 +759,14 @@ export function CodesignEditor({ id }: { id: string }) {
             dock={size.w < PHONE_WIDTH}
             room={size}
             onPlaced={setTextBox}
+            onMenuOpen={setTextMenuOpen}
+            avoid={design.boards.filter((b) => b.page === page && b.id !== textTarget.board).map((b) => boardScreenRect(b, view))}
+            linkTargets={design.boards.filter((b) => b.page === page).map((b) => ({ label: b.name, href: `#${b.root.id}` }))}
             apply={(ops, label, merge) => act(ops, label, merge)}
           />
         ) : null}
         <SelectionBar
-          anchor={barAnchor}
+          anchor={textMenuOpen ? null : barAnchor}
           room={size}
           others={textTarget && textBox ? [...barOthers, textBox] : barOthers}
           slots={barSlotList}

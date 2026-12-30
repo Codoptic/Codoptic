@@ -1,16 +1,16 @@
 'use client';
 
-import { Code2, Download, MoreHorizontal, Share2 } from 'lucide-react';
+import { Code2, Download, MoreHorizontal, Play, Share2, ZoomIn } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { shareDesign } from '../export/shareDesign';
 
-const BUTTON = 'inline-flex h-11 min-w-11 shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:hidden';
+const BUTTON = 'inline-flex h-8 min-w-8 shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-md:h-11 max-md:min-w-11';
 
 /**
- * The phone's More menu in the top bar: export, share and hand to Code. The desktop keeps these as buttons in the header.
+ * The More menu in the top bar, shown below 1440 px: export, share, hand to Code, present and zoom to 100%. From 1440 px the header keeps these as buttons.
  * Share uses the system share sheet when there is one; otherwise it opens the export menu, so nothing is sent without a choice.
  */
-export function PhoneMoreMenu({ designId, title, onExport, onHandToCode }: { designId: string; title: string; onExport: () => void; onHandToCode: () => void }) {
+export function PhoneMoreMenu({ designId, title, onExport, onHandToCode, onPresent, onActual }: { designId: string; title: string; onExport: () => void; onHandToCode: () => void; onPresent?: () => void; onActual?: () => void }) {
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const menuId = useId();
@@ -47,7 +47,7 @@ export function PhoneMoreMenu({ designId, title, onExport, onHandToCode }: { des
   const item = 'flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-ink-100 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 
   return (
-    <div ref={root} className="relative md:hidden">
+    <div ref={root} className="relative min-[1440px]:hidden">
       <button type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={menuId} aria-label="More" onClick={() => setOpen((o) => !o)} className={BUTTON}>
         <MoreHorizontal size={18} strokeWidth={1.8} aria-hidden />
       </button>
@@ -62,6 +62,16 @@ export function PhoneMoreMenu({ designId, title, onExport, onHandToCode }: { des
           <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onHandToCode(); }}>
             <Code2 size={16} strokeWidth={1.8} aria-hidden />Hand to Code
           </button>
+          {onPresent ? (
+            <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onPresent(); }}>
+              <Play size={16} strokeWidth={1.8} aria-hidden />Present
+            </button>
+          ) : null}
+          {onActual ? (
+            <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onActual(); }}>
+              <ZoomIn size={16} strokeWidth={1.8} aria-hidden />Zoom to 100%
+            </button>
+          ) : null}
         </div>
       ) : null}
       {message ? <p role="status" className="absolute right-0 top-12 z-40 w-64 rounded-lg border border-ink-700 bg-ink-900 p-3 text-sm text-ink-200">{message}</p> : null}
