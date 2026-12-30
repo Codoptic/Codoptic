@@ -13,14 +13,24 @@ interface Route {
   price: string;
 }
 
-interface LocalSetup {
-  model: { label: string; licence: string; runtimeLicence: string; repo: string };
-  downloadSize: string;
+export interface LocalSetup {
+  model: { label: string; licence: string; runtimeLicence: string; repo: string; runtime: string };
   steps: Array<{ id: string; label: string }>;
-  status: 'idle' | 'running' | 'done' | 'failed';
+  sizeBytes: number | null;
+  freeBytes: number;
+  enoughSpace: boolean;
+  downloadedBytes: number;
+  pythonVersion: string;
+  pythonOk: boolean;
+  status: 'idle' | 'running' | 'done' | 'failed' | 'stopped';
   error: string | null;
   setUp: boolean;
+  problem: string | null;
+  runner: { state: 'stopped' | 'starting' | 'running' | 'stopping'; url: string | null };
 }
+
+export const GIB = 1024 ** 3;
+export const gigabytes = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GB`;
 
 interface View {
   now: { ready: boolean; text: string | null; firstStep: string | null };
@@ -64,15 +74,31 @@ export function PicturesSettings() {
     if (!res.ok) setSetupNote(body.error?.message ?? 'Could not read the set up.');
     else setSetup(body);
   };
+  // Reading the plan changes nothing; a yes is the only thing that installs or fetches, and it sends the size the person read.
   const startSetup = async () => {
+    if (!setup) return;
     setSettingUp(true);
     setSetupNote(null);
-    const res = await fetchWithTimeout('/api/pictures/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve: true }) });
+    const res = await fetchWithTimeout('/api/pictures/setup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ approve: true, approvedBytes: setup.sizeBytes }) });
     const body = (await res.json()) as { started?: boolean; error?: { message?: string } };
     setSettingUp(false);
     if (!res.ok) setSetupNote(body.error?.message ?? 'The set up did not start.');
-    else setSetupNote(body.started ? 'Set up has started. It can take a long time. Press Check again to see where it is.' : 'A set up is already running.');
+    else await readSetup();
   };
+  const stopSetup = async () => {
+    await fetchWithTimeout('/api/pictures/setup/stop', { method: 'POST' });
+    setSetupNote('Stopped. Finished steps are kept; press Yes to carry on.');
+    await readSetup();
+  };
+
+  useEffect(() => {
+    void readSetup().catch(() => setSetupNote('Could not read the set up.'));
+    // While it runs, the progress is read again every few seconds.
+    const timer = setInterval(() => {
+      void readSetup().catch(() => undefined);
+    }, 4000);
+    return () => clearInterval(timer);
+  }, []);
 
   const load = () =>
     fetchWithTimeout('/api/pictures/settings')
@@ -146,34 +172,50 @@ export function PicturesSettings() {
         </ul>
       </section>
 
-      <section aria-label="Set up on this Mac" className="flex min-w-0 flex-col gap-2">
-        <h2 className="text-base font-medium">Set up on this Mac</h2>
-        <p className="text-xs text-neutral-500">Installs Z-Image Turbo for pictures on this Mac. Nothing is installed or downloaded until you say yes here.</p>
-        {!setup && <Button onClick={() => void readSetup()}>Show what set up does</Button>}
-        {setup && (
+      <section aria-label="Set up on this Mac" className="flex min-w-0 flex-col gap-3">
+        <h2 className="text-base font-medium">Pictures on this Mac</h2>
+        {!setup && <p className="text-sm text-neutral-500">Reading what set up would do…</p>}
+        {setup && setup.setUp && (
+          <p className="text-sm">Ready. Z-Image Turbo makes pictures on this Mac. The program starts when a picture is asked for and stops when it has been idle for a while.{' '}
+            {setup.runner.state === 'running' ? <button type="button" className="underline" onClick={() => void fetchWithTimeout('/api/pictures/setup/stop', { method: 'POST' }).then(() => readSetup())}>Stop the picture program</button> : <span className="text-neutral-500">The program is not running.</span>}
+          </p>
+        )}
+        {setup && !setup.setUp && (
           <div className="flex flex-col gap-2 text-sm">
-            <p>{setup.setUp ? 'Set up is done on this Mac.' : `${setup.model.label}: licence ${setup.model.licence}. Runtime mflux: licence ${setup.model.runtimeLicence}. Download ${setup.downloadSize}.`}</p>
-            {!setup.setUp && (
-              <>
-                <ol className="list-decimal pl-5 text-xs text-neutral-500">
-                  {setup.steps.map((step) => <li key={step.id}>{step.label}</li>)}
-                </ol>
-                <p className="text-xs text-neutral-500">The picture program must also be running at the local runner address above. Set up does not start it.</p>
-                <Button onClick={() => void startSetup()} disabled={settingUp}>{settingUp ? 'Starting…' : 'Yes, download and set up'}</Button>
-              </>
-            )}
-            {setup.status === 'failed' && setup.error && <p role="alert" className="text-xs text-red-600">{setup.error}</p>}
-            <Button onClick={() => void readSetup()}>Check again</Button>
+            <p>Z-Image Turbo ({setup.model.repo}, {setup.model.licence} licence) is made with mflux {setup.model.runtime.replace('mflux ', '')} ({setup.model.runtimeLicence} licence).</p>
+            <p>
+              Download: {setup.sizeBytes === null ? 'size not known' : gigabytes(setup.sizeBytes)} from Hugging Face. Free on this Mac: {gigabytes(setup.freeBytes)}.
+              {setup.downloadedBytes > 0 && setup.sizeBytes ? ` Already downloaded: ${gigabytes(Math.min(setup.downloadedBytes, setup.sizeBytes))}.` : ''}
+            </p>
+            {setup.status === 'running' && setup.sizeBytes ? (
+              <div aria-label="Download progress" className="flex flex-col gap-1">
+                <progress className="w-full" value={Math.min(setup.downloadedBytes, setup.sizeBytes)} max={setup.sizeBytes} />
+                <p className="text-xs text-neutral-500">{gigabytes(Math.min(setup.downloadedBytes, setup.sizeBytes))} of {gigabytes(setup.sizeBytes)}</p>
+              </div>
+            ) : null}
+            <ol className="list-decimal pl-5 text-xs text-neutral-500">
+              {setup.steps.map((step) => <li key={step.id}>{step.label}</li>)}
+            </ol>
+            {setup.problem && <p role="alert" className="text-xs text-red-600">{setup.problem}</p>}
+            {setup.error && setup.status !== 'running' && <p role="alert" className="text-xs text-red-600">{setup.error}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => void startSetup()} disabled={settingUp || setup.status === 'running' || setup.problem !== null}>{settingUp ? 'Starting…' : 'Yes, download and set up'}</Button>
+              {setup.status === 'running' && <Button onClick={() => void stopSetup()}>Stop</Button>}
+            </div>
           </div>
         )}
         {setupNote && <p role="status" className="text-xs text-neutral-500">{setupNote}</p>}
       </section>
       <section className="flex min-w-0 flex-col gap-2">
-        <label htmlFor="pictures-endpoint" className="text-sm font-medium">Local picture runner address</label>
-        <p className="text-xs text-neutral-500">The address of a picture program already running on this Mac, such as http://127.0.0.1:8190. It must be on this Mac.</p>
-        <input id="pictures-endpoint" className="w-full min-w-0 rounded-md border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="http://127.0.0.1:8190" />
+        <details>
+          <summary className="cursor-pointer text-sm font-medium">Advanced: use a picture program you run yourself</summary>
+          <div className="mt-2 flex flex-col gap-2">
+            <label htmlFor="pictures-endpoint" className="text-sm font-medium">Local picture runner address</label>
+            <p className="text-xs text-neutral-500">The address of a picture program already running on this Mac, such as http://127.0.0.1:8190. It must be on this Mac.</p>
+            <input id="pictures-endpoint" className="w-full min-w-0 rounded-md border border-neutral-300 px-3 py-2 text-sm dark:border-neutral-700" value={endpoint} onChange={(e) => setEndpoint(e.target.value)} placeholder="http://127.0.0.1:8190" />
+          </div>
+        </details>
       </section>
-
       <section className="flex min-w-0 flex-col gap-2">
         <label htmlFor="pictures-cap" className="text-sm font-medium">Monthly cap for paid pictures (USD)</label>
         <p className="text-xs text-neutral-500">Paid pictures stop once this month&apos;s total would pass this amount. Leave empty for no cap. A model with no known price cannot run under a cap.</p>
