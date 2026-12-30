@@ -143,10 +143,16 @@ export function WorkflowRunCard({
       </header>
 
       {run.waiting?.kind === 'model_missing' && (
-        <p className="mt-2 text-warning">
-          {run.waiting.detail}{' '}
-          {run.waiting.long ? 'Check the model name, or use another model.' : `It tries again in ${Math.round(run.waiting.ms / 60_000)} min. Use another model, or Stop.`}
-        </p>
+        <div className="mt-2">
+          <p className="text-warning">
+            {run.waiting.detail}
+            {run.waiting.long ? '' : ` It tries again in ${Math.round(run.waiting.ms / 60_000)} min.`}
+          </p>
+          {/* Opens the same model menu as the control under the message box (and /model). The run keeps the model it started with, so a new choice takes effect on the next message. */}
+          <button type="button" onClick={openModelMenu} className={`${SMALL} mt-1`}>
+            Change model
+          </button>
+        </div>
       )}
       {run.waiting && run.waiting.kind !== 'model_missing' && (
         <p className="mt-2 text-warning">
@@ -223,6 +229,11 @@ export function WorkflowRunCard({
       </div>
     </section>
   );
+}
+
+/** The composer's model menu, opened as its own control opens it. */
+function openModelMenu(): void {
+  document.querySelector<HTMLButtonElement>('[data-model-picker]')?.click();
 }
 
 function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, approving, anyPending, onRerun, onApprove }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; approving: boolean; anyPending: boolean; onRerun: () => void; onApprove: () => void }) {

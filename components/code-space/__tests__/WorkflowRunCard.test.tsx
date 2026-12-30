@@ -79,6 +79,22 @@ describe('WorkflowRunCard', () => {
     expect(button(el, 'Stop')).toBeDefined();
   });
 
+  it('offers a Change model button that opens the existing model picker, not the words "use another model"', () => {
+    const picker = document.createElement('button');
+    picker.setAttribute('data-model-picker', '');
+    const opened = vi.fn();
+    picker.addEventListener('click', opened);
+    document.body.appendChild(picker);
+    try {
+      const el = render(run({ status: 'waiting', waiting: { ms: 300_000, detail: 'The model fr-code is not available just now.', kind: 'model_missing', model: 'fr-code' } }));
+      expect(el.textContent).not.toMatch(/use another model/i);
+      act(() => button(el, 'Change model')!.click());
+      expect(opened).toHaveBeenCalledTimes(1);
+    } finally {
+      picker.remove();
+    }
+  });
+
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });
