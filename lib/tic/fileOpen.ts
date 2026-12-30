@@ -1,17 +1,19 @@
 /**
  * Opens a Tic file in its own app on the Mac, or shows it in Finder. The path is checked again here, never taken from the page.
- * Anything that can run, or that opens a web address, is only shown in Finder.
+ * Only documents, pictures, sound and video open; every other kind is shown in Finder.
  */
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import { realFileInside } from './fileServe';
 
-/** Kinds that run code, open a page or a web address when opened. They are shown in Finder, never opened. */
-export const RUNS_NEVER: readonly string[] = [
-  'app', 'command', 'sh', 'bash', 'zsh', 'pkg', 'mpkg', 'dmg', 'html', 'htm', 'shtml', 'xhtml', 'svg', 'svgz', 'js', 'mjs', 'cjs',
-  'py', 'rb', 'pl', 'php', 'jar', 'scpt', 'scptd', 'applescript', 'workflow', 'webloc', 'url', 'terminal', 'tool', 'bat', 'cmd',
-  'exe', 'msi', 'ps1', 'plist', 'desktop', 'scr', 'sb',
-];
+/**
+ * The only kinds that open: documents, pictures, sound and video, which an app shows. Everything else is shown in Finder, because
+ * a list of dangerous kinds always misses one (a program with no extension runs in Terminal, and .docm can carry macros).
+ */
+export const OPENS: ReadonlySet<string> = new Set([
+  'pdf', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'txt', 'md', 'csv', 'tsv', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'tiff',
+  'mp3', 'm4a', 'wav', 'mp4', 'mov',
+]);
 
 export type OpenResult = { ok: true; action: 'open' | 'reveal' } | { ok: false; why: string };
 export type Runner = (command: string, args: string[]) => Promise<void>;
@@ -28,7 +30,7 @@ export async function openTicFile(folder: string, rel: string, want: 'open' | 'r
   const real = await realFileInside(folder, rel);
   if (!real) return { ok: false, why: 'That file is no longer in your Tic folder.' };
   const ext = path.extname(real).slice(1).toLowerCase();
-  const reveal = want === 'reveal' || RUNS_NEVER.includes(ext);
+  const reveal = want === 'reveal' || !OPENS.has(ext);
   try {
     await run('/usr/bin/open', reveal ? ['-R', real] : [real]);
   } catch {

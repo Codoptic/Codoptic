@@ -3,7 +3,7 @@ import { mkdtemp, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { openTicFile, RUNS_NEVER } from '../fileOpen';
+import { openTicFile, OPENS } from '../fileOpen';
 
 let folder: string;
 let outside: string;
@@ -32,7 +32,7 @@ describe('opening a Tic file', () => {
     expect(run.mock.calls[0]?.[1]).toContain('-R');
   });
 
-  it.each(['run.app', 'run.command', 'run.sh', 'setup.pkg', 'page.html', 'page.htm', 'pic.svg', 'x.dmg', 'x.scpt', 'x.workflow', 'x.webloc', 'x.url', 'x.js', 'x.py'])(
+  it.each(['run.app', 'run.command', 'run.sh', 'setup.pkg', 'page.html', 'page.htm', 'pic.svg', 'x.dmg', 'x.scpt', 'x.workflow', 'x.webloc', 'x.url', 'x.js', 'x.py', 'program', 'x.docm', 'x.xlsm', 'x.inetloc', 'x.fileloc', 'x.mobileconfig', 'x.PKG', '.hidden'])(
     'never opens %s: it is shown in Finder instead',
     async (name) => {
       await writeFile(path.join(folder, name), 'x');
@@ -61,8 +61,8 @@ describe('opening a Tic file', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
-  it('lists the kinds it never runs', () => {
-    expect(RUNS_NEVER).toEqual(expect.arrayContaining(['app', 'command', 'sh', 'pkg', 'html', 'svg']));
+  it('opens documents and media only', () => {
+    for (const kind of ['app', 'command', 'sh', 'pkg', 'html', 'svg', 'docm', '']) expect(OPENS.has(kind)).toBe(false);
   });
 });
 
