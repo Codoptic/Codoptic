@@ -231,7 +231,7 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 }
 
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
-const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native', 'make_document']);
+const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native']);
 
 /** What the person declined in each run, for acts that are asked every time. */
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
