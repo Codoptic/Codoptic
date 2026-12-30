@@ -66,7 +66,7 @@ export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, ac
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
-        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
+        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} connections={view.connections} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}

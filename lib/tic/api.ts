@@ -72,9 +72,10 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('agent.takeBack'), tic: id }).strict(),
   z.object({ do: z.literal('agent.import'), tic: id, text: z.string().min(1).max(64_000), acknowledged: z.boolean() }).strict(),
   z.object({ do: z.literal('agent.remove'), tic: id }).strict(),
-  z.object({ do: z.literal('connection.token'), name: z.string().min(1).max(40), token: z.string().min(1).max(4096) }).strict(),
-  z.object({ do: z.literal('connection.test'), name: z.string().min(1).max(40) }).strict(),
-  z.object({ do: z.literal('connection.remove'), name: z.string().min(1).max(40) }).strict(),
+  // Connections belong to the person, not to one Tic. `tic` is the Tic whose screen sent it, and is not used.
+  z.object({ do: z.literal('connection.token'), tic: id, name: z.string().min(1).max(40), token: z.string().min(1).max(4096) }).strict(),
+  z.object({ do: z.literal('connection.test'), tic: id, name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('connection.remove'), tic: id, name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
@@ -94,7 +95,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
 
 export type TicAction = z.infer<typeof TicActionSchema>;
 export type TicReply =
-  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string }
+  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string; text?: string }
   | { ok: false; error: string; code?: string; tabs?: SharedTab[] };
 
 /** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */

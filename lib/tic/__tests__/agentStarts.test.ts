@@ -68,7 +68,7 @@ describe('an agent keeps one routine per timing', () => {
   });
 
   it('every few minutes is a start too, never less than the scheduler allows', () => {
-    expect(timingsFor(['every 15 minutes'])).toEqual([{ kind: 'every', minutes: 15 }]);
-    expect(timingsFor(['every 1 minute'])).toEqual([{ kind: 'every', minutes: 5 }]);
+    expect(timingsFor('every 15 minutes')).toEqual([{ kind: 'every', minutes: 15 }]);
+    expect(timingsFor('every 1 minute')).toEqual([{ kind: 'every', minutes: 5 }]);
   });
 });

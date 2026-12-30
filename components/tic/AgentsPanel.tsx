@@ -7,6 +7,8 @@ import { importAgent } from '@/lib/tic/agents/shareAgent';
 import type { AgentCard } from '@/lib/tic/agents/agentView';
 import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
+import { ConnectionsSection } from './ConnectionsSection';
+import type { ConnectionView } from '@/lib/tic/connectors/connections';
 
 export interface AgentsPanelProps {
   /** The Tic whose screen this is, used to route an import. */
@@ -35,7 +37,7 @@ const dateOf = (value: number) => new Date(value).toLocaleDateString('en-AU', { 
 const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 
 /** The Agents list, one agent's page, and import with review. Every change is an action the server checks. */
-export function AgentsPanel({ ticId, agents, live, act, onWrite }: AgentsPanelProps) {
+export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [] }: AgentsPanelProps & { connections?: ConnectionView[] }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const open = agents.find((agent) => agent.ticId === openId);
@@ -71,6 +73,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite }: AgentsPanelPr
           ))}
         </ul>
       )}
+      <ConnectionsSection ticId={ticId} connections={connections} live={live} act={act} onWrite={onWrite} />
     </div>
   );
 }
