@@ -22,11 +22,11 @@ export function toWhatsApp(markdown: string): string {
 /** A heading or a list or code block may be followed by its next line, as in the reply; other blocks get a blank line. */
 const gapAfter = (node: RootContent) => (node.type === 'heading' || node.type === 'list' || node.type === 'code' ? '\n' : '\n\n');
 
-function blocksText(nodes: RootContent[], source: string | undefined, depth = 0): string {
+function blocksText(nodes: RootContent[], source: string | undefined): string {
   let out = '';
   let previous: RootContent | undefined;
   for (const node of nodes) {
-    const text = blockText(node, source, depth);
+    const text = blockText(node, source);
     if (!text) continue;
     out += previous ? `${gapAfter(previous)}${text}` : text;
     previous = node;
@@ -34,29 +34,35 @@ function blocksText(nodes: RootContent[], source: string | undefined, depth = 0)
   return out;
 }
 
-function blockText(node: RootContent, source: string | undefined, depth: number): string {
+/** A code block is kept as written. One that holds a fence would close early, so its lines go out as plain words instead. */
+function codeText(code: string): string {
+  return code.includes('```') ? code.split('\n').map(escapeMarks).join('\n') : `\`\`\`\n${code}\n\`\`\``;
+}
+
+function blockText(node: RootContent, source: string | undefined): string {
   switch (node.type) {
     case 'paragraph': return inline(node.children);
     case 'heading': return `*${escapeMarks(plainInline(node.children))}*`;
-    case 'code': return `\`\`\`\n${node.value}\n\`\`\``;
-    case 'list': return listText(node, source, depth);
-    case 'blockquote': return blocksText(node.children, source, depth).split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
-    case 'table': return `\`\`\`\n${tableText(node, plainInline)}\n\`\`\``;
+    case 'code': return codeText(node.value);
+    case 'list': return listText(node, source);
+    case 'blockquote': return blocksText(node.children, source).split('\n').map((line) => (line ? `> ${line}` : '>')).join('\n');
+    case 'table': return codeText(tableText(node, plainInline));
     case 'thematicBreak': return '──────────';
     case 'html': return escapeMarks(node.value);
-    default: return '';
+    default:
+      // An allow-listed tag block: a details block is its summary in bold, then its body.
+      if (isElement(node)) return element(node.data.hName, node.children, source, true);
+      return '';
   }
 }
 
-function listText(list: List, source: string | undefined, depth: number): string {
+function listText(list: List, source: string | undefined): string {
   return list.children.map((item: ListItem, index) => {
-    const number = (list.start ?? 1) + index;
-    const mark = list.ordered ? `${number}. ` : bulletMark(item, source);
+    const mark = list.ordered ? `${(list.start ?? 1) + index}. ` : bulletMark(item, source);
     const check = item.checked === true ? '☑ ' : item.checked === false ? '☐ ' : '';
-    const body = blocksText(item.children, source, depth + 1);
-    const lines = (check + body).split('\n');
-    const pad = ' '.repeat(mark.length);
-    return `${'  '.repeat(depth)}${mark}${lines[0] ?? ''}${lines.slice(1).map((line) => (line ? `\n${'  '.repeat(depth)}${pad}${line}` : '')).join('')}`;
+    // Every level is indented two spaces, so a nested list reads as nested.
+    const lines = (check + blocksText(item.children, source)).split('\n');
+    return [`${mark}${lines[0] ?? ''}`, ...lines.slice(1).map((line) => (line ? `  ${line}` : ''))].join('\n');
   }).join('\n');
 }
 
@@ -67,8 +73,27 @@ function bulletMark(item: ListItem, source: string | undefined): string {
   return `${/[*+-]/.test(char) ? char : '-'} `;
 }
 
+/** The allow-listed HTML elements (see lib/markdown/html.ts) are not in the mdast types, so they are read here as plain nodes. */
+interface Element { type: string; data: { hName: string }; children: Array<RootContent | PhrasingContent> }
+const isElement = (node: unknown): node is Element => (node as { type?: string }).type === 'htmlElement';
+
+/** An allow-listed tag as WhatsApp marks: summary and bold as bold, italic, strike and kbd as code; other tags keep their words. */
+function element(name: string, children: Array<RootContent | PhrasingContent>, source: string | undefined, block: boolean): string {
+  const inner = (): string => (block ? blocksText(children as RootContent[], source) : inline(children as PhrasingContent[]));
+  switch (name) {
+    case 'summary': return wrap('*', inner());
+    case 'details': return block ? blocksText(children as RootContent[], source) : inline(children as PhrasingContent[]) + ' ';
+    case 'b': return wrap('*', inner());
+    case 'i': return wrap('_', inner());
+    case 's': return wrap('~', inner());
+    case 'kbd': return codeSpan(children.map((child) => plainInline([child as PhrasingContent])).join(''));
+    default: return inner();
+  }
+}
+
 function inline(nodes: PhrasingContent[]): string {
   return nodes.map((node): string => {
+    if (isElement(node)) return element(node.data.hName, node.children, undefined, false);
     switch (node.type) {
       case 'text': return escapeMarks(node.value);
       case 'break': return '\n';
@@ -76,7 +101,7 @@ function inline(nodes: PhrasingContent[]): string {
       case 'emphasis': return wrap('_', inline(node.children));
       case 'delete': return wrap('~', inline(node.children));
       // Code is never read for marks, so its text goes out as written.
-      case 'inlineCode': return node.value ? `\`\`\`${node.value}\`\`\`` : '';
+      case 'inlineCode': return codeSpan(node.value);
       case 'link': return linkWords(escapeMarks(plainInline(node.children)), node.url);
       case 'image': return escapeMarks(imageWords(node.alt));
       case 'html': return escapeMarks(node.value);
@@ -84,6 +109,9 @@ function inline(nodes: PhrasingContent[]): string {
     }
   }).join('');
 }
+
+/** Code inside a sentence: one backtick, as WhatsApp's help shows it, or three when the text holds a backtick. */
+const codeSpan = (text: string) => (!text ? '' : text.includes('`') ? `\`\`\`${text}\`\`\`` : `\`${text}\``);
 
 const wrap = (mark: string, inner: string) => (inner ? `${mark}${inner}${mark}` : '');
 

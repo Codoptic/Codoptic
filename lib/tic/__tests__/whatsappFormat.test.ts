@@ -4,7 +4,7 @@ import { splitWhatsApp, toWhatsApp, WHATSAPP_PIECE } from '../channels/whatsappF
 
 describe('toWhatsApp', () => {
   it('turns Markdown marks into WhatsApp marks', () => {
-    expect(toWhatsApp('**Bold** and *italic* and ~~gone~~ and `code`')).toBe('*Bold* and _italic_ and ~gone~ and ```code```');
+    expect(toWhatsApp('**Bold** and *italic* and ~~gone~~ and `code`')).toBe('*Bold* and _italic_ and ~gone~ and `code`');
   });
 
   it('turns a heading into bold and keeps a link’s address in brackets', () => {
@@ -54,7 +54,7 @@ describe('toWhatsApp, the audit rows', () => {
   });
 
   it('leaves the marks inside code untouched', () => {
-    expect(toWhatsApp('Code `a*b*c` and `**x**` and `~~kept~~` and `[x](y)`')).toBe('Code ```a*b*c``` and ```**x**``` and ```~~kept~~``` and ```[x](y)```');
+    expect(toWhatsApp('Code `a*b*c` and `**x**` and `~~kept~~` and `[x](y)`')).toBe('Code `a*b*c` and `**x**` and `~~kept~~` and `[x](y)`');
   });
 
   it('keeps the text of a code block that is not closed, or uses four backticks', () => {
@@ -102,5 +102,18 @@ describe('splitWhatsApp, the audit rows', () => {
     const pieces = splitWhatsApp(code);
     expect(pieces.length).toBeGreaterThan(1);
     for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(WHATSAPP_PIECE);
+  });
+});
+
+describe('toWhatsApp, nesting and fences', () => {
+  it('indents each level of a nested list by two spaces', () => {
+    expect(toWhatsApp('- one\n  - two\n    - three')).toBe('- one\n  - two\n    - three');
+  });
+
+  it('does not close a code block early when its text holds a fence', () => {
+    const out = toWhatsApp('````\nbefore\n```\ninside\n```\nafter\n````');
+    expect(out).not.toContain('```');
+    expect(out).toContain('inside');
+    expect(out).toContain('after');
   });
 });
