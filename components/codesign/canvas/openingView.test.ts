@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardView, openingView, READABLE_ZOOM } from './openingView';
+import { boardView, openingView, READABLE_ZOOM, sheetView } from './openingView';
 import type { View } from './viewport';
 
 const row = (n: number, w = 1920, h = 1080, gap = 48) => Array.from({ length: n }, (_, i) => ({ id: `b${i}`, x: i * (w + gap), y: 0, w, h }));
@@ -63,5 +63,18 @@ describe('room for the board name', () => {
     const boards = row(5, 1080, 1350);
     const view = openingView({ boards, viewport: { w: 390, h: 844 }, saved: null, phone: true });
     expect(boardTopOnScreen(boards[0]!, view)).toBeGreaterThanOrEqual(28);
+  });
+});
+
+describe('sheetView', () => {
+  it('fits a board wholly inside the canvas area left above an open sheet, with its name room', () => {
+    const board = { x: 0, y: 0, w: 390, h: 844 };
+    const canvas = { w: 390, h: 290 };
+    const view = sheetView(board, canvas);
+    const top = (board.y - view.y) * view.zoom;
+    const bottom = (board.y + board.h - view.y) * view.zoom;
+    expect(top).toBeGreaterThanOrEqual(28);
+    expect(bottom).toBeLessThanOrEqual(canvas.h);
+    expect(view.zoom * board.h).toBeGreaterThan(200);
   });
 });

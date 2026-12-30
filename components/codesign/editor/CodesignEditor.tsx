@@ -27,7 +27,7 @@ import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
-import { boardView, LABEL_ROOM, openingView } from '../canvas/openingView';
+import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
 import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
@@ -125,18 +125,20 @@ export function CodesignEditor({ id }: { id: string }) {
   const clipboard = useRef<Board[]>([]);
   const pasteCount = useRef(0);
   const chosen: Board[] = design ? design.boards.filter((b) => selected.includes(b.id)) : [];
-  // With a sheet open on a phone the canvas is the top 40%: fit the selected board into that space, so it stays in view.
+  // With a sheet open on a phone the canvas is the space above it: fit the selected board into that space, so it stays in view.
   // The board list is read through a ref, so an edit made in the sheet does not move the view.
   const boardsNow = useRef<Board[]>([]);
   useEffect(() => {
     boardsNow.current = design?.boards ?? [];
   });
   const selectedBoardId = chosen[0]?.id ?? null;
+  // With nothing selected the first board on the page is the one that stays in view.
   useEffect(() => {
-    if (!sheetOpen || !selectedBoardId || size.w >= PHONE_WIDTH) return;
-    const board = boardsNow.current.find((x) => x.id === selectedBoardId);
-    if (board) setView(fitRect(board, { w: size.w, h: size.h * 0.4 }, 16));
-  }, [sheetOpen, selectedBoardId, size.w, size.h]);
+    if (!sheetOpen || size.w >= PHONE_WIDTH) return;
+    const onPage = boardsNow.current.filter((b) => b.page === page);
+    const board = onPage.find((x) => x.id === selectedBoardId) ?? onPage[0];
+    if (board) setView(sheetView(board, size));
+  }, [sheetOpen, selectedBoardId, page, size.w, size.h]);
 
   const copyBoards = (boards: Board[], label: string, offset: number) => {
     const ids: string[] = [];
@@ -667,7 +669,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </div>
       ) : null}
       <div className="relative flex min-h-0 flex-1">
-        <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'flex min-h-0 flex-1 max-md:h-[40%] max-md:flex-none' : 'flex min-h-0 flex-1'}>
+        <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'flex min-h-0 flex-1 max-md:h-[40%] max-md:w-full max-md:flex-none' : 'flex min-h-0 flex-1'}>
         <Canvas
           design={design}
           pageId={page}
@@ -711,7 +713,7 @@ export function CodesignEditor({ id }: { id: string }) {
             />
           </div>
         ) : null}
-        {size.w < PHONE_WIDTH && design.boards.some((b) => b.page === page) ? (() => {
+        {size.w < PHONE_WIDTH && !sheetOpen && design.boards.some((b) => b.page === page) ? (() => {
           const pageBoards = design.boards.filter((b) => b.page === page);
           const current = pageBoards.find((b) => b.id === (chosen[0]?.id ?? pageBoards[0]?.id)) ?? pageBoards[0]!;
           const at = pageBoards.indexOf(current);

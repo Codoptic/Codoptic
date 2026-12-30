@@ -10,7 +10,7 @@ export function ChatTab({ design, board, selected, draftText }: PanelProps) {
   const element = selected[0] ?? null;
   const scope = useMemo(() => () => ({ boardId: board ?? undefined, selectedId: element ?? undefined, lastSeenRevision: design.revision, kind: offeredKind(design.id) }), [board, element, design.revision, design.id]);
   return (
-    <div className="flex h-full min-h-[320px] flex-col px-2 pb-2">
+    <div className="flex h-full min-h-0 flex-col px-2 pb-2 md:min-h-[320px]">
       <ChatPanel designId={design.id} scope={scope} draft={draftText} />
     </div>
   );

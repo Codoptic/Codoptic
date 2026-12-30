@@ -38,3 +38,8 @@ export function openingView(args: { boards: Box[]; viewport: { w: number; h: num
   const zoom = Math.min(1, (viewport.h - 2 * PAD - LABEL_ROOM) / Math.max(1, first.h), (viewport.w - 2 * PAD) / (first.w * 1.25));
   return { x: first.x - PAD / zoom, y: first.y + first.h / 2 - (viewport.h + LABEL_ROOM) / 2 / zoom, zoom };
 }
+
+/** The view of one board in the space left above an open sheet on a phone: the whole board, with its name, inside that space. */
+export function sheetView(board: Box, space: { w: number; h: number }): View {
+  return fitRect(board, space, PAD, { topRoom: LABEL_ROOM });
+}
