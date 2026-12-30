@@ -1433,7 +1433,7 @@ export class CodeAgentLoop {
           !answered &&
           opts.requireCompletionCall &&
           (turn.stopReason === 'end_turn' || turn.stopReason === 'max_tokens' || (!turn.text.trim() && turn.stopReason !== 'refusal')) &&
-          (ctx.isSubagent || this.textOnlyTurnBacks < 2) &&
+          (ctx.isSubagent ? this.textOnlyTurnBacks < MAX_HELPER_TEXT_TURN_BACKS : this.textOnlyTurnBacks < 2) &&
           !opts.budget.turnsExhausted()
         ) {
           this.textOnlyTurnBacks += 1;
@@ -1489,7 +1489,9 @@ export class CodeAgentLoop {
           // A reply with no text and no tool call is not a finished answer; nor is one that ends a run which must finish
           // through attempt_completion (it was sent back twice and still called no tool).
           success: answered || (turn.stopReason === 'end_turn' && Boolean(turn.text.trim()) && !opts.requireCompletionCall),
-          summary: turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
+          summary: ctx.isSubagent && opts.requireCompletionCall && !answered && this.textOnlyTurnBacks >= MAX_HELPER_TEXT_TURN_BACKS
+            ? `It replied ${this.textOnlyTurnBacks + 1} times in a row without calling a tool, so it was stopped before finishing its subtask.`
+            : turn.text ? this.withRefusedNote(turn.text) : 'The model ended its turn without calling a tool or producing a summary.',
           stopReason: 'provider_end',
         };
       }
@@ -2678,6 +2680,8 @@ const LONG_TALK_CHARS = 6_000;
 const MAX_LONG_TALKS = 2;
 /** Replies in a row that call no tool while a check is failing, before the run is ended as any other would be. */
 const MAX_FAILURE_TURN_BACKS = 6;
+/** Replies in a row that call no tool before a helper is ended as failed. A tool call resets the count, so real progress is never cut. */
+const MAX_HELPER_TEXT_TURN_BACKS = 10;
 /** Tokens a second assumed before any long reply has been measured: FreeRouter's slower fallbacks wrote 40 to 70. */
 const ASSUMED_OUTPUT_RATE = 60;
 
