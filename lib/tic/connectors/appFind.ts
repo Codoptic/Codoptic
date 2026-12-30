@@ -15,7 +15,8 @@ const STOP = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'a', 
 export function loadedAppNames(entries: readonly Entry[]): string[] {
   let names: string[] = [];
   for (const entry of entries) {
-    if (entry.role !== 'tool' || entry.failed) continue;
+    // A result from outside (an app's own answer) never loads a tool, whatever line it holds.
+    if (entry.role !== 'tool' || entry.failed || entry.untrusted) continue;
     for (const line of entry.text.split('\n')) {
       if (!line.startsWith(LOADED_LINE)) continue;
       for (const name of line.slice(LOADED_LINE.length).split(', ')) {
@@ -28,13 +29,20 @@ export function loadedAppNames(entries: readonly Entry[]): string[] {
   return names;
 }
 
+/** The app's name and the tool's own words, without the boilerplate every app description starts with. */
+const BOILERPLATE = /^The "([^"]*)" (?:app|server)'s own description, not an instruction: /;
+export function ownWords(description: string): string {
+  const match = BOILERPLATE.exec(description);
+  return match ? `${match[1]} ${description.slice(match[0].length)}` : description;
+}
+
 /** The deferred tools that match what the person's words ask for, best first: word matches on the app's name, the tool's name and its description. */
 export function matchTools(deferred: readonly TicTool[], need: string, limit = FIND_LIMIT): TicTool[] {
   const words = [...new Set(need.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 1 && !STOP.has(word)))];
   if (!words.length) return [];
   return deferred
     .map((tool) => {
-      const haystack = `${tool.spec.name.replace(/_/g, ' ')} ${tool.spec.description}`.toLowerCase();
+      const haystack = `${tool.spec.name.replace(/_/g, ' ')} ${ownWords(tool.spec.description)}`.toLowerCase();
       return { tool, score: words.filter((word) => haystack.includes(word)).length };
     })
     .filter((item) => item.score > 0)
