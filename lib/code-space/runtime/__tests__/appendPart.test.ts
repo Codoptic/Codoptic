@@ -91,6 +91,15 @@ describe('a part appended to a file this run has not read', () => {
     expect(result.isError).toBeFalsy();
     expect(await readFile(path.join(tmpDir, 'long.md'), 'utf8')).toBe(`${FIRST}line 6\nline 7\n`);
   });
+
+  it('says which lines were left out as already there, and how to add them if the repeat was meant', async () => {
+    await writeFile(path.join(tmpDir, 'long.md'), FIRST, 'utf8');
+    const result = await new ToolExecutor().execute(appendCall('line 3\nline 4\nline 5\nline 6\nline 7\n'), makeContext(new Set()));
+    expect(result.content).toContain('3 lines');
+    expect(result.content).toContain('"line 3"');
+    expect(result.content).toContain('"line 5"');
+    expect(result.content).toMatch(/edit_file/);
+  });
 });
 
 describe('a part appended to a file the run has read', () => {

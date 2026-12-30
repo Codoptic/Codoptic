@@ -217,6 +217,11 @@ export function buildWorkState(messages: ChatMessage[]): WorkState {
   return collectWork(messages).state;
 }
 
+/** The working state of messages about to be replaced by one, to be attached to the message that replaces them (see foldOldestMessages). */
+export function carryWork(messages: ChatMessage[]): CarriedWork {
+  return collectWork(messages);
+}
+
 function collectWork(messages: ChatMessage[], pinnedChars = PINNED_CHARS_BUDGET): CarriedWork {
   const state: WorkState = { userMessages: [], editedFiles: [], createdFiles: [], readFiles: [], commands: [], editsSinceValidation: 0, validationPassed: false, openErrors: [], rejections: [], lastNote: '', pinned: [] };
   const pins = new Map<string, string>();
@@ -398,8 +403,9 @@ function collectStringSlots(node: unknown, out: StringSlot[]): void {
  * kept). Compaction only summarised threads of 8+ messages and the overflow retry only trimmed old
  * tool turns, so one huge message or one turn of huge results still exceeded the window (audit D1-D3).
  * Returns true when anything was clipped.
+ * With dropTurns, when no single message is large enough to clip, the oldest whole tool turns are dropped (see dropOldestTurn).
  */
-export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): boolean {
+export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number, dropTurns = false): boolean {
   let clipped = false;
   // The system prompt is clipped only when nothing else is left to shorten: a request over the window
   // fails outright, which is worse than a shortened contract.
@@ -430,6 +436,11 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
     });
     const target = best as { size: number; apply: (keep: number) => void } | null;
     if (!target || target.size <= 1_500) {
+      // Many mid-sized results can each be under the clip and still overflow the window together.
+      if (dropTurns && dropOldestTurn(messages)) {
+        clipped = true;
+        continue;
+      }
       if (!spareSystem) break;
       spareSystem = false;
       continue;
@@ -439,6 +450,24 @@ export function fitThreadToBudget(messages: ChatMessage[], maxTokens: number): b
     clipped = true;
   }
   return clipped;
+}
+
+/** Marks where turns were dropped, so the model knows its earlier steps are no longer in the thread. */
+const DROPPED_TURNS_NOTE = 'Earlier steps of this work were dropped to fit the context window: their calls and results are not in this thread. Read files again before relying on what they did.';
+
+/**
+ * Drops the oldest tool turn (an assistant call with its results) that is not the newest one. The person's messages and
+ * the newest turn stay, and a call is never separated from its results. Returns false when there is no such turn.
+ */
+function dropOldestTurn(messages: ChatMessage[]): boolean {
+  const turns = messages.flatMap((message, index) => (message.role === 'assistant' && message.toolCalls?.length ? [index] : []));
+  if (turns.length < 2) return false;
+  const start = turns[0]!;
+  let end = start + 1;
+  while (end < messages.length && messages[end]!.role === 'tool') end += 1;
+  const noted = messages.some((message) => message.harness === 'note' && message.content === DROPPED_TURNS_NOTE);
+  messages.splice(start, end - start, ...(noted ? [] : [{ role: 'user' as const, harness: 'note' as const, content: DROPPED_TURNS_NOTE }]));
+  return true;
 }
 
 /**
@@ -521,6 +550,31 @@ export function structuredCompactSummary(input: {
 
 /** Longest slice of the seed brief that survives a summary compaction. */
 const SEED_BRIEF_CHARS = 10_000;
+/** The person's request is kept whole up to this many characters; past it, its middle is left out. */
+const REQUEST_CHARS = 30_000;
+/** Where the attached evidence starts in a seed: the file blocks, the repository index or the ranked map that follow the request. */
+const EVIDENCE_START = /\n(?=--- FILE |Repository file index|Mentioned file skeletons:|Repository map, ranked)/;
+
+/**
+ * The seed brief as a compaction keeps it. The request comes first and is kept whole up to REQUEST_CHARS; only the
+ * attached evidence after it is clipped, to what the seed budget leaves. A request past the limit keeps its head and tail.
+ */
+export function clipSeedBrief(seed: string, requestFile?: string): string {
+  if (seed.length <= SEED_BRIEF_CHARS) return seed;
+  const at = seed.search(EVIDENCE_START);
+  const request = at < 0 ? seed : seed.slice(0, at);
+  const evidence = at < 0 ? '' : seed.slice(at);
+  const where = requestFile ? `the full text is in ${requestFile}` : 'the full text is not kept in this thread';
+  const keptRequest =
+    request.length > REQUEST_CHARS
+      ? `${request.slice(0, REQUEST_CHARS - 3_000)}\n[${request.length - REQUEST_CHARS + 3_000} characters of the request left out here at compaction; ${where}]\n${request.slice(-3_000)}`
+      : request;
+  const room = Math.max(SEED_BRIEF_CHARS - keptRequest.length, 2_000);
+  if (!evidence || evidence.length <= room) return keptRequest + evidence;
+  const tail = Math.min(3_000, Math.floor(room / 3));
+  const head = room - tail - 200;
+  return `${keptRequest}${evidence.slice(0, head)}\n[attached evidence clipped at compaction: ${evidence.length - head - tail} characters left out; read files again on demand]\n${evidence.slice(-tail)}`;
+}
 
 /** A conversation with fewer messages than this is left as it is. */
 export const SHORTEST_COMPACTED = 8;
@@ -535,7 +589,7 @@ export function applyLayeredCompact(
   messages: ChatMessage[],
   summary?: string,
   opaque?: string,
-  opts: { keepTail?: number; seedPrefix?: string; /** Room for documents kept whole; a small window has less of it. */ pinnedChars?: number } = {},
+  opts: { keepTail?: number; seedPrefix?: string; /** Room for documents kept whole; a small window has less of it. */ pinnedChars?: number; /** Where the person's full messages are kept, named when the request is cut. */ requestFile?: string } = {},
 ): CompactResult {
   if (messages.length < SHORTEST_COMPACTED) return { messages, layer: 'none', flushed: false };
   const wiped = wipeOldToolResults(messages, undefined, undefined, opts.pinnedChars);
@@ -553,16 +607,7 @@ export function applyLayeredCompact(
   // The project rules are reloaded verbatim after compaction, so their copy at the top of the seed
   // would only spend the brief's budget (memory audit D7).
   const seedText = seed && opts.seedPrefix && seed.content.startsWith(opts.seedPrefix) ? seed.content.slice(opts.seedPrefix.length) : seed?.content;
-  const seedBrief =
-    seed && seedText !== undefined
-      ? {
-          role: 'user' as const,
-          content:
-            seedText.length > SEED_BRIEF_CHARS
-              ? `${seedText.slice(0, SEED_BRIEF_CHARS - 3_000)}\n[original brief clipped at compaction; re-read files on demand]\n${seedText.slice(-3_000)}`
-              : seedText,
-        }
-      : undefined;
+  const seedBrief = seed && seedText !== undefined ? { role: 'user' as const, content: clipSeedBrief(seedText, opts.requestFile) } : undefined;
   return {
     layer: 'summary',
     flushed: true,

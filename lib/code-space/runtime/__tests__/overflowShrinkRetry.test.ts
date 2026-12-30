@@ -117,3 +117,26 @@ describe('overflow shrinks the thread in four steps (audit H5)', () => {
     expect(mockedTurn.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
 });
+
+describe('the overflow retry keeps the turn\'s tool filter', () => {
+  it('offers only the tools the turn allows after an overflow, not the full list', async () => {
+    const offered: string[][] = [];
+    let call = 0;
+    mockedTurn.mockImplementation(async (_session, _messages, tools) => {
+      call += 1;
+      offered.push((tools ?? []).map((tool) => tool.name));
+      if (call === 1) throw new Error('context length exceeded for this request');
+      return { text: 'Written.', stopReason: 'end_turn', toolCalls: [] };
+    });
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Change the file.');
+    await loop.run(makeContext([]), {
+      session: { id: 'openai', model: 'test', apiKey: '' },
+      budget: new ToolBudget(40, 60),
+      // The turn may only write: every other tool is filtered out for it.
+      writeBy: { turns: 0, tools: ['edit_file'], done: () => false, note: 'Write the change now.' },
+    });
+    expect(offered[0]).toEqual(['edit_file']);
+    expect(offered[1]).toEqual(['edit_file']);
+  });
+});

@@ -8,7 +8,7 @@ import { withoutExactRepeats, withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutStrayClosers, withoutTrailingClosers } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
@@ -55,7 +55,7 @@ import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
-import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, pathsOfCall } from './compactionEngine';
+import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
 import { findOpenProof, proofRequest, reasonsGiven, type ProofItem } from './proofChecks';
@@ -759,10 +759,13 @@ export class CodeAgentLoop {
     if (opening < 0) return;
     let cut = Math.max(opening + 1, this.messages.length - FOLDED_KEEP);
     while (cut < this.messages.length && this.messages[cut]!.role === 'tool') cut += 1;
-    const folded = this.messages.slice(opening, cut).map(foldedText).filter(Boolean).join('\n\n');
+    const replaced = this.messages.slice(opening, cut);
+    const folded = replaced.map(foldedText).filter(Boolean).join('\n\n');
     this.messages.splice(opening, cut - opening, {
       role: 'user',
       content: `The earlier part of this conversation, oldest first. It has already happened: do not do it again.\n\n${folded}`,
+      // The folded text has no tool calls, so the work state of what it replaced rides with it; a later fold or compaction reads it back.
+      work: carryWork(replaced),
     });
   }
 
@@ -858,8 +861,6 @@ export class CodeAgentLoop {
   }
 
   private async continueUntilQuiescent(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
-    const tools = this.resolveTools(ctx, opts);
-
     while (true) {
       if (opts.signal?.aborted) return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
       if (opts.spend?.exhausted()) {
@@ -958,7 +959,13 @@ export class CodeAgentLoop {
         const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
         // The person's messages are kept in full in a file, so no compaction drops one for good; the summary carries the newest.
-        if (!ctx.isSubagent && ctx.sessionId) work.userMessages = (await carryPersonMessages(ctx.root, ctx.sessionId, this.messages)).summary;
+        let requestFile: string | undefined;
+        if (!ctx.isSubagent && ctx.sessionId) {
+          const personLog = await carryPersonMessages(ctx.root, ctx.sessionId, this.messages);
+          work.userMessages = personLog.summary;
+          // The log's copy in the project exists only once something was left out of the summary: name it only when it is there.
+          requestFile = await access(nodePath.join(ctx.root, personLog.file)).then(() => personLog.file, () => undefined);
+        }
         // A run that was restarted no longer has the calls that made its files; the ledger still knows. Without this an agent took the
         // tests it had written for ones it may not touch, and stopped to ask what to do about them.
         for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
@@ -978,6 +985,7 @@ export class CodeAgentLoop {
         const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
           pinnedChars,
+          requestFile,
           ...(afresh ? { keepTail: 1 } : {}),
         });
         // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
@@ -1003,7 +1011,7 @@ export class CodeAgentLoop {
       }
       // Whatever compaction did, the request must fit the model's window.
       const hardLimit = hardContextLimitTokens(opts.session.model);
-      if (estimateThreadTokens(this.messages) > hardLimit && fitThreadToBudget(this.messages, hardLimit)) {
+      if (estimateThreadTokens(this.messages) > hardLimit && fitThreadToBudget(this.messages, hardLimit, true)) {
         await ctx.emitRuntime('context.compacted', { messages: this.messages.length, clippedTo: hardLimit });
       }
       if (opts.budget.turnsExhausted()) {
@@ -1140,10 +1148,11 @@ export class CodeAgentLoop {
           }
           if (this.contextPruneCount >= 3) this.stripSeedEvidence();
           // The provider said the request was too long, so the current turn's own results must shrink too.
-          fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
+          fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step), true);
           opts.budget.recordTurn();
           await this.openHelperJournal(ctx, opts.budget.turnsUsed);
-          attemptTools = ctx.longWrite || lastWord ? [] : tools;
+          // Keep the turn's filters (writeBy, finalTool, finishing): a retry must not reopen the full list.
+          attemptTools = ctx.longWrite || lastWord ? [] : attemptTools;
         }
       }
       stopListening();
