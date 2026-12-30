@@ -718,7 +718,11 @@ export function AgentPanel({
       group: 'Slash commands',
       keywords: ['slash', 'command', command.description],
       run: () => messageBox.current?.insertCommand(command.name),
-    })),
+    })).concat([
+      // Help and the keyboard shortcuts are the same dialogs the slash commands /help and /keybindings open.
+      { id: 'code:help', title: 'Help', group: 'Help', keywords: ['help', 'commands', 'what can I do'], run: () => setCommandDialog('help') },
+      { id: 'code:keybindings', title: 'Keyboard shortcuts', group: 'Help', keywords: ['keyboard', 'shortcuts', 'keys', 'keybindings'], run: () => setCommandDialog('keybindings') },
+    ]),
   );
   // Option+V starts speaking and, pressed again, writes it down.
   const voiceKey = voice.state === 'idle' ? voice.start : voice.state === 'listening' ? voice.finish : null;
