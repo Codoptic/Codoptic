@@ -16,6 +16,7 @@ import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider, OutputFormat } from '@/lib/media/types';
 import { normalizeContextPath, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
+import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
 
 export const IMAGE_GEN_NAME = 'image_gen';
 /** The old name, still accepted so saved runs and prompts keep working. */
@@ -73,9 +74,10 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     store,
     fetch: deps.fetch,
     keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
-    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? settings.localEndpoint ?? '' : ''),
+    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
+    ensureLocal: () => localRunner().ensure(),
   };
-  const availability = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: settings.localEndpoint ?? '' };
+  const availability = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) };
 
   const planned = await planImage(
     { prompt, count, format, references, size: str(call.input.size) || undefined, aspect: str(call.input.aspect) || undefined, model: str(call.input.model) || undefined },

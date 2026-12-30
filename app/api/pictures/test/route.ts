@@ -6,6 +6,7 @@ import { JobStore } from '@/lib/media/store';
 import type { MediaProvider } from '@/lib/media/types';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { requestProblem } from '@/lib/security/requestProblem';
+import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -27,8 +28,9 @@ export async function POST(req: Request) {
   const deps = {
     store: new JobStore(),
     keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
-    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? settings.localEndpoint ?? '' : ''),
-    availability: { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: settings.localEndpoint ?? '' },
+    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
+    ensureLocal: () => localRunner().ensure(),
+    availability: { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) },
   };
   if (!parsed.data.approve) {
     const plan = describeTestPicture(deps.availability);
