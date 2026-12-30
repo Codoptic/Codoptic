@@ -150,6 +150,16 @@ function queueAfter(event: AgentSSEEvent, current: CodeSpaceAgentSession['queued
   return current;
 }
 
+/** A saved workflow's events, once each (a replay after a reload repeats them), capped so a long session stays small. */
+const WORKFLOW_EVENT_CAP = 2000;
+function appendWorkflowEvent(current: CodeSpaceAgentSession['workflowEvents'], event: AgentSSEEvent): CodeSpaceAgentSession['workflowEvents'] {
+  if (event.type !== 'structured_event' || !event.event.type.startsWith('workflow.')) return current;
+  const list = current ?? [];
+  if (list.some((item) => item.id === event.event.id)) return current;
+  const next = [...list, { id: event.event.id, type: event.event.type, payload: event.event.payload, createdAt: event.event.createdAt }];
+  return next.length > WORKFLOW_EVENT_CAP ? next.slice(next.length - WORKFLOW_EVENT_CAP) : next;
+}
+
 function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
   if (isDeltaEvent(event)) return;
   deps.patchSession(deps.sessionId, (current) => ({
@@ -157,6 +167,7 @@ function recordFeed(deps: AgentEventDeps, event: AgentSSEEvent) {
     waitingForSlot: slotWaitAfter(event, current.waitingForSlot),
     queuedMessages: queueAfter(event, current.queuedMessages),
     runFeed: appendRunFeedEvent(current.runFeed ?? [], event),
+    workflowEvents: appendWorkflowEvent(current.workflowEvents, event),
     patchHistory: appendPatchHistory(current.patchHistory ?? [], event),
     runInfo: event.type === 'structured_event' ? reduceRunInfo(current.runInfo, event.event) : current.runInfo,
     coverageLedger: event.type === 'coverage_updated' ? event.contract : current.coverageLedger,

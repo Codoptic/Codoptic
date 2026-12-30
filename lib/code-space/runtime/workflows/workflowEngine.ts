@@ -1,0 +1,488 @@
+import { createHash } from 'node:crypto';
+import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
+import type { Workflow, WorkflowStep } from './workflowFormat';
+import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
+import { limitFromError, type LimitSignal } from './workflowLimits';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
+import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
+import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
+
+/**
+ * Runs a saved workflow through the helpers Codoptic already has: every step is one call to `runner.spawn`, the same
+ * call a helper started by the model makes. Steps that do not depend on each other run at once, up to a limit. Steps that
+ * may change the same file never run at once. Each finished step is saved, keyed by a hash of its definition, its inputs
+ * and the keys of the steps it used, so a resume reuses exactly the results that are still valid.
+ */
+
+/** The one thing the engine needs from the helper system. `SubagentRunner` satisfies it. */
+export interface WorkflowHelperRunner {
+  /** A typed `limit` says the provider limited the call and when it resets. A plain failure carries none. */
+  spawn(request: SubagentSpawnRequest): Promise<HelperReply>;
+}
+
+export type NodeEventState = 'running' | 'retrying' | 'done' | 'reused' | 'failed' | 'skipped' | 'stopped';
+
+export interface WorkflowEvent {
+  runId: string;
+  node: string;
+  state: NodeEventState;
+  detail?: string;
+}
+
+export interface WorkflowOptions {
+  workflow: Workflow;
+  /** Values for the workflow's inputs, by name. Undeclared names are ignored. */
+  inputs: Record<string, string>;
+  runner: WorkflowHelperRunner;
+  /** The folder of this project's runs. */
+  runsDir: string;
+  /** A new run's id. Ignored when resuming. */
+  runId?: string;
+  /** Continue this earlier run from the first step that is not finished. */
+  resume?: string;
+  /** With resume: this step and every step that waits on it run again, even where their results were saved. */
+  rerunFrom?: string;
+  /** Stops the run: helpers already running are cancelled, and nothing new starts. */
+  signal?: AbortSignal;
+  /** The project folder. When set, the branches of a run's finished write steps are merged into it at the end. */
+  projectRoot?: string;
+  /** Replaces the merge's git and check steps. For tests. */
+  mergeDeps?: Partial<MergeDeps>;
+  /** Steps running at once, from 1 to 8. Default 4. */
+  maxParallel?: number;
+  onEvent?: (event: WorkflowEvent) => void;
+}
+
+export interface NodeOutcome {
+  node: string;
+  state: 'done' | 'failed' | 'skipped' | 'stopped' | 'pending';
+  detail?: string;
+}
+
+export interface WorkflowOutcome {
+  runId: string;
+  status: RunStatus | 'refused';
+  reason?: string;
+  nodes: NodeOutcome[];
+  /** The end-of-run merge of write steps' branches. Undefined when no write step produced one. */
+  merge?: MergeEnd;
+  /** When paused by a limit that stated its reset: milliseconds until it. Undefined when it did not say. */
+  resumeInMs?: number;
+  /** Steps a helper ran in this call. */
+  ran: number;
+  /** Steps whose saved result was reused. */
+  reused: number;
+}
+
+type NodeState = 'waiting' | 'running' | 'done' | 'failed' | 'skipped' | 'stopped';
+
+interface Node {
+  name: string;
+  step: WorkflowStep;
+  /** Set for an item of a per-item step. */
+  index?: number;
+  item?: unknown;
+  /** The per-item step this item belongs to. */
+  group?: string;
+  /** For a per-item step: its items, once the list it repeats over is known. */
+  children: string[];
+  expanded: boolean;
+  state: NodeState;
+  key?: string;
+  result?: string;
+  list?: unknown[];
+  branch?: string;
+  changedFiles?: string[];
+  detail?: string;
+}
+
+/** A helper's reply. `failure` (on SubagentResult) is the helper's typed failure: its provider kind and any stated wait. */
+export type HelperReply = SubagentResult & { limit?: LimitSignal };
+
+/**
+ * What a failed helper says about itself, from its typed failure or a thrown error's fields. `typed` is true when a provider kind
+ * was read: then the reason's words are not matched. A limit carries its stated reset; an outage is retried once.
+ */
+interface TypedFailure { typed: boolean; limit?: LimitSignal; retryable: boolean }
+function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFailure {
+  if (reply?.limit) return { typed: true, limit: reply.limit, retryable: false };
+  const failure = reply?.failure;
+  const kind = failure && failure.kind !== 'error' ? failure.kind : error !== undefined ? providerFailureKind(error) : undefined;
+  if (kind === undefined) return { typed: false, retryable: false };
+  const retryAfterMs = failure?.retryAfterMs ?? (error as { retryAfterMs?: unknown } | undefined)?.retryAfterMs;
+  const limit = error !== undefined ? limitFromError(error) : undefined;
+  const isLimit = kind === 'rate_limit' || kind === 'gateway_limit';
+  const signal: LimitSignal | undefined = limit ?? (isLimit ? { kind, ...(typeof retryAfterMs === 'number' && retryAfterMs >= 0 ? { waitMs: retryAfterMs } : {}) } : undefined);
+  return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
+}
+
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | ({ ok: false; reason: string } & Partial<TypedFailure>);
+
+const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
+
+function stable(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as Record<string, unknown>).sort().map((key) => `${JSON.stringify(key)}:${stable((value as Record<string, unknown>)[key])}`).join(',')}}`;
+  }
+  return JSON.stringify(value ?? null);
+}
+
+/** Two writers clash when either has no file list (it may change anything) or their lists share a file or a folder. */
+export function filesOverlap(a: string[] | undefined, b: string[] | undefined): boolean {
+  if (!a || !b) return true;
+  return a.some((file) => b.some((other) => file === other || file.startsWith(`${other}/`) || other.startsWith(`${file}/`)));
+}
+
+function stepsMeta(workflow: Workflow): StepMeta[] {
+  return workflow.steps.map((step) => ({
+    id: step.id,
+    needs: step.needs,
+    ...(step.each ? { each: step.each } : {}),
+    mode: step.mode,
+    ...(step.files ? { files: step.files } : {}),
+    check: step.check,
+    does: step.does,
+    inputs: step.inputs,
+  }));
+}
+
+function refused(runId: string, reason: string): WorkflowOutcome {
+  return { runId, status: 'refused', reason, nodes: [], ran: 0, reused: 0 };
+}
+
+const clampParallel = (value: number | undefined): number => Math.max(1, Math.min(8, Math.floor(value ?? 4)));
+
+export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOutcome> {
+  const { workflow, runner, runsDir, signal, onEvent } = options;
+  const maxParallel = clampParallel(options.maxParallel);
+  let runId: string;
+  let run: RunRecord;
+  let prior = new Map<string, NodeRecord>();
+
+  if (options.resume !== undefined) {
+    const loaded = loadRun(runsDir, options.resume);
+    if (!loaded) return refused(options.resume, `there is no run ${options.resume} to resume`);
+    if (loaded.run.workflow !== workflow.name) return refused(options.resume, `run ${options.resume} belongs to the workflow "${loaded.run.workflow}", not "${workflow.name}"`);
+    runId = loaded.run.runId;
+    prior = loaded.nodes;
+    if (options.rerunFrom !== undefined) {
+      const again = new Set<string>([options.rerunFrom]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const step of workflow.steps) {
+          if (!again.has(step.id) && step.needs.some((id) => again.has(id))) {
+            again.add(step.id);
+            grew = true;
+          }
+        }
+      }
+      for (const [name, record] of prior) if (again.has(record.step)) prior.delete(name);
+    }
+    run = { ...loaded.run, status: 'running', steps: stepsMeta(workflow) };
+  } else {
+    runId = options.runId ?? newRunId();
+    const missing = workflow.inputs.find((input) => input.required && !(options.inputs[input.name] ?? '').trim());
+    if (missing) return refused(runId, `input "${missing.name}" is required`);
+    const inputs: Record<string, string> = {};
+    for (const input of workflow.inputs) if (options.inputs[input.name] !== undefined) inputs[input.name] = options.inputs[input.name]!;
+    run = { runId, workflow: workflow.name, inputs, status: 'running', startedAt: Date.now(), updatedAt: Date.now(), steps: stepsMeta(workflow) };
+  }
+  saveRun(runsDir, run);
+
+  const nodes = new Map<string, Node>();
+  for (const step of workflow.steps) {
+    nodes.set(step.id, { name: step.id, step, children: [], expanded: false, state: 'waiting' });
+  }
+  const running = new Map<string, Promise<void>>();
+  let paused = false;
+  let resumeInMs: number | undefined;
+  let ran = 0;
+  let reused = 0;
+  const emit = (node: Node, state: NodeEventState, detail?: string) => onEvent?.({ runId, node: node.name, state, ...(detail ? { detail } : {}) });
+  const dep = (name: string): Node | undefined => nodes.get(name);
+
+  /** The key of a finished node or group: the step definition, its inputs, its item and the keys of what it waited for. */
+  const keyOf = (node: Node): string => {
+    const inputs = Object.fromEntries(node.step.inputs.map((name) => [name, run.inputs[name] ?? '']));
+    const definition = { id: node.step.id, needs: node.step.needs, each: node.step.each ?? null, mode: node.step.mode, files: node.step.files ?? null, check: node.step.check, does: node.step.does, inputs };
+    return hashOf({ definition, item: node.item === undefined ? null : node.item, deps: node.step.needs.map((name) => dep(name)?.key ?? '') });
+  };
+
+  const save = (node: Node, state: 'done' | 'failed' | 'stopped' | 'skipped') => {
+    const record: NodeRecord = {
+      node: node.name,
+      step: node.step.id,
+      key: node.key ?? '',
+      state,
+      finishedAt: Date.now(),
+      ...(node.result !== undefined ? { result: node.result } : {}),
+      ...(node.list ? { list: node.list } : {}),
+      ...(node.branch ? { branch: node.branch } : {}),
+      ...(node.changedFiles ? { changedFiles: node.changedFiles } : {}),
+      ...(node.detail ? { detail: node.detail } : {}),
+    };
+    saveNode(runsDir, runId, record);
+  };
+
+  const refreshGroup = (group: Node) => {
+    if (!group.expanded || group.state !== 'running') return;
+    const kids = group.children.map((name) => nodes.get(name)!);
+    if (kids.some((kid) => kid.state === 'waiting' || kid.state === 'running')) return;
+    if (kids.some((kid) => kid.state === 'failed' || kid.state === 'skipped')) {
+      group.state = 'failed';
+      group.detail = kids.find((kid) => kid.state === 'failed')?.detail ?? 'an item did not finish';
+    } else if (kids.some((kid) => kid.state === 'stopped')) group.state = 'stopped';
+    else {
+      group.state = 'done';
+      group.result = kids.map((kid) => kid.result ?? '').join('\n\n');
+    }
+    group.key = hashOf(kids.map((kid) => kid.key ?? ''));
+  };
+
+  /** A step waiting on a step that failed or was skipped is skipped too. A stopped or paused step leaves its dependants waiting. */
+  const skipBlocked = (): boolean => {
+    let changed = false;
+    for (const node of nodes.values()) {
+      if (node.state !== 'waiting') continue;
+      const blocker = node.step.needs.find((name) => dep(name)?.state === 'failed' || dep(name)?.state === 'skipped');
+      if (!blocker) continue;
+      node.state = 'skipped';
+      node.detail = `needs ${blocker}, which did not finish`;
+      save(node, 'skipped');
+      emit(node, 'skipped', node.detail);
+      changed = true;
+    }
+    return changed;
+  };
+
+  /** A per-item step whose list is ready gets one node per item. */
+  const expandReady = (): boolean => {
+    let changed = false;
+    for (const group of [...nodes.values()]) {
+      // An item shares its step's `each`, so only a node that is not itself an item is a group to expand.
+      if (!group.step.each || group.group !== undefined || group.expanded || group.state !== 'waiting') continue;
+      if (!group.step.needs.every((name) => dep(name)?.state === 'done')) continue;
+      const list = dep(group.step.each)?.list ?? [];
+      group.expanded = true;
+      group.state = 'running';
+      list.forEach((item, index) => {
+        const name = `${group.name}.${index}`;
+        nodes.set(name, { name, step: group.step, index, item, group: group.name, children: [], expanded: false, state: 'waiting' });
+        group.children.push(name);
+      });
+      refreshGroup(group);
+      changed = true;
+    }
+    return changed;
+  };
+
+  const conflicts = (node: Node): boolean => {
+    if (node.step.mode !== 'write') return false;
+    for (const name of running.keys()) {
+      const other = nodes.get(name)!;
+      if (other.step.mode === 'write' && filesOverlap(node.step.files, other.step.files)) return true;
+    }
+    return false;
+  };
+
+  const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
+    const writes = node.step.mode === 'write';
+    let reply: HelperReply;
+    try {
+      reply = await runner.spawn({
+        role: writes ? 'implementer' : 'explorer',
+        task: prompt,
+        readOnly: !writes,
+        ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [] } : {}),
+        ...(signal ? { signal } : {}),
+      });
+    } catch (error) {
+      return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
+    }
+    if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...typedFailure(reply) };
+    const text = reply.summary ?? '';
+    let list: unknown[] | undefined;
+    if (node.step.check.kind === 'list') {
+      const parsed = parseList(text);
+      if (!parsed) return { ok: false, reason: 'Failed: the step did not return a JSON list (up to 200 items)' };
+      list = parsed;
+    } else if (!text.trim()) return { ok: false, reason: 'Failed: the helper returned no result' };
+    if (node.step.check.kind === 'review') {
+      let verdict: HelperReply;
+      try {
+        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(signal ? { signal } : {}) });
+      } catch (error) {
+        return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
+      }
+      if (!verdict.success) return { ok: false, reason: verdict.summary || 'Failed: the check could not run', ...typedFailure(verdict) };
+      const judged = verdictOf(verdict.summary ?? '');
+      if (!judged.pass) return { ok: false, reason: `Failed: the check did not pass: ${judged.reason}` };
+    }
+    return { ok: true, result: text, ...(list ? { list } : {}), ...(reply.branch ? { branch: reply.branch } : {}), ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}) };
+  };
+
+  const promptFor = (node: Node): string => {
+    const results: Record<string, string> = {};
+    for (const name of node.step.results) results[name] = dep(name)?.result ?? '';
+    const group = node.group ? dep(node.group) : undefined;
+    return renderPrompt({
+      step: node.step,
+      inputs: run.inputs,
+      results,
+      ...(node.group !== undefined ? { item: { value: node.item, index: node.index ?? 0, total: group?.children.length ?? 0 } } : {}),
+    });
+  };
+
+  const execute = async (node: Node): Promise<void> => {
+    ran += 1;
+    const prompt = promptFor(node);
+    let attempt = await attemptStep(node, prompt);
+    if (!attempt.ok && (attempt.limit || attempt.retryable || (!attempt.typed && isRetryable(attempt.reason))) && !signal?.aborted) {
+      emit(node, 'retrying', attempt.reason);
+      attempt = await attemptStep(node, prompt);
+    }
+    if (attempt.ok) {
+      node.state = 'done';
+      node.result = attempt.result;
+      node.list = attempt.list;
+      node.branch = attempt.branch;
+      node.changedFiles = attempt.changedFiles;
+      save(node, 'done');
+      emit(node, 'done');
+    } else if (signal?.aborted) {
+      node.state = 'stopped';
+      node.detail = attempt.reason;
+      save(node, 'stopped');
+      emit(node, 'stopped', attempt.reason);
+    } else if (attempt.limit || (!attempt.typed && isLimit(attempt.reason))) {
+      // Left waiting, not failed: Resume starts it, and what depends on it, from here.
+      node.state = 'waiting';
+      node.detail = `paused by a limit: ${attempt.reason}`;
+      paused = true;
+      const wait = attempt.limit?.waitMs;
+      if (wait !== undefined) resumeInMs = resumeInMs === undefined ? wait : Math.min(resumeInMs, wait);
+      emit(node, 'stopped', node.detail);
+    } else {
+      node.state = 'failed';
+      node.detail = attempt.reason;
+      save(node, 'failed');
+      emit(node, 'failed', attempt.reason);
+    }
+    if (node.group) refreshGroup(dep(node.group)!);
+  };
+
+  /** Starts ready steps up to the limit. Returns true when a finished step was reused, so the caller looks again. */
+  const startReady = (): boolean => {
+    let reusedAny = false;
+    for (const node of nodes.values()) {
+      if (running.size >= maxParallel || paused || signal?.aborted) break;
+      if (node.state !== 'waiting' || (node.step.each && !node.group)) continue;
+      if (!node.step.needs.every((name) => dep(name)?.state === 'done')) continue;
+      node.key = keyOf(node);
+      const saved = prior.get(node.name);
+      if (saved && saved.state === 'done' && saved.key === node.key) {
+        node.state = 'done';
+        node.result = saved.result;
+        node.list = saved.list;
+        node.branch = saved.branch;
+        node.changedFiles = saved.changedFiles;
+        reused += 1;
+        if (node.group) refreshGroup(dep(node.group)!);
+        emit(node, 'reused');
+        reusedAny = true;
+        continue;
+      }
+      if (conflicts(node)) continue;
+      node.state = 'running';
+      emit(node, 'running');
+      const started = execute(node).finally(() => running.delete(node.name));
+      running.set(node.name, started);
+    }
+    return reusedAny;
+  };
+
+  const stopWaiting = () => {
+    for (const node of nodes.values()) {
+      if (node.state !== 'waiting') continue;
+      node.state = 'stopped';
+      node.detail = 'stopped before it started';
+      save(node, 'stopped');
+      emit(node, 'stopped', node.detail);
+    }
+  };
+
+  for (;;) {
+    if (signal?.aborted) stopWaiting();
+    let changed = true;
+    while (changed) {
+      changed = skipBlocked();
+      if (expandReady()) changed = true;
+      if (startReady()) changed = true;
+    }
+    if (running.size === 0) break;
+    await Promise.race([...running.values()]);
+  }
+  for (const group of nodes.values()) if (group.step.each && !group.group) refreshGroup(group);
+
+  const settled = [...nodes.values()].every((node) => node.state === 'done');
+  const failed = [...nodes.values()].some((node) => node.state === 'failed' || node.state === 'skipped');
+  let status: RunStatus = settled ? 'done' : signal?.aborted ? 'stopped' : paused ? 'paused_limit' : failed ? 'failed' : 'stopped';
+  // Write steps' work comes back on branches. It is merged here, in order, so the person gets it; a branch that cannot be merged is held and named.
+  const works = [...nodes.values()].filter((node) => node.state === 'done' && node.branch).map((node) => ({ node: node.name, branch: node.branch!, changedFiles: node.changedFiles ?? [] }));
+  let merge: MergeEnd | undefined;
+  if (options.projectRoot && works.length && (status === 'done' || status === 'failed')) {
+    merge = await mergeWorkBranches(options.projectRoot, works, options.mergeDeps);
+    for (const held of merge.held) {
+      onEvent?.({ runId, node: held.node, state: 'failed', detail: `held, not merged (${held.branch}): ${held.reason}` });
+    }
+    if (merge.held.length) status = 'failed';
+  }
+  run.status = status;
+  saveRun(runsDir, run);
+
+  const outcome: NodeOutcome[] = [...nodes.values()].map((node) => ({
+    node: node.name,
+    state: node.state === 'waiting' || node.state === 'running' ? 'pending' : node.state,
+    ...(node.detail ? { detail: node.detail } : {}),
+  }));
+  return { runId, status, nodes: outcome, ran, reused, ...(merge ? { merge } : {}), ...(status === 'paused_limit' && resumeInMs !== undefined ? { resumeInMs } : {}) };
+}
+
+export interface RunToEndOptions {
+  /** Waits this long, or returns early when the signal stops. Injected so tests do not sleep. */
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** A stated reset further away than this is not waited for: the run stays paused. Default 6 hours. */
+  maxWaitMs?: number;
+  /** Resumes allowed after limits in one go. Default 10. */
+  maxResumes?: number;
+  onWait?: (ms: number) => void;
+}
+
+const defaultSleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      resolve();
+    });
+  });
+
+/**
+ * Runs a workflow and, when a limit paused it with a stated reset, waits for that reset and resumes by itself, showing the
+ * wait. A limit with no stated reset, or a reset too far away, leaves the run paused for the person to Resume.
+ */
+export async function runWorkflowToEnd(options: WorkflowOptions, end: RunToEndOptions = {}): Promise<WorkflowOutcome> {
+  const sleep = end.sleep ?? defaultSleep;
+  const maxWait = end.maxWaitMs ?? 6 * 60 * 60_000;
+  const maxResumes = end.maxResumes ?? 10;
+  let outcome = await runWorkflow(options);
+  for (let resumes = 0; outcome.status === 'paused_limit' && outcome.resumeInMs !== undefined && outcome.resumeInMs <= maxWait && resumes < maxResumes; resumes += 1) {
+    if (options.signal?.aborted) break;
+    end.onWait?.(outcome.resumeInMs);
+    await sleep(outcome.resumeInMs, options.signal);
+    if (options.signal?.aborted) break;
+    outcome = await runWorkflow({ ...options, resume: outcome.runId });
+  }
+  return outcome;
+}
