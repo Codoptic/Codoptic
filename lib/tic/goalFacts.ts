@@ -5,6 +5,7 @@
  */
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
+import { countOf } from './goalCount';
 
 export interface FactCheck {
   /** True when every fact the finish line asks for holds. */
@@ -13,7 +14,12 @@ export interface FactCheck {
   problems: string[];
   /** The lines of the files the facts were read from, quoted. */
   quotes: string[];
+  /** What was checked, in short phrases, for a met goal to say in one sentence. */
+  checked: string[];
 }
+
+/** How many of the things a goal asks for are in its folder now, and what they are called. */
+export interface Progress { done: number; total: number; noun: string }
 
 const FILE = /(?:^|[\s“"'(])((?:[\w.-]+\/)*[\w-]+\.(?:md|txt|csv|json|docx|xlsx|html|pdf))(?=$|[\s”"').,;:!?])/giu;
 const FOLDER = /(?:^|[\s“"'(])((?:[\w.-]+\/)+[\w.-]+)(?=$|[\s”"').,;:!?])/gu;
@@ -67,9 +73,24 @@ function totalOf(body: string): number | null {
   return amount ? Number(amount.replace(/,/gu, '')) : null;
 }
 
+/** How many files are in the folder a finish line names, against the count it asks for. Null when there is no count or folder. */
+export async function progressOf(condition: string, folder: string): Promise<Progress | null> {
+  const count = countOf(condition);
+  const dirs = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+  const dir = dirs[0];
+  if (!count || !dir) return null;
+  const full = inside(folder, dir);
+  if (!full) return null;
+  const entries = await readdir(full, { withFileTypes: true }).catch(() => null);
+  if (!entries) return null;
+  const done = entries.filter((entry) => entry.isFile() && !entry.name.startsWith('.')).length;
+  return { done, total: count.total, noun: count.noun };
+}
+
 export async function checkFacts(condition: string, folder: string): Promise<FactCheck> {
   const problems: string[] = [];
   const quotes: string[] = [];
+  const checked: string[] = [];
   const files = fileNamesIn(condition);
   const bodies = new Map<string, string>();
 
@@ -85,10 +106,19 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     }
     bodies.set(file, body);
     quotes.push(`${file} is at ${where}`);
+    checked.push(file);
   }
 
   // A count: "40 different numbered ideas" in a named file must have 40 numbered lines.
   const count = COUNT.exec(condition);
+  // A count with a folder: the folder must hold that many files, so a count that is short is never met.
+  const counted = countOf(condition);
+  const progress = counted ? await progressOf(condition, folder) : null;
+  if (progress) {
+    quotes.push(`${progress.done} ${progress.noun} are in the folder`);
+    if (progress.done !== progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
+    else checked.push(`${progress.total} ${progress.noun}`);
+  }
   if (count && bodies.size) {
     const wanted = Number(count[1]);
     for (const [file, body] of bodies) {
@@ -186,5 +216,5 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     }
   }
 
-  return { ok: problems.length === 0, problems, quotes };
+  return { ok: problems.length === 0, problems, quotes, checked: problems.length === 0 ? checked : [] };
 }

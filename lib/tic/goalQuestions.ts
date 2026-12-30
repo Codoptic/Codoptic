@@ -1,0 +1,48 @@
+/**
+ * Routes a question a goal's turn asks before it reaches the person. Code decides, in this order: a question already decided
+ * (the same words, nearly) takes its answer; money, sending, deleting, private words and a real choice between options go to
+ * the person; a question the files of the finish line already answer takes the file's line; anything else is decided by Tic
+ * inside the finish line, and the goal goes on.
+ */
+
+export interface DecidedQuestion { question: string; answer: string }
+
+export type QuestionRoute =
+  | { kind: 'person' }
+  | { kind: 'decided'; answer: string; why: string }
+  | { kind: 'self'; why: string };
+
+export interface RouteInput {
+  decided: readonly DecidedQuestion[];
+  facts?: { ok: boolean; problems: readonly string[]; quotes: readonly string[] };
+}
+
+const STOP = new Set(('a an and be by do does for from in is it its of on or that the this to what which whether with should would could will shall can may '
+  + 'i me my we our you your are was were as at not if so than then there here').split(' '));
+
+/** The words that carry a question's subject, lower case, without the small words. */
+export function subjectWords(text: string): Set<string> {
+  return new Set(text.toLowerCase().split(/[^a-z0-9]+/u).filter((word) => word.length > 1 && !STOP.has(word)));
+}
+
+function similar(a: string, b: string): number {
+  const x = subjectWords(a);
+  const y = subjectWords(b);
+  if (!x.size || !y.size) return 0;
+  const shared = [...x].filter((word) => y.has(word)).length;
+  return shared / new Set([...x, ...y]).size;
+}
+
+const SENSITIVE = /\b(send|sends|sending|sent|email|emails|mail|pay|pays|paying|payment|buy|buys|purchase|book|books|booking|delete|deletes|deleting|remove|removes|money|price|cost|bank|account|password|private|approve|approval|permission|share|message|post|publish|charge|refund)\b/iu;
+/** A real choice between options: "A or B". */
+const CHOICE = /\s+or\s+/iu;
+
+export function routeQuestion(question: string, input: RouteInput): QuestionRoute {
+  const same = input.decided.find((item) => similar(item.question, question) >= 0.6);
+  if (same) return { kind: 'decided', answer: same.answer, why: 'decided earlier' };
+  if (SENSITIVE.test(question) || CHOICE.test(question)) return { kind: 'person' };
+  const subject = subjectWords(question);
+  const line = input.facts?.ok ? input.facts.quotes.find((quote) => [...subject].filter((word) => subjectWords(quote).has(word)).length >= 2) : undefined;
+  if (line) return { kind: 'decided', answer: `The files already say: ${line.trim()}`, why: 'the files answer it' };
+  return { kind: 'self', why: 'inside the finish line' };
+}

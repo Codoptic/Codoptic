@@ -37,8 +37,8 @@ import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, rec
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { jobViews, listJobs, recoverJobs, registerRestart, startJob, saveGoal, type Job, type TicJobView } from './jobs';
-import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
-import { checkFacts } from './goalFacts';
+import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, nextTurnNumber, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
+import { checkFacts, progressOf } from './goalFacts';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
@@ -929,7 +929,7 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
  * conversation's own facts decide whether it is private: then the local model checks it, and with none ready it does not start.
  * A goal that was cut off by a restart resumes from its last finished turn by itself.
  */
-export async function startGoal(ticId: string, condition: string, options: { resume?: GoalState; channel?: ReplyTo; thread?: string } = {}): Promise<{ started: Job } | { refused: string }> {
+export async function startGoal(ticId: string, condition: string, options: { resume?: GoalState; channel?: ReplyTo; thread?: string; reuseId?: string } = {}): Promise<{ started: Job } | { refused: string }> {
   const isPrivate = factsOf(segment(await readThread(ticId))).private === true;
   const budgets = goalBudgetsOf(condition);
   const started = await startJob(ticId, {
@@ -938,10 +938,13 @@ export async function startGoal(ticId: string, condition: string, options: { res
     request: condition,
     safe: false,
     local: isPrivate,
+    // A goal started again (restart, Continue, extend) keeps its one row in the job list.
+    ...(options.reuseId ? { reuseId: options.reuseId } : {}),
     ...(options.channel ? { channel: options.channel } : {}),
     ...(options.thread ? { thread: options.thread } : {}),
     run: async (run) => {
-      let turnNo = 0;
+      // A resumed goal goes on from its saved turn count, so its progress and its budget agree with the saved state.
+      let turnNo = nextTurnNumber(options.resume) - 1;
       const first: GoalState = options.resume ? resumeGoalState(options.resume) : { condition, turns: 0, startedAt: Date.now(), ...budgets };
       const state = await runGoal(first, {
         now: () => Date.now(),
@@ -951,14 +954,18 @@ export async function startGoal(ticId: string, condition: string, options: { res
         }),
         turn: async (prompt, signal) => {
           turnNo += 1;
-          await run.progress(`Turn ${turnNo}: working towards “${goalName(condition)}”.`);
+          // The progress line says what is really there: the count in the folder, from the files, not a turn number.
+          const before = await progressOf(condition, ticFilesFolder()).catch(() => null);
+          await run.progress(before ? `${before.done} of ${before.total} ${before.noun} written. Working on the next.` : `Working on step ${turnNo}.`);
           const since = Date.now();
           // The turn's privacy is not fixed at the start: the conversation's own facts decide each model call, as in chat.
           const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: false }, null, {}, signal);
           if (!reply) return null;
           // What the tools returned this turn is the evidence the check needs; a bare claim is not enough to say met.
           const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
-          return { text: reply.text, evidence, ask: parseDecision(reply.text), private: reply.private === true };
+          const after = await progressOf(condition, ticFilesFolder()).catch(() => null);
+          if (after) await run.progress(`${after.done} of ${after.total} ${after.noun} written.`);
+          return { text: reply.text, evidence, ask: parseDecision(reply.text), private: reply.private === true, ...(after ? { counts: after } : {}) };
         },
         // The check picks its model when it runs, from the conversation as it is then: once private, never a cloud model.
         judge: async (input, signal) => {
@@ -971,6 +978,7 @@ export async function startGoal(ticId: string, condition: string, options: { res
         facts: () => checkFacts(condition, ticFilesFolder()),
         waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
         waiting: (question) => run.waiting(question),
+        decided: (line) => run.progress(line),
         resumed: () => run.resumed(),
         save: async (goal: GoalState) => {
           await saveGoal(ticId, run.id, goal);
@@ -996,7 +1004,7 @@ async function goalLocal(): Promise<ProviderSession | null> {
 async function extendLatestGoal(ticId: string): Promise<string | null> {
   const job = (await listJobs(ticId)).filter((item) => item.kind === 'goal' && item.goal?.ended === 'out_of_time' && item.request).at(-1);
   if (!job?.goal) return null;
-  const result = await startGoal(ticId, job.request!, { resume: extendGoal(job.goal), ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
+  const result = await startGoal(ticId, job.request!, { resume: extendGoal(job.goal), reuseId: job.id, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
   return 'refused' in result ? result.refused : `Carrying on with “${job.request}”, with the limit extended.`;
 }
 
@@ -1141,7 +1149,7 @@ export async function startTic(): Promise<void> {
   // A private job restarts on the local model only: a restart never sends its question to a cloud model.
   // A goal the person stopped (or that was lost) continues from its saved state, one turn after the last that finished.
   registerRestart('goal', async (ticId, job) => {
-    const result = await startGoal(ticId, job.request!, { resume: job.goal, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
+    const result = await startGoal(ticId, job.request!, { resume: job.goal, reuseId: job.id, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
     if ('refused' in result) throw new Error(result.refused);
     return result.started;
   });
@@ -1153,7 +1161,7 @@ export async function startTic(): Promise<void> {
   // A goal cut off by the restart carries on by itself, from its last finished turn (goal.ts); it is not asked to be started again.
   for (const item of await listTics()) {
     for (const job of (await listJobs(item.id)).filter((candidate) => candidate.kind === 'goal' && candidate.state === 'lost' && candidate.goal && !candidate.goal.ended && candidate.request)) {
-      void startGoal(item.id, job.request!, { resume: job.goal!, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) }).catch(() => undefined);
+      void startGoal(item.id, job.request!, { resume: job.goal!, reuseId: job.id, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) }).catch(() => undefined);
     }
   }
   await syncBuiltInRoutines(tic.id);

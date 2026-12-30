@@ -9,6 +9,8 @@ import { isOutage, type GoalVerdict } from '@/lib/code-space/runtime/goalJudge';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { shared } from './shared';
 import { explainFailure } from './plainWords';
+import { routeQuestion, type DecidedQuestion } from './goalQuestions';
+import { countOf } from './goalCount';
 
 export type GoalEnd = 'met' | 'stopped' | 'out_of_time' | 'asked' | 'failed';
 
@@ -40,6 +42,12 @@ export interface GoalState {
   waitingUntil?: number;
   /** The one question only the person can answer. The goal waits with it until the answer comes. */
   question?: string;
+  /** Questions already answered, by the person or by Tic inside the finish line. Kept so a repeat is not asked again. */
+  decided?: DecidedQuestion[];
+  /** What the last met check looked at, as one sentence (from the facts), shown when the goal is met. */
+  checkedWords?: string;
+  /** How many of the things asked for are in the folder, as the last turn left them. */
+  counts?: { done: number; total: number; noun: string };
   /** Set while the goal waits for the model on this Mac to start: it retries by itself, and needs no answer from the person. */
   modelWait?: boolean;
   ended?: GoalEnd;
@@ -54,6 +62,8 @@ export interface TurnResult {
   ask?: string;
   /** The reply was written on the local model because the conversation is private. */
   private?: boolean;
+  /** How many of the things asked for are in the folder after this turn. */
+  counts?: { done: number; total: number; noun: string };
 }
 
 export interface GoalDeps {
@@ -62,10 +72,12 @@ export interface GoalDeps {
   turn(prompt: string, signal: AbortSignal): Promise<TurnResult | null>;
   judge(input: { condition: string; summary: string; evidence: string; checklist?: string[]; private?: boolean }, signal: AbortSignal): Promise<GoalVerdict | null>;
   /** The facts the files give for the finish line, worked out by code (goalFacts.ts). A failed fact is never met. */
-  facts?(signal: AbortSignal): Promise<{ ok: boolean; problems: string[]; quotes: string[] }>;
+  facts?(signal: AbortSignal): Promise<{ ok: boolean; problems: string[]; quotes: string[]; checked?: string[] }>;
   /** The person's next message in the chat, or null when the goal is stopped first. */
   waitForAnswer(signal: AbortSignal): Promise<string | null>;
   waiting?(question: string): void | Promise<void>;
+  /** A question Tic decided for itself, or took from the files, as one line for the progress message. */
+  decided?(line: string): void | Promise<void>;
   resumed?(): void | Promise<void>;
   save(state: GoalState): Promise<void>;
   /** The defaults, used when the goal has no budget of its own. */
@@ -97,6 +109,7 @@ export function goalPrompt(state: GoalState): string {
     state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
     state.lastReason ? `The last check said: ${state.lastReason}` : '',
     state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried.' : '',
+    ...(state.decided?.length ? [`Already decided, do not ask again: ${state.decided.slice(-10).map((item) => `${item.question} ${item.answer}`).join(' ')}`] : []),
     'Work only towards that. Show what you checked: quote the result that proves it. If only the person can decide something, end with one line starting “DECISION:” and the question, and stop.',
   ].filter(Boolean).join('\n');
 }
@@ -161,6 +174,7 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     const answer = await deps.waitForAnswer(signal);
     if (signal.aborted || answer === null) return false;
     state.question = undefined;
+    state.decided = [...(state.decided ?? []), { question: question.slice(0, 300), answer: answer.slice(0, 500) }].slice(-30);
     state.lastReason = `The person answered: “${answer.slice(0, 500)}”.`;
     state.repeats = 0;
     await deps.resumed?.();
@@ -201,7 +215,18 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     state.turns += 1;
     state.lastSummary = result.text;
     if (result.ask) {
-      if (!(await askAndWait(result.ask))) return end('stopped');
+      // Code routes the question first: one already decided or answered by the files goes on without the person.
+      const route = routeQuestion(result.ask, { decided: state.decided ?? [], facts: deps.facts ? await deps.facts(signal) : undefined });
+      if (route.kind === 'person') {
+        if (!(await askAndWait(result.ask))) return end('stopped');
+      } else {
+        const answer = route.kind === 'decided' ? route.answer : 'Tic decides for itself, inside the finish line.';
+        state.decided = [...(state.decided ?? []), { question: result.ask.slice(0, 300), answer: answer.slice(0, 500) }].slice(-30);
+        state.lastReason = `Decided (${route.why}): ${answer}`;
+        state.repeats = 0;
+        await deps.decided?.(`Decided ${route.kind === 'decided' ? 'from what is already known' : 'for itself'}: ${result.ask.slice(0, 120)}`);
+      }
+      await deps.save({ ...state });
       continue;
     }
 
@@ -231,6 +256,8 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     state.repeats = state.lastReason === reason ? (state.repeats ?? 0) + 1 : 0;
     state.lastReason = reason;
     state.tried = [...(state.tried ?? []), result.text.slice(0, 120)].slice(-20);
+    if (result.counts) state.counts = result.counts;
+    if (verdict?.met && fact?.ok && fact.checked?.length) state.checkedWords = checkedSentence(fact.checked);
     if (verdict?.met && result.evidence.trim()) return end('met');
     if (verdict?.met) state.lastReason = NOT_SHOWN;
 
@@ -284,7 +311,8 @@ export function extendGoal(state: GoalState, defaultTurns = DEFAULT_GOAL_TURNS):
 
 /** The line a chat is told when a goal ends or waits. */
 export function goalOutcomeWords(state: GoalState): string {
-  if (state.ended === 'met') return `Met: ${state.lastSummary ?? 'the goal is met.'}`;
+  if (state.ended === 'met') return state.checkedWords ? `Met. ${state.checkedWords}` : `Met: ${state.lastSummary ?? 'the goal is met.'}`;
+  if (state.ended === 'stopped' && state.counts) return `Stopped. ${state.counts.done} files were written.`;
   if (state.ended === 'stopped') return 'Stopped by you.';
   if (state.ended === 'out_of_time') return `Stopped at its limit after ${state.turns} turns. ${state.lastReason ?? ''} Say “extend” to carry on for another ${DEFAULT_GOAL_TURNS} turns.`.replace(/\s+/g, ' ');
   if (state.ended === 'asked' && state.question) return `Needs you: ${state.question} Reply here and the same goal carries on.`;
@@ -298,7 +326,20 @@ const NAME_SKIP = new Set(('a an the and or of in on for to with that which each
   + 'please keep working until say says').split(' '));
 
 /** A short name for a goal from the words of its finish line: the first three words that carry the subject, with the first capital. */
+/** What was checked, in one plain sentence: "Checked 120 ledgers, 12 monthly rows and the grand total. All match." */
+export function checkedSentence(items: readonly string[]): string {
+  const list = items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+  return `Checked ${list}. All match.`;
+}
+
 export function goalName(condition: string): string {
+  // A count in the finish line names the goal: "120 ledgers and a report" says what is wanted.
+  const counted = countOf(condition);
+  const report = /\b(report|summary)\b/iu.test(condition);
+  // Only a goal that names a folder or a report is named this way; a file goal keeps its subject words.
+  if (counted && (report || /[\w.-]+\/[\w.-]+/u.test(condition))) {
+    return `${counted.total} ${counted.noun}${report ? ' and a report' : ''}`;
+  }
   const all = condition.replace(/^keep working until\s+/iu, '').split(/[\s,;:()"“”]+/u).map((word) => word.replace(/[.?!]+$/u, ''))
     .filter((word) => word && !NAME_SKIP.has(word.toLowerCase()) && !NUMBER_WORDS.has(word.toLowerCase()) && !/^\d+$/u.test(word));
   // A file name is the subject only when the sentence has no other words for it.
@@ -346,4 +387,9 @@ export async function goalSession(input: {
   const local = await input.local();
   if (!local) return { refused: 'No local model is ready, so this goal cannot run on private words. Set one up, or ask without the private parts.' };
   return { session: local };
+}
+
+/** The number of the turn a goal runs next: a resumed goal goes on from its saved count, not from turn 1. */
+export function nextTurnNumber(resume: GoalState | undefined): number {
+  return (resume?.turns ?? 0) + 1;
 }

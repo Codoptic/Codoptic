@@ -78,6 +78,8 @@ export interface JobSpec {
   request?: string;
   safe?: boolean;
   local?: boolean;
+  /** Starting a lost or stopped job again: its row is reused (same id, same steps), so the list keeps one row for one job. */
+  reuseId?: string;
   run: (run: JobRun) => Promise<JobOutcome>;
 }
 
@@ -185,11 +187,13 @@ export async function listJobs(ticId: string): Promise<Job[]> {
 }
 
 export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
+  // Read before the claim below, which must stay in one synchronous step with the holder check.
+  const previous = spec.reuseId ? (await readJobs(ticId)).find((item) => item.id === spec.reuseId) : undefined;
   const key = spec.holds ? holdKey(ticId, spec.holds) : undefined;
   // The check and the claim (or the queue) happen in this one synchronous step, so no other job can slip in between them.
   const holder = key ? holders.get(key) : undefined;
   const now = Date.now();
-  const job: Job = {
+  const fresh: Job = {
     id: newId('job'),
     name: spec.name,
     kind: spec.kind,
@@ -205,7 +209,15 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     ...(spec.channel ? { channel: spec.channel } : {}),
     ...(spec.holds ? { holds: spec.holds } : {}),
   };
-  const saved = updateJobs(ticId, (jobs) => { jobs.push(job); });
+  // A job started again keeps its row, its steps and its start time; the old end words and restart notice go.
+  const job: Job = previous
+    ? { ...previous, state: fresh.state, progress: fresh.progress, updatedAt: now, summary: undefined, pendingNotice: undefined, noticedAt: undefined, safe: fresh.safe, ...(spec.request ? { request: spec.request } : {}), ...(spec.channel ? { channel: spec.channel } : {}), ...(spec.thread ? { thread: spec.thread } : {}) }
+    : fresh;
+  const saved = updateJobs(ticId, (jobs) => {
+    const at = jobs.findIndex((item) => item.id === job.id);
+    if (at >= 0) jobs[at] = job;
+    else jobs.push(job);
+  });
   active.add(job.id);
   const start = () => {
     const work = saved.then(() => execute(ticId, job.id, spec));
