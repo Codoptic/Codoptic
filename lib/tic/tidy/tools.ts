@@ -28,7 +28,8 @@ const prop = (description: string) => ({ type: 'string', description });
 /** The short plan the person reads before the yes: counts and the first examples of each group. */
 function previewOf(plan: Plan): string {
   const lines = plan.summary.split('\n').slice(0, 8);
-  return [...lines, `Nothing is deleted or overwritten. Undo works for ${UNDO_DAYS} days.`].join('\n');
+  // A blank line first: under a bullet, the closing sentence would otherwise read as the end of that bullet.
+  return [...lines, '', `Nothing is deleted or overwritten. Undo works for ${UNDO_DAYS} days.`].join('\n');
 }
 
 export function tidyTools(deps: TidyDeps = {}): TicTool[] {

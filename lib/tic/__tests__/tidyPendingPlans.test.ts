@@ -85,6 +85,14 @@ describe('Tidy up applies the plan for the folder the button names', () => {
     expect(await exists(path.join(desktop, 'Screenshot 1.png'))).toBe(true);
   });
 
+  it('the plan the person says yes to ends with its closing sentence on a line of its own, not inside the last bullet', async () => {
+    const made = await plan('Desktop');
+    const closing = made.text.indexOf('Nothing is deleted or overwritten.');
+    expect(closing).toBeGreaterThan(0);
+    // The line before the closing sentence is blank, so Markdown does not read it as the last bullet's text.
+    expect(made.text.slice(0, closing).endsWith('\n\n')).toBe(true);
+  });
+
   it('with no folder named and one plan waiting, applies that plan', async () => {
     await plan('Desktop');
     const applied = await apply({});
