@@ -116,3 +116,20 @@ export function toolGroups(tools: readonly AppTool[]): Array<{ kind: ToolKind; l
 export function firstTry(app: Pick<CatalogueApp, 'tries'>): string | null {
   return [...app.tries].sort((a, b) => a.length - b.length)[0] ?? null;
 }
+
+/** An app that is not answering, or needs a sign-in again, comes first. The other apps keep their order. */
+export function needsFirst<T extends { state: AppState }>(apps: readonly T[]): T[] {
+  const needs = (app: T) => (app.state === 'failed' || app.state === 'expired' ? 0 : 1);
+  return apps.map((app, index) => ({ app, index })).sort((x, y) => needs(x.app) - needs(y.app) || x.index - y.index).map((entry) => entry.app);
+}
+
+/** A tool's name as words, for a person to read: run_sql becomes "run sql". The exact name stays in the tooltip. */
+export function toolWords(name: string): string {
+  return name.replace(/[_-]+/g, ' ').trim();
+}
+
+/** The app named by a link such as /plugins?app=sentry, or null when the link names none. */
+export function linkedApp(search: string): string | null {
+  const id = new URLSearchParams(search).get('app')?.trim();
+  return id ? id : null;
+}

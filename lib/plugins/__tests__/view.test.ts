@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE } from '../catalogue';
 import type { AppTool, CatalogueApp } from '../types';
-import { choicesFor, editDistance, firstTry, groupForAdd, monogram, needMark, searchApps, STATE_WORDS, tileTone, toolGroups } from '../view';
+import { choicesFor, editDistance, firstTry, groupForAdd, linkedApp, monogram, needMark, needsFirst, searchApps, STATE_WORDS, tileTone, toolGroups, toolWords } from '../view';
 
 const app = (over: Partial<CatalogueApp>): CatalogueApp => ({ id: 'x', name: 'X', purpose: 'Does a thing.', category: 'Data', signIn: 'browser', tries: [], ...over });
 
@@ -108,5 +108,29 @@ describe('firstTry', () => {
   it('gives the shortest example ask, so the line stays short', () => {
     expect(firstTry(app({ tries: ['Make a branch to test this migration', 'Find my slowest queries'] }))).toBe('Find my slowest queries');
     expect(firstTry(app({ tries: [] }))).toBeNull();
+  });
+});
+
+describe('the Connected part', () => {
+  it('puts an app that is not answering or needs a sign-in first, keeping the rest in order', () => {
+    const apps = [{ id: 'a', state: 'on' }, { id: 'b', state: 'expired' }, { id: 'c', state: 'off' }, { id: 'd', state: 'failed' }, { id: 'e', state: 'on' }] as const;
+    expect(needsFirst(apps).map((app) => app.id)).toEqual(['b', 'd', 'a', 'c', 'e']);
+  });
+});
+
+describe('the words for a tool name', () => {
+  it('shows the name as words and keeps the exact name for the tooltip', () => {
+    expect(toolWords('run_sql')).toBe('run sql');
+    expect(toolWords('list-projects')).toBe('list projects');
+    expect(toolWords('search')).toBe('search');
+  });
+});
+
+describe('a link to one app', () => {
+  it('reads the app id from the address, and nothing when there is none', () => {
+    expect(linkedApp('?app=sentry')).toBe('sentry');
+    expect(linkedApp('?app=%20neon%20')).toBe('neon');
+    expect(linkedApp('?other=1')).toBeNull();
+    expect(linkedApp('')).toBeNull();
   });
 });
