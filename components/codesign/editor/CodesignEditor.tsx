@@ -53,7 +53,7 @@ const PHONE_TOOLBAR = new Set(['fit', 'present']);
 
 export function CodesignEditor({ id }: { id: string }) {
   const router = useRouter();
-  const { design, sync, notice, clearNotice, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo } = useDesign(id);
+  const { design, sync, notice, clearNotice, act: actDesign, undo: undoDesign, redo: redoDesign, hold, canUndo, canRedo } = useDesign(id);
   /** The last change or step, said in words for a screen reader and written in the footer's live line. */
   const [said, setSaid] = useState('');
   const act = (ops: DesignOp[], label: string, merge?: string) => {
@@ -558,7 +558,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const zoomPercent = Math.round(view.zoom * 100);
   const headerItems: HeaderItem[] = [
     { id: 'undo', label: canUndo ? 'Take back' : 'Nothing to take back yet', shortcut: '⌘Z', icon: Undo2, disabled: !canUndo, run: undo },
-    { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
+    { id: 'redo', label: canRedo ? 'Put back' : 'Nothing to put back yet', shortcut: '⇧⌘Z', icon: Redo2, disabled: !canRedo, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
     { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
     { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle'), desktopOnly: true },

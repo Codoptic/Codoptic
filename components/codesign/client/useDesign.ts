@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeResult, Design, DesignOp } from '@/lib/codesign/types';
 import { getDesign, redo as redoOnServer, sendChange, undo as undoOnServer } from './api';
 import { newRequestId, planChange } from './planChange';
-import { canTakeBack } from './undoState';
+import { canPutBack, canTakeBack } from './undoState';
 
 export type Sync = 'loading' | 'ready' | 'saving' | 'offline' | 'missing';
 
@@ -173,13 +173,17 @@ export function useDesign(id: string) {
 
   // Whether there is a step to take back: read from the history after each change, take-back or put-back.
   const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const revision = design?.revision;
   useEffect(() => {
     let live = true;
     fetch(`/api/codesign/${id}/history`)
       .then((r) => (r.ok ? r.json() : { entries: [] }))
-      .then((b: { entries?: Array<{ undoes?: number }> }) => {
-        if (live) setCanUndo(canTakeBack(b.entries ?? []));
+      .then((b: { entries?: Array<{ undoes?: number; redoes?: number }> }) => {
+        if (live) {
+          setCanUndo(canTakeBack(b.entries ?? []));
+          setCanRedo(canPutBack(b.entries ?? []));
+        }
       })
       .catch(() => {});
     return () => {
@@ -215,5 +219,6 @@ export function useDesign(id: string) {
     undo: () => step('undo'),
     redo: () => step('redo'),
     canUndo,
+    canRedo,
   };
 }
