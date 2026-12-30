@@ -140,8 +140,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent-3') }),
         body('figure-block', [
-          ...c.figures('figure', { colour: colour('accent-3'), labelColour: colour('paper'), labelRole: 'lead' }),
-          c.text('takeaway', 'lead', { colour: colour('paper') }),
+          ...c.figures('figure', { role: 'title', colour: colour('accent-3'), labelColour: colour('paper'), labelRole: 'lead' }),
+          c.text('takeaway', 'body', { colour: colour('paper') }),
         ], { gap: px(28), 'justify-content': 'center' }),
         spark ? region('trend', { display: 'flex', 'flex-shrink': '0' }, [spark]) : undefined,
       ], { paper: 'ink', ink: 'paper', justify: 'space-between' });
@@ -304,18 +304,21 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'figure', name: 'facts', required: true, hint: 'Four to six facts: value up to 8 characters, label up to 40.', max: 8, labelMax: 40, items: [4, 6] },
     ],
     build(c) {
-      const cells = c.figures('facts', { role: 'title', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
+      // Four facts take the heading role. Five or six share the same height in two rows, so each value takes the lead role and
+      // stays inside its tile in every theme, rather than rising over the tile's edge.
+      const many = ((c.content['facts'] as unknown[] | undefined)?.length ?? 0) >= 5;
+      const cells = c.figures('facts', { role: many ? 'lead' : 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const n = cells.length;
       const columns = n === 4 ? 2 : 3;
       const tiles = cells.map((f, i) => region(`fact-${i}`, {
-        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(24), 'box-sizing': 'border-box',
+        background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: px(20), 'box-sizing': 'border-box',
         display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-end', 'min-height': '0', 'min-width': '0',
         ...(n === 5 && i === 4 ? { 'grid-column': 'span 2' } : {}),
       }, [f])).filter((t): t is DesignElement => Boolean(t));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'heading'),
-        region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
+        region('wall', { display: 'grid', 'grid-template-columns': `repeat(${columns}, minmax(0, 1fr))`, 'grid-auto-rows': 'minmax(0, 1fr)', gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, tiles),
       ], { gap: 40 });
     },
   }),
