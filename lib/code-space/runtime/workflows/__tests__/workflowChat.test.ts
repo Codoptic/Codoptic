@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -31,6 +31,16 @@ afterEach(async () => {
 });
 
 const plan = (typed: string, previousAssistant = '') => planWorkflowFlow({ typed, previousAssistant, projectRoot: root, projectTrusted: false, userRoot });
+
+describe('a workflow that cannot be loaded', () => {
+  it('says why, and does not run the built-in one of the same name in its place', async () => {
+    await mkdir(path.join(root, '.codoptic', 'workflows'), { recursive: true });
+    await writeFile(path.join(root, '.codoptic', 'workflows', 'research-question.md'), '---\nname: research-question\n---\n\n## gather\n- needs: nothing-here\nDo it.\n', 'utf8');
+    const answer = await planWorkflowFlow({ typed: '/research-question where', previousAssistant: '', projectRoot: root, projectTrusted: true, userRoot });
+    expect(answer).toMatchObject({ kind: 'answer', text: expect.stringContaining('/research-question could not be loaded') });
+    expect(answer).toMatchObject({ text: expect.stringContaining('nothing-here') });
+  });
+});
 
 describe('a workflow message', () => {
   it('lists the saved workflows for /workflows', async () => {

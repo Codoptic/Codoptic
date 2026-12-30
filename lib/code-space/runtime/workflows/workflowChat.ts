@@ -3,6 +3,10 @@ import { draftWorkflowText, offerSave } from './workflowDraft';
 import { parseWorkflowCall } from './workflowCall';
 import { resolveWorkflows, saveWorkflowFile, userWorkflowsRoot, type WorkflowFile } from './workflowFiles';
 import { loadRun, RUN_ID } from './workflowStore';
+import { writeWorkflowKeepingTrust } from './workflowTrust';
+import { defaultNameForRun, draftFromRunHelpers, helpersOfRun } from './workflowFromRun';
+import { allRunRecords } from '../runIndex';
+import { getEventStore } from '../eventStore';
 
 /**
  * Turns a chat message into a workflow action, with no model involved: list them, ask one question for a missing input,
@@ -22,6 +26,7 @@ export type FlowPlan = { kind: 'answer'; text: string } | { kind: 'run'; call: W
 const PENDING = /<!-- workflow-pending (\{[\s\S]*?\}) -->/;
 const SAVE_PENDING = /<!-- workflow-save-pending (\{[\s\S]*?\}) -->/;
 const SAVE_CALL = /^\/save-workflow\s+(\S+)\s*$/;
+const SAVE_HERE = /^save (?:this|that|it|the run) as a workflow\.?$/i;
 const NAME = /^[a-z][a-z0-9-]{1,40}$/;
 
 /** Where this project's workflow runs are kept: the project's own state folder, so they sit with its other run state. */
@@ -46,11 +51,20 @@ export async function planWorkflowFlow(options: {
   projectRoot: string;
   projectTrusted: boolean;
   userRoot?: string;
+  /** The conversation this message is in: "save this as a workflow" drafts from its latest finished run. */
+  sessionId?: string;
 }): Promise<FlowPlan | null> {
-  const { workflows } = await resolveWorkflows({ projectRoot: options.projectRoot, projectTrusted: options.projectTrusted, userRoot: options.userRoot ?? userWorkflowsRoot() }).catch(() => ({ workflows: [] as WorkflowFile[] }));
+  const { workflows, findings } = await resolveWorkflows({ projectRoot: options.projectRoot, projectTrusted: options.projectTrusted, userRoot: options.userRoot ?? userWorkflowsRoot() });
   const typed = options.typed.trim();
+  // A /name whose file is broken says why, instead of running something else or going to the model.
+  const named = /^\/([a-z][a-z0-9-]{0,63})(?:\s|$)/.exec(typed)?.[1];
+  if (named && !workflows.some((item) => item.name === named)) {
+    const why = findings.find((finding) => finding.includes(`${named}.md`) || finding.startsWith(`${named}:`));
+    if (why) return { kind: 'answer', text: `/${named} could not be loaded: ${why}` };
+  }
   const saved = await saveDraftFlow(typed, options);
   if (saved) return saved;
+  if (SAVE_HERE.test(typed)) return draftFromLatestRun(options);
   const pending = !typed.startsWith('/') ? PENDING.exec(options.previousAssistant) : null;
   if (pending) {
     const saved = parseSaved(pending[1]!);
@@ -109,30 +123,60 @@ async function saveDraftFlow(typed: string, options: { previousAssistant: string
     if (!offer.offer) return { kind: 'answer', text: `Only a finished run with two or more helper steps can be saved as a workflow. This run has ${offer.helpers} finished.` };
     const name = `${loaded.run.workflow}-copy`;
     const draft = draftWorkflowText({ run: loaded.run, nodes: loaded.nodes, name, description: `Saved from a run of /${loaded.run.workflow}.` });
-    const marker = `<!-- workflow-save-pending ${JSON.stringify({ runId, name })} -->`;
-    const problems = draft.problems.length ? `\nSome steps could not be kept: ${draft.problems.join('; ')}.` : '';
-    return { kind: 'answer', text: `Draft of /${name}:\n\n\`\`\`markdown\n${draft.text}\`\`\`${problems}\nReply yes to save it to .codoptic/workflows/${name}.md, or send another name.\n${marker}` };
+    return draftAnswer(name, draft, { runId, name, source: 'workflow' });
   }
   const saved = parseSavedSave(pendingSave![1]!);
   if (!saved) return null;
   const word = typed.toLowerCase();
   const name = word === 'yes' || word === 'y' ? saved.name : typed;
   if (!NAME.test(name)) return { kind: 'answer', text: `Reply yes to save as ${saved.name}, or send a name of lowercase letters, digits and hyphens.` };
-  const loaded = loadRun(workflowRunsDir(options.projectRoot), saved.runId);
-  if (!loaded) return { kind: 'answer', text: `The run ${saved.runId} is no longer there, so nothing was saved.` };
-  const draft = draftWorkflowText({ run: loaded.run, nodes: loaded.nodes, name, description: `Saved from a run of /${loaded.run.workflow}.` });
-  const result = await saveWorkflowFile(options.projectRoot, name, draft.text);
+  // The draft is made again from the same record it was shown from: a workflow run's file, or an ordinary run's stored helpers.
+  const text = saved.source === 'run' ? await draftFromStoredHelpers(saved.runId, name) : await draftFromWorkflowRun(options.projectRoot, saved.runId, name);
+  if (!text) return { kind: 'answer', text: `The run ${saved.runId} is no longer there, so nothing was saved.` };
+  const result = await writeWorkflowKeepingTrust(options.projectRoot, () => saveWorkflowFile(options.projectRoot, name, text));
   if (!result.ok) return { kind: 'answer', text: `Not saved: ${result.reason}.` };
   return { kind: 'answer', text: `Saved /${name} to ${PROJECT_WORKFLOW_DIR_NOTE}${name}.md. Type /${name} to run it.` };
 }
 
 const PROJECT_WORKFLOW_DIR_NOTE = '.codoptic/workflows/';
 
-function parseSavedSave(text: string): { runId: string; name: string } | null {
+function parseSavedSave(text: string): { runId: string; name: string; source: 'workflow' | 'run' } | null {
   try {
-    const value = JSON.parse(text) as { runId?: unknown; name?: unknown };
-    return typeof value.runId === 'string' && typeof value.name === 'string' ? { runId: value.runId, name: value.name } : null;
+    const value = JSON.parse(text) as { runId?: unknown; name?: unknown; source?: unknown };
+    return typeof value.runId === 'string' && typeof value.name === 'string' ? { runId: value.runId, name: value.name, source: value.source === 'run' ? 'run' : 'workflow' } : null;
   } catch {
     return null;
   }
+}
+
+function draftAnswer(name: string, draft: { text: string; problems: string[] }, pending: { runId: string; name: string; source: 'workflow' | 'run' }): FlowPlan {
+  const marker = `<!-- workflow-save-pending ${JSON.stringify(pending)} -->`;
+  const problems = draft.problems.length ? `\nSome steps could not be kept: ${draft.problems.join('; ')}.` : '';
+  return { kind: 'answer', text: `Draft of /${name}:\n\n\`\`\`markdown\n${draft.text}\`\`\`${problems}\nReply yes to save it to .codoptic/workflows/${name}.md, or send another name.\n${marker}` };
+}
+
+async function draftFromWorkflowRun(projectRoot: string, runId: string, name: string): Promise<string | null> {
+  const loaded = loadRun(workflowRunsDir(projectRoot), runId);
+  if (!loaded) return null;
+  return draftWorkflowText({ run: loaded.run, nodes: loaded.nodes, name, description: `Saved from a run of /${loaded.run.workflow}.` }).text;
+}
+
+async function draftFromStoredHelpers(runId: string, name: string): Promise<string | null> {
+  const events = await getEventStore().list(runId, 0);
+  const draft = draftFromRunHelpers(events, runId, name, `Saved from a run in which ${helpersOfRun(events).length} helpers did steps.`);
+  return draft.helpers ? draft.text : null;
+}
+
+/** "save this as a workflow": the latest finished run in this conversation that used two or more helpers. */
+async function draftFromLatestRun(options: { sessionId?: string }): Promise<FlowPlan> {
+  if (!options.sessionId) return { kind: 'answer', text: 'There is no conversation to save a workflow from.' };
+  const runs = (await allRunRecords()).filter((record) => record.sessionId === options.sessionId && record.state === 'done').sort((a, b) => b.startedAt - a.startedAt).slice(0, 20);
+  for (const run of runs) {
+    const events = await getEventStore().list(run.runId, 0);
+    if (helpersOfRun(events).length < 2) continue;
+    const name = defaultNameForRun(run.runId);
+    const draft = draftFromRunHelpers(events, run.runId, name, `Saved from a run in which ${helpersOfRun(events).length} helpers did steps.`);
+    return draftAnswer(name, draft, { runId: run.runId, name, source: 'run' });
+  }
+  return { kind: 'answer', text: 'No finished run in this conversation used two or more helpers, so there is nothing to save as a workflow.' };
 }

@@ -68,15 +68,23 @@ export async function resolveWorkflows(options: WorkflowOptions): Promise<{ work
   const user = await scanMarkdownDir(options.userRoot, '~/.codoptic/workflows', findings, 'workflow', parseForScan);
   const workflows: WorkflowFile[] = [];
   const taken = new Set<string>();
+  // A file that failed to read or parse keeps its name: a built-in of the same name must not run in its place.
+  for (const finding of findings) {
+    const broken = /^(?:\.codoptic\/workflows|~\/\.codoptic\/workflows)\/([a-z][a-z0-9-]{0,63})\.md: /.exec(finding);
+    if (broken) taken.add(broken[1]!);
+  }
 
   const add = (file: ProjectCommandFile, origin: 'project' | 'user' | 'builtin') => {
     const parsed = parseWorkflow(file.content);
     if (!parsed.ok) {
       findings.push(`${file.path}: ${describeProblems(parsed.errors)}`);
+      // The name stays taken: a broken file does not hand its name to the built-in one, which would run in its place.
+      taken.add(file.name);
       return;
     }
     if (parsed.workflow.name !== file.name) {
       findings.push(`${file.path}: line 1: the name in the front matter is "${parsed.workflow.name}", but the file is named "${file.name}"`);
+      taken.add(file.name);
       return;
     }
     workflows.push({ name: file.name, origin, description: parsed.workflow.description, path: file.path, workflow: parsed.workflow, text: file.content });

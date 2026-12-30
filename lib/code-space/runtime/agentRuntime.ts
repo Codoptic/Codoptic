@@ -356,7 +356,13 @@ export class AgentRuntime implements RuntimeHost {
       previousAssistant: previousAssistantText(request.messages),
       projectRoot: root,
       projectTrusted: await this.instructions.loadProjectInstructions(root).then((items) => items.some((item) => item.trusted === true)).catch(() => false),
-    }).catch(() => null);
+      sessionId: request.sessionId,
+    }).catch((error: unknown) => {
+      // A /name that fails for a real reason says so; plain words still go on as before.
+      if (!latestUserMessage.content.trim().startsWith('/')) return null;
+      const name = latestUserMessage.content.trim().slice(1).split(/\s/)[0];
+      return { kind: 'answer' as const, text: `/${name} could not be started: ${error instanceof Error ? error.message : String(error)}. Nothing was run.` };
+    });
     if (workflowFlow?.kind === 'answer') {
       await emit({ type: 'agent_done', summary: workflowFlow.text, filesChanged: [] });
       return;
