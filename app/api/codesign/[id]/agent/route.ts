@@ -21,6 +21,8 @@ const TurnBody = SessionBody.extend({
   selectedId: z.string().max(64).optional(),
   history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(12).optional(),
   lastSeenRevision: z.number().int().min(0).optional(),
+  /** The kind chosen when the design was started, in words (such as "Web page"). The agent run may use it. */
+  kind: z.string().max(40).optional(),
   /** Reference pictures or text files the person attached. Checked again by the agent run. */
   attachments: z.array(z.object({ name: z.string().max(200), data: z.string().max(BODY_LIMITS.agentRun) })).max(MAX_ATTACHMENTS).optional(),
 }).strict();

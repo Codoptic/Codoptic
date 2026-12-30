@@ -6,6 +6,7 @@ import { PictureProgress } from '@/components/media/PictureProgress';
 import type { JobView } from '@/lib/media/jobView';
 import { kindOf, sizeOf, splitPages } from '@/lib/tic/fileShow';
 import type { TicFile } from '@/lib/tic/types';
+import { designHref, designIdFromPictureName } from '@/components/codesign/home/designLinks';
 
 /** On the phone the page is served at /phone, and Tic's files come through the phone route. On the Mac they come from the Mac's route. */
 const onPhone = (): boolean => typeof window !== 'undefined' && window.location.pathname.startsWith('/phone');
@@ -116,6 +117,7 @@ function PictureCard({ file, onUse, onAgain, onPictureChange, onPictureUse }: { 
       setNote(body?.error?.message ?? 'Mac could not show that file.');
     }
   };
+  const designLink = designHref(designIdFromPictureName(file.name) ?? '');
   if (gone) return <p role="status" className="rounded-lg border border-ink-700 px-3 py-2 text-[12px] text-ink-400">{GONE}</p>;
   // The same size as the row's Change it and Try again: 44 px to touch on a phone.
   const action = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded px-2 text-[13px] hover:bg-raised md:min-h-9 md:min-w-0';
@@ -127,6 +129,7 @@ function PictureCard({ file, onUse, onAgain, onPictureChange, onPictureUse }: { 
       </button>
       <div className="flex w-0 min-w-full flex-wrap items-center gap-1 text-[13px] text-ink-400">
         {file.job ? <PictureProgress variant="row" jobId={file.job} quietWhenGone followsAgain={false} onAgainStarted={(job) => onAgain?.(job.id)} onChangeIt={onPictureChange} onUse={onPictureUse} /> : null}
+        {designLink ? <a href={designLink} className={action}><ExternalLink size={16} aria-hidden />Open design</a> : null}
         <a href={url} download={file.name} className={action}><Download size={16} aria-hidden /><span className="sr-only md:not-sr-only">Save</span></a>
         <button type="button" aria-expanded={more} onClick={() => setMore((open) => !open)} className={action}><MoreHorizontal size={16} aria-hidden /><span className="sr-only md:not-sr-only">More</span></button>
       </div>

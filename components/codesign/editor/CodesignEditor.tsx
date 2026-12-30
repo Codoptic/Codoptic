@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import type { LucideIcon } from 'lucide-react';
-import { PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -11,6 +12,10 @@ import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
+import { ExportMenu } from '../export/ExportMenu';
+import { PhoneMoreMenu } from './PhoneMoreMenu';
+import { HandToCode } from '../export/HandToCode';
+import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
 import { PANELS } from './panels/registry';
 import type { HeaderItem } from './headerItems';
@@ -28,15 +33,23 @@ const SYNC_TEXT: Record<Sync, string> = {
   missing: 'This design is gone.',
 };
 
-const BUTTON = 'inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40';
+const BUTTON = 'inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40 max-md:h-11 max-md:min-w-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
+/** On a phone the header keeps one line: these run from the canvas, the menu or the keyboard, and stay on wider screens. */
+const PHONE_HIDDEN = new Set(['note', 'zoom-out', 'zoom', 'zoom-in', 'actual', 'export', 'to-code', 'fit', 'present']);
+/** On a phone these move to the toolbar under the top bar, with the pages. */
+const PHONE_TOOLBAR = new Set(['fit', 'present']);
 
 export function CodesignEditor({ id }: { id: string }) {
+  const router = useRouter();
   const { design, sync, notice, clearNotice, act, undo, redo, hold } = useDesign(id);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [measured, setMeasured] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
+  const [handing, setHanding] = useState(false);
+  const designId = design?.id;
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
@@ -45,6 +58,22 @@ export function CodesignEditor({ id }: { id: string }) {
   const sheetOpen = panel !== null && Boolean(PANELS.find((p) => p.id === panel)?.sheet);
   const holdOther = useCallback((busy: boolean) => hold(busy), [hold]);
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
+  // The words typed in the Design home's box go into the chat, unsent, once this design opens.
+  useEffect(() => {
+    if (!designId) return;
+    const key = OFFER_KEY(designId);
+    let text: string | null = null;
+    try {
+      text = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      text = null;
+    }
+    if (text) {
+      setDraftText({ text, nonce: Date.now() });
+      setPanel('chat');
+    }
+  }, [designId]);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
   useEffect(() => {
@@ -124,8 +153,15 @@ export function CodesignEditor({ id }: { id: string }) {
   const fit = useCallback(() => {
     if (!design || !page) return;
     const bounds = pageBounds(design.boards.filter((b) => b.page === page));
-    // Less margin on small screens, so the board uses the space it has.
-    if (bounds) setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08))));
+    if (!bounds) return;
+    if (size.w >= 720) {
+      setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08))));
+      return;
+    }
+    // A phone fits the width of the board and starts at its top, so the board is as large as the screen allows.
+    const pad = 16;
+    const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (size.w - pad * 2) / Math.max(1, bounds.w)));
+    setView({ zoom, x: bounds.x + bounds.w / 2 - size.w / 2 / zoom, y: bounds.y - 40 / zoom });
   }, [design, page, size]);
 
   // Fit once, after the canvas has measured itself, so the person sees the boards at a size that fits.
@@ -255,15 +291,18 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', run: () => setView((v) => zoomTo(v, size, 1)) },
+    { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
+    { id: 'to-code', label: 'Hand to Code', icon: Code2, text: 'Hand to Code', run: () => setHanding(true) },
+    { id: 'present', label: 'Present', icon: Play, text: 'Present', run: () => router.push(`/codesign/${design?.id ?? id}/present`) },
   ];
   return (
     <section aria-label={design.title} className="flex min-h-0 flex-1 flex-col">
-      <header className="flex flex-wrap items-center gap-2 border-b border-ink-800 px-3 py-2">
+      <header className="flex flex-nowrap items-center gap-2 border-b border-ink-800 px-3 py-2">
         <Tooltip text="All designs">
           <Link href="/codesign" aria-label="All designs" className={BUTTON}><ArrowLeft size={16} strokeWidth={1.8} aria-hidden /></Link>
         </Tooltip>
-        <h1 className="min-w-0 truncate text-sm font-semibold text-ink-100">{design.title}</h1>
-        <nav aria-label="Pages" className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        <h1 className="min-w-0 flex-1 truncate text-sm font-semibold text-ink-100 md:flex-none">{design.title}</h1>
+        <nav aria-label="Pages" className="hidden shrink-0 items-center gap-1 md:flex">
           {design.pages.map((p) => (
             <button key={p.id} type="button" aria-pressed={p.id === page} onClick={() => { setPageId(p.id); setFitted(false); }} className={`${BUTTON} ${p.id === page ? 'bg-ink-800 text-ink-100' : ''}`}>
               {p.name}
@@ -273,21 +312,44 @@ export function CodesignEditor({ id }: { id: string }) {
             <button type="button" onClick={addPage} className={BUTTON} aria-label="Add a page">+</button>
           </Tooltip>
         </nav>
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+        <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
+          <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
           {headerItems.map((item) =>
             item.readout ? (
-              <span key={item.id} className="w-12 text-center text-xs tabular-nums text-ink-300" aria-live="polite">{item.text}</span>
+              <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${PHONE_HIDDEN.has(item.id) ? 'hidden md:inline' : ''}`} aria-live="polite">{item.text}</span>
             ) : (
-              <Tooltip key={item.id} text={item.label} shortcut={item.shortcut}>
-                <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
-                  {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
-                  {item.text}
-                </button>
-              </Tooltip>
+              <span key={item.id} className={PHONE_HIDDEN.has(item.id) ? 'hidden md:inline-flex' : 'inline-flex'}>
+                <Tooltip text={item.label} shortcut={item.shortcut}>
+                  <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
+                    {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
+                    {item.text ? <span className={item.icon ? 'hidden md:inline' : undefined}>{item.text}</span> : null}
+                  </button>
+                </Tooltip>
+              </span>
             ),
           )}
         </div>
       </header>
+      <div role="toolbar" aria-label="Pages and view" className="flex items-center gap-1 border-b border-ink-800 px-3 py-1 md:hidden">
+        <nav aria-label="Pages" className="flex min-w-0 shrink items-center gap-1 overflow-hidden">
+          {design.pages.map((p) => (
+            <button key={p.id} type="button" aria-pressed={p.id === page} onClick={() => { setPageId(p.id); setFitted(false); }} className={`${BUTTON} ${p.id === page ? 'bg-ink-800 text-ink-100' : ''}`}>
+              {p.name}
+            </button>
+          ))}
+          <button type="button" onClick={addPage} className={BUTTON} aria-label="Add a page">+</button>
+        </nav>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {headerItems.filter((item) => PHONE_TOOLBAR.has(item.id)).map((item) => (
+            <button key={item.id} type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} className={BUTTON}>
+              {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
+              {item.text ? <span className="sr-only">{item.text}</span> : null}
+            </button>
+          ))}
+        </div>
+      </div>
+      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
+      {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
       {chosen.length > 0 ? (
         <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
           <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
