@@ -48,13 +48,20 @@ export async function sendPack(designId: string, stamp: string, projectDir: stri
   const sourceStat = await stat(source).catch(() => null);
   if (!sourceStat?.isDirectory()) return { error: 'That hand-off is not staged any more. Make it again.' };
 
-  const target = path.join(projectDir, 'codesign-handoff', designId, stamp);
+  const parts = ['codesign-handoff', designId, stamp];
+  const target = path.join(projectDir, ...parts);
+  // Every folder the package will create or write into must be a real folder, not a link: mkdir would follow one.
+  const linked = await linkAlong(projectDir, parts);
+  if (linked) return { error: `${linked} is a link in the project, so nothing was written.` };
   await mkdir(target, { recursive: true });
   let count = 0;
   for (const rel of await listFiles(source, '')) {
     const from = path.join(source, rel);
     const to = path.join(target, rel);
     if (!to.startsWith(target + path.sep)) return { error: 'A package file would leave the hand-off folder.' };
+    const relParts = rel.split('/');
+    const inner = await linkAlong(target, relParts.slice(0, -1));
+    if (inner) return { error: `${inner} is a link in the project, so it was not written.` };
     await mkdir(path.dirname(to), { recursive: true });
     const existing = await lstat(to).catch(() => null);
     if (existing?.isSymbolicLink()) return { error: `${rel} is a link in the project, so it was not written.` };
@@ -62,6 +69,17 @@ export async function sendPack(designId: string, stamp: string, projectDir: stri
     count += 1;
   }
   return { target, files: count };
+}
+
+/** The first folder or file on the way down from `base` that is a link, or null. `base` itself is the person's and is not checked. */
+async function linkAlong(base: string, parts: string[]): Promise<string | null> {
+  let current = base;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const st = await lstat(current).catch(() => null);
+    if (st?.isSymbolicLink()) return part;
+  }
+  return null;
 }
 
 async function listFiles(root: string, rel: string): Promise<string[]> {

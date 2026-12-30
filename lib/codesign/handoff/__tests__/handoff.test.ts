@@ -83,4 +83,22 @@ describe('the hand-off to Code', () => {
     expect(await readFile(elsewhere, 'utf8')).toBe('keep me');
     await rm(project, { recursive: true, force: true });
   });
+
+  it('refuses a link in the codesign-handoff folder, the design folder or the hand-off folder itself', async () => {
+    const id = await designWithScreens();
+    const staged = await stagePack(id, ['b1']);
+    if ('error' in staged) throw new Error(staged.error);
+    const elsewhere = await mkdtemp(path.join(os.tmpdir(), 'elsewhere-'));
+    const levels = [['codesign-handoff'], ['codesign-handoff', id], ['codesign-handoff', id, staged.stamp]];
+    for (const level of levels) {
+      const project = await mkdtemp(path.join(os.tmpdir(), 'project-link-'));
+      await mkdir(path.join(project, ...level.slice(0, -1)), { recursive: true });
+      await symlink(elsewhere, path.join(project, ...level));
+      const res = await sendPack(id, staged.stamp, project);
+      expect(res).toEqual({ error: expect.stringMatching(/is a link in the project/) });
+      expect(await readdir(elsewhere)).toEqual([]);
+      await rm(project, { recursive: true, force: true });
+    }
+    await rm(elsewhere, { recursive: true, force: true });
+  });
 });
