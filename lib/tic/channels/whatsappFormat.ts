@@ -22,13 +22,13 @@ export function toWhatsApp(markdown: string): string {
 /** A heading or a list or code block may be followed by its next line, as in the reply; other blocks get a blank line. */
 const gapAfter = (node: RootContent) => (node.type === 'heading' || node.type === 'list' || node.type === 'code' ? '\n' : '\n\n');
 
-function blocksText(nodes: RootContent[], source: string | undefined): string {
+function blocksText(nodes: RootContent[], source: string | undefined, tight = false): string {
   let out = '';
   let previous: RootContent | undefined;
   for (const node of nodes) {
     const text = blockText(node, source);
     if (!text) continue;
-    out += previous ? `${gapAfter(previous)}${text}` : text;
+    out += previous ? `${tight ? '\n' : gapAfter(previous)}${text}` : text;
     previous = node;
   }
   return out;
@@ -61,7 +61,8 @@ function listText(list: List, source: string | undefined): string {
     const mark = list.ordered ? `${(list.start ?? 1) + index}. ` : bulletMark(item, source);
     const check = item.checked === true ? '☑ ' : item.checked === false ? '☐ ' : '';
     // Every level is indented two spaces, so a nested list reads as nested.
-    const lines = (check + blocksText(item.children, source)).split('\n');
+    // A list written without blank lines between its items keeps its item's blocks on consecutive lines.
+    const lines = (check + blocksText(item.children, source, !list.spread && !item.spread)).split('\n');
     return [`${mark}${lines[0] ?? ''}`, ...lines.slice(1).map((line) => (line ? `  ${line}` : ''))].join('\n');
   }).join('\n');
 }
