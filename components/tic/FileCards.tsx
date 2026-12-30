@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
 import { kindOf, sizeOf, splitPages } from '@/lib/tic/fileShow';
 import type { TicFile } from '@/lib/tic/types';
+import { designHref, designIdFromPictureName } from '@/components/codesign/home/designLinks';
 
 /** On the phone the page is served at /phone, and Tic's files come through the phone route. On the Mac they come from the Mac's route. */
 const onPhone = (): boolean => typeof window !== 'undefined' && window.location.pathname.startsWith('/phone');
@@ -33,6 +34,12 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
   const [gone, setGone] = useState(false);
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
   const url = ticFileUrl(file);
+  // A probe, as for documents: a picture that was moved or deleted says so, even when its error came before the page attached a handler.
+  useEffect(() => {
+    let live = true;
+    fetch(`${url}&check=1`).then((res) => { if (live && res.status === 404) setGone(true); }, () => undefined);
+    return () => { live = false; };
+  }, [url]);
   const copy = async () => {
     try {
       const blob = await (await fetch(url)).blob();
@@ -42,6 +49,7 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
       setCopied('failed');
     }
   };
+  const designLink = designHref(designIdFromPictureName(file.name) ?? '');
   if (gone) return <p role="status" className="rounded-lg border border-ink-700 px-3 py-2 text-[12px] text-ink-400">{GONE}</p>;
   return (
     <figure className="overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
@@ -50,8 +58,9 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
         <img src={url} alt={file.name} onError={() => setGone(true)} className="max-h-72 w-full object-contain" />
       </button>
       <figcaption className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12px] text-ink-400">
-        <span className="min-w-0 flex-1 truncate">{file.name}</span>
+        <span className="min-w-[8rem] flex-1 truncate">{file.name}</span>
         <button type="button" onClick={() => setBig(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Maximize2 size={13} aria-hidden />Enlarge</button>
+        {designLink ? <a href={designLink} className="inline-flex min-h-11 items-center gap-1 rounded px-2 py-1 hover:bg-raised md:min-h-0"><ExternalLink size={13} aria-hidden />Open design</a> : null}
         <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Download size={13} aria-hidden />Save</a>
         {onUse && <button type="button" onClick={() => onUse(file)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised">Use in a message</button>}
         <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Copy size={13} aria-hidden />{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}</button>
@@ -97,17 +106,17 @@ function DocumentCard({ file, page, onUse }: { file: TicFile; page?: TicFile; on
         // eslint-disable-next-line @next/next/no-img-element -- the first-page picture, served by Tic's own route
         <img src={ticFileUrl(page)} alt={`First page of ${file.name}`} className="max-h-60 w-full rounded-t-lg object-contain" />
       )}
-      <div className="flex items-center gap-3 px-3 py-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2">
         <FileText size={22} aria-hidden className="shrink-0 text-ink-400" />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 basis-40">
           <p className="truncate text-[13px] text-ink-100">{file.name}</p>
           <p className="text-[12px] text-ink-400">{[kindOf(file.mime, file.name), size].filter(Boolean).join(', ')}</p>
         </div>
         {!phone && (
-          <button type="button" onClick={open} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><ExternalLink size={13} aria-hidden />Open</button>
+          <button type="button" onClick={open} className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised"><ExternalLink size={13} aria-hidden />Open</button>
         )}
-        {onUse && <button type="button" onClick={() => onUse(file)} className="rounded px-2 py-1 text-[12px] hover:bg-raised">Use in a message</button>}
-        <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><Download size={13} aria-hidden />Save</a>
+        {onUse && <button type="button" onClick={() => onUse(file)} className="whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised">Use in a message</button>}
+        <a href={url} download={file.name} className="inline-flex items-center gap-1 whitespace-nowrap rounded px-2 py-1 text-[12px] hover:bg-raised"><Download size={13} aria-hidden />Save</a>
       </div>
       {note && <p role="status" className="px-3 pb-2 text-[12px] text-ink-400">{note}</p>}
     </div>

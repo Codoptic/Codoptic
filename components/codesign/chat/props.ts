@@ -37,9 +37,8 @@ export interface ChatPanelProps {
   /** Called after each turn ends, whatever the outcome, so the editor can reload the design and the preview. */
   onTurnDone?: () => void;
   /**
-   * A comment the editor wants sent now, for example one written on an element. The panel sends it as a request and calls
-   * `onDraftSent` once, so the editor can clear it. Omit it when there is nothing to send.
+   * Words to put in the message box, never sent by themselves. A new `nonce` puts `text` in the box again, so the same
+   * words can be offered twice ("Fix it", a comment). The person edits and sends.
    */
-  draft?: ChatDraft | null;
-  onDraftSent?: () => void;
+  draft?: { text: string; nonce: number };
 }

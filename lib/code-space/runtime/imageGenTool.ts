@@ -11,11 +11,13 @@ import { MODELS } from '@/lib/media/catalog';
 import { readMediaSettings } from '@/lib/media/settings';
 import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, outputFormatOf, sniffImage } from '@/lib/media/sniff';
 import { planImage, startIfFree } from '@/lib/media/service';
+import { recordRunPictures } from '@/lib/media/runPictures';
 import { approveJob, cancelJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider, OutputFormat } from '@/lib/media/types';
 import { normalizeContextPath, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
+import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
 
 export const IMAGE_GEN_NAME = 'image_gen';
 /** The old name, still accepted so saved runs and prompts keep working. */
@@ -73,9 +75,10 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     store,
     fetch: deps.fetch,
     keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
-    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? settings.localEndpoint ?? '' : ''),
+    baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
+    ensureLocal: () => localRunner().acquire(),
   };
-  const availability = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: settings.localEndpoint ?? '' };
+  const availability = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) };
 
   const planned = await planImage(
     { prompt, count, format, references, size: str(call.input.size) || undefined, aspect: str(call.input.aspect) || undefined, model: str(call.input.model) || undefined },
@@ -83,6 +86,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     { ...runner, availability, monthlyPaidCapUsd: settings.monthlyPaidCapUsd },
   );
   if (!planned.ok) return fail(`${name}: ${planned.error}`);
+  await runner.store.save({ ...planned.planned.job, destination: { kind: 'code', rootPath: ctx.root, runId: ctx.runId, rel: rel } });
   const route = planned.planned.route;
   if (route.needsApproval) {
     // Paid always asks, every time. The card shows the model, the number of pictures and the cost; approval runs only these arguments.
@@ -106,6 +110,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
       return fail(`${name}: the model or the cost changed after you were asked, so nothing was sent. Ask again.`);
     }
     await approveJob(runner, again.planned.job.id, route.estimate.totalUsd);
+    await ctx.emit({ type: 'tool_job', tool: name, jobId: again.planned.job.id });
     const approved = await runJob(runner, again.planned.job.id);
     return finishWrites(approved, targetRel, ctx, name, format);
   }
@@ -116,6 +121,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     return blocked;
   }
 
+  await ctx.emit({ type: 'tool_job', tool: name, jobId: planned.planned.job.id });
   const job = await startIfFree(planned.planned, runner);
   return finishWrites(job, targetRel, ctx, name, format);
 }
@@ -142,9 +148,10 @@ async function finishWrites(job: JobRecord, targetRel: string, ctx: CodeAgentCon
     await fs.mkdir(path.dirname(abs), { recursive: true });
     await fs.writeFile(abs, bytes);
     written.push(wanted);
+    recordRunPictures(ctx.runId, ctx.root, [wanted]);
     await ctx.emitRuntime('file.created', { path: wanted, bytes: bytes.byteLength, generatedBy: job.model, jobId: job.id });
   }
   const note = replaced.length ? ` Replaced the existing ${replaced.join(', ')}.` : '';
   const ext = extensionChanged ? ' The extension was changed to match the picture bytes.' : '';
-  return { content: `Saved ${written.join(', ')} (${job.model}).${note}${ext}` };
+  return { content: `Saved ${written.join(', ')} (${job.model}).${note}${ext}`, saved: written };
 }

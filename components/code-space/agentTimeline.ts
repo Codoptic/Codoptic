@@ -58,6 +58,10 @@ export interface AgentToolLine {
   /** Output or error, already shortened for display. */
   detail?: string;
   filePath?: string;
+  /** The picture an image tool saved in the project, shown as a card in the chat. */
+  picturePath?: string;
+  /** The picture job an image tool started: its line shows what is happening, with Stop. */
+  jobId?: string;
   /** A stored research report this step wrote. */
   reportHref?: string;
   /** Pictures a tool server returned, by their id in the attachment store: shown small on the line; each opens larger. */
@@ -362,6 +366,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
   }
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
+  const picturePath = PICTURE_TOOLS.has(call.name) ? call.saved?.find(isPictureFile) : undefined;
   const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
   const pictures = call.media?.pictures ?? [];
   const links = (call.media?.links ?? []).flatMap((link) => {
@@ -379,7 +384,16 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
     ...(links.length ? { links } : {}),
     ...(call.undo ? { undo: call.undo } : {}),
     filePath: call.name === 'read_file' && path ? path : undefined,
+    ...(picturePath ? { picturePath } : {}),
+    ...(PICTURE_TOOLS.has(call.name) && call.jobId ? { jobId: call.jobId } : {}),
   };
+}
+
+const PICTURE_TOOLS = new Set(['image_gen', 'generate_image']);
+
+/** A picture file by its name's extension. The path comes from the tool's saved list as data, never by reading its text. */
+export function isPictureFile(file: string): boolean {
+  return /\.(png|jpe?g|webp)$/i.test(file);
 }
 
 function summarizeGroup(lines: AgentToolLine[]): string {

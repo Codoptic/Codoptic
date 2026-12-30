@@ -14,9 +14,15 @@ const MAX_PICTURE_BYTES = 8 * 1024 * 1024;
 const MAX_TEXT_BYTES = 200 * 1024;
 
 /** The design chat. Props are documented in ./props.ts. */
-export function ChatPanel({ designId, scope, onTurnDone }: ChatPanelProps) {
+export function ChatPanel({ designId, scope, onTurnDone, draft: offered }: ChatPanelProps) {
   const [lines, setLines] = useState<Line[]>([]);
   const [draft, setDraft] = useState('');
+  const [appliedNonce, setAppliedNonce] = useState<number | null>(null);
+  // A new draft request is copied into the box during render (no effect), so it lands on the same frame it arrives.
+  if (offered && offered.nonce !== appliedNonce) {
+    setAppliedNonce(offered.nonce);
+    setDraft(offered.text);
+  }
   const [files, setFiles] = useState<Array<{ name: string; data: string }>>([]);
   const [busy, setBusy] = useState(false);
   const controller = useRef<AbortController | null>(null);
