@@ -116,3 +116,34 @@ describe('a board with many invented prices is named as a group', () => {
     expect(line).toBe('Samples to replace: Price list: all six prices.');
   });
 });
+
+describe('invented facts: weekdays, deadlines and counts', () => {
+  it('a weekday the words do not give, such as a deadline, is a sample', () => {
+    expect(invented([board('b1', 'Ask', [el('e1', 'Reply by Friday')])], 'Bakery launch')).toEqual(['Friday']);
+  });
+
+  it('a weekday the words give is not a sample', () => {
+    expect(invented([board('b1', 'Ask', [el('e1', 'Friday night live')])], 'Friday night, live music')).toEqual([]);
+  });
+
+  it('a deadline such as by tomorrow is a sample unless the words give it', () => {
+    expect(invented([board('b1', 'Ask', [el('e1', 'Reply by tomorrow')])], 'Bakery launch')).toEqual(['by tomorrow']);
+    expect(invented([board('b1', 'Ask', [el('e1', 'Reply by tomorrow')])], 'Reply by tomorrow')).toEqual([]);
+  });
+
+  it('a percentage and a day count in one line are samples unless given', () => {
+    expect(invented([board('b1', 'Home', [el('e1', '100% insured')])], 'Bakery launch')).toEqual(['100%']);
+    expect(invented([board('b1', 'Home', [el('e1', 'Open 5 days a week')])], 'Bakery launch')).toEqual(['5']);
+  });
+
+  it('a count whose number sits in its own element, with its unit beside it, is a sample', () => {
+    const parent = { id: 'e1', tag: 'p', style: {}, children: [{ id: 'e2', tag: 'span', style: {}, children: [{ text: '5' }] }, { text: ' days a week' }] } as unknown as DesignElement;
+    expect(invented([board('b1', 'Home', [parent])], 'Bakery launch')).toEqual(['5 days']);
+    expect(invented([board('b1', 'Home', [parent])], 'Open 5 days a week')).toEqual([]);
+  });
+
+  it('a lone number that is a step numeral is not a fact', () => {
+    const step = { id: 'e1', tag: 'div', style: {}, children: [{ id: 'e2', tag: 'span', style: {}, children: [{ text: '1' }] }, { id: 'e3', tag: 'p', style: {}, children: [{ text: 'Mix the dough' }] }] } as unknown as DesignElement;
+    expect(invented([board('b1', 'Steps', [step])], 'Bakery launch')).toEqual([]);
+  });
+});
