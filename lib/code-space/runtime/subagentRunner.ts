@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { SlotWaitStopped, WriterSlots } from './writerSchedule';
 import type { ChatMessage, ProviderSession, ToolSpec } from '@/lib/agent/providers';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
 import { ROLE_DEFINITIONS, SUBAGENT_ROLES, parseSubagentRole, roleDefinition, type SubagentRole } from './subagentRoles';
@@ -121,6 +122,23 @@ export interface SubagentSpawnRequest {
   callId?: string;
 }
 
+/** Why a helper failed, typed, so a caller can wait out a limit instead of matching words. */
+export interface HelperFailure {
+  kind: string;
+  retryAfterMs?: number;
+  message: string;
+}
+
+/** A thrown error as a typed failure: the provider's kind, and the wait it asked for when it gave one. */
+export function failureOf(error: unknown): HelperFailure {
+  const retryAfterMs = (error as { retryAfterMs?: unknown } | null)?.retryAfterMs;
+  return {
+    kind: providerFailureKind(error) ?? 'error',
+    ...(typeof retryAfterMs === 'number' && retryAfterMs > 0 ? { retryAfterMs } : {}),
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
 export interface SubagentResult {
   role: string;
   summary: string;
@@ -132,6 +150,8 @@ export interface SubagentResult {
   /** An isolated helper's work: the branch that holds it and the files it changed. */
   branch?: string;
   changedFiles?: string[];
+  /** Set when the helper failed for good: the typed reason. */
+  failure?: HelperFailure;
   /** The helper's id in this run, when its conversation was kept: continue it with spawn_subagent {continue: id}. */
   helperId?: string;
   /** A background start: the summary says what was started, and there is no report yet. */
@@ -415,6 +435,8 @@ interface TrackedHelper {
   /** Resolves when the helper has ended, whatever the way. Never rejects. */
   finished: Promise<void>;
   markFinished: () => void;
+  /** Set when the helper failed for good: the typed reason, as its result gave it. */
+  failure?: HelperFailure;
   /** Notes to the main agent (tell_main), newest last, for the task list. */
   notes: HelperNote[];
   /** The notes and quiet flags the main agent has not been given yet. */
@@ -745,7 +767,7 @@ export class SubagentRunner implements HelperControls {
   private settle(record: TrackedHelper, work: Promise<SubagentResult>): void {
     work.then(
       (result) => this.finish(record, result),
-      (error: unknown) => this.finish(record, { role: record.role, summary: `Failed: ${error instanceof Error ? error.message : String(error)}`, success: false, toolCalls: 0 }),
+      (error: unknown) => this.finish(record, { role: record.role, summary: `Failed: ${error instanceof Error ? error.message : String(error)}`, success: false, toolCalls: 0, failure: failureOf(error) }),
     );
   }
 
@@ -759,6 +781,7 @@ export class SubagentRunner implements HelperControls {
     record.report = result.summary;
     record.toolCalls = result.toolCalls;
     record.success = result.success;
+    record.failure = result.failure;
     record.markFinished();
     emitHelperSignal(this.parentCtx.runId, { kind: 'end', helperId: record.id, runStopped: Boolean(this.parentCtx.signal?.aborted) });
   }
