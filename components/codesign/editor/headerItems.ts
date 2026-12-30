@@ -19,4 +19,6 @@ export interface HeaderItem {
   readout?: boolean;
   /** Left out on a phone, where the finer tools are not shown. */
   desktopOnly?: boolean;
+  /** The words show at every width, not only on a large screen beside the icon. */
+  alwaysText?: boolean;
 }

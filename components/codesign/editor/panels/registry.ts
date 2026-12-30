@@ -16,7 +16,7 @@ import { CommentsTab } from '@/components/codesign/panels/CommentsTab';
 import { FindTab } from '@/components/codesign/panels/FindTab';
 
 export const PANELS: PanelDef[] = [
-  { id: 'chat', label: 'Chat', icon: MessageSquare, component: ChatTab, primary: true },
+  { id: 'chat', label: 'Chat', icon: MessageSquare, component: ChatTab, primary: true, sheet: true },
   { id: 'properties', label: 'Properties', icon: SlidersHorizontal, component: PropertiesTab, primary: true, sheet: true },
   { id: 'tokens', label: 'Tokens', icon: Palette, component: TokensTab, primary: true },
   { id: 'layers', label: 'Layers', icon: Layers, component: LayersTab, primary: true, sheet: true },

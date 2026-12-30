@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, Circle as CircleIcon, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, MessageSquare, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, Circle as CircleIcon, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -17,6 +17,7 @@ import { PhoneMoreMenu } from './PhoneMoreMenu';
 import { HandToCode } from '../export/HandToCode';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
+import { readRememberedPanel, rememberPanel, startPanel } from './panelStart';
 import { SelectionBar } from './SelectionBar';
 import { PANELS } from './panels/registry';
 import type { HeaderItem } from './headerItems';
@@ -26,7 +27,7 @@ import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
-import { boardView, openingView } from '../canvas/openingView';
+import { boardView, LABEL_ROOM, openingView } from '../canvas/openingView';
 import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
@@ -47,9 +48,9 @@ const PHONE_WIDTH = 640;
 
 const BUTTON = 'inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40 max-md:h-11 max-md:min-w-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent';
 /** On a phone the header keeps one line: these run from the canvas, the menu or the keyboard, and stay on wider screens. */
-const PHONE_HIDDEN = new Set(['note', 'zoom-out', 'zoom', 'zoom-in', 'actual', 'export', 'to-code', 'fit', 'present']);
+const PHONE_HIDDEN = new Set(['note', 'zoom-out', 'zoom', 'zoom-in', 'actual', 'export', 'to-code', 'fit', 'present', 'chat']);
 /** On a phone these move to the toolbar under the top bar, with the pages. */
-const PHONE_TOOLBAR = new Set(['fit', 'present']);
+const PHONE_TOOLBAR = new Set(['chat', 'fit', 'present']);
 
 export function CodesignEditor({ id }: { id: string }) {
   const router = useRouter();
@@ -80,7 +81,12 @@ export function CodesignEditor({ id }: { id: string }) {
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
-  const [panel, setPanel] = useState<string | null>(null);
+  // Chosen before the first measure, so the board fits the space the panel leaves.
+  const [panel, setPanelState] = useState<string | null>(() => (typeof window === 'undefined' ? null : startPanel(window.innerWidth, readRememberedPanel())));
+  const setPanel = (next: string | null) => {
+    setPanelState(next);
+    if (typeof window !== 'undefined') rememberPanel(next !== null, window.innerWidth);
+  };
   // Properties, Layers and Comments are a sheet over the canvas on a phone, so the selected thing stays in view.
   const sheetOpen = panel !== null && Boolean(PANELS.find((p) => p.id === panel)?.sheet);
   // A drag or resize in progress: the bar hides until it ends, and other people's changes wait for it.
@@ -103,7 +109,7 @@ export function CodesignEditor({ id }: { id: string }) {
     }
     if (text) {
       setDraftText({ text, nonce: Date.now() });
-      setPanel('chat');
+      setPanelState('chat');
     }
   }, [designId]);
   const [boxes, setBoxes] = useState<Boxes>({});
@@ -287,7 +293,7 @@ export function CodesignEditor({ id }: { id: string }) {
     const bounds = pageBounds(design.boards.filter((b) => b.page === page));
     if (!bounds) return;
     if (size.w >= 720) {
-      setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08))));
+      setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08)), { topRoom: LABEL_ROOM }));
       return;
     }
     // A phone fits the width of the board and starts at its top, so the board is as large as the screen allows.
@@ -567,7 +573,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
-    { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, desktopOnly: true, run: () => setPanel((p) => (p ? null : 'chat')) },
+    { id: 'chat', label: panel === 'chat' ? 'Hide the chat' : 'Open the chat', icon: MessageSquare, text: 'Chat', alwaysText: true, pressed: panel === 'chat', run: () => setPanel(panel === 'chat' ? null : 'chat') },
     { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true, desktopOnly: true },
     { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, desktopOnly: true, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
@@ -604,7 +610,7 @@ export function CodesignEditor({ id }: { id: string }) {
                 <Tooltip text={item.label} shortcut={item.shortcut}>
                   <button type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} aria-pressed={item.pressed} className={BUTTON}>
                     {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
-                    {item.text ? <span className={item.icon ? 'hidden lg:inline' : undefined}>{item.text}</span> : null}
+                    {item.text ? <span className={item.icon && !item.alwaysText ? 'hidden lg:inline' : undefined}>{item.text}</span> : null}
                   </button>
                 </Tooltip>
               </span>
@@ -625,7 +631,7 @@ export function CodesignEditor({ id }: { id: string }) {
           {headerItems.filter((item) => PHONE_TOOLBAR.has(item.id)).map((item) => (
             <button key={item.id} type="button" onClick={item.run} disabled={item.disabled} aria-label={item.label} className={BUTTON}>
               {item.icon ? <item.icon size={16} strokeWidth={1.8} aria-hidden /> : null}
-              {item.text ? <span className="sr-only">{item.text}</span> : null}
+              {item.text ? <span className={item.alwaysText ? undefined : 'sr-only'}>{item.text}</span> : null}
             </button>
           ))}
         </div>
