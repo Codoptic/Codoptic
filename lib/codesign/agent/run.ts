@@ -53,6 +53,8 @@ export interface TurnOutcome {
   message?: string;
 }
 
+/** A provider's refusal of picture input, by its message. */
+const REFUSES_PICTURES = /multimodal|image input|does not support (?:image|vision)|vision is not|cannot process images/i;
 /** Small models get the last few turns only; the design itself is always re-read. */
 const HISTORY_TURNS = 6;
 /** A refused save is retried this many times in all (the first try and one redo). */
@@ -118,15 +120,24 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   const saves: ChangeResult[] = [];
   let lastSaved: ChangeResult | undefined;
   const saver = { designId, label, historyKey, saves, setLast: (r: ChangeResult) => { lastSaved = r; } };
-  const run = await runOnce({ base: original, system, user, images, history, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+  let run = await runOnce({ base: original, system, user, images, history, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+  let pictureNote: string | undefined;
+  // A model that refuses pictures (for example "multimodal processing is not enabled") does not fail the turn: it is run again
+  // without them, from the design as it is now, and the person is told the pictures were not seen.
+  if (run.reason === 'error' && images.length > 0 && REFUSES_PICTURES.test(run.message ?? '') && !signal?.aborted) {
+    const latest = (await readDesign(designId)) ?? original;
+    pictureNote = 'The model could not see the attached picture, so its colours and sizes were not read. Say so in one sentence.';
+    run = await runOnce({ base: latest, system, user: `${user}\n\n${pictureNote}`, images: [], history, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+  }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
 
   if (run.reason === 'stopped') return { reason: 'stopped', text: run.text, refusals: notes, saved: lastSaved, message: kept ? `Stopped. ${keptLine}` : 'Stopped. Nothing was changed.' };
   if (run.reason === 'error') return { reason: 'error', text: run.text, refusals: notes, saved: lastSaved, message: `${run.message ?? 'The model failed.'}${kept ? ` ${keptLine}` : ' Nothing was changed.'}` };
   if (run.reason === 'steps' && run.message) return { reason: 'steps', text: run.text, refusals: notes, saved: lastSaved, message: run.message };
-  if (!kept) return { reason: run.reason, text: run.text, refusals: notes };
-  return { reason: run.reason, text: run.text, saved: lastSaved, refusals: notes };
+  const picturesSkipped = pictureNote ? ['The model could not see the attached picture, so it was used without it.'] : [];
+  if (!kept) return { reason: run.reason, text: run.text, refusals: [...notes, ...picturesSkipped] };
+  return { reason: run.reason, text: run.text, saved: lastSaved, refusals: [...notes, ...picturesSkipped] };
 }
 
 /** The system text: the design rules for the board's kind, the safety lines, and what the editor and the person changed. */

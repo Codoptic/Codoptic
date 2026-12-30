@@ -141,4 +141,23 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
     const tool = events.find((e) => e.type === 'tool' && e.name === 'write_board');
     expect(tool && 'ok' in tool ? tool.ok : true).toBe(false);
   });
+
+  it('a model that refuses pictures is run again without them, and the turn still saves', async () => {
+    const id = await savedApp();
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+    let calls = 0;
+    const stream: TurnStream = async function* (messages) {
+      if (messages.some((m) => (m.images?.length ?? 0) > 0)) throw new Error('HTTP 400: Received multimodal data but multimodal processing is not enabled.');
+      calls++;
+      if (calls === 1) {
+        yield { type: 'final', turn: { text: '', toolCalls: [call('c1', 'set_tokens', { tokens: { 'colour-accent': '#345678' } })], stopReason: 'tool_use' } } as ChatWithToolsStreamEvent;
+        return;
+      }
+      yield { type: 'final', turn: { text: 'Done.', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent;
+    };
+    const outcome = await runAgentTurn(id, { message: 'use this picture', attachments: [{ name: 'ref.png', data: png }] }, () => {}, undefined, stream);
+    expect(outcome.reason).toBe('answered');
+    expect(tokenValue(await readDesign(id), 'colour-accent')).toBe('#345678');
+    expect((outcome.refusals ?? []).join(' ')).toMatch(/could not see the attached picture/);
+  });
 });
