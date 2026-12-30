@@ -112,6 +112,13 @@ describe('a routine result goes where its channel points', () => {
     expect(hooks.telegram).toHaveBeenCalledTimes(1);
   });
 
+  it('under "all", quiet hours hold the chat channels too, and say so', async () => {
+    await saveSettings(ticId, { quiet: { from: '00:00', to: '23:59' }, telegram: { on: true } });
+    expect(await runRoutine(ticId, routine())).toEqual({ outcome: 'ran', note: 'Quiet hours, so it waited in the app.' });
+    expect(hooks.telegram).not.toHaveBeenCalled();
+    expect(hooks.push).not.toHaveBeenCalled();
+  });
+
   it('holds an outside channel in quiet hours, and says so; a reminder is not held', async () => {
     await saveSettings(ticId, { quiet: { from: '00:00', to: '23:59' }, telegram: { on: true } });
     expect(await runRoutine(ticId, routine({ channel: 'phone' }))).toEqual({ outcome: 'ran', note: 'Quiet hours, so it waited in the app.' });

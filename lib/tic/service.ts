@@ -855,6 +855,7 @@ async function wakeWatch(ticId: string, notice: WatchNotice): Promise<void> {
 async function toChannels(ticId: string, title: string, message: string, notice: Notice): Promise<string[]> {
   const settings = await readSettings(ticId);
   if (!allowedBy(settings, notice)) return [];
+  if (notice !== 'reminder' && inQuietHours(settings.quiet)) return ['Quiet hours, so it waited in the app.'];
   const notes: string[] = [];
   // Loaded when used: each channel also calls back into this file.
   if (settings.telegram?.on) {
