@@ -61,6 +61,8 @@ export function WorkflowRunCard({
   const live = run.status === 'running' || run.status === 'waiting';
   const canResume = !live && run.status !== 'done' && run.resumeFrom !== undefined;
   const canSave = run.status === 'done' && run.finishedHelpers >= 2;
+  // Undo takes back what the run merged; it is offered once a finished run has merged something into the project.
+  const canUndo = run.status === 'done' && run.merged.length > 0;
   // The clock ticks while the run is live; a finished run shows its own end.
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -110,7 +112,7 @@ export function WorkflowRunCard({
         </div>
       )}
 
-      {(live || canResume || canSave) && (
+      {(live || canResume || canSave || canUndo) && (
         <div className="mt-3 flex flex-wrap gap-2">
           {live && (
             <button type="button" onClick={onStop} className={BUTTON}>
@@ -125,6 +127,11 @@ export function WorkflowRunCard({
           {canSave && (
             <button type="button" disabled={disabled} onClick={() => onSend(`/save-workflow ${run.runId}`)} className={BUTTON}>
               Save as workflow
+            </button>
+          )}
+          {canUndo && (
+            <button type="button" disabled={disabled} onClick={() => onSend(`/undo-workflow ${run.runId}`, `Undid ${run.workflow}`)} className={BUTTON}>
+              Undo
             </button>
           )}
         </div>

@@ -88,4 +88,16 @@ describe('WorkflowRunCard', () => {
     const el = render(run({ status: 'stopped' }), { disabled: true });
     expect(button(el, 'Resume')!.disabled).toBe(true);
   });
+
+  it('offers Undo on a finished run that merged work, and sends the undo command', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'done', current: undefined, resumeFrom: undefined, merged: ['write-up'], endedAt: Date.UTC(2026, 11, 30, 9, 5, 0), steps: [{ id: 'write-up', state: 'done' }] }), { onSend });
+    act(() => button(el, 'Undo')!.click());
+    expect(onSend).toHaveBeenCalledWith('/undo-workflow wf-run-1', 'Undid research-question');
+  });
+
+  it('does not offer Undo when the run merged nothing', () => {
+    const el = render(run({ status: 'done', current: undefined, resumeFrom: undefined, merged: [], steps: [{ id: 'write-up', state: 'done' }] }));
+    expect(button(el, 'Undo')).toBeUndefined();
+  });
 });
