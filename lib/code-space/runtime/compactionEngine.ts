@@ -526,6 +526,31 @@ export function structuredCompactSummary(input: {
 
 /** Longest slice of the seed brief that survives a summary compaction. */
 const SEED_BRIEF_CHARS = 10_000;
+/** The person's request is kept whole up to this many characters; past it, its middle is left out. */
+const REQUEST_CHARS = 30_000;
+/** Where the attached evidence starts in a seed: the file blocks, the repository index or the ranked map that follow the request. */
+const EVIDENCE_START = /\n(?=--- FILE |Repository file index|Mentioned file skeletons:|Repository map, ranked)/;
+
+/**
+ * The seed brief as a compaction keeps it. The request comes first and is kept whole up to REQUEST_CHARS; only the
+ * attached evidence after it is clipped, to what the seed budget leaves. A request past the limit keeps its head and tail.
+ */
+export function clipSeedBrief(seed: string, requestFile?: string): string {
+  if (seed.length <= SEED_BRIEF_CHARS) return seed;
+  const at = seed.search(EVIDENCE_START);
+  const request = at < 0 ? seed : seed.slice(0, at);
+  const evidence = at < 0 ? '' : seed.slice(at);
+  const where = requestFile ? `the full text is in ${requestFile}` : 'the full text is not kept in this thread';
+  const keptRequest =
+    request.length > REQUEST_CHARS
+      ? `${request.slice(0, REQUEST_CHARS - 3_000)}\n[${request.length - REQUEST_CHARS + 3_000} characters of the request left out here at compaction; ${where}]\n${request.slice(-3_000)}`
+      : request;
+  const room = Math.max(SEED_BRIEF_CHARS - keptRequest.length, 2_000);
+  if (!evidence || evidence.length <= room) return keptRequest + evidence;
+  const tail = Math.min(3_000, Math.floor(room / 3));
+  const head = room - tail - 200;
+  return `${keptRequest}${evidence.slice(0, head)}\n[attached evidence clipped at compaction: ${evidence.length - head - tail} characters left out; read files again on demand]\n${evidence.slice(-tail)}`;
+}
 
 /** A conversation with fewer messages than this is left as it is. */
 export const SHORTEST_COMPACTED = 8;
@@ -540,7 +565,7 @@ export function applyLayeredCompact(
   messages: ChatMessage[],
   summary?: string,
   opaque?: string,
-  opts: { keepTail?: number; seedPrefix?: string; /** Room for documents kept whole; a small window has less of it. */ pinnedChars?: number } = {},
+  opts: { keepTail?: number; seedPrefix?: string; /** Room for documents kept whole; a small window has less of it. */ pinnedChars?: number; /** Where the person's full messages are kept, named when the request is cut. */ requestFile?: string } = {},
 ): CompactResult {
   if (messages.length < SHORTEST_COMPACTED) return { messages, layer: 'none', flushed: false };
   const wiped = wipeOldToolResults(messages, undefined, undefined, opts.pinnedChars);
@@ -558,16 +583,7 @@ export function applyLayeredCompact(
   // The project rules are reloaded verbatim after compaction, so their copy at the top of the seed
   // would only spend the brief's budget (memory audit D7).
   const seedText = seed && opts.seedPrefix && seed.content.startsWith(opts.seedPrefix) ? seed.content.slice(opts.seedPrefix.length) : seed?.content;
-  const seedBrief =
-    seed && seedText !== undefined
-      ? {
-          role: 'user' as const,
-          content:
-            seedText.length > SEED_BRIEF_CHARS
-              ? `${seedText.slice(0, SEED_BRIEF_CHARS - 3_000)}\n[original brief clipped at compaction; re-read files on demand]\n${seedText.slice(-3_000)}`
-              : seedText,
-        }
-      : undefined;
+  const seedBrief = seed && seedText !== undefined ? { role: 'user' as const, content: clipSeedBrief(seedText, opts.requestFile) } : undefined;
   return {
     layer: 'summary',
     flushed: true,

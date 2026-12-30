@@ -8,7 +8,7 @@ import { withoutExactRepeats, withoutRepeats } from './repeatedReply';
 import type { ModelAttempt, ToolImage } from '@/lib/agent/providers/types';
 import { waitWhilePaused } from './pauseSwitch';
 import { withoutUserPictures } from '@/lib/code-space/images/pictures';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { isFileAgain, LONG_WRITE_END, LONG_WRITE_START, longWriteEnd, longWriteStartNote, longWriteText, withoutLeadingClosers, withoutStrayClosers, withoutTrailingClosers } from './tools/editTools';
 import nodePath from 'node:path';
 import { isDocumentationOnlyChange } from './validationBaseline';
@@ -959,7 +959,13 @@ export class CodeAgentLoop {
         const countRatio = Math.max(1, measuredThreadTokens(this.messages, this.reportedPromptTokens) / Math.max(1, estimateThreadTokens(this.messages)));
         const work = buildWorkState(this.messages);
         // The person's messages are kept in full in a file, so no compaction drops one for good; the summary carries the newest.
-        if (!ctx.isSubagent && ctx.sessionId) work.userMessages = (await carryPersonMessages(ctx.root, ctx.sessionId, this.messages)).summary;
+        let requestFile: string | undefined;
+        if (!ctx.isSubagent && ctx.sessionId) {
+          const personLog = await carryPersonMessages(ctx.root, ctx.sessionId, this.messages);
+          work.userMessages = personLog.summary;
+          // The log's copy in the project exists only once something was left out of the summary: name it only when it is there.
+          requestFile = await access(nodePath.join(ctx.root, personLog.file)).then(() => personLog.file, () => undefined);
+        }
         // A run that was restarted no longer has the calls that made its files; the ledger still knows. Without this an agent took the
         // tests it had written for ones it may not touch, and stopped to ask what to do about them.
         for (const [file, entry] of ctx.ledger) if (!entry.existedBefore && !entry.deleted && !work.createdFiles.includes(file)) work.createdFiles.push(file);
@@ -979,6 +985,7 @@ export class CodeAgentLoop {
         const compacted = applyLayeredCompact(this.messages, kept ? `${summary}\n${kept}` : summary, undefined, {
           seedPrefix: opts.constitution ? constitutionPrefix(opts.constitution) : undefined,
           pinnedChars,
+          requestFile,
           ...(afresh ? { keepTail: 1 } : {}),
         });
         // Only a real summary rebuilds the thread. A short thread comes back unchanged, and re-adding
