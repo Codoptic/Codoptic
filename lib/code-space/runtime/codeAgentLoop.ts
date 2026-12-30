@@ -504,7 +504,9 @@ export class CodeAgentLoop {
    * after the system contract. A fresh thread (system contract and brief) is left as it is.
    */
   private async restoreMissionBlock(opts: CodeAgentLoopOptions): Promise<void> {
-    if (!opts.mission || this.messages.length <= 2) return;
+    // A new conversation is the contract and the first request. What the harness adds beside them (the project memory) is not counted:
+    // counted, it made a conversation the person had gone back on look continued, and the words they took back were shown to the agent.
+    if (!opts.mission || this.messages.filter((message) => message.harness !== 'reload').length <= 2) return;
     const mission = await this.syncMission(opts, opts.mission);
     const block = formatMissionBlock(mission, opts.mission.limits);
     // A block already in the thread is from an earlier compaction, so what was decided since is not in it. It is replaced, not kept (QA M3).
