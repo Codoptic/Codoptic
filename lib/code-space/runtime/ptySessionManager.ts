@@ -4,7 +4,8 @@ import * as pty from '@lydell/node-pty';
 import os from 'node:os';
 import { ensureRunTempDir } from './runTempDir';
 import { safeTest } from './safeRegex';
-import { emptyTypedInput, foldTerminalInput, type TypedInput } from './terminalInput';
+import { emptyTypedInput, foldTerminalInput, typesCd, type TypedInput } from './terminalInput';
+import { unknownFolder, type FolderState } from './terminalFolder';
 
 export interface PtySession {
   id: string;
@@ -26,6 +27,8 @@ export interface PtySession {
   lastOutputAt: number;
   /** The input typed since the last completed command, so a command sent in pieces is judged whole. */
   typed: TypedInput;
+  /** The folder the shell is in, followed from the cd typed into it. Unset means the folder it started in. */
+  folder?: FolderState;
   /** Output length when the last write arrived. A wait matches only output after it. */
   writeMark?: number;
   /** The last input number a phone sent. A repeat is not written again. */
@@ -182,7 +185,10 @@ export function writePtySession(sessionId: string, data: string): boolean {
   const session = getPtySession(sessionId);
   if (!session) return false;
   session.lastInputAt = Date.now();
-  session.typed = foldTerminalInput(session.typed, data).state;
+  const folded = foldTerminalInput(session.typed, data);
+  session.typed = folded.state;
+  // A cd that reaches the shell by this route is not followed here, so the folder is no longer known.
+  if (folded.completed.some((line) => typesCd(line.text))) session.folder = unknownFolder();
   session.writeMark = session.outputEnd;
   session.pty.write(data);
   return true;

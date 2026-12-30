@@ -13,8 +13,6 @@ export interface TypedInput {
   /** False once a key was typed whose effect on the line cannot be known here (history, completion, cursor moves). */
   known: boolean;
   heredoc?: { end: string; dash: boolean };
-  /** A cd, pushd or popd was typed into this session, so where a relative path lands is no longer known. */
-  cdTyped?: boolean;
 }
 
 export interface TypedLine {
@@ -112,7 +110,6 @@ function endPhysicalLine(st: TypedInput): TypedLine | null {
   if (shape.continues) {
     st.text = shape.dangling ? text : `${text}\n`;
   } else {
-    if (typesCd(text)) st.cdTyped = true;
     reset(st);
   }
   return emitted;
@@ -122,12 +119,45 @@ export function typesCd(line: string): boolean {
   return /(?:^|[\s;&|(])(?:cd|pushd|popd)(?:\s|$)/.test(line);
 }
 
-/** A word that names a path relative to the folder the shell is in (not absolute, home, a variable or a flag). */
-export function hasRelativePath(line: string): boolean {
-  return line.split(/[\s;&|()<>]+/).some((raw) => {
-    const word = raw.replace(/^["']|["']$/g, '');
-    return word !== '' && !word.startsWith('-') && !/^[/~$`]/.test(word) && /[./]/.test(word);
-  });
+const SHELL_PROGRAMS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'ash']);
+/** Programs that start a shell or run one for the person: what is typed into them reaches a shell. */
+const SHELL_WRAPPERS = new Set(['sudo', 'doas', 'su', 'ssh', 'env', 'exec', 'command', 'nohup', 'time', 'nice', 'script']);
+
+/**
+ * Whether what is typed into a terminal goes to a shell. `name` is the program in the foreground (node-pty's process name).
+ * A name that cannot be read counts as a shell, so nothing is judged more loosely than a shell would be.
+ */
+export function isShellProcess(name?: string): boolean {
+  const trimmed = name?.trim();
+  if (!trimmed) return true;
+  const base = trimmed.split('/').pop()!.replace(/^-/, '').replace(/\.exe$/i, '').toLowerCase();
+  return SHELL_PROGRAMS.has(base) || SHELL_WRAPPERS.has(base);
+}
+
+const WRITE_PROGRAMS = new Set(['cp', 'mv', 'rm', 'touch', 'mkdir', 'rmdir', 'tee', 'ln', 'install', 'chmod', 'chown', 'truncate', 'dd', 'unlink', 'rsync']);
+
+/** A word that names a path under the folder the shell is in: not absolute, home, a variable or a flag. */
+function isRelativeWord(word: string): boolean {
+  return word !== '' && !/^[/~$`-]/.test(word);
+}
+
+/**
+ * Whether a line writes to a path that is relative to the shell's folder: a redirect to such a path, or a writing program
+ * given one. Reading, building and running a program with a relative path are not writes.
+ */
+export function writesRelative(line: string): boolean {
+  for (const match of line.matchAll(/>>?(?!&)\|?\s*([^\s;&|)]*)/g)) {
+    if (match[1] === '' || isRelativeWord(match[1]!)) return true;
+  }
+  for (const segment of line.split(/&&|\|\||;|\|/)) {
+    const words = segment.trim().split(/\s+/).filter((word) => word !== '' && !/^\w+=/.test(word));
+    while (words.length && ['sudo', 'env', 'time', 'nohup', 'exec', 'command'].includes(words[0]!)) words.shift();
+    const program = words[0];
+    if (!program) continue;
+    const writes = WRITE_PROGRAMS.has(program) || ((program === 'sed' || program === 'perl') && words.some((word) => word === '-i' || word.startsWith('-i')));
+    if (writes && words.slice(1).some(isRelativeWord)) return true;
+  }
+  return false;
 }
 
 /** Whether the shell would still be waiting for more input after this text, judged from its shape rather than by parsing it. */
