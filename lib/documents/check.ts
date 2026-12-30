@@ -57,11 +57,17 @@ export function titleClaim(title: string, values: number[], categories: string[]
 }
 
 /**
- * True when a title, wrapped greedily to a box of the given width and size, ends on a line of one word. Lines hold
- * 0.6 em per character, the same estimate the layout uses.
+ * Average width of a title character in em. The layout estimates 0.6; a drawn bold deck title (LibreOffice, Arial-like)
+ * measured about 0.46, so a deck title is checked at that.
  */
-export function oneWordLastLine(title: string, widthIn: number, sizePt: number): boolean {
-  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * 0.6)));
+export const DECK_TITLE_EM = 0.46;
+
+/**
+ * True when a title, wrapped greedily to a box of the given width and size, ends on a line of one word. Lines hold
+ * `em` em per character (0.6 unless the caller measured a face).
+ */
+export function oneWordLastLine(title: string, widthIn: number, sizePt: number, em = 0.6): boolean {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * em)));
   const lines: string[][] = [];
   let line: string[] = [];
   for (const word of title.split(/\s+/).filter(Boolean)) {
@@ -170,7 +176,7 @@ export function checkDocument(doc: DocumentModel): CheckReport {
     // A deck's cover may carry the deck title; any other page that repeats it is reported.
     if (doc.title && page.title === doc.title && !(doc.kind === 'deck' && i === 0)) findings.push({ check: 'repeated-title', where, detail: 'the title repeats the document title' });
     // A title ending on one word reads as a widow: advice, with the width of a content line on a 13.3 in slide or a 6.9 in page.
-    if (page.title && oneWordLastLine(page.title, doc.kind === 'deck' ? 11.5 : 6.9, theme.scale.title))
+    if (page.title && (doc.kind === 'deck' ? oneWordLastLine(page.title, 13.333 - 2 * theme.margin, theme.scale.title, DECK_TITLE_EM) : oneWordLastLine(page.title, 6.9, theme.scale.title)))
       findings.push({ check: 'title-wrap', where, detail: 'the title ends on one word on its last line; shorten or lengthen it' });
     const chart = page.blocks.find((b) => b.type === 'chart');
     if (chart && chart.type === 'chart' && chart.series.length === 1 && page.title) {
