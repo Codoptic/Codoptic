@@ -65,3 +65,31 @@ export function rightToLeftXlsx(bytes: Buffer): Promise<Buffer> {
     writeZip(entries.map((e): ZipEntry => (/^xl\/worksheets\/sheet\d+\.xml$/.test(e.path) ? { path: e.path, data: Buffer.from(e.data.toString('utf8').replace(/<sheetView\b(?![^>]*rightToLeft)/g, '<sheetView rightToLeft="1"'), 'utf8') } : e))),
   );
 }
+
+/**
+ * Sets every slide paragraph of a deck right to left. DrawingML has no start and end, so text that would start on the
+ * left in a left-to-right deck (no alignment, or left) starts on the right here; explicit centre stays centred.
+ */
+export function markPptXml(xml: string): string {
+  return xml.replace(/<a:pPr\b([^>]*?)(\/?)>/g, (whole, attrs: string, selfClose: string) => {
+    if (/\brtl=/.test(attrs)) return whole;
+    const aligned = /\balgn="(\w+)"/.test(attrs) ? attrs.replace(/\balgn="l"/, 'algn="r"') : `${attrs} algn="r"`;
+    return `<a:pPr${aligned} rtl="1"${selfClose}>`;
+  });
+}
+
+/** Sets the slides, layouts and masters of a PowerPoint file right to left. */
+export function rightToLeftPptx(bytes: Buffer): Promise<Buffer> {
+  return readZip(bytes).then((entries) =>
+    writeZip(entries.map((e): ZipEntry => (/^ppt\/(slides|slideLayouts|slideMasters)\/[^/]+\.xml$/.test(e.path) ? { path: e.path, data: Buffer.from(markPptXml(e.data.toString('utf8')), 'utf8') } : e))),
+  );
+}
+
+/** A copy of a deck whose tables run the other way: the first column is the last one written, so it sits on the right. */
+export function mirrorTableColumns(doc: DocumentModel): DocumentModel {
+  const pages = doc.pages?.map((page) => ({
+    ...page,
+    blocks: page.blocks.map((b) => (b.type === 'table' ? { ...b, header: [...b.header].reverse(), rows: b.rows.map((row) => [...row].reverse()) } : b)),
+  }));
+  return { ...doc, pages: pages ?? doc.pages };
+}

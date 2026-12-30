@@ -13,7 +13,7 @@ import { writeSlides } from './slides';
 import { writeReport, wantsContents } from './docx';
 import { writeBrief } from './brief';
 import { writeForm } from './forms';
-import { documentIsRightToLeft, rightToLeftDocx, rightToLeftXlsx } from './rtl';
+import { documentIsRightToLeft, mirrorTableColumns, rightToLeftDocx, rightToLeftPptx, rightToLeftXlsx } from './rtl';
 import { headingPages, pdfPageTexts } from './contents';
 import { renderToPdf } from './render';
 import { writeSheetBook } from './xlsx';
@@ -71,6 +71,7 @@ export async function encode(doc: DocumentModel, pictures: Map<string, PictureIn
   if (!documentIsRightToLeft(doc)) return result;
   if (result.kind === 'docx') return { kind: 'docx', bytes: await rightToLeftDocx(result.bytes) };
   if (result.kind === 'xlsx') return { kind: 'xlsx', bytes: await rightToLeftXlsx(result.bytes) };
+  if (result.kind === 'pptx') return { kind: 'pptx', bytes: await rightToLeftPptx(result.bytes) };
   return result;
 }
 
@@ -91,7 +92,7 @@ async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
     if (doc.form === 'brief') return { kind: 'docx', bytes: await writeBrief(doc, withCharts) };
     return { kind: 'docx', bytes: await writeReport(doc, withCharts, contentsPages) };
   }
-  return { kind: 'pptx', bytes: await writeSlides(doc, pictures) };
+  return { kind: 'pptx', bytes: await writeSlides(documentIsRightToLeft(doc) ? mirrorTableColumns(doc) : doc, pictures) };
 }
 
 export interface CreateResult {

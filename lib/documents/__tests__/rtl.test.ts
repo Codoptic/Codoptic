@@ -62,4 +62,32 @@ describe('right to left', () => {
     expect(markWordXml('<w:p><w:pPr><w:jc w:val="left"/></w:pPr></w:p>')).toContain('<w:jc w:val="end"/>');
     expect(markWordXml('<w:p><w:pPr><w:jc w:val="center"/></w:pPr></w:p>')).toContain('<w:jc w:val="center"/>');
   });
+
+  it('sets an Arabic deck right to left: each slide paragraph is rtl and right aligned', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'rtl-'));
+    const deck = { kind: 'deck', title: 'خطة الحديقة', theme: 'plain', pages: [
+      { title: 'الملخص', blocks: [
+        { type: 'text', text: 'ستخدم الحديقة نحو أربعين أسرة في الحي.' },
+        { type: 'bullets', items: ['أربعون أسرة على قائمة الانتظار', 'Grant closes 12 March'] },
+      ] },
+    ] };
+    const r = await createDocument(deck, dir, 'arabic-deck');
+    expect(r.ok, JSON.stringify(r.errors)).toBe(true);
+    const slide = await part(r.path!, 'ppt/slides/slide1.xml');
+    expect(slide.match(/<a:pPr\b[^>]*rtl="1"/g)?.length ?? 0).toBeGreaterThan(2);
+    expect(slide).not.toMatch(/<a:pPr\b[^>]*algn="l"/);
+  });
+
+  it('puts the first column of an Arabic deck table on the right', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'rtl-'));
+    const deck = { kind: 'deck', title: 'الميزانية', theme: 'plain', pages: [
+      { title: 'الميزانية', blocks: [{ type: 'table', header: ['البند', 'المبلغ'], rows: [['الأحواض', '7,200']] }] },
+    ] };
+    const r = await createDocument(deck, dir, 'arabic-table-deck');
+    expect(r.ok, JSON.stringify(r.errors)).toBe(true);
+    const slide = await part(r.path!, 'ppt/slides/slide1.xml');
+    // In a table the grid runs left to right, so the right-hand column comes later in the file.
+    expect(slide.indexOf('المبلغ')).toBeLessThan(slide.indexOf('البند'));
+    expect(slide.indexOf('7,200')).toBeLessThan(slide.indexOf('الأحواض'));
+  });
 });
