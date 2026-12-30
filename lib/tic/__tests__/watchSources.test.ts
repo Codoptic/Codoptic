@@ -242,7 +242,7 @@ describe('quiet hours and one message per change', () => {
 
 describe('describing a watch in one sentence', () => {
   it('says what each kind watches', () => {
-    expect(describeSource({ kind: 'number', url: 'https://shop.example/desk', label: 'Price' })).toBe('the “Price” number on https://shop.example/desk');
+    expect(describeSource({ kind: 'number', url: 'https://shop.example/desk', label: 'Price' })).toBe('“Price” on https://shop.example/desk');
     expect(describeSource({ kind: 'folder', path: '/Users/x/Downloads', groups: ['Screenshots'] })).toBe('new or changed files in /Users/x/Downloads (Screenshots)');
     expect(describeSource({ kind: 'calendar', days: 14 })).toBe('calendar changes in the next 14 days');
   });

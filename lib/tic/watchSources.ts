@@ -189,7 +189,7 @@ export function failureLine(watch: Watch): string {
 export function describeSource(source: WatchSource): string {
   switch (source.kind) {
     case 'page': return `${source.url}${source.partFrom ? ` (the part from “${source.partFrom}”)` : ''}`;
-    case 'number': return `the “${source.label}” number on ${source.url}${source.below !== undefined ? `, tell you when it goes below ${source.below}` : ''}${source.above !== undefined ? `, tell you when it goes above ${source.above}` : ''}`;
+    case 'number': return `“${source.label}” on ${source.url}${source.below !== undefined ? `, tell you when it goes below ${source.below}` : ''}${source.above !== undefined ? `, tell you when it goes above ${source.above}` : ''}`;
     case 'folder': return `new or changed files in ${source.path}${source.groups?.length ? ` (${source.groups.join(', ')})` : ''}`;
     case 'calendar': return `calendar changes in the next ${source.days} days`;
     case 'mail': return `mail${source.sender ? ` from ${source.sender}` : ''}${source.subject ? ` about ${source.subject}` : ''}`;
