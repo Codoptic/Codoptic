@@ -10,7 +10,7 @@ import { inOccurrence } from '../agents/occurrence';
 
 // Each call is its own scheduled occurrence, as each day's run is.
 let occurrenceSeq = 0;
-const runCountingSend = (...args: Parameters<typeof runSendInRun>) => inOccurrence(2_000_000 + ++occurrenceSeq, () => runSendInRun(...args));
+const runCountingSend = (...args: Parameters<typeof runSendInRun>) => inOccurrence(2_000_000 + ++occurrenceSeq, () => runSendInRun(...args), 'routine_test');
 import { saveTic } from '../store';
 
 const NOW = Date.now();
@@ -36,11 +36,11 @@ describe('only a send a grant lifted is counted', () => {
 
   /** An agent with no grant at all: an approval must still send, and never be refused as "no grant". */
   async function agentWithoutGrant(): Promise<string> {
-    return (await saveTic({ name: `No grant ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(), paused: false } })).id;
+    return (await saveTic({ name: `No grant ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(), routineIds: ['routine_test'], paused: false } })).id;
   }
 
   async function agentWithGrant(dailyCap = 1): Promise<{ ticId: string; grant: Grant }> {
-    const tic = await saveTic({ name: `Granted ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(), paused: false } });
+    const tic = await saveTic({ name: `Granted ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(), routineIds: ['routine_test'], paused: false } });
     const made = newGrant({ name: tic.name, ...spec() }, { id: 'g1', tic: tic.id, channel: 'email', recipients: ['sam@example.com'], dailyCap, endsAt: NOW + 86_400_000, now: NOW });
     if (!made.ok) throw new Error(made.reason);
     await saveGrants(tic.id, [made.grant]);

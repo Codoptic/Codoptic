@@ -16,7 +16,7 @@ const send = { tool: 'mail_send', kind: 'send' as const };
 // Each call is its own scheduled occurrence, so the same send in another call is a new send, as on the next day's run.
 let occurrenceSeq = 0;
 const runCountingSend = (ticId: string, action: typeof send, input: Record<string, unknown>, facts: { private: boolean; untrusted: boolean }, via: string, run: () => Promise<import('../tool').ToolOutcome>) =>
-  inOccurrence(1_000_000 + ++occurrenceSeq, () => runLiftedOrPlain(ticId, action, input, facts, via, run, true));
+  inOccurrence(1_000_000 + ++occurrenceSeq, () => runLiftedOrPlain(ticId, action, input, facts, via, run, true), 'routine_test');
 const clean = { private: false, untrusted: false };
 const ok = (text = 'sent') => async () => ({ text });
 const spec = (over: Partial<AgentSpec> = {}): AgentSpec => {
@@ -90,7 +90,7 @@ describe('a counted send', () => {
   });
 
   async function agentWithGrant(over: Partial<AgentSpec> = {}, dailyCap = 1): Promise<Grant> {
-    const tic = await saveTic({ name: `Invoices ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(over), paused: false } });
+    const tic = await saveTic({ name: `Invoices ${Math.random().toString(36).slice(2, 7)}`, colour: 'blue', about: '', agent: { ...spec(over), routineIds: ['routine_test'], paused: false } });
     ticId = tic.id;
     const made = newGrant({ name: tic.name, ...spec(over) }, { id: 'g1', tic: ticId, channel: 'email', recipients: ['sam@example.com'], dailyCap, endsAt: NOW + 86_400_000, now: NOW });
     if (!made.ok) throw new Error(made.reason);

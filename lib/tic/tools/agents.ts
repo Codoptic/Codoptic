@@ -1,3 +1,4 @@
+import { grantFingerprint } from '../agents/scope';
 /**
  * Agents in chat: make one from words, try it on its examples with nothing sent, change it in words, and agree its sends.
  * Agreeing is a share that always asks, once only, so no standing rule can cover it. Making and changing never send.
@@ -187,7 +188,8 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : Math.min(1, found.agent.limits.sendsPerDay);
       const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
       const now = Date.now();
-      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: now + days * DAY, now, about: found.tic.about ?? '' });
+      const fingerprint = await grantFingerprint(found.tic.id, found.agent, found.tic.about ?? '');
+      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: now + days * DAY, now, about: found.tic.about ?? '', fingerprint });
       if (!made.ok) return fail(made.reason);
       const grants = (await loadGrants(found.tic.id)).map((grant) => (grant.revokedAt === undefined ? revokeGrant(grant, now) : grant));
       await saveGrants(found.tic.id, [...grants, made.grant]);

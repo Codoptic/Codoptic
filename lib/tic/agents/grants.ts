@@ -72,6 +72,8 @@ export interface NewGrantInput {
   dailyCap: number;
   endsAt: number;
   now: number;
+  /** The fingerprint from grantFingerprint (skills and servers included). Defaults to the agent’s own shape. */
+  fingerprint?: string;
 }
 
 /** A grant names only people the agent asked to send to, and stays within its daily limit. */
@@ -85,7 +87,7 @@ export function newGrant(agent: AgentFile, input: NewGrantInput): { ok: true; gr
   if (input.endsAt <= input.now) return { ok: false, reason: 'The end date must be in the future.' };
   return {
     ok: true,
-    grant: { id: input.id, agentId: input.tic, fingerprint: fingerprintAgent(agent, input.about ?? ''), channel: input.channel, recipients, dailyCap: input.dailyCap, endsAt: input.endsAt, createdAt: input.now, days: {}, log: [] },
+    grant: { id: input.id, agentId: input.tic, fingerprint: input.fingerprint ?? fingerprintAgent(agent, input.about ?? ''), channel: input.channel, recipients, dailyCap: input.dailyCap, endsAt: input.endsAt, createdAt: input.now, days: {}, log: [] },
   };
 }
 

@@ -66,7 +66,7 @@ describe('a conversation from making an agent to its first scheduled run', () =>
     // 3. The first scheduled run: a routine's words, the agent sends to Sam under the agreement.
     const scheduled = scripted([turn('', [call('s1', 'mail_send', { to: ['sam@example.com'], subject: 'Week 12 numbers', body: 'Numbers attached.' })]), turn('Sent to Sam.')]);
     // The scheduler runs each slot as an occurrence; this is that slot.
-    const first = await inOccurrence(Date.now(), () => runTic(agentId, { text: 'Gather the weekly numbers and email them to Sam and Ali.', via: 'routine' }, deps(scheduled.model)));
+    const first = await inOccurrence(Date.now(), () => runTic(agentId, { text: 'Gather the weekly numbers and email them to Sam and Ali.', via: 'routine' }, deps(scheduled.model)), tic.agent!.routineIds![0]!);
     expect(runs).toEqual([{ tool: 'mail_send', input: { to: ['sam@example.com'], subject: 'Week 12 numbers', body: 'Numbers attached.' } }]);
     expect(first).toBeTruthy();
     const grant = (await loadGrants(agentId))[0]!;

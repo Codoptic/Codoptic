@@ -5,6 +5,7 @@
  */
 import { listTics } from '../store';
 import type { Via } from '../types';
+import { isAgentRun } from './scope';
 
 /** Read-only or messaging tools every scheduled agent run keeps. */
 export const AGENT_BASIC_TOOLS: readonly string[] = ['tell_person', 'nothing_to_report', 'list_tasks', 'list_memory', 'list_projects', 'handled_add', 'handled_list'];
@@ -14,6 +15,8 @@ export async function agentToolLimit(ticId: string, via: Via): Promise<(name: st
   if (via !== 'routine') return () => true;
   const tic = (await listTics()).find((item) => item.id === ticId);
   if (!tic?.agent) return () => true;
+  // Only the agent’s own runs are limited. Another routine of the same Tic keeps every tool it had.
+  if (!isAgentRun(ticId, tic.agent)) return () => true;
   const listed = new Set([...tic.agent.tools, ...AGENT_BASIC_TOOLS]);
   return (name) => listed.has(name);
 }
