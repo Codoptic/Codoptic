@@ -56,3 +56,11 @@ export async function agentHistory(ticId: string, name: string): Promise<string[
   const names = await readdir(historyFolder(ticId)).catch(() => [] as string[]);
   return names.filter((entry) => entry.startsWith(prefix) && entry.endsWith('.md')).sort((a, b) => (Number(/\.v(\d+)\.md$/.exec(b)?.[1]) - Number(/\.v(\d+)\.md$/.exec(a)?.[1])));
 }
+
+/** Keeps one earlier version of an agent in history, so "change" can be undone and earlier versions can be listed. */
+export async function keepVersion(ticId: string, agent: AgentFile): Promise<string> {
+  await mkdir(historyFolder(ticId), { recursive: true });
+  const file = path.join(historyFolder(ticId), `${agentSlug(agent.name)}.v${agent.version}.md`);
+  await writeFileAtomic(file, renderAgentFile(agent));
+  return file;
+}
