@@ -57,11 +57,13 @@ final class Link {
     private var fd: Int32 = -1
     private let path: String
     private let onMessage: ([String: Any]) -> Void
+    private let onConnect: () -> Void
     private let writes = DispatchQueue(label: "askkey.write")
     var connected: Bool { fd >= 0 }
 
-    init(path: String, onMessage: @escaping ([String: Any]) -> Void) {
+    init(path: String, onConnect: @escaping () -> Void, onMessage: @escaping ([String: Any]) -> Void) {
         self.path = path
+        self.onConnect = onConnect
         self.onMessage = onMessage
     }
 
@@ -94,6 +96,7 @@ final class Link {
         if ok != 0 { close(sock); return }
         fd = sock
         send(["event": "hello", "version": appVersion])
+        DispatchQueue.main.async { self.onConnect() }
         readLoop(sock)
     }
 
@@ -145,6 +148,7 @@ final class AppController: NSObject, NSApplicationDelegate, WKNavigationDelegate
     var previousApp: NSRunningApplication?
     var hotKeyRef: EventHotKeyRef?
     var hotKeyRegistered = false
+    var hotKeyStatus = 0
     var lastLoadFailed = false
     var escMonitor: Any?
     var quitting = false
@@ -161,7 +165,7 @@ final class AppController: NSObject, NSApplicationDelegate, WKNavigationDelegate
         buildPanel()
         buildMenu()
         registerHotKey()
-        link = Link(path: options.socketPath) { [weak self] message in self?.receive(message) }
+        link = Link(path: options.socketPath, onConnect: { [weak self] in self?.reportHotKey() }) { [weak self] message in self?.receive(message) }
         link.keepConnecting()
         load()
         escMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
@@ -221,13 +225,12 @@ final class AppController: NSObject, NSApplicationDelegate, WKNavigationDelegate
         let id = EventHotKeyID(signature: OSType(0x4B414E58), id: 1)
         let status = RegisterEventHotKey(options.keyCode, options.modifiers, id, GetApplicationEventTarget(), 0, &hotKeyRef)
         hotKeyRegistered = status == noErr
-        if !hotKeyRegistered { reportHotKey(ok: false, status: Int(status)) }
-        else { reportHotKey(ok: true, status: 0) }
+        hotKeyStatus = Int(status)
     }
 
-    func reportHotKey(ok: Bool, status: Int) {
-        // Codoptic reads this to tell the person when another app already has the shortcut.
-        link?.send(["event": "hotkey", "ok": ok, "status": status])
+    /// Sent to Codoptic each time it connects, so it can tell the person when another app already has the shortcut.
+    func reportHotKey() {
+        link?.send(["event": "hotkey", "ok": hotKeyRegistered, "status": hotKeyStatus])
     }
 
     @objc func toggle() {
