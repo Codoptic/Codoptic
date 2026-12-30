@@ -50,10 +50,36 @@ export function parseMarkdown(source: string): Root {
     }
     const root: Root = { type: 'root', children };
     transformHtml(root, false);
+    wrapDetails(root);
     return root;
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
   }
+}
+
+const DETAILS_BLOCKS = new Set(['details', 'summary']);
+
+/** The text of a details or summary element is wrapped in paragraphs, as a block is, so every converter reads all of it. */
+function wrapDetails(node: Nodes): void {
+  if (!('children' in node) || !node.children) return;
+  for (const child of node.children) wrapDetails(child as Nodes);
+  if (node.type !== 'htmlElement' || !DETAILS_BLOCKS.has(String(node.data?.hName))) return;
+  const out: RootContent[] = [];
+  let run: PhrasingContent[] = [];
+  const flush = () => {
+    if (run.length) out.push({ type: 'paragraph', children: run });
+    run = [];
+  };
+  for (const child of node.children as Array<RootContent | PhrasingContent>) {
+    const inline = child.type === 'text' || child.type === 'break' || (child.type === 'htmlElement' && !DETAILS_BLOCKS.has(String(child.data?.hName)));
+    if (inline) run.push(child as PhrasingContent);
+    else {
+      flush();
+      out.push(child as RootContent);
+    }
+  }
+  flush();
+  (node as { children: RootContent[] }).children = out;
 }
 
 /** References become ordinary links and footnotes become words, so nothing written is dropped when drawn. */
@@ -197,11 +223,20 @@ export function chunkByCharacters(text: string, limit: number): string[] {
 }
 
 /**
- * Puts a zero-width space before each *, _, ~ or backtick that a chat app could read as formatting: one at a word edge, not
- * one between two letters or digits. Used on words only, never on code, links or addresses, which people copy.
+ * Puts a zero-width space before each *, _, ~ or backtick that a chat app could read as formatting. A mark can open formatting
+ * when a non-space follows it and no letter or digit comes before it, and close it the other way round. A mark that can do
+ * neither, such as "a * b" or "3*4", is left as typed. Used on words only, never on code, links or addresses.
  */
 export function escapeMarks(text: string): string {
-  return text.replace(/[*_~`]/g, (mark, index: number) => (/\w/.test(text[index - 1] ?? '') && /\w/.test(text[index + 1] ?? '') ? mark : `\u200B${mark}`));
+  const isWord = (char: string) => /\w/.test(char);
+  const isSpace = (char: string) => char === '' || /\s/.test(char);
+  return text.replace(/[*_~`]/g, (mark, index: number) => {
+    const before = text[index - 1] ?? '';
+    const after = text[index + 1] ?? '';
+    const opens = !isSpace(after) && !isWord(before);
+    const closes = !isSpace(before) && !isWord(after);
+    return opens || closes ? `\u200B${mark}` : mark;
+  });
 }
 
 /** Cut to `most` characters at a word boundary, with an ellipsis. Run it only on text that is already redacted. */
