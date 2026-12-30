@@ -103,12 +103,18 @@ export function judge(m: Measured): Finding[] {
   out.push(m.fps === 30 && m.pix === 'yuv420p' && m.vcodec === 'h264' && m.acodec === 'aac'
     ? { level: 'ok', text: 'Frame rate 30, H.264 video in yuv420p, AAC sound.' }
     : { level: 'fail', text: `Frame rate ${m.fps}, video ${m.vcodec} ${m.pix}, sound ${m.acodec}. It should be 30 fps, H.264 yuv420p, AAC.` });
-  if (!Number.isFinite(m.truePeak) || m.truePeak > -1) {
+  // A film with no voice and no music is silent on purpose.
+  const silent = m.voiced.length === 0 && !Number.isFinite(m.truePeak);
+  if (silent) {
+    out.push({ level: 'ok', text: 'No sound: the film has no voice and no music.' });
+  } else if (!Number.isFinite(m.truePeak) || m.truePeak > -1) {
     out.push({ level: 'fail', text: `True peak is ${m.truePeak} dB. It must be under -1 dB.` });
   } else {
     out.push({ level: 'ok', text: `True peak ${m.truePeak} dB, under -1 dB.` });
   }
-  if (!Number.isFinite(m.lufs) || Math.abs(m.lufs + 14) > 1) {
+  if (silent) {
+    // Nothing to measure.
+  } else if (!Number.isFinite(m.lufs) || Math.abs(m.lufs + 14) > 1) {
     out.push({ level: 'warn', text: `Loudness is ${m.lufs} LUFS; the target is -14. It may sound quieter or louder than planned.` });
   } else {
     out.push({ level: 'ok', text: `Loudness ${m.lufs} LUFS, close to -14.` });

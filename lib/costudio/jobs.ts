@@ -118,18 +118,27 @@ export class JobQueue {
   }
 
   /** Queues a job. A still must name a shot the film has. */
-  async enqueue(kind: JobKind, projectId: string, opts: { shot?: string; format?: Format; by: Who }): Promise<StoredJob | { error: string }> {
+  async enqueue(kind: JobKind, projectId: string, opts: { shot?: string; format?: Format; draft?: boolean; by: Who }): Promise<StoredJob | { error: string }> {
     const project = await this.env.readProject(projectId);
     if (!project) return { error: 'There is no such film.' };
     if (kind === 'still') {
       if (!opts.shot || !project.shots.some((s) => s.id === opts.shot)) return { error: `There is no shot "${opts.shot ?? ''}" in this film.` };
+    }
+    if (kind === 'film') {
+      if (project.shots.length === 0) return { error: 'This film has no shots yet.' };
+      const bare = project.shots.filter((s) => !s.still && !s.clip).map((s) => s.name);
+      if (bare.length > 0) return { error: `Make a picture first for: ${bare.join(', ')}.` };
+      const format = opts.format ?? project.formats[0] ?? '16:9';
+      const same = this.list(projectId).find((j) => j.kind === 'film' && j.format === format && j.draft === (opts.draft === true) && j.state === 'waiting');
+      if (same) return same;
     }
     const job: StoredJob = {
       id: newId(8),
       project: projectId,
       kind,
       ...(opts.shot ? { shot: opts.shot } : {}),
-      ...(kind === 'still' ? { format: opts.format ?? project.formats[0] ?? '16:9' } : {}),
+      ...(kind === 'still' || kind === 'film' ? { format: opts.format ?? project.formats[0] ?? '16:9' } : {}),
+      ...(kind === 'film' ? { draft: opts.draft === true } : {}),
       state: 'waiting',
       progress: null,
       says: 'Waiting for its turn.',

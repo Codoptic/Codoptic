@@ -191,6 +191,12 @@ describe('other kinds', () => {
     const { project } = await filmWithShots(1);
     const queue = new JobQueue(env(okStill));
     await queue.start();
+    // A shot without a picture cannot be filmed, and the answer names it instead of failing later.
+    expect(await queue.enqueue('film', project.id, { by: 'person' })).toEqual({ error: `Make a picture first for: ${project.shots[0]!.name}.` });
+    const still = await queue.enqueue('still', project.id, { shot: project.shots[0]!.id, by: 'person' });
+    if (!('id' in still)) throw new Error(still.error);
+    await waitFor(async () => (await queue.get(still.id))?.state === 'done');
+
     const none = await queue.enqueue('film', project.id, { by: 'person' });
     if (!('id' in none)) throw new Error(none.error);
     await waitFor(async () => (await queue.get(none.id))?.state === 'failed');

@@ -15,7 +15,7 @@ export async function GET(_req: Request, { params }: Params) {
   return Response.json({ jobs: (await jobQueue()).list(id) });
 }
 
-/** Starts a still of a shot, or stops a job. A paid route never starts from here. */
+/** Starts a still of a shot or the film itself, or stops a job. A paid route never starts from here. */
 export async function POST(req: Request, { params }: Params) {
   const { id } = await params;
   if (!PROJECT_ID.test(id)) return notFound();
@@ -32,7 +32,10 @@ export async function POST(req: Request, { params }: Params) {
   }
   const film = await readProject(id);
   if (!film) return notFound();
-  const job = await queue.enqueue('still', id, { shot: parsed.data.shot, format: parsed.data.format, by: 'person' });
+  const wanted = parsed.data;
+  const job = wanted.kind === 'film'
+    ? await queue.enqueue('film', id, { format: wanted.format, draft: wanted.draft, by: 'person' })
+    : await queue.enqueue('still', id, { shot: wanted.shot, format: wanted.format, by: 'person' });
   if ('error' in job) return Response.json({ error: job.error }, { status: 422 });
   return Response.json({ job }, { status: 202 });
 }

@@ -3,18 +3,17 @@
  * the agent uses. Routes call these; nothing here is in a browser.
  */
 import { randomBytes } from 'node:crypto';
+import path from 'node:path';
 import { chatTurnWithToolsStream } from '@/lib/agent/providers';
 import type { ChatMessage, ChatWithToolsStreamEvent } from '@/lib/agent/providers/types';
-import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
-import { chooseRoute, type Availability } from '@/lib/media/catalog';
-import { readMediaSettings } from '@/lib/media/settings';
-import { JobStore } from '@/lib/media/store';
-import type { MediaProvider } from '@/lib/media/types';
+import { chooseRoute } from '@/lib/media/catalog';
+import { picturesDeps } from '@/lib/media/deps';
 import { sessionFromBody, type SessionInput } from '@/lib/research/session';
 import { checkAsset } from './assets';
 import { JobQueue, type JobEnv } from './jobs';
+import { makeFilm } from './filmJob';
 import { makeStill } from './still';
-import { costudioRoot, changeProject, createProject, listProjects, readProject, storeAsset, trashProject, type ChangeOutcome, type Who } from './store';
+import { costudioRoot, changeProject, createProject, listProjects, readAsset, readProject, storeAsset, trashProject, type ChangeOutcome, type Who } from './store';
 import { planShape, type Shape } from './agent/shape';
 import type { FilmPort } from './agent/tools';
 import type { TurnStream } from './agent/loop';
@@ -22,17 +21,9 @@ import type { Format, Project } from './types';
 
 let queue: Promise<JobQueue> | null = null;
 
-async function availabilityNow(): Promise<{ availability: Availability; settings: Awaited<ReturnType<typeof readMediaSettings>> }> {
-  const settings = await readMediaSettings();
-  return {
-    settings,
-    availability: { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: settings.localEndpoint ?? '' },
-  };
-}
-
 /** How many pictures may run at once. A local picture route runs one at a time. */
 async function pictureSlots(): Promise<number> {
-  const { availability } = await availabilityNow();
+  const { availability } = await picturesDeps();
   const route = chooseRoute({ op: 'generate', count: 1, references: [] }, availability);
   return 'error' in route || route.tier !== 'local' ? 2 : 1;
 }
@@ -41,26 +32,17 @@ async function pictureSlots(): Promise<number> {
 export function jobQueue(): Promise<JobQueue> {
   if (!queue) {
     queue = (async () => {
-      const store = new JobStore();
       const env: JobEnv = {
         root: costudioRoot(),
         readProject,
         changeProject: (id, req) => changeProject(id, req),
         storeAsset: (id, kind, bytes) => storeAsset(id, kind, bytes),
-        still: async (signal, ctx) => {
-          const { availability, settings } = await availabilityNow();
-          const maker = makeStill({
-            store,
-            keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
-            baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? settings.localEndpoint ?? '' : ''),
-            availability,
-            monthlyPaidCapUsd: settings.monthlyPaidCapUsd,
-          });
-          return maker(signal, ctx);
-        },
+        // The same settings, keys and on-this-Mac picture program as Tic and Code use, read again for each picture.
+        still: async (signal, ctx) => makeStill(await picturesDeps())(signal, ctx),
         pictureSlots,
       };
       const q = new JobQueue(env);
+      q.registerRunner('film', makeFilm({ readProject, readAsset, storeAsset, workDirOf: (id) => path.join(costudioRoot(), 'work', id) }));
       await q.start();
       return q;
     })();
