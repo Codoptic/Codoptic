@@ -1,4 +1,4 @@
-/** The reply names a board that still has faults, once, in plain words. Words a layout left out are named too. */
+/** The reply names a board that still has faults, once, in plain words. A repair never leaves a word out, so none is named. */
 import { describe, expect, it } from 'vitest';
 import type { Finding } from '../../types';
 import { faultSentence, repairNotes } from '../repair';
@@ -25,8 +25,7 @@ describe('the lines a repair adds to the reply', () => {
     expect(repairNotes({ b1: { status: 'clean', rounds: 0, faults: [], advice: [] } }, { b1: 'Cover' })).toEqual([]);
   });
 
-  it('names the words a layout left out, in quotes', () => {
-    const lines = repairNotes({ b3: { status: 'clean', rounds: 0, faults: [], advice: [], dropped: ['Repeat orders rose.'] } }, { b3: 'Traction' });
-    expect(lines).toEqual(['Traction: "Repeat orders rose." did not fit any layout that keeps every word, so it is left out.']);
+  it('never says a word was left out: a repair keeps every word, so the reply has no such line', () => {
+    expect(repairNotes({ b3: { status: 'clean', rounds: 0, faults: [], advice: [] } }, { b3: 'Traction' })).toEqual([]);
   });
 });
