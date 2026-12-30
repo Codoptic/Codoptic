@@ -54,8 +54,10 @@ describe('catalogue', () => {
       for (const s of l.slots as SlotSpec[]) {
         if (s.kind === 'text') expect(s.max).toBeGreaterThan(0);
         if (s.kind === 'list' || s.kind === 'figure') expect(s.items?.[0] ?? 1).toBeGreaterThanOrEqual(1);
-        if (s.kind === 'list') expect(s.items[1]).toBeLessThanOrEqual(6);
-        if (s.kind === 'figure' && s.items) expect(s.items[1]).toBeLessThanOrEqual(6);
+        // Most lists and figures hold at most six items. The phone list and settings screens take up to eight rows (real lists run long).
+        const cap = l.id === 'phone-list' || l.id === 'phone-settings' ? 8 : 6;
+        if (s.kind === 'list') expect(s.items[1]).toBeLessThanOrEqual(cap);
+        if (s.kind === 'figure' && s.items) expect(s.items[1]).toBeLessThanOrEqual(cap);
       }
     });
   }

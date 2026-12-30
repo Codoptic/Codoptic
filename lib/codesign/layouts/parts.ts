@@ -8,6 +8,7 @@ import { colour, el, px } from './build';
 import type { Style } from './build';
 import type { DesignElement, DesignNode } from '../types';
 import type { Theme } from './types';
+import { WEB_ICONS } from './parts-web';
 
 /** One stroke weight for every icon, in icon units. */
 export const STROKE = 1.75;
@@ -54,7 +55,7 @@ export const ICON_NAMES = Object.keys(ICONS);
 
 /** One line icon: a square SVG on a 24-unit grid, drawn in one colour with the shared stroke. */
 export function icon(id: string, name: string, o: { size: number; colourName?: string }): DesignElement {
-  const shapes = ICONS[name] ?? ICONS.star!;
+  const shapes = ICONS[name] ?? WEB_ICONS[name] ?? ICONS.star!;
   const stroke = colour(o.colourName ?? 'ink');
   const style: Style = { width: px(o.size), height: px(o.size), 'flex-shrink': '0', display: 'block', overflow: 'visible' };
   const children: DesignNode[] = shapes.map((s, i) => {

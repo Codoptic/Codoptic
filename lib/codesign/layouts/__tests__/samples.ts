@@ -6,7 +6,10 @@
  */
 import { capacityAt, MAX_STEPS } from '../scale';
 import type { Content, Layout, SlotSpec, TextSlot } from '../types';
+import { webSample } from './samples-web';
+import type { ChartData } from '../types';
 import { PAGES_ITEMS, PAGES_NUMBERS, PAGES_POOL, PAGES_TABLES } from './samples-pages';
+import { posterSample } from './samples-posters';
 
 export type Variant = 'short' | 'typical' | 'limit' | 'over1' | 'over2';
 export type Scenario = 'farm' | 'bakery' | 'festival' | 'savings' | 'bike';
@@ -430,7 +433,8 @@ function candidatesFor(name: string, pool: Pool, scenario: Scenario): string[] {
   // Initials are read from the name in the same world, so a badge never shows a word.
   const named = pool.name ?? pool.attribution ?? FARM.name ?? '';
   const derived = name === 'initials' ? named.split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase() : undefined;
-  const typical = derived || pool[name] || FARM[name] || `The ${name.replace(/_/g, ' ')} for this sample.`;
+  const web = webSample(name);
+  const typical = (typeof web === 'string' ? web : undefined) || derived || pool[name] || FARM[name] || `The ${name.replace(/_/g, ' ')} for this sample.`;
   return [typical, ...SHORT_BY[scenario], ...SHORT];
 }
 
@@ -547,7 +551,8 @@ function itemsFor(name: string, scenario: Scenario): string[] {
 function listFor(slot: { name: string; items: [number, number]; max: number }, variant: Variant, scenario: Scenario): string[] {
   const [lo, hi] = slot.items;
   const count = variant === 'short' ? lo : variant === 'limit' || variant === 'over1' || variant === 'over2' ? hi : Math.min(hi, Math.max(lo, 3));
-  const source = itemsFor(slot.name, scenario);
+  const web = webSample(slot.name);
+  const source = Array.isArray(web) && web.every((x) => typeof x === 'string') ? (web as string[]) : itemsFor(slot.name, scenario);
   const pool = source.length > 0 ? source : Array.from({ length: hi }, (_, i) => `Point ${i + 1} for this sample.`);
   const base = Array.from({ length: count }, (_, i) => pool[i % pool.length]!);
   const target = targetFor(slot.max, variant);
@@ -555,7 +560,9 @@ function listFor(slot: { name: string; items: [number, number]; max: number }, v
 }
 
 function figuresFor(slot: { name: string; items?: [number, number]; max: number; labelMax: number }, variant: Variant): unknown {
-  const source = NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }];
+  const web = webSample(slot.name);
+  const single = web && !Array.isArray(web) && typeof web === 'object' && 'value' in web ? [web as { value: string; label: string }] : undefined;
+  const source = single ?? (Array.isArray(web) && web.length && typeof web[0] === 'object' && 'value' in web[0] ? (web as Array<{ value: string; label: string }>) : NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }]);
   const count = slot.items ? (variant === 'short' ? slot.items[0] : Math.min(slot.items[1], Math.max(slot.items[0], source.length))) : 1;
   const pick = Array.from({ length: count }, (_, i) => source[i % source.length]!);
   const label = (v: string) => (v.length <= slot.labelMax ? v : longestFitting([v, ...SHORT], slot.labelMax));
@@ -564,6 +571,12 @@ function figuresFor(slot: { name: string; items?: [number, number]; max: number;
 }
 
 function chartFor(slot: { name: string; points: [number, number] }, variant: Variant): unknown {
+  const web = webSample(slot.name) as unknown as ChartData | undefined;
+  if (web && typeof web === 'object' && 'kind' in web) {
+    const d = web;
+    const n = variant === 'short' ? slot.points[0] : slot.points[1];
+    return { ...d, labels: d.labels.slice(0, n), values: d.values.slice(0, n), series: d.series?.map((x) => ({ ...x, values: x.values.slice(0, n) })) };
+  }
   const key = slot.name === 'donut' ? 'donut' : slot.name.includes('line') ? 'line' : 'bars';
   const base = CHART[key];
   const n = variant === 'short' ? slot.points[0] : slot.points[1];
@@ -573,6 +586,15 @@ function chartFor(slot: { name: string; points: [number, number] }, variant: Var
 }
 
 function tableFor(slot: { name: string; columns: [number, number]; rows: [number, number]; max: number }, variant: Variant): unknown {
+  const web = webSample(slot.name) as unknown as { columns?: string[]; rows?: string[][] } | undefined;
+  if (web && Array.isArray(web.columns) && Array.isArray(web.rows)) {
+    const t = { columns: web.columns, rows: web.rows };
+    const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], t.columns.length);
+    const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], t.rows.length);
+    const target = targetFor(slot.max, variant);
+    const cut = (s: string) => (s.length <= target ? s : longestFitting([s, ...SHORT], target));
+    return { columns: t.columns.slice(0, cols), rows: t.rows.slice(0, rowsN).map((r) => r.slice(0, cols).map(cut)) };
+  }
   const data = PAGES_TABLES[slot.name] ?? TABLE;
   const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], data.columns.length);
   const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], data.rows.length);
@@ -595,6 +617,8 @@ export function scenarioFor(layoutId: string): Scenario {
 
 /** Content for every slot of a layout, at one length. Optional slots are included only when `withOptional` is set. */
 export function sampleContent(layout: Layout, variant: Variant = 'typical', withOptional = true, withPicture = true, scenario: Scenario = scenarioFor(layout.id)): Content {
+  const own = posterSample(layout, variant, withOptional, withPicture);
+  if (own) return own;
   const out: Content = {};
   for (const slot of layout.slots as SlotSpec[]) {
     if (!slot.required && !withOptional) continue;
