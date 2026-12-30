@@ -48,11 +48,16 @@ function factRow(facts: Block[], theme: Theme): Table {
   });
 }
 
-export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
+/**
+ * Draws the brief. `tight` is the second try for a brief that runs over one page: the words drop a point, and the
+ * spaces above the facts, under the lead and round the notes shrink, so the contact and notes fit on the page.
+ */
+export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>, options: { tight?: boolean } = {}): Promise<Buffer> {
+  const tight = options.tight === true;
   // A brief is read at a larger size than a report, so one page holds its words and figures at a readable size.
   // A brief is read at the top of the range, 11 pt, so one page holds its words and figures and fills down to the contact.
   const base = wordTheme(themeFor(doc.theme));
-  const theme: Theme = { ...base, scale: { ...base.scale, body: 11 } };
+  const theme: Theme = { ...base, scale: { ...base.scale, body: tight ? 10 : 11 } };
   const page = doc.pages?.[0];
   const parts = splitBrief(page?.blocks ?? []);
   const margin = Math.round(theme.margin * TWIPS);
@@ -60,7 +65,7 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
     new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: doc.title, font: theme.fonts.heading, size: theme.scale.title * 2, bold: true, color: hex(theme.colors.ink) })] }),
   ];
   if (page?.title) top.push(para(page.title, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 200 }));
-  if (parts.lead) top.push(new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 9) * 2, color: hex(theme.colors.accent) })] }));
+  if (parts.lead) top.push(new Paragraph({ spacing: { after: tight ? 200 : 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 9) * 2, color: hex(theme.colors.accent) })] }));
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   // Without a contact box the two columns fill the page down to the foot, so the page is used from top to bottom. With a
   // contact box the rows take the height their words need, and the box follows the content with no fixed height, so no
@@ -74,9 +79,10 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
   const columnsHeight = Math.max(2.4, parts.wide.length ? bodyHeight * 0.45 : bodyHeight);
   const wideHeight = Math.max(1.5, bodyHeight - columnsHeight);
   const rows: TableRow[] = [];
-  const fill = !notes;
+  // The tight draw takes the height its words need: a fixed height that fills the page would push the last lines over.
+  const fill = !notes && !tight;
   if (parts.facts.length) {
-    rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
+    rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: tight ? 120 : 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
   }
   // The ask sits in a band straight under the facts, so the page reads top to bottom with no empty middle. The words
   // then run the full width, and any space left over falls above the contact band, not between the parts.
@@ -108,7 +114,7 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
       columnSpan: 2,
       width: { size: 100, type: WidthType.PERCENTAGE },
       shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
-      margins: { top: 200, bottom: 200, left: 240, right: 240 },
+      margins: { top: tight ? 100 : 200, bottom: tight ? 100 : 200, left: 240, right: 240 },
       children: [new Paragraph({ children: [new TextRun({ text: notes, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] })],
     })] }));
   }

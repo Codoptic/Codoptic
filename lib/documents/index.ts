@@ -17,6 +17,7 @@ import { writeForm } from './forms';
 import { documentIsRightToLeft, mirrorTableColumns, rightToLeftDocx, rightToLeftPptx, rightToLeftXlsx } from './rtl';
 import { headingPages, pdfPageTexts } from './contents';
 import { renderToPdf } from './render';
+import { countPagesOfBytes } from './pages';
 import { writeSheetBook } from './xlsx';
 import { loadPicture, type PictureInfo } from './image';
 import { chartPng } from './chartSvg';
@@ -90,7 +91,14 @@ async function encodeAs(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
       }
     if (doc.form === 'letter' || doc.form === 'minutes') return { kind: 'docx', bytes: await writeForm(doc, withCharts) };
     // A brief is one page in its own layout, not the report cut short.
-    if (doc.form === 'brief') return { kind: 'docx', bytes: await writeBrief(doc, withCharts) };
+    if (doc.form === 'brief') {
+      // A brief that runs over its one page is drawn again tighter (smaller words, less space round the contact and
+      // notes). LibreOffice is needed to count pages; without it the first draw stands.
+      const first = await writeBrief(doc, withCharts);
+      const pages = await countPagesOfBytes(first, 'docx');
+      if (pages === undefined || pages <= 1) return { kind: 'docx', bytes: first };
+      return { kind: 'docx', bytes: await writeBrief(doc, withCharts, { tight: true }) };
+    }
     return { kind: 'docx', bytes: await writeReport(doc, withCharts, contentsPages) };
   }
   // A deck or a flyer is drawn with Codesign's layouts when it can be; the older slide writer is the fallback, and the reply says so.
