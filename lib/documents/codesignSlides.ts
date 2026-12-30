@@ -8,6 +8,8 @@ import type { Block, DocumentModel, Page } from './model';
 import { choose, fillLayout, type FillOk, type Mood, type SizeKey } from '../codesign/layouts/index';
 import type { Content } from '../codesign/layouts/types';
 import { exportPptx } from '../codesign/export/pptx';
+import { checkDrawnFile } from '../codesign/export/drawnCheck';
+import { findLayout } from '../codesign/layouts/catalogue';
 import { closeBrowser, openBrowser } from '../codesign/look/draw';
 import type { Board, Design, Token } from '../codesign/types';
 import type { PictureInfo } from './image';
@@ -241,11 +243,22 @@ export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: 
  * Fills the first candidate that fits and keeps every line the page gives. A candidate that fits but leaves a line out is used
  * only when no candidate keeps them all. Returns the reasons when none fits.
  */
-function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[]): { ok: FillOk; content: Content } | { errors: string[] } {
+/** Type steps for a fitting attempt: attempt 0 keeps the layout's own size, later attempts step every text slot down, at most two steps. */
+function tightenFor(layoutId: string, attempt: number): Record<string, number> {
+  const layout = findLayout(layoutId);
+  const steps: Record<string, number> = {};
+  if (!layout || attempt === 0) return steps;
+  for (const slot of layout.slots) if (slot.kind !== 'picture' && slot.kind !== 'chart') steps[slot.name] = Math.min(2, attempt);
+  return steps;
+}
+
+function fillFirst(plans: Plan[], theme: string, size: SizeKey, page: Page, extra: string[], attempt = 0): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
   let fallback: { ok: FillOk; content: Content } | undefined;
-  for (const plan of plans) {
-    const res = fillLayout(plan.layout, { theme, size, content: plan.content });
+  for (const [index, plan] of plans.entries()) {
+    // The third attempt moves to another layout: the first choice is skipped when there is one.
+    if (attempt >= 2 && index === 0 && plans.length > 1) continue;
+    const res = fillLayout(plan.layout, { theme, size, content: plan.content }, tightenFor(plan.layout, attempt));
     if (!res.ok) {
       errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
       continue;
@@ -274,7 +287,29 @@ function pictureAssets(pictures: Map<string, PictureInfo>): { ids: Map<string, s
 }
 
 /** Draws a deck or a flyer through Codesign's layouts and exports it as an editable PowerPoint file. */
+/**
+ * Draws a deck or a flyer, then draws the PowerPoint file with LibreOffice and reads it back. A file with overlapping words or
+ * words off the page is drawn again, with smaller type and then another layout, up to three attempts. If it still fails the
+ * file is handed over with a note that says so.
+ */
 export async function codesignSlides(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<CodesignSlides | { ok: false; errors: string[] }> {
+  let last: CodesignSlides | undefined;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const out = await drawDeck(doc, pictures, attempt);
+    if (!out.ok) return out;
+    let issues: Awaited<ReturnType<typeof checkDrawnFile>>;
+    try {
+      issues = await checkDrawnFile(new Uint8Array(out.bytes), 'deck.pptx');
+    } catch (error) {
+      return { ...out, notes: [...out.notes, `The drawn file could not be checked (${error instanceof Error ? error.message : String(error)}).`] };
+    }
+    if (issues.length === 0) return attempt === 0 ? out : { ...out, notes: [...out.notes, `The layout was fitted again ${attempt} time${attempt === 1 ? '' : 's'} to clear overlapping or off-page words.`] };
+    last = { ...out, notes: [...out.notes, `The drawn file still has ${issues.length} overlapping or off-page problem${issues.length === 1 ? '' : 's'} after ${attempt + 1} attempts: ${issues[0]!.detail}.`] };
+  }
+  return last!;
+}
+
+async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, attempt: number): Promise<CodesignSlides | { ok: false; errors: string[] }> {
   const pages = doc.pages ?? [];
   if (pages.length === 0) return { ok: false, errors: ['there are no pages to draw'] };
   const poster = doc.kind === 'poster';
@@ -295,7 +330,7 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
     const plans = avoidRepeat(poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture, currency), previousLayout);
     // A flyer's title is its document title: it must be carried too, so a layout that drops it is not chosen.
-    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : []);
+    const filled = fillFirst(plans, theme, size, page, poster ? [doc.title] : [], attempt);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
