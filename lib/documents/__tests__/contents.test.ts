@@ -12,6 +12,16 @@ describe('contents: page numbers from the pages themselves', () => {
     expect(headingPages(pages, ['Summary', 'Costs'])).toEqual([1, 2]);
   });
 
+  it('finds a heading that wraps over two lines of the drawn page, so its number is not blank', () => {
+    const pages = ['Garden plan\nContents\n1. Who is waiting for a plot in the garden....1', 'Who is waiting for a plot in the\ngarden\nInvented words', 'Costs\nTable'];
+    expect(headingPages(pages, ['Who is waiting for a plot in the garden', 'Costs'])).toEqual([2, 3]);
+  });
+
+  it('never takes a contents line with dot leaders as the page of its heading', () => {
+    const pages = ['Plan\nContents\nCosts..........1', 'Invented text\nCosts\nTable'];
+    expect(headingPages(pages, ['Costs'])).toEqual([2]);
+  });
+
   it('leaves a heading out when no page carries it as a line', () => {
     expect(headingPages(['Nothing here'], ['Missing'])).toEqual([undefined]);
   });
