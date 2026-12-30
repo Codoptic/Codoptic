@@ -363,6 +363,12 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     });
     // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
     if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
-    return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+    const reply = await work(ticId, opts.via, deps, signal);
+    // The result's choices (such as Put it back) go under the words that report it, as they do for a result that needed no yes.
+    if (outcome.choices && reply) {
+      await attachChoices(ticId, reply.id, outcome.choices);
+      return { ok: true, reply: { ...reply, choices: outcome.choices } };
+    }
+    return { ok: true, reply };
   });
 }
