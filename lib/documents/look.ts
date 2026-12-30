@@ -19,11 +19,13 @@ export interface PageMeasure {
   /** The most ink in the top or bottom two rows, as a share of the row. A solid band fills its row; cut-off text does not. */
   topEdge: number;
   bottomEdge: number;
+  /** Share of the rows between the first and last ink row that carry no ink at all: a blank middle reads as a half-empty page. */
+  blankRows: number;
 }
 
 export interface LookFinding {
   page: number;
-  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty' | 'edge-clip' | 'short-last-page';
+  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty' | 'edge-clip' | 'short-last-page' | 'half-empty';
   detail: string;
 }
 
@@ -68,7 +70,16 @@ export function lookAtPicture(buffer: Buffer): PageMeasure {
     bodyBottom: bodyBottom < 0 ? 0 : bodyBottom / height,
     topEdge: Math.max(rowInk[0] ?? 0, rowInk[1] ?? 0) / width,
     bottomEdge: Math.max(rowInk[height - 1] ?? 0, rowInk[height - 2] ?? 0) / width,
+    blankRows: none ? 0 : rowsBlank(rowInk, top, bottom),
   };
+}
+
+/** Share of the rows from `top` to `bottom` (inclusive, in pixels) that carry no ink. */
+function rowsBlank(rowInk: number[], top: number, bottom: number): number {
+  const span = bottom - top + 1;
+  let blank = 0;
+  for (let y = top; y <= bottom; y++) if (!rowInk[y]) blank++;
+  return span > 0 ? blank / span : 0;
 }
 
 /** Findings for one page. `kind` says whether the page is a deck slide, a report page or a poster. */
@@ -86,11 +97,11 @@ export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'repor
     const emptyShare = span > 0 ? Math.max(0, (bodyEnd - m.bodyBottom) / span) : 0;
     if (emptyShare > 0.35) out.push({ page, check: 'empty-lower-area', detail: `the lower ${Math.round(emptyShare * 100)}% of the body is empty; enlarge the content or use a layout with more room` });
   }
-  // Posters and reports: text on the top or bottom edge is cut off. A solid band that fills its row is a design, not a cut.
-  if (kind === 'poster' || kind === 'report') {
-    const clipped = (edge: number) => edge > 0.002 && edge < 0.9;
-    if (clipped(m.topEdge) || clipped(m.bottomEdge)) out.push({ page, check: 'edge-clip', detail: 'ink touches or leaves the top or bottom edge of the page, so text may be cut off' });
-  }
+  // Every kind: text on the top or bottom edge is cut off. A solid band that fills its row is a design, not a cut.
+  const clipped = (edge: number) => edge > 0.002 && edge < 0.9;
+  if (clipped(m.topEdge) || clipped(m.bottomEdge)) out.push({ page, check: 'edge-clip', detail: 'text reaches the top or bottom edge of the page and may be cut off; move it in from the edge' });
+  // Slides and posters: a page whose content leaves more than half the space between its first and last line blank looks unfinished.
+  if ((kind === 'deck' || kind === 'poster') && m.blankRows > 0.5) out.push({ page, check: 'half-empty', detail: `more than half of this page is empty (${Math.round(m.blankRows * 100)}%); enlarge the content or use a layout with more room` });
   // The last page of a report with a few lines only: a reader sees a nearly empty page. The fix is to move a block back
   // to the page before, or tighten that page, so this one is not left with a few lines.
   if (last && kind === 'report' && m.bodyBottom - m.top < 0.2) {
