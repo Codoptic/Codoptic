@@ -150,9 +150,14 @@ function describeSlots(layout: Layout): string {
 }
 
 /** Slots that a measurer found too big at their step: `extra` gives the step each one must use at least. */
-/** Repeated spaces, tabs and line breaks become one space, in every string of a slot: words, list items, figure labels, chart labels. */
+/**
+ * Repeated spaces and tabs become one space in every string of a slot. A line break is kept, so each line of a text slot stays on
+ * its own line (the text is then drawn with its breaks kept), and empty lines are dropped.
+ */
 export function squeezeSpaces<T>(value: T): T {
-  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim() as T;
+  if (typeof value === 'string') {
+    return value.split(/\r?\n/).map((line) => line.replace(/[ \t\f\v\u00a0]+/g, ' ').trim()).filter(Boolean).join('\n') as T;
+  }
   if (Array.isArray(value)) return value.map((v) => squeezeSpaces(v)) as T;
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, squeezeSpaces(v)])) as T;
   return value;
