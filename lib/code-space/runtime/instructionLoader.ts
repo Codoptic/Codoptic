@@ -5,6 +5,7 @@ import { redactSecretText } from '@/lib/security/secrets';
 import { isSecretFilePath, listAllProjectFilesFresh, safeReadTextFile } from './repoMap';
 import { scanProjectAgents } from './customAgents';
 import { scanProjectCommands } from './customCommands';
+import { scanProjectWorkflows } from './workflows/workflowFiles';
 import { scanProjectSkills } from './skillLoader';
 import { instructionHash, isWorkspaceTrusted } from './workspaceTrust';
 
@@ -53,6 +54,10 @@ export class InstructionLoader {
     // And its custom agents: an agent file is instructions for a helper, so changing one asks again.
     for (const agent of (await scanProjectAgents(root)).files) {
       loaded.push({ path: agent.path, precedence: 42, summary: agent.description, content: agent.content, kind: 'skill' });
+    }
+    // Saved workflows join it too: a workflow runs helpers that can change files, so changing one asks again.
+    for (const workflow of (await scanProjectWorkflows(root)).files) {
+      loaded.push({ path: workflow.path, precedence: 43, summary: workflow.description, content: workflow.content, kind: 'skill' });
     }
     // Nested AGENTS.md and CLAUDE.md files are read when the agent touches a file under their folder, and then obeyed in a
     // trusted workspace. They join the trust unit here, so adding or changing one asks again (QA pass 3 X-03). They are hash-only:
