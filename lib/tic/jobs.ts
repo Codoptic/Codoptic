@@ -34,6 +34,8 @@ export interface Job {
   trail: TrailStep[];
   /** What the person asked for, saved so the job can be started again after a restart. */
   request?: string;
+  /** Set when the job runs on the local model only, because the conversation held private data. A restart keeps that route. */
+  local?: boolean;
   /** True only when running again from the start changes nothing outside Tic. Set by the job that knows; false when unsure. */
   safe?: boolean;
   /** The id of the record this job watches, such as a research report, so a restart can read its outcome. */
@@ -57,6 +59,7 @@ export interface JobSpec {
   holds?: JobHold;
   request?: string;
   safe?: boolean;
+  local?: boolean;
   run: (run: JobRun) => Promise<JobOutcome>;
 }
 
@@ -136,6 +139,7 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
     trail: [],
     safe: spec.safe ?? false,
     ...(spec.request ? { request: spec.request } : {}),
+    ...(spec.local ? { local: true } : {}),
     ...(spec.thread ? { thread: spec.thread } : {}),
     ...(spec.channel ? { channel: spec.channel } : {}),
     ...(spec.holds ? { holds: spec.holds } : {}),

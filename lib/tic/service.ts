@@ -991,8 +991,9 @@ export async function startTic(): Promise<void> {
   // they had got to, and a Continue starts a safe one again (jobs.ts).
   const { liveResearch } = await import('./tools/work');
   const { researchOutcome, startResearchJob } = await import('./researchJob');
-  const researchPort = { start: (question: string) => liveResearch.start(question), running: (id: string) => liveResearch.running(id), record: (id: string) => liveResearch.record(id), stop: (id: string) => liveResearch.stop?.(id) };
-  registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) }));
+  const researchPort = { start: (question: string, options?: { local?: boolean }) => liveResearch.start(question, options), running: (id: string) => liveResearch.running(id), record: (id: string) => liveResearch.record(id), stop: (id: string) => liveResearch.stop?.(id) };
+  // A private job restarts on the local model only: a restart never sends its question to a cloud model.
+  registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}), ...(job.local ? { local: true } : {}) }));
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);

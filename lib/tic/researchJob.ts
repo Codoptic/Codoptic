@@ -8,7 +8,8 @@ import type { ReplyTo } from './types';
 
 /** The part of lib/research a job needs. Tests use a fake; the real port wraps start, record, running and stopRun. */
 export interface ResearchJobPort {
-  start(question: string): Promise<{ id: string }>;
+  /** `local` is set only for a private conversation: the report is then written by the model on this Mac, with web search off. */
+  start(question: string, options?: { local?: boolean }): Promise<{ id: string }>;
   running(id: string): Promise<boolean>;
   record(id: string): Promise<ResearchRecord | null>;
   stop(id: string): unknown;
@@ -22,6 +23,8 @@ export interface ResearchJobOptions {
   pollMs?: number;
   /** A report already started by lib/research: the job watches it instead of starting another. */
   researchId?: string;
+  /** Private conversation: the local model only. Kept on the job so a restart keeps the same route. */
+  local?: boolean;
 }
 
 const defaultSleep = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve) => {
@@ -63,10 +66,11 @@ export function startResearchJob(ticId: string, question: string, port: Research
     // Reading public sources again changes nothing outside Tic, so a restart may start it again on the person's Continue.
     request: question,
     safe: true,
+    ...(options.local ? { local: true } : {}),
     ...(options.channel ? { channel: options.channel } : {}),
     ...(options.thread ? { thread: options.thread } : {}),
     run: async (run) => {
-      const id = options.researchId ?? (await port.start(question)).id;
+      const id = options.researchId ?? (await port.start(question, options.local ? { local: true } : undefined)).id;
       await run.record(id);
       await run.progress(`Reading sources for report ${id}.`);
       while (await port.running(id)) {

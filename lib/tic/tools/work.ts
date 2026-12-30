@@ -24,8 +24,8 @@ export interface ProjectRef {
 }
 
 export interface ResearchPort {
-  /** Starts a web-only report in the background and returns its id at once. */
-  start(question: string): Promise<{ id: string }>;
+  /** Starts a report in the background and returns its id at once. Web-only, unless `local` (a private conversation: the local model, no web). */
+  start(question: string, options?: { local?: boolean }): Promise<{ id: string }>;
   record(id: string): Promise<ResearchRecord | null>;
   running(id: string): Promise<boolean>;
   /** Asks a running report to stop; what was found is kept. */
@@ -68,12 +68,22 @@ export const liveResearch: ResearchPort = {
     void import('@/lib/research/runs').then(({ stopRun }) => stopRun(id));
     return true;
   },
-  async start(question) {
-    const [{ startResearch }, { liveSearchAndRead, modelFromSession }, { cloudSession }] = await Promise.all([
+  async start(question, options) {
+    const [{ startResearch }, { liveSearchAndRead, modelFromSession }, { cloudSession, localSession, NoLocalModel }] = await Promise.all([
       import('@/lib/research/runs'),
       import('@/lib/research/model'),
       import('@/lib/tic/model'),
     ]);
+    if (options?.local) {
+      // Private words stay on this Mac: the local model writes the report, and no search query goes out.
+      const session = await localSession();
+      if (!session) throw new NoLocalModel();
+      const refused = async () => { throw new Error('Web search is off for a private question.'); };
+      const deps = { model: (label: ModelLabel, system: string, user: string, signal?: AbortSignal) => modelFromSession(session)(label, system, user, signal), search: refused, read: refused };
+      const handle = startResearch({ question, deps, web: false, folders: [] });
+      handle.done.catch(() => undefined);
+      return { id: handle.id };
+    }
     const deps = {
       // The key is read when a step runs, not when the tool is called.
       model: (label: ModelLabel, system: string, user: string, signal?: AbortSignal) => modelFromSession(cloudSession())(label, system, user, signal),
@@ -303,16 +313,21 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
         try {
           const question = text(input.question, 2_000);
           if (!question) return failed('Give the question to research.');
+          // A private conversation is researched on the local model only, with no web search (decided 30 Dec 2026).
+          const local = context.private === true;
           // The report is started as before; it is then a job, so it runs beside the chat and can be asked about or stopped by name.
-          const { id } = await research.start(question);
+          const { id } = await research.start(question, local ? { local: true } : undefined);
           const job = await startResearchJob(context.ticId, question, {
             start: async () => ({ id }),
             running: (reportId) => research.running(reportId),
             record: (reportId) => research.record(reportId),
             stop: (reportId) => research.stop?.(reportId),
-          }, { researchId: id });
+          }, { researchId: id, ...(local ? { local: true } : {}) });
+          if (local) return { text: `Started research ${id} on this Mac, with the local model only and no web search, as “${job.name}”. Ask how far it is, or read it with research_report.` };
           return { text: `Started research ${id} on the web as “${job.name}”. It runs beside our chat. Ask how far it is, or read it with research_report.` };
         } catch (error) {
+          const { NoLocalModel } = await import('../model');
+          if (error instanceof NoLocalModel) return { text: `${error.message} I can research the public version without the private parts instead, if you give me that question without them.` };
           return problem(error);
         }
       },
