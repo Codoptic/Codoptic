@@ -104,6 +104,7 @@ import { declareWork, markRequirement } from './tools/workTools';
 import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview, sessionMove, sessionRename, worktreeCreate, worktreeEnter, worktreeLeave, worktreeRemove } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
 import { signInAfterCall } from './mcp/appNotices';
+import { suggestApp } from './mcp/suggestApp';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
@@ -631,6 +632,8 @@ export class ToolExecutor implements ToolHost {
           };
         case 'tool_search':
           return toolSearch(this, call, ctx);
+        case 'suggest_app':
+          return await suggestApp(ctx, typeof call.input.need === 'string' ? call.input.need : '');
         default:
           if (FREE_ROUTER_TOOL_NAMES.has(call.name))
             return await executeFreeRouterTool(call, ctx, this.freeRouterHost);
