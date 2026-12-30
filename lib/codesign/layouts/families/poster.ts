@@ -1,7 +1,7 @@
 /** Posters: 1080 by 1528, a tall print-style board with a strong title and one clear call to action. */
 import { colour, group, px, stack, words } from '../build';
 import type { BuildCtx } from '../types';
-import { bar, body, col, defineLayout, footer, line, root } from './common';
+import { bar, body, col, defineLayout, footer, line, root, withStyle } from './common';
 
 const button = (c: BuildCtx, name: string) => {
   const text = c.text(name, 'lead', { colour: colour('on-accent') });
@@ -121,14 +121,14 @@ export const POSTER_LAYOUTS = [
     ],
     build(c) {
       const picture = c.picture('picture', { id: 'picture', position: 'center 40%' });
-      const top = picture ? group('visual', { height: px(c.size.h * 0.58), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined;
+      const top = picture ? group('visual', { height: px(c.size.h * 0.52), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined;
       return root(c, [
         top,
         body('text', [
           c.text('title', 'heading'),
           c.text('lead', 'lead', { colour: colour('muted') }),
         ], { 'justify-content': 'center', gap: px(24) }),
-        footer('foot', button(c, 'cta'), undefined),
+        withStyle(footer('foot', button(c, 'cta'), undefined), { 'padding-bottom': px(c.size.margin) }),
       ], { pad: [0, c.size.margin], justify: 'space-between', gap: c.size.gutter });
     },
   }),
