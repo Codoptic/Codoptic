@@ -1,6 +1,6 @@
 /** The chips in the message box: adding, editing, removing, the cap, and what survives a reload with the draft. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { POINT_CHIPS_MAX, addChip, loadPointed, removeChip, savePointed, updateNote } from '../chips';
+import { POINT_CHIPS_MAX, addChip, loadPointed, removeChip, savePointed, splitForSteer, updateNote } from '../chips';
 import type { Pointed } from '../format';
 
 const pick = (id: string, note = 'x'): Pointed => ({
@@ -56,5 +56,19 @@ describe('surviving a reload with the draft', () => {
     } finally {
       Storage.prototype.setItem = original;
     }
+  });
+});
+
+describe('send now while a run works', () => {
+  it('carries the words of the points without a picture, and keeps the points with one for the next message', () => {
+    const withPicture = { ...pick('pic'), picture: { mediaType: 'image/jpeg' as const, data: '/9j/AA==' } };
+    const { now, later } = splitForSteer([pick('words', 'bigger'), withPicture]);
+    expect(now.map((p) => p.id)).toEqual(['words']);
+    expect(later.map((p) => p.id)).toEqual(['pic']);
+  });
+
+  it('keeps every point when all of them have pictures, so none is sent without its picture', () => {
+    const withPicture = { ...pick('pic'), picture: { mediaType: 'image/jpeg' as const, data: '/9j/AA==' } };
+    expect(splitForSteer([withPicture])).toEqual({ now: [], later: [withPicture] });
   });
 });

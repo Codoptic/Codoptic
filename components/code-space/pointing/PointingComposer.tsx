@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { IconButton } from '@/components/ui';
 import { PICTURE_MAX_COUNT } from '@/lib/code-space/images/pictures';
 import { NO_ADDRESS_MESSAGE, POINT_NOTE_MAX, pointedImages, withPointed, type Pointed } from '@/lib/code-space/pointing/format';
-import { addChip, loadPointed, removeChip, savePointed, updateNote } from '@/lib/code-space/pointing/chips';
+import { addChip, loadPointed, removeChip, savePointed, splitForSteer, updateNote } from '@/lib/code-space/pointing/chips';
 
 /** The line when no tab is shared, as the server words it (kept here for the offer). */
 const NO_TAB_NOTICE = 'Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab.';
@@ -109,6 +109,11 @@ export function usePointingDraft(sessionId: string | undefined) {
     images: (attached = 0) => pointedImages(items, PICTURE_MAX_COUNT - attached),
     /** The message with the points after it, as it is sent. */
     text: (message: string) => withPointed(message, items),
+    /** Send now: the message with the points that can go as words, and those that wait for the next message with a picture. */
+    steerText: (message: string) => withPointed(message, splitForSteer(items).now),
+    clearSteered: () => setItems((now) => splitForSteer(now).later),
+    /** Whether some points wait for the next message because they have a picture a steer cannot carry. */
+    waitingPictures: items.some((p) => p.picture),
   };
 }
 

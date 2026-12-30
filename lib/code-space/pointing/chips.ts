@@ -14,6 +14,14 @@ export function addChip(items: Pointed[], pick: Pointed): { items: Pointed[]; fu
 export const updateNote = (items: Pointed[], id: string, note: string): Pointed[] =>
   items.map((p) => (p.id === id ? { ...p, note: note.slice(0, POINT_NOTE_MAX) } : p));
 
+/**
+ * "Send now" goes to the running agent as text only: a steer cannot carry a picture. Points with a picture therefore stay in the
+ * box, with their words and picture, for the next message; the rest go now as words.
+ */
+export function splitForSteer(items: Pointed[]): { now: Pointed[]; later: Pointed[] } {
+  return { now: items.filter((p) => !p.picture), later: items.filter((p) => p.picture) };
+}
+
 export const removeChip = (items: Pointed[], id: string): Pointed[] => items.filter((p) => p.id !== id);
 
 const keyOf = (sessionId: string) => `codoptic.pointed.${sessionId || 'new'}`;
