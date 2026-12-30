@@ -416,3 +416,32 @@ describe('code_status and list_projects', () => {
     expect(result.private).toBe(true);
   });
 });
+
+describe('several files in one write', () => {
+  it('writes them all and names each', async () => {
+    const files = Array.from({ length: 30 }, (_, index) => ({ path: `many/ledger-${index + 1}.txt`, content: `Total: ${index}` }));
+    const result = await run(tools().file_write!, { files });
+    expect(result.failed).toBeFalsy();
+    expect(result.text).toContain('30 of 30 files saved.');
+    expect((await run(tools().file_read!, { path: 'many/ledger-30.txt' })).text).toContain('Total: 29');
+  });
+
+  it('saves the good ones and says which were not saved and why', async () => {
+    const result = await run(tools().file_write!, { files: [{ path: 'ok.txt', content: 'x' }, { path: '../out.txt', content: 'x' }, { path: 'empty.txt' }] });
+    expect(result.failed).toBe(true);
+    expect(result.text).toContain('1 of 3 files saved.');
+    expect(result.text).toContain('../out.txt:');
+    expect(result.text).toContain('empty.txt:');
+  });
+
+  it('refuses a list that is too long, and shows every name before it writes', async () => {
+    const files = Array.from({ length: 41 }, (_, index) => ({ path: `f${index}.txt`, content: 'x' }));
+    expect((await run(tools().file_write!, { files })).failed).toBe(true);
+    expect(tools().file_write!.describe!({ files: files.slice(0, 2) })).toMatchObject({ target: 'f0.txt, f1.txt' });
+  });
+
+  it('reads a list sent as text', async () => {
+    const result = await run(tools().file_write!, { files: JSON.stringify([{ path: 'a.txt', content: '1' }, { path: 'b.txt', content: '2' }]) });
+    expect(result.text).toContain('2 of 2 files saved.');
+  });
+});

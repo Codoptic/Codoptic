@@ -93,3 +93,15 @@ describe('a goal reads the real error of a turn', () => {
     expect(goalOutcomeWords(state)).not.toContain('did not finish');
   });
 });
+
+describe('a model that goes missing for a while', () => {
+  const missing = () => Object.assign(new Error('No key can call the model: every account answered 404.'), { status: 404, code: 'model_not_entitled' });
+
+  it('is waited out, at most five minutes at a time, and the goal goes on', async () => {
+    const set = deps({ turns: [...Array.from({ length: 12 }, missing), { text: 'Saved.', evidence: 'The file was read back.' }] });
+    const state = await runGoal(start(), set.deps, new AbortController().signal);
+    expect(state.ended).toBe('met');
+    expect(set.sleeps).toHaveLength(12);
+    expect(Math.max(...set.sleeps)).toBe(5 * 60_000);
+  });
+});

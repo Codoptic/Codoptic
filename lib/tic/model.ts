@@ -8,7 +8,7 @@ import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { getProviderDefaultModel, getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { detectServers } from '@/lib/local-models/probe';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
-import { defaultIsRetryable } from '@/lib/agent/providers/retry';
+import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/retry';
 import type { TicModel } from './loop';
 import { TIC_USAGE_PROJECT } from './types';
 
@@ -63,13 +63,20 @@ const RETRY_WAIT_MS = 1_500;
 
 export function ticModel({ local, cloud, onDelta, onRetry }: ModelChoice): TicModel {
   return async (messages, tools, facts, signal): Promise<AssistantTurn> => {
-    const session = facts.private ? await local() : cloud(backgroundTurn.getStore() === true);
+    let session = facts.private ? await local() : cloud(backgroundTurn.getStore() === true);
     // Checked here too, not only where the session is found: private words never leave this Mac.
     if (!session || (facts.private && !LOOPBACK.test(session.endpoint ?? ''))) throw new NoLocalModel();
     for (let attempt = 0; ; attempt++) {
       try {
         return await streamReply(session, messages, tools, signal, onDelta);
       } catch (err) {
+        // The fast model cannot be had just now: the main one does the background work. A private turn never comes here.
+        const main = facts.private || signal?.aborted || providerFailureKind(err) !== 'model_missing' ? null : cloud(false);
+        if (main && main.model !== session.model) {
+          session = main;
+          onRetry?.();
+          continue;
+        }
         // A reply that broke off after its first words is asked again; the words it had written are taken off the screen.
         if (signal?.aborted || attempt >= MAX_REPLY_RETRIES || !defaultIsRetryable(err)) throw err;
         onRetry?.();

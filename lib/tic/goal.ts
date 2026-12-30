@@ -7,6 +7,7 @@
  */
 import { isOutage, type GoalVerdict } from '@/lib/code-space/runtime/goalJudge';
 import type { ProviderSession } from '@/lib/agent/providers';
+import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { shared } from './shared';
 import { explainFailure } from './plainWords';
 import { routeQuestion, type DecidedQuestion } from './goalQuestions';
@@ -129,6 +130,10 @@ export function resumeGoalState(saved: GoalState): GoalState {
  * Runs the goal until it is met, runs out of time or turns, is stopped, fails, or waits for the person's answer. Every turn and
  * check is saved, so a restart has what was done. Met needs the check to pass AND something shown this turn.
  */
+/** A free model goes missing for minutes at a time and comes back, so a goal waits for it, and asks again at least this often. */
+const MISSING_MAX_MS = 5 * 60_000;
+const isMissing = (error: unknown) => providerFailureKind(error) === 'model_missing';
+
 export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSignal): Promise<GoalState> {
   const state: GoalState = { ...start, ended: undefined };
   const turnBudget = () => state.turnBudget ?? deps.maxTurns;
@@ -142,8 +147,8 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     await deps.save({ ...state });
     return state;
   };
-  const waitOut = async (): Promise<void> => {
-    const ms = Math.min(BACKOFF_START_MS * 2 ** waits, BACKOFF_MAX_MS);
+  const waitOut = async (error: unknown): Promise<void> => {
+    const ms = Math.min(BACKOFF_START_MS * 2 ** waits, isMissing(error) ? MISSING_MAX_MS : BACKOFF_MAX_MS);
     waits += 1;
     state.waitingUntil = deps.now() + ms;
     await deps.save({ ...state });
@@ -203,7 +208,7 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     } catch (error) {
       if (signal.aborted) return end('stopped');
       // A rate limit or outage waits and tries again. The turn still counts as in progress, so the retry is told what may have been cut off.
-      if (isOutage(error)) { await waitOut(); continue; }
+      if (isOutage(error) || isMissing(error)) { await waitOut(error); continue; }
       if (isNoLocalModel(error)) { await modelWait(); continue; }
       return end('failed', reasonOf(error));
     }
@@ -244,7 +249,7 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
           break;
         } catch (error) {
           if (signal.aborted) return end('stopped');
-          if (isOutage(error)) { await waitOut(); continue; }
+          if (isOutage(error) || isMissing(error)) { await waitOut(error); continue; }
           if (isNoLocalModel(error)) { await modelWait(); continue; }
           return end('failed', reasonOf(error));
         }

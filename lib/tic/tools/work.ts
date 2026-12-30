@@ -51,6 +51,8 @@ export interface WorkDeps {
 
 const FILE_MAX_BYTES = 1_000_000;
 const WRITE_MAX_CHARS = 1_000_000;
+/** Files in one write. One file a call made 120 small files cost 120 replies (trial, 31 Dec 2026). */
+const WRITE_MAX_FILES = 40;
 const TEXT_MAX_CHARS = 20_000;
 const LIST_MAX = 300;
 const PART_CHARS = 9_000;
@@ -235,6 +237,18 @@ export function fileArgs(input: Record<string, unknown>): Record<string, unknown
   return { ...input, ...(named !== undefined ? { path: named } : {}), ...(body !== undefined ? { content: body } : {}) };
 }
 
+/** The files a write asks for: the list, or the one file named by path and content. */
+export function filesToWrite(input: Record<string, unknown>): Record<string, unknown>[] {
+  let list = input.files;
+  // Some models send the list as a string of JSON.
+  if (typeof list === 'string') {
+    try { list = JSON.parse(list); } catch { list = undefined; }
+  }
+  if (Array.isArray(list) && list.length) return list.map((item) => (item && typeof item === 'object' ? fileArgs(item as Record<string, unknown>) : {}));
+  const one = fileArgs(input);
+  return one.path === undefined && one.content === undefined ? [] : [one];
+}
+
 const SECRET_REFUSAL = 'That looks like a file with passwords or keys in it, so Tic will not read it.';
 
 /** Files in Tic's folder, plus reads elsewhere, research and the coding agent. */
@@ -247,6 +261,28 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
     const wanted = name.trim().toLowerCase();
     const projects = await code.projects();
     return projects.find((project) => project.name.toLowerCase() === wanted) ?? projects.find((project) => project.rootPath === name.trim());
+  };
+
+  /** Writes one file inside the Tic folder, with its old copy kept. */
+  const writeTicFile = async (input: Record<string, unknown>, context?: ToolContext): Promise<ToolOutcome> => {
+    try {
+      const where = await locate(folder, input.path);
+      if (!where.ok) return failed(where.why);
+      if (input.content === undefined) return failed('Give the whole text of the file in content, as one string.');
+      if (typeof input.content !== 'string' || input.content.length > WRITE_MAX_CHARS) return failed(`Content must be text of at most ${WRITE_MAX_CHARS} characters.`);
+      const { full, parts } = where.value;
+      const existing = await lstat(full).catch(() => null);
+      if (existing?.isSymbolicLink()) return failed('That name is a link. Tic does not write through links.');
+      if (existing && !existing.isFile()) return failed('That name is a folder, so Tic cannot write it.');
+      let kept: string | null = null;
+      if (existing) kept = await keepVersion(folder, parts, full, context?.ticId, context?.private === true);
+      await ensureTicFolder(context?.ticId, folder, path.dirname(full), context?.private === true);
+      await writeFileAtomic(full, input.content, 0o600);
+      if (context?.ticId) await markMadeFile(context.ticId, full, { private: context.private === true });
+      return { text: `Saved ${parts.join('/')}.${kept ? ` The old copy is kept at ${kept}.` : ''}` };
+    } catch (error) {
+      return problem(error);
+    }
   };
 
   /** Reads one file inside the Tic folder. Used by file_read, and by read_file_elsewhere when its path is inside the folder. */
@@ -315,31 +351,39 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
       run: (input, context) => readTicFile(input, context),
     },
     {
-      spec: spec('file_write', 'Write a file in Tic\'s own folder. An old copy of the file is kept under .versions first.', {
+      spec: spec('file_write', `Write files in Tic's own folder: one with path and content, or up to ${WRITE_MAX_FILES} at once with files. When several files are to be written, write them together. An old copy of a file is kept under .versions first.`, {
         path: prop('The file inside the Tic folder. Folders are made as needed.'),
         content: prop('The whole new content of the file.'),
-      }, ['path', 'content']),
-      describe: (input) => ({ kind: 'change', target: text(input.path), preview: `Write ${text(input.path)} in your Tic folder (${String(input.content ?? '').length} characters). Any old copy is kept.` }),
-      async run(raw, context) {
-        const input = fileArgs(raw);
-        try {
-          const where = await locate(folder, input.path);
-          if (!where.ok) return failed(where.why);
-          if (input.content === undefined) return failed('Give the whole text of the file in content, as one string.');
-          if (typeof input.content !== 'string' || input.content.length > WRITE_MAX_CHARS) return failed(`Content must be text of at most ${WRITE_MAX_CHARS} characters.`);
-          const { full, parts } = where.value;
-          const existing = await lstat(full).catch(() => null);
-          if (existing?.isSymbolicLink()) return failed('That name is a link. Tic does not write through links.');
-          if (existing && !existing.isFile()) return failed('That name is a folder, so Tic cannot write it.');
-          let kept: string | null = null;
-          if (existing) kept = await keepVersion(folder, parts, full, context?.ticId, context?.private === true);
-          await ensureTicFolder(context?.ticId, folder, path.dirname(full), context?.private === true);
-          await writeFileAtomic(full, input.content, 0o600);
-          if (context?.ticId) await markMadeFile(context.ticId, full, { private: context.private === true });
-          return { text: `Saved ${parts.join('/')}.${kept ? ` The old copy is kept at ${kept}.` : ''}` };
-        } catch (error) {
-          return problem(error);
+        files: {
+          type: 'array',
+          maxItems: WRITE_MAX_FILES,
+          description: 'Several files in one call, in place of path and content.',
+          items: { type: 'object', properties: { path: prop('The file inside the Tic folder.'), content: prop('Its whole content.') }, required: ['path', 'content'] },
+        },
+      }),
+      describe: (raw) => {
+        const files = filesToWrite(raw);
+        if (files.length < 2) {
+          const input = files[0] ?? fileArgs(raw);
+          return { kind: 'change', target: text(input.path), preview: `Write ${text(input.path)} in your Tic folder (${String(input.content ?? '').length} characters). Any old copy is kept.` };
         }
+        const names = files.map((file) => text(file.path));
+        return { kind: 'change', target: names.join(', '), preview: `Write ${files.length} files in your Tic folder: ${names.join(', ')}. Any old copies are kept.` };
+      },
+      async run(raw, context) {
+        const files = filesToWrite(raw);
+        if (files.length > WRITE_MAX_FILES) return failed(`Write at most ${WRITE_MAX_FILES} files in one call.`);
+        if (files.length === 0) return failed('Give path and content, or files as a list of { path, content }.');
+        if (files.length === 1) return writeTicFile(files[0]!, context);
+        const saved: string[] = [];
+        const problems: string[] = [];
+        for (const file of files) {
+          const outcome = await writeTicFile(file, context);
+          if (outcome.failed) problems.push(`${text(file.path) || 'a file with no path'}: ${outcome.text}`);
+          else saved.push(outcome.text);
+        }
+        const words = [saved.length ? `${saved.length} of ${files.length} files saved.\n${saved.join('\n')}` : '', problems.length ? `Not saved:\n${problems.join('\n')}` : ''].filter(Boolean).join('\n');
+        return problems.length ? failed(words) : { text: words };
       },
     },
     {
