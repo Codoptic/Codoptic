@@ -4,9 +4,10 @@
  * name that already exists fails, so an existing file is never replaced. A step that cannot be done is undone where
  * needed, recorded as skipped with its reason, and the run goes on.
  */
-import { createReadStream, createWriteStream } from 'node:fs';
-import { open, link, lstat, mkdir, readdir, rename, rmdir, unlink } from 'node:fs/promises';
-import { pipeline } from 'node:stream/promises';
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { link, lstat, mkdir, readdir, rename, rmdir, unlink } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import path from 'node:path';
 import { appendEntry, newRunId, lastRunId, linkPlanToRun, loadPlan, readEntries, readMeta, runOfPlan, setLastRun, writeMeta, type JournalEntry, type RunMeta } from './journal';
 import { RECENT_MS, type Plan, type PlannedMove, type Skipped } from './plan';
@@ -63,10 +64,28 @@ const stampOf = (info: { size: number; mtimeMs: number }): Stamp => ({ size: inf
 /** A name this call created: its inode, so only that very file is ever taken back. */
 type Owned = { ino: number };
 
+const execFileAsync = promisify(execFile);
+
+/** What a file looked like when it was last looked at: its inode, size and times. */
+type Seen = { ino: number; size: number; mtimeMs: number; ctimeMs: number };
+const seenOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): Seen => ({ ino: info.ino, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs });
+
+/**
+ * The last look before an original is removed: true only when the name still holds the very file that was seen, unchanged.
+ * A save during a long compare changes the modified and changed times, so it is caught here.
+ */
+async function unchanged(file: string, seen: Seen | undefined): Promise<boolean> {
+  if (!seen) return false;
+  const info = await lstat(file).catch(() => null);
+  return !!info && info.ino === seen.ino && info.size === seen.size && info.mtimeMs === seen.mtimeMs && info.ctimeMs === seen.ctimeMs;
+}
+
 /** Removes a name only when it is still the file this call created. Never removes anything else. */
 async function removeOwn(file: string, owned: Owned): Promise<boolean> {
   const info = await lstat(file).catch(() => null);
   if (!info || info.ino !== owned.ino || !info.isFile()) return false;
+  // A copy made by cp -p can carry the original's lock. The file is ours (same inode), so the lock comes off before it goes.
+  if (process.platform === 'darwin') await execFileAsync('/usr/bin/chflags', ['nouchg', file]).catch(() => undefined);
   return unlink(file).then(() => true, () => false);
 }
 
@@ -83,17 +102,36 @@ async function addName(from: string, to: string, copyOnly: boolean, claim: { own
   } catch (error) {
     const code = codeOf(error);
     if (!NO_LINK.has(code)) throw error;
-    const before = await lstat(from);
-    const fh = await open(to, 'wx');
-    claim.owned = { ino: (await fh.stat()).ino };
+    await copyNamed(from, to, claim);
+  }
+}
+
+/**
+ * Copies a file with `cp -p`, which keeps its permissions, dates and extended attributes (Finder tags, comments, resource forks).
+ * The copy is made under a temporary name beside the destination, and that name is then taken with a hard link, which refuses to
+ * replace anything. So a half copy never sits under the final name, and a name somebody else took is never overwritten.
+ */
+async function copyNamed(from: string, to: string, claim: { owned?: Owned }): Promise<void> {
+  const before = await lstat(from);
+  const temp = path.join(path.dirname(to), `.tic-copy-${randomBytes(6).toString('hex')}`);
+  let tempIno: number | undefined;
+  let linked = false;
+  try {
     try {
-      await pipeline(createReadStream(from), createWriteStream(to, { fd: fh.fd, autoClose: false }));
-      await fh.utimes(before.atime, before.mtime);
-    } finally {
-      await fh.close();
+      await execFileAsync('/bin/cp', ['-p', from, temp]);
+    } catch (error) {
+      await unlink(temp).catch(() => undefined);
+      throw new Error(`The copy could not be made (${codeOf(error)}), so the original was kept.`);
     }
-    const copied = await lstat(to);
-    if (copied.size !== before.size) throw new Error('The copy did not match the file, so the original was kept.');
+    const made = await lstat(temp);
+    tempIno = made.ino;
+    if (made.size !== before.size) throw new Error('The copy did not match the file, so the original was kept.');
+    await link(temp, to);
+    linked = true;
+    claim.owned = { ino: made.ino };
+  } finally {
+    if (tempIno !== undefined) await removeOwn(temp, { ino: tempIno });
+    if (!linked) claim.owned = undefined;
   }
 }
 
@@ -231,15 +269,30 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
       let stamp: Stamp | undefined;
       if (!move.isDir) {
         stamp = stampOf(await lstat(dst));
+        const srcSeen = await lstat(src).then(seenOf, () => undefined);
         await hook(() => hooks.beforeCompare?.(index, dst));
         // The copy must match the original before the original goes. Only the copy Tic made is taken back, by its inode.
-        if (!(await sameContent(src, dst).catch(() => false))) {
+        const same = await sameContent(src, dst).catch(() => false);
+        if (same && !(await unchanged(src, srcSeen))) {
+          await dropFolders(plan.root, made);
+          const undone = own ? await removeOwn(dst, own) : false;
+          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+          continue;
+        }
+        if (!same) {
           const undone = own ? await removeOwn(dst, own) : false;
           await dropFolders(plan.root, made);
           await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'The copy did not match the file, so the original was kept.' : 'The copy did not match the file, and Tic could not take the copy back. Check the new file and delete it if it is not wanted.' });
           continue;
         }
         await hook(() => hooks.afterLink?.(index));
+        // The last look before the original goes: anything saved since the look above is kept, and the copy is taken back.
+        if (!(await unchanged(src, srcSeen))) {
+          const undone = own ? await removeOwn(dst, own) : false;
+          await dropFolders(plan.root, made);
+          await appendEntry(runId, { t: 'skip', i: index, name: move.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+          continue;
+        }
         try {
           await unlink(src);
         } catch (error) {
@@ -333,14 +386,24 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
       // The step never reached the new name: it is made now.
       const made = await tryName(src, dst, false);
       if (made.ok) {
-        const info = await lstat(dst);
-        if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
-        // The original could not go, so both names hold the file: recorded as it is, and nothing more is removed.
-        else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is made, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
+        // The copy just made is compared with the original, and the original is looked at again right before it goes.
+        const srcSeen = await lstat(src).then(seenOf, () => undefined);
+        const copied = await sameContent(src, dst).catch(() => false);
+        if (!copied || !(await unchanged(src, srcSeen))) {
+          const undone = made.owned ? await removeOwn(dst, made.owned) : false;
+          await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: undone ? 'Changed while it was being copied, so it stays where it is.' : 'Changed while it was being copied, and Tic could not take its copy back. Check the new file and delete it if it is not wanted.' });
+        } else {
+          const info = await lstat(dst);
+          if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
+          // The original could not go, so both names hold the file: recorded as it is, and nothing more is removed.
+          else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is made, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
+        }
       } else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `macOS would not let Tic move it (${made.code}), so it stays where it is.` });
     } else if (srcMatches && dstMatches) {
       // Both names hold the same file: the copy is complete, so the old name goes.
-      if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
+      if (!(await unchanged(src, srcInfo ? seenOf(srcInfo) : undefined))) {
+        await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed during an interrupted run, so both names are left as they are: check them before you delete anything.' });
+      } else if (await unlink(src).then(() => true, () => false)) await appendEntry(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
       else await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is complete, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
     } else {
       await appendEntry(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
@@ -460,11 +523,11 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       const back = await tryName(dst, src, false);
       if (!back.ok) throw Object.assign(new Error('copy'), { code: back.code });
       copyOwned = back.owned;
+      // Looked at after the new name is made (which itself changes the inode's times), then again right before the moved file goes.
+      const dstSeen = await lstat(dst).then(seenOf, () => undefined);
       if (!(await sameContent(dst, src).catch(() => false))) throw new Error('The copy did not match the file.');
       try {
-        // Only the moved file as it was checked is removed: a file that has changed since is left alone.
-        const again = await lstat(dst).catch(() => null);
-        if (!again || again.ino !== info.ino) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
+        if (!(await unchanged(dst, dstSeen))) throw Object.assign(new Error('changed'), { code: 'CHANGED' });
         await unlink(dst);
       } catch (error) {
         throw Object.assign(new Error('locked'), { code: codeOf(error), cleanup: true });
@@ -476,7 +539,8 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       const err = error as Error & { code?: string; cleanup?: boolean };
       // Our own new copy is taken back, so nothing is left in two places; the original stays where it is.
       if (copyOwned) await removeOwn(src, copyOwned);
-      kept.push({ name: entry.from, why: err.cleanup ? `macOS would not let Tic remove the copy it made (${err.code}), so the file stays where it is.` : `Could not be put back (${err.code ?? err.message}), so it stays where it is.` });
+      const why = err.cleanup ? `macOS would not let Tic remove the copy it made (${err.code}), so the file stays where it is.` : err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : `Could not be put back (${err.code ?? err.message}), so it stays where it is.`;
+      kept.push({ name: entry.from, why });
     }
   }
 

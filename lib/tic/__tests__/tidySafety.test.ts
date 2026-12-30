@@ -2,7 +2,7 @@
  * Safety tests for the tidy-up: a name that appears where Tic is about to move a file keeps its bytes, and the original stays.
  * Everything is in a temporary home with made-up files.
  */
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -106,5 +106,48 @@ describe('a step that goes wrong is recorded, and the run ends', () => {
     expect(report.skipped.length).toBeGreaterThan(0);
     const meta = await import('../tidy/journal').then((mod) => mod.readMeta(report.runId));
     expect(meta?.status).not.toBe('applying');
+  });
+});
+
+describe('a save to the original between the compare and the unlink is kept', () => {
+  for (const copyOnly of [false, true]) {
+    it(`keeps the saved bytes and takes back the copy (${copyOnly ? 'copy' : 'link'} route)`, async () => {
+      const { id, src } = await planOne('Invoice 3.pdf', 'the original invoice');
+      const report = await applyPlan(id, {
+        copyOnly,
+        afterLink: async () => {
+          await writeFile(src, 'SAVED WHILE THE MOVE WAS RUNNING');
+        },
+      });
+      expect(await readFile(src, 'utf8')).toBe('SAVED WHILE THE MOVE WAS RUNNING');
+      expect(report.moved).toBe(0);
+      expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/Changed while it was being copied, so it stays where it is/);
+      const names = await readdir(downloads);
+      expect(names.filter((name) => name.includes('Invoice 3'))).toEqual(['Invoice 3.pdf']);
+    });
+  }
+});
+
+describe.skipIf(process.platform !== 'darwin')('a copy keeps what the file has', () => {
+  it('keeps the permissions, the dates and the extended attributes, and leaves no half copy', async () => {
+    const { execFile } = await import('node:child_process');
+    const { promisify } = await import('node:util');
+    const run = promisify(execFile);
+    const { id, src } = await planOne('Invoice 4.pdf', 'copied with its tags');
+    await chmod(src, 0o640);
+    await run('xattr', ['-w', 'com.codoptic.test', 'kept', src]);
+    const plan = await loadPlan(id);
+    const move = plan!.moves[0]!;
+    const dst = move.toAbsolute ?? path.join(plan!.root, move.to);
+    const before = await lstat(src);
+    const report = await applyPlan(id, { copyOnly: true });
+    expect(report.moved).toBe(1);
+    const after = await lstat(dst);
+    expect(after.mode & 0o777).toBe(0o640);
+    expect(after.mtimeMs).toBe(before.mtimeMs);
+    const { stdout } = await run('xattr', ['-p', 'com.codoptic.test', dst]);
+    expect(stdout.trim()).toBe('kept');
+    const folderNames = await readdir(path.dirname(dst));
+    expect(folderNames.filter((name) => name.startsWith('.tic-copy-'))).toEqual([]);
   });
 });

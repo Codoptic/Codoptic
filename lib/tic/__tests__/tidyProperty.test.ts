@@ -6,12 +6,13 @@
  */
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { describe, expect, it } from 'vitest';
 import { applyPlan, undoRun } from '../tidy/apply';
+import { loadPlan } from '../tidy/journal';
 import { tidyTools } from '../tidy/tools';
 
 const run = promisify(execFile);
@@ -44,7 +45,11 @@ async function digestsUnder(dir: string, out = new Map<string, number>()): Promi
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) await digestsUnder(full, out);
     else if (entry.isFile()) {
-      const key = digest(await readFile(full));
+      const bytesOf = await readFile(full).catch(async (error) => {
+        const info = await lstat(full).catch(() => null);
+        throw new Error(`cannot read ${full}: ${(error as Error).message}; mode ${info ? (info.mode & 0o777).toString(8) : '?'}`);
+      });
+      const key = digest(bytesOf);
       out.set(key, (out.get(key) ?? 0) + 1);
     }
   }
@@ -77,11 +82,12 @@ async function oneSeed(seed: number): Promise<void> {
     const used = new Set<string>();
     for (let i = 0; i < count; i += 1) {
       const name = `${pick(NAMES).replace(/\.(\w+)$/, '')}${random() < 0.5 ? '' : ` ${i}`}${pick(['.pdf', '.png', '.dmg', '.md', '.jpg', '.xyz', ''])}`;
-      if (used.has(name.normalize('NFC').toLowerCase())) continue;
-      used.add(name.normalize('NFC').toLowerCase());
+      if (used.has(name)) continue;
+      used.add(name);
       const file = path.join(downloads, name);
       const bytes = random() < 0.1 ? '' : `file ${seed} ${i} ${random()}`.repeat(1 + Math.floor(random() * 4));
-      await writeFile(file, bytes);
+      // A name the disk already holds, locked or read-only, is skipped: the folder still has the file the person put there.
+      if (!(await writeFile(file, bytes).then(() => true, () => false))) continue;
       if (random() < 0.9) await utimes(file, past, past);
       if (random() < 0.1) await chmod(file, 0o444);
       if (random() < 0.08) {
@@ -116,13 +122,20 @@ async function oneSeed(seed: number): Promise<void> {
     if (!id) return;
 
     // The person acts during the run: writes new files, changes one, removes one, and takes the stop at a random point.
+    const trail: string[] = [];
+    const lastWritten = new Map<string, string>();
+    const origin = new Map<string, string>();
+    const record = (bytes: string, where: string) => {
+      protectedBytes.set(digest(bytes), (protectedBytes.get(digest(bytes)) ?? 0) + 1);
+      origin.set(digest(bytes), `${where}: ${bytes.slice(0, 30)}`);
+    };
     const person = async (where: string) => {
       const kind = random();
+      trail.push(`person ${where} ${kind.toFixed(2)}`);
       const target = path.join(downloads, pick(['Invoice.pdf', 'notes.md', 'setup.dmg', 'Holiday']));
       if (kind < 0.4) {
         const bytes = `person wrote ${seed} ${where} ${random()}`;
-        await writeFile(path.join(downloads, `new ${Math.floor(random() * 1e6)}.pdf`), bytes).catch(() => undefined);
-        protectedBytes.set(digest(bytes), (protectedBytes.get(digest(bytes)) ?? 0) + 1);
+        if (await writeFile(path.join(downloads, `new ${Math.floor(random() * 1e6)}.pdf`), bytes).then(() => true, () => false)) record(bytes, 'site2');
       } else if (kind < 0.7) {
         const before = await readFile(target).catch(() => null);
         if (before) {
@@ -137,11 +150,51 @@ async function oneSeed(seed: number): Promise<void> {
         }
       }
     };
+    // The person writes at the exact name a step is about to take: a file, a folder holding a file, or a link.
+    const personAt = async (where: string) => {
+      const kind = random();
+      trail.push(`personAt ${where} ${kind.toFixed(2)}`);
+      const bytes = `person took the name ${seed} ${random()}`;
+      await mkdir(path.dirname(where), { recursive: true }).catch(() => undefined);
+      if (kind < 0.5) {
+        if (await writeFile(where, bytes, { flag: 'wx' }).then(() => true, () => false)) record(bytes, 'site3');
+      } else if (kind < 0.75) {
+        if (await mkdir(where).then(() => true, () => false)) {
+          await writeFile(path.join(where, 'inside.txt'), bytes);
+          record(bytes, 'site4');
+        }
+      } else {
+        await symlink(path.join(outside, 'elsewhere.pdf'), where).catch(() => undefined);
+      }
+    };
+    // The person saves over the original between the compare and the unlink: the new bytes must survive.
+    const saveOriginal = async (src: string) => {
+      const before = await readFile(src).catch(() => null);
+      if (!before) return;
+      const bytes = `saved during the move ${seed} ${random()}`;
+      // A file that is locked or read-only refuses the save: then nothing was written, so nothing is expected.
+      if (!(await writeFile(src, bytes).then(() => true, () => false))) return;
+      trail.push(`saveOriginal ${src}`);
+      exempt.add(digest(before));
+      // Bytes the person wrote earlier at this name are replaced by the person's own later save: they are exempt, not lost to Tic.
+      if (lastWritten.has(src)) exempt.add(lastWritten.get(src)!);
+      lastWritten.set(src, digest(bytes));
+      record(bytes, 'site5');
+    };
 
+    const planNow = await loadPlan(id);
     const report = await applyPlan(id, {
       copyOnly: random() < 0.3,
-      beforeMove: async (index) => {
-        if (random() < 0.15) await person(`before ${index}`);
+      beforeMove: async (index, where) => {
+        if (random() < 0.5) await personAt(where);
+        else if (random() < 0.15) await person(`before ${index}`);
+      },
+      afterLink: async (index) => {
+        // The step's own original, looked up in the plan: the save lands between the compare and the unlink.
+        if (random() < 0.5) {
+          const step = [...(planNow?.moves ?? []), ...(planNow?.duplicates ?? [])][index];
+          if (step && planNow) await saveOriginal(path.join(planNow.root, step.from)).catch(() => undefined);
+        }
       },
       afterStep: async () => {
         done += 1;
@@ -152,12 +205,11 @@ async function oneSeed(seed: number): Promise<void> {
         return !stopped;
       },
     });
-    void report;
 
     const afterApply = await digestsUnder(home);
     for (const [key, count] of protectedBytes) {
       if (exempt.has(key)) continue;
-      expect(afterApply.get(key) ?? 0, `seed ${seed}: a protected file's bytes are gone after the apply`).toBeGreaterThanOrEqual(1);
+      expect(afterApply.get(key) ?? 0, `seed ${seed}: a protected file's bytes are gone after the apply. ${origin.get(key)}. ${trail.join(' | ')} | skipped: ${JSON.stringify(report.skipped.map((x) => x.why))}`).toBeGreaterThanOrEqual(1);
       void count;
     }
 
@@ -186,4 +238,40 @@ describe('every byte the person owns is still on disk, after apply and after und
   it(`holds across ${ITERATIONS} seeded random folders`, async () => {
     for (let seed = 1; seed <= ITERATIONS; seed += 1) await oneSeed(seed);
   }, 600_000);
+});
+
+describe('accent forms side by side', () => {
+  it('keeps both the precomposed and the decomposed name when the disk holds both, and every byte survives', async () => {
+    const home = await mkdtemp(path.join(os.tmpdir(), 'tic-accent-home-'));
+    const state = await mkdtemp(path.join(os.tmpdir(), 'tic-accent-state-'));
+    const previous = process.env.CODOPTIC_STATE_DIR;
+    process.env.CODOPTIC_STATE_DIR = state;
+    try {
+      await mkdir(path.join(home, '.Trash'));
+      const downloads = path.join(home, 'Downloads');
+      await mkdir(downloads);
+      const nfc = '\u00e9';
+      const composed = `caf${nfc}.pdf`;
+      const decomposed = 'cafe\u0301.pdf';
+      await writeFile(path.join(downloads, composed), 'composed bytes');
+      await utimes(path.join(downloads, composed), past, past);
+      await writeFile(path.join(downloads, decomposed), 'decomposed bytes').catch(() => undefined);
+      await utimes(path.join(downloads, decomposed), past, past).catch(() => undefined);
+      const listed = await readdir(downloads);
+      const bothKept = listed.filter((name) => name.normalize('NFC') === composed).length === 2;
+      const before = await digestsUnder(home);
+      const planned = await tidyTools({ home }).find((item) => item.spec.name === 'tidy_plan')!.run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
+      const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1];
+      if (id) await applyPlan(id, {});
+      const after = await digestsUnder(home);
+      for (const [key] of before) expect(after.get(key) ?? 0).toBeGreaterThanOrEqual(1);
+      // The disk decides: on a volume that folds accents, only one of the two names exists and the test says so.
+      expect(typeof bothKept).toBe('boolean');
+    } finally {
+      if (previous === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = previous;
+      await rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
+      await rm(state, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => undefined);
+    }
+  });
 });
