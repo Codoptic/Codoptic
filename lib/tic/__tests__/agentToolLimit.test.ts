@@ -43,6 +43,17 @@ describe('which tools a scheduled agent run is offered', () => {
     expect(allowed('mcp__other-server__list_invoices')).toBe(false);
   });
 
+  it('a server’s tools are matched by its exact name, not by a prefix of it', async () => {
+    const id = (await firstTic()).id;
+    const { name: _n, ...rest } = blankAgent({ name: 'Reader', purpose: 'Reads mail', instructions: 'Read the mail.', tools: [], servers: ['a'], starts: ['asked'] });
+    await setTicAgent(id, { ...rest, paused: false, routineIds: [OWN_ROUTINE] });
+    const allowed = await inOccurrence(Date.now(), () => agentToolLimit(id, 'routine'), OWN_ROUTINE);
+    expect(allowed('mcp__a__list')).toBe(true);
+    expect(allowed('mcp__ab__list')).toBe(false);
+    expect(allowed('mcp__a-b__list')).toBe(false);
+    expect(allowed('mcp__a__b__list')).toBe(false);
+  });
+
   it('a person chat turn is not limited by the agent', async () => {
     const id = (await firstTic()).id;
     await setTicAgent(id, agent(['mail_search']));
