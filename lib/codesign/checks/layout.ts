@@ -77,10 +77,13 @@ export function composition(ctx: Ctx): Finding[] {
 }
 
 /**
- * The largest empty band of a board, as a share of its height, that each kind may have on purpose. A poster or a social
- * picture may breathe; a report, price list, certificate or dashboard may not leave a third of its height blank.
+ * The largest empty band of a board, as a share of its height, that each kind may have on purpose. Set by looking at every
+ * layout with its least content: a centred cover, a quote or a phone's "Order placed" may breathe, and a short phone list ends
+ * where its rows end. A report, a price list or a dashboard with a third of its height blank looks unfinished.
  */
-export const EMPTY_PAGE_SHARE: Record<Board['kind'], number> = { poster: 0.35, social: 0.35, free: 0.3, slide: 0.25, screen: 0.2, document: 0.15 };
+export const EMPTY_PAGE_SHARE: Record<Board['kind'], number> = { poster: 0.5, social: 0.42, free: 0.4, slide: 0.45, screen: 0.5, document: 0.28 };
+/** A wide screen is a dashboard or a web page: it has no thumb zone to leave free. */
+const WIDE_SCREEN_SHARE = 0.25;
 
 /**
  * A board whose words and pictures leave one band of empty height larger than its kind allows: a blank lower half, a
@@ -100,7 +103,7 @@ export function emptyPage(ctx: Ctx): Finding[] {
     const [band] = emptyBands({ ...board, h: stop }, items);
     if (!band) continue;
     const gap = band.to - band.from;
-    const limit = EMPTY_PAGE_SHARE[board.kind];
+    const limit = board.kind === 'screen' && board.w > board.h ? WIDE_SCREEN_SHARE : EMPTY_PAGE_SHARE[board.kind];
     if (gap > limit * board.h) {
       out.push(fault(board, 'empty-page', `${board.name} has ${round(gap)} px of empty space from ${round(band.from)} to ${round(band.to)} px, ${Math.round((100 * gap) / board.h)}% of the ${board.kind}. A ${board.kind} may leave at most ${Math.round(limit * 100)}% empty in one band: grow the type, rows or picture, or group the content.`));
     }
