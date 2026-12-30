@@ -8,6 +8,9 @@ import { withCassette } from '@/lib/agent/providers/cassette';
 import { EXIT, parseExecArgs, runExec, type ExecDeps } from '../exec';
 import { createInProcessFetch, IN_PROCESS_ORIGIN } from '../inProcessFetch';
 
+// The model's replies here are a fixed list, with none for the question whether the person asked for a change. They did.
+vi.mock('@/lib/code-space/runtime/changeAsked', () => ({ changeJudge: () => ({ begin: () => {}, wanted: async () => true, answered: async () => false }) }));
+
 // The independent check after a run is a model call made without the cassette's transport, so a recording cannot answer it.
 // These tests replace only that check, and say so in its note; every other model turn is replayed.
 vi.mock('@/lib/code-space/runtime/independentTests/tester', async (importOriginal) => {
