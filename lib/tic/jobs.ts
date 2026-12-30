@@ -3,6 +3,7 @@
  * the chat it came from. Jobs are kept in the Tic's folder, so a list survives a restart: a job still running then is
  * marked lost and says so. A job that needs the browser, a screen or a file waits while another one holds it.
  */
+import type { GoalState } from './goal';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
@@ -12,7 +13,7 @@ import { shared } from './shared';
 import { newId, ticFolder } from './store';
 import type { ReplyTo } from './types';
 
-export type JobKind = 'research' | 'browser' | 'task';
+export type JobKind = 'research' | 'browser' | 'task' | 'goal';
 export type JobState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'lost';
 export type JobHold = 'browser' | 'screen' | 'file';
 
@@ -40,11 +41,15 @@ export interface Job {
   safe?: boolean;
   /** The id of the record this job watches, such as a research report, so a restart can read its outcome. */
   recordId?: string;
+  /** A goal's state after its last turn or check: what was done, the last reason, and any question for the person. */
+  goal?: GoalState;
   /** Set by a restart: its chat has not yet been told what became of this job. Cleared when it is told, once. */
   pendingNotice?: boolean;
 }
 
 export interface JobRun {
+  /** This job's id, so the run can save its own state. */
+  id: string;
   signal: AbortSignal;
   progress(line: string): Promise<void>;
   trail(step: Omit<TrailStep, 'at'>): Promise<void>;
@@ -201,6 +206,7 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
   let outcome: { state: JobState; summary: string };
   try {
     const result = await spec.run({
+      id: jobId,
       signal: controller.signal,
       progress: async (line) => {
         await patch(ticId, jobId, { progress: line.slice(0, 200) });
@@ -360,4 +366,9 @@ export async function jobViews(ticId: string): Promise<TicJobView[]> {
     trail: job.trail.slice(-20),
     canContinue: (job.state === 'lost' || job.state === 'stopped') && job.safe === true && Boolean(job.request),
   }));
+}
+
+/** Saves a goal's state after each turn and check, so the job page and a restart have what was done. */
+export async function saveGoal(ticId: string, jobId: string, goal: GoalState): Promise<void> {
+  await patch(ticId, jobId, { goal });
 }

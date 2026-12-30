@@ -23,7 +23,10 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
-import { jobViews, recoverJobs, registerRestart, type TicJobView } from './jobs';
+import { jobViews, recoverJobs, registerRestart, startJob, shortName, saveGoal, type Job, type TicJobView } from './jobs';
+import { goalSession, parseDecision, runGoal, type GoalState } from './goal';
+import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
+import { setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
@@ -822,7 +825,7 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
  * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
  * already did is not repeated.
  */
-async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
+async function backgroundTurn(ticId: string, routine: Pick<Routine, 'id' | 'kind' | 'instruction'> & { private?: boolean }, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
   const started = Date.now();
   const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
@@ -859,6 +862,61 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
   await appendEntry(ticId, { role: 'tic', text: result.text, via: 'routine', untrusted: true, digest: 'research' });
   const note = await deliver(ticId, routine.title, result.text, 'routine', routine.channel);
   return { outcome: 'ran', ...(note ? { note } : {}) };
+}
+
+/**
+ * "Keep working until ...": Tic's own turns towards the person's finish line (goal.ts), each one saved as it ends, with the
+ * goal judge checking progress. Private words are checked on the local model only; with none ready the goal does not start.
+ */
+export async function startGoal(ticId: string, condition: string, isPrivate: boolean): Promise<{ started: Job } | { refused: string }> {
+  const choice = await goalSession({ private: isPrivate, local: () => localSession(), cloud: async () => cloudSession(true) });
+  if ('refused' in choice) return choice;
+  const session = choice.session;
+  const started = await startJob(ticId, {
+    name: shortName(condition),
+    kind: 'goal',
+    request: condition,
+    safe: false,
+    local: isPrivate,
+    run: async (run) => {
+      let turnNo = 0;
+      const state = await runGoal({ condition, turns: 0, startedAt: Date.now() }, {
+        now: () => Date.now(),
+        sleep: (ms, signal) => new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, ms);
+          signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        }),
+        turn: async (prompt) => {
+          turnNo += 1;
+          await run.progress(`Turn ${turnNo}: working towards “${shortName(condition)}”.`);
+          const since = Date.now();
+          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: isPrivate }, null, {});
+          if (!reply) return null;
+          // What the tools returned this turn is the evidence the check needs; a bare claim is not enough to say met.
+          const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
+          return { text: reply.text, evidence, ask: parseDecision(reply.text) };
+        },
+        judge: (input, signal) => judgeGoal(session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal),
+        save: async (goal: GoalState) => {
+          await saveGoal(ticId, run.id, goal);
+          if (goal.waitingUntil) await run.progress(`Waiting for the model to be free. Tic tries again at ${new Date(goal.waitingUntil).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' })}.`);
+        },
+        maxTurns: 40,
+        maxMs: 6 * 60 * 60_000,
+      }, run.signal);
+      return goalOutcome(state);
+    },
+  });
+  return { started };
+}
+
+/** The line a chat is told when a goal ends: met, asks, ran out of turns or time, stopped, or failed. */
+function goalOutcome(state: GoalState): { state: 'done' | 'failed'; summary: string } {
+  if (state.ended === 'met') return { state: 'done', summary: `Met: ${state.lastSummary ?? 'the goal is met.'}` };
+  if (state.ended === 'asked') return { state: 'done', summary: `Needs you: ${state.question ?? 'a decision is needed.'} Reply, and say “keep working until …” again to carry on.` };
+  if (state.ended === 'stopped') return { state: 'failed', summary: 'Stopped by you.' };
+  if (state.ended === 'out_of_time') return { state: 'failed', summary: `Stopped at its limit after ${state.turns} turns. ${state.lastReason ?? ''}`.trim() };
+  return { state: 'failed', summary: `Could not finish: ${state.failure ?? 'Tic could not finish.'}` };
 }
 
 export const runRoutine: RunRoutine = async (ticId, routine) => {
@@ -996,6 +1054,8 @@ export async function startTic(): Promise<void> {
   const researchPort = { start: (question: string, options?: { local?: boolean }) => liveResearch.start(question, options), running: (id: string) => liveResearch.running(id), record: (id: string) => liveResearch.record(id), stop: (id: string) => liveResearch.stop?.(id) };
   // A private job restarts on the local model only: a restart never sends its question to a cloud model.
   registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}), ...(job.local ? { local: true } : {}) }));
+  // "Keep working until ..." from a chat is a private-words goal: it is checked on the local model only, so it never goes to a cloud model.
+  setGoalStarter((ticId, condition) => startGoal(ticId, condition, true));
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
