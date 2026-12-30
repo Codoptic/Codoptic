@@ -93,12 +93,15 @@ function writeLoginAgent(settings: AskKeySettings, parsed: { keyCode: number; mo
 
 /** Changes the box one at a time: two presses at once wait for each other, so no two helpers or builds start together. */
 const changes = processShared('askKeyChanges', () => ({ tail: Promise.resolve() as Promise<unknown> }));
+function queued<T>(task: () => Promise<T>): Promise<T> {
+  const next = changes.tail.then(task);
+  changes.tail = next.catch(() => undefined);
+  return next;
+}
 
 /** Turns the box on or off, or changes its shortcut, port or login start. Builds the app once, when its code changed. */
 export function setAskKey(change: Partial<AskKeySettings>): Promise<AskKeyView> {
-  const next = changes.tail.then(() => applyAskKeyChange(change));
-  changes.tail = next.catch(() => undefined);
-  return next;
+  return queued(() => applyAskKeyChange(change));
 }
 
 async function applyAskKeyChange(change: Partial<AskKeySettings>): Promise<AskKeyView> {
@@ -119,6 +122,12 @@ async function applyAskKeyChange(change: Partial<AskKeySettings>): Promise<AskKe
     writeAskKeySettings({ ...next, on: false });
     throw new AskKeyError(error instanceof Error ? error.message : 'The ask box could not be built.');
   }
+  await openHelper(next, parsed);
+  return askKeyView();
+}
+
+/** Starts the helper and waits for it to connect. Throws when it does not connect in about ten seconds. */
+async function openHelper(next: AskKeySettings, parsed: { keyCode: number; modifiers: number }): Promise<void> {
   writeLoginAgent(next, parsed);
   await stopHelper();
   await listen();
@@ -126,7 +135,29 @@ async function applyAskKeyChange(change: Partial<AskKeySettings>): Promise<AskKe
   await run('/usr/bin/open', ['-g', appPath(), '--args', '--socket', socketFile(), '--url', url, '--key', String(parsed.keyCode), '--mods', String(parsed.modifiers)], { timeout: 20_000 });
   for (let i = 0; i < 40 && !state.rpc; i += 1) await new Promise((resolve) => setTimeout(resolve, 250));
   if (!state.rpc) throw new AskKeyError('The ask box did not start. Turn it off and on again.');
-  return askKeyView();
+}
+
+/**
+ * Called once when Codoptic starts. The helper keeps trying to connect, so this listens at once; a helper that is still
+ * running then reconnects on its own. If none has connected after `waitMs`, the helper is started (so "on" means on after
+ * a Mac restart). Nothing here waits, so the boot is not held up, and a failure only logs: the setting stays on.
+ */
+export function resumeAskKeyAtBoot(waitMs = 10_000): void {
+  if (process.platform !== 'darwin' || !readAskKeySettings().on) return;
+  queued(() => listen()).catch((error: unknown) => console.error('[ask box] not listening', error));
+  const timer = setTimeout(() => {
+    queued(startHelperIfMissing).catch((error: unknown) => console.error('[ask box] the helper did not start', error));
+  }, waitMs);
+  timer.unref?.();
+}
+
+async function startHelperIfMissing(): Promise<void> {
+  if (state.rpc) return;
+  const settings = readAskKeySettings();
+  const parsed = parseShortcut(settings.shortcut);
+  if (!settings.on || !parsed.ok) return;
+  await buildAskKeyApp();
+  await openHelper(settings, parsed);
 }
 
 /** Shows the box now, to check it works. Only when it is on and running. */

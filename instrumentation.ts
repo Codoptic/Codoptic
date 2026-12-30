@@ -70,4 +70,7 @@ export async function register(): Promise<void> {
   // Tic's brief, check-ins and routines: what fell due while the server was off runs once or is marked missed.
   const { startTic } = await import('@/lib/tic/service');
   await startTic().catch((error: unknown) => console.error('[tic] start failed', error));
+  // The ask box's helper connects here: listen now, and start the helper if it is not running. Does nothing when the box is off.
+  const { resumeAskKeyAtBoot } = await import('@/lib/ask-key/runtime');
+  resumeAskKeyAtBoot();
 }
