@@ -29,4 +29,6 @@ export interface PanelDef {
   label: string;
   icon: LucideIcon;
   component: ComponentType<PanelProps>;
+  /** Shown as a tab in the panel's row. The others sit behind the More menu, with their names. */
+  primary?: boolean;
 }
