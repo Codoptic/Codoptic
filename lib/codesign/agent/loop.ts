@@ -6,8 +6,13 @@
 import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolImage, ToolSpec as ProviderToolSpec } from '@/lib/agent/providers/types';
 import { runTool, TOOL_SPECS, type ToolPort } from './tools';
 
-/** Ends a turn after this many model steps, so a model that keeps calling tools cannot run on. */
-export const MAX_DESIGN_STEPS = 12;
+/**
+ * A safety ceiling only. A turn ends first when it makes no progress: three steps in a row with no change, or the same
+ * call twice with no change. A long deck needs many steps; a stuck model needs none.
+ */
+export const MAX_DESIGN_STEPS = 60;
+/** Steps with no change in a row before the turn ends. */
+export const MAX_IDLE_STEPS = 3;
 
 export type TurnStream = (messages: ChatMessage[], tools: ProviderToolSpec[], signal?: AbortSignal) => AsyncIterable<ChatWithToolsStreamEvent>;
 
@@ -29,6 +34,12 @@ export interface TurnArgs {
   signal?: AbortSignal;
   emit?: (event: AgentEvent) => void;
   maxSteps?: number;
+  /** How many changes have been made so far. A step that does not raise it made no progress. */
+  progress?: () => number;
+  /** Called after each step's tool calls. The caller saves what the step changed; a note it returns is shown to the model. */
+  afterStep?: () => Promise<{ note?: string } | void>;
+  /** Which tools this turn may use. Repair turns may not add boards. */
+  toolFilter?: (name: string) => boolean;
 }
 
 export interface TurnResult {
@@ -37,11 +48,13 @@ export interface TurnResult {
   reason: 'answered' | 'steps' | 'stopped' | 'error';
   /** The messages this turn added, so the caller can keep them as history. */
   added: ChatMessage[];
+  /** Why the turn ended early, in words for the person, when it did. */
+  message?: string;
 }
 
 /** The tools in the shape the provider stream takes. */
-export function providerTools(): ProviderToolSpec[] {
-  return TOOL_SPECS.map((t) => ({ name: t.name, description: t.description, inputSchema: t.input }));
+export function providerTools(filter: (name: string) => boolean = () => true): ProviderToolSpec[] {
+  return TOOL_SPECS.filter((t) => filter(t.name)).map((t) => ({ name: t.name, description: t.description, inputSchema: t.input }));
 }
 
 export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
@@ -50,12 +63,16 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
   const added: ChatMessage[] = [{ role: 'user', content: args.user, ...(args.images?.length ? { images: args.images } : {}) }];
   const messages: ChatMessage[] = [{ role: 'system', content: args.system }, ...(args.history ?? []), ...added];
   let said = '';
+  let idle = 0;
+  let lastSig = '';
+  const tools = providerTools(args.toolFilter);
 
   for (let step = 0; step < maxSteps; step++) {
     if (args.signal?.aborted) return finish('stopped', said, added, emit);
+    const before = args.progress?.() ?? 0;
     let turn: AssistantTurn | undefined;
     try {
-      for await (const event of args.stream(messages, providerTools(), args.signal)) {
+      for await (const event of args.stream(messages, tools, args.signal)) {
         if (event.type === 'text_delta') {
           said += event.delta;
           emit({ type: 'text', delta: event.delta });
@@ -85,11 +102,27 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const toolMessage: ChatMessage = { role: 'tool', content: '', toolResults: results };
     messages.push(toolMessage);
     added.push(toolMessage);
+
+    // The caller saves what this step changed, and may ask the model to redo something in a note.
+    const note = await args.afterStep?.();
+    if (note?.note) {
+      const noteMessage: ChatMessage = { role: 'user', content: note.note };
+      messages.push(noteMessage);
+      added.push(noteMessage);
+    }
+
+    const sig = turn.toolCalls.map((c) => `${c.name}:${JSON.stringify(c.input ?? {})}`).join('|');
+    const changed = (args.progress?.() ?? 0) > before;
+    idle = changed ? 0 : idle + 1;
+    if (idle >= MAX_IDLE_STEPS || (idle >= 2 && sig === lastSig)) {
+      return finish('steps', said, added, emit, 'The last steps changed nothing, so the turn stopped here.');
+    }
+    lastSig = sig;
   }
-  return finish('steps', said, added, emit);
+  return finish('steps', said, added, emit, 'The turn reached its step limit before it finished.');
 }
 
 function finish(reason: TurnResult['reason'], text: string, added: ChatMessage[], emit: (e: AgentEvent) => void, message?: string): TurnResult {
   emit({ type: 'done', reason, text, ...(message ? { message } : {}) });
-  return { text, reason, added };
+  return { text, reason, added, ...(message ? { message } : {}) };
 }

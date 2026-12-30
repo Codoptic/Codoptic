@@ -69,13 +69,17 @@ export async function repairBoards(designId: string, boardIds: string[], options
  * never starts another repair.
  */
 export async function runTurnWithRepair(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, pictures?: PictureMaker): Promise<{ turn: TurnOutcome; repair: Record<string, LookResult> }> {
-  const turn = await runAgentTurn(designId, input, emit, signal, undefined, pictures);
+  // The request and its repairs are one History step, labelled with the person's words.
+  const historyKey = `request-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const requestInput: TurnInput = { ...input, historyKey, historyLabel: input.message };
+  const turn = await runAgentTurn(designId, requestInput, emit, signal, undefined, pictures);
   if (!turn.saved?.ok || signal?.aborted) return { turn, repair: {} };
   const boards = (await readDesign(designId))?.boards.map((b) => b.id) ?? [];
   const repair = await repairBoards(designId, boards, {
     signal,
     ask: async (message) => {
-      const r = await runAgentTurn(designId, { ...input, message, history: [], attachments: undefined }, emit, signal, undefined, pictures);
+      // A repair may only change the board it is about: it cannot add or remove boards.
+      const r = await runAgentTurn(designId, { ...input, message, history: [], attachments: undefined, historyKey, historyLabel: input.message, toolFilter: (name) => !['write_board', 'hand_off_to_code'].includes(name) }, emit, signal, undefined, pictures);
       return r.saved?.ok === true;
     },
   });

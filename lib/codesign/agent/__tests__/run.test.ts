@@ -75,7 +75,7 @@ describe('a design conversation turn', () => {
     expect(after?.tokens.find((t) => t.name === 'colour-accent')?.value).toBe('#aa3311');
     const history = await readHistory(design.id, design.revision);
     expect(history.at(-1)).toMatchObject({ by: 'agent' });
-    expect(history.at(-1)?.label.startsWith('Agent:')).toBe(true);
+    expect(history.at(-1)?.label).toBe('Make the accent warmer');
     expect(events).toContainEqual(expect.objectContaining({ type: 'tool', name: 'set_tokens', ok: true }));
     expect(events.at(-1)).toMatchObject({ type: 'done', reason: 'answered' });
   });
@@ -110,10 +110,7 @@ describe('a design conversation turn', () => {
         return;
       }
       if (calls === 2) {
-        yield { type: 'final', turn: { text: 'Changed it.', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent;
-        return;
-      }
-      if (calls === 3) {
+        // The refusal reaches the model in this same conversation: it reads the present words and redoes its change.
         redoMessages = messages.map((m) => ({ ...m }));
         yield { type: 'final', turn: { text: '', toolCalls: [call('c2', 'change_elements', { board: board.id, changes: [{ id: target.id, text: 'Agent words, redone' }] })], stopReason: 'tool_use' } } as ChatWithToolsStreamEvent;
         return;
