@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { eastAsianRuns } from '../pptx';
+import type { DocumentModel } from '../../../documents/model';
 
 describe('words in Han, Kana or Hangul get an East Asian face', () => {
   it('leaves text with no such letters as one run', () => {
@@ -27,7 +28,7 @@ describe('the drawn file carries the East Asian face on the words that need it',
   it('writes the Japanese run with a:ea Yu Gothic and leaves the Latin run in the design face', async () => {
     const unzipper = (await import('unzipper')).default;
     const { codesignSlides } = await import('../../../documents/codesignSlides');
-    const deck = { kind: 'deck' as const, title: 'Tank (invented)', theme: 'plain', pages: [
+    const deck: DocumentModel = { kind: 'deck', title: 'Tank (invented)', theme: 'plain', pages: [
       { title: 'Tank (invented)', blocks: [{ type: 'text' as const, text: 'Invented cover' }] },
       { title: 'Water', blocks: [{ type: 'text' as const, text: 'Tank: 2400' }, { type: 'text' as const, text: '水槽 と ベッド' }] },
     ] };
