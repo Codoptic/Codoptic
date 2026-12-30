@@ -78,6 +78,20 @@ describe('the Pictures set-up block', () => {
   });
 });
 
+describe('the plan in plain words', () => {
+  it('says what it is, the size, the space left and that it stays here, with the repository only under Details', async () => {
+    await act(async () => root.render(<PicturesSettings />));
+    await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    const plain = [...host.querySelectorAll('p')].find((p) => p.textContent?.includes('stays on this Mac'));
+    expect(plain?.textContent).toContain('12.0 GB');
+    expect(plain?.textContent).toContain('200.0 GB is free');
+    expect(plain?.textContent).not.toContain('mflux-community');
+    const details = host.querySelector('details');
+    expect(details?.textContent).toContain('mflux-community/z-image-turbo-mflux-q8');
+    expect(details?.textContent).toContain('4ccff28');
+  });
+});
+
 describe('the sizes shown', () => {
   it('uses decimal gigabytes, as Finder and Hugging Face do', async () => {
     const { gigabytes } = await import('../PicturesSettings');

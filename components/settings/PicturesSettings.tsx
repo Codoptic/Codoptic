@@ -189,11 +189,16 @@ export function PicturesSettings() {
         )}
         {setup && !setup.setUp && (
           <div className="flex flex-col gap-2 text-sm">
-            <p>Z-Image Turbo is {setup.model.community}, {setup.model.upstream} ({setup.model.licence}). It is downloaded as {setup.variant.repo} at commit {setup.variant.revision.slice(0, 7)} ({setup.model.licence} licence), and runs with {setup.model.runtime} ({setup.model.runtimeLicence} licence).</p>
             <p>
-              Download: {setup.sizeBytes === null ? 'size not known' : gigabytes(setup.sizeBytes)} from Hugging Face. Free on this Mac: {gigabytes(setup.freeBytes)}.
-              {setup.downloadedBytes > 0 && setup.sizeBytes ? ` Already downloaded: ${gigabytes(Math.min(setup.downloadedBytes, setup.sizeBytes))}.` : ''}
+              Z-Image Turbo makes pictures on this Mac. It is about {setup.sizeBytes === null ? 'an unknown size' : gigabytes(setup.sizeBytes)} to download, and {gigabytes(setup.freeBytes)} is free here. It is free and stays on this Mac.
             </p>
+            <details className="text-xs text-neutral-500">
+              <summary className="cursor-pointer">Details</summary>
+              <div className="mt-1 flex flex-col gap-1">
+                <p>Repository: {setup.variant.repo}, commit {setup.variant.revision.slice(0, 7)}. Licence: {setup.model.licence}. It is a community conversion of {setup.model.upstream}.</p>
+                <p>Runs with {setup.model.runtime} (licence {setup.model.runtimeLicence}). Needs Python 3.11 or newer.</p>
+              </div>
+            </details>
             {setup.status === 'running' && setup.sizeBytes ? (
               <div aria-label="Download progress" className="flex flex-col gap-1">
                 <progress className="w-full" value={Math.min(setup.downloadedBytes, setup.sizeBytes)} max={setup.sizeBytes} />
