@@ -48,16 +48,16 @@ afterEach(async () => {
 });
 
 describe('fault 2: the default branch is read, not assumed', () => {
-  it('reads trunk from the remote, not main', () => {
-    expect(defaultBranchOf(project)).toEqual({ ok: true, branch: 'trunk' });
+  it('reads trunk from the remote, not main', async () => {
+    expect(await defaultBranchOf(project)).toEqual({ ok: true, branch: 'trunk' });
   });
 });
 
 describe('fault 1: a copy starts from the fetched default branch', () => {
   it('a copy has the merged change, and the person’s checkout is left as it was', async () => {
     const before = git(project, ['rev-parse', 'HEAD']);
-    expect(fetchDefault(project, 'trunk')).toEqual({ ok: true });
-    const made = makeCopyFrom(project, 'refs/remotes/origin/trunk', 'run-1');
+    expect(await fetchDefault(project, 'trunk')).toEqual({ ok: true });
+    const made = await makeCopyFrom(project, 'refs/remotes/origin/trunk', 'run-1');
     expect(made.ok).toBe(true);
     if (!made.ok) return;
     expect(await readFile(path.join(made.path, 'app.txt'), 'utf8')).toBe('merged on github\n');
@@ -66,9 +66,9 @@ describe('fault 1: a copy starts from the fetched default branch', () => {
     expect(git(project, ['branch', '--show-current'])).toBe('trunk');
   });
 
-  it('a failed fetch is said as a failure and nothing is copied', () => {
+  it('a failed fetch is said as a failure and nothing is copied', async () => {
     git(project, ['remote', 'set-url', 'origin', path.join(work, 'missing.git')]);
-    const fetched = fetchDefault(project, 'trunk');
+    const fetched = await fetchDefault(project, 'trunk');
     expect(fetched.ok).toBe(false);
     if (!fetched.ok) expect(fetched.why.length).toBeGreaterThan(0);
   });

@@ -1,12 +1,9 @@
-import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
-import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { clampAutonomy } from '../autonomyCeiling';
 import { isValidationCommand } from '../completionEvidence';
 import { getEventStore } from '../eventStore';
@@ -18,7 +15,6 @@ import { isPaused } from '../pauseSwitch';
 import { hasEnded, readRunRecord } from '../runIndex';
 import { AgentRuntimeRequestSchema } from '../run/schemas';
 import { isMutatingTool } from '../toolBudget';
-import { commitWorktree } from '../worktreeManager';
 import { issueEvents, openIssuesWithLabel, permissionOf, visibilityOf, type Read } from './github';
 import type { CheckEvidence } from './proof';
 import type { CopyResult, DeliveryDeps, PublishInput } from './runIssue';
@@ -27,13 +23,11 @@ import type { MainRun } from './watchMain';
 import type { LoopDeps } from './loop';
 import { listDeliveryProjects } from './projects';
 import { alertPersonAbout } from './tell';
-import { copyFromDefault, defaultBranchOf } from './gitCopy';
+import { commitCopy, copyFromDefault, defaultBranchOf } from './gitCopy';
+import { READ_TIMEOUT_MS, runGit, WRITE_TIMEOUT_MS } from './gitRun';
 import { pushPictureFiles } from './pictures';
 
 /** The real effects: run copies, the agent runtime, git and gh. Only the server uses these; tests inject fakes or use local remotes. */
-function git(cwd: string, args: string[]) {
-  return spawnSync('git', hardenGitArgs(['-C', cwd, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV) });
-}
 
 export const realCopy: DeliveryDeps['copy'] = async (projectRoot, id): Promise<CopyResult> => copyFromDefault(projectRoot, id);
 
@@ -118,9 +112,10 @@ export const realEvidence: DeliveryDeps['evidence'] = async (runId) => {
 };
 
 export const realPublish: DeliveryDeps['publish'] = async (input: PublishInput) => {
-  const committed = commitWorktree(input.copyPath, input.title);
+  const committed = await commitCopy(input.copyPath, input.title);
   if (committed.problem) return { ok: false, why: committed.problem.slice(0, 300) };
-  const pushed = git(input.copyPath, ['push', '-u', 'origin', input.branch]);
+  const pushed = await runGit(input.copyPath, ['push', '-u', 'origin', input.branch], { timeoutMs: WRITE_TIMEOUT_MS });
+  if (pushed.error) return { ok: false, why: pushed.error.slice(0, 300) };
   if (pushed.status !== 0) return { ok: false, why: `The branch could not be pushed: ${(pushed.stderr || '').split('\n')[0]}`.slice(0, 300) };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
   const bodyFile = path.join(dir, `${randomUUID()}.md`);
@@ -157,7 +152,7 @@ export const realEditBody: DeliveryDeps['editBody'] = async (copyPath, prUrl, bo
 
 export const realChangedFiles = async (copyPath: string, base: string): Promise<string[]> => {
   if (!base) return [];
-  const diff = git(copyPath, ['diff', '--name-only', base, 'HEAD']);
+  const diff = await runGit(copyPath, ['diff', '--name-only', base, 'HEAD'], { timeoutMs: READ_TIMEOUT_MS });
   return diff.status === 0 ? diff.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
 };
 
@@ -176,7 +171,7 @@ export const realPullState = async (projectRoot: string, url: string): Promise<{
 
 /** The runs and commits on the repository's default branch (read from the remote, not assumed to be main). */
 export const realMainView = async (projectRoot: string): Promise<{ ok: true; runs: MainRun[]; commits: string[] } | { ok: false; why: string }> => {
-  const named = defaultBranchOf(projectRoot);
+  const named = await defaultBranchOf(projectRoot);
   if (!named.ok) return named;
   const runsRaw = await gh(['run', 'list', '--branch', named.branch, '--limit', '100', '--json', 'databaseId,headSha,conclusion,status,name,createdAt'], projectRoot);
   if (!runsRaw.ok) return { ok: false, why: runsRaw.message };
