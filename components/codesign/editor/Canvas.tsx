@@ -43,6 +43,8 @@ interface Props {
   onSize: (size: { w: number; h: number }) => void;
   editing: { board: string; id: string } | null;
   onEditing: (edit: { board: string; id: string } | null) => void;
+  /** Told when a drag starts and ends, so other people's changes wait for it. */
+  onBusy: (busy: boolean) => void;
 }
 
 /** A pointer press that is still being decided: the board, and where it started. */
@@ -61,16 +63,19 @@ const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [] };
  * are not mounted.
  */
 export function Canvas(props: Props) {
-  const { design, pageId, view, onView, boardSel, onBoardSel, elSel, onElSel, boxes, onBoxes, onAct, panHeld, onSize, editing, onEditing } = props;
+  const { design, pageId, view, onView, boardSel, onBoardSel, elSel, onElSel, boxes, onBoxes, onAct, panHeld, onSize, editing, onEditing, onBusy } = props;
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [live, setLive] = useState<Live | null>(null);
   const [active, setActive] = useState<Drag | null>(null);
+  useEffect(() => onBusy(active !== null), [active, onBusy]);
   const drag = useRef<Drag | null>(null);
   const liveRef = useRef<Live | null>(null);
   const links = useRef(new Map<string, FrameLink>());
   const frameEls = useRef(new Map<string, HTMLIFrameElement>());
   const pressed = useRef(0);
+  /** Counts releases. A press whose answer arrives after its release must not start a drag that never ends. */
+  const releases = useRef(0);
   /** The last press on a board, so a second press close to it in time and place is read as a double-click. */
   const lastPress = useRef<{ at: number; x: number; y: number; id: string } | null>(null);
   const onBoxesRef = useRef(onBoxes);
@@ -150,6 +155,7 @@ export function Canvas(props: Props) {
   const chosen = boards.filter((b) => boardSel.includes(b.id));
   const singleBoard = chosen.length === 1 && !chosen[0]!.locked && !elSel ? chosen[0]! : null;
   const elBoard = elSel ? boards.find((b) => b.id === elSel.board) ?? null : null;
+  const elRect = elBoard ? boardScreenRect(elBoard, view) : null;
   const singleEl = elBoard && elSel && elSel.ids.length === 1 ? elSel.ids[0]! : null;
 
   const startPan = (e: ReactPointerEvent) => {
@@ -179,6 +185,7 @@ export function Canvas(props: Props) {
     const zoom = view.zoom;
     const now = performance.now();
     const prev = lastPress.current;
+    const releasesAtPress = releases.current;
     const double = Boolean(prev && now - prev.at < 450 && Math.hypot(x0 - prev.x, y0 - prev.y) < 6 && prev.id === board.id);
     lastPress.current = { at: now, x: x0, y: y0, id: board.id };
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -204,6 +211,7 @@ export function Canvas(props: Props) {
     }
     void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
       if (pressed.current !== token) return;
+      const stillDown = releases.current === releasesAtPress;
       const element = hit && hit !== board.root.id ? findElement(board.root, hit) : null;
       if (element && double && isTextual(element)) {
         onElSel({ board: board.id, ids: [element.id] });
@@ -214,7 +222,7 @@ export function Canvas(props: Props) {
       if (!element) {
         if (!shiftKey) onElSel(null);
         onBoardSel(shiftKey ? [...new Set([...boardSel, board.id])] : [board.id], shiftKey);
-        if (board.locked) return;
+        if (board.locked || !stillDown) return;
         drag.current = { kind: 'boards', x: x0, y: y0, zoom, ids: shiftKey ? [...new Set([...boardSel, board.id])] : [board.id] };
         setActive(drag.current);
         return;
@@ -231,7 +239,7 @@ export function Canvas(props: Props) {
       if (!ids.length) return onElSel(null);
       onElSel({ board: board.id, ids });
       const movable = ids.filter((id) => !findElement(board.root, id)?.locked);
-      if (!movable.length) return;
+      if (!movable.length || !stillDown) return;
       const start: Record<string, BoxReport> = {};
       for (const id of movable) {
         const b = boxes[board.id]?.[id];
@@ -311,6 +319,7 @@ export function Canvas(props: Props) {
   };
 
   const onUp = () => {
+    releases.current += 1;
     const d = drag.current;
     const l = liveRef.current;
     drag.current = null;
@@ -392,12 +401,10 @@ export function Canvas(props: Props) {
       style={{ backgroundImage: 'radial-gradient(circle, var(--ink-700, #2a2f3a) 1px, transparent 1px)', backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px`, backgroundPosition: `${-view.x * view.zoom}px ${-view.y * view.zoom}px` }}
     >
       {shown.map((board) => {
-        const moving = live && active?.kind === 'elements' && active.board === board.id ? live : null;
         const boardMove = live && active?.kind === 'boards' && active.ids.includes(board.id) ? live : null;
         const shownBoard = { ...board, x: board.x + (boardMove?.dx ?? 0), y: board.y + (boardMove?.dy ?? 0) };
         const r = boardScreenRect(shownBoard, view);
         const isSelected = boardSel.includes(board.id);
-        const sel = elSel?.board === board.id ? elSel : null;
         return (
           <div key={board.id} data-board={board.id} className="absolute" style={{ left: r.x, top: r.y, width: r.w, height: r.h }}>
             <div className="absolute -top-6 left-0 whitespace-nowrap text-xs text-ink-400" aria-hidden>{board.name}{board.locked ? ' · locked' : ''}</div>
@@ -408,7 +415,7 @@ export function Canvas(props: Props) {
               srcDoc={docOf(board)}
               tabIndex={-1}
               className="pointer-events-none absolute left-0 top-0 origin-top-left border-0 bg-white"
-              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})` }}
+              style={{ width: board.w, height: board.h, transform: `scale(${view.zoom})`, boxShadow: "0 0 0 1px rgba(120, 120, 130, 0.55)" }}
             />
             <div
               role="button"
@@ -418,30 +425,6 @@ export function Canvas(props: Props) {
               onPointerDown={(e) => onBoardDown(e, board)}
               className={`absolute inset-0 ${isSelected ? 'outline outline-2 -outline-offset-2 outline-accent' : 'hover:outline hover:outline-1 hover:-outline-offset-1 hover:outline-ink-500'}`}
             />
-            {sel ? sel.ids.map((id) => {
-              const b = boxes[board.id]?.[id];
-              if (!b) return null;
-              const offset = moving && sel.ids.includes(id) ? { x: moving.dx, y: moving.dy } : { x: 0, y: 0 };
-              const grow = moving === null && active?.kind === 'resize' && active.id === id ? { w: live?.dw ?? 0, h: live?.dh ?? 0 } : { w: 0, h: 0 };
-              // The outline lives inside the board's own box, so it is placed from the board's corner, not from the page.
-              const at = { x: (b.x + offset.x) * view.zoom, y: (b.y + offset.y) * view.zoom };
-              const handle = singleEl === id && !findElement(board.root, id)?.locked;
-              return (
-                <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: at.x, top: at.y, width: (b.w + grow.w) * view.zoom, height: (b.h + grow.h) * view.zoom }}>
-                  {handle ? (
-                    <div
-                      role="slider"
-                      aria-label="Resize element"
-                      aria-valuenow={Math.round(b.w + grow.w)}
-                      aria-valuetext={`${Math.round(b.w + grow.w)} by ${Math.round(b.h + grow.h)}`}
-                      tabIndex={0}
-                      onPointerDown={(e) => onHandleDown(e, board.id, id)}
-                      className="pointer-events-auto absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
-                    />
-                  ) : null}
-                </div>
-              );
-            }) : null}
             {singleBoard && singleBoard.id === board.id ? (
               <div
                 role="slider"
@@ -455,6 +438,32 @@ export function Canvas(props: Props) {
           </div>
         );
       })}
+      {elBoard && elSel && elRect ? (
+          <div data-element-layer={elBoard.id} className="pointer-events-none absolute" style={{ left: elRect.x, top: elRect.y, width: elRect.w, height: elRect.h }}>
+            {elSel.ids.map((id) => {
+              const b = boxes[elBoard.id]?.[id];
+              if (!b) return null;
+              const offset = live && active?.kind === 'elements' && active.board === elBoard.id && elSel.ids.includes(id) ? { x: live.dx, y: live.dy } : { x: 0, y: 0 };
+              const grow = live && active?.kind === 'resize' && active.id === id ? { w: live.dw, h: live.dh } : { w: 0, h: 0 };
+              const handle = singleEl === id && !findElement(elBoard.root, id)?.locked;
+              return (
+                <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: (b.x + offset.x) * view.zoom, top: (b.y + offset.y) * view.zoom, width: (b.w + grow.w) * view.zoom, height: (b.h + grow.h) * view.zoom }}>
+                  {handle ? (
+                    <div
+                      role="slider"
+                      aria-label="Resize element"
+                      aria-valuenow={Math.round(b.w + grow.w)}
+                      aria-valuetext={`${Math.round(b.w + grow.w)} by ${Math.round(b.h + grow.h)}`}
+                      tabIndex={0}
+                      onPointerDown={(e) => onHandleDown(e, elBoard.id, id)}
+                      className="pointer-events-auto absolute -bottom-1.5 -right-1.5 z-10 h-3 w-3 cursor-nwse-resize rounded-sm border border-accent bg-ink-950"
+                    />
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+      ) : null}
       {live?.guides.map((g, i) => <GuideLine key={`${g.axis}-${i}`} guide={g} view={view} />)}
       {live?.gaps.map((g) => <GapLabel key={g.side} gap={g} />)}
       {editingEl && editingBoard && editing && boxes[editingBoard.id]?.[editing.id] ? (

@@ -30,7 +30,7 @@ const SYNC_TEXT: Record<Sync, string> = {
 const BUTTON = 'inline-flex h-8 min-w-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 disabled:opacity-40';
 
 export function CodesignEditor({ id }: { id: string }) {
-  const { design, sync, notice, clearNotice, act, undo, redo } = useDesign(id);
+  const { design, sync, notice, clearNotice, act, undo, redo, hold } = useDesign(id);
   const [pageId, setPageId] = useState<string | null>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, zoom: 1 });
   const [size, setSize] = useState({ w: 800, h: 600 });
@@ -40,9 +40,13 @@ export function CodesignEditor({ id }: { id: string }) {
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
+  const holdOther = useCallback((busy: boolean) => hold(busy), [hold]);
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
+  useEffect(() => {
+    hold(editing !== null);
+  }, [editing, hold]);
   const onBoxes = useCallback((board: string, b: Record<string, BoxReport>) => setBoxes((prev) => ({ ...prev, [board]: b })), []);
 
   const page = pageId ?? design?.pages[0]?.id ?? null;
@@ -117,7 +121,8 @@ export function CodesignEditor({ id }: { id: string }) {
   const fit = useCallback(() => {
     if (!design || !page) return;
     const bounds = pageBounds(design.boards.filter((b) => b.page === page));
-    if (bounds) setView(fitRect(bounds, size, 80));
+    // Less margin on small screens, so the board uses the space it has.
+    if (bounds) setView(fitRect(bounds, size, Math.round(Math.min(80, Math.min(size.w, size.h) * 0.08))));
   }, [design, page, size]);
 
   // Fit once, after the canvas has measured itself, so the person sees the boards at a size that fits.
@@ -312,6 +317,7 @@ export function CodesignEditor({ id }: { id: string }) {
           onSize={onSize}
           editing={editing}
           onEditing={setEditing}
+          onBusy={holdOther}
         />
         </div>
         {panel ? (
@@ -337,7 +343,7 @@ export function CodesignEditor({ id }: { id: string }) {
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
-        <span>{design.boards.filter((b) => b.page === page).length} boards</span>
+        <span>{(() => { const n = design.boards.filter((b) => b.page === page).length; return `${n} ${n === 1 ? 'board' : 'boards'}`; })()}</span>
       </footer>
     </section>
   );

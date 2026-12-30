@@ -106,6 +106,64 @@ check('text: Undo puts the old words back', el(await design(), 'title')?.childre
 await page.keyboard.press('Escape');
 check('escape: Escape clears the element selection', (await page.locator('[data-element]').count()) === 0);
 
+// Another window changes the design while the person is mid-gesture. Both changes must survive.
+const outside = (text, cid) => page.evaluate(async ({ d, text, cid }) => {
+  const cur = (await (await fetch(`/api/codesign/${d}`)).json()).design;
+  const r = await fetch(`/api/codesign/${d}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: cur.revision, by: 'person', ops: [{ op: 'text', board: cur.boards[0].id, id: cid, text }], requestId: 'outside-' + Math.random().toString(16).slice(2) }) });
+  return r.ok;
+}, { d: id, text, cid });
+const readText = async (cid) => el(await design(), cid)?.children?.[0]?.text;
+
+// Drag: an outside change lands mid-drag; the drag still saves and the outside words are kept.
+await page.keyboard.down('Alt');
+c = await box('card');
+const dragFrom = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+await page.mouse.move(dragFrom.x, dragFrom.y);
+await page.mouse.down();
+await page.mouse.move(dragFrom.x + 30, dragFrom.y + 10, { steps: 4 });
+await outside('Outside while dragging', 'body');
+await page.mouse.move(dragFrom.x + 60, dragFrom.y + 20, { steps: 4 });
+await page.mouse.up();
+await page.keyboard.up('Alt');
+await page.waitForTimeout(3000);
+const afterDrag = el(await design(), 'card');
+check('hold: a drag saves its move when another window changed the design', /translate\(/.test(afterDrag?.style?.transform ?? ''), afterDrag?.style?.transform ?? 'none');
+check('hold: the other window\'s words are kept after a drag', (await readText('body')) === 'Outside while dragging');
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(3000);
+
+// Typing: an outside change lands while the words are being typed; both are kept.
+const b = await box('body');
+await page.mouse.click(b.x + 5, b.y + b.height / 2);
+await page.waitForTimeout(800);
+await page.mouse.dblclick(b.x + 5, b.y + b.height / 2);
+await page.getByLabel('Words of the selected element').waitFor({ timeout: 60000 });
+await page.getByLabel('Words of the selected element').fill('Typed by me');
+await outside('Outside while typing', 'title');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+check('hold: typed words are saved while another window changed the design', (await readText('body')) === 'Typed by me');
+check('hold: the other window\'s words survive typing', (await readText('title')) === 'Outside while typing');
+
+// Resize: an outside change lands during a resize handle drag.
+await page.mouse.click(c.x + 10, c.y + 10);
+await page.waitForTimeout(1200);
+const handle = await page.getByRole('slider', { name: 'Resize element' }).boundingBox();
+if (handle) {
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 40, handle.y + 20, { steps: 4 });
+  await outside('Outside while resizing', 'title');
+  await page.mouse.move(handle.x + 70, handle.y + 30, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForTimeout(3000);
+  const resized = el(await design(), 'card');
+  check('hold: a resize saves while another window changed the design', /width/.test(JSON.stringify(resized?.style ?? {})) && resized?.style?.width !== '200px', String(resized?.style?.width));
+  check('hold: the other window\'s words survive a resize', (await readText('title')) === 'Outside while resizing');
+} else {
+  check('hold: a resize saves while another window changed the design', false, 'no resize handle found');
+}
+
 // The side panel: open it, run the checks, import a small CSS sheet and see what it found.
 await page.getByRole('button', { name: 'Show the panel' }).click();
 await page.getByRole('tab', { name: 'Checks' }).click();

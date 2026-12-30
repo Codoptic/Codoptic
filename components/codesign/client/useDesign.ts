@@ -22,6 +22,9 @@ export function useDesign(id: string) {
   const queue = useRef<Queued[]>([]);
   const draining = useRef(false);
   const ownRequests = useRef(new Set<string>());
+  /** True while the person is mid-gesture (a drag, a text edit). Other people's changes wait until it ends. */
+  const holding = useRef(false);
+  const waiting = useRef(false);
 
   const show = useCallback((next: Design) => {
     latest.current = next;
@@ -84,10 +87,23 @@ export function useDesign(id: string) {
     source.addEventListener('change', (event) => {
       const data = JSON.parse((event as MessageEvent<string>).data) as { revision: number; requestId: string };
       if (ownRequests.current.has(data.requestId)) return;
+      if (holding.current) {
+        waiting.current = true;
+        return;
+      }
       if (!queue.current.length && data.revision > (latest.current?.revision ?? 0)) void reload();
     });
     return () => source.close();
   }, [id, reload]);
+
+  /** Holds other people's changes while the person is mid-gesture. When the gesture ends, a waiting change is taken in. */
+  const hold = useCallback((on: boolean) => {
+    holding.current = on;
+    if (!on && waiting.current) {
+      waiting.current = false;
+      void reload();
+    }
+  }, [reload]);
 
   const refuse = useCallback(async (result: Extract<ChangeResult, { ok: false }>) => {
     queue.current = [];
@@ -119,6 +135,20 @@ export function useDesign(id: string) {
           latest.current = latest.current ? { ...latest.current, revision: result.revision } : latest.current;
           return true;
         }
+        // Someone changed the design first: put this step on top of their version, once, so the person's edit is kept.
+        if (result.why === 'stale' && 'design' in result) {
+          const again = planChange(result.design, ops, newRequestId(), label);
+          if (again.ok) {
+            show(again.next);
+            ownRequests.current.add(again.request.requestId);
+            const retry = (await sendChange(id, again.request)).body as ChangeResult;
+            if (retry.ok) {
+              latest.current = latest.current ? { ...latest.current, revision: retry.revision } : latest.current;
+              setNotice('Someone changed this design too. Your change was put on top of their version.');
+              return true;
+            }
+          }
+        }
         await refuse(result);
         return false;
       },
@@ -146,6 +176,7 @@ export function useDesign(id: string) {
   }, [drain, id, reload]);
 
   return {
+    hold,
     design,
     sync,
     notice,
