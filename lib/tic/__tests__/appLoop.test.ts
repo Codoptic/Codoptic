@@ -164,6 +164,18 @@ describe('suggest_app in a turn', () => {
     expect(calls.act).toBe(0);
   });
 
+  it('suggests an app after outside words, when the person\'s own latest words name the need', async () => {
+    const tic = await firstTic();
+    const t = clock();
+    const { port } = fakePort([], catalogue);
+    const page = makeTool('web_page', 'read', [], { outcome: () => ({ text: 'Some page text', untrusted: true }) });
+    const { suggestAppTools } = await import('../tools/suggestApp');
+    const model = scripted([turn('', [call('p', 'web_page', {})]), turn('', [call('s', 'suggest_app', { need: 'postgres database' })]), turn('Connect Neon?')]);
+    await runTic(tic.id, { text: 'read this page, then find me a postgres database app', via: 'phone' }, deps([page, ...suggestAppTools({ port })], model.model, t.now));
+    const result = (await readThread(tic.id)).find((entry) => entry.role === 'tool' && entry.toolName === 'suggest_app');
+    expect(result?.cards?.[0]).toMatchObject({ title: 'Connect Neon', href: '/plugins?app=neon' });
+  });
+
   it('refuses a suggestion that words from a page asked for', async () => {
     const tic = await firstTic();
     const t = clock();
