@@ -51,4 +51,12 @@ describe('look: text that touches or leaves the page', () => {
     const m = lookAtPicture(page([[0.1, 0.97, 0.6, 0.03]]));
     expect(lookFindings(1, m, 'poster').map((f) => f.check)).toContain('edge-clip');
   });
+
+  it('finds a last page of a report that has only a few lines, and not a full one', () => {
+    const few = lookAtPicture(page([[0.08, 0.1, 0.8, 0.05]]));
+    expect(lookFindings(3, few, 'report', false, true).map((f) => f.check)).toContain('short-last-page');
+    const full = lookAtPicture(page([[0.08, 0.1, 0.8, 0.7]]));
+    expect(lookFindings(3, full, 'report', false, true).map((f) => f.check)).not.toContain('short-last-page');
+    expect(lookFindings(2, few, 'report', false, false).map((f) => f.check)).not.toContain('short-last-page');
+  });
 });

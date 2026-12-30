@@ -23,7 +23,7 @@ export interface PageMeasure {
 
 export interface LookFinding {
   page: number;
-  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty' | 'edge-clip';
+  check: 'empty-lower-area' | 'edge-run' | 'nearly-empty' | 'edge-clip' | 'short-last-page';
   detail: string;
 }
 
@@ -72,7 +72,7 @@ export function lookAtPicture(buffer: Buffer): PageMeasure {
 }
 
 /** Findings for one page. `kind` says whether the page is a deck slide, a report page or a poster. */
-export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'report' | 'sheet' | 'poster', fullPage = kind === 'deck'): LookFinding[] {
+export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'report' | 'sheet' | 'poster', fullPage = kind === 'deck', last = false): LookFinding[] {
   const out: LookFinding[] = [];
   if (m.inked < 0.005) {
     out.push({ page, check: 'nearly-empty', detail: 'the page is almost blank' });
@@ -90,6 +90,11 @@ export function lookFindings(page: number, m: PageMeasure, kind: 'deck' | 'repor
   if (kind === 'poster' || kind === 'report') {
     const clipped = (edge: number) => edge > 0.002 && edge < 0.9;
     if (clipped(m.topEdge) || clipped(m.bottomEdge)) out.push({ page, check: 'edge-clip', detail: 'ink touches or leaves the top or bottom edge of the page, so text may be cut off' });
+  }
+  // The last page of a report with a few lines only: a reader sees a nearly empty page. The fix is to move a block back
+  // to the page before, or tighten that page, so this one is not left with a few lines.
+  if (last && kind === 'report' && m.bodyBottom - m.top < 0.2) {
+    out.push({ page, check: 'short-last-page', detail: 'the last page has only a few lines; move its last block to the page before, or shorten the page before so these lines fit on it' });
   }
   // Decks carry full-bleed panels and bands by design; their margins are measured from the boxes instead.
   if ((kind === 'report' || kind === 'sheet') && (m.left < 0.02 || m.right > 0.98)) {

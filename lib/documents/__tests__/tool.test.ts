@@ -89,6 +89,11 @@ describe('make_document', () => {
     const fourth = await runMakeDocument({ action: 'change', name: 'Deck.pptx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Fourth.' }] } }, folder, look);
     expect(fourth.text).toMatch(/already. Hand it over/);
   });
+  it('names a last report page that has only a few lines, so the model can move a block back', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Short', document: plan }, folder, await fixedLook(folder, [0.08, 0.1, 0.8, 0.05]));
+    expect(out.text).toMatch(/page 2: the last page has only a few lines/);
+  });
 });
 
 const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'LibreOffice is not installed' });
@@ -124,4 +129,5 @@ describe('a renamed or moved document', () => {
     expect(out.text).toMatch(/renamed or moved/);
     expect(out.text).toMatch(/make it again with create/);
   });
+
 });

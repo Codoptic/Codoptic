@@ -117,7 +117,8 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   for (const [i, picture] of drawn.pictures.entries()) {
     const measured = lookAtPicture(await readFile(picture));
     const measuredKind = (['deck', 'report', 'sheet', 'poster'].includes(docKind) ? docKind : 'report') as 'deck' | 'report' | 'sheet' | 'poster';
-    for (const finding of lookFindings(i + 1, measured, measuredKind, measuredKind === 'deck' || (measuredKind === 'report' && expectedPages === 1))) findings.push({ page: i + 1, picture, finding });
+    const last = drawn.pictures.length > 1 && i === drawn.pictures.length - 1;
+    for (const finding of lookFindings(i + 1, measured, measuredKind, measuredKind === 'deck' || (measuredKind === 'report' && expectedPages === 1), last)) findings.push({ page: i + 1, picture, finding });
   }
   const files = [{ path: drawn.pictures[0]!, mime: 'image/png', name: `${base} page 1.png` }];
   // The render's own font names: a substituted face is reported, since the look may differ from the file in Word or PowerPoint.
