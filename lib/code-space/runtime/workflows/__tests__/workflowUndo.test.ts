@@ -64,6 +64,14 @@ function recordRun(branches: Array<{ node: string; branch: string }>) {
   }
 }
 
+/** Writes a run with exact node records, for the tests that need recorded merge commits or changed files. */
+function recordRunNodes(nodes: Array<{ node: string; branch: string; mergeCommit?: string; changedFiles?: string[] }>) {
+  saveRun(runsDir, { runId: RUN_ID, workflow: NAME, inputs: {}, status: 'done', startedAt: started, updatedAt: started + 1, steps: nodes.map((item) => ({ id: item.node, needs: [], mode: 'write', check: { kind: 'text' }, does: 'x', inputs: [] })) });
+  for (const item of nodes) {
+    saveNode(runsDir, RUN_ID, { node: item.node, step: item.node, key: 'k', state: 'done', result: '', branch: item.branch, changedFiles: item.changedFiles ?? [], ...(item.mergeCommit ? { mergeCommit: item.mergeCommit } : {}), finishedAt: started + 2 });
+  }
+}
+
 /** Merges each branch with the project's own merge, as a finished run does. Returns the merged head. */
 function mergeAll(branches: string[]) {
   for (const branch of branches) {
@@ -182,5 +190,42 @@ describe('undo of a finished workflow run', () => {
 
     expect(result.status).toBe('nothing');
     expect(git(['status', '--porcelain'])).toBe('');
+  });
+
+  it('reverts the merge commit the run recorded, not a later merge that only has the same subject', async () => {
+    await branchWith('wf-a', 'shared.txt', 'one\nTWO\nthree\n');
+    await branchWith('wf-x', 'other.txt', 'a\nperson\n');
+    recordRunNodes([{ node: 'write-a', branch: 'wf-a', mergeCommit: mergeAll(['wf-a']), changedFiles: ['shared.txt'] }]);
+    // A person's own merge, written with the same subject, changes other.txt.
+    git(['merge', '--no-ff', '--no-edit', '-m', 'Merge wf-a', 'wf-x']);
+
+    const result = undoWorkflowRun(repo, runsDir, RUN_ID);
+
+    expect(result.status).toBe('undone');
+    expect(await read('shared.txt')).toBe('one\ntwo\nthree\n');
+    expect(await read('other.txt')).toBe('a\nperson\n');
+  });
+
+  it('restores the run\'s files when nothing was committed and they still match the branch', async () => {
+    await branchWith('wf-a', 'shared.txt', 'one\nTWO\nthree\n');
+    await write('shared.txt', 'one\nTWO\nthree\n');
+    recordRunNodes([{ node: 'write-a', branch: 'wf-a', changedFiles: ['shared.txt'] }]);
+
+    const result = undoWorkflowRun(repo, runsDir, RUN_ID);
+
+    expect(result.status).toBe('undone');
+    expect(await read('shared.txt')).toBe('one\ntwo\nthree\n');
+  });
+
+  it('refuses to restore a file the person changed after the run, and leaves it as it is', async () => {
+    await branchWith('wf-a', 'shared.txt', 'one\nTWO\nthree\n');
+    await write('shared.txt', 'one\nmine\nthree\n');
+    recordRunNodes([{ node: 'write-a', branch: 'wf-a', changedFiles: ['shared.txt'] }]);
+
+    const result = undoWorkflowRun(repo, runsDir, RUN_ID);
+
+    expect(result.status).toBe('refused');
+    expect(result.files).toEqual(['shared.txt']);
+    expect(await read('shared.txt')).toBe('one\nmine\nthree\n');
   });
 });

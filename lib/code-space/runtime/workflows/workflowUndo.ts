@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { hardenGitArgs, HARDENED_GIT_ENV } from '@/lib/security/gitSafety';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
-import { loadRun } from './workflowStore';
+import { loadRun, type NodeRecord } from './workflowStore';
 
 /**
  * Undo for a finished workflow run. It takes back exactly what the run merged: each merge commit the run made is reverted
@@ -174,7 +174,78 @@ function failed(why: string): WorkflowUndoResult {
   return { status: 'failed', files: [], why: `Nothing was undone: ${why}.` };
 }
 
-/** Undo for one finished run: takes back its merges. Refuses and names the files when a later change touched the same lines. */
+/** The recorded merge commits that are still in the project's history, newest first. A commit that is not there is left out. */
+function recordedMerges(root: string, nodes: NodeRecord[]): Array<{ branch: string; sha: string }> {
+  const listed = nodes.filter((node) => typeof node.mergeCommit === 'string' && node.mergeCommit.length > 0);
+  const order = out(root, ['rev-list', '--first-parent', 'HEAD']).split('\n');
+  const found: Array<{ branch: string; sha: string }> = [];
+  for (const node of listed) {
+    const sha = node.mergeCommit!;
+    if (git(root, ['merge-base', '--is-ancestor', sha, 'HEAD']).status !== 0) continue;
+    found.push({ branch: node.branch ?? '', sha });
+  }
+  const position = (sha: string) => {
+    const index = order.indexOf(sha);
+    return index < 0 ? Number.MAX_SAFE_INTEGER : index;
+  };
+  return found.sort((a, b) => position(a.sha) - position(b.sha));
+}
+
+function insideRoot(root: string, file: string): string | null {
+  const target = path.resolve(root, file);
+  return target.startsWith(`${path.resolve(root)}${path.sep}`) ? target : null;
+}
+
+function readWorking(root: string, file: string): string | null {
+  const target = insideRoot(root, file);
+  if (!target) return null;
+  try {
+    return readFileSync(target, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+function showAt(root: string, ref: string, file: string): string | null {
+  const shown = git(root, ['show', `${ref}:${file}`]);
+  return shown.status === 0 ? (shown.stdout ?? '') : null;
+}
+
+/**
+ * Nothing was committed for this run, but its files may be in the working copy as the branch left them. Those files go back
+ * to their HEAD text, and only when they still match the branch exactly. A file that differs from both is the person's and
+ * is named, not touched.
+ */
+function restoreUncommitted(root: string, nodes: NodeRecord[]): WorkflowUndoResult | null {
+  const plans: Array<{ file: string; headText: string | null }> = [];
+  for (const node of nodes) {
+    if (node.state !== 'done' || !node.branch || node.mergeCommit) continue;
+    for (const file of node.changedFiles ?? []) {
+      const working = readWorking(root, file);
+      const headText = showAt(root, 'HEAD', file);
+      if (working === headText) continue;
+      if (working !== showAt(root, node.branch, file)) {
+        return { status: 'refused', files: [file], why: `${file} changed after this run, so nothing was restored. Undo or keep those changes by hand.` };
+      }
+      plans.push({ file, headText });
+    }
+  }
+  if (!plans.length) return null;
+  for (const plan of plans) {
+    const target = insideRoot(root, plan.file);
+    if (!target) continue;
+    if (plan.headText === null) rmSync(target, { force: true });
+    else writeFileSync(target, plan.headText, 'utf8');
+  }
+  const files = plans.map((plan) => plan.file);
+  return { status: 'undone', files, why: `Restored ${files.join(', ')} to their text before the run.` };
+}
+
+/**
+ * Undo for one finished run: takes back its merges. Each merge is the commit the run recorded on its node; a run recorded
+ * before that was kept falls back to the merge commits found by their subject. Refuses and names the files when a later change
+ * touched the same lines. With no commit at all, the files the run left in the working copy are restored.
+ */
 export function undoWorkflowRun(root: string, runsDir: string, runId: string): WorkflowUndoResult {
   const loaded = loadRun(runsDir, runId);
   if (!loaded) return { status: 'failed', files: [], why: 'That workflow run was not found.' };
@@ -182,12 +253,19 @@ export function undoWorkflowRun(root: string, runsDir: string, runId: string): W
   if (workflowUndoState(root, run.workflow, runId) === 'undone') {
     return { status: 'already', files: [], why: `/${run.workflow} is already undone. Send /redo-workflow ${runId} to put it back.` };
   }
-  const branches = [...nodes.values()].map((node) => node.branch).filter((branch): branch is string => typeof branch === 'string' && branch.length > 0);
-  const merges = mergeCommitsFor(root, branches, run.startedAt);
-  if (!merges.length) return { status: 'nothing', files: [], why: `Nothing from /${run.workflow} is in the project: no merge of its work was found.` };
-  const body = merges.map((item) => `Reverts the merge of ${item.branch} (${item.sha}).`);
-  const result = revertCommits(root, merges.map((item) => item.sha), subjectOf(run.workflow, runId, 'Undo'), body);
-  return result.status === 'undone' ? { ...result, status: 'undone', why: `Undone /${run.workflow}: ${result.files.join(', ')}.` } : result;
+  const records = [...nodes.values()];
+  const hasRecorded = records.some((node) => typeof node.mergeCommit === 'string' && node.mergeCommit.length > 0);
+  const merges = hasRecorded
+    ? recordedMerges(root, records)
+    : mergeCommitsFor(root, records.map((node) => node.branch).filter((branch): branch is string => typeof branch === 'string' && branch.length > 0), run.startedAt);
+  if (merges.length) {
+    const body = merges.map((item) => `Reverts the merge of ${item.branch} (${item.sha}).`);
+    const result = revertCommits(root, merges.map((item) => item.sha), subjectOf(run.workflow, runId, 'Undo'), body);
+    return result.status === 'undone' ? { ...result, why: `Undone /${run.workflow}: ${result.files.join(', ')}.` } : result;
+  }
+  const restored = restoreUncommitted(root, records);
+  if (restored) return restored.status === 'undone' ? { ...restored, why: `Undone /${run.workflow}. ${restored.why}` } : restored;
+  return { status: 'nothing', files: [], why: `Nothing from /${run.workflow} is in the project to undo.` };
 }
 
 /** Undo of the undo: puts the run's merges back. Only available once the run has been undone. */
