@@ -49,6 +49,7 @@ function givenLines(page: Page): string[] {
     if (b.type === 'quote') return [b.text, b.by ?? ''];
     if (b.type === 'stat') return [b.value, b.label];
     if (b.type === 'table') return [...b.header, ...b.rows.flat().map(String)];
+    if (b.type === 'chart') return [...b.categories, ...(b.series[0]?.values ?? []).map(String)];
     return [];
   })].map((line) => line.trim()).filter(Boolean);
 }
@@ -58,6 +59,7 @@ function carriedText(content: unknown): string {
   const out: string[] = [];
   const walk = (v: unknown): void => {
     if (typeof v === 'string') out.push(v);
+    else if (typeof v === 'number') out.push(String(v));
     else if (Array.isArray(v)) v.forEach(walk);
     else if (v && typeof v === 'object') Object.values(v).forEach(walk);
   };
@@ -108,7 +110,7 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   const plans: Plan[] = [];
   if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
-  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values }, takeaway: words[0] ?? '', source: '' } });
+  if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values }, takeaway: words[0] ?? title, source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
   if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by), name: quote.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });

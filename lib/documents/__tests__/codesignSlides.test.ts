@@ -204,3 +204,17 @@ describe('a title longer than a layout takes', () => {
     expect((await slideXml(r.bytes)).includes(long)).toBe(true);
   }, 240_000);
 });
+
+describe('a chart page', () => {
+  it('shows a chart of five points on its own page, and every category in the file or a Left out note', async () => {
+    const doc: DocumentModel = { kind: 'deck', title: 'Spend (invented)', theme: 'plain', pages: [
+      { title: 'Spend (invented)', blocks: [{ type: 'text', text: 'Invented cover' }] },
+      { title: 'Budget', blocks: [{ type: 'chart', kind: 'line', categories: ['Jan', 'Feb', 'Mar', 'Apr', 'May'], series: [{ name: 'Spend', values: [1, 3, 2, 5, 4] }] }] },
+    ] };
+    const r = await codesignSlides(doc, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    for (const month of ['Jan', 'Feb', 'Mar', 'Apr', 'May']) expect(xml.includes(month) || r.notes.join(' ').includes(month), month).toBe(true);
+  }, 240_000);
+});
