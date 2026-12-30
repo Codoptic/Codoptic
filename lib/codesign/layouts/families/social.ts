@@ -274,11 +274,11 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         // Two columns: the tip large at the left, with the series and step above it; the progress and note at the right.
         const tipSize = fitSize(String(c.content.tip ?? ''), c.size.w * 0.55 - c.size.margin * 2, c.size.h - c.size.margin * 2, c.scale.title.size, 1.08);
         const left = col('tip-col', [
-          c.text('series', 'label', { colour: colour('accent') }),
+          c.text('series', 'heading', { colour: colour('accent') }),
           c.text('tip', 'title', { extra: { 'font-size': px(tipSize), 'line-height': '1.08' } }),
-          c.text('step', 'label', { colour: colour('muted') }),
+          c.text('step', 'heading', { colour: colour('muted') }),
         ], 22, { flex: '0 0 55%', 'justify-content': 'space-between', padding: `0 ${px(c.size.gutter)} 0 ${px(c.size.margin)}`, 'min-width': '0' });
-        const right = col('side-col', [progress(c), c.text('note', 'heading', { colour: colour('ink') })], 28, { flex: '1 1 0', 'justify-content': 'space-between', padding: `0 ${px(c.size.margin)} 0 0`, 'min-width': '0' });
+        const right = col('side-col', [progress(c), c.text('note', 'lead', { colour: colour('ink') })], 28, { flex: '1 1 0', 'justify-content': 'space-between', padding: `0 ${px(c.size.margin)} 0 0`, 'min-width': '0' });
         return root(c, [left, right], { pad: [c.size.margin, 0], direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
       }
       const header = row(c.size.gutter, { 'justify-content': 'space-between', 'align-items': 'baseline' });
