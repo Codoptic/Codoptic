@@ -72,6 +72,17 @@ describe('fill_board adds one board from a layout', () => {
     expect(requests).toHaveLength(0);
   });
 
+  it('refuses a second board with the name of a board already in the design, and adds nothing', async () => {
+    const existing = await layoutBoard('b-problem', 'slide-statement', sampleContent(findLayout('slide-statement')!, 'typical', false, false));
+    existing.name = 'Problem';
+    const d = emptyDesign([existing]);
+    const { port: p, requests } = port(d);
+    const out = await runTool('fill_board', { name: 'Problem', layout: 'slide-statement', content: sampleContent(findLayout('slide-statement')!, 'typical', false, false) }, p);
+    expect(out.isError).toBe(true);
+    expect(out.text).toMatch(/already has a board named "Problem"/);
+    expect(requests).toHaveLength(0);
+  });
+
   it('names the layouts it may use when the layout id is unknown', async () => {
     const { port: p } = port(emptyDesign());
     const out = await runTool('fill_board', { name: 'X', layout: 'slide-fancy', content: {} }, p);

@@ -120,6 +120,10 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   const layoutId = text(input.layout);
   const layout = findLayout(layoutId);
   if (!layout) return err(`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`);
+  // A board the design already has is changed with change_elements or switch_layout, never added again.
+  const wanted = text(input.name) || layout.id;
+  const twin = d.boards.find((b) => b.name.trim().toLowerCase() === wanted.trim().toLowerCase());
+  if (twin) return err(`The design already has a board named "${twin.name}" (${twin.id}). Change that board with change_elements or switch_layout, or give the new board a different name.`);
   if (!input.content || typeof input.content !== 'object' || Array.isArray(input.content)) {
     return err(`content must be an object that maps slot names to words, numbers or pictures. The slots of ${layout.id} are in its description. Send the board again.`);
   }
