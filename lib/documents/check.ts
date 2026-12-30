@@ -8,7 +8,7 @@ import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout'
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap';
   where: string;
   detail: string;
 }
@@ -21,7 +21,7 @@ export interface CheckReport {
 }
 
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
-export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title'];
+export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap'];
 
 const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
 const FALL = /\b(falls?|falling|fell|drops?|dropped|declines?|declining|decreases?|decreasing)\b/i;
@@ -54,6 +54,27 @@ export function titleClaim(title: string, values: number[], categories: string[]
     if (HALF.test(title) && (ratio < 0.4 || ratio > 0.6)) return `the title says half, but the last value is ${ratio.toFixed(2)} times the first`;
   }
   return undefined;
+}
+
+/**
+ * True when a title, wrapped greedily to a box of the given width and size, ends on a line of one word. Lines hold
+ * 0.6 em per character, the same estimate the layout uses.
+ */
+export function oneWordLastLine(title: string, widthIn: number, sizePt: number): boolean {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * 0.6)));
+  const lines: string[][] = [];
+  let line: string[] = [];
+  for (const word of title.split(/\s+/).filter(Boolean)) {
+    const candidate = [...line, word].join(' ');
+    if (candidate.length > perLine && line.length > 0) {
+      lines.push(line);
+      line = [word];
+    } else {
+      line = [...line, word];
+    }
+  }
+  if (line.length) lines.push(line);
+  return lines.length > 1 && lines[lines.length - 1]!.length === 1;
 }
 
 const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b/i;
@@ -148,6 +169,9 @@ export function checkDocument(doc: DocumentModel): CheckReport {
     });
     // A deck's cover may carry the deck title; any other page that repeats it is reported.
     if (doc.title && page.title === doc.title && !(doc.kind === 'deck' && i === 0)) findings.push({ check: 'repeated-title', where, detail: 'the title repeats the document title' });
+    // A title ending on one word reads as a widow: advice, with the width of a content line on a 13.3 in slide or a 6.9 in page.
+    if (page.title && oneWordLastLine(page.title, doc.kind === 'deck' ? 11.5 : 6.9, theme.scale.title))
+      findings.push({ check: 'title-wrap', where, detail: 'the title ends on one word on its last line; shorten or lengthen it' });
     const chart = page.blocks.find((b) => b.type === 'chart');
     if (chart && chart.type === 'chart' && chart.series.length === 1 && page.title) {
       const claim = titleClaim(page.title, chart.series[0]!.values, chart.categories);
