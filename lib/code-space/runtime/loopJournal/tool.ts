@@ -4,6 +4,7 @@ import { str } from '../tools/shared';
 import { commandsSince } from './evidence';
 import { decideRound, journalTable, nextAnswer, recordEntry, type Journal } from './journal';
 import { changeJournal, loadJournal } from './store';
+import { clearRefusals, isWithdrawn, noteRefusal, withdraw } from './withdrawal';
 
 const refuse = (content: string): ToolExecutionResult => ({ content, isError: true, recoverable: true });
 
@@ -15,8 +16,11 @@ const numberOf = (value: unknown): number | undefined => (typeof value === 'numb
  */
 export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const input = call.input;
+  // A helper's journal is its own. Without one, the parent's session journal would be written, so the call is refused.
+  if (ctx.isSubagent && !ctx.journalId) return refuse('This helper has no journal of its own, so loop_journal is not available to it. Finish the step and say what was done.');
   const sessionId = ctx.journalId ?? ctx.sessionId;
   if (!sessionId) return refuse('This run has no conversation to keep a journal in.');
+  if (ctx.isSubagent && isWithdrawn(sessionId)) return refuse('loop_journal is taken away from this helper, after the same refusal came twice. Finish the step with attempt_completion and say what was done and what was not.');
   // A stage and a summary sent with "next" are a record under the wrong word. Answering only with the stage due dropped
   // them silently, and a model went round the same ten stages without saving one.
   const action = str(input.do) === 'next' && str(input.stage) && str(input.summary) ? 'record' : str(input.do);
@@ -47,7 +51,15 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
       journal.updatedAt = now;
       return result;
     });
-    if (!outcome.ok) return refuse(outcome.reason);
+    if (!outcome.ok) {
+      const count = noteRefusal(sessionId, outcome.reason);
+      if (ctx.isSubagent && count >= 2) {
+        withdraw(sessionId);
+        return refuse(`${outcome.reason} The same refusal came twice, so loop_journal is taken away from this helper. Finish the step with attempt_completion and say what was done and what was not.`);
+      }
+      return refuse(outcome.reason);
+    }
+    clearRefusals(sessionId);
     const { entry, round } = outcome.value;
     const shown = entry.evidence.length ? entry.evidence.map((item) => `${item.command} exited ${item.exitCode ?? 'with no status'}`).join('; ') : 'none needed';
     const journal = await loadJournal(sessionId, now);

@@ -67,6 +67,7 @@ import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival 
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
+import { isWithdrawn } from './loopJournal/withdrawal';
 import { changeJournal, loadJournal } from './loopJournal/store';
 import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
@@ -720,6 +721,8 @@ export class CodeAgentLoop {
   /** Opens a helper's own journal once it has worked as long as a run that becomes a mission. */
   private async openHelperJournal(ctx: CodeAgentContext, turnsUsed: number): Promise<void> {
     if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= 8)) return;
+    // A helper without the journal tool (a workflow step, whose check is its proof) is not given a journal it cannot write.
+    if (ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) return;
     // Execute, Test and Revalidate need a command this helper ran. A helper that cannot run one would be held forever.
     if (ctx.allowedToolNames && !ctx.allowedToolNames.has('run_command')) return;
     let opened = false;
@@ -739,6 +742,8 @@ export class CodeAgentLoop {
   private async journalHold(ctx: CodeAgentContext, turnsUsed = 0): Promise<string | null> {
     const journalKey = ctx.journalId ?? ctx.sessionId;
     if (!journalKey) return null;
+    // A helper that cannot use the journal, or has had it withdrawn, is not held by it.
+    if (ctx.isSubagent && ((ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) || isWithdrawn(journalKey))) return null;
     this.personSpokeAt ??= ctx.goesOnByItself ? 0 : ctx.runStartedAt ?? 0;
     await this.openHelperJournal(ctx, turnsUsed);
     const journal = await loadJournal(journalKey);

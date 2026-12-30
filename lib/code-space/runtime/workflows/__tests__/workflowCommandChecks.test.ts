@@ -90,6 +90,8 @@ describe('a step with check: command:', () => {
     expect(outcome.status).toBe('done');
     expect(c.seen[0]).toMatchObject({ command: 'npm test', dir: '/copies/codoptic/helper-1', root: '/project' });
     expect(outcome.merge?.merged).toEqual(['build']);
+    // A workflow step is one small task with its own check: it gets no loop journal.
+    expect(h.forStep('build')[0]!.request.disallowedTools).toEqual(['loop_journal']);
   });
 
   it('repairs once after a failure, passing the last lines to the helper, then checks again', async () => {

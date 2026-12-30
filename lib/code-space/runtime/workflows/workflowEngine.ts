@@ -388,6 +388,8 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         role: writes ? 'implementer' : 'explorer',
         task: prompt,
         readOnly: !writes,
+        // A workflow step is one small task, and its check is its proof: it gets no loop journal, which would hold it open.
+        disallowedTools: ['loop_journal'],
         ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [], approveWrites: true } : {}),
         // A read-only step that needs a writer reads a copy with that writer's work, since the merge happens at the end of the run.
         ...(!writes && base ? { isolation: 'worktree' as const } : {}),
@@ -422,7 +424,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       let verdict: HelperReply;
       try {
         // The review reads the same copy the step read, so it sees the work the step made.
-        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
+        verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, disallowedTools: ['loop_journal'], ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
       }
@@ -448,7 +450,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true, branch };
     let verdict: HelperReply;
     try {
-      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
+      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, disallowedTools: ['loop_journal'], isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
     } catch (error) {
       return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true, branch };
     }
