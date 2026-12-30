@@ -56,6 +56,7 @@ import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
+import { rerunDeclaredReproduction } from './reproductionRerun';
 import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
@@ -1986,9 +1987,16 @@ export class CodeAgentLoop {
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
+          // The declared reproduction is run here, after the last edit, so the agent need not ask for it in another reply. Nothing is
+          // asked of the person: the run is made with nothing asked, and a run that would need approval is not counted.
+          const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && ctx.work
+            ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
+            : '';
           const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only') ?? null);
           if (completionWorkHold) {
-            toolResults.push({ toolCallId: call.id, isError: true, content: completionWorkHold });
+            // The check sends the work back, so it says what the request was, as well as what is open.
+            const asked = opts.task?.trim() ? `The request: "${opts.task.trim().slice(0, 300)}"\n` : '';
+            toolResults.push({ toolCallId: call.id, isError: true, content: `${asked}${rerun}${completionWorkHold}` });
             continue;
           }
           // The model's own task list is the obligation: a successful completion with items still open is held once, so the
