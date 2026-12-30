@@ -2,6 +2,7 @@ import { writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { ADAPTERS } from './adapters';
 import { MODELS } from './catalog';
+import { Slots } from './slots';
 import { EXTENSION, MAX_OUTPUT_BYTES, outputFormatOf } from './sniff';
 import { JobStore, type JobRecord, type JobOwner } from './store';
 import type { Estimate, ImageRequest, MediaProvider, ModelInfo, ProviderAdapter, ProviderCall, Tier } from './types';
@@ -19,22 +20,7 @@ export interface RunnerDeps {
 }
 
 const controllers = new Map<string, AbortController>();
-let inFlight = 0;
-const waiting: Array<() => void> = [];
-
-async function acquire(): Promise<void> {
-  if (inFlight < MAX_CONCURRENT_JOBS) {
-    inFlight++;
-    return;
-  }
-  await new Promise<void>((resolve) => waiting.push(resolve));
-  inFlight++;
-}
-
-function release(): void {
-  inFlight--;
-  waiting.shift()?.();
-}
+const slots = new Slots(MAX_CONCURRENT_JOBS);
 
 const now = (): string => new Date().toISOString();
 
@@ -104,7 +90,7 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
   if (!req) return failJob(deps, job, 'The picture request was lost when Codoptic stopped. Start the job again.', 'interrupted');
   const controller = new AbortController();
   controllers.set(id, controller);
-  await acquire();
+  await slots.take();
   try {
     if (controller.signal.aborted) return requireJob(deps, id);
     const current = await requireJob(deps, id);
@@ -116,7 +102,7 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
     }
     return await execute(deps, current, req, controller.signal);
   } finally {
-    release();
+    slots.give();
     controllers.delete(id);
     pending.delete(id);
   }
