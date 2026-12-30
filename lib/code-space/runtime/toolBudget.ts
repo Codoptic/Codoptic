@@ -1,4 +1,10 @@
 /**
+ * Work that used this many model turns is long: an ordinary run goes on as a mission, and a helper opens its own loop journal. One
+ * number for both. A helper used to open it at eight, and four helpers writing a file each spent 46 of 133 calls on stages (31 Dec 2026).
+ */
+export const LONG_WORK_TURNS = 20;
+
+/**
  * Tool budgeting for the agentic Code loop.
  *
  * Read-only tools are free: the agent should "keep reading, exploring, never

@@ -1101,6 +1101,16 @@ export async function createFiles(
     heldFor.content = ctx.heldWrite.text;
     if (ctx.heldWrite.finished) heldFor.textFollows = false;
   }
+  // Its text did not come as plain replies a moment ago, so asking for it that way again would only repeat that. Turned back twice at most.
+  const unsent = files.filter((file) => file !== heldFor && file.textFollows && (ctx.textInCall?.get(file.path) ?? TEXT_IN_CALL_ASKS) < TEXT_IN_CALL_ASKS);
+  if (unsent.length) {
+    for (const file of unsent) ctx.textInCall!.set(file.path, ctx.textInCall!.get(file.path)! + 1);
+    return {
+      content: `Nothing was written. The text of ${unsent.map((file) => file.path).join(', ')} did not arrive as plain replies before, so send it inside this call: put it in "content". For a long file, send the first part in "content" and each later part with append: true.`,
+      isError: true,
+      recoverable: true,
+    };
+  }
   // A throwaway check is written here: its writer took six minutes over a 30-line script (re-bench nothink-dls-2).
   // From a run's third new file, each new file goes to its own writer with a fresh context, all at once. A file whose
   // text follows is written by its writer; one sent with its text is written as sent, a draft its writer then checks
@@ -1245,7 +1255,10 @@ export async function createFiles(
     ctx.writtenVersions.set(file.path, [...versions, hash].slice(-20));
   }
   // A part added here counts as going back to the file; any write of other files is told it is still open.
-  for (const file of writing) ctx.unfinishedFiles?.delete(file.path);
+  for (const file of writing) {
+    ctx.unfinishedFiles?.delete(file.path);
+    if (!file.textFollows) ctx.textInCall?.delete(file.path);
+  }
   for (const file of rewrites) ctx.unfinishedFiles?.delete(file.path);
   if (ctx.unfinishedFiles?.size) notes.push(`Still unfinished: ${[...ctx.unfinishedFiles].join(', ')} (its write stopped without its end line). Add what is missing before other work.`);
   // The last file sent with more: true continues in the model's next replies, as plain text the loop appends to it.
@@ -1263,6 +1276,9 @@ export async function createFiles(
   }
   return notes.length ? { ...result, content: [notes.join('\n'), result.content].filter(Boolean).join('\n\n') } : result;
 }
+
+/** How often a call that leaves a file's text out is turned back after its plain replies brought none. */
+const TEXT_IN_CALL_ASKS = 2;
 
 /**
  * Ends the plain-text replies that continue a file written with more: true. A file write inside a tool call that is cut
