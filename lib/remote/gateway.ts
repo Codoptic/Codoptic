@@ -34,6 +34,8 @@ const PHONE_PICTURE = /^\/api\/phone\/code-space\/pictures\/[A-Za-z0-9_-]{4,80}\
 
 const APP_GET = [
   PHONE_PICTURE,
+  /** A Tic or Code Space picture job's line and its picture, by job id only. */
+  /^\/api\/phone\/pictures\/jobs\/[A-Za-z0-9_-]{6,80}(\/picture\/[1-9][0-9]{0,2})?$/,
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents|hooks|helpers|sandbox|review-eval)$/,
   // Tic: its conversation, what waits for a yes, tasks and routines.
@@ -63,7 +65,7 @@ const APP_GET = [
   /^\/api\/phone\/needs$/,
 ];
 // seen: a visible page says it is in use. Any POST from the phone counts as use, so this one only has to be sent.
-const APP_POST = [/^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
+const APP_POST = [/^\/api\/phone\/pictures\/jobs\/[A-Za-z0-9_-]{6,80}\/(stop|again|approve)$/, /^\/api\/phone\/(act|start|push|transcribe|seen|folders|tic|tic\/attachment)$/, /^\/api\/phone\/analytics\/budgets$/, /^\/api\/phone\/runs\/[^/]{1,200}\/screen$/,
   /^\/api\/phone\/projects\/[a-f0-9]{16}\/(files|git|conflicts|queue)$/,
   /^\/api\/phone\/terminal(\/[a-f0-9-]{36}\/(input|resize|close))?$/,
   // Carry on a stopped report, or ask a follow-up to a finished one. Either reaches the web, so the Mac approves it as it does a start.

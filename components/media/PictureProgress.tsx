@@ -11,25 +11,40 @@ import type { JobView } from '@/lib/media/jobView';
 
 export interface PictureProgressProps {
   jobId: string;
+  /** A job that no longer exists shows nothing: the picture's own card is all that is left. */
+  quietWhenGone?: boolean;
+  /** False: a try again makes another version beside this picture, and this line stays on this picture. */
+  followsAgain?: boolean;
+  /** Called with the new job when a try again starts, so its own line can be shown. */
+  onAgainStarted?: (job: JobView) => void;
   /** Puts the words back in the message box and attaches the picture. */
   onChangeIt?: (job: JobView, file: File) => void;
   /** Attaches the picture to the message box. */
   onUse?: (job: JobView, file: File) => void;
+  /** 'row': a finished picture shows only its actions, icon first with the name for screen readers. Used under a picture card. */
+  variant?: 'line' | 'row';
 }
 
 const GONE = 'This picture is no longer known here.';
 
+/** One size for every action under a picture: 44 px to touch on a phone, and the same text size as the rest of the row. */
+export const ROW_ACTION = 'min-h-[44px] min-w-[44px] justify-center px-2 text-[13px] md:min-h-9 md:min-w-0';
+
 /** The picture a finished job made, as a file for the message box. Reads the job's own output only. */
 export async function pictureFileOf(job: JobView): Promise<File> {
-  const res = await fetch(`/api/pictures/jobs/${encodeURIComponent(job.id)}/picture/1`);
+  const res = await fetch(`${pictureRoute()}/jobs/${encodeURIComponent(job.id)}/picture/1`);
   if (!res.ok) throw new Error('The picture could not be read.');
   const blob = await res.blob();
   const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === 'image/webp' ? 'webp' : 'png';
   return new File([blob], `${job.model.split('/').pop()}-picture.${ext}`, { type: blob.type });
 }
 
-export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressProps) {
+/** The picture routes on this Mac, or the same routes through the phone's gateway. */
+const pictureRoute = (): string => (typeof window !== 'undefined' && window.location.pathname.startsWith('/phone') ? '/api/phone/pictures' : '/api/pictures');
+
+export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = true, onAgainStarted, onChangeIt, onUse, variant = 'line' }: PictureProgressProps) {
   const [activeId, setActiveId] = useState(jobId);
+  const [gone, setGone] = useState(false);
   const [job, setJob] = useState<JobView | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -42,13 +57,14 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
     const read = async () => {
       let res: Response | null = null;
       try {
-        res = await fetch(`/api/pictures/jobs/${encodeURIComponent(activeId)}`);
+        res = await fetch(`${pictureRoute()}/jobs/${encodeURIComponent(activeId)}`);
       } catch {
         res = null;
       }
       if (!live) return;
       if (res?.status === 404) {
-        setNote(GONE);
+        if (quietWhenGone) setGone(true);
+        else setNote(GONE);
         return;
       }
       if (!res || !res.ok) {
@@ -74,7 +90,7 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
   const act = async (path: string, init?: RequestInit): Promise<{ job?: JobView; needsApproval?: boolean } | null> => {
     setBusy(true);
     setNote(null);
-    const res = await fetch(path, { method: 'POST', ...init }).catch(() => null);
+    const res = await fetch(`${pictureRoute()}${path}`, { method: 'POST', ...init }).catch(() => null);
     setBusy(false);
     const body = (await res?.json().catch(() => null)) as { job?: JobView; needsApproval?: boolean; error?: { message?: string } } | null;
     if (res?.ok && body?.job) return body;
@@ -83,21 +99,26 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
   };
 
   const stop = async () => {
-    const done = await act(`/api/pictures/jobs/${encodeURIComponent(activeId)}/stop`);
+    const done = await act(`/jobs/${encodeURIComponent(activeId)}/stop`);
     if (done?.job) setJob(done.job);
   };
 
   const again = async () => {
-    const done = await act(`/api/pictures/jobs/${encodeURIComponent(activeId)}/again`);
-    if (done?.job) {
-      failures.current = 0;
-      setJob(done.job);
-      setActiveId(done.job.id);
+    const done = await act(`/jobs/${encodeURIComponent(activeId)}/again`);
+    if (!done?.job) return;
+    if (!followsAgain) {
+      // Another version: this line stays on this picture, and the new one is shown beside it.
+      setNote('Making another version. It will appear here.');
+      onAgainStarted?.(done.job);
+      return;
     }
+    failures.current = 0;
+    setJob(done.job);
+    setActiveId(done.job.id);
   };
 
   const approve = async () => {
-    const done = await act(`/api/pictures/jobs/${encodeURIComponent(activeId)}/approve`);
+    const done = await act(`/jobs/${encodeURIComponent(activeId)}/approve`);
     if (done?.job) setJob(done.job);
   };
 
@@ -110,6 +131,8 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
     }
   };
 
+  if (gone) return null;
+  if (!job && variant === 'row') return null;
   if (!job) return <p role="status" className="text-[13px] text-ink-400">{note ?? 'Reading the picture…'}</p>;
 
   if (job.needsApproval) {
@@ -138,6 +161,17 @@ export function PictureProgress({ jobId, onChangeIt, onUse }: PictureProgressPro
 
   const done = job.status === 'done';
   const stopped = job.status === 'cancelled';
+  if (variant === 'row' && done) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {onChangeIt ? (
+          <Button icon={Pencil} tone="plain" onClick={() => void attach(onChangeIt)} className={ROW_ACTION}><span className="sr-only md:not-sr-only">Change it</span></Button>
+        ) : null}
+        <Button icon={RotateCcw} tone="plain" busy={busy} onClick={() => void again()} className={ROW_ACTION}><span className="sr-only md:not-sr-only">Try again</span></Button>
+        {note ? <p role="status" className="text-[13px] text-danger">{note}</p> : null}
+      </div>
+    );
+  }
   const message = done ? 'Picture ready.' : stopped ? 'Stopped. Nothing was saved.' : job.error ?? job.progress;
   return (
     <div className="flex flex-col gap-2 text-[13px] text-ink-300">

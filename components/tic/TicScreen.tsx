@@ -466,7 +466,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         />
       )}
       {panel && (
-        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onClose={() => setPanel(null)} view={view} working={live} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} onShowHow={() => { setPanel(null); setRecordOpen(true); }} />
+        <TicPanel tab={panel} onTab={(next) => setPanel(next)} onWrite={(text) => { setPanel(null); setDraft(text); }} onClose={() => setPanel(null)} view={view} working={live} live={reachable} act={run} onNewTic={() => setMaking(true)} mac={endpoint === '/api/tic'} onExport={exportNow} onShowHow={() => { setPanel(null); setRecordOpen(true); }} />
       )}
       {making && <NewTicDialog act={run} onClose={() => setMaking(false)} onMade={(id) => { setMaking(false); setPicked(id); }} />}
       {starting && (

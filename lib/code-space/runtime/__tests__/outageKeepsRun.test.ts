@@ -6,6 +6,8 @@ import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { alertPerson } from '@/lib/alerts/service';
 import { AgentRuntime } from '../agentRuntime';
+import { shortFailure } from '../codeAgentLoop';
+import { throughOutages } from '../run/goalDriver';
 import { cancelWake } from '../wakes/dispatcher';
 import { listWakes } from '../wakes/store';
 
@@ -75,4 +77,29 @@ describe('a provider outage during an ordinary run', () => {
     expect(calls).toBeGreaterThanOrEqual(13);
     expect(told).toHaveBeenCalledTimes(1);
   }, 60_000);
+
+  it('asks again within five minutes while the model is missing, and keeps the longer waits for a gateway that is down', async () => {
+    const waits = async (error: Error): Promise<number[]> => {
+      const seen: number[] = [];
+      let calls = 0;
+      const work = async (): Promise<string> => {
+        calls += 1;
+        if (calls <= 7) throw error;
+        return 'done';
+      };
+      const ctx = { runId: 'r', emit: async () => undefined, emitRuntime: async (_: string, payload: { waitMs: number }) => void seen.push(payload.waitMs) };
+      expect(await throughOutages(work, work, () => 'stopped', ctx as never, { waitUnitMs: 1, onlyOutages: true, longAfterMin: Number.POSITIVE_INFINITY })).toBe('done');
+      return seen;
+    };
+    const missing = Object.assign(new Error('No key can call the model'), { code: 'model_not_entitled', status: 404 });
+    expect(await waits(missing)).toEqual([1, 2, 5, 5, 5, 5, 5]);
+    expect(await waits(outage())).toEqual([1, 2, 5, 10, 15, 30, 30]);
+  });
+
+  it('cuts a long reason at a whole word', () => {
+    expect(shortFailure(new Error('Short reason.'))).toBe('Short reason.');
+    const cut = shortFailure(new Error(`${'word '.repeat(40)}end`));
+    expect(cut.length).toBeLessThanOrEqual(160);
+    expect(cut).toMatch(/word…$/);
+  });
 });

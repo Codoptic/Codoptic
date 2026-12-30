@@ -7,6 +7,8 @@
  */
 import { createHash } from 'node:crypto';
 import type { PolicyRule } from './types';
+import type { GrantCheck } from './agents/grants';
+import { GRANTABLE_SEND_TOOLS } from './agents/sendScope';
 
 export type ActionKind =
   /** Looks, and changes nothing anywhere. */
@@ -26,6 +28,8 @@ export type ActionKind =
   /** Gives someone else access. */
   | 'share'
   | 'delete'
+  /** Moves or renames many of the person's own files in one go. Always asks for one yes on the whole plan: no rule can lift it. */
+  | 'move'
   | 'buy'
   /** Money transfers, trades, security settings, typing a password, card or ID number. */
   | 'never';
@@ -70,7 +74,8 @@ export interface StandingRule {
   createdAt: number;
 }
 
-export type Verdict = { verdict: 'allow' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
+/** `by: 'grant'` marks a send that an agreed grant lifted from a question; every other allow is the person's own yes or a rule. */
+export type Verdict = { verdict: 'allow'; by?: 'grant' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
 
 const ALLOW: Verdict = { verdict: 'allow' };
 const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', why, canRemember });
@@ -98,6 +103,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   }
   if (kind === 'remember') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check what Tic is about to remember.`) : ALLOW;
   if (kind === 'routine') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check this routine before it runs by itself.`) : ALLOW;
+  if (kind === 'move') return ask('This moves or renames your files.');
   if (kind === 'buy') return ask('This spends your money.');
   if (kind === 'delete') return ask('This deletes something.');
   // send and share
@@ -108,6 +114,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
   if (allowed && !thread.untrusted) return ALLOW;
   const why = action.tool === 'browse_click' || action.tool === 'browse_fill' ? 'This acts on a website, and may send or change something there.'
+    : action.tool === 'agree_agent' ? agreementWhy(action.input)
     : kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
   return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
 }
@@ -119,15 +126,22 @@ export const NEVER_WORDS = 'Tic never moves money, trades, changes security sett
  * built-in judgement; then the person's "ask" rule, which can only add a question; then an "allow" rule, which lifts a
  * built-in question only when the conversation has no outside words and no private data, and never for a once action.
  */
-export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = []): Verdict {
+export function decide(action: Action, thread: ThreadFacts, rules: readonly StandingRule[] = [], policy: readonly PolicyRule[] = [], grant?: GrantCheck): Verdict {
   if (action.kind === 'never') return { verdict: 'refuse', why: NEVER_WORDS };
   const effect = effectFor(action, policy);
   if (effect === 'never') return { verdict: 'refuse', why: 'You told Tic never to do this. Change it under Rules in Settings.' };
   const base = builtIn(action, thread, rules);
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
-  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
+  if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   return base;
+}
+
+/** A grant covers one send that is not to the person, not once-only, not from a hand-over, and not in a conversation with private or outside words. */
+function grantLifts(action: Action, thread: ThreadFacts, grant: GrantCheck | undefined): boolean {
+  return grant?.covers === true && action.kind === 'send' && GRANTABLE_SEND_TOOLS.has(action.tool) && !action.toOwner && !action.once && !thread.handed && !thread.private && !thread.untrusted;
 }
 
 /** A rule for the tool itself beats a rule for its kind. Only one rule can cover a tool, and one a kind. */
@@ -168,3 +182,14 @@ export function actionDigest(tool: string, input: unknown): string {
 export const APPROVAL_LASTS_MS = 30 * 60_000;
 /** What a routine asked while the person was away waits longer. */
 export const ROUTINE_APPROVAL_LASTS_MS = 24 * 3_600_000;
+
+/**
+ * What the yes card adds to its first line. The people, the daily count and the last day are already there, so this says
+ * only what the agreement does not cover by itself: it asks again when outside or private words are in the conversation.
+ */
+export function agreementWhy(input: unknown): string {
+  const data = (input && typeof input === 'object' ? input : {}) as { people?: unknown };
+  const people = Array.isArray(data.people) ? data.people.filter((item): item is string => typeof item === 'string') : [];
+  if (!people.length) return 'It may not email anyone until you name who.';
+  return 'Each email is checked against this agreement. An email asks you again if this conversation has words from outside or your private data.';
+}

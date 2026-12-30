@@ -8,6 +8,7 @@ import { runIsUnattended, unattendedWaitCeilingMs } from '../unattendedRun';
 import { safeReadTextFile } from '../repoMap';
 import { registerLiveRunThread } from '../liveRunThreads';
 import { planBuildList } from '../buildList';
+import { changeJudge } from '../changeAsked';
 import { instructionPaths } from '../instructionLoader';
 import { refreshRunSkills, resolveRunSkills } from '../skillLoader';
 import { mcpWorkspaceTrusted, startRunMcp } from '../mcp/runtime';
@@ -48,7 +49,7 @@ import { loadUserHooks } from '../userHooks';
 import { skillHint } from '../skills';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
 import { createHash } from 'node:crypto';
-import { ToolBudget } from '../toolBudget';
+import { LONG_WORK_TURNS, ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { loadEnvironmentContract } from '../environmentContract';
 import {
@@ -108,8 +109,6 @@ import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { outsideAgent } from '@/lib/agents/outside/registry';
 import { missedWords, OutsideLoop } from './outsideLoop';
 
-/** Ordinary Code-mode work that used this many model turns is kept going as a mission, including research that changed no files. */
-export const LONG_WORK_TURNS = 20;
 const MISSION_JOURNAL = 'Round 1 of the loop journal is already open. Call loop_journal with do "next", record each stage with evidence, and decide only after Revalidate. This run cannot finish until the journal records a complete round. Run the project\'s checks before you finish.';
 
 function offerMissionJournal(ctx: CodeAgentContext): void {
@@ -532,6 +531,12 @@ async function runCode(
       signal,
     });
     return;
+  }
+  // A goal, an approved plan, a schedule and a run that goes on by itself all have work to do. For the rest, the words are asked about.
+  if (!goal && !buildPlanPath && !request.unattended && !ctx.goesOnByItself) {
+    const said = [...request.messages.slice(0, -1), { role: 'user' as const, content: prompt }]
+      .flatMap((item) => (item.role === 'user' || item.role === 'assistant' ? [{ role: item.role, content: item.content }] : []));
+    ctx.changeJudge = changeJudge(session, said, signal, (usage) => ctx.spendMeter?.record(usage));
   }
   ctx.planBuildList = (started) => planBuildList(session, { root: ctx.root, request: ctx.userRequest ?? '', started, read: ctx.readFiles }, signal, (usage) => ctx.spendMeter?.record(usage));
   ctx.persistWorkGraph = async (packages) => {

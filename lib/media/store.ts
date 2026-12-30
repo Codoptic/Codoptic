@@ -14,7 +14,10 @@ export interface JobOutput {
 }
 
 /** Where a finished picture is kept by its owner: a project folder for Code Space, or Tic's folder. Never sent to a phone. */
-export type JobDestination = { kind: 'code'; rootPath: string; runId: string; rel: string } | { kind: 'tic' };
+export type JobDestination =
+  | { kind: 'code'; rootPath: string; runId: string; rel: string }
+  /** A Tic picture: its chat, whether the chat is private (local only, nothing sent out), the channel the request came from, and the picture it was made again from. */
+  | { kind: 'tic'; ticId: string; private?: boolean; via?: string; from?: string };
 
 export interface JobRecord {
   id: string;
@@ -39,6 +42,8 @@ export interface JobRecord {
   outputs: JobOutput[];
   /** Where the owner keeps the pictures, so a picture made again lands in the same place. */
   destination?: JobDestination;
+  /** Set once the picture has been saved where its owner keeps it, so a second save does nothing. */
+  delivered?: boolean;
   error?: string;
   /** Set before a paid provider call is sent, so a restart knows a charge may have happened. */
   sentAt?: string;
