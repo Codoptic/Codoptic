@@ -280,3 +280,17 @@ describe('PluginsScreen: focus', () => {
     expect(document.activeElement).toBe(card);
   });
 });
+
+describe('PluginsScreen: the category chips', () => {
+  it('is one Tab stop: the chosen chip takes Tab, and the arrow keys move between the others', async () => {
+    const el = await render(fetchWith(view()));
+    const group = el.querySelector<HTMLElement>('[role="group"][aria-label="Categories"]') as HTMLElement;
+    const chips = Array.from(group.querySelectorAll<HTMLButtonElement>('button'));
+    expect(chips.filter((chip) => chip.tabIndex === 0).map((chip) => chip.textContent)).toEqual(['All']);
+    chips[0]?.focus();
+    await act(async () => {
+      group.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(chips[1]);
+  });
+});

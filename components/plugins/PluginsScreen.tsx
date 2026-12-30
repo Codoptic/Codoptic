@@ -30,6 +30,17 @@ function moveCard(event: KeyboardEvent<HTMLElement>) {
   cards[Math.min(cards.length - 1, Math.max(0, index + step))]?.focus();
 }
 
+/** The category chips are one Tab stop: the arrow keys move between them, and Enter or Space chooses one. */
+function moveChip(event: KeyboardEvent<HTMLElement>) {
+  const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+  if (!step) return;
+  const chips = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button'));
+  const index = chips.indexOf(document.activeElement as HTMLElement);
+  if (index < 0) return;
+  event.preventDefault();
+  chips[Math.min(chips.length - 1, Math.max(0, index + step))]?.focus();
+}
+
 /** The Plugins page: find, connect and manage outside apps for both Code and Tic. */
 export function PluginsScreen() {
   const { view, loadError, pending, says, load, run } = usePlugins();
@@ -134,11 +145,12 @@ export function PluginsScreen() {
         />
       </label>
 
-      <div role="group" aria-label="Categories" className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
+      <div role="group" aria-label="Categories" onKeyDown={moveChip} className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-1 md:flex-wrap md:overflow-visible">
         {[null, ...categories].map((item) => (
           <button
             key={item ?? 'all'}
             type="button"
+            tabIndex={category === item ? 0 : -1}
             aria-pressed={category === item}
             onClick={(event) => {
               setCategory(item);
