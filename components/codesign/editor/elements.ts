@@ -55,3 +55,14 @@ export function isTextual(el: DesignElement): boolean {
 export function reorderIndex(siblingCentres: number[], dragCentre: number): number {
   return siblingCentres.filter((c) => c < dragCentre).length;
 }
+
+/** A copy of an element with new ids for it and every element under it, so a duplicate never shares an id. */
+export function cloneElement(el: DesignElement, newId: () => string): DesignElement {
+  return {
+    ...el,
+    id: newId(),
+    style: { ...el.style },
+    attrs: el.attrs ? { ...el.attrs } : undefined,
+    children: el.children.map((c: DesignNode) => ('tag' in c ? cloneElement(c, newId) : { ...c })),
+  };
+}

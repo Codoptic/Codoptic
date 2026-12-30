@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '@/lib/codesign/types';
-import { isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, findElement, textOf } from './elements';
+import { isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, findElement, textOf, cloneElement } from './elements';
 
 const tree: DesignElement = {
   id: 'root', tag: 'div', style: {}, children: [
@@ -50,5 +50,18 @@ describe('reorderIndex', () => {
     expect(reorderIndex([10, 50, 90], 30)).toBe(1);
     expect(reorderIndex([10, 50, 90], 100)).toBe(3);
     expect(reorderIndex([10, 50, 90], 0)).toBe(0);
+  });
+});
+
+describe('cloneElement', () => {
+  it('copies an element and its children with new ids, keeping the style and words', () => {
+    let n = 0;
+    const src = { id: 'a', tag: 'div' as const, style: { width: '10px' }, children: [{ id: 'b', tag: 'p' as const, style: {}, children: [{ text: 'hi' }] }, { text: ' there' }] };
+    const copy = cloneElement(src, () => `new${++n}`);
+    expect(copy.id).toBe('new1');
+    expect(copy.style).toEqual({ width: '10px' });
+    expect((copy.children[0] as typeof src).id).toBe('new2');
+    expect(copy.children[1]).toEqual({ text: ' there' });
+    expect(src.id).toBe('a');
   });
 });
