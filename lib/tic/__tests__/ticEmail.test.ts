@@ -611,6 +611,18 @@ describe('Tic mailbox: open mail and restarts', () => {
     expect(await readOpen(ticId)).toEqual([]);
   });
 
+  it('after a restart, tells the owner once what a cut-off job had got to, by mail', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await mkdir(ticFolder(ticId), { recursive: true });
+    const lost = { id: 'job_em1', name: 'Grid storage', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'email', target: OWNER }, request: 'Grid storage costs?', safe: true, pendingNotice: true };
+    await writeFile(path.join(ticFolder(ticId), 'jobs.json'), JSON.stringify({ jobs: [lost] }));
+    await checkAgain(box);
+    expect(box.sent.filter((message) => String(message.text).includes('Tic restarted while “Grid storage”'))).toHaveLength(1);
+    await checkAgain(box);
+    expect(box.sent.filter((message) => String(message.text).includes('Tic restarted while'))).toHaveLength(1);
+  });
+
   it('keeps the owner’s mail on the open list while Tic is still answering it, and closes it once the answer is sent', async () => {
     const box = fakeBox();
     let release: (entry: Entry) => void = () => undefined;

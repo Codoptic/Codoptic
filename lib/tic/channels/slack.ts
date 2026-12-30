@@ -19,6 +19,7 @@ import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { registerProgressPort } from '../jobProgress';
 import { registerChannelSender } from '../channelReplies';
+import { takeJobNotices } from '../jobs';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
@@ -882,6 +883,10 @@ async function closeEvent(ticId: string, key: string): Promise<void> {
 async function reportCutOffOnce(ticId: string, token: string, deps: SlackDeps): Promise<void> {
   for (const cut of await takeCutOff(ticId, 'slack', (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
     await post(deps, token, ticId, cut.target, 'Tic restarted while working on your last message. Send it again if you still need it.', cut.thread ? { thread_ts: cut.thread } : {}).catch(() => undefined);
+  }
+  // One notice per job cut off by a restart, in the chat the job came from (jobs.ts). Words only for now: no buttons here yet.
+  for (const notice of await takeJobNotices(ticId, 'slack').catch(() => [])) {
+    if (notice.job.channel) await post(deps, token, ticId, notice.job.channel.target, notice.text).catch(() => undefined);
   }
 }
 

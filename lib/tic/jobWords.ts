@@ -25,6 +25,20 @@ export function jobWords(text: string): JobWords | null {
 
 const ACTIVE = (job: Job) => job.state === 'running' || job.state === 'waiting';
 
+/** Starts a lost job again, or says why it cannot be (shared by the words and by a Continue button). */
+export async function continueJobWords(ticId: string, job: Job): Promise<string> {
+  const result = await continueJob(ticId, job);
+  if ('started' in result) return `Started “${result.started.name}” again. Ask how far it is any time.`;
+  if (result.refused === 'changed') return `“${job.name}” changed something before it stopped, so I will not run it again from here. Ask me for it fresh if you want that.`;
+  return `I no longer have what “${job.name}” was asked, so I cannot start it again. Ask me for it fresh.`;
+}
+
+/** A Continue button press: the lost job with that id, started again. Null when no lost job has the id. */
+export async function continueById(ticId: string, jobId: string): Promise<string | null> {
+  const job = (await listJobs(ticId)).find((item) => item.id === jobId && item.state === 'lost');
+  return job ? continueJobWords(ticId, job) : null;
+}
+
 /** The words answering a job question, or null when there is no such question (a Continue with no lost job matching goes to the model). */
 export async function answerJobWords(ticId: string, asked: JobWords): Promise<string | null> {
   const jobs = await listJobs(ticId);
@@ -39,10 +53,7 @@ export async function answerJobWords(ticId: string, asked: JobWords): Promise<st
     const lost = jobs.filter((job) => job.state === 'lost');
     const job = asked.name ? jobNamed(lost, asked.name) : lost.length === 1 ? lost[0] : undefined;
     if (!job) return null;
-    const result = await continueJob(ticId, job as Job);
-    if ('started' in result) return `Started “${result.started.name}” again. Ask how far it is any time.`;
-    if (result.refused === 'changed') return `“${job.name}” changed something before it stopped, so I will not run it again from here. Ask me for it fresh if you want that.`;
-    return `I no longer have what “${job.name}” was asked, so I cannot start it again. Ask me for it fresh.`;
+    return continueJobWords(ticId, job as Job);
   }
   if (!active.length) return 'Nothing is running in the background right now.';
   return ['Here is what is running:', ...active.map((job) => `- ${job.name}: ${job.progress}`)].join('\n');

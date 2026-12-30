@@ -641,6 +641,22 @@ describe('replies and events that go wrong', () => {
   });
 });
 
+describe('a restart tells the owner’s direct message about a cut-off job once', () => {
+  it('says what the job had got to, in words, and not again', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { ticFolder } = await import('../store');
+    const { deps } = makeDeps();
+    await pairOwner();
+    await mkdir(ticFolder(TIC), { recursive: true });
+    const lost = { id: 'job_sl1', name: 'Solar rebates', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'slack', target: DM }, request: 'Solar rebates NSW?', safe: true, pendingNotice: true };
+    await writeFile(path.join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [lost] }));
+    connect(deps);
+    await until(() => posted(DM).some((item) => item.text.includes('Tic restarted while “Solar rebates”')));
+    await until(() => server.connected);
+    expect(posted(DM).filter((item) => item.text.includes('Tic restarted while'))).toHaveLength(1);
+  });
+});
+
 describe('a job in the owner’s direct message', () => {
   it('is one message that is changed to its result, not a new message for each step', async () => {
     const { startJob, waitForJobs } = await import('../jobs');

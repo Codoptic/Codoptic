@@ -609,6 +609,29 @@ describe('replies and updates that go wrong', () => {
     await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Office leases is ready.'));
   });
 
+  it('after a restart, tells the owner once what a cut-off job had got to, with Continue, and Continue starts it again', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { ticFolder } = await import('../store');
+    const { registerRestart, startJob } = await import('../jobs');
+    await mkdir(ticFolder(TIC), { recursive: true });
+    const job = { id: 'job_tg1', name: 'Office leases', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'telegram', target: String(OWNER) }, request: 'Office leases in Brisbane?', safe: true, pendingNotice: true };
+    await writeFile(join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [job] }));
+    registerRestart('research', (ticId, restarted) => startJob(ticId, { name: restarted.name, kind: 'research', request: restarted.request, safe: true, channel: restarted.channel, run: async () => ({ state: 'done', summary: 'Office leases is ready.' }) }));
+    const press = { update_id: 201, callback_query: { id: 'cbj', from: { id: OWNER }, data: 'jb:job_tg1', message: { chat: { id: OWNER, type: 'private' }, message_id: 5 } } };
+    const telegram = servingBatches([[press]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while “Office leases”')));
+    const notices = telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Tic restarted while'));
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.body.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Continue', callback_data: 'jb:job_tg1' }]] });
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Started “Office leases” again')));
+    expect(telegram.of('sendMessage').filter((call) => String(call.body.text).includes('Tic restarted while'))).toHaveLength(1);
+  });
+
   it('tells the owner when a message could not be handled, and moves on to the next', async () => {
     const { telegram } = await runBatches([[privateMessage(1, OWNER, 'hi')]], { ask: async () => { throw new Error('boom'); } });
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('could not be handled')));

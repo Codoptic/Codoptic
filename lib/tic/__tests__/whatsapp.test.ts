@@ -390,6 +390,24 @@ describe('answers', () => {
     await until(() => sockets[0]!.texts().includes('Office leases is ready.'));
   });
 
+  it('after a restart, tells the owner once what a cut-off job had got to, in words', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { jobs } = { jobs: [{ id: 'job_wa1', name: 'Grid storage', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'whatsapp', target: OWN }, request: 'Grid storage costs?', safe: true, pendingNotice: true }] };
+    const { deps, sockets } = makeDeps();
+    const tic = newTic();
+    await mkdir(ticFolder(tic), { recursive: true });
+    await writeFile(path.join(ticFolder(tic), 'jobs.json'), JSON.stringify({ jobs }));
+    await saveCredentials(path.join(stateDir, 'whatsapp'), { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
+    stops.push(startWhatsApp(tic, deps));
+    await until(() => sockets.length === 1);
+    sockets[0]!.emit('connection.update', { connection: 'open' });
+    await until(() => sockets[0]!.texts().some((item) => item.includes('Tic restarted while “Grid storage”')));
+    await upsert(sockets[0]!, [text('m20', 'hello')]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sockets[0]!.texts().filter((item) => item.includes('Tic restarted while'))).toHaveLength(1);
+    expect(sockets[0]!.texts().find((item) => item.includes('Tic restarted while'))).toContain('Say “continue Grid storage” to start it again.');
+  });
+
   it('says a message cut off by a restart as soon as WhatsApp connects, without waiting for a new message', async () => {
     const { deps, sockets } = makeDeps();
     const tic = newTic();

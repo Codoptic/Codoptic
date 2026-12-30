@@ -40,6 +40,8 @@ export interface Job {
   safe?: boolean;
   /** The id of the record this job watches, such as a research report, so a restart can read its outcome. */
   recordId?: string;
+  /** Set by a restart: its chat has not yet been told what became of this job. Cleared when it is told, once. */
+  pendingNotice?: boolean;
 }
 
 export interface JobRun {
@@ -253,11 +255,35 @@ export async function recoverJobs(ticId: string, outcome?: (job: Job) => Promise
           job.state = 'lost';
           job.progress = lostWords(job);
         }
+        if (job.channel) job.pendingNotice = true;
         job.updatedAt = Date.now();
         changed.push({ ...job });
       }
     }
     return changed;
+  });
+}
+
+/** What a chat is told after a restart, one short notice per job. `continuable` means the chat can offer Continue. */
+export function noticeWords(job: Job): { text: string; continuable: boolean } {
+  if (job.state !== 'lost') return { text: job.summary ?? job.progress, continuable: false };
+  const name = job.name;
+  if (job.safe === undefined) return { text: `Tic restarted while “${name}” was running. Ask again to start it.`, continuable: false };
+  if (job.safe === false) return { text: `Tic restarted while “${name}” was running. What it changed is not known, so it has not run again. Tell me if you want it started again.`, continuable: false };
+  const got = job.progress.replace(/\.?$/u, '.');
+  return { text: `Tic restarted while “${name}” was running. It had got as far as: ${got} Say “continue ${name}” to start it again.`, continuable: Boolean(job.request) };
+}
+
+/** Takes the restart notices waiting for one chat app: each job is handed out once, then not again. */
+export async function takeJobNotices(ticId: string, channel: ReplyTo['channel']): Promise<Array<{ job: Job; text: string; continuable: boolean }>> {
+  return updateJobs(ticId, (jobs) => {
+    const out: Array<{ job: Job; text: string; continuable: boolean }> = [];
+    for (const job of jobs) {
+      if (!job.pendingNotice || job.channel?.channel !== channel) continue;
+      job.pendingNotice = false;
+      out.push({ job: { ...job }, ...noticeWords(job) });
+    }
+    return out;
   });
 }
 

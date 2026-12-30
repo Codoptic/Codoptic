@@ -18,6 +18,7 @@ import type { MessageStructureObject } from 'imapflow';
 import { ask, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff } from '../openMessages';
 import { registerChannelSender } from '../channelReplies';
+import { takeJobNotices } from '../jobs';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -392,6 +393,11 @@ async function reportCutOff(ticId: string, config: Stored, deps: EmailDeps, runt
   for (const item of cut) {
     if (!config.ownerAddresses.includes(item.target)) continue;
     await deliver(config, deps, runtime, { to: item.target, subject: 'Re: your message', text: INTERRUPTED_MAIL, inReplyTo: item.thread, references: item.thread });
+  }
+  // One mail per job cut off by a restart, to the owner address the job came from (jobs.ts).
+  for (const notice of await takeJobNotices(ticId, 'email').catch(() => [])) {
+    const to = notice.job.channel?.target;
+    if (to && config.ownerAddresses.includes(to)) await deliver(config, deps, runtime, { to, subject: 'Re: your task', text: notice.text });
   }
 }
 

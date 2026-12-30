@@ -16,6 +16,7 @@ import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 import { registerChannelSender } from '../channelReplies';
+import { takeJobNotices } from '../jobs';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
@@ -407,6 +408,8 @@ async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, repli
 async function reportCutOffOnce(ticId: string, link: Link, deps: WhatsAppDeps): Promise<void> {
   const cutOff = await takeCutOff(ticId, 'whatsapp', (key) => queuedOpenKey(ticId, key)).catch(() => []);
   for (let index = 0; index < cutOff.length; index += 1) await sendText(ticId, link, deps, INTERRUPTED).catch(() => false);
+  // One notice per job cut off by a restart. WhatsApp has no buttons here, so the words say how to continue (jobs.ts).
+  for (const notice of await takeJobNotices(ticId, 'whatsapp').catch(() => [])) await sendText(ticId, link, deps, notice.text).catch(() => false);
 }
 
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */
