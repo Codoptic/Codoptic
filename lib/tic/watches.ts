@@ -23,6 +23,7 @@ import { appendEntry, inTurn, listTics, newId, readThread, ticFolder } from './s
 import { keepTidyPass } from './tidy/keepTidy';
 import { checkOtherSource, describeSource, failureLine, FAILURES_TO_TELL } from './watchSources';
 import { meetingOffers } from './meetings/offer';
+import { emitTicEvent } from './events';
 import { GROUPS } from './tidy/classify';
 import { guardFolder, resolveFolder } from './tidy/scan';
 import { readSettings } from './settings';
@@ -297,6 +298,7 @@ export async function runWatches(ticId: string, deps: WatchDeps): Promise<number
       try {
         await deps.wake(ticId, noticeFor(checked.watch, pending));
         woke += 1;
+        await emitTicEvent({ kind: 'watch.changed', ticId, description: pending.join(' '), key: `${watch.id}|${pending.join('|')}` });
       } catch (error) {
         held = pending;
         problem = `Tic could not be told yet: ${messageOf(error)}`;
