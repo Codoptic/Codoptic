@@ -73,17 +73,23 @@ function totalOf(body: string): number | null {
   return amount ? Number(amount.replace(/,/gu, '')) : null;
 }
 
+/** Things that are one file each. Rows, ideas and points are inside a file, so a folder's files say nothing about them. */
+const ONE_FILE_EACH = /^(ledgers?|invoices?|files?|notes?|reports?|documents?)$/u;
+
 /** How many files are in the folder a finish line names, against the count it asks for. Null when there is no count or folder. */
 export async function progressOf(condition: string, folder: string): Promise<Progress | null> {
   const count = countOf(condition);
   const dirs = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
   const dir = dirs[0];
-  if (!count || !dir) return null;
+  if (!count || !dir || !ONE_FILE_EACH.test(count.noun)) return null;
   const full = inside(folder, dir);
   if (!full) return null;
   const entries = await readdir(full, { withFileTypes: true }).catch(() => null);
   if (!entries) return null;
-  const done = entries.filter((entry) => entry.isFile() && !entry.name.startsWith('.')).length;
+  // A file the finish line names under another word (the summary beside the invoices) is not one of the things counted.
+  const one = count.noun.replace(/s$/u, '');
+  const named = new Set(fileNamesIn(condition).map((file) => path.basename(file).toLowerCase()).filter((name) => !name.includes(one)));
+  const done = entries.filter((entry) => entry.isFile() && !entry.name.startsWith('.') && !named.has(entry.name.toLowerCase())).length;
   return { done, total: count.total, noun: count.noun };
 }
 
@@ -116,7 +122,7 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
   const progress = counted ? await progressOf(condition, folder) : null;
   if (progress) {
     quotes.push(`${progress.done} ${progress.noun} are in the folder`);
-    if (progress.done !== progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
+    if (progress.done < progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
     else checked.push(`${progress.total} ${progress.noun}`);
   }
   if (count && bodies.size) {

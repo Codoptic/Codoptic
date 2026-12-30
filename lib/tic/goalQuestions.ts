@@ -33,14 +33,19 @@ function similar(a: string, b: string): number {
   return shared / new Set([...x, ...y]).size;
 }
 
+const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const sameWords = (a: string, b: string) => plain(a) === plain(b);
+
 const SENSITIVE = /\b(send|sends|sending|sent|email|emails|mail|pay|pays|paying|payment|buy|buys|purchase|book|books|booking|delete|deletes|deleting|remove|removes|money|price|cost|bank|account|password|private|approve|approval|permission|share|message|post|publish|charge|refund)\b/iu;
 /** A real choice between options: "A or B". */
 const CHOICE = /\s+or\s+/iu;
 
 export function routeQuestion(question: string, input: RouteInput): QuestionRoute {
-  const same = input.decided.find((item) => similar(item.question, question) >= 0.6);
+  // A yes to deleting or sending one thing is not a yes to another: those need the very same words, not nearly the same.
+  const sensitive = SENSITIVE.test(question);
+  const same = input.decided.find((item) => (sensitive ? sameWords(item.question, question) : similar(item.question, question) >= 0.6));
   if (same) return { kind: 'decided', answer: same.answer, why: 'decided earlier' };
-  if (SENSITIVE.test(question) || CHOICE.test(question)) return { kind: 'person' };
+  if (sensitive || CHOICE.test(question)) return { kind: 'person' };
   const subject = subjectWords(question);
   const line = input.facts?.ok ? input.facts.quotes.find((quote) => [...subject].filter((word) => subjectWords(quote).has(word)).length >= 2) : undefined;
   if (line) return { kind: 'decided', answer: `The files already say: ${line.trim()}`, why: 'the files answer it' };

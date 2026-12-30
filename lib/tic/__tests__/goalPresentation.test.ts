@@ -28,6 +28,26 @@ describe('the progress line', () => {
     expect(await progressOf(LINE, folder)).toEqual({ done: 64, total: 120, noun: 'ledgers' });
   });
 
+  it('counts ledgers the finish line names by example, and more than were asked for is enough', async () => {
+    await mkdir(path.join(folder, 'trial/ledgers'), { recursive: true });
+    for (let index = 1; index <= 121; index += 1) await writeFile(path.join(folder, `trial/ledgers/ledger-${String(index).padStart(2, '0')}.txt`), 'x');
+    expect(await progressOf(LINE, folder)).toMatchObject({ done: 121, total: 120 });
+    expect((await checkFacts(LINE, folder)).problems.join(' ')).not.toContain('are in the folder');
+  });
+
+  it('does not count the summary beside the invoices as an invoice', async () => {
+    await mkdir(path.join(folder, 'out/june'), { recursive: true });
+    for (const name of ['invoice-1.md', 'invoice-2.md', 'summary.md']) await writeFile(path.join(folder, 'out/june', name), 'x');
+    const line = 'Keep working until out/june holds 3 invoices and out/june/summary.md lists them.';
+    expect(await progressOf(line, folder)).toMatchObject({ done: 2, total: 3 });
+  });
+
+  it('does not measure rows or ideas by the number of files', async () => {
+    await mkdir(path.join(folder, 'out/june'), { recursive: true });
+    await writeFile(path.join(folder, 'out/june/plan.md'), 'x');
+    expect(await progressOf('Keep working until a table of 30 rows is in out/june now.', folder)).toBeNull();
+  });
+
   it('gives nothing when the finish line names no folder to count', async () => {
     expect(await progressOf('Keep working until the leases are booked.', folder)).toBeNull();
   });

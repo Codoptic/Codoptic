@@ -9,6 +9,16 @@ import { routeQuestion } from '../goalQuestions';
 
 const LINE = 'trial/ledgers holds one hundred and twenty ledgers, and trial/report.md has a grand total equal to the sum of the totals.';
 
+describe('a yes to one risky thing', () => {
+  const decided = [{ question: 'Should I delete the old ledgers folder now?', answer: 'Yes' }];
+  it('is not a yes to another one in nearly the same words', () => {
+    expect(routeQuestion('Should I delete the new ledgers folder now?', { decided })).toEqual({ kind: 'person' });
+  });
+  it('still answers the very same question', () => {
+    expect(routeQuestion('Should I delete the old ledgers folder now', { decided })).toMatchObject({ kind: 'decided', answer: 'Yes' });
+  });
+});
+
 describe('routeQuestion', () => {
   it('answers from the files when the finish line facts already say it', () => {
     const route = routeQuestion('What should the Grand Total be?', {
