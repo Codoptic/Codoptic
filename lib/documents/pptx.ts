@@ -3,12 +3,19 @@
  * Positions come from layout.ts, the same boxes the checks use.
  */
 import PptxGenJS from 'pptxgenjs';
-import type { DocumentModel, Block, Page } from './model';
+import type { DocumentModel, Block, Page, SlideLayout } from './model';
 import { pageBoxes, SLIDE_H, SLIDE_W, type Box } from './layout';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
 
 const hex = (c: string): string => c.replace('#', '');
+
+/** The colour a box is drawn in: the theme ink unless the box asks for another tone. */
+export function toneHex(theme: Theme, tone: Box['tone']): string {
+  const c = theme.colors;
+  const pick = tone === 'accent' ? c.accent : tone === 'muted' ? c.muted : tone === 'onAccent' ? c.onAccent : c.ink;
+  return hex(pick);
+}
 
 function chartData(block: Extract<Block, { type: 'chart' }>) {
   return block.series.map((s) => ({ name: s.name, labels: block.categories, values: s.values }));
@@ -29,8 +36,8 @@ function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table
 }
 
 function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: Box, theme: Theme, pictures: Map<string, { data: Buffer; type: 'png' | 'jpg'; width: number; height: number }>): void {
-  const ink = hex(theme.colors.ink);
-  const base = { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.body, color: ink, valign: 'top' as const, margin: 0 };
+  const ink = toneHex(theme, box.tone);
+  const base = { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.body, color: ink, valign: 'top' as const, margin: 0, align: box.align ?? ('left' as const) };
   switch (block.type) {
     case 'heading':
       slide.addText(block.text, { ...base, fontFace: theme.fonts.heading, fontSize: box.size, bold: true });
@@ -42,8 +49,12 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
       slide.addText(`\u201C${block.text}\u201D${block.by ? `\n${block.by}` : ''}`, { ...base, fontFace: theme.fonts.heading, fontSize: box.size, italic: true, align: 'center', valign: 'middle' });
       return;
     case 'bullets':
+      // The bullet mark is a run in the theme ink: a native bullet would take the default black on dark themes.
       slide.addText(
-        block.items.map((t, i) => ({ text: t, options: { bullet: { indent: 18 }, breakLine: i < block.items.length - 1 } })),
+        block.items.flatMap((t, i) => [
+          { text: '\u2022  ', options: { color: ink, fontSize: box.size, bold: true } },
+          { text: t, options: { color: ink, fontSize: box.size, breakLine: i < block.items.length - 1 } },
+        ]),
         { ...base, fontSize: box.size },
       );
       return;
@@ -118,13 +129,23 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
   pptx.title = doc.title;
   pptx.author = doc.author ?? 'Codoptic';
   pptx.company = 'Codoptic';
+  const used: SlideLayout[] = [];
   (doc.pages ?? []).forEach((page: Page, i) => {
     const slide = pptx.addSlide();
     slide.background = { color: hex(theme.colors.page) };
-    const { boxes } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H);
+    const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, used);
+    used.push(layout);
     for (const box of boxes) {
+      if (box.role === 'panel') {
+        slide.addShape(pptx.ShapeType.rect, { x: box.x, y: box.y, w: box.w, h: box.h, fill: { color: toneHex(theme, box.tone) }, line: { color: toneHex(theme, box.tone), width: 0 } });
+        continue;
+      }
+      if (box.role === 'step') {
+        slide.addShape(pptx.ShapeType.rect, { x: box.x, y: box.y, w: box.w, h: box.h, fill: { color: toneHex(theme, 'accent') }, line: { color: toneHex(theme, 'accent'), width: 0 } });
+        continue;
+      }
       if (box.role === 'title') {
-        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: true, color: hex(theme.colors.ink), valign: 'bottom', margin: 0 });
+        slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
         continue;
       }
       if (box.block === undefined) continue;

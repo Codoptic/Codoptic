@@ -2,7 +2,7 @@
  * Checks run in code before a file is handed over. Each finding names the page or sheet and the element, so the agent
  * can fix exactly that. Thresholds: contrast 4.5:1 for text, smallest text from the theme (never under 10 pt).
  */
-import type { DocumentModel, Block } from './model';
+import type { DocumentModel, Block, SlideLayout } from './model';
 import { formulaProblem } from './model';
 import { pageBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
 import { themeFor, type Theme } from './themes';
@@ -98,6 +98,7 @@ export function checkDocument(doc: DocumentModel): CheckReport {
     return { ok: findings.length === 0, findings, numbers };
   }
 
+  const usedLayouts: SlideLayout[] = [];
   (doc.pages ?? []).forEach((page, i) => {
     numbers.pages++;
     const where = `page ${i + 1}`;
@@ -110,12 +111,13 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       }
     });
     if (doc.kind === 'deck') {
-      const { boxes } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H);
+      const { boxes, layout } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H, usedLayouts);
+      usedLayouts.push(layout);
       for (const p of boxProblems(boxes, SLIDE_W, SLIDE_H)) {
         const check = p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap';
         findings.push({ check, where, detail: p.detail });
       }
-      const sizes = boxes.map((b) => b.size);
+      const sizes = boxes.filter((b) => b.role !== 'panel' && b.role !== 'step').map((b) => b.size);
       if (sizes.some((s) => s < theme.scale.min)) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
     }
   });

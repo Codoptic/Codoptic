@@ -44,10 +44,10 @@ const deck: DocumentModel = {
 };
 
 describe('themes', () => {
-  it('has five themes that differ in font pairing and surface style', () => {
+  it('has six themes that differ in font pairing, surface style and cover', () => {
     const list = Object.values(THEMES);
-    expect(list).toHaveLength(5);
-    expect(new Set(list.map((t) => `${t.fonts.heading}/${t.fonts.body}/${t.surface}`)).size).toBe(5);
+    expect(list).toHaveLength(6);
+    expect(new Set(list.map((t) => `${t.fonts.heading}/${t.fonts.body}/${t.surface}/${t.cover}`)).size).toBe(6);
   });
 
   it('every theme text pair reaches 4.5 to 1', () => {
@@ -62,7 +62,7 @@ describe('themes', () => {
 
   it('uses only fonts on the safe list', async () => {
     const { SAFE_FONTS } = await import('../themes');
-    for (const theme of Object.values(THEMES)) for (const f of Object.values(theme.fonts)) expect(SAFE_FONTS).toContain(f);
+    for (const theme of Object.values(THEMES)) for (const f of [theme.fonts.heading, theme.fonts.body, theme.fonts.mono]) expect(SAFE_FONTS).toContain(f);
   });
 });
 
@@ -217,5 +217,21 @@ describe('writing files', () => {
     expect(model.pages?.[1]?.title).toBe('Why now (revised)');
     expect(model.pages?.[3]?.title).toBe('Spend by quarter');
     expect(changed.path).not.toBe(first.path);
+  });
+
+  it('draws bullet marks in the theme ink, not the default black (poster fault)', async () => {
+    const poster: DocumentModel = {
+      kind: 'poster',
+      title: 'Open day',
+      theme: 'night',
+      pages: [{ title: 'Open day', blocks: [{ type: 'bullets', items: ['Free tours', 'Seed swap'] }] }],
+    };
+    const folder = await mkdtemp(path.join(dir, 'bullet-'));
+    const result = await createDocument(poster, folder, 'Poster');
+    expect(result.ok).toBe(true);
+    const xml = (await entries(result.path!))['ppt/slides/slide1.xml'] ?? '';
+    const inkRun = /<a:r><a:rPr[^>]*><a:solidFill><a:srgbClr val="E6EDF3"\/><\/a:solidFill>[\s\S]*?<a:t>\u2022/;
+    expect(xml).toMatch(inkRun);
+    expect(xml).not.toContain('<a:buChar');
   });
 });

@@ -17,7 +17,9 @@ export type Block =
   | { type: 'quote'; text: string; by?: string }
   | { type: 'stat'; value: string; label: string };
 
-export type SlideLayout = 'title' | 'content' | 'two-column' | 'stat' | 'quote' | 'table' | 'chart';
+export type SlideLayout =
+  | 'title' | 'section' | 'statement' | 'content' | 'two-column' | 'picture-text' | 'stat' | 'three-figures'
+  | 'comparison' | 'timeline' | 'process' | 'table' | 'chart' | 'quote' | 'closing';
 
 export interface Page {
   layout?: SlideLayout;
