@@ -96,6 +96,7 @@ const CONVERSATION_RULES = [
   'One more board in a design that exists: fill_board. A change to words, a picture or a style on a board: change_elements or place_picture. A new layout for a board, or a new look for the whole design: switch_layout.',
   'Keep what the person edited by hand. Change the smallest thing that does what they asked.',
   'Words come from the brief, and its facts exactly. A required fact the brief does not give: write plain, believable sample words and name that slot in samples. Never brackets, placeholders or lorem.',
+  'A web page or a site is one board, layout web-page, with every section it needs in order: header, main message, reasons, proof, steps or prices, call to action, footer. Never split a page into several section boards.',
   'One idea per board. A title states the point, in short sentences.',
   'Use write_board (free HTML) only when no layout fits, for a unique page, or when the person asks for something special. Say why in one line.',
   'Reply in one or two sentences. If any sample words were used, add one line: Check these: board and slot.',
