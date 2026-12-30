@@ -49,11 +49,11 @@ export const landing: SampleDesign = {
 <div data-cid="ld-root" class="root">
   <nav data-cid="ld-nav" class="nav">
     <p data-cid="ld-brand" class="brand">Tidewater</p>
+    <a data-cid="ld-btn" class="btn" href="#book">Book a tasting</a>
     <div data-cid="ld-links" class="links">
       <a data-cid="ld-l1" class="navlink" href="#menu">Menu</a>
       <a data-cid="ld-l2" class="navlink" href="#shops">Shops</a>
       <a data-cid="ld-l3" class="navlink" href="#wholesale">Wholesale</a>
-      <a data-cid="ld-btn" class="btn" href="#book">Book a tasting</a>
     </div>
   </nav>
   <section data-cid="ld-hero" class="hero">

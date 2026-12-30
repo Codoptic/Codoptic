@@ -86,7 +86,7 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
     if (!boardKey) return '';
     const html = previewDocument(mode === 'web' ? fluidDesign(design, boardKey) : design, boardKey, { assets });
     // A web page shorter than the frame shows the stage behind it, not a white band. It reflows for a phone width as an export does.
-    return mode === 'web' ? html.replace('</head>', `<style>html, body { background: transparent; }${reflowCss('body')}</style></head>`) : html;
+    return mode === 'web' ? html.replace('</head>', `<style>html, body { background: transparent; }${reflowCss('body', fluidDesign(design, boardKey).boards.find((b) => b.id === boardKey)?.root)}</style></head>`) : html;
   }, [design, boardKey, assets, mode]);
 
   // The box the board fits in, read again when the window changes size.

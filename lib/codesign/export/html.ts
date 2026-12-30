@@ -52,7 +52,8 @@ export function designHtml(design: Design, boardIds: string[], options: Document
   // A web page on a phone needs a viewport tag, or the phone lays it out at desktop width.
   const web = boardIds.some((id) => design.boards.find((b) => b.id === id)?.fluid);
   const phone = web ? '<meta name="viewport" content="width=device-width, initial-scale=1">' : '';
-  const reflow = web ? `<style>${reflowCss('section[data-web]')}</style>` : '';
+  const fluidRoots = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b) => b?.fluid);
+  const reflow = web ? `<style>${fluidRoots.map((b) => reflowCss('section[data-web]', b!.root)).join('')}</style>` : '';
   const title = (options.title ?? design.title).replace(/[<>&"]/g, '');
   return [
     '<!doctype html>',
