@@ -194,6 +194,8 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : 1;
       const until = new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+      // Nobody named: there is nothing to agree to, so no yes card; run() refuses with the same words.
+      if (!people.length) return { kind: 'read', preview: 'Name the people it may email first.' };
       return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ') || 'nobody yet'}, up to ${daily} a day, until ${until}. It asks again if its instructions, tools or people change. Take it back any time.` };
     },
     async run(input) {
@@ -201,6 +203,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       if (!found) return fail('No agent has that name.');
       if (!found.agent.tools.some((tool) => GRANTABLE_SEND_TOOLS.has(tool))) return fail('This agent has no way to email yet. Connect your mail first.');
       const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string') : [];
+      if (!people.length) return fail('Name the people it may email first.');
       const daily = typeof input.daily === 'number' ? Math.round(input.daily) : Math.min(1, found.agent.limits.sendsPerDay);
       const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
       const now = Date.now();
