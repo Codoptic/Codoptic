@@ -7,6 +7,7 @@ import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { RETRY_WAIT, createRoutine, runRoutineNow } from '../routines';
 import { saveSettings } from '../settings';
 import { runRoutine } from '../service';
+import { stopTurn } from '../live';
 import { firstTic } from '../store';
 import type { Routine } from '../types';
 
@@ -142,5 +143,21 @@ describe('the alert when a routine is turned off', () => {
     for (let i = 0; i < 4; i += 1) await runRoutineNow(ticId, made.id, runRoutine);
     expect(hooks.push).toHaveBeenCalledTimes(1);
     expect(hooks.push.mock.calls[0]?.[0]).toMatchObject({ title: 'Overdue invoices is off', body: expect.stringContaining('Last reason: Tic could not finish it.') });
+  });
+});
+
+describe('a stop is not a failure', () => {
+  it('a run the person stopped is skipped with a plain reason, keeps the streak, and sends no alert', async () => {
+    RETRY_WAIT.ms = 0;
+    const made = await createRoutine(ticId, { kind: 'routine', title: 'Overdue invoices', instruction: 'List overdue invoices', timing: { kind: 'daily', time: '07:30' }, channel: 'app' });
+    hooks.turn = async () => { throw new Error('model down'); };
+    for (let i = 0; i < 2; i += 1) await runRoutineNow(ticId, made.id, runRoutine);
+    hooks.turn = async () => { stopTurn(ticId); return { text: 'Partly done.', toolCalls: [], stopReason: 'end_turn' }; };
+    expect(await runRoutineNow(ticId, made.id, runRoutine)).toMatchObject({ outcome: 'skipped', note: 'Stopped by you.' });
+    expect(hooks.push).not.toHaveBeenCalled();
+    hooks.turn = async () => { throw new Error('model down'); };
+    const third = await runRoutineNow(ticId, made.id, runRoutine);
+    expect(third.note).toContain('Turned off after 3 failures in a row');
+    expect(hooks.push).toHaveBeenCalledTimes(1);
   });
 });
