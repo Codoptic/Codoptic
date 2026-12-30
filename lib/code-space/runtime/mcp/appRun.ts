@@ -1,0 +1,126 @@
+import type { AutonomyLevel } from '@/lib/code-space/domain';
+import type { PluginsView } from '@/lib/plugins/types';
+import { gateAppTool, type AppGate, type AppToolAnswer, type AppToolRule } from './appGate';
+
+/**
+ * The Plugins page as one run reads it: which person-list apps the coding agent may start, and each tool's answer. A page that
+ * cannot be read changes nothing: every server keeps today's rule.
+ */
+export interface AppSeams {
+  pluginsView?: () => Promise<PluginsView | null>;
+  permissionFor?: (serverId: string, tool: string) => Promise<AppToolAnswer>;
+}
+
+export interface AppRunPlan {
+  view: PluginsView | null;
+  /** Whether a configured server may start for this run. Only person-list apps can be switched off here. */
+  include(server: { name: string; scope: string }): boolean;
+}
+
+let registered: AppSeams | null = null;
+
+/**
+ * Where the Plugins page is read from. The page's module (lib/plugins/service.ts and permissions.ts) registers itself here, so this
+ * runtime never imports a module that may not exist yet. Until one registers, no page is read: every server keeps today's rule.
+ */
+export function setAppSeams(seams: AppSeams | null): void {
+  registered = seams;
+}
+
+/** The registered page, or none. A run with none starts every server it started before, and asks for every tool as today. */
+export function currentAppSeams(): AppSeams {
+  return registered ?? {};
+}
+
+function appsOn(view: PluginsView | null) {
+  return new Map((view?.connected ?? []).map((item) => [item.id, item] as const));
+}
+
+/** Reads the page once, before the servers start, so that an app switched off is never started. */
+export async function planAppRun(seams: AppSeams = currentAppSeams()): Promise<AppRunPlan> {
+  const view = await readView(seams);
+  const apps = appsOn(view);
+  return {
+    view,
+    include(server) {
+      if (server.scope !== 'user') return true;
+      const app = apps.get(server.name);
+      if (!app) return true;
+      return app.agents.code && app.state !== 'off';
+    },
+  };
+}
+
+async function readView(seams: AppSeams): Promise<PluginsView | null> {
+  try {
+    return (await seams.pluginsView?.()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Reads each person-list tool's answer once the servers are running and their tools are known. A tool that has no answer
+ * keeps today's rule. `personServers` are the servers that came from the person's own list (scope user).
+ */
+export async function finishAppRun(
+  plan: AppRunPlan,
+  tools: Array<{ name: string; server: string }>,
+  personServers: ReadonlySet<string>,
+  seams: AppSeams,
+  signedOut: () => ReadonlySet<string>,
+): Promise<AppRun> {
+  const apps = appsOn(plan.view);
+  const rules = new Map<string, AppToolRule>();
+  for (const tool of tools) {
+    const app = apps.get(tool.server);
+    if (!app || !personServers.has(tool.server)) continue;
+    const shortName = tool.name.slice(`mcp__${tool.server}__`.length);
+    let answer: AppToolAnswer | null = null;
+    try {
+      answer = (await seams.permissionFor?.(tool.server, shortName)) ?? null;
+    } catch {
+      answer = null;
+    }
+    rules.set(tool.name, { server: tool.server, tool: shortName, answer, agentOn: app.agents.code && app.state !== 'off' });
+  }
+  return new AppRun(rules, [...apps.values()].filter((app) => app.agents.code && app.state === 'on').map((app) => app.name), signedOut);
+}
+
+/** The run's view of the apps: each tool's rule, which apps are connected, and which sign-ins ended. */
+export class AppRun {
+  constructor(
+    private readonly rules: ReadonlyMap<string, AppToolRule>,
+    private readonly connectedNames: readonly string[],
+    private readonly signedOut: () => ReadonlySet<string>,
+  ) {}
+
+  gateFor(name: string, autonomy: AutonomyLevel): AppGate {
+    const rule = this.rules.get(name);
+    return gateAppTool(rule, autonomy, Boolean(rule && this.signedOut().has(rule.server)));
+  }
+
+  /** Not listed, found or run: a tool the Plugins page blocks, or an app switched off for the agent. */
+  visible(name: string): boolean {
+    const rule = this.rules.get(name);
+    if (!rule) return true;
+    return rule.agentOn && rule.answer?.permission !== 'block';
+  }
+
+  /** One line for the system prompt, naming the apps that are connected. Empty when none is, so ordinary runs do not grow. */
+  promptLine(): string {
+    if (!this.connectedNames.length) return '';
+    const names = this.connectedNames.slice(0, 12).join(', ');
+    return `Connected apps: ${names}. Find their tools with tool_search.`;
+  }
+
+  /** Apps that are connected and on for the agent, by name. */
+  connected(): string[] {
+    return [...this.connectedNames];
+  }
+}
+
+/** A run with no apps: every tool keeps today's rule, and the prompt is not changed. */
+export function noAppRun(): AppRun {
+  return new AppRun(new Map(), [], () => new Set());
+}
