@@ -184,7 +184,8 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     const current = steps.find((step) => step.state === 'running')?.id;
     const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
     const failure = steps.find((step) => step.state === 'failed');
-    const helpersDone = list.filter((item) => item.type === 'workflow.step' && item.payload.state === 'done').length;
+    // A step reused from an earlier try is finished too: the card says so, and the run can be saved from it.
+    const helpersDone = steps.filter((step) => step.state === 'done').length;
     runs.push({
       runId,
       workflow: started?.workflow ?? list[0]!.workflow,

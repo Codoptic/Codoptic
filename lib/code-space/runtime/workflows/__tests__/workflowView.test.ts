@@ -19,6 +19,12 @@ describe('the run card view', () => {
     expect(run!.status).toBe('running');
   });
 
+  it('counts a step reused from an earlier try as finished, so a run whose steps were reused can be saved', () => {
+    const [run] = foldWorkflowRuns([started(), step('gather', 'reused', 1100), step('write-up', 'reused', 1200), step('check-claims', 'done', 1300), ev('workflow.finished', { status: 'done' }, 1400)], { live: false });
+    expect(run!.status).toBe('done');
+    expect(run!.finishedHelpers).toBe(3);
+  });
+
   it('counts the items of a per-item step and reports a failed step with one sentence', () => {
     const events = [
       started(),
