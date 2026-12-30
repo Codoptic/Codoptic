@@ -25,6 +25,7 @@ import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { InsertMenu } from '../insert/InsertMenu';
+import { useInserts } from '../insert/useInserts';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
@@ -331,6 +332,9 @@ export function CodesignEditor({ id }: { id: string }) {
     if (kind === 'text') setEditing({ board: board.id, id });
   };
 
+  // Pictures from a file, the clipboard or a drop; the hook places them and says what it did.
+  const inserts = useInserts({ design: design ?? null, page, view, size, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); } });
+
   const addNote = () => {
     if (!design || !page) return;
     const at = { x: Math.round(-view.x + size.w / view.zoom / 2 - 90), y: Math.round(-view.y + size.h / view.zoom / 2 - 60) };
@@ -600,7 +604,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => undefined, picture: () => undefined, icon: () => undefined, chart: () => undefined, table: () => undefined })} /></span>
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => undefined, picture: inserts.choosePicture, icon: () => undefined, chart: () => undefined, table: () => undefined })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -665,7 +669,13 @@ export function CodesignEditor({ id }: { id: string }) {
           <button type="button" onClick={clearNotice} className="text-ink-400 hover:text-ink-100">Dismiss</button>
         </div>
       ) : null}
-      <div className="relative flex min-h-0 flex-1">
+      {inserts.note ? (
+        <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
+          <span>{inserts.note}</span>
+          <button type="button" onClick={inserts.clearNote} className="text-ink-400 hover:text-ink-100">Dismiss</button>
+        </div>
+      ) : null}
+      <div className="relative flex min-h-0 flex-1" {...inserts.dropProps}>
         <div className={panel && !sheetOpen ? 'hidden min-h-0 flex-1 md:flex' : sheetOpen ? 'flex min-h-0 flex-1 max-md:h-[40%] max-md:flex-none' : 'flex min-h-0 flex-1'}>
         <Canvas
           design={design}

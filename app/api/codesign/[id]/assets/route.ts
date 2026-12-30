@@ -1,4 +1,4 @@
-import { ASSET_LIMITS, cleanSvg, limitFor, sniffAsset } from '@/lib/codesign/assets';
+import { ASSET_LIMITS, cleanSvg, limitFor, parsePictureInsert, sniffAsset } from '@/lib/codesign/assets';
 import { UPLOAD_LIMIT } from '@/lib/codesign/api';
 import { storeAsset } from '@/lib/codesign/store';
 import { readBodyLimited } from '@/lib/security/bodyLimit';
@@ -31,7 +31,17 @@ export async function POST(req: Request, { params }: Params) {
     }
   }
   const name = (req.headers.get('x-file-name') ?? 'upload').replace(/[^\w .-]/g, '_').slice(0, 120) || 'upload';
-  const stored = await storeAsset(id, { bytes, ext: sniffed.ext, mime: sniffed.mime, name, w: sniffed.w, h: sniffed.h });
+  // A picture can be sent with the place it goes on its board: both are then one change, which one Undo takes back.
+  const assetId = req.headers.get('x-asset-id') ?? undefined;
+  if (assetId !== undefined && !/^[a-f0-9]{12}$/.test(assetId)) return Response.json({ error: 'The picture id is not valid.' }, { status: 400 });
+  let ops;
+  try {
+    const raw = req.headers.get('x-insert');
+    ops = parsePictureInsert(raw === null ? undefined : decodeURIComponent(raw), assetId ?? '');
+  } catch (error) {
+    return Response.json({ error: error instanceof Error ? error.message : 'The place for this picture is not valid.' }, { status: 400 });
+  }
+  const stored = await storeAsset(id, { bytes, ext: sniffed.ext, mime: sniffed.mime, name, w: sniffed.w, h: sniffed.h }, { assetId, ops });
   if (!stored) return Response.json({ error: 'The file could not be added to this design.' }, { status: 404 });
   return Response.json({ assetId: stored.assetId, asset: stored.asset, limits: ASSET_LIMITS }, { status: 201 });
 }
