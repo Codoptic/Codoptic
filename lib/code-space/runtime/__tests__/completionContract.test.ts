@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
@@ -169,6 +169,11 @@ describe('a reply that calls no tool, in a mode that answers in text', () => {
   });
 });
 
+/** Makes folders `prefix0` .. `prefix{count-1}` under root, so each listing in a test is of a folder that is there. */
+async function makeFolders(root: string, prefix: string, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await mkdir(path.join(root, `${prefix}${i}`), { recursive: true });
+}
+
 describe('a helper that must finish through attempt_completion', () => {
   it('is sent back when it only narrates, then goes on to finish', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
@@ -337,6 +342,8 @@ describe('a helper that must finish through attempt_completion', () => {
   it('holds a helper that has already worked as long as a long run until its own journal records a complete round', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-long';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
     const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `l${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Done.' } }] });
     let call = 0;
@@ -373,6 +380,8 @@ describe('a helper that must finish through attempt_completion', () => {
   it('opens a helper journal at as long as a long run even when the helper has not tried to finish', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-open';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
     const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `o${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Done.' } }] });
     let call = 0;
@@ -407,6 +416,8 @@ describe('a helper that must finish through attempt_completion', () => {
   it('holds a critic that has already worked as long as a long run until its own journal records a complete round', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-critic';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
     const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `c${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const verdict = turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'pass' } }] });
     let call = 0;
@@ -449,6 +460,8 @@ describe('a helper that must finish through attempt_completion', () => {
   it('holds a reviewer that has already worked as long as a long run until its own journal records a complete round', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-review';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
     const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `r${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const report = turn({ toolCalls: [{ id: 'f1', name: 'report_findings', input: { findings: [] } }] });
     let call = 0;
@@ -492,6 +505,8 @@ describe('a helper that must finish through attempt_completion', () => {
   it('does not open a helper journal when the helper cannot run a command', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-read';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
     const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `e${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Read the tree.' } }] });
     let call = 0;
