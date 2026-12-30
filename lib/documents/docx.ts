@@ -126,8 +126,9 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   }
   pages.forEach((page, i) => {
     // Each page starts on a new sheet through the heading, not through an empty paragraph with a break in it.
-    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: i > 0 || withContents, children: [new TextRun({ text: page.title })] }));
-    else if (i > 0 || withContents) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
+    // The first section follows the contents on the same page; each later page starts a new one.
+    if (page.title) children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, pageBreakBefore: i > 0, children: [new TextRun({ text: page.title })] }));
+    else if (i > 0) children.push(new Paragraph({ pageBreakBefore: true, children: [] }));
     for (const block of page.blocks) children.push(...blockParagraphs(block, theme, pictures));
   });
 
