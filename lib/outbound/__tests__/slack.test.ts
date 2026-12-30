@@ -179,3 +179,9 @@ describe('Slack, the audit rows', () => {
     for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(SLACK_PIECE_LIMIT);
   });
 });
+
+describe('code inside a key tag', () => {
+  it('shows a kbd around code as one code span, not double backticks', () => {
+    expect(slackText('Press <kbd>`x`</kbd> now')).toBe('Press `x` now');
+  });
+});

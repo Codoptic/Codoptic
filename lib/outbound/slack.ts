@@ -33,7 +33,11 @@ function htmlInline(node: HtmlElement): string {
     case 'b': return inner ? `*${inner}*` : '';
     case 'i': return inner ? `_${inner}_` : '';
     case 's': return inner ? `~${inner}~` : '';
-    case 'kbd': return inner ? `\`${inner}\`` : '';
+    // Keys are shown as code. Code already inside the tag (kbd around `x`) is not wrapped again, which would read as double backticks.
+    case 'kbd': {
+      const keys = plainInline((node.children ?? []) as PhrasingContent[]);
+      return keys && !keys.includes('`') ? `\`${escapeSlack(keys)}\`` : inner;
+    }
     default: return inner;
   }
 }
