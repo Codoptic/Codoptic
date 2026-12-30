@@ -36,6 +36,11 @@ export function editActionFor(e: KeyInput): EditAction | null {
   return null;
 }
 
+/** Cmd or Ctrl with A selects everything on the board in focus (or every board when none is chosen). */
+export function selectAllFor(e: KeyInput): boolean {
+  return (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A') && !e.inField;
+}
+
 /** An arrow key nudges the selection: one pixel, or ten with Shift. */
 export function nudgeFor(e: KeyInput): { dx: number; dy: number } | null {
   if (e.inField || e.altKey || e.metaKey || e.ctrlKey) return null;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DesignElement } from '@/lib/codesign/types';
-import { ancestorsOf, levelUp, marqueeHits, toggleSelection } from './selection';
+import { ancestorsOf, levelDown, levelUp, marqueeHits, outermostOf, outermostOfEach, toggleSelection } from './selection';
 
 const el = (id: string, children: DesignElement['children'] = []): DesignElement => ({ id, tag: 'div', style: {}, children });
 const tree = el('root', [el('card', [el('title'), el('body', [el('price')])]), el('footer')]);
@@ -49,5 +49,28 @@ describe('ancestors and Escape', () => {
     expect(levelUp(tree, 'price')).toBe('body');
     expect(levelUp(tree, 'card')).toBe('root');
     expect(levelUp(tree, 'root')).toBeNull();
+  });
+});
+
+describe('click, double-click and marquee rules', () => {
+  // root > card > body > price ; root > footer
+  it('a click selects the outermost element under the pointer', () => {
+    expect(outermostOf(tree, 'price')).toBe('card');
+    expect(outermostOf(tree, 'footer')).toBe('footer');
+  });
+  it('the root and anything outside the tree select nothing', () => {
+    expect(outermostOf(tree, 'root')).toBeNull();
+    expect(outermostOf(tree, 'nowhere')).toBeNull();
+  });
+  it('a double-click goes one level in, towards the element under the pointer', () => {
+    expect(levelDown(tree, 'card', 'price')).toBe('body');
+    expect(levelDown(tree, 'body', 'price')).toBe('price');
+  });
+  it('a double-click on an element the pointer is not inside starts again at the outermost one', () => {
+    expect(levelDown(tree, 'footer', 'price')).toBe('card');
+    expect(levelDown(tree, null, 'price')).toBe('card');
+  });
+  it('a marquee selects the outermost elements it touches, once each', () => {
+    expect(outermostOfEach(tree, ['price', 'title', 'footer'])).toEqual(['card', 'footer']);
   });
 });
