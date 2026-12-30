@@ -73,4 +73,10 @@ describe('chartElement and chartSpecOf', () => {
       expect(names.filter((n) => n !== 'data-chart').filter((n) => !ATTR_SET.has(n))).toEqual([]);
     }
   });
+
+  it('gives each donut slice its own colour when the design has no chart colours', () => {
+    const json = JSON.stringify(chartElement('ch5', { kind: 'donut', labels: ['A', 'B'], values: [1, 1] }, { x: 0, y: 0 }));
+    expect(json).toContain('var(--colour-chart-1, var(--colour-accent))');
+    expect(json).toContain('var(--colour-chart-2, var(--colour-accent-2))');
+  });
 });

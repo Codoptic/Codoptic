@@ -94,9 +94,11 @@ function drawn(id: string, spec: ChartSpec): DesignElement {
  * A design that has no chart colours (a new one, say) still shows the chart: each colour the drawing uses falls back to a token
  * the design does have. The design's own values win wherever it sets them.
  */
+/** What each chart colour falls back to, in turn, when the design has none: its accents, then its ink and rules. */
+const CHART_FALLBACK = ['--colour-accent', '--colour-accent-2', '--colour-muted', '--colour-ink', '--colour-line', '--colour-accent'];
 function withFallbacks(value: string): string {
   return value
-    .replace(/var\(--colour-chart-(\d+)\)/g, 'var(--colour-chart-$1, var(--colour-accent))')
+    .replace(/var\(--colour-chart-(\d+)\)/g, (_m, n: string) => `var(--colour-chart-${n}, var(${CHART_FALLBACK[(Number(n) - 1) % CHART_FALLBACK.length]}))`)
     .replace(/var\(--colour-muted\)/g, 'var(--colour-muted, var(--colour-ink))')
     .replace(/var\(--colour-line\)/g, 'var(--colour-line, var(--colour-muted))');
 }
