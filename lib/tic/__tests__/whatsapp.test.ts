@@ -7,7 +7,7 @@ import {
   linkWhatsApp, sendToOwn, sendWhatsAppToOwner, startWhatsApp, unlinkWhatsApp, whatsappStatus,
   type WhatsAppDeps, type WhatsAppLink, type WhatsAppSocket,
 } from '../channels/whatsapp';
-import { credentialFiles, loadCredentials, saveCredentials } from '../channels/whatsappAuth';
+import { credentialFiles, decodeCredentials, encodeCredentials, keyStore, loadCredentials, saveCredentials, whatsAppFolder } from '../channels/whatsappAuth';
 import { WHATSAPP_PIECE } from '../channels/whatsappFormat';
 import { readSettings, saveSettings } from '../settings';
 import { ticFolder } from '../store';
@@ -157,6 +157,25 @@ async function upsert(sock: FakeSocket, messages: unknown[], type = 'notify') {
 }
 
 /* ---------- Tests ---------- */
+
+describe('saved keys', () => {
+  it('reads a Buffer back as a Buffer, in the credentials and in the key store', async () => {
+    const creds = { noiseKey: { private: Buffer.from([1, 2, 3]) }, bare: new Uint8Array([4, 5]) };
+    const back = decodeCredentials<typeof creds>(encodeCredentials(creds));
+    expect(Buffer.isBuffer(back.noiseKey.private)).toBe(true);
+    expect([...back.noiseKey.private]).toEqual([1, 2, 3]);
+    expect(Buffer.isBuffer(back.bare)).toBe(true);
+    await keyStore(whatsAppFolder()).set({ 'pre-key': { '1': { private: Buffer.from([9]) } } });
+    const read = (await keyStore(whatsAppFolder()).get('pre-key', ['1'])) as Record<string, { private: Buffer }>;
+    expect(Buffer.isBuffer(read['1']?.private)).toBe(true);
+  });
+
+  it('still reads keys saved as a list of numbers', () => {
+    const back = decodeCredentials<{ k: Buffer }>('{"k":{"type":"Buffer","data":[1,2,3]}}');
+    expect(Buffer.isBuffer(back.k)).toBe(true);
+    expect([...back.k]).toEqual([1, 2, 3]);
+  });
+});
 
 describe('linking', () => {
   it('keeps the credentials in a 0700 folder with 0600 files, and never in the repository', async () => {

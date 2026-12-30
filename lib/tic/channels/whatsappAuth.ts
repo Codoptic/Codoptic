@@ -10,21 +10,25 @@ import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 const CREDS = 'creds.json';
 const KEY_FILE = /^([a-z-]+)--([A-Za-z0-9_-]+)\.json$/;
 
+/** A byte array as it may sit in JSON: the library's own tag, holding base64 here or numbers from `Buffer.toJSON`. */
+function taggedBytes(item: unknown): Buffer | null {
+  if (!item || typeof item !== 'object' || (item as { type?: unknown }).type !== 'Buffer') return null;
+  const data = (item as { data?: unknown }).data;
+  if (typeof data === 'string') return Buffer.from(data, 'base64');
+  return Array.isArray(data) ? Buffer.from(data as number[]) : null;
+}
+
 /** Stored as the library's own JSON, where a byte array is written as base64 with a type tag, and read back as bytes. */
 export function encodeCredentials(value: unknown): string {
   return JSON.stringify(value, (_key, item: unknown) => {
-    if (item instanceof Uint8Array) return { type: 'Buffer', data: Buffer.from(item).toString('base64') };
-    return item;
+    // A Buffer arrives here already turned into numbers by its own toJSON; a plain Uint8Array arrives as it is.
+    const bytes = item instanceof Uint8Array ? Buffer.from(item) : taggedBytes(item);
+    return bytes ? { type: 'Buffer', data: bytes.toString('base64') } : item;
   });
 }
 
 export function decodeCredentials<T>(text: string): T {
-  return JSON.parse(text, (_key, item: unknown) => {
-    if (item && typeof item === 'object' && (item as { type?: unknown }).type === 'Buffer' && typeof (item as { data?: unknown }).data === 'string') {
-      return Buffer.from((item as { data: string }).data, 'base64');
-    }
-    return item;
-  }) as T;
+  return JSON.parse(text, (_key, item: unknown) => taggedBytes(item) ?? item) as T;
 }
 
 /** The folder the linked device lives in. Read when used, so a test can point the state folder elsewhere. */
