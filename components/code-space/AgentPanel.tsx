@@ -9,6 +9,7 @@ import { ArrowDown, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, Chevron
 import { Button, Dialog, IconButton, Menu } from '@/components/ui';
 import type { CodeSpaceAgentSession, CodeSpaceMessage, ReplyFeedback } from '@/lib/code-space/core';
 import { ReplyRating } from './ReplyRating';
+import { useReplyMarks } from './useReplyMarks';
 import { UndoLine } from '@/components/ui/UndoLine';
 import { answersOf, FoldedAside, longAsides } from '@/components/ui/FoldedAside';
 import { undoProjectMemoryChange } from './memoryRequests';
@@ -821,6 +822,8 @@ export function AgentPanel({
     () => buildAgentTimeline({ session, pendingDiffs, appliedDiffs }),
     [appliedDiffs, pendingDiffs, session],
   );
+  // A mark on a run's last reply lives on the run, shared with the phone. Other replies keep the mark in this browser.
+  const replyMarks = useReplyMarks(session?.messages ?? [], (messageId) => onRateReply?.(messageId, null));
   const turns = useMemo(() => {
     const items = agentTimeline.map((item) => ({ id: item.id, said: item.kind === 'user_prompt' ? 'person' as const : item.kind === 'assistant_text' ? 'agent' as const : 'other' as const, text: item.kind === 'assistant_text' ? item.content : undefined }));
     return { asides: longAsides(items), answers: answersOf(items) };
@@ -1242,10 +1245,12 @@ export function AgentPanel({
           {text}
           {!isRunning && item.messageId && onRateReply && turns.answers.has(item.id) ? (
             <ReplyRating
-              mark={session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
+              mark={replyMarks.serverMarked(item.messageId) ? replyMarks.markOf(item.messageId) : session.messages.find((message) => message.id === item.messageId)?.metadata?.feedback}
               onRate={(rating, reason) => {
                 const messageId = item.messageId!;
-                onRateReply(messageId, rating ? { rating, ...(reason ? { reason } : {}), at: Date.now() } : null);
+                const feedback = rating ? { rating, ...(reason ? { reason } : {}), at: Date.now() } : null;
+                if (replyMarks.serverMarked(messageId)) void replyMarks.rate(messageId, feedback);
+                else onRateReply(messageId, feedback);
               }}
               onKeep={async (reason) => {
                 const response = await fetch('/api/code-space/learning', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rootPath: projectRootPath, runId: session.messages.find((message) => message.id === item.messageId)?.metadata?.runId ?? session.id, reason }) }).catch(() => null);
