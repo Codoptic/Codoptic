@@ -5,6 +5,7 @@
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
 import { pageBoxes, posterBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
 
@@ -22,16 +23,22 @@ function chartData(block: Extract<Block, { type: 'chart' }>) {
 }
 
 function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table' }>, box: Box, theme: Theme): void {
-  const head = block.header.map((t) => ({ text: t, options: { bold: true, color: hex(theme.colors.onAccent), fill: { color: hex(theme.colors.accent) } } }));
-  const body = block.rows.map((row) => row.map((cell) => ({ text: String(cell), options: { color: hex(theme.colors.ink), fill: { color: hex(theme.colors.surface) } } })));
+  // Figure columns read right, and their headers sit over the figures. Rows share the box height, so a short table fills its space.
+  const figureColumn = (i: number) => block.rows.length > 0 && block.rows.every((r) => isFigure(String(r[i] ?? '')));
+  const align = (i: number) => (figureColumn(i) ? 'right' : 'left') as 'right' | 'left';
+  const head = block.header.map((t, i) => ({ text: t, options: { bold: true, color: hex(theme.colors.onAccent), fill: { color: hex(theme.colors.accent) }, align: align(i) } }));
+  const body = block.rows.map((row) => row.map((cell, i) => ({ text: String(cell), options: { color: hex(theme.colors.ink), fill: { color: hex(theme.colors.surface) }, align: align(i) } })));
+  const rows = block.rows.length + 1;
   slide.addTable([head, ...body], {
     x: box.x,
     y: box.y,
     w: box.w,
+    rowH: box.h / rows,
     fontFace: theme.fonts.body,
-    fontSize: theme.scale.body,
+    fontSize: box.size,
     border: { type: 'solid', pt: 0.5, color: hex(theme.colors.rule) },
     valign: 'middle',
+    margin: 0.08,
   });
 }
 
@@ -72,6 +79,9 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
       return;
     case 'chart': {
       const type = block.kind === 'line' ? pptx.ChartType.line : block.kind === 'pie' ? pptx.ChartType.pie : pptx.ChartType.bar;
+      // One series is one colour; a second colour is for the point the title is about, not the series.
+      const single = block.series.length === 1 && block.kind !== 'pie';
+      const axisSize = Math.max(12, theme.scale.caption);
       slide.addChart(type, chartData(block), {
         x: box.x,
         y: box.y,
@@ -85,16 +95,21 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
         showLegend: block.series.length > 1 || block.kind === 'pie',
         legendFontFace: theme.fonts.body,
         legendFontSize: theme.scale.caption,
-        catAxisLabelFontSize: theme.scale.caption,
+        catAxisLabelFontSize: axisSize,
         catAxisLabelColor: hex(theme.colors.muted),
-        valAxisLabelFontSize: theme.scale.caption,
+        valAxisLabelFontSize: axisSize,
+        // Bars that carry their values need no gridlines; a chart without value labels keeps light ones.
+        valGridLine: single ? { style: 'none' } : { color: hex(theme.colors.rule), size: 0.5 },
+        catGridLine: { style: 'none' },
+        showValue: single,
         valAxisLabelColor: hex(theme.colors.muted),
         valAxisLabelFormatCode: '#,##0',
         catAxisLabelFontFace: theme.fonts.body,
         valAxisLabelFontFace: theme.fonts.body,
-        chartColors: [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
+        chartColors: single ? [hex(theme.colors.accent)] : [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
         barDir: 'col',
-        dataLabelFontSize: theme.scale.caption,
+        dataLabelFontSize: axisSize,
+        dataLabelColor: ink,
       });
       return;
     }
@@ -157,6 +172,15 @@ export async function writeDeck(doc: DocumentModel, pictures: Map<string, { data
       }
       if (box.role === 'title') {
         slide.addText(box.text, { x: box.x, y: box.y, w: box.w, h: box.h, fontFace: theme.fonts.heading, fontSize: box.size, bold: box.bold ?? true, color: toneHex(theme, box.tone), valign: 'bottom', margin: 0, align: box.align ?? 'left' });
+        continue;
+      }
+      if (box.role === 'point') {
+        // A point draws its own words and number; its list is not drawn again for it.
+        const runs = [
+          ...(box.num ? [{ text: box.num, options: { fontFace: theme.fonts.heading, fontSize: theme.scale.heading, bold: true, color: toneHex(theme, 'accent'), breakLine: true } }] : []),
+          { text: box.text, options: { fontFace: theme.fonts.body, fontSize: box.size, color: toneHex(theme, box.tone), bold: box.bold } },
+        ];
+        slide.addText(runs, { x: box.x, y: box.y, w: box.w, h: box.h, valign: 'top', margin: 0, align: 'left' });
         continue;
       }
       if (box.block === undefined) {

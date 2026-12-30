@@ -6,6 +6,7 @@
 import ExcelJS from 'exceljs';
 import type { DocumentModel, Sheet } from './model';
 import { themeFor, type Theme } from './themes';
+import { addSheetCharts } from './xlsxChart';
 
 const hex = (c: string): string => c.replace('#', '');
 const FORMATS: Record<string, string> = { currency: '"$"#,##0.00', number: '#,##0.##', percent: '0.0%', text: '@' };
@@ -22,36 +23,72 @@ export function columnLetter(n: number): string {
   return s;
 }
 
-function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
+/**
+ * Moves the rows of a formula down by the title rows of the sheet each reference points at. The model counts rows from
+ * each sheet's header, so a reference to a titled sheet moves down one row. Function names are not references.
+ */
+export function shiftFormula(formula: string, ownOffset: number, offsets: Map<string, number>): string {
+  const cell = '\\$?[A-Z]{1,3}\\$?\\d+';
+  const ref = new RegExp(`((?:'[^']+'|[A-Za-z_][A-Za-z0-9_]*)!)?(?<![A-Za-z0-9_$])(${cell})(?::(${cell}))?(?![\\d(])`, 'g');
+  return formula.replace(ref, (_m, sheetPart: string | undefined, first: string, second: string | undefined) => {
+    const name = sheetPart ? sheetPart.slice(0, -1).replace(/^'|'$/g, '') : undefined;
+    const offset = name !== undefined ? (offsets.get(name) ?? 0) : ownOffset;
+    const moved = (c: string) => c.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/, (_x, col: string, row: string) => `${col}${Number(row) + offset}`);
+    return `${sheetPart ?? ''}${moved(first)}${second ? `:${moved(second)}` : ''}`;
+  });
+}
+
+function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: Map<string, number>): void {
   const ws = wb.addWorksheet(sheet.name);
   const cols = sheet.columns.length;
   ws.columns = sheet.columns.map((c, i) => {
     // Wide enough for the longest header or cell in the column, at the body size; a person can still widen it.
     const longest = [c.header, ...sheet.rows.map((r) => (typeof r[i] === 'object' ? '0000000000' : String(r[i] ?? '')))].reduce((n, t) => Math.max(n, t.length), 0);
-    return { header: c.header, width: c.width ?? Math.max(12, Math.min(48, Math.ceil(longest * 1.25) + 2)) };
+    // The first column also holds the sheet title, which is set larger than the body.
+    const titled = i === 0 && sheet.title ? Math.ceil(sheet.title.length * 1.3) : 0;
+    return { header: c.header, width: c.width ?? Math.max(12, Math.min(48, Math.ceil(longest * 1.25) + 2), Math.min(60, titled)) };
   });
-  const header = ws.getRow(1);
+  // A title takes row 1; the header moves to row 2. Formulas in the model count from the header, so they shift down too.
+  const offset = sheet.title ? 1 : 0;
+  if (sheet.title) {
+    ws.spliceRows(1, 0, [sheet.title]);
+    const titleRow = ws.getRow(1);
+    titleRow.font = { name: theme.fonts.heading, bold: true, size: theme.scale.heading, color: { argb: 'FF' + hex(theme.colors.ink) } };
+  }
+  const shift = (formula: string) => shiftFormula(formula, offset, offsets);
+  const header = ws.getRow(1 + offset);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex(theme.colors.accent) } };
   // A header over a figure column sits right, like the figures under it.
   sheet.columns.forEach((c, i) => {
     if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
   });
+  // A total row is the one named Total: bold, with a line above it.
+  const isTotal = (row: (typeof sheet.rows)[number]) => /^total\b/i.test(String(row[0] ?? ''));
+  const INPUT_FILL = 'FFFFF2CC';
   sheet.rows.forEach((row) => {
+    const total = isTotal(row);
     const r = ws.addRow(
-      row.map((cell) => (typeof cell === 'object' ? { formula: cell.formula.replace(/^=/, '') } : cell)),
+      row.map((cell) => (typeof cell === 'object' ? { formula: shift(cell.formula.replace(/^=/, '')) } : cell)),
     );
-    r.font = { name: theme.fonts.body, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    r.font = { name: theme.fonts.body, size: theme.scale.body - 2, bold: total, color: { argb: 'FF' + hex(theme.colors.ink) } };
+    if (total) r.eachCell((cell) => (cell.border = { top: { style: 'thin', color: { argb: 'FF' + hex(theme.colors.ink) } } }));
+    // Typed figures in a column of numbers are inputs: marked with a pale fill so a person knows what to change.
+    row.forEach((cell, i) => {
+      const fmt = sheet.columns[i]?.format;
+      if (typeof cell === 'number' && fmt && fmt !== 'text' && !total) r.getCell(i + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: INPUT_FILL } };
+    });
   });
   sheet.columns.forEach((c, i) => {
     const fmt = c.format ? FORMATS[c.format] : undefined;
     if (!fmt) return;
     ws.getColumn(i + 1).eachCell((cell, rowNumber) => {
-      if (rowNumber > 1) cell.numFmt = fmt;
+      if (rowNumber > 1 + offset) cell.numFmt = fmt;
     });
   });
-  if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1, xSplit: 0 }];
-  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1)}` };
+  if (sheet.freezeHeader !== false) ws.views = [{ state: 'frozen', ySplit: 1 + offset, xSplit: 0 }];
+  // Printed, the sheet is one page wide; long sheets run down onto more pages.
+  ws.pageSetup = { ...ws.pageSetup, printArea: `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1 + offset)}`, fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
 }
 
 export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {
@@ -60,7 +97,9 @@ export async function writeSheetBook(doc: DocumentModel): Promise<Buffer> {
   wb.creator = doc.author ?? 'Codoptic';
   wb.title = doc.title;
   wb.calcProperties = { fullCalcOnLoad: true };
-  for (const sheet of doc.sheets ?? []) writeSheet(wb, sheet, theme);
-  const out = await wb.xlsx.writeBuffer();
-  return Buffer.from(out as ArrayBuffer);
+  const offsets = new Map((doc.sheets ?? []).map((s) => [s.name, s.title ? 1 : 0] as const));
+  for (const sheet of doc.sheets ?? []) writeSheet(wb, sheet, theme, offsets);
+  const out = Buffer.from((await wb.xlsx.writeBuffer()) as ArrayBuffer);
+  // Charts are added to the finished package, from the sheet's own cells.
+  return addSheetCharts(out, doc);
 }

@@ -1,6 +1,7 @@
+import { pdfPageTexts } from '../contents';
 /**
- * Reads PDF text a page at a time with unpdf, the reader the repository already uses (lib/code-space/runtime/tools/
- * richRead.ts). A scanned page has no text layer; it is said so, and a picture of it can be asked for instead.
+ * Reads PDF text a page at a time, through the shared page-text reader in contents.ts. A scanned page has no text layer;
+ * it is said so, and a picture of it can be asked for instead.
  */
 export const PDF_PAGES_PER_READ = 20;
 const DEFAULT_PAGES = 10;
@@ -26,30 +27,18 @@ export function parsePdfPages(spec: string | undefined, total: number): { from: 
 
 export async function readPdfText(bytes: Uint8Array, spec?: string): Promise<PdfReading | { error: string }> {
   if (String.fromCharCode(...bytes.slice(0, 5)) !== '%PDF-') return { error: 'it is not a PDF file.' };
-  const { getDocumentProxy } = await import('unpdf');
-  let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
-  try {
-    pdf = await getDocumentProxy(bytes);
-  } catch (error) {
-    const message = error instanceof Error ? error.message.slice(0, 120) : 'unknown error';
-    return { error: `it could not be opened as a PDF (${message}). It may be encrypted or damaged.` };
-  }
-  const range = parsePdfPages(spec, pdf.numPages);
+  // The page text comes from the shared reader (contents.ts), the same one the report contents use.
+  const texts = await pdfPageTexts(Buffer.from(bytes));
+  if (!texts || texts.length === 0) return { error: 'its text cannot be read on this Mac right now. It may be encrypted or damaged.' };
+  const range = parsePdfPages(spec, texts.length);
   if ('error' in range) return range;
   const parts: string[] = [];
   const scanned: number[] = [];
   for (let n = range.from; n <= range.to; n++) {
-    const page = await pdf.getPage(n);
-    const content = await page.getTextContent();
-    const text = content.items
-      .filter((item) => 'str' in item && item.str != null)
-      .map((item) => `${(item as { str: string }).str}${(item as { hasEOL?: boolean }).hasEOL ? '\n' : ''}`)
-      .join('')
-      .trim();
-    page.cleanup();
+    const text = (texts[n - 1] ?? '').trim();
     if (!text) scanned.push(n);
     parts.push(`## Page ${n}\n${text || '(no text layer on this page: it is probably a scan. Ask for its picture to look at it.)'}`);
   }
-  const more = range.to < pdf.numPages ? `\n\n${pdf.numPages - range.to} more page(s): ask for pages "${range.to + 1}-${Math.min(pdf.numPages, range.to + PDF_PAGES_PER_READ)}".` : '';
-  return { text: `${parts.join('\n\n')}${more}`, pages: pdf.numPages, scannedPages: scanned };
+  const more = range.to < texts.length ? `\n\n${texts.length - range.to} more page(s): ask for pages "${range.to + 1}-${Math.min(texts.length, range.to + PDF_PAGES_PER_READ)}".` : '';
+  return { text: `${parts.join('\n\n')}${more}`, pages: texts.length, scannedPages: scanned };
 }

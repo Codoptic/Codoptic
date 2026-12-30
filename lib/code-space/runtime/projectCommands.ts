@@ -4,6 +4,7 @@ import { listServerPrompts } from './mcp/serverPrompts';
 import { InstructionLoader } from './instructionLoader';
 import { resolveRunSkills } from './skillLoader';
 import { listSkillCatalog } from './skills';
+import { resolveWorkflows, userWorkflowsRoot, workflowListings } from './workflows/workflowFiles';
 
 /** The commands and skills that can be called by name in a project, for the slash menus of the Mac and the phone. Names and hints only. */
 export async function commandsForProject(root: string): Promise<{ commands: CommandListing[]; projectTrusted: boolean }> {
@@ -16,5 +17,9 @@ export async function commandsForProject(root: string): Promise<{ commands: Comm
   const served = (await listServerPrompts(root, mcpWorkspaceTrusted(loaded)).catch(() => []))
     .map((item) => ({ name: `${item.server}:${item.name}`, description: `${item.server} server: ${item.description || item.name}`, ...(item.arguments.length ? { argumentHint: item.arguments.map((argument) => `${argument}=…`).join(' ') } : {}), origin: 'mcp' as const }))
     .filter((item) => !taken.has(item.name));
-  return { commands: [...commands, ...served], projectTrusted };
+  // Saved workflows: `/<name>` runs one, and `/workflows` lists them. A command of the same name is used instead.
+  const workflows = await resolveWorkflows({ projectRoot: root, projectTrusted, userRoot: userWorkflowsRoot() }).catch(() => ({ workflows: [], findings: [] }));
+  const takenNow = new Set([...taken, ...served.map((item) => item.name)]);
+  const flows = workflowListings(workflows.workflows, takenNow);
+  return { commands: [...commands, ...served, ...flows], projectTrusted };
 }

@@ -324,6 +324,8 @@ export interface CodeSpaceAgentSession {
   toolCallCount: number;
   filesChanged: string[];
   runFeed?: AgentRunFeedEntry[];
+  /** The saved-workflow events of this session (workflow.*), kept so the run card is rebuilt the same way after a reload. */
+  workflowEvents?: Array<{ id: string; type: string; payload: unknown; createdAt: number }>;
   patchHistory?: PatchHistoryEntry[];
   coverageLedger?: ImplementationContract;
   agentChangesets: Array<{
