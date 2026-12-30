@@ -29,6 +29,11 @@ export type StartRun = (ticId: string, words: string, at: number) => Promise<voi
 
 const MAX_SEEN = 2000;
 const seenFile = (ticId: string): string => path.join(ticFolder(ticId), 'agents', 'watch-seen.json');
+const pendingFile = (ticId: string): string => path.join(ticFolder(ticId), 'agents', 'watch-pending.json');
+/** A start that fails is tried this many times in all; then the event is kept as failed, with the reason, and not started again. */
+export const MAX_START_TRIES = 3;
+interface PendingRow { key: string; event: WatchEvent; attempts: number; reason?: string }
+const isPending = (row: unknown): row is PendingRow => typeof (row as PendingRow)?.key === 'string' && typeof (row as PendingRow)?.event === 'object' && typeof (row as PendingRow)?.attempts === 'number';
 interface SeenRow { key: string; at: number }
 const isSeen = (row: unknown): row is SeenRow => typeof (row as SeenRow)?.key === 'string' && typeof (row as SeenRow)?.at === 'number';
 
@@ -50,59 +55,78 @@ export function wordsForBatch(instruction: string, events: readonly WatchEvent[]
   ].join('\n');
 }
 
-const running = new Map<string, Routed>();
-interface Routed { pending: WatchEvent[]; done: Promise<void> }
+const running = new Map<string, true>();
+
+/** What the agent page shows: events still waiting for a run, and events whose run failed every try, with the reason. */
+export async function watchStartState(ticId: string): Promise<{ waiting: number; failed: Array<{ watch: string; reason: string }> }> {
+  const rows = await readJsonArray(pendingFile(ticId), isPending).catch(() => [] as PendingRow[]);
+  const failed = rows.filter((row) => row.attempts >= MAX_START_TRIES).map((row) => ({ watch: row.event.watch, reason: row.reason ?? 'the run did not start' }));
+  return { waiting: rows.length - failed.length, failed };
+}
 
 /**
- * Hands the new events from one watch check to the agents they start. An event already handed over is skipped, so it
- * never starts an agent twice. An agent runs one batch at a time: events that arrive while it runs wait, and go together
- * in its next run. A record that cannot be read pauses the agent with the reason, and nothing is started.
+ * Hands the new events from one watch check to the agents they start. An event waits in a pending record until its run has
+ * started; only then is it marked seen, so a crash or a failed start does not lose it. A failed start is retried up to
+ * MAX_START_TRIES, then kept as failed with its reason. An agent runs one batch at a time: events that arrive while it
+ * runs join its next run. A record that cannot be read pauses the agent with the reason, and nothing is started.
  */
 export async function hearWatchEvents(ticId: string, events: readonly WatchEvent[], start: StartRun): Promise<number> {
   const tic = (await listTics()).find((item) => item.id === ticId);
   if (!tic?.agent || tic.agent.paused) return 0;
   const names = watchNamesOf(tic.agent);
   const mine = events.filter((event) => names.includes(event.watch.toLowerCase()));
-  if (!mine.length) return 0;
-  let fresh: WatchEvent[];
+  let added = 0;
   try {
-    fresh = await inTurn(`watch-seen:${ticId}`, async () => {
+    await inTurn(`watch-seen:${ticId}`, async () => {
       const seen = await readJsonArray(seenFile(ticId), isSeen);
       const have = new Set(seen.map((row) => row.key));
-      const news: WatchEvent[] = [];
+      const pending = await readJsonArray(pendingFile(ticId), isPending);
+      const waiting = new Set(pending.map((row) => row.key));
       for (const event of mine) {
         const key = eventKey(event);
-        if (have.has(key)) continue;
-        have.add(key);
-        news.push(event);
-        seen.push({ key, at: event.at });
+        if (have.has(key) || waiting.has(key)) continue;
+        waiting.add(key);
+        pending.push({ key, event, attempts: 0 });
+        added += 1;
       }
-      if (news.length) await writeJsonArray(seenFile(ticId), seen.slice(-MAX_SEEN));
-      return news;
+      if (added) await writeJsonArray(pendingFile(ticId), pending);
     });
   } catch (error) {
     if (error instanceof UnreadableRecord) await setAgentPausedWith(ticId, 'Paused: the record of what the watches already started cannot be read, so nothing was started. Check the agent’s files, then resume it.');
     return 0;
   }
-  if (!fresh.length) return 0;
-  const busy = running.get(ticId);
-  if (busy) {
-    busy.pending.push(...fresh);
-    return fresh.length;
-  }
-  const routed: Routed = { pending: [...fresh], done: Promise.resolve() };
-  running.set(ticId, routed);
-  routed.done = (async () => {
-    // Everything that is pending when a batch is taken goes into that one run.
-    while (routed.pending.length) {
-      const batch = routed.pending.splice(0, routed.pending.length);
+  if (running.has(ticId)) return added;
+  running.set(ticId, true);
+  try {
+    // Each round takes everything still waiting (events that arrived during a run are in the next round), and stops when nothing is left to try.
+    for (;;) {
+      const batch = await inTurn(`watch-seen:${ticId}`, async () => (await readJsonArray(pendingFile(ticId), isPending).catch(() => [] as PendingRow[])).filter((row) => row.attempts < MAX_START_TRIES));
+      if (!batch.length) break;
       const current = (await listTics()).find((item) => item.id === ticId);
-      if (!current?.agent || current.agent.paused) continue;
-      const at = Math.max(...batch.map((event) => event.at));
-      await start(ticId, wordsForBatch(current.agent.instructions, batch), at).catch(() => undefined);
+      if (!current?.agent || current.agent.paused) break;
+      const at = Math.max(...batch.map((row) => row.event.at));
+      const keys = new Set(batch.map((row) => row.key));
+      try {
+        await start(ticId, wordsForBatch(current.agent.instructions, batch.map((row) => row.event)), at);
+        await inTurn(`watch-seen:${ticId}`, async () => {
+          const pending = (await readJsonArray(pendingFile(ticId), isPending)).filter((row) => !keys.has(row.key));
+          const seen = await readJsonArray(seenFile(ticId), isSeen);
+          const at2 = Date.now();
+          for (const key of keys) seen.push({ key, at: at2 });
+          await writeJsonArray(seenFile(ticId), seen.slice(-MAX_SEEN));
+          await writeJsonArray(pendingFile(ticId), pending);
+        });
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.slice(0, 200) : 'the run did not start';
+        await inTurn(`watch-seen:${ticId}`, async () => {
+          const pending = await readJsonArray(pendingFile(ticId), isPending);
+          for (const row of pending) if (keys.has(row.key)) { row.attempts += 1; row.reason = reason; }
+          await writeJsonArray(pendingFile(ticId), pending);
+        });
+      }
     }
+  } finally {
     running.delete(ticId);
-  })();
-  await routed.done;
-  return fresh.length;
+  }
+  return added;
 }
