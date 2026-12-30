@@ -1,3 +1,4 @@
+import { readSchedule } from './scheduleWords';
 /**
  * Making an agent by talking. A sentence goes to a model, which answers with JSON; that JSON is checked here, field by
  * field, and turned into an agent file. Whatever the model says is data: a value that breaks a rule is dropped or the whole
@@ -104,6 +105,13 @@ export function templateDraft(sentence: string): Draft {
 
 /** Drafts an agent from one sentence. A failed or unusable model answer gives the template, never an error with no draft. */
 export async function draftAgent(sentence: string, connected: readonly string[], model: ModelCall): Promise<Draft> {
+  const draft = await draftWithModel(sentence, connected, model);
+  // The schedule the person named is read in code and kept, whatever the model answered: a model left it out in trials.
+  const named = readSchedule(sentence);
+  return named ? { ...draft, agent: { ...draft.agent, starts: [named.start] } } : draft;
+}
+
+async function draftWithModel(sentence: string, connected: readonly string[], model: ModelCall): Promise<Draft> {
   try {
     const draft = draftFromAnswer(await model(ask(sentence, connected)));
     if (draft) return draft;
@@ -121,21 +129,9 @@ export interface Revision {
 }
 
 /** A change such as "make it weekly" or "stop it reading newsletters". Only the model's answer for this change is used. */
-/**
- * A schedule the person named in plain words, in the start form the agent file uses: "every 5 minutes", "every 2 hours",
- * "daily 07:30", "weekdays 08:30". Null when the words name none. Read in code, so a schedule the model left out is not lost.
- */
+/** The start the person's words name, read in code (see scheduleWords.ts), or null. */
 export function scheduleFromWords(words: string): string | null {
-  const clock = (h: string, m: string) => `${h.padStart(2, '0')}:${m}`;
-  const minutes = /\bevery (\d{1,4}) minutes?\b/i.exec(words);
-  if (minutes) return `every ${minutes[1]} minutes`;
-  const hours = /\bevery (\d{1,3}) hours?\b/i.exec(words);
-  if (hours) return `every ${hours[1]} hours`;
-  const weekdays = /\bweekdays? at (\d{1,2}):(\d{2})\b/i.exec(words);
-  if (weekdays) return `weekdays ${clock(weekdays[1] as string, weekdays[2] as string)}`;
-  const daily = /\b(?:daily|every day) at (\d{1,2}):(\d{2})\b/i.exec(words);
-  if (daily) return `daily ${clock(daily[1] as string, daily[2] as string)}`;
-  return null;
+  return readSchedule(words)?.start ?? null;
 }
 
 export async function reviseAgent(current: AgentFile, change: string, connected: readonly string[], model: ModelCall): Promise<Revision | { error: string }> {
@@ -152,8 +148,8 @@ export async function reviseAgent(current: AgentFile, change: string, connected:
   }
   if (!draft) return { error: 'Tic could not make that change. The agent is unchanged; try saying it another way.' };
   // A schedule the person named is kept even when the model left it out as "asked".
-  const named = scheduleFromWords(change);
-  const starts = named && draft.agent.starts.every((start) => start === 'asked') ? [named] : draft.agent.starts;
+  const named = readSchedule(change);
+  const starts = named ? [named.start] : draft.agent.starts;
   const agent: AgentFile = { ...draft.agent, starts, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
   return { agent, previous: current };
 }

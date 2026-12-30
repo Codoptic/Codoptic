@@ -78,7 +78,7 @@ describe('a schedule named in a change is kept', () => {
     const { scheduleFromWords, reviseAgent } = await import('../agents/draft');
     expect(scheduleFromWords('Runs every 5 minutes by itself')).toBe('every 5 minutes');
     expect(scheduleFromWords('every 2 hours')).toBe('every 2 hours');
-    expect(scheduleFromWords('each morning at 7:30')).toBeNull();
+    expect(scheduleFromWords('each morning at 7:30')).toBe('daily 07:30');
     expect(scheduleFromWords('daily at 7:30')).toBe('daily 07:30');
     const current = { ...(await import('../agents/agentFile')).blankAgent({ name: 'Timer', purpose: 'Notes the time.', instructions: 'Note the time.', tools: [], starts: ['asked'] }) } as never;
     const model = async () => JSON.stringify({ name: 'Timer', purpose: 'Notes the time.', instructions: 'Note the time.', tools: [], starts: ['asked'], sends_to: [], sends_per_day: 0, examples: [] });
