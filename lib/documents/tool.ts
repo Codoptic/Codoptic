@@ -11,7 +11,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
 import { drawPages } from './pagePictures';
 import { lookAtPicture, lookFindings, type LookFinding } from './look';
-import { THEME_NAMES } from './themes';
+import { THEME_NAMES, themeFor } from './themes';
+import { renderedFontFindings } from './renderedFonts';
 
 export interface MakeDocumentOutcome {
   text: string;
@@ -43,6 +44,17 @@ export const MAKE_DOCUMENT_SPEC = {
 export const MAX_LOOKS = 3;
 
 const fail = (text: string): MakeDocumentOutcome => ({ text, failed: true });
+
+/** Says which requested faces the render drew as something else. Empty when the render drew them as asked. */
+async function fontsNote(file: string, outDir: string): Promise<string> {
+  const theme = await readFile(`${file}.model.json`, 'utf8').then((t) => (JSON.parse(t) as { theme?: string }).theme ?? 'plain', () => 'plain');
+  const faces = [...new Set(Object.values(themeFor(theme as Parameters<typeof themeFor>[0]).fonts))];
+  const pdf = await readFile(path.join(outDir, 'render.pdf')).catch(() => undefined);
+  if (!pdf) return '';
+  const subs = renderedFontFindings(pdf, faces);
+  if (!subs.length) return '';
+  return ` Fonts: the render drew ${subs.map((f) => `${f.requested} as ${f.found}`).join(', ')} on this machine; check the look in Word or PowerPoint.`;
+}
 
 /** The document kind saved beside a file: deck, report, sheet or poster. */
 async function docKindOf(file: string): Promise<string> {
@@ -107,9 +119,11 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
     for (const finding of lookFindings(i + 1, measured, measuredKind, measuredKind === 'deck' || (measuredKind === 'report' && expectedPages === 1))) findings.push({ page: i + 1, picture, finding });
   }
   const files = [{ path: drawn.pictures[0]!, mime: 'image/png', name: `${base} page 1.png` }];
+  // The render's own font names: a substituted face is reported, since the look may differ from the file in Word or PowerPoint.
+  const fontNote = await fontsNote(file, outDir);
   if (findings.length === 0) {
     const note = drawn.partial ? ` ${drawn.partial}` : '';
-    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}`, files };
+    return { text: `Look ${round} of ${MAX_LOOKS}: no empty lower areas or edge runs on the drawn pages.${note}${fontNote}`, files };
   }
   const flagged = [...new Set(findings.map((f) => f.page))];
   for (const page of flagged) {
@@ -118,7 +132,7 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
   }
   const list = findings.map((f) => `page ${f.page}: ${f.finding.detail}`).join('; ');
   const last = round === MAX_LOOKS ? ' This was the last look: hand the file over and say what is still open.' : ' Fix these with a change to each named page, then the file is looked at again.';
-  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}`, files };
+  return { text: `Look ${round} of ${MAX_LOOKS} found: ${list}.${last}${fontNote}`, files };
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
