@@ -3,7 +3,7 @@
  * on the element, so it is one step in History. A list is a real ul or ol with the words in one li, because the style allow-list
  * does not take a display value; the element keeps its id, so references to it still hold.
  */
-import type { DesignElement } from '@/lib/codesign/types';
+import type { DesignElement, Token } from '@/lib/codesign/types';
 
 export type Align = 'left' | 'center' | 'right';
 export type ListKind = 'bullet' | 'numbered';
@@ -68,4 +68,20 @@ export function italicSet(style: Record<string, string>): Record<string, string>
 /** The text choices made by hand. An empty value removes the property, so the element falls back to what its board draws. */
 export function resetTextSet(): Record<string, string> {
   return { 'font-family': '', 'font-size': '', 'font-weight': '', 'font-style': '', color: '', 'text-align': '', 'line-height': '' };
+}
+
+/**
+ * The font a box shows, in words: a token's label (or "Display font" for font-display), or the first family of the stack
+ * without its quotes. Never the token's internal name.
+ */
+export function fontLabel(value: string, tokens: Token[]): string {
+  const v = value.trim();
+  if (!v) return '';
+  const token = /^var\(--([\w-]+)\)$/.exec(v);
+  if (token) {
+    const found = tokens.find((t) => t.name === token[1]);
+    if (!found) return token[1]!;
+    return found.label ?? `${found.name.replace(/^font-/, '').replace(/^./, (c) => c.toUpperCase())} font`;
+  }
+  return v.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
 }

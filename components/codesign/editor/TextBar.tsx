@@ -7,7 +7,7 @@ import type { Rect } from '../canvas/resize';
 import type { DesignElement, DesignOp, Token } from '@/lib/codesign/types';
 import { adjustNumber, drawnValue, fieldValue, parseNumber, styleOps, tokenNameOf, tokenRef, tokensFor } from '@/lib/codesign/panels/properties';
 import { ColourField, TextField } from '@/components/codesign/panels/fields';
-import { alignOf, alignSet, boldSet, isBold, isItalic, italicSet, listElement, listOn, resetTextSet, type Align, type ListKind } from './textStyle';
+import { alignOf, alignSet, boldSet, fontLabel, isBold, isItalic, italicSet, listElement, listOn, resetTextSet, type Align, type ListKind } from './textStyle';
 import { linkOf, withLink } from './textLinks';
 import { textBarSpot } from './textBarLayout';
 import { TextBarLinkBox, type LinkTarget } from './TextBarLinkBox';
@@ -95,8 +95,8 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
     return () => onMenuOpen?.(false);
   }, [open, onMenuOpen]);
 
-  const toggle = (which: Exclude<Open, null>) => (e: { currentTarget: HTMLElement }) => {
-    opener.current = e.currentTarget;
+  const toggle = (which: Exclude<Open, null>, from: HTMLElement) => {
+    opener.current = from;
     setOpen((v) => (v === which ? null : which));
   };
   const close = () => {
@@ -123,8 +123,7 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
 
   const fontValue = fieldValue([element], 'font-family');
   const fontNow = fontValue.state === 'same' ? fontValue.value : '';
-  const fontToken = tokenNameOf(fontNow);
-  const fontLabel = fontToken ? (tokens.find((t) => t.name === fontToken)?.label ?? fontToken) : fontNow;
+  const fontShown = fontLabel(fontNow, tokens);
   const colourNow = fieldValue([element], 'color');
   const swatch = colourNow.state === 'same' ? colourNow.value : drawn('color') ?? 'currentColor';
 
@@ -177,17 +176,17 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
             aria-label="Font"
             className={`${FIELD} w-32`}
             style={{ fontFamily: faceOf(fontDraft ?? fontNow, tokens) }}
-            value={fontDraft ?? fontLabel}
+            value={fontDraft ?? fontShown}
             placeholder={drawn('font-family') ?? 'Font'}
             list="text-bar-fonts"
             onChange={(e) => setFontDraft(e.target.value)}
             onBlur={() => {
               if (fontDraft === null) return;
               const t = fontDraft.trim();
-              const token = tokensFor(tokens, 'font').find((x) => x.name === t || x.label === t);
+              const token = tokensFor(tokens, 'font').find((x) => x.name === t || fontLabel(tokenRef(x.name), tokens) === t);
               setFontDraft(null);
               if (token) onStyle({ 'font-family': tokenRef(token.name) }, 'Changed the font');
-              else if (t !== (fontNow ? (tokenNameOf(fontNow) ?? fontNow) : '')) onStyle({ 'font-family': t }, 'Changed the font');
+              else if (t !== fontShown) onStyle({ 'font-family': t }, 'Changed the font');
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
@@ -195,7 +194,7 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
           />
         </Tooltip>
         <datalist id="text-bar-fonts">
-          {tokensFor(tokens, 'font').map((t) => <option key={t.name} value={t.label ?? t.name} />)}
+          {tokensFor(tokens, 'font').map((t) => <option key={t.name} value={fontLabel(tokenRef(t.name), tokens)} />)}
         </datalist>
         <span className={DIVIDER} aria-hidden />
         <Tooltip text="Smaller">
@@ -234,18 +233,18 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
           <button type="button" data-bar-item aria-label="Italic" aria-pressed={italic} className={TOOL} onClick={() => onStyle(italicSet(style), italic ? 'Made the text upright' : 'Made the text italic')}><Italic size={15} strokeWidth={1.9} aria-hidden /></button>
         </Tooltip>
         <Tooltip text="Text colour">
-          <button type="button" data-bar-item aria-label="Text colour" aria-haspopup="dialog" aria-expanded={open === 'colour'} className={TOOL} onClick={toggle('colour')}>
+          <button type="button" data-bar-item aria-label="Text colour" aria-haspopup="dialog" aria-expanded={open === 'colour'} className={TOOL} onClick={(e) => toggle('colour', e.currentTarget)}>
             <span aria-hidden className="h-3.5 w-3.5 rounded-full border border-ink-400" style={{ background: swatch }} />
           </button>
         </Tooltip>
         <span className={DIVIDER} aria-hidden />
         <Tooltip text="Alignment">
-          <button type="button" data-bar-item aria-label="Text alignment" aria-haspopup="menu" aria-expanded={open === 'align'} className={TOOL} onClick={toggle('align')}>
+          <button type="button" data-bar-item aria-label="Text alignment" aria-haspopup="menu" aria-expanded={open === 'align'} className={TOOL} onClick={(e) => toggle('align', e.currentTarget)}>
             {(() => { const Icon = ALIGN_ICON[align ?? 'left']; return <Icon size={15} strokeWidth={1.9} aria-hidden />; })()}
           </button>
         </Tooltip>
         <Tooltip text="More text options">
-          <button type="button" data-bar-item aria-label="More text options" aria-haspopup="menu" aria-expanded={open === 'more' || open === 'link'} className={TOOL} onClick={toggle('more')}>
+          <button type="button" data-bar-item aria-label="More text options" aria-haspopup="menu" aria-expanded={open === 'more' || open === 'link'} className={TOOL} onClick={(e) => toggle('more', e.currentTarget)}>
             <MoreHorizontal size={16} strokeWidth={1.9} aria-hidden />
           </button>
         </Tooltip>
