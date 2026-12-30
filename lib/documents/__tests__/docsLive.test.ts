@@ -22,6 +22,8 @@ const REQUESTS: [string, string][] = [
   ['report', 'Make a four-page Word report for the council on the garden project: why now, who is waiting, costs (raised beds $7,200, irrigation $3,400), and next steps. Call it Garden report.'],
   ['budget', 'Make an Excel budget called Garden budget: raised beds 12 at $600, one water tank at $2,400, seed at $1,500, with a total.'],
   ['letter', 'Write a letter to the Grants Team dated 4 January 2027 asking for the $10,000 garden grant. Sign it from Invented Person, Garden Lead. Call it Grant letter.'],
+  ['deck', 'Make a six-slide deck for the council on the Ellery Street garden: 40 families on the waiting list, the rain tank is funded, the grant closes 12 March, the costs (raised beds $7,200, irrigation $3,400), and next steps. Call it Garden deck.'],
+  ['flyer', 'Make a one-page flyer for the Ellery Street garden open day on Saturday 14 February 2027 at 9am, with a plot sign-up. Call it Garden flyer.'],
 ];
 
 /** One model step over the free provider, through the same streaming path as the agent. Each step is written to `log`. */
@@ -39,7 +41,7 @@ function freeRouterTurn(session: ProviderSession, log: unknown[]): DocTurn {
 }
 
 describe.skipIf(!LIVE)('documents with a real free model', () => {
-  it('makes four ordinary documents, and records time, calls and every page', async () => {
+  it('makes six ordinary documents, and records time, calls and every page', async () => {
     const session: ProviderSession = {
       id: 'freerouter',
       model: MODEL,
