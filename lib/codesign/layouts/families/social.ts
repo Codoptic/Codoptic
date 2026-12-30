@@ -63,6 +63,15 @@ function ctaPill(c: BuildCtx, role: 'heading' | 'lead' = 'heading'): DesignEleme
   return pill(c, 'cta-button', c.text('cta', role, { colour: colour('ink') }), 'paper', 'ink');
 }
 
+/**
+ * The largest size at which a price fits its width on one line. Price faces are wide, so each character is counted at 0.7 em,
+ * and a price is never broken across two lines.
+ */
+function priceFit(text: string, width: number, cap: number): number {
+  const size = Math.floor(width / (Math.max(1, text.length) * 0.7));
+  return Math.max(24, Math.min(Math.floor(cap), size));
+}
+
 /** Narrows a list of optional elements to the ones drawn. */
 function isElement(e: DesignElement | undefined): e is DesignElement {
   return e !== undefined;
@@ -100,7 +109,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       // A solid wide board gives its right third to the call-to-action block, so its words get the left seven tenths.
       const textW = k === 'wide' ? (solid ? c.size.w * 0.7 - c.size.margin * 1.6 : c.size.w * 0.6 - c.size.margin * 1.6) : c.size.w - c.size.margin * 2;
       // A wide board keeps room under its title for a kicker, a lead of up to three lines and a call to action.
-      const maxH = k === 'wide' ? c.size.h - c.size.margin * 2 - 260 : c.size.h * (solid ? 0.5 : 0.26);
+      const maxH = k === 'wide' ? c.size.h - c.size.margin * 2 - 260 : c.size.h * (solid ? 0.5 : k === 'story' ? 0.16 : 0.26);
       const titleSize = fitLines(title, k === 'wide' && solid ? textW * 0.94 : textW, maxH, k === 'wide' || (k === 'story' && solid) ? (k === 'story' ? 200 : 150) : c.scale.hero.size, 3, 1.05);
       const onSolid = solid ? { colour: colour('on-accent') } : {};
       const kicker = c.text('kicker', 'label', { colour: colour(solid ? 'on-accent' : 'accent') });
@@ -140,8 +149,9 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       }
       if (k === 'story') {
         return sroot(c, [
-          picture ? group('visual', { height: px(c.size.h * 0.28), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
-          body('words', words_, { 'justify-content': 'center', gap: px(24) }),
+          // The picture gives up height first: the words keep all the room they need.
+          picture ? group('visual', { height: px(c.size.h * 0.28), display: 'flex', 'flex-shrink': '1', 'min-height': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
+          body('words', words_, { 'justify-content': 'center', gap: px(24), 'flex-shrink': '0' }),
         ], { justify: 'flex-start', gap: c.size.gutter });
       }
       // The square's picture bleeds off the top and sides, so the words keep the room they need below it.
@@ -163,7 +173,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const k = c.size.key;
-      const by = col('by', [c.text('attribution', 'heading', { colour: colour('accent') }), c.text('role', 'lead', { colour: colour('muted') })], 8);
+      const by = col('by', [c.text('attribution', 'heading', { colour: colour('accent') }), c.text('role', 'lead', { colour: colour('muted') })], 8, { 'flex-shrink': '0', 'padding-bottom': px(4) });
       if (k === 'wide') {
         return sroot(c, [
           col('words', [c.text('quote', 'title', { extra: { 'font-size': px(fitSize(String(c.content.quote ?? ''), c.size.w * 0.6, c.size.h - 2 * c.size.margin, 120, 1.42)), 'line-height': '1.1' } })], 0, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'center' }),
@@ -177,11 +187,11 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       // The quote gets what the mark, the speaker and the spacing leave of the height.
       // A display role's box is its line plus 0.32 em of padding, so the mark's box is 1.22 em tall, and the quote's lines take 1.42 em each.
       const markSize = k === 'story' ? c.size.w * 0.3 : c.size.w * 0.22;
-      const markBox = markSize * 1.22;
+      const markBox = markSize * 1.42;
       const padBelow = k === 'story' ? c.size.h * 0.12 : c.size.h * 0.04;
-      const qsize = fitSize(q, inner, vert - markBox - padBelow - 180, k === 'story' ? 200 : 240, 1.42);
+      const qsize = fitSize(q, inner, vert - markBox - padBelow - 130, k === 'story' ? 200 : 240, 1.42);
       // The quote and its speaker sit as one group at the optical centre: a little above the middle, so the eye lands on it.
-      const mark = words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(markSize), 'line-height': '0.9' } });
+      const mark = words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(markSize), 'line-height': '1.1' } });
       return sroot(c, [
         mark,
         // The quote is lifted by the mark's height, so the quote itself stays at the optical centre.
@@ -242,6 +252,9 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const k = c.size.key;
+      // The price is set as large as its block's width allows, so a long price never breaks a word across two lines.
+      const priceW = k === 'wide' ? c.size.w * 0.46 - c.size.margin * 2 : c.size.w - c.size.margin * 2 - c.size.gutter * 3;
+      const priceSize = priceFit(String(c.content.price ?? ''), priceW, c.scale.figure.size);
       const priceBlock = group('price-block', stack(8, {
         background: colour('accent'),
         color: colour('on-accent'),
@@ -250,7 +263,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         flex: k === 'wide' ? '0 0 46%' : '1 1 auto',
         'min-height': '0',
         ...(k === 'wide' ? { padding: px(c.size.margin) } : {}),
-      }), [c.text('price', 'figure', { colour: colour('on-accent') })]);
+      }), [c.text('price', 'figure', { colour: colour('on-accent'), extra: { 'font-size': px(priceSize) } })]);
       const details = col('details', [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('offer', 'heading'),
@@ -288,7 +301,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         flex: k === 'wide' || k === 'square' ? '0 0 36%' : k === 'story' ? '1 1 0' : '1 1 0',
         'min-width': '0',
         ...(k === 'wide' ? { padding: px(c.size.margin) } : {}),
-      }), [c.text('day', 'figure', { colour: colour('on-accent'), ...(k === 'story' ? { extra: { 'font-size': px(Math.round(c.size.h * 0.2)), 'line-height': '1' } } : {}) }), c.text('month', 'heading', { colour: colour('on-accent') })]);
+      }), [c.text('day', 'figure', { colour: colour('on-accent'), ...(k === 'story' ? { extra: { 'font-size': px(Math.round(c.size.h * 0.2)), 'line-height': '1.1' } } : {}) }), c.text('month', 'heading', { colour: colour('on-accent') })]);
       const detail = (icon: string, id: string, text: DesignElement | undefined) =>
         (text ? group(id, row(c.size.gutter * 0.5, { 'align-items': 'center' }), [posterIcon(`${id}-icon`, icon, { size: c.size.gutter * 1.2, colourName: 'accent' }), text]) : undefined);
       const info = col('info', [
@@ -327,7 +340,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const picH = Math.round(c.size.h * (k === 'story' ? 0.6 : k === 'upright' ? 0.66 : 0.6));
       const bandPad = k === 'story' ? `${px(c.size.margin)} ${px(c.size.margin)} ${px(STORY_BOTTOM)}` : px(c.size.margin);
       return root(c, [
-        group('visual', { height: px(picH), display: 'flex', 'flex-shrink': '0', overflow: 'hidden' }, [pic ?? placeholder('picture-fallback', c.size.w, picH)]),
+        group('visual', { height: px(picH), display: 'flex', 'flex-shrink': '1', 'min-height': '0', overflow: 'hidden' }, [pic ?? placeholder('picture-fallback', c.size.w, picH)]),
         group('band', stack(20, { background: colour('surface'), padding: bandPad, flex: '1 1 auto', 'justify-content': 'center' }), bandWords),
       ], { pad: 0, justify: 'flex-start', gap: 0 });
     },
@@ -361,10 +374,12 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       // The step number sits in a large accent disc: a single digit alone reads as a stray stroke at thumb size.
       const num = /(\d+)/.exec(String(c.content.step ?? ''));
       const disc_ = Math.round(Math.min(c.size.h * 0.3, 400));
-      const digit = num ? words('numeral', 'hero', num[1]!, c.theme, c.scale, 0, { colour: colour('on-accent'), extra: { 'font-size': px(Math.round(disc_ * 0.62)), 'line-height': '1' } }) : undefined;
+      const digit = num ? words('numeral', 'hero', num[1]!, c.theme, c.scale, 0, { colour: colour('on-accent'), extra: { 'font-size': px(Math.round(disc_ * 0.62)), 'line-height': '1.1' } }) : undefined;
       const numeral = digit ? group('numeral-disc', { width: px(disc_), height: px(disc_), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [digit]) : undefined;
       // With the numeral the tip has three lines at most, so the board keeps its header, numeral and note clear of the tip.
-      const tipSize = fitLines(tip, c.size.w - c.size.margin * 2, c.size.h * (numeral ? 0.4 : 0.5), c.scale.hero.size, numeral ? 3 : 4, 1.08);
+      // The room the tip has: the board less its margins, the header and footer, the gaps, and the numeral with its own gap.
+      const tipRoom = c.size.h - c.size.margin * 2 - 190 - disc_ - 24 - c.size.gutter * 3;
+      const tipSize = fitLines(tip, c.size.w - c.size.margin * 2, numeral ? Math.max(c.size.h * 0.2, tipRoom) : c.size.h * 0.5, c.scale.hero.size, numeral ? 3 : 4, 1.08);
       const header = row(c.size.gutter, { 'justify-content': 'space-between', 'align-items': 'baseline' });
       const top = group('header', header, [
         c.text('series', 'label', { colour: colour('accent') }),

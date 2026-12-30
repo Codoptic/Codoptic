@@ -51,11 +51,11 @@ export const POSTER_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const inner = c.size.w - c.size.margin * 2;
-      const first = c.text('first', 'hero', { extra: { 'font-size': px(lineFit(c.content.first, inner, Math.min(c.scale.hero.size * 2.6, c.size.h * 0.34), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1.02' : '1.14', 'white-space': 'nowrap', 'text-align': 'center' } });
-      const second = c.text('second', 'title', { extra: { 'font-size': px(lineFit(c.content.second, inner, Math.min(c.scale.title.size * 2.4, c.size.h * 0.16), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1' : '1.12', 'white-space': 'nowrap', 'text-align': 'center' } });
+      const first = c.text('first', 'hero', { extra: { 'font-size': px(lineFit(c.content.first, inner, Math.min(c.scale.hero.size * 2.6, c.size.h * 0.34), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1.1' : '1.14', 'white-space': 'nowrap', 'text-align': 'center' } });
+      const second = c.text('second', 'title', { extra: { 'font-size': px(lineFit(c.content.second, inner, Math.min(c.scale.title.size * 2.4, c.size.h * 0.16), c.size.key === 'poster-wide' ? 0.6 : 0.64)), 'line-height': c.size.key === 'poster-wide' ? '1.1' : '1.12', 'white-space': 'nowrap', 'text-align': 'center' } });
       const third = c.text('third', 'heading', { colour: colour('muted'), extra: { 'text-align': 'center' } });
       return root(c, [
-        body('type', [first, second, third], { gap: px(c.size.key === 'poster-wide' ? 56 : 88) }),
+        body('type', [first, second, third], { gap: px(c.size.key === 'poster-wide' ? 44 : 88) }),
         footer('foot', c.text('kicker', 'label', { colour: colour('accent') }), c.text('foot', 'lead', { colour: colour('muted') })),
       ], { justify: 'space-between' });
     },
@@ -83,7 +83,7 @@ export const POSTER_LAYOUTS: Layout[] = [
       const arch = withStyle(frame('arch-frame', c.theme, 'arch', pic, archW), { width: px(archW), height: px(archH) });
       const colW = c.size.w - m * 2 - archW - m;
       const titleSize = wide ? fitSize(String(c.content.title ?? ''), colW, c.size.h * 0.4, c.scale.hero.size, 1.05) : undefined;
-      const date = c.text('date', 'title', { colour: colour('accent'), extra: { 'font-size': px(Math.min(c.scale.title.size, wide ? c.size.h * 0.09 : c.size.w * 0.09)), 'line-height': '1' } });
+      const date = c.text('date', 'title', { colour: colour('accent'), extra: { 'font-size': px(Math.min(c.scale.title.size, wide ? c.size.h * 0.09 : c.size.w * 0.09)), 'line-height': '1.1' } });
       const words = [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', wide ? 'title' : 'heading', titleSize ? { extra: { 'font-size': px(titleSize), 'line-height': '1.05' } } : {}),
@@ -180,10 +180,10 @@ export const POSTER_LAYOUTS: Layout[] = [
         // Words in a column on the left, the drawing filling the right side and bleeding off the top, bottom and right.
         const frameW = Math.round(c.size.w * 0.46);
         const colW = c.size.w - frameW - m * 2.6;
-        const titleSize = fitSize(String(c.content.title ?? ''), colW, c.size.h * 0.42, c.scale.hero.size, 1);
-        const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
+        const titleSize = fitSize(String(c.content.title ?? ''), colW, c.size.h * 0.42, c.scale.hero.size, 1.1);
+        const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1.05' } });
         const art = withStyle(motif('art', which, c.size.h), { 'flex-shrink': '0' });
-        const frame = group('drawing', { width: px(frameW), height: px(c.size.h), overflow: 'hidden', display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
+        const frame = group('drawing', { width: px(frameW), height: px(c.size.h), margin: `${px(-m)} 0`, overflow: 'hidden', display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
         const text = col('text', [kicker, title, lead, foot], 28, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'space-between', padding: `0 ${px(m * 0.6)} 0 ${px(m)}` });
         return root(c, [text, frame], { pad: [m, 0], direction: 'row', justify: 'space-between', align: 'stretch', gap: m * 0.8 });
       }
@@ -191,9 +191,10 @@ export const POSTER_LAYOUTS: Layout[] = [
       // The whole drawing, square and centred at the top: nothing is sliced, so it never reads as a crop across the poster.
       const side = Math.round(c.size.w * 0.66);
       const art = withStyle(motif('art', which, side), { 'flex-shrink': '0' });
-      const frame = group('drawing', { height: px(side), width: px(c.size.w), display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
-      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - m * 2, c.size.h * 0.2, c.scale.hero.size, 1);
-      const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
+      // The frame spans the full width of the poster: the board's side margins are cancelled, so the drawing is centred on the poster.
+      const frame = group('drawing', { height: px(side), width: px(c.size.w), margin: `0 ${px(-m)}`, display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
+      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - m * 2, c.size.h * 0.2, c.scale.hero.size, 1.1);
+      const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1.05' } });
       return root(c, [frame, col('foot-col', [kicker, title, lead, foot], 16)], { pad: [m, m], justify: 'space-between' });
     },
   }),
@@ -279,7 +280,8 @@ export const POSTER_LAYOUTS: Layout[] = [
       }
       const h = Math.round(c.size.h * 0.6);
       const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', c.size.w, h);
-      const picBox = group('visual', { height: px(h), display: 'flex', 'flex-shrink': '0' }, [pic]);
+      // The picture gives up height to a long band of words, so the band never runs past the foot of the poster.
+      const picBox = group('visual', { height: px(h), display: 'flex', 'flex-shrink': '1', 'min-height': '0' }, [pic]);
       const band = group('band', stack(16, { background: colour('surface'), padding: px(c.size.margin), 'justify-content': 'center', flex: '1 1 auto' }), [
         c.text('title', 'title', { extra: { 'font-size': px(fitSize(String(c.content.title ?? ''), c.size.w - c.size.margin * 2, c.size.h * 0.15, c.scale.hero.size, 1.05)), 'line-height': '1.05' } }),
         c.text('lead', 'lead', { colour: colour('muted') }),
