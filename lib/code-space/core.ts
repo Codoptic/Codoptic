@@ -91,6 +91,8 @@ export interface CodeSpaceToolCall {
   media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
   /** An Undo for this call's change, shown on its tool line until it lapses. */
   undo?: CodeSpaceUndo;
+  /** Project files this call saved as pictures. */
+  saved?: string[];
   createdAt: number;
   updatedAt: number;
 }

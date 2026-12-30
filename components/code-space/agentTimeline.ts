@@ -364,7 +364,7 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
   }
   const raw = call.error || (typeof call.output === 'string' ? call.output : call.output == null ? '' : JSON.stringify(call.output, null, 1));
   const detail = raw ? clipText(raw, 4_000, '\n…') : undefined;
-  const picturePath = PICTURE_TOOLS.has(call.name) ? savedPictureOf(raw) : undefined;
+  const picturePath = PICTURE_TOOLS.has(call.name) ? call.saved?.find(isPictureFile) : undefined;
   const report = call.name === 'deep_research' || call.name === 'research_followup' ? raw.match(/^Report: (\/research\/[a-f0-9]{12})$/m)?.[1] : undefined;
   const pictures = call.media?.pictures ?? [];
   const links = (call.media?.links ?? []).flatMap((link) => {
@@ -388,11 +388,9 @@ export function describeToolCall(call: CodeSpaceAgentSession['toolCalls'][number
 
 const PICTURE_TOOLS = new Set(['image_gen', 'generate_image']);
 
-/** The first picture an image tool reports saving: its result reads "Saved images/fox.png (model)." */
-export function savedPictureOf(text: string | undefined): string | undefined {
-  const match = /^Saved (\S+?)(?:,\s| \(|\.\s|\.$|$)/.exec(text ?? '');
-  const file = match?.[1];
-  return file && /\.(png|jpe?g|webp)$/i.test(file) ? file : undefined;
+/** A picture file by its name's extension. The path comes from the tool's saved list as data, never by reading its text. */
+export function isPictureFile(file: string): boolean {
+  return /\.(png|jpe?g|webp)$/i.test(file);
 }
 
 function summarizeGroup(lines: AgentToolLine[]): string {

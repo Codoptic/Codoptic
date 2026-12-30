@@ -589,6 +589,7 @@ export function handleAgentEvent(event: AgentSSEEvent, deps: AgentEventDeps, sta
         durationMs: event.durationMs,
         ...(event.media ? { media: event.media } : {}),
         ...(event.undo ? { undo: event.undo } : {}),
+        ...(event.saved ? { saved: event.saved } : {}),
       });
       return;
     }

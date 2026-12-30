@@ -148,5 +148,5 @@ async function finishWrites(job: JobRecord, targetRel: string, ctx: CodeAgentCon
   }
   const note = replaced.length ? ` Replaced the existing ${replaced.join(', ')}.` : '';
   const ext = extensionChanged ? ' The extension was changed to match the picture bytes.' : '';
-  return { content: `Saved ${written.join(', ')} (${job.model}).${note}${ext}` };
+  return { content: `Saved ${written.join(', ')} (${job.model}).${note}${ext}`, saved: written };
 }
