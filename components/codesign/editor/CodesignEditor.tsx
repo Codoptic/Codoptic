@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import type { LucideIcon } from 'lucide-react';
-import { PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { Download, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignOp } from '@/lib/codesign/types';
@@ -11,6 +11,7 @@ import { newRequestId } from '../client/planChange';
 import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
+import { ExportMenu } from '../export/ExportMenu';
 import { SidePanel } from './SidePanel';
 import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
@@ -36,6 +37,7 @@ export function CodesignEditor({ id }: { id: string }) {
   const [size, setSize] = useState({ w: 800, h: 600 });
   const [measured, setMeasured] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [exporting, setExporting] = useState(false);
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
@@ -233,6 +235,7 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'zoom-in', label: 'Zoom in', shortcut: '+', icon: Plus, disabled: view.zoom >= MAX_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 1.25)) },
     { id: 'fit', label: 'Fit the page', shortcut: '⇧1', icon: Maximize2, text: 'Fit', run: fit },
     { id: 'actual', label: '100 per cent', shortcut: '⇧0', text: '100%', run: () => setView((v) => zoomTo(v, size, 1)) },
+    { id: 'export', label: 'Export', icon: Download, text: 'Export', run: () => setExporting(true) },
   ];
   return (
     <section aria-label={design.title} className="flex min-h-0 flex-1 flex-col">
@@ -266,6 +269,7 @@ export function CodesignEditor({ id }: { id: string }) {
           )}
         </div>
       </header>
+      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name }))} open={exporting} onOpenChange={setExporting} /> : null}
       {chosen.length > 0 ? (
         <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
           <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
