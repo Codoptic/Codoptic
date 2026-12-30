@@ -73,7 +73,8 @@ export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: strin
     if (!name) throw new Error('A Tic needs a name.');
     if (tics.some((other) => other.id !== tic.id && other.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a Tic called ${name}.`);
     const found = tics.find((other) => other.id === tic.id);
-    const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000) };
+    const agent = tic.agent ?? found?.agent;
+    const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000), ...(agent ? { agent } : {}) };
     await writeJson(profilesFile(), found ? tics.map((other) => (other.id === saved.id ? saved : other)) : [...tics, saved]);
     changed();
     return saved;

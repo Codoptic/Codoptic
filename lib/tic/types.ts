@@ -1,3 +1,4 @@
+import type { AgentSpec } from './agents/agentFile';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import type { Timing } from '@/lib/code-space/runtime/schedules/timing';
 import type { ActionKind, StandingRule } from './policy';
@@ -12,6 +13,8 @@ export interface TicProfile {
   /** How the person wants it to behave, in their words. */
   about: string;
   createdAt: number;
+  /** Set when this Tic is an agent: its instructions, tools, limits and examples. Paused stops its sends at once. */
+  agent?: AgentSpec & { paused?: boolean };
 }
 
 /** Where a message came from, or what woke Tic. 'tic' is a task another Tic of the person's handed over: its words are that Tic's, never the person's. */
