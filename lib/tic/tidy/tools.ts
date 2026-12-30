@@ -57,7 +57,12 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
         const duplicatesTo = input.duplicates === 'trash' ? 'trash' : 'folder';
         const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth, duplicatesTo, confirmProject: input.confirm_project === true });
         await savePlan(made);
-        return { text: `${made.summary}\n\nPlan ${made.id}. Show it to the person; apply it with tidy_apply only after a yes.`, private: true };
+        // The person sees the plan and two choices. The plan number is for the model only: the chat does not show tool results.
+        return {
+          text: `${previewOf(made)}\n\nFor the model only, never shown to the person: Plan ${made.id}. Apply it with tidy_apply only after the person says Tidy up.`,
+          private: true,
+          choices: { options: ['Tidy up', 'Change something'], multi: false },
+        };
       } catch (error) {
         return problem(error);
       }
