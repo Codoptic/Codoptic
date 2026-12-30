@@ -271,6 +271,7 @@ describe('a confirmed action is approved by its own tool call only', () => {
       fill: async () => undefined,
       click: async (ref) => { clicked.push(`${ref}:${fp.name}`); },
       choose: async () => undefined,
+      setChecked: async () => undefined,
       key: async () => undefined,
       scroll: async () => ({ atEdge: false }),
       back: async () => false,

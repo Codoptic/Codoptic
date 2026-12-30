@@ -9,7 +9,7 @@ import { chromium, type Page } from '@playwright/test';
 import { assertPublicUrl } from '@/lib/research/publicUrl';
 import { ticRoot } from '../store';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
-import { changeLine, fieldsOf, PAGE_KEYS, type PageSnap, TYPE_MAX } from './browserForm';
+import { changeLine, fieldsOf, PAGE_KEYS, type PageSnap, stateWords, TYPE_MAX } from './browserForm';
 import { DOWNLOADS, freeName, safeFileName, sizeWords, uploadFile } from './browserFiles';
 import { ticFilesFolder } from './work';
 
@@ -67,6 +67,8 @@ export interface PageDriver {
   click(ref: string): Promise<void>;
   /** Picks the option of a select with these words. Throws when there is none. */
   choose(ref: string, option: string): Promise<void>;
+  /** Ticks or unticks a box, or picks a radio button (on = true). */
+  setChecked(ref: string, on: boolean): Promise<void>;
   /** Presses a key on the focused element, or on the ref's element when one is given. */
   key(name: string, ref?: string): Promise<void>;
   /** Scrolls one screen, or to the ref's element. `atEdge` is true when the page cannot go further that way. */
@@ -329,6 +331,9 @@ export function playwrightPage(first: Page): PageDriver {
       if (!found) throw new Error(`There is no option called ${option}. Read the page to see the choices.`);
       await locate(ref).selectOption({ label: option }, { timeout: 10_000 });
     },
+    setChecked: async (ref, on) => {
+      await locate(ref).setChecked(on, { timeout: 10_000 });
+    },
     key: async (name, ref) => {
       if (ref) await locate(ref).press(name, { timeout: 10_000 });
       else await active.keyboard.press(name);
@@ -436,6 +441,14 @@ export function isSensitive(fp: Fingerprint): boolean {
 const isField = (fp: Fingerprint) => {
   if (fp.tag === 'textarea' || fp.role === 'textbox') return true;
   return fp.tag === 'input' && !['submit', 'button', 'reset', 'image', 'checkbox', 'radio', 'file', 'hidden'].includes(fp.inputType);
+};
+
+/** What kind of form control a field is: text, a list, a box or a radio button. Null for anything else. */
+const choiceOf = (fp: Fingerprint): 'text' | 'select' | 'check' | 'radio' | null => {
+  if (fp.tag === 'select') return 'select';
+  if (fp.tag === 'input' && fp.inputType === 'checkbox') return 'check';
+  if (fp.tag === 'input' && fp.inputType === 'radio') return 'radio';
+  return isField(fp) ? 'text' : null;
 };
 
 const hostOf = (url: string) => {
@@ -660,16 +673,16 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const fillForm: TicTool = {
     spec: {
       name: 'browse_fill_form',
-      description: 'Type into several fields of one form with one yes. Never for passwords, card numbers, security codes or ID numbers. Sending the form is a separate browse_click.',
+      description: 'Fill several fields of one form on one yes: typed text, a list choice, or a tick box or radio button. Never passwords, card, security or ID numbers.',
       inputSchema: object({
         fields: {
           type: 'array',
-          description: 'Each field as { ref, text }, with refs from browse_read',
+          description: 'Each as { ref, text }: text to type, an option name, or on/off for a box; refs from browse_read',
           items: { type: 'object', properties: { ref: { type: 'string' }, text: { type: 'string' } }, required: ['ref', 'text'], additionalProperties: false },
         },
       }, ['fields']),
     },
-    describe: () => ({ kind: 'reach', sends: 'words', preview: 'Type into several fields on the page' }),
+    describe: () => ({ kind: 'reach', sends: 'words', preview: 'Fill several fields on the page' }),
     async assess(input): Promise<ToolAction> {
       const parsed = fieldsOf(input.fields);
       if (!parsed.ok) return { kind: 'read', preview: parsed.why };
@@ -683,14 +696,27 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         if (!fp) return { kind: 'read', preview: `${field.ref} is not on the page any more. Read the page again.` };
         // One sensitive field refuses the whole form: none of it is typed.
         if (isSensitive(fp)) return { kind: 'never', preview: `${field.ref} is a password, card or ID field: the person types this themselves.` };
-        if (!isField(fp)) return { kind: 'read', preview: `${field.ref} is not a text field.` };
+        const name = fp.name || fp.tag;
+        const choice = choiceOf(fp);
+        if (!choice) return { kind: 'read', preview: `${field.ref} is not a text field, list, box or radio button.` };
+        let row: string;
+        if (choice === 'text') row = `- "${name}" (${field.ref}): ${field.text}`;
+        else if (choice === 'select') row = `- "${name}" (${field.ref}): choose "${field.text}"`;
+        else if (choice === 'check') {
+          const on = stateWords(field.text);
+          if (on === undefined) return { kind: 'read', preview: `Say on or off for the box "${name}" (${field.ref}).` };
+          row = `- "${name}" (${field.ref}): ${on ? 'tick' : 'untick'}`;
+        } else {
+          if (stateWords(field.text) !== true) return { kind: 'read', preview: `"${name}" (${field.ref}) is a radio button: pick it, do not turn it off.` };
+          row = `- "${name}" (${field.ref}): select`;
+        }
         seen[field.ref] = judge(field.ref, fp);
-        rows.push(`- "${fp.name || fp.tag}" (${field.ref}): ${field.text}`);
+        rows.push(row);
       }
       const count = parsed.fields.length;
       return {
         kind: 'reach', sends: 'words', seen: JSON.stringify(seen), target: p.url(),
-        preview: `Type ${count} ${count === 1 ? 'field' : 'fields'} on ${p.url()}:\n${rows.join('\n')}`,
+        preview: `Fill ${count} ${count === 1 ? 'field' : 'fields'} on ${p.url()}:\n${rows.join('\n')}`,
       };
     },
     async run(input, context) {
@@ -708,18 +734,29 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
         }
         const before = await snap(p);
         const typed: string[] = [];
+        const leftBehind = (index: number) => parsed.fields.slice(index).map((item) => item.ref).join(', ');
         for (let index = 0; index < parsed.fields.length; index += 1) {
           const field = parsed.fields[index]!;
-          // Each field is checked again just before it is typed: a field that changed stops the rest.
+          // Each field is checked again just before it is used: a field that changed stops the rest.
           const fp = await p.inspect(field.ref);
-          if (!fp || approved[field.ref] !== JSON.stringify(fp) || isSensitive(fp) || !isField(fp)) {
-            const left = parsed.fields.slice(index).map((item) => item.ref).join(', ');
-            return fail(`Stopped: ${field.ref} changed after it was shown, so the rest was not typed. Typed: ${typed.join(', ') || 'nothing'}. Not typed: ${left}. Read the page again before going on.`);
+          const choice = fp ? choiceOf(fp) : null;
+          if (!fp || !choice || approved[field.ref] !== JSON.stringify(fp) || isSensitive(fp)) {
+            return fail(`Stopped: ${field.ref} changed after it was shown, so the rest was not typed. Typed: ${typed.join(', ') || 'nothing'}. Not typed: ${leftBehind(index)}. Read the page again before going on.`);
           }
-          await p.fill(field.ref, field.text);
-          typed.push(`"${fp.name || fp.tag}" (${field.ref})`);
+          const name = `"${fp.name || fp.tag}" (${field.ref})`;
+          if (choice === 'text') await p.fill(field.ref, field.text);
+          else if (choice === 'select') await p.choose(field.ref, field.text);
+          else await p.setChecked(field.ref, choice === 'radio' ? true : stateWords(field.text) === true);
+          typed.push(name);
+          // A list, box or button may send the form or open another page: then nothing more is done on this one.
+          if (choice !== 'text') {
+            const now = p.url();
+            if (now !== before.url) {
+              return fail(`Stopped: choosing ${name} left the page for ${now}, so the rest was not done. Typed: ${typed.join(', ')}. Not typed: ${leftBehind(index + 1) || 'nothing more'}. Read the page again before going on.`);
+            }
+          }
         }
-        return { text: `Typed into ${typed.length} ${typed.length === 1 ? 'field' : 'fields'}: ${typed.join(', ')}. ${changeLine(before, await snap(p))}`, untrusted: true };
+        return { text: `Typed: ${typed.join(', ')}. ${changeLine(before, await snap(p))}`, untrusted: true };
       });
     },
   };

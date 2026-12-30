@@ -49,3 +49,14 @@ export function changeLine(before: PageSnap, after: PageSnap): string {
 
 /** The keys Tic may press on a page. Anything else is refused by name. */
 export const PAGE_KEYS = ['Tab', 'Shift+Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Escape', 'Enter', 'PageUp', 'PageDown', 'Home', 'End'] as const;
+
+const ON_WORDS = new Set(['yes', 'y', 'on', 'tick', 'ticked', 'check', 'checked', 'true']);
+const OFF_WORDS = new Set(['no', 'n', 'off', 'untick', 'unticked', 'uncheck', 'unchecked', 'false']);
+
+/** A tick box or radio button's wanted state, from plain words. Anything else is not a choice, so it is refused. */
+export function stateWords(value: string): boolean | undefined {
+  const word = value.trim().toLowerCase();
+  if (ON_WORDS.has(word)) return true;
+  if (OFF_WORDS.has(word)) return false;
+  return undefined;
+}

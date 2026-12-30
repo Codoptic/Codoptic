@@ -50,6 +50,9 @@ function fakeWindow(url: string, title: string, controls: Array<Partial<Fingerpr
     choose: async (ref, option) => {
       calls.push(`choose ${ref} ${option}`);
     },
+    setChecked: async (ref, on) => {
+      calls.push(`${on ? 'tick' : 'untick'} ${ref}`);
+    },
     key: async (name, ref) => {
       calls.push(`key ${name} ${ref ?? ''}`.trim());
     },
@@ -783,4 +786,68 @@ describe('Tic browser: the real window, on a local page', () => {
       await rm(profileDir, { recursive: true, force: true });
     }
   }, 120_000);
+});
+
+describe('Tic browser: one yes for a form with lists, tick boxes and radio buttons', () => {
+  const choicePage = () => fakeWindow('https://forms.example/order', 'Order', [
+    { ref: 'e1', tag: 'input', role: 'textbox', name: 'Name', inputType: 'text' },
+    { ref: 'e2', tag: 'select', role: 'combobox', name: 'Size', inForm: true },
+    { ref: 'e3', tag: 'input', role: 'checkbox', name: 'Gift wrap', inputType: 'checkbox', inForm: true },
+    { ref: 'e4', tag: 'input', role: 'radio', name: 'Express', inputType: 'radio', inForm: true },
+  ]);
+  const toolsFor = (window: ReturnType<typeof fakeWindow>) => browserTools({ launch: async () => ({ page: window.page, close: () => window.close() }) });
+
+  it('shows the list, box and button choices on the same card, and one yes covers them', async () => {
+    const window = choicePage();
+    const tools = toolsFor(window);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const fields = [{ ref: 'e1', text: 'Ada' }, { ref: 'e2', text: 'Large' }, { ref: 'e3', text: 'yes' }, { ref: 'e4', text: 'on' }];
+    const action = await tool(tools, 'browse_fill_form').assess!({ fields });
+    expect(action).toMatchObject({ kind: 'reach', sends: 'words' });
+    expect(action.preview).toContain('"Size" (e2): choose "Large"');
+    expect(action.preview).toContain('"Gift wrap" (e3): tick');
+    expect(action.preview).toContain('"Express" (e4): select');
+    const outcome = await tool(tools, 'browse_fill_form').run({ fields }, { ...ctx, seen: action.seen });
+    expect(outcome.failed).toBeUndefined();
+    expect(window.calls).toEqual(['fill e1 Ada', 'choose e2 Large', 'tick e3', 'tick e4']);
+  });
+
+  it('refuses to turn a radio button off, because a choice is made by picking another', async () => {
+    const window = choicePage();
+    const tools = toolsFor(window);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const action = await tool(tools, 'browse_fill_form').assess!({ fields: [{ ref: 'e4', text: 'off' }] });
+    expect(action.kind).toBe('read');
+    expect(action.preview).toContain('radio');
+  });
+
+  it('stops with a report when a choice moves the page to another address', async () => {
+    const window = choicePage();
+    window.page.choose = async (ref, option) => {
+      window.calls.push(`choose ${ref} ${option}`);
+      await window.page.goto('https://forms.example/next');
+    };
+    const tools = toolsFor(window);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const fields = [{ ref: 'e2', text: 'Large' }, { ref: 'e3', text: 'on' }];
+    const action = await tool(tools, 'browse_fill_form').assess!({ fields });
+    const outcome = await tool(tools, 'browse_fill_form').run({ fields }, { ...ctx, seen: action.seen });
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toContain('left the page');
+    expect(outcome.text).toContain('Not typed: e3');
+    expect(window.calls.some((call) => call.startsWith('tick'))).toBe(false);
+  });
+
+  it('checks a box again just before it is ticked, and stops when it changed', async () => {
+    const window = choicePage();
+    const tools = toolsFor(window);
+    await tool(tools, 'browse_read').run({}, ctx);
+    const fields = [{ ref: 'e3', text: 'on' }, { ref: 'e1', text: 'Ada' }];
+    const action = await tool(tools, 'browse_fill_form').assess!({ fields });
+    window.list[2]!.fp = { ...window.list[2]!.fp, name: 'Add a card message' };
+    const outcome = await tool(tools, 'browse_fill_form').run({ fields }, { ...ctx, seen: action.seen });
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toContain('Not typed: e3, e1');
+    expect(window.calls).toEqual([]);
+  });
 });
