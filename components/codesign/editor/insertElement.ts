@@ -5,7 +5,7 @@
 import type { DesignElement } from '@/lib/codesign/types';
 import type { InsertKind } from './shortcuts';
 
-export const INSERT_LABEL: Record<InsertKind, string> = { text: 'Text', rectangle: 'Rectangle', circle: 'Circle', line: 'Line' };
+export const INSERT_LABEL: Record<InsertKind, string> = { text: 'Text', rectangle: 'Rectangle', circle: 'Circle', line: 'Line', arrow: 'Arrow' };
 
 /** The size a new element starts at, in board pixels. */
 export const INSERT_SIZE: Record<InsertKind, { w: number; h: number }> = {
@@ -13,7 +13,22 @@ export const INSERT_SIZE: Record<InsertKind, { w: number; h: number }> = {
   rectangle: { w: 160, h: 100 },
   circle: { w: 120, h: 120 },
   line: { w: 160, h: 2 },
+  arrow: { w: 160, h: 12 },
 };
+
+/**
+ * An arrow: a bar and a head. The head is a fixed twelve-pixel shape at the right end, so stretching the arrow from either end
+ * lengthens the bar and never bends the head.
+ */
+export function arrowElement(id: string, at: { x: number; y: number }, w: number): DesignElement {
+  const place = { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px` };
+  const bar: DesignElement = { id: `${id}-bar`, tag: 'div', style: { position: 'absolute', left: '0', right: '6px', top: '5px', height: '2px', 'background-color': 'var(--colour-ink)' }, children: [] };
+  const head: DesignElement = {
+    id: `${id}-head`, tag: 'svg', style: { position: 'absolute', right: '0px', top: '0px', width: '12px', height: '12px', display: 'block' },
+    attrs: { viewBox: '0 0 12 12' }, children: [{ id: `${id}-tip`, tag: 'polygon', style: { fill: 'var(--colour-ink)' }, attrs: { points: '0,0 12,6 0,12' }, children: [] }],
+  };
+  return { id, tag: 'div', style: { ...place, width: `${w}px`, height: '12px' }, children: [bar, head] };
+}
 
 /** A new element, placed absolutely at `at` on its board so it does not push the rest of the layout. */
 export function newElement(kind: InsertKind, id: string, at: { x: number; y: number }): DesignElement {
@@ -22,6 +37,7 @@ export function newElement(kind: InsertKind, id: string, at: { x: number; y: num
   if (kind === 'text') {
     return { id, tag: 'p', style: { ...place, margin: '0', width: `${w}px`, color: 'var(--colour-ink)', 'font-size': '24px', 'line-height': '1.3' }, children: [{ text: 'Text' }] };
   }
+  if (kind === 'arrow') return arrowElement(id, at, w);
   if (kind === 'line') {
     return { id, tag: 'div', style: { ...place, width: `${w}px`, height: `${h}px`, 'background-color': 'var(--colour-ink)' }, children: [] };
   }

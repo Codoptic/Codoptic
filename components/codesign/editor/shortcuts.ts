@@ -56,9 +56,9 @@ export function nudgeFor(e: KeyInput): { dx: number; dy: number } | null {
   return null;
 }
 
-export type InsertKind = 'text' | 'rectangle' | 'circle' | 'line';
+export type InsertKind = 'text' | 'rectangle' | 'circle' | 'line' | 'arrow';
 
-/** A bare letter adds an element: T text, R rectangle, O circle, L line. Not while typing, and not with a modifier. */
+/** A bare letter adds an element: T text, R rectangle, O circle, L line, A arrow. Not while typing, and not with a modifier. */
 export function insertFor(e: KeyInput): InsertKind | null {
   if (e.inField || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
   const k = e.key.toLowerCase();
@@ -66,6 +66,7 @@ export function insertFor(e: KeyInput): InsertKind | null {
   if (k === 'r') return 'rectangle';
   if (k === 'o') return 'circle';
   if (k === 'l') return 'line';
+  if (k === 'a') return 'arrow';
   return null;
 }
 

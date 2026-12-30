@@ -75,11 +75,12 @@ describe('editActionFor: arranging elements', () => {
 });
 
 describe('insertFor', () => {
-  it('picks a text, rectangle, circle or line with T, R, O and L, and not while typing or with a modifier', () => {
+  it('picks a text, rectangle, circle, line or arrow with T, R, O, L and A, and not while typing or with a modifier', () => {
     expect(insertFor(key('t'))).toBe('text');
     expect(insertFor(key('R'))).toBe('rectangle');
     expect(insertFor(key('o'))).toBe('circle');
     expect(insertFor(key('l'))).toBe('line');
+    expect(insertFor(key('a'))).toBe('arrow');
     expect(insertFor(key('t', { inField: true }))).toBeNull();
     expect(insertFor(key('t', { metaKey: true }))).toBeNull();
   });

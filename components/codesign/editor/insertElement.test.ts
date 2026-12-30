@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { DesignElement } from '@/lib/codesign/types';
 import { insertPoint, newElement } from './insertElement';
 
 describe('newElement', () => {
@@ -12,6 +13,15 @@ describe('newElement', () => {
     expect(newElement('rectangle', 'r1', { x: 0, y: 0 }).style).toMatchObject({ 'background-color': 'var(--colour-accent)', width: '160px', height: '100px' });
     const circle = newElement('circle', 'c1', { x: 0, y: 0 });
     expect(circle.style).toMatchObject({ 'border-radius': '50%', width: '120px', height: '120px' });
+  });
+
+  it('makes an arrow as a bar with a fixed head at its right end, so the head keeps its size when the arrow is stretched', () => {
+    const arrow = newElement('arrow', 'ar1', { x: 30, y: 40 });
+    expect(arrow).toMatchObject({ id: 'ar1', tag: 'div', style: { position: 'absolute', left: '30px', top: '40px', width: '160px', height: '12px' } });
+    const [bar, head] = arrow.children as DesignElement[];
+    expect(bar).toMatchObject({ tag: 'div', style: { left: '0', right: '6px', height: '2px', 'background-color': 'var(--colour-ink)' } });
+    expect(head).toMatchObject({ tag: 'svg', attrs: { viewBox: '0 0 12 12' }, style: { position: 'absolute', right: '0px', width: '12px', height: '12px' } });
+    expect(head!.children[0]).toMatchObject({ tag: 'polygon', attrs: { points: '0,0 12,6 0,12' } });
   });
 
   it('makes a line as a thin ink bar', () => {
