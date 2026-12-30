@@ -19,12 +19,12 @@ export const TIC_TEXT_ALL = 16_000;
 /** The most the words of one message may be, with the files' text added on the Mac. */
 export const TIC_MESSAGE_CHARS = 60_000;
 
-export type TicFileKind = 'pdf' | 'text' | 'picture';
+export type TicFileKind = 'pdf' | 'text' | 'picture' | 'office';
 
 /** A file the person picked: staged on this Mac by id (the phone), or sent with the message (the Mac). */
 export type AttachmentRef = { id: string } | { name: string; data: string };
 
-export const KIND_WORD: Record<TicFileKind, string> = { pdf: 'PDF', text: 'text', picture: 'picture' };
+export const KIND_WORD: Record<TicFileKind, string> = { pdf: 'PDF', text: 'text', picture: 'picture', office: 'Word, Excel or PowerPoint' };
 
 /** What the screen shows for one file: its name, kind and size, and whether it could not be read. */
 export interface ShownFile { name: string; kind: TicFileKind; kb: number; unread: boolean }

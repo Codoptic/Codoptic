@@ -27,6 +27,8 @@ export interface LedgerEntry {
   afterContent: string;
   deleted: boolean;
   existedBefore: boolean;
+  /** A file made as bytes (an Office file): its SHA-256 when it was made. Undo removes it only while it still matches. */
+  sha256?: string;
 }
 
 export interface ToolExecutionResult {
@@ -51,6 +53,8 @@ export interface ToolExecutionResult {
   media?: { pictures?: string[]; links?: Array<{ uri: string; name: string }> };
   /** An Undo for a change this call made, such as a memory saved. */
   undo?: CodeSpaceUndo;
+  /** Project files this call saved as pictures, as data: the chat shows them as cards without reading the text. */
+  saved?: string[];
 }
 
 export interface RecoverableToolFailure {
