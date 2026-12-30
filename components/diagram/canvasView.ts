@@ -50,7 +50,9 @@ export const READABLE_SCALE = 0.75;
  * With no group, it is the whole picture.
  */
 export function openingViewport(frame: Box, size: Size, firstGroup: Box | null): View {
-  if (!firstGroup) return fitViewport(frame, size);
+  const whole = fitViewport(frame, size);
+  // A picture that already reads at a readable size opens fitted, as it always has.
+  if (!firstGroup || whole.scale >= READABLE_SCALE) return whole;
   const fit = fitViewport(firstGroup, size).scale;
   const scale = Math.min(MAX_SCALE, Math.max(READABLE_SCALE, fit));
   return {

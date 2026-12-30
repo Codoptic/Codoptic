@@ -20,6 +20,12 @@ describe('opening a diagram', () => {
     expect(centre.y).toBeCloseTo(size.h / 2, 5);
   });
 
+  it('fits a small two-group diagram as before, when the whole picture is already readable', () => {
+    const small: Box = { x: 0, y: 0, width: 600, height: 400 };
+    const groups: Box = { x: 0, y: 0, width: 250, height: 400 };
+    expect(openingViewport(small, size, groups)).toEqual(fitViewport(small, size));
+  });
+
   it('still fits the whole picture when there is no group to open on', () => {
     expect(openingViewport(picture, size, null)).toEqual(fitViewport(picture, size));
   });
