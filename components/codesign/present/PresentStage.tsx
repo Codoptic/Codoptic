@@ -81,7 +81,9 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const boardKey = current?.id ?? '';
   const srcDoc = useMemo(() => {
     if (!boardKey) return '';
-    return previewDocument(mode === 'web' ? fluidDesign(design, boardKey) : design, boardKey, { assets });
+    const html = previewDocument(mode === 'web' ? fluidDesign(design, boardKey) : design, boardKey, { assets });
+    // A web page shorter than the frame shows the stage behind it, not a white band.
+    return mode === 'web' ? html.replace('</head>', '<style>html, body { background: transparent; }</style></head>') : html;
   }, [design, boardKey, assets, mode]);
 
   // The box the board fits in, read again when the window changes size.
