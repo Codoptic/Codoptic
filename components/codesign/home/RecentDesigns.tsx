@@ -66,10 +66,10 @@ export function RecentDesigns({ designs, onChanged }: { designs: DesignSummary[]
     <section aria-label="Your designs" className="grid gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-ink-100">Your designs</h2>
-        <label htmlFor={searchId} className="relative flex min-h-11 items-center">
+        <label htmlFor={searchId} className="relative flex min-h-11 w-full items-center sm:w-auto">
           <span className="sr-only">Search designs</span>
           <Search size={16} strokeWidth={1.8} aria-hidden className="pointer-events-none absolute left-3 text-ink-400" />
-          <input id={searchId} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search designs" className="h-11 w-64 rounded-lg border border-ink-700 bg-ink-950 pl-9 pr-3 text-sm text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" />
+          <input id={searchId} type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search designs" className="h-11 w-full rounded-lg sm:w-64 border border-ink-700 bg-ink-950 pl-9 pr-3 text-sm text-ink-100 placeholder:text-ink-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" />
         </label>
       </div>
 
