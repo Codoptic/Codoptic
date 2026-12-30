@@ -15,8 +15,8 @@ import { RE_BASE, RE_TASKS, copyProject, gradeB, prepareB, promptA, promptB, typ
 import { changedFiles, createTaskFixture } from './fixture';
 import { TASKS, type BenchRun, type Grade } from './tasks';
 
-type Agent = 'claude' | 'codex' | 'opencode';
-const AGENTS: Agent[] = ['claude', 'codex', 'opencode'];
+type Agent = 'claude' | 'codex' | 'codex-free' | 'opencode';
+const AGENTS: Agent[] = ['claude', 'codex', 'codex-free', 'opencode'];
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const LIMIT_MS = 45 * 60_000;
 export const TEST_COMMANDS = ['node *', 'npm test*', 'npm run test*', 'npx vitest*'];
@@ -69,6 +69,13 @@ function invocation(agent: Agent, prompt: string, dir: string, commands: string[
   if (agent === 'codex') {
     return { command: 'codex', args: ['exec', '-m', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ignore-user-config', '--ephemeral', '--json', '-C', dir, prompt], env: cleanEnv() };
   }
+  if (agent === 'codex-free') {
+    // The same free model as Codoptic and OpenCode, from its own settings folder, so the user's sign-in is not read.
+    const home = path.join(os.tmpdir(), 'codoptic-bench-codex');
+    mkdirSync(home, { recursive: true });
+    const provider = ['model_provider="bench"', 'model_providers.bench.name="bench"', `model_providers.bench.base_url="${localEnv('FREE_ROUTER_BASE_URL')}"`, 'model_providers.bench.env_key="BENCH_API_KEY"', 'model_providers.bench.wire_api="responses"', 'shell_environment_policy.exclude=["BENCH_*"]', 'web_search="disabled"', 'features.image_generation=false'];
+    return { command: 'codex', args: ['exec', '-m', 'fr-code', ...provider.flatMap((entry) => ['-c', entry]), '--sandbox', 'workspace-write', '--skip-git-repo-check', '--ephemeral', '--json', '-C', dir, prompt], env: { ...cleanEnv(), CODEX_HOME: home, BENCH_API_KEY: localEnv('FREE_ROUTER_API_KEY') } };
+  }
   return { command: path.join(os.homedir(), '.npm-global/bin/opencode'), args: ['run', '--pure', '--format', 'json', '--dir', dir, prompt], env: { ...cleanEnv(), ...openCodeHome(commands) } };
 }
 
@@ -110,7 +117,7 @@ export function readTranscript(agent: Agent, log: string): { text: string; tools
         if (block.type === 'tool_use') tools.push(String(block.name));
       }
       if (event.type === 'result' && typeof event.result === 'string') text = event.result;
-    } else if (agent === 'codex') {
+    } else if (agent === 'codex' || agent === 'codex-free') {
       const item = event.type === 'item.completed' ? event.item : undefined;
       if (item?.type === 'agent_message') text = String(item.text ?? '');
       else if (item && item.type !== 'reasoning') tools.push(String(item.type));
@@ -167,7 +174,7 @@ async function main(): Promise<void> {
   }
   if (command === 'bench') {
     const [agent, label, only] = rest as [Agent, string, string | undefined];
-    if (!AGENTS.includes(agent) || !label) throw new Error('usage: external.ts bench <claude|codex|opencode> <label> [task,task]');
+    if (!AGENTS.includes(agent) || !label) throw new Error('usage: external.ts bench <claude|codex|codex-free|opencode> <label> [task,task]');
     await bench(agent, label, only?.split(',') ?? []);
     return;
   }
@@ -182,7 +189,7 @@ async function main(): Promise<void> {
     return;
   }
   const [agent, taskId, label] = rest as [Agent, string, string];
-  if (!AGENTS.includes(agent) || (command !== 'a' && command !== 'b')) throw new Error('usage: external.ts a|b <claude|codex|opencode> <task> <label> | pool <task> <label>');
+  if (!AGENTS.includes(agent) || (command !== 'a' && command !== 'b')) throw new Error('usage: external.ts a|b <claude|codex|codex-free|opencode> <task> <label> | pool <task> <label>');
   const task = taskById(taskId);
   const dir = folder(label, agent, task.id, command === 'a' ? 'A' : 'B');
   if (command === 'a') copyProject(task, dir);
