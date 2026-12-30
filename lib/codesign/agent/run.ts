@@ -259,6 +259,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
   /** The design as last saved (or as read). Pending ops are replayed on this, never on `working`, which already has them. */
   let baseline: Design = structuredClone(args.base);
   let pending: DesignOp[] = [];
+  let plannedNames: string[] = [];
   let problem: string | undefined;
 
   /**
@@ -333,14 +334,16 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     publish: async () => {
       problem = (await saveSerial()) ?? problem;
     },
-    buildPlan: (plan) =>
-      buildPlan(plan, {
+    buildPlan: (plan) => {
+      plannedNames = Array.isArray(plan?.boards) ? plan.boards.map((b) => String(b?.name ?? '')) : [];
+      return buildPlan(plan, {
         port,
         stream: args.stream,
         brief: args.user,
         signal: args.signal,
         report: (line) => args.emit({ type: 'tool', name: 'fill_board', ok: true, summary: line }),
-      }),
+      });
+    },
   };
   const result = await runDesignTurn({
     system: args.system,
@@ -352,6 +355,8 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     signal: args.signal,
     emit: args.emit,
     progress: () => saver.saves.length + (pending.length ? 1 : 0),
+    // Boards of the plan that are not in the design yet: the turn is not finished while any is owed.
+    remaining: () => plannedNames.filter((name) => !working.boards.some((b) => b.name === name)).length,
     afterStep: async () => {
       const note = await saveSerial();
       problem = note ?? problem;

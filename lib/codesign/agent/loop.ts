@@ -13,6 +13,8 @@ import { runTool, TOOL_SPECS, type ToolPort } from './tools';
 export const MAX_DESIGN_STEPS = 60;
 /** Steps with no change in a row before the turn ends. */
 export const MAX_IDLE_STEPS = 3;
+/** Idle steps allowed in a row while the plan still owes boards, as a multiple of MAX_IDLE_STEPS. */
+export const OWED_IDLE_FACTOR = 4;
 
 export type TurnStream = (messages: ChatMessage[], tools: ProviderToolSpec[], signal?: AbortSignal) => AsyncIterable<ChatWithToolsStreamEvent>;
 
@@ -36,6 +38,8 @@ export interface TurnArgs {
   maxSteps?: number;
   /** How many changes have been made so far. A step that does not raise it made no progress. */
   progress?: () => number;
+  /** How many boards of the plan are still to be made. While any is owed, a run of idle steps does not end the turn. */
+  remaining?: () => number;
   /** Called after each step's tool calls. The caller saves what the step changed; a note it returns is shown to the model. */
   afterStep?: () => Promise<{ note?: string } | void>;
   /** Which tools this turn may use. Repair turns may not add boards. */
@@ -114,7 +118,10 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const sig = turn.toolCalls.map((c) => `${c.name}:${JSON.stringify(c.input ?? {})}`).join('|');
     const changed = (args.progress?.() ?? 0) > before;
     idle = changed ? 0 : idle + 1;
-    if (idle >= MAX_IDLE_STEPS || (idle >= 2 && sig === lastSig)) {
+    // Refused calls are not finished work: while the plan still owes boards, the turn gets a longer run of idle steps.
+    const owed = (args.remaining?.() ?? 0) > 0;
+    const idleLimit = owed ? MAX_IDLE_STEPS * OWED_IDLE_FACTOR : MAX_IDLE_STEPS;
+    if (idle >= idleLimit || (idle >= 2 && sig === lastSig)) {
       return finish('steps', said, added, emit, 'The last steps changed nothing, so the turn stopped here.');
     }
     lastSig = sig;
