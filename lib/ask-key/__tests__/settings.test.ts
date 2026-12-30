@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,18 +18,20 @@ afterEach(() => {
 describe('the ask box settings', () => {
   it('is off, with Option+Space and no login start, until the person turns it on', () => {
     expect(readAskKeySettings()).toEqual(DEFAULT_ASK_KEY);
-    expect(DEFAULT_ASK_KEY).toEqual({ on: false, shortcut: 'option+space', login: false });
+    expect(DEFAULT_ASK_KEY).toEqual({ on: false, shortcut: 'option+space', login: false, port: 3230 });
   });
 
   it('keeps what was written, and treats a damaged file as off', () => {
-    writeAskKeySettings({ on: true, shortcut: 'control+option+k', login: true });
-    expect(readAskKeySettings()).toEqual({ on: true, shortcut: 'control+option+k', login: true });
+    writeAskKeySettings({ on: true, shortcut: 'control+option+k', login: true, port: 3300 });
+    expect(readAskKeySettings()).toEqual({ on: true, shortcut: 'control+option+k', login: true, port: 3300 });
+    writeFileSync(path.join(dir, 'ask-key', 'settings.json'), JSON.stringify({ on: true, shortcut: 'banana', port: 99999 }));
+    expect(readAskKeySettings()).toEqual({ on: true, shortcut: 'option+space', login: false, port: 3230 });
     writeAskKeySettings({ ...readAskKeySettings(), on: false });
     expect(readAskKeySettings().on).toBe(false);
   });
 
   it('writes the settings only inside the state folder given to the test', () => {
-    writeAskKeySettings({ on: true, shortcut: 'option+space', login: false });
+    writeAskKeySettings({ on: true, shortcut: 'option+space', login: false, port: 3230 });
     expect(existsSync(path.join(dir, 'ask-key', 'settings.json'))).toBe(true);
     expect(JSON.parse(readFileSync(path.join(dir, 'ask-key', 'settings.json'), 'utf8')).on).toBe(true);
   });
