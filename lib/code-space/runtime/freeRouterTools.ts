@@ -28,6 +28,7 @@ import { anyOwnSearchKey, readDuckDuckGoEnabled, type OwnSearchProvider } from '
 import { listRepositoryFiles, resolveWorkspacePath } from './repoMap';
 import type { CodeAgentContext, ToolExecutionResult } from './toolExecutor';
 import { IMAGE_GEN_MODEL_IDS, runImageGen } from './imageGenTool';
+import { PICTURE_RULES_FOR_MODEL } from '@/lib/media/safety';
 
 const MAX_OUTPUT = 12_000;
 
@@ -107,7 +108,7 @@ export const FREE_ROUTER_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'image_gen',
     description:
-      'Make a picture from words (generate) or change pictures you give (edit), and save it in the workspace as PNG, JPEG or WebP. Use for placeholders, icons, illustrations, or a picture to edit. Writes a file, so it follows the edit approval policy.',
+      `Make a picture from words (generate) or change pictures you give (edit), and save it in the workspace as PNG, JPEG or WebP. Use for placeholders, icons, illustrations, or a picture to edit. Writes a file, so it follows the edit approval policy. ${PICTURE_RULES_FOR_MODEL}`,
     inputSchema: {
       type: 'object',
       properties: {

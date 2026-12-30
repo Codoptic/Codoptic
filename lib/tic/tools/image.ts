@@ -9,7 +9,7 @@ import type { ToolSpec } from '@/lib/agent/providers/types';
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { chooseRoute, MODELS, type Route } from '@/lib/media/catalog';
 import { readMediaSettings } from '@/lib/media/settings';
-import { screenPrompt } from '@/lib/media/safety';
+import { PICTURE_RULES_FOR_MODEL, screenPrompt } from '@/lib/media/safety';
 import { EXTENSION, MAX_REFERENCE_BYTES, MAX_REFERENCES, outputFormatOf, sniffImage } from '@/lib/media/sniff';
 import { planImage, startIfFree } from '@/lib/media/service';
 import { approveJob, runJob, type RunnerDeps } from '@/lib/media/runner';
@@ -21,7 +21,7 @@ import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '.
 const spec: ToolSpec = {
   name: 'image_gen',
   description:
-    'Make a picture from words, or edit pictures in Tic’s folder, and save it there. A free or local model is used when it can be. A paid model asks the person first, with its cost. In a private chat only the local picture runner is used.',
+    `Make a picture from words, or edit pictures in Tic’s folder, and save it there. A free or local model is used when it can be. A paid model asks the person first, with its cost. In a private chat only the local picture runner is used. ${PICTURE_RULES_FOR_MODEL}`,
   inputSchema: object({
     prompt: { type: 'string', description: 'What the picture shows.' },
     references: { type: 'array', items: { type: 'string' }, description: 'Up to 8 pictures in Tic’s folder to edit or copy the style of.' },
