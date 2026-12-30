@@ -49,7 +49,7 @@ export const STARTING_LOOKS: StartingLook[] = [
 const SHARED_RULES = [
   'Choose one clear idea for the look from the subject, and name it in one line.',
   'Set the tokens first (colour, type, space, radius), then use var(--token) everywhere. Never type a colour that is not a token.',
-  'Use real words from the brief. For a fact the brief does not give, write [PLACEHOLDER] with what it is. Never invent a number, a name, a price or a claim.',
+  'Use the facts in the request exactly. A fact it does not give: leave out the element, when the page works without it. When the page needs it (a price list, a dashboard), write plain, believable sample words and set data-sample on that element. Never a sample for a legal, medical or money claim about a real named company. Never write brackets, template tags or placeholder words such as [PLACEHOLDER], {{...}} or Lorem.',
   'One main thing per board, then the support. Size and weight show the order.',
   'Align edges to a grid. Keep the space between related things smaller than between unrelated ones.',
   'Text must meet the contrast and size rules for its kind. Change only what was asked.',

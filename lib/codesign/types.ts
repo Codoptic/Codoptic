@@ -239,7 +239,7 @@ export interface BoardBoxes {
 }
 
 export interface Finding {
-  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered';
+  rule: 'overflow' | 'outside' | 'overlap' | 'contrast' | 'small-text' | 'small-target' | 'placeholder' | 'stray-value' | 'empty' | 'font' | 'image' | 'link' | 'composition' | 'spacing' | 'footer-name' | 'covered' | 'edge';
   level: 'fault' | 'advice';
   board: string;
   element?: string;

@@ -8,6 +8,7 @@ import { overflow, outside, overlap } from './geometry';
 import { contrast, font, smallText } from './text';
 import { smallTarget } from './targets';
 import { empty, image, link, placeholder, strayValue } from './content';
+import { edge } from './edge';
 import { composition, covered, footerName, spacing } from './layout';
 
 export { minTextPx } from './text';
@@ -32,6 +33,7 @@ export const RULES: Array<{ rule: Finding['rule']; run: (ctx: Ctx) => Finding[] 
   { rule: 'spacing', run: spacing },
   { rule: 'footer-name', run: footerName },
   { rule: 'covered', run: covered },
+  { rule: 'edge', run: edge },
 ];
 
 export interface CheckInput {
