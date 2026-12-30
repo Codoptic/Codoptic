@@ -17,6 +17,8 @@ export interface MakeDocumentOutcome {
   private?: boolean;
   untrusted?: boolean;
   files?: { path: string; mime: string; name: string }[];
+  /** For read: the full path of the file read. */
+  read?: string;
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
@@ -71,7 +73,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
   const action = input.action;
   if (action === 'read') {
     const out = await readAction(input, folder);
-    return { text: out.text, failed: out.failed, private: out.private, untrusted: out.untrusted };
+    return { text: out.text, failed: out.failed, private: out.private, untrusted: out.untrusted, read: out.read };
   }
   if (action === 'edit') {
     const out = await editAction(input, folder);

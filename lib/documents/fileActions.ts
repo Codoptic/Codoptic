@@ -3,7 +3,7 @@
  * inside the folder the agent works in, a link is not followed out of it, and files that look like they hold passwords
  * or keys are refused, the same as the agents' other file reads. Read text is framed as data.
  */
-import { lstat, realpath, stat } from 'node:fs/promises';
+import { lstat, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { isSecretFilePath } from '@/lib/code-space/runtime/repoMap';
 import { applyDocumentEdits, type EditOutcome } from './edit';
@@ -13,7 +13,7 @@ import { convertTextFile, officeToPdf } from './convert';
 
 export const SECRET_REFUSAL = 'That looks like a file with passwords or keys in it, so it will not be read.';
 
-export type FileActionResult = { text: string; failed?: boolean; private?: boolean; untrusted?: boolean; files?: { path: string; mime: string; name: string }[] };
+export type FileActionResult = { text: string; failed?: boolean; private?: boolean; untrusted?: boolean; files?: { path: string; mime: string; name: string }[]; read?: string };
 
 /** The absolute path of a file inside `folder`, or a reason it is not allowed. */
 export async function insideFolder(folder: string, rel: unknown): Promise<{ ok: true; file: string; name: string } | { ok: false; why: string }> {
@@ -22,13 +22,17 @@ export async function insideFolder(folder: string, rel: unknown): Promise<{ ok: 
   if (raw.includes('\0') || path.isAbsolute(raw) || raw.startsWith('~') || raw.startsWith('\\') || /^[a-z]:/i.test(raw)) return { ok: false, why: 'Use a path inside the folder, not a full path.' };
   const parts = raw.split(/[\\/]+/).filter((part) => part && part !== '.');
   if (!parts.length || parts.some((part) => part === '..')) return { ok: false, why: 'Paths inside the folder cannot use "..".' };
+  if (parts[0] === '.versions') return { ok: false, why: '.versions holds old copies and cannot be used directly.' };
   if (isSecretFilePath(parts.join('/'))) return { ok: false, why: SECRET_REFUSAL };
   const file = path.join(folder, ...parts);
-  const link = await lstat(file).catch(() => null);
-  if (link?.isSymbolicLink()) return { ok: false, why: 'That is a link, and links are not followed.' };
-  const real = await realpath(file).catch(() => undefined);
-  const root = await realpath(folder).catch(() => folder);
-  if (real && !real.startsWith(`${root}${path.sep}`)) return { ok: false, why: 'That file is outside the folder.' };
+  // No part of the path may be a link, even one that points inside the folder: a link can point out later.
+  let current = folder;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const info = await lstat(current).catch(() => null);
+    if (info?.isSymbolicLink()) return { ok: false, why: 'That is a link, and links are not followed.' };
+    if (!info) break;
+  }
   return { ok: true, file, name: parts.join('/') };
 }
 
@@ -49,7 +53,7 @@ export async function readAction(input: Record<string, unknown>, folder: string)
   if (info.size > MAX_FILE_BYTES) return { text: `${located.name} is larger than ${MAX_FILE_BYTES >> 20} MB, so it cannot be read here.`, failed: true };
   const out = await readDocumentFile(located.file, readRequestOf(input));
   if (!out.ok) return { text: out.reason, failed: true };
-  return { text: frameDocumentText(out, located.name), private: true, untrusted: true };
+  return { text: frameDocumentText(out, located.name), private: true, untrusted: true, read: located.file };
 }
 
 /** The edit action: applies the operations and saves a new file beside the original. */
