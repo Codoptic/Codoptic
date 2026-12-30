@@ -9,7 +9,7 @@
  */
 import type { Block, Cell, DocumentModel, Page, Sheet, SheetColumn } from './model';
 import { THEME_NAMES, type ThemeName } from './themes';
-import { clean, isObject, linesOf, paragraphsOf, partyLines, startPages, textBlock, type Loose, type RecipeResult } from './recipeFields';
+import { clean, isObject, linesOf, paragraphsOf, partyLines, textBlock, type Loose, type RecipeResult } from './recipeFields';
 import { formRecipe } from './recipeForms';
 
 export { clean };
@@ -111,7 +111,7 @@ function reportRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const steps = linesOf(r.nextSteps);
   if (steps.length) pages.push({ title: 'Next steps', blocks: [{ type: 'bullets', items: steps }] });
   if (errors.length) return { ok: false, errors };
-  return { ok: true, document: { kind: 'report', title, theme, pages: startPages(pages) } };
+  return { ok: true, document: { kind: 'report', title, theme, pages } };
 }
 
 /** The sheet format of each column type. Text and dates are written as they are. */

@@ -114,12 +114,6 @@ describe('report recipe', () => {
     expect(costs).toEqual(['text', 'table']);
     expect(doc.pages?.[3]?.blocks.map((b) => b.type)).toEqual(['text', 'bullets']);
   });
-
-  it('starts each section on a new page, so the sections do not share pages', () => {
-    const doc = ok(recipeToDocument(report));
-    expect(doc.pages?.[0]?.newPage).toBeUndefined();
-    expect(doc.pages?.slice(1).every((p) => p.newPage === true)).toBe(true);
-  });
 });
 
 describe('budget recipe', () => {
