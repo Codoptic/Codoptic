@@ -16,6 +16,7 @@ import { ancestorsOf, levelDown, marqueeHits, outermostOf, outermostOfEach, togg
 import { screenToWorld } from '../canvas/viewport';
 import { handleCursor, keepsRatioByDefault, resizeRect, scaleInGroup, type Handle, type Rect } from '../canvas/resize';
 import { TextEditor } from './TextEditor';
+import { editingLook } from './textEditLook';
 
 const MARGIN = 240;
 /** The margin a board keeps from its edge, as a snap line. */
@@ -672,6 +673,7 @@ export function Canvas(props: Props) {
           key={`${editing.board}-${editing.id}`}
           text={textOf(editingEl)}
           caret={editing.caret}
+          look={editingLook(editingEl, boxes[editingBoard.id]![editing.id]!, view.zoom)}
           at={worldToScreen(view, { x: editingBoard.x + boxes[editingBoard.id]![editing.id]!.x, y: editingBoard.y + boxes[editingBoard.id]![editing.id]!.y })}
           size={{ w: boxes[editingBoard.id]![editing.id]!.w * view.zoom, h: boxes[editingBoard.id]![editing.id]!.h * view.zoom }}
           onCommit={(text) => {

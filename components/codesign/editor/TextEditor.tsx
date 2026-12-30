@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { plainWords, textEditKey } from './textKeys';
 
 interface Props {
@@ -12,13 +12,15 @@ interface Props {
   onCancel: () => void;
   /** Where the caret goes: the character under the double-click. Unset puts it at the end. */
   caret?: number;
+  /** The look of the words on the board: family, size, colour and background. Only the outline is the editor's. */
+  look?: CSSProperties;
 }
 
 /**
  * Edits an element's words in place. Enter saves, Shift+Enter starts a new line, Escape leaves the words as they were,
  * and leaving the field saves. The field is a plain text area, so it works with the keyboard and with screen readers.
  */
-export function TextEditor({ text, at, size, onCommit, onCancel, caret }: Props) {
+export function TextEditor({ text, at, size, onCommit, onCancel, caret, look }: Props) {
   const [value, setValue] = useState(text);
   const field = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
@@ -63,8 +65,8 @@ export function TextEditor({ text, at, size, onCommit, onCancel, caret }: Props)
           finish(true);
         }
       }}
-      className="absolute z-10 resize-none rounded-sm border border-accent bg-ink-950 p-1 text-sm text-ink-100 outline-none"
-      style={{ left: at.x, top: at.y, width: Math.max(80, size.w), minHeight: Math.max(24, size.h) }}
+      className="absolute z-10 resize-none border-0 outline outline-2 -outline-offset-2 outline-accent"
+      style={{ ...look, left: at.x, top: at.y, width: Math.max(80, size.w), minHeight: Math.max(24, size.h) }}
     />
   );
 }
