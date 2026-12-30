@@ -57,17 +57,19 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     build(c) {
       const k = c.size.key;
       const picture = c.picture('picture', { id: 'picture' });
+      // The title is sized to the room it has, so a long one steps down instead of pushing the words off the board.
+      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - c.size.margin * 2, c.size.h * 0.26, c.scale.title.size, 1.1);
       const words_ = [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', k === 'wide' ? 'heading' : 'title'),
+        c.text('title', k === 'wide' ? 'heading' : 'title', k === 'wide' ? {} : { extra: { 'font-size': px(titleSize), 'line-height': '1.1' } }),
         c.text('lead', 'lead', { colour: colour('muted') }),
         pill(c, 'cta-button', c.text('cta', 'heading', { colour: colour('on-accent') })),
       ];
       if (k === 'wide') {
         return root(c, [
-          col('words', words_, 16, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0' }),
-          picture ? group('visual', { flex: '0 0 44%', display: 'flex', 'min-height': '0' }, [picture]) : undefined,
-        ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
+          col('words', words_, 18, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `0 ${px(c.size.margin * 0.6)} 0 ${px(c.size.margin)}` }),
+          picture ? group('visual', { flex: '0 0 40%', display: 'flex', 'min-height': '0' }, [picture]) : undefined,
+        ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: [0, 0] });
       }
       if (k === 'upright') {
         return root(c, [
@@ -81,10 +83,11 @@ export const SOCIAL_LAYOUTS: Layout[] = [
           body('words', words_, { 'justify-content': 'center', gap: px(24) }),
         ], { pad: [SAFE, c.size.margin], justify: 'flex-start', gap: c.size.gutter });
       }
+      // The square's picture bleeds off the top and sides, so the words keep the room they need below it.
       return root(c, [
-        body('words', words_, { 'justify-content': 'center', gap: px(24) }),
-        picture ? group('visual', { height: px(c.size.h * 0.16), display: 'flex', 'flex-shrink': '0' }, [picture]) : undefined,
-      ], { justify: 'space-between' });
+        picture ? group('visual', { height: px(Math.round(c.size.h * 0.34)), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
+        body('words', words_, { 'justify-content': 'center', gap: px(24), padding: `0 0 ${px(c.size.margin)}` }),
+      ], { pad: [0, c.size.margin], justify: 'flex-start', gap: 0 });
     },
   }),
 
@@ -140,7 +143,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       if (k === 'wide') {
         return root(c, [
           col('figure-col', figure, 6, { flex: '0 0 50%', background: colour('accent'), color: colour('on-accent'), padding: px(c.size.margin), 'justify-content': 'center', 'min-height': '0' }),
-          col('note-col', [note], 0, { flex: '1 1 0', 'min-width': '0' }),
+          col('note-col', [note], 0, { flex: '1 1 0', 'min-width': '0', padding: px(c.size.margin), 'justify-content': 'center' }),
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }
       return root(c, [
@@ -171,6 +174,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         'justify-content': 'center',
         flex: k === 'wide' ? '0 0 46%' : '1 1 auto',
         'min-height': '0',
+        ...(k === 'wide' ? { padding: px(c.size.margin) } : {}),
       }), [c.text('price', 'figure', { colour: colour('on-accent') })]);
       const details = col('details', [
         c.text('kicker', 'label', { colour: colour('accent') }),
@@ -180,7 +184,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       ], 18);
       const terms = c.text('terms', 'lead', { colour: colour('muted') });
       if (k === 'wide') {
-        return root(c, [priceBlock, col('right', [details, terms], 16, { flex: '1 1 0', 'min-width': '0' })], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: 0 });
+        return root(c, [priceBlock, col('right', [details, terms], 16, { flex: '1 1 0', 'min-width': '0', padding: `0 ${px(c.size.margin)} 0 ${px(c.size.gutter)}`, 'justify-content': 'center' })], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }
       return root(c, [priceBlock, details, terms], { pad: padFor(c), justify: 'space-between', gap: c.size.gutter });
     },
@@ -208,6 +212,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         'align-items': 'flex-start',
         flex: k === 'wide' || k === 'square' ? '0 0 36%' : '1 1 0',
         'min-width': '0',
+        ...(k === 'wide' ? { padding: px(c.size.margin) } : {}),
       }), [c.text('day', 'figure', { colour: colour('on-accent') }), c.text('month', 'heading', { colour: colour('on-accent') })]);
       const detail = (icon: string, id: string, text: DesignElement | undefined) =>
         (text ? group(id, row(c.size.gutter * 0.5, { 'align-items': 'center' }), [posterIcon(`${id}-icon`, icon, { size: c.size.gutter * 1.2, colourName: 'accent' }), text]) : undefined);
@@ -216,7 +221,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         c.text('title', 'heading'),
         detail('map', 'place', c.text('place', 'lead', { colour: colour('muted') })),
         detail('hourglass', 'time', c.text('time', 'lead', { colour: colour('muted') })),
-      ], 18, { 'justify-content': k === 'wide' || k === 'square' ? 'center' : 'flex-end', flex: '1 1 0', 'min-width': '0', 'min-height': '0' });
+      ], 18, { 'justify-content': k === 'wide' || k === 'square' ? 'center' : 'flex-end', flex: '1 1 0', 'min-width': '0', 'min-height': '0', ...(k === 'wide' ? { padding: `0 ${px(c.size.margin)}` } : {}) });
       if (k === 'wide' || k === 'square') {
         return root(c, [dateBlock, info], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: k === 'wide' ? 0 : padFor(c) });
       }

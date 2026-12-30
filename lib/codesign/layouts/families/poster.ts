@@ -166,7 +166,7 @@ export const POSTER_LAYOUTS: Layout[] = [
       const items = c.list('items', c.size.key === 'poster-wide' ? 'body' : 'heading', { colour: colour('ink') });
       const rows = items.map((item, i) => group(`row-${i}`, row(c.size.gutter, {
         background: colour(i % 2 === 0 ? 'surface' : 'paper'),
-        padding: `${px(c.size.gutter * 0.7)} ${px(m * 0.6)}`,
+        padding: `${px(c.size.gutter * 0.7)} ${px(m)}`,
         'align-items': 'baseline',
       }), [words(`num-${i}`, 'heading', String(i + 1).padStart(2, '0'), c.theme, c.scale, 0, { colour: colour('accent') }), item]));
       const header = group('header', stack(18, { background: colour('accent'), padding: `${px(m)} ${px(m)}` }), [
@@ -216,7 +216,7 @@ export const POSTER_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const inner = c.size.w - c.size.margin * 2;
-      const size = fitSize(String(c.content.message ?? ''), inner, c.size.h * 0.55, 300, 1.15);
+      const size = fitSize(String(c.content.message ?? ''), inner, (c.size.h - 2 * c.size.margin) * 0.5, 300, 1.15);
       const msg = c.text('message', 'title', { colour: colour('on-accent'), extra: { 'font-size': px(size), 'line-height': '1.1' } });
       const button = group('action-button', {
         display: 'inline-flex',
