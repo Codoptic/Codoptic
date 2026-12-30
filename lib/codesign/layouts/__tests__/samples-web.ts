@@ -5,7 +5,7 @@
  */
 import type { ChartData } from '../types';
 
-export type WebSampleValue = string | string[] | Array<{ value: string; label: string }> | { columns: string[]; rows: string[][] } | ChartData;
+export type WebSampleValue = string | string[] | { value: string; label: string } | Array<{ value: string; label: string }> | { columns: string[]; rows: string[][] } | ChartData;
 
 /** Riverside Bakery: the gallery's sample and the first page. */
 export const RIVERSIDE: Record<string, WebSampleValue> = {
