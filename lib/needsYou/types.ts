@@ -32,6 +32,8 @@ export interface NeedItem {
   reviewId?: string;
   /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
   decide?: { toolCallId: string };
+  /** Answers the person can give here, in place: a delivery yes or a fix. Each one is checked on the server. */
+  answers?: { projectRoot: string; key: string; choices: Array<'review' | 'draft' | 'fix'> };
   /** The person can wave it away. */
   dismissable: boolean;
 }

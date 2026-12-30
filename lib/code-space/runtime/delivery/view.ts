@@ -22,6 +22,10 @@ export interface DeliveryLine {
   action: NextAction;
   /** Set when the line needs the person: shown first. */
   needsYou: boolean;
+  /** Finished items (main healthy again, closed, skipped) fold into "Earlier". */
+  finished: boolean;
+  /** Said in place of the stage when a stage name would mislead, such as "Main is failing" or "Watching main". */
+  phase?: string;
   reason: string;
   prUrl?: string;
 }
@@ -33,7 +37,7 @@ const STAGE_OF: Partial<Record<Lifecycle, { done: Stage[]; current: Stage | null
   pr_open: { done: ['Issue', 'Working'], current: 'Pull request', waiting: 'Checks and review on the pull request', action: 'none', needsYou: false },
   merged: { done: ['Issue', 'Working', 'Pull request', 'Merged'], current: 'Healthy', waiting: 'Watching the checks on main', action: 'none', needsYou: false },
   healthy: { done: ['Issue', 'Working', 'Pull request', 'Merged', 'Healthy'], current: null, waiting: 'Nothing. Main has stayed healthy.', action: 'none', needsYou: false },
-  broken: { done: ['Issue', 'Working', 'Pull request', 'Merged'], current: 'Healthy', waiting: 'Main is failing. A fix or revert is ready to review; nothing is merged.', action: 'none', needsYou: true },
+  broken: { done: ['Issue', 'Working', 'Pull request', 'Merged'], current: null, waiting: 'Main is failing. A fix or revert is ready to review; nothing is merged.', action: 'none', needsYou: true },
   failed: { done: [], current: null, waiting: 'The run ended without a pull request', action: 'retry', needsYou: true },
   interrupted: { done: ['Issue'], current: null, waiting: 'The server stopped before the run finished', action: 'retry', needsYou: true },
   skipped: { done: [], current: null, waiting: 'Not started: the label was not added by someone who can change the repository', action: 'none', needsYou: false },
@@ -47,9 +51,14 @@ export function lineFor(entry: LedgerEntry): DeliveryLine {
     ? { done: ['Issue', 'Working', 'Pull request', 'Merged'] as Stage[], current: 'Healthy' as Stage, waiting: 'Main is healthy again', action: 'none' as NextAction, needsYou: false }
     : STAGE_OF[entry.state] ?? fallback;
   // A break from someone else's commit: nothing started, and the person may start a fix from here. A failed repair of main may be tried again.
-  const action: NextAction = entry.kind === 'break' && entry.culpritOurs === false && entry.state === 'broken'
+  const action: NextAction = entry.kind === 'break' && entry.culpritOurs === false && entry.state === 'broken' && !entry.fixKey
     ? 'start_fix'
     : entry.kind === 'repair' && entry.state === 'failed' ? 'retry_fix' : stage.action;
+  const phase = entry.kind === 'break' && entry.state === 'broken' ? 'Main is failing'
+    : entry.kind === 'break' && entry.state === 'closed' ? 'Healthy again'
+    : entry.state === 'merged' ? 'Watching main'
+    : entry.state === 'healthy' ? 'Healthy'
+    : undefined;
   return {
     key: entry.key,
     issue: entry.issue,
@@ -61,6 +70,8 @@ export function lineFor(entry: LedgerEntry): DeliveryLine {
     action,
     needsYou: stage.needsYou || action === 'start_fix',
     reason: entry.reason,
+    finished: entry.state === 'healthy' || entry.state === 'closed' || entry.state === 'skipped',
+    ...(phase ? { phase } : {}),
     ...(entry.prUrl ? { prUrl: entry.prUrl } : {}),
   };
 }

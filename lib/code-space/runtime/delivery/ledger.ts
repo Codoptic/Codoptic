@@ -36,6 +36,8 @@ export const LedgerEntrySchema = z.object({
   brokenCheck: z.string().optional(),
   brokenLastGood: z.string().optional(),
   brokenFirstBad: z.string().optional(),
+  /** The repair run started for this break, once one has been started from the page. */
+  fixKey: z.string().optional(),
   /** Whether the breaking commit is this Codoptic merge. Only then is a repair started by itself. */
   culpritOurs: z.boolean().optional(),
   prUrl: z.string().optional(),

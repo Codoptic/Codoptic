@@ -21,6 +21,15 @@ describe('the one-place page', () => {
     expect(line.waitingFor).toContain('nothing is merged');
   });
 
+  it('a merged change being watched, and a break waiting for a fix, are not finished; healthy ones are', () => {
+    expect(lineFor(entry('merged'))).toMatchObject({ finished: false, phase: 'Watching main' });
+    expect(lineFor(entry('healthy'))).toMatchObject({ finished: true, phase: 'Healthy' });
+    const brk = entry('broken', { kind: 'break', culpritOurs: false, brokenCheck: 'test', brokenFirstBad: 'b2c3', brokenLastGood: 'a1b2' });
+    expect(lineFor(brk)).toMatchObject({ finished: false, phase: 'Main is failing', action: 'start_fix' });
+    expect(lineFor({ ...brk, fixKey: 'repair#test@b2c3' })).toMatchObject({ finished: false, phase: 'Main is failing', action: 'none' });
+    expect(lineFor(entry('closed'))).toMatchObject({ finished: true });
+  });
+
   it('a failed repair of main offers Try the fix again; a closed break says main is healthy again', () => {
     const failedRepair = entry('failed', { kind: 'repair', reason: 'The copy could not be made' });
     expect(lineFor(failedRepair)).toMatchObject({ action: 'retry_fix', needsYou: true });

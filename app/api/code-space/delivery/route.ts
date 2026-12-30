@@ -5,6 +5,7 @@ import { listLedger } from '@/lib/code-space/runtime/delivery/ledger';
 import { listDeliveryProjects } from '@/lib/code-space/runtime/delivery/projects';
 import { patchDeliverySettings } from '@/lib/code-space/runtime/delivery/settings';
 import { lineFor, orderLines } from '@/lib/code-space/runtime/delivery/view';
+import { githubStatus } from '@/lib/code-space/runtime/delivery/ghStatus';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -20,7 +21,7 @@ export async function GET() {
       lines: orderLines((await listLedger(file.projectRoot)).sort((a, b) => b.startedAt - a.startedAt).map(lineFor)),
     })),
   );
-  return Response.json({ projects: views });
+  return Response.json({ projects: views, github: await githubStatus() });
 }
 
 /** Turns the feature on or off for a project, or changes its label or its open setting. Only the fields sent change. */
@@ -35,6 +36,11 @@ export async function POST(req: Request) {
   const isFolder = await fs.stat(projectRoot).then((stat) => stat.isDirectory(), () => false);
   if (!isFolder) return Response.json({ error: 'That project folder is not on this Mac any more.' }, { status: 404 });
   const { projectRoot: _root, projectName: _name, ...settings } = body;
+  // Nothing is switched on until gh can be used: the page says what to do, and the server refuses too.
+  if (settings.enabled === true) {
+    const status = await githubStatus();
+    if (!status.ready) return Response.json({ error: `${status.title}. ${status.how}` }, { status: 409 });
+  }
   const name = typeof body.projectName === 'string' ? body.projectName : path.basename(projectRoot);
   const saved = await patchDeliverySettings(projectRoot, name, settings);
   if (!saved.ok) return Response.json({ error: saved.error }, { status: 400 });

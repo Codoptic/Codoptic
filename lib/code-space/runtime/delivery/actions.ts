@@ -1,5 +1,5 @@
 import { readDeliveryFile } from './settings';
-import { listLedger, type LedgerEntry } from './ledger';
+import { listLedger, updateLedger, type LedgerEntry } from './ledger';
 import { openIssuePullRequest } from './runIssue';
 import { startRepair, breakKeyOf, repairKeyOf } from './watch';
 import { realLoopDeps } from './production';
@@ -37,5 +37,9 @@ export async function startFixForBreak(projectRoot: string, key: string): Promis
     realLoopDeps(),
   );
   if (!started) return { ok: false, status: 409, error: 'A fix for this break has already started.' };
+  // The break keeps its place until main passes; its line says a fix is being made, and it is no longer asked for again.
+  if (brk.kind === 'break') {
+    await updateLedger(projectRoot, brk.key, (current) => ({ ...(current as LedgerEntry), fixKey: started.key, reason: 'A fix is being made in its own copy. Its line below shows the progress.', updatedAt: Date.now() }));
+  }
   return { ok: true, value: { runKey: started.key } };
 }
