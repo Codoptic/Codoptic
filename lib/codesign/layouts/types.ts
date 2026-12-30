@@ -42,6 +42,8 @@ export interface RoleStyle {
 
 export type ScaleTable = Record<Role, RoleStyle>;
 
+export type Shape = 'round' | 'angular' | 'ruled' | 'playful';
+
 export type Mood = 'serious' | 'playful' | 'calm' | 'bold' | 'technical';
 
 export interface Theme {
@@ -49,6 +51,8 @@ export interface Theme {
   name: string;
   mode: 'light' | 'dark';
   mood: Mood[];
+  /** The shape language every part of the theme uses: round (soft corners, pills), angular (square, sharp), ruled (hairlines, a grid), playful (discs, arches). */
+  shape: Shape;
   /** Plain words for what the theme feels like, for the model and the gallery. */
   feel: string;
   colours: {
