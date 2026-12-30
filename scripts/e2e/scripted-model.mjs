@@ -10,7 +10,7 @@
 // When the queue is empty the request is still answered (so a run never hangs) and counted as missed.
 // Control, on the same address: GET /__status, POST /__queue (an array of answers), POST /__release.
 // It never reaches a real provider and holds no keys. Run it as: node scripts/e2e/scripted-model.mjs --port 3247 [--script answers.json]
-import { readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 
@@ -59,9 +59,9 @@ function answerTool(res, stream, step, id) {
 
 /**
  * Starts the scripted endpoint. `port: 0` takes a free port. Returns its url, the queue and log, and `close()`.
- * @param {{ port?: number, host?: string, steps?: object[] }} [options]
+ * @param {{ port?: number, host?: string, steps?: object[], dump?: string }} [options] dump: a file that gets each chat request as one JSON line
  */
-export function startScriptedModel({ port = 3247, host = '127.0.0.1', steps = [] } = {}) {
+export function startScriptedModel({ port = 3247, host = '127.0.0.1', steps = [], dump } = {}) {
   const queue = [...steps];
   const held = [];
   const state = { served: 0, missed: 0, requests: [] };
@@ -102,6 +102,7 @@ export function startScriptedModel({ port = 3247, host = '127.0.0.1', steps = []
         counter += 1;
         const id = `scripted-${counter}`;
         state.requests.push({ n: counter, at: Date.now(), lastUser: lastUserText(body.messages).slice(0, 200), stream });
+        if (dump) appendFileSync(dump, `${JSON.stringify({ n: counter, messages: body.messages ?? [] })}\n`);
         const haystack = JSON.stringify(body.messages ?? []);
         const at = queue.findIndex((item) => !item.match || haystack.includes(item.match));
         const step = at < 0 ? undefined : queue.splice(at, 1)[0];
@@ -142,13 +143,13 @@ export function startScriptedModel({ port = 3247, host = '127.0.0.1', steps = []
   });
 }
 
-// Run from the command line: the answers may come from a JSON file, and the server stops on Ctrl-C or SIGTERM.
+// Run from the command line: the answers may come from a JSON file, --dump writes every request to a file, and the server stops on Ctrl-C or SIGTERM.
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const value = (flag, fallback) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : fallback);
   const scriptFile = value('--script', null);
   const steps = scriptFile ? JSON.parse(readFileSync(scriptFile, 'utf8')) : [];
-  const model = await startScriptedModel({ port: Number(value('--port', 3247)), steps });
+  const model = await startScriptedModel({ port: Number(value('--port', 3247)), steps, dump: value('--dump', undefined) });
   console.log(`Scripted model on ${model.url}`);
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => void model.close().then(() => process.exit(0)));
 }

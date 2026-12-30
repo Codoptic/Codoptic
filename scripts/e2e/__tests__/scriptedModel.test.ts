@@ -76,6 +76,17 @@ describe('scripted model', () => {
     expect(beta.choices[0].message.content).toBe('for beta');
   });
 
+  it('with a dump file, writes each request as one JSON line, so a failing check can be read back', async () => {
+    const { mkdtempSync, readFileSync } = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dump = path.join(mkdtempSync(path.join(os.tmpdir(), 'scripted-dump-')), 'requests.jsonl');
+    model = await startScriptedModel({ port: 0, steps: [{ text: 'logged' }], dump });
+    await chat(model.url, { messages: [{ role: 'user', content: 'first' }, { role: 'tool', content: 'Cannot complete yet.' }] });
+    const line = JSON.parse(readFileSync(dump, 'utf8').trim().split('\n')[0]!);
+    expect(line.messages.at(-1)).toMatchObject({ role: 'tool', content: 'Cannot complete yet.' });
+  });
+
   it('takes more steps while it runs, lists models, and keeps a log of each request', async () => {
     model = await startScriptedModel({ port: 0, steps: [] });
     await fetch(`${model.url}/__queue`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ text: 'added later' }]) });
