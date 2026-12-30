@@ -34,7 +34,8 @@ export function place(project: Project, spoken: Spoken): Plan {
     const wanted = line && line.words.length > 0 ? Math.max(shot.seconds, lineSeconds + BREATH_SECONDS) : shot.seconds;
     const seconds = clamp(wanted, LIMITS.shotSeconds.min, LIMITS.shotSeconds.max);
     const overlap = previous === null ? 0 : overlapFor(shot.cut, previous.seconds, seconds);
-    const shotStart = previous === null ? 0 : (placed[placed.length - 1].start + previous.seconds - overlap);
+    const lastStart = placed[placed.length - 1]?.start ?? 0;
+    const shotStart = previous === null ? 0 : lastStart + previous.seconds - overlap;
     const words = (line?.words ?? []).map((w) => ({ text: w.text, start: shotStart + w.start, end: shotStart + w.end }));
     placed.push({ shot: shot.id, start: round(shotStart), seconds: round(seconds), overlap: round(overlap), words: words.map(roundWord) });
     previous = { seconds };

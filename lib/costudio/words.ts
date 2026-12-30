@@ -118,7 +118,7 @@ export function captionCues(words: WordTime[], opts: CaptionOptions): CaptionCue
   let flat = 0;
   for (const g of groups) {
     const groupEnd = Math.max(...g.words.map((w) => w.end)) + opts.holdSeconds;
-    const groupStart = g.words[0].start;
+    const groupStart = g.words[0]?.start ?? 0;
     if (opts.style !== 'karaoke') {
       cues.push({ start: groupStart, end: Math.max(groupEnd, groupStart + 0.5), lines: g.lines, hi: null });
     } else {

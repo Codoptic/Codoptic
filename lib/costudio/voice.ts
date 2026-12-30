@@ -23,7 +23,7 @@ export function parseVoices(output: string): VoiceInfo[] {
   const out: VoiceInfo[] = [];
   for (const line of output.split('\n')) {
     const m = /^(.+?)\s+([a-z]{2}_[A-Z]{2})\s+#/.exec(line);
-    if (m && m[2].startsWith('en_')) out.push({ name: m[1].trim(), lang: m[2] });
+    if (m && m[2]?.startsWith('en_') && m[1]) out.push({ name: m[1].trim(), lang: m[2] });
   }
   return out;
 }
@@ -38,7 +38,7 @@ export function chooseVoice(voices: VoiceInfo[]): string {
   return usable[0]?.name ?? 'Samantha';
 }
 function baseName(name: string): string {
-  return name.split(/\s*\(/)[0].trim();
+  return (name.split(/\s*\(/)[0] ?? '').trim();
 }
 
 /** A rough syllable count: groups of vowels, a silent final e, at least one. Good enough to share time between words. */
@@ -60,7 +60,7 @@ export function spreadWords(text: string, start: number, end: number): WordTime[
   let at = start;
   return words.map((w, i) => {
     const from = at;
-    at += (weights[i] / total) * span;
+    at += ((weights[i] ?? 1) / total) * span;
     return { text: w, start: round(from), end: round(at) };
   });
 }
@@ -74,7 +74,8 @@ export function parseSilences(log: string): Silence[] {
     const s = /silence_start: ([\d.]+)/.exec(line);
     if (s) out.push({ start: Number(s[1]), end: null });
     const e = /silence_end: ([\d.]+)/.exec(line);
-    if (e && out.length > 0 && out[out.length - 1].end === null) out[out.length - 1].end = Number(e[1]);
+    const open = out[out.length - 1];
+    if (e && open && open.end === null) open.end = Number(e[1]);
   }
   return out;
 }

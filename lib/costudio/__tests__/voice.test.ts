@@ -36,9 +36,9 @@ describe('word times without a recogniser', () => {
   it('spreads words over the voiced span by their syllables', () => {
     const words = spreadWords('one two', 0.5, 2.5);
     expect(words.map((w) => w.text)).toEqual(['one', 'two']);
-    expect(words[0].start).toBeCloseTo(0.5, 6);
-    expect(words[1].end).toBeCloseTo(2.5, 6);
-    expect(words[0].end).toBeCloseTo(words[1].start, 6);
+    expect(words[0]?.start).toBeCloseTo(0.5, 6);
+    expect(words[1]?.end).toBeCloseTo(2.5, 6);
+    expect(words[0]?.end).toBeCloseTo(words[1]?.start ?? NaN, 6);
   });
 
   it('reads the silences ffmpeg prints and finds the voiced span', () => {

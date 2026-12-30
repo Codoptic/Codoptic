@@ -50,20 +50,20 @@ describe('caption cues', () => {
     const cues = captionCues(words, { style: 'plain', maxChars: 12, holdSeconds: 0.3 });
     expect(cues.length).toBeGreaterThanOrEqual(1);
     for (const c of cues) expect(c.lines.length).toBeLessThanOrEqual(2);
-    expect(cues[0].hi).toBeNull();
-    expect(cues[0].start).toBe(0);
-    expect(cues[cues.length - 1].end).toBeCloseTo(1.9 + 0.3, 6);
+    expect(cues[0]?.hi).toBeNull();
+    expect(cues[0]?.start).toBe(0);
+    expect(cues[cues.length - 1]?.end).toBeCloseTo(1.9 + 0.3, 6);
   });
 
   it('makes one cue per spoken word for karaoke, marking the word being said', () => {
     const cues = captionCues(words, { style: 'karaoke', maxChars: 40, holdSeconds: 0.3 });
     expect(cues.map((c) => c.hi)).toEqual([0, 1, 2, 3]);
-    expect(cues[1].start).toBe(0.5);
-    expect(cues[0].end).toBe(0.5);
+    expect(cues[1]?.start).toBe(0.5);
+    expect(cues[0]?.end).toBe(0.5);
   });
 
   it('never shows a cue with no time', () => {
     const cues = captionCues([{ text: 'Hi', start: 2, end: 2 }], { style: 'bold', maxChars: 40, holdSeconds: 0.3 });
-    expect(cues[0].end).toBeGreaterThan(cues[0].start);
+    expect(cues[0]?.end).toBeGreaterThan(cues[0]?.start ?? NaN);
   });
 });
