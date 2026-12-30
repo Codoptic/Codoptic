@@ -24,6 +24,8 @@ export function shellPaletteCommands(input: {
   go: (mode: Mode) => void;
   toggleTheme: () => void;
   editor: EditorPaletteActions | null;
+  /** Opens the research list on the runs page. Left out when the page cannot open it. */
+  openResearch?: () => void;
 }): PaletteCommand[] {
   const commands: PaletteCommand[] = MODES.map((entry) => ({
     id: `page:${entry.id}`,
@@ -41,6 +43,10 @@ export function shellPaletteCommands(input: {
     keywords: ['theme', 'colour', 'color', 'light', 'dark', 'mode'],
     run: input.toggleTheme,
   });
+  if (input.openResearch) {
+    const openResearch = input.openResearch;
+    commands.push({ id: 'research:open', title: 'Start or find research', group: 'Research', keywords: ['research', 'report', 'study', 'investigate', 'sources', 'runs'], run: openResearch });
+  }
   const editor = input.editor;
   if (input.mode === 'editor' && editor) commands.push(...diagramPaletteCommands(editor));
   return commands;
