@@ -32,7 +32,7 @@ export function turnChanges(before: Design, after: Design): TurnChanges {
 const CHECK = 'Check the words and figures on each board before you use it.';
 
 /** The reply for a turn: the model's words, or a short one from the changes, with the sample line and a check line. */
-export function turnReply(input: TurnChanges & { text: string }): string {
+export function turnReply(input: TurnChanges & { text: string; invented?: string }): string {
   const own = input.text.trim();
   const parts: string[] = [];
   if (own) parts.push(own);
@@ -41,8 +41,9 @@ export function turnReply(input: TurnChanges & { text: string }): string {
     if (input.changed.length) parts.push(`Changed ${input.changed.join(', ')}.`);
     if (parts.length === 0) parts.push('Changed the design.');
   }
-  const sampleLine = input.samples.length ? `Check these: ${input.samples.join('; ')} (sample words).` : '';
-  if (sampleLine && !own.includes('Check these')) parts.push(sampleLine);
+  // Invented facts, named by board, replace the generic line. Declared sample words keep their own line.
+  const sampleLine = input.invented || (input.samples.length ? `Check these: ${input.samples.join('; ')} (sample words).` : '');
+  if (sampleLine && !own.includes('Check these') && !own.includes('Samples to replace')) parts.push(sampleLine);
   if (!own || (input.made.length + input.changed.length > 0 && !own.includes('Check'))) parts.push(CHECK);
   return parts.join(' ');
 }

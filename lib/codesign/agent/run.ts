@@ -18,6 +18,7 @@ import type { PictureMaker } from './pictures';
 import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan } from './build';
+import { inventedFacts, samplesLine, type Sample } from './invented';
 import { turnChanges, turnReply } from './reply';
 import { measureFilled } from './measure-filled';
 import type { ToolPort } from './tools';
@@ -98,11 +99,37 @@ function findElement(el: DesignElement, id: string): DesignElement | undefined {
  */
 export async function runAgentTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
   const before = await readDesign(designId);
-  const out = await runTurn(designId, input, emit, signal, stream, pictures);
+  // One key for the whole turn, so the sample marks join the turn's own History step.
+  const historyKey = input.historyKey ?? `turn-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const out = await runTurn(designId, { ...input, historyKey }, emit, signal, stream, pictures);
   if (!before || out.reason === 'stopped' || out.saved?.ok !== true) return out;
   const after = await readDesign(designId);
   if (!after) return out;
-  return { ...out, text: turnReply({ text: out.text, ...turnChanges(before, after) }) };
+  // Invented facts: every sample on the design is marked, and the reply names the ones this turn's boards hold.
+  // Only the boards this turn made or changed: a sample left on an older board is not this turn's to mark.
+  const was = new Map(before.boards.map((b) => [b.id, JSON.stringify(b)]));
+  const mine = after.boards.filter((b) => was.get(b.id) !== JSON.stringify(b));
+  const samples = inventedFacts({ ...after, boards: mine }, givenWords(input));
+  await markSamples(designId, after, samples, historyKey, (input.historyLabel ?? input.message).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Changed the design');
+  const changes = turnChanges(before, after);
+  const invented = samplesLine(samples);
+  return { ...out, text: turnReply({ text: out.text, ...changes, invented }) };
+}
+
+/** The words the person gave in this design: their message, their earlier messages in the history, and attached text. */
+export function givenWords(input: TurnInput): string {
+  const checked = checkAttachments(input.attachments ?? []);
+  const attached = checked.ok ? referenceText(checked.items) : '';
+  return [input.message, ...(input.history ?? []).filter((m) => m.role === 'user').map((m) => m.content), attached].join('\n');
+}
+
+/** Marks each sample element with data-sample, in one save. A save that is refused leaves the design as it was. */
+async function markSamples(designId: string, design: Design, samples: Sample[], historyKey: string, label: string): Promise<void> {
+  const ops: DesignOp[] = samples.filter((s) => !s.marked).map((s) => ({ op: 'attrs', board: s.boardId, id: s.elementId, set: { 'data-sample': 'true' } }));
+  if (ops.length === 0) return;
+  const out = applyOps(design, ops);
+  if (!out.ok) return;
+  await applyChange(designId, { base: design.revision, by: 'agent', ops: out.applied, label, merge: historyKey, requestId: `agent-${designId}-samples-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` });
 }
 
 async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
