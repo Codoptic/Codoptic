@@ -75,7 +75,13 @@ describe('PropertiesPanel', () => {
     const { design, board, children } = landing();
     renderPanel(design, { board, ids: [children[0]!.id] });
     const headings = [...host.querySelectorAll('h3')].map((h) => h.textContent);
-    expect(headings).toEqual(expect.arrayContaining(['Position and size', 'Layout', 'Text', 'Fill', 'Border', 'Corners', 'Shadow', 'Opacity']));
+    // A row has layout and a fill; its border, corners, shadow and opacity sit under More, and words are not offered for a box.
+    expect(headings).toEqual(expect.arrayContaining(['Position and size', 'Layout', 'Fill']));
+    expect(headings).not.toContain('Text');
+    const more = host.querySelector('details');
+    expect(more?.querySelector('summary')?.textContent).toBe('More');
+    expect(more?.querySelector('#prop-radius')).toBeTruthy();
+    expect(more?.querySelector('#prop-shadow')).toBeTruthy();
   });
 
   it('types a value and applies it as one change', () => {
@@ -119,24 +125,22 @@ describe('PropertiesPanel', () => {
     expect(ops.map((o) => (o as { id: string }).id).sort()).toEqual([a.id, b.id].sort());
   });
 
-  it('shows the token name for a token value and switches it to a plain value', () => {
+  it('shows the token name for a token value, and Reset clears it', () => {
     const { design, board, children } = landing();
     const el = children[0]!;
     const accent = design.tokens.find((t) => t.name === 'colour-accent')!;
     const tokens = design.tokens.map((t) => (t.name === 'colour-accent' ? { ...t, label: 'Accent' } : t));
     const withToken = { ...design, tokens, boards: design.boards.map((b) => (b.id === board ? { ...b, root: { ...b.root, children: b.root.children.map((c) => ('tag' in c && c.id === el.id ? { ...c, style: { ...c.style, 'background-color': 'var(--colour-accent)' } } : c)) } } : b)) };
     const apply = renderPanel(withToken, { board, ids: [el.id] });
-    expect(host.textContent).toContain('Accent');
     const fill = host.querySelector('section[aria-label="Fill"]')!;
     const palette = fill.querySelector<HTMLButtonElement>(`button[aria-label="Use Accent (${accent.value})"]`);
     expect(palette?.getAttribute('aria-pressed')).toBe('true');
-    const select = field('prop-fill-token') as HTMLSelectElement;
-    expect(select).toBeTruthy();
-    act(() => {
-      select.value = '';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
-    expect((apply.mock.calls[0] as [DesignOp[], string])[0]).toEqual([{ op: 'style', board, id: el.id, set: { 'background-color': accent.value } }]);
+    // Reset clears the value set by hand, so the element draws its design colour again.
+    const reset = [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Reset Fill colour');
+    expect(reset).toBeTruthy();
+    act(() => reset!.click());
+    expect((apply.mock.calls[0] as [DesignOp[], string])[0]).toEqual([{ op: 'style', board, id: el.id, set: { 'background-color': '' } }]);
+    expect(accent.value).toBeTruthy();
   });
 
   it('disables the fields of a locked element', () => {

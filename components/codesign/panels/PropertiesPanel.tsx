@@ -1,13 +1,16 @@
 'use client';
 
 /**
- * Properties for the selected element or elements. Every field reads the same value across the selection (Mixed when they
- * differ) and writes one change per field. A drag, or a run of arrow presses, is one History step through its merge key.
+ * Properties for the selected element or elements. Only the fields that fit the element are shown: text for an element with
+ * words, layout for a row, column or grid, picture and link where they apply. The rest sits under More. Every field reads the
+ * value across the selection (Mixed when they differ), shows the value the canvas draws when none is set, and writes one change.
  */
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
+import type { BoxReport } from '@/lib/codesign/preview';
 import type { Board, Design, DesignElement, DesignOp, Token } from '@/lib/codesign/types';
 import { findElement } from '@/components/codesign/editor/elements';
-import { fieldValue, positionOf, positionOps, styleOps, tokenNameOf, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
+import { layerName } from '@/lib/codesign/panels/layers';
+import { drawnValue, fieldValue, kindOf, positionOf, positionOps, styleOps, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
 import { ChoiceField, ColourField, NumberField, TextField, CONTROL } from './fields';
 
 export interface Selection {
@@ -19,6 +22,8 @@ export interface PropertiesPanelProps {
   design: Design;
   designId: string;
   selection: Selection | null;
+  /** Boxes the canvas measured, per board and element: the values it draws. */
+  measured?: Record<string, Record<string, BoxReport>>;
   /** Applies one change. `merge` joins a gesture into one History step. */
   apply: (ops: DesignOp[], label: string, merge?: string) => void;
 }
@@ -48,23 +53,33 @@ const JUSTIFY = [
   { value: 'flex-end', label: 'End' },
   { value: 'space-between', label: 'Space between' },
 ];
+const KIND_WORD: Record<string, string> = { h1: 'Heading', h2: 'Heading', h3: 'Heading', h4: 'Heading', h5: 'Heading', h6: 'Heading', p: 'Text', span: 'Text', a: 'Link', button: 'Button', img: 'Picture', video: 'Video', svg: 'Icon' };
+const LABEL_OF: Record<string, string> = { x: 'X', y: 'Y', width: 'width', height: 'height', gap: 'gap', padding: 'padding', 'font-family': 'font', 'font-size': 'font size', 'font-weight': 'font weight', 'line-height': 'line height', 'letter-spacing': 'letter spacing', 'text-align': 'text alignment', color: 'text colour', 'background-color': 'fill', 'border-width': 'border width', 'border-color': 'border colour', 'border-style': 'border style', 'border-radius': 'radius', 'box-shadow': 'shadow', opacity: 'opacity', 'object-fit': 'fit', 'object-position': 'crop position', 'align-items': 'alignment', 'justify-content': 'distribution', 'flex-wrap': 'wrap', 'flex-direction': 'direction' };
 
 /** The value of a field across the elements. X and Y are offsets, read from the transform. */
 function readField(elements: DesignElement[], prop: string): FieldValue {
   if (prop === 'x' || prop === 'y') {
+    // An offset of zero is not set by hand, so it is shown as unset (quiet, with no reset).
+    const offsets = elements.map((e) => positionOf(e)[prop]);
+    if (offsets.every((n) => n === 0)) return { state: 'unset' };
     return fieldValue(elements.map((e) => ({ ...e, style: { [prop]: `${positionOf(e)[prop]}px` } })), prop);
   }
   return fieldValue(elements, prop);
 }
 
-/** The design token a value points at, resolved to its value so a number field can show it. */
-function resolved(tokens: Token[], value: FieldValue): string | undefined {
-  if (value.state !== 'same') return undefined;
-  const name = tokenNameOf(value.value);
-  return name ? tokens.find((t) => t.name === name)?.value : undefined;
+function readAttr(elements: DesignElement[], name: string): FieldValue {
+  return fieldValue(elements.map((e) => ({ ...e, style: { [name]: e.attrs?.[name] ?? '' } })), name);
 }
 
-export function PropertiesPanel({ design, designId, selection, apply }: PropertiesPanelProps) {
+/** A name for the title: the kind of element, then its name or its words. */
+export function titleOf(el: DesignElement): string {
+  if (el.name) return el.name;
+  const word = KIND_WORD[el.tag];
+  const name = layerName(el);
+  return word ? `${word}: ${name}` : name;
+}
+
+export function PropertiesPanel({ design, designId, selection, measured, apply }: PropertiesPanelProps) {
   const board: Board | undefined = selection ? design.boards.find((b) => b.id === selection.board) : undefined;
   const elements = useMemo<DesignElement[]>(() => {
     if (!board || !selection) return [];
@@ -81,9 +96,12 @@ export function PropertiesPanel({ design, designId, selection, apply }: Properti
 
   const locked = elements.some((e) => e.locked);
   const tokens = design.tokens;
-  const title = elements.length === 1 ? (elements[0]!.name ?? elements[0]!.tag) : `${elements.length} elements`;
-  const pictures = elements.some((e) => e.tag === 'img' || e.tag === 'video');
-  const links = elements.some((e) => e.tag === 'a');
+  const first = elements[0]!;
+  const box = measured?.[board.id]?.[first.id];
+  const kind = kindOf(elements);
+  const title = elements.length === 1 ? titleOf(first) : `${elements.length} elements`;
+  const colourTokens = tokens.filter((t) => t.kind === 'colour');
+  const drawn = (prop: string) => (elements.length === 1 ? drawnValue(box, prop) : undefined);
 
   /** Writes one property to every selected element. */
   const write = (prop: string, css: string, merge?: string) => {
@@ -97,93 +115,110 @@ export function PropertiesPanel({ design, designId, selection, apply }: Properti
   const attr = (name: string, value: string, label: string, merge?: string) => {
     apply(elements.map((e) => ({ op: 'attrs' as const, board: board.id, id: e.id, set: { [name]: value } })), `Changed the ${label.toLowerCase()}`, merge);
   };
-  const field = (prop: string) => ({ value: readField(elements, prop), disabled: locked });
+  const field = (prop: string) => ({ value: readField(elements, prop), disabled: locked, drawn: drawn(prop) });
+  const numberOf = (prop: string, opts: { min?: number; tokens?: Token[]; scale?: number; unit?: string; max?: number } = {}) => ({
+    ...field(prop),
+    onChange: (v: string, m?: string) => write(prop, v, m),
+    tokens: opts.tokens ?? [],
+    min: opts.min,
+    max: opts.max,
+    scale: opts.scale,
+    unit: opts.unit,
+  });
 
   return (
     <section aria-label="Properties" className="space-y-5 p-3 text-sm text-ink-100">
       <header className="flex min-w-0 items-baseline justify-between gap-2">
-        <h2 className="min-w-0 truncate text-sm font-semibold">{title}</h2>
-        {locked ? <span className="text-xs text-ink-400">Locked</span> : null}
+        <h2 className="min-w-0 truncate text-sm font-semibold" title={title}>{title}</h2>
+        {locked ? <span className="shrink-0 text-xs text-ink-400">Locked</span> : null}
       </header>
 
       <Group title="Position and size">
-        <div className="grid grid-cols-2 gap-2">
-          <NumberField id="prop-x" label="X" {...field('x')} onChange={(v, m) => write('x', v, m)} unit="px" />
-          <NumberField id="prop-y" label="Y" {...field('y')} onChange={(v, m) => write('y', v, m)} unit="px" />
-          <NumberField id="prop-w" label="Width" {...field('width')} onChange={(v, m) => write('width', v, m)} min={0} tokens={[]} />
-          <NumberField id="prop-h" label="Height" {...field('height')} onChange={(v, m) => write('height', v, m)} min={0} tokens={[]} />
+        <div className="grid grid-cols-4 gap-1">
+          <NumberField id="prop-x" label="X" letter="X" {...numberOf('x')} unit="px" />
+          <NumberField id="prop-y" label="Y" letter="Y" {...numberOf('y')} unit="px" />
+          <NumberField id="prop-w" label="Width" letter="W" {...numberOf('width', { min: 0 })} />
+          <NumberField id="prop-h" label="Height" letter="H" {...numberOf('height', { min: 0 })} />
         </div>
       </Group>
 
-      <Group title="Layout">
-        <ChoiceField id="prop-direction" label="Direction" value={readField(elements, 'flex-direction')} disabled={locked} options={[{ value: 'row', label: 'Row' }, { value: 'column', label: 'Column' }]} onChange={(v) => { apply(elements.map((e) => ({ op: 'style' as const, board: board.id, id: e.id, set: { display: 'flex', 'flex-direction': v } })), `Changed the direction to ${v}`); }} />
-        <div className="grid grid-cols-2 gap-2">
-          <NumberField id="prop-gap" label="Gap" {...field('gap')} onChange={(v, m) => write('gap', v, m)} min={0} tokens={tokensFor(tokens, 'space')} resolved={resolved(tokens, readField(elements, 'gap'))} />
-          <NumberField id="prop-padding" label="Padding" {...field('padding')} onChange={(v, m) => write('padding', v, m)} min={0} tokens={tokensFor(tokens, 'space')} resolved={resolved(tokens, readField(elements, 'padding'))} />
-        </div>
-        <ChoiceField id="prop-align" label="Align across" value={readField(elements, 'align-items')} disabled={locked} options={ALIGN} onChange={(v) => write('align-items', v)} />
-        <ChoiceField id="prop-justify" label="Distribute" value={readField(elements, 'justify-content')} disabled={locked} options={JUSTIFY} onChange={(v) => write('justify-content', v)} />
-        <ChoiceField id="prop-wrap" label="Wrap" value={readField(elements, 'flex-wrap')} disabled={locked} options={[{ value: 'nowrap', label: 'No wrap' }, { value: 'wrap', label: 'Wrap' }]} onChange={(v) => write('flex-wrap', v)} />
-      </Group>
+      {kind.words ? (
+        <Group title="Text">
+          <TextField id="prop-font" label="Font" {...field('font-family')} onChange={(v) => write('font-family', v)} placeholder="Font name" tokens={tokensFor(tokens, 'font')} />
+          <NumberField id="prop-size" label="Size" {...numberOf('font-size', { min: 1, tokens: tokensFor(tokens, 'size') })} />
+          <ColourField id="prop-text-colour" label="Text colour" {...field('color')} tokens={colourTokens} onChange={(v) => write('color', v)} />
+        </Group>
+      ) : (
+        <Group title="Fill">
+          <ColourField id="prop-fill" label="Fill colour" {...field('background-color')} tokens={colourTokens} onChange={(v) => write('background-color', v)} />
+        </Group>
+      )}
 
-      <Group title="Text">
-        <TextField id="prop-font" label="Font" {...field('font-family')} onChange={(v) => write('font-family', v)} placeholder="Font name" tokens={tokensFor(tokens, 'font')} />
-        <div className="grid grid-cols-2 gap-2">
-          <NumberField id="prop-size" label="Size" {...field('font-size')} onChange={(v, m) => write('font-size', v, m)} min={1} tokens={tokensFor(tokens, 'size')} resolved={resolved(tokens, readField(elements, 'font-size'))} />
-          <ChoiceField id="prop-weight" label="Weight" {...field('font-weight')} onChange={(v) => write('font-weight', v)} options={[300, 400, 500, 600, 700, 800].map((w) => ({ value: String(w), label: String(w) }))} />
-          <NumberField id="prop-line" label="Line height" {...field('line-height')} onChange={(v, m) => write('line-height', v, m)} unit="" min={0} />
-          <NumberField id="prop-tracking" label="Letter spacing" {...field('letter-spacing')} onChange={(v, m) => write('letter-spacing', v, m)} />
-        </div>
-        <ChoiceField id="prop-align-text" label="Text alignment" {...field('text-align')} onChange={(v) => write('text-align', v)} options={[{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'right', label: 'Right' }, { value: 'justify', label: 'Justify' }]} />
-        <ColourField id="prop-text-colour" label="Text colour" {...field('color')} tokens={tokens.filter((t) => t.kind === 'colour')} onChange={(v) => write('color', v)} />
-      </Group>
+      {kind.container ? (
+        <Group title="Layout">
+          {kind.flex ? <ChoiceField id="prop-direction" label="Direction" {...field('flex-direction')} options={[{ value: 'row', label: 'Row' }, { value: 'column', label: 'Column' }]} onChange={(v) => write('flex-direction', v)} /> : null}
+          <NumberField id="prop-gap" label="Gap" {...numberOf('gap', { min: 0, tokens: tokensFor(tokens, 'space') })} />
+          <ChoiceField id="prop-align" label="Align across" {...field('align-items')} options={ALIGN} onChange={(v) => write('align-items', v)} />
+          <ChoiceField id="prop-justify" label="Distribute" {...field('justify-content')} options={JUSTIFY} onChange={(v) => write('justify-content', v)} />
+          {kind.flex ? <ChoiceField id="prop-wrap" label="Wrap" {...field('flex-wrap')} options={[{ value: 'nowrap', label: 'No wrap' }, { value: 'wrap', label: 'Wrap' }]} onChange={(v) => write('flex-wrap', v)} /> : null}
+        </Group>
+      ) : null}
 
-      <Group title="Fill">
-        <ColourField id="prop-fill" label="Fill colour" {...field('background-color')} tokens={tokens.filter((t) => t.kind === 'colour')} onChange={(v) => write('background-color', v)} />
-      </Group>
-
-      <Group title="Border">
-        <div className="grid grid-cols-2 gap-2">
-          <NumberField id="prop-border-w" label="Width" {...field('border-width')} onChange={(v, m) => write('border-width', v, m)} min={0} />
-          <ChoiceField id="prop-border-style" label="Style" {...field('border-style')} onChange={(v) => write('border-style', v)} options={[{ value: 'none', label: 'None' }, { value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed' }, { value: 'dotted', label: 'Dotted' }]} />
-        </div>
-        <ColourField id="prop-border-colour" label="Border colour" {...field('border-color')} tokens={tokens.filter((t) => t.kind === 'colour')} onChange={(v) => write('border-color', v)} />
-      </Group>
-
-      <Group title="Corners">
-        <NumberField id="prop-radius" label="Radius" {...field('border-radius')} onChange={(v, m) => write('border-radius', v, m)} min={0} tokens={tokensFor(tokens, 'radius')} resolved={resolved(tokens, readField(elements, 'border-radius'))} />
-      </Group>
-
-      <Group title="Shadow">
-        <ChoiceField id="prop-shadow" label="Shadow" {...field('box-shadow')} onChange={(v) => write('box-shadow', v === 'none' ? '' : v)} options={SHADOWS} />
-      </Group>
-
-      <Group title="Opacity">
-        <NumberField id="prop-opacity" label="Opacity" {...field('opacity')} onChange={(v, m) => write('opacity', v, m)} scale={100} unit="%" min={0} max={100} />
-      </Group>
-
-      {pictures ? (
+      {kind.picture ? (
         <Group title="Picture">
           <ChoiceField id="prop-fit" label="Fit" {...field('object-fit')} onChange={(v) => write('object-fit', v)} options={[{ value: 'cover', label: 'Fill and crop' }, { value: 'contain', label: 'Fit inside' }, { value: 'fill', label: 'Stretch' }, { value: 'none', label: 'Original size' }]} />
           <ChoiceField id="prop-crop" label="Crop position" {...field('object-position')} onChange={(v) => write('object-position', v)} options={OBJECT_POSITION} />
-          <TextField id="prop-alt" label="Alt text" value={readAttr(elements, 'alt')} onChange={(v) => attr('alt', v, 'alt text')} placeholder="Describe the picture" disabled={locked} />
+          <TextField id="prop-alt" label="Alt text" value={readAttr(elements, 'alt')} disabled={locked} onChange={(v) => attr('alt', v, 'alt text')} placeholder="Describe the picture" />
           <ReplacePicture designId={designId} disabled={locked} onReplace={(assetId) => apply(elements.filter((e) => e.tag === 'img').map((e) => ({ op: 'attrs' as const, board: board.id, id: e.id, set: { src: `asset:${assetId}` } })), 'Replaced the picture')} />
         </Group>
       ) : null}
 
-      {links ? (
+      {kind.link ? (
         <Group title="Link">
-          <TextField id="prop-link" label="Link address" value={readAttr(elements, 'href')} onChange={(v) => attr('href', v, 'link address')} placeholder="https://" disabled={locked} />
+          <LinkAddress id="prop-link" value={readAttr(elements, 'href')} disabled={locked} onChange={(v) => attr('href', v, 'link address')} />
         </Group>
       ) : null}
+
+      <details className="space-y-4 border-t border-ink-800 pt-3">
+        <summary className="min-h-11 cursor-pointer select-none rounded-md px-1 text-xs font-semibold uppercase tracking-wide text-ink-400 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-9">More</summary>
+        {kind.words ? (
+          <div className="grid grid-cols-2 gap-2">
+            <ChoiceField id="prop-weight" label="Weight" {...field('font-weight')} onChange={(v) => write('font-weight', v)} options={[300, 400, 500, 600, 700, 800].map((w) => ({ value: String(w), label: String(w) }))} />
+            <NumberField id="prop-line" label="Line height" {...numberOf('line-height', { min: 0, unit: '' })} />
+            <NumberField id="prop-tracking" label="Letter spacing" {...numberOf('letter-spacing')} />
+            <ChoiceField id="prop-align-text" label="Text alignment" {...field('text-align')} onChange={(v) => write('text-align', v)} options={[{ value: 'left', label: 'Left' }, { value: 'center', label: 'Centre' }, { value: 'right', label: 'Right' }, { value: 'justify', label: 'Justify' }]} />
+          </div>
+        ) : null}
+        {kind.words ? (
+          <ColourField id="prop-fill-more" label="Fill colour" {...field('background-color')} tokens={colourTokens} onChange={(v) => write('background-color', v)} />
+        ) : null}
+        <NumberField id="prop-padding" label="Padding" {...numberOf('padding', { min: 0, tokens: tokensFor(tokens, 'space') })} />
+        <div className="grid grid-cols-2 gap-2">
+          <NumberField id="prop-border-w" label="Border width" {...numberOf('border-width', { min: 0 })} />
+          <ChoiceField id="prop-border-style" label="Border style" {...field('border-style')} onChange={(v) => write('border-style', v)} options={[{ value: 'none', label: 'None' }, { value: 'solid', label: 'Solid' }, { value: 'dashed', label: 'Dashed' }, { value: 'dotted', label: 'Dotted' }]} />
+        </div>
+        <ColourField id="prop-border-colour" label="Border colour" {...field('border-color')} tokens={colourTokens} onChange={(v) => write('border-color', v)} />
+        <NumberField id="prop-radius" label="Radius" {...numberOf('border-radius', { min: 0, tokens: tokensFor(tokens, 'radius') })} />
+        <ChoiceField id="prop-shadow" label="Shadow" {...field('box-shadow')} onChange={(v) => write('box-shadow', v === 'none' ? '' : v)} options={SHADOWS} />
+        <NumberField id="prop-opacity" label="Opacity" {...numberOf('opacity', { min: 0, max: 100, scale: 100, unit: '%' })} />
+      </details>
     </section>
   );
 }
 
-const LABEL_OF: Record<string, string> = { x: 'X', y: 'Y', width: 'width', height: 'height', gap: 'gap', padding: 'padding', 'font-family': 'font', 'font-size': 'font size', 'font-weight': 'font weight', 'line-height': 'line height', 'letter-spacing': 'letter spacing', 'text-align': 'text alignment', color: 'text colour', 'background-color': 'fill', 'border-width': 'border width', 'border-color': 'border colour', 'border-style': 'border style', 'border-radius': 'radius', 'box-shadow': 'shadow', opacity: 'opacity', 'object-fit': 'fit', 'object-position': 'crop position', 'align-items': 'alignment', 'justify-content': 'distribution', 'flex-wrap': 'wrap' };
-
-function readAttr(elements: DesignElement[], name: string): FieldValue {
-  return fieldValue(elements.map((e) => ({ ...e, style: { [name]: e.attrs?.[name] ?? '' } })), name);
+/** A link goes to a place inside the design (a #name address). Anything else is said here, before a change is sent. */
+function LinkAddress({ id, value, disabled, onChange }: { id: string; value: FieldValue; disabled: boolean; onChange: (v: string) => void }) {
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <div className="space-y-1">
+      <TextField id={id} label="Link address" value={value} disabled={disabled} placeholder="#page-name" onChange={(v) => {
+        if (v !== '' && !/^#[^\s]{1,200}$/.test(v.trim())) return setProblem('Links may only point inside the design: type # and a name, such as #menu.');
+        setProblem(null);
+        onChange(v.trim());
+      }} />
+      {problem ? <p role="alert" className="text-xs text-warn">{problem}</p> : null}
+    </div>
+  );
 }
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
@@ -217,3 +252,4 @@ function ReplacePicture({ designId, disabled, onReplace }: { designId: string; d
     </label>
   );
 }
+

@@ -91,3 +91,30 @@ export function styleOps(board: string, elements: DesignElement[], set: Record<s
 export function positionOps(board: string, elements: DesignElement[], prop: 'x' | 'y', value: string): DesignOp[] {
   return elements.map((el) => ({ op: 'style', board, id: el.id, set: propertySet(el.style, prop, value) }));
 }
+
+/** The value the canvas draws for a property of one element, when the canvas reports it. Quiet text for a placeholder. */
+export function drawnValue(box: { w: number; h: number; size?: number; colour?: string; font?: string; behind?: string } | undefined, prop: string): string | undefined {
+  if (!box) return undefined;
+  if (prop === 'width') return `${Math.round(box.w)}px`;
+  if (prop === 'height') return `${Math.round(box.h)}px`;
+  if (prop === 'font-size' && box.size !== undefined) return `${Math.round(box.size * 100) / 100}px`;
+  if (prop === 'color' && box.colour) return box.colour;
+  if (prop === 'background-color' && box.behind) return box.behind;
+  if (prop === 'font-family' && box.font) return box.font;
+  return undefined;
+}
+
+const WORD_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'p', 'span', 'a', 'button', 'label', 'li', 'strong', 'em', 'small', 'blockquote', 'figcaption', 'td', 'th']);
+
+/** What an element is, for the Properties panel: whether it holds words, is a box that holds children, a flex or grid container, a picture or a link. */
+export function kindOf(elements: DesignElement[]): { words: boolean; container: boolean; flex: boolean; grid: boolean; picture: boolean; link: boolean } {
+  const any = (f: (e: DesignElement) => boolean) => elements.some(f);
+  return {
+    words: any((e) => WORD_TAGS.has(e.tag) || e.children.some((c) => 'text' in c)),
+    container: any((e) => /flex|grid/.test(e.style.display ?? '')),
+    flex: any((e) => /flex/.test(e.style.display ?? '') && !/grid/.test(e.style.display ?? '')),
+    grid: any((e) => /grid/.test(e.style.display ?? '')),
+    picture: any((e) => e.tag === 'img' || e.tag === 'video'),
+    link: any((e) => e.tag === 'a'),
+  };
+}

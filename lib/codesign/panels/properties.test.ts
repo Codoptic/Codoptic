@@ -10,6 +10,8 @@ import {
   tokenNameOf,
   tokenRef,
   tokensFor,
+  drawnValue,
+  kindOf,
 } from './properties';
 
 const el = (id: string, style: Record<string, string> = {}, extra: Partial<DesignElement> = {}): DesignElement => ({
@@ -102,5 +104,29 @@ describe('positionOf and propertySet', () => {
   });
   it('sets an ordinary property as a one-key change', () => {
     expect(propertySet({}, 'gap', '8px')).toEqual({ gap: '8px' });
+  });
+});
+
+describe('drawnValue', () => {
+  it('gives the size, colour and font the canvas drew, and nothing it did not report', () => {
+    const box = { x: 0, y: 0, w: 210.4, h: 95.5, scrollW: 0, scrollH: 0, size: 52, colour: 'rgb(0, 0, 0)', font: 'Courier New' };
+    expect(drawnValue(box, 'width')).toBe('210px');
+    expect(drawnValue(box, 'height')).toBe('96px');
+    expect(drawnValue(box, 'font-size')).toBe('52px');
+    expect(drawnValue(box, 'color')).toBe('rgb(0, 0, 0)');
+    expect(drawnValue(box, 'font-family')).toBe('Courier New');
+    expect(drawnValue(box, 'gap')).toBeUndefined();
+    expect(drawnValue(undefined, 'width')).toBeUndefined();
+  });
+});
+
+describe('kindOf', () => {
+  const el = (tag: string, style: Record<string, string> = {}, children: DesignElement['children'] = []): DesignElement => ({ id: `e-${tag}`, tag: tag as DesignElement['tag'], style, children });
+  it('knows a heading with words from a row, and a grid from a flex row', () => {
+    expect(kindOf([el('h1', {}, [{ text: 'Hi' }])])).toMatchObject({ words: true, container: false });
+    expect(kindOf([el('div', { display: 'flex', 'flex-direction': 'row' })])).toMatchObject({ container: true, flex: true, grid: false });
+    expect(kindOf([el('div', { display: 'grid' })])).toMatchObject({ container: true, grid: true, flex: false });
+    expect(kindOf([el('img')])).toMatchObject({ picture: true });
+    expect(kindOf([el('a')])).toMatchObject({ link: true, words: true });
   });
 });
