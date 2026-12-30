@@ -85,7 +85,7 @@ describe('tidy tools', () => {
     const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
     const applied = await byName('tidy_apply').run({ plan: id }, ctx);
     expect(applied.failed).toBeFalsy();
-    expect(applied.text).toMatch(/Moved 2/);
+    expect(applied.text).toMatch(/Tidied 2 files in Downloads/);
     expect(applied.private).toBe(true);
   });
 

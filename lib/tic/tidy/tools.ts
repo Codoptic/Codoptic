@@ -3,12 +3,14 @@
  * (`assess` and `detail`), and then runs without asking again. Undo puts the last tidy-up back, checking each file first.
  */
 import os from 'node:os';
+import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 import { applyPlan, undoRun, UNDO_DAYS } from './apply';
 import { loadPlan, savePlan } from './journal';
 import { planDetail, type Plan } from './plan';
 import { planFolder } from './planFolder';
+import { PUT_BACK_CHOICES, tidyCardText } from './card';
 import { createKeepTidy, stopKeepTidy } from './keepTidy';
 import { resolveFolder } from './scan';
 
@@ -78,13 +80,12 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
     },
     async run(input) {
       const id = text(input.plan, 16);
-      if (!(await loadPlan(id))) return failed('No tidy plan with that id. Plan the folder again.');
+      const found = await loadPlan(id);
+      if (!found) return failed('No tidy plan with that id. Plan the folder again.');
       try {
         const report = await applyPlan(id, { now: now() });
-        const left = report.skipped.length
-          ? ` Left as they were: ${report.skipped.slice(0, 10).map((item) => `"${item.name}" (${item.why})`).join('; ')}${report.skipped.length > 10 ? `; and ${report.skipped.length - 10} more` : ''}.`
-          : '';
-        return { text: `Moved ${report.moved} files.${left} Say "undo that" to put them back.`, private: true };
+        const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped });
+        return { text, choices: { ...PUT_BACK_CHOICES, options: [...PUT_BACK_CHOICES.options] }, private: true };
       } catch (error) {
         return problem(error);
       }

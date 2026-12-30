@@ -91,7 +91,7 @@ export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number)
   if (all.length === 0) return { text: `Nothing new to tidy in ${path.basename(rule.root)}.` };
   await savePlan(plan);
   const report = await applyPlan(plan.id, { now });
-  return { text: `Tidied ${report.moved} new files in ${path.basename(rule.root)}. Say "undo that" to put them back.`, runId: report.runId };
+  return { text: `Tidied ${report.moved} new files in ${path.basename(rule.root)}. Reply Put it back to undo.`, runId: report.runId };
 }
 
 /** Runs every live rule that is due. Returns only the runs that moved something, one line each. */
