@@ -630,8 +630,7 @@ export async function sendTestAlert(channel: 'mac' | 'email' | 'ntfy'): Promise<
   if (channel === 'ntfy') {
     const message: AlertMessage = { headline: 'Test', project: 'Codoptic', task: 'Alerts through ntfy work.', choices: [{ label: 'Got it', say: 'OK', tone: 'go' }], urgent: false };
     await sendNtfy(settings, secrets, ntfyMessage(message), sequenceFor('test'));
-    if (code) listen();
-    return code ? 'Sent. Tap Got it on your phone to check that answers work.' : 'Sent. It should reach your phone in a few seconds.';
+    return 'Sent. It should reach your phone in a few seconds.';
   }
   const account = settings.email.enabled && settings.email.replies ? mailAccount(settings, secrets) : null;
   const code = account ? openReplyCode({ kind: 'test', runId: 'test' }) : undefined;
