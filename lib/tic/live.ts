@@ -22,6 +22,8 @@ export interface LiveTurn {
   via: Via;
   /** Set when the run is stopped to take the person's new message next. */
   redirected: boolean;
+  /** Set when the run is stopped so a message sent a moment ago is answered with the next one: no note is written. */
+  merged?: boolean;
   /** Set when a check-in is stopped because the person wrote: it is not their stop, and it runs again at its next time. */
   aside?: boolean;
   /** Words of the model reply being written now. Cleared when that reply is saved. */
@@ -146,10 +148,11 @@ export function recentRunsOf(ticId: string): RunRecord[] {
 }
 
 /** Stops the running turn, if there is one. With `redirect`, the run is marked as stopped to take a new message next. */
-export function stopTurn(ticId: string, options: { redirect?: boolean } = {}): void {
+export function stopTurn(ticId: string, options: { redirect?: boolean; merge?: boolean } = {}): void {
   const turn = turns.get(ticId);
   if (!turn) return;
   if (options.redirect) turn.redirected = true;
+  if (options.merge) turn.merged = true;
   turn.controller.abort();
 }
 

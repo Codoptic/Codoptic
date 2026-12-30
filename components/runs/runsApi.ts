@@ -57,12 +57,27 @@ export interface ComparisonTry {
   error?: string;
 }
 
+/** How the evidence chose among the tries, shown in one or two plain sentences. */
+export interface ComparisonChoice {
+  winner?: number;
+  best?: number;
+  reason: string;
+  judged: 'consistent' | 'ignored' | 'not_asked';
+  ranking: Array<{ index: number; passes: boolean; reasons: string[] }>;
+  notes: string[];
+  keptBy?: 'automatic' | 'you';
+  keepProblem?: string;
+}
+
 export interface BoardComparison {
   id: string;
   projectName: string;
   task: string;
   createdAt: number;
   tries: ComparisonTry[];
+  /** 'auto': the evidence chose; 'manual': the person keeps one. */
+  choose?: 'manual' | 'auto';
+  choice?: ComparisonChoice;
   kept?: number;
   discarded?: boolean;
 }
@@ -181,6 +196,6 @@ export const restoreAuditFinding = (reviewId: string, finding: number) => call(`
 export const deleteReview = (reviewId: string) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ delete: true }) });
 /** Ticks or unticks one finding for Fix, by its place in the list. */
 export const setReviewTicked = (reviewId: string, finding: number, ticked: boolean) => call(`/api/code-space/reviews/${id(reviewId)}`, { ...post({ finding, ticked }) });
-export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });
+export const startComparison = (body: { projectRoot: string; projectName: string; task: string; models: ModelChoice[]; autonomy?: string; choose?: 'manual' | 'auto' }) => call<{ id: string }>('/api/code-space/comparisons', { ...post(body), timeoutMs: 120_000 });
 export const readTryDiff = (comparisonId: string, index: number) => call<{ diff: string; cut: boolean }>(`/api/code-space/comparisons/${id(comparisonId)}?try=${index}`);
-export const actOnComparison = (comparisonId: string, body: { action: 'stop' } | { action: 'discard' } | { action: 'keep'; try: number }) => call(`/api/code-space/comparisons/${id(comparisonId)}`, post(body));
+export const actOnComparison = (comparisonId: string, body: { action: 'stop' } | { action: 'discard' } | { action: 'keep'; try: number } | { action: 'switch'; try: number }) => call(`/api/code-space/comparisons/${id(comparisonId)}`, post(body));

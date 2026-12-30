@@ -14,9 +14,10 @@ vi.mock('nodemailer', () => ({
 
 import { sendEmail } from '@/lib/alerts/channels';
 import { AlertSettingsSchema } from '@/lib/alerts/settings';
-import { checkEmailNow, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
+import { checkEmailNow, settleEmailReplies, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
 import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
+import { endTurn, startTurn } from '../live';
 import { readSettings } from '../settings';
 import { ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -149,7 +150,7 @@ async function setUp(box: Box, existing: Raw[] = []): Promise<void> {
   await saveEmail(ticId, { address: TIC_ADDRESS, password: 'abcd efgh ijkl mnop', ownerAddress: OWNER }, box.deps);
 }
 
-const checkAgain = (box: Box) => checkEmailNow(ticId, box.deps);
+const checkAgain = async (box: Box) => { await checkEmailNow(ticId, box.deps); await settleEmailReplies(); };
 
 describe('Tic mailbox: whose words are answered', () => {
   it('answers the owner, in the same thread, to the owner only, with Auto-Submitted set', async () => {
@@ -559,6 +560,36 @@ describe('several addresses of the person', () => {
       delete process.env.TIC_EMAIL_ADDRESS;
       delete process.env.TIC_EMAIL_APP_PASSWORD;
       delete process.env.TIC_EMAIL_OWNER;
+    }
+  });
+});
+
+describe('stop and change of direction by mail', () => {
+  it('reads a stop mail while Tic is working, answers it in words and runs nothing', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    const running = startTurn(ticId, 'mac');
+    try {
+      box.messages.push(raw(2, {}, 'Stop.'));
+      await checkAgain(box);
+      expect(box.sent.at(-1)?.text).toMatch(/^Stopped\./);
+      expect(box.asked).toHaveLength(0);
+    } finally {
+      endTurn(ticId, running, 'stopped');
+    }
+  });
+
+  it('takes a stop only from the words above the quote, so a quoted stop is not a stop', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    const running = startTurn(ticId, 'mac');
+    try {
+      box.messages.push(raw(2, {}, 'Don’t stop the invoice.\n\nOn Tue, Tic wrote:\n> Stop.'));
+      await checkAgain(box);
+      expect(box.sent.some((mail) => /^Stopped\./.test(mail.text ?? ''))).toBe(false);
+      expect(box.sent.some((mail) => mail.text === 'Noted. I will take it in with what I am doing.')).toBe(true);
+    } finally {
+      endTurn(ticId, running, 'stopped');
     }
   });
 });
