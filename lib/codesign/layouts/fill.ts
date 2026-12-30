@@ -143,6 +143,14 @@ function describeSlots(layout: Layout): string {
 }
 
 /** Slots that a measurer found too big at their step: `extra` gives the step each one must use at least. */
+/** Repeated spaces, tabs and line breaks become one space, in every string of a slot: words, list items, figure labels, chart labels. */
+export function squeezeSpaces<T>(value: T): T {
+  if (typeof value === 'string') return value.replace(/\s+/g, ' ').trim() as T;
+  if (Array.isArray(value)) return value.map((v) => squeezeSpaces(v)) as T;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, squeezeSpaces(v)])) as T;
+  return value;
+}
+
 export function fillLayout(layoutId: string, input: FillInput, extra: Record<string, number> = {}): FillResult {
   const layout = findLayout(layoutId);
   if (!layout) return { ok: false, layout: layoutId, errors: [`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`] };
@@ -163,7 +171,7 @@ export function fillLayout(layoutId: string, input: FillInput, extra: Record<str
       errors.push(`"${key}" is not a slot of ${layout.id}. The slots are: ${describeSlots(layout)}.`);
       continue;
     }
-    if (!isAbsent(value)) content[key] = value;
+    if (!isAbsent(value)) content[key] = squeezeSpaces(value);
   }
 
   const omitted: string[] = [];
