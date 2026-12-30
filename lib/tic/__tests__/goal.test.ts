@@ -98,6 +98,28 @@ describe('keep working until', () => {
     expect(state.lastReason).toBe('Nothing has been shown yet that proves it.');
   });
 
+  it('counts the files code has just read as shown, so a finished goal is not sent back for saying the same again', async () => {
+    const { d } = deps({ turns: [{ text: 'All 120 are written, as I showed before.' }], verdicts: [{ met: true, reason: 'the files show it' }] });
+    d.facts = async () => ({ ok: true, problems: [], quotes: ['120 of 120 files have exactly these lines'], checked: ['120 ledgers'] });
+    const state = await runGoal(fresh(), d, new AbortController().signal);
+    expect(state.ended).toBe('met');
+    expect(state.turns).toBe(1);
+  });
+
+  it('notices that nothing is ever shown: it asks for a look with a tool, changes approach, then asks the person', async () => {
+    const { d, prompts, waiting } = deps({
+      turns: Array.from({ length: 12 }, () => ({ text: 'Done.' })),
+      verdicts: Array.from({ length: 12 }, () => ({ met: true, reason: 'says done' })),
+      maxTurns: 12,
+    });
+    const state = await runGoal(fresh(), d, new AbortController().signal);
+    expect(prompts[1]).toContain('with a tool in this turn');
+    expect(prompts.some((prompt) => prompt.includes('Change your approach'))).toBe(true);
+    expect(waiting).toHaveLength(1);
+    expect(state.ended).toBe('stopped');
+    expect(state.turns).toBeLessThan(10);
+  });
+
   it('waits through a rate limit without spending a turn, then carries on', async () => {
     const limited = Object.assign(new Error('rate limited'), { status: 429 });
     const { d, sleeps } = deps({

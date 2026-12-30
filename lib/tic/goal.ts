@@ -127,6 +127,7 @@ export function goalPrompt(state: GoalState): string {
     `Keep working until: “${state.condition}”.`,
     state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
     state.lastReason && state.lastReason !== state.filesSay ? `The last check said: ${state.lastReason}` : '',
+    state.lastReason === NOT_SHOWN ? 'Your words alone do not count: open the file or look up the result with a tool in this turn.' : '',
     state.filesSay ? `Codoptic read your files and worked out: ${state.filesSay} Fix each of these first, by writing those files again with these amounts and names. Do not read everything back or add it all up again before that. If one of them is not part of the finish line, say so and leave it.` : '',
     state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried. Leave work that is already right as it is.' : '',
     ...(state.decided?.length ? [`Already decided, do not ask again: ${state.decided.slice(-10).map((item) => `${item.question} ${item.answer}`).join(' ')}`] : []),
@@ -315,7 +316,11 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     }
     await modelBack();
     if (verdict?.checklist) state.checklist = verdict.checklist;
-    const reason = verdict?.reason ?? 'The check could not decide yet.';
+    // The files code has just read count as shown. Without this a finished goal was sent back eleven times on 31 Dec 2026, because Tic
+    // had no reason to open again what it had already opened, and only what a tool returned in the same turn was counted.
+    const shown = Boolean(result.evidence.trim() || (fact?.ok && fact.checked?.length && fact.quotes.length));
+    // The reason kept is the one compared, so a goal that is told the same thing again and again is noticed.
+    const reason = verdict?.met && !shown ? NOT_SHOWN : verdict?.reason ?? 'The check could not decide yet.';
     // Amounts move from turn to turn while the complaint stays the same, so the figures do not make it a new reason.
     const gist = (words?: string) => words?.replace(/[\d.,]+/gu, '#');
     state.repeats = gist(state.lastReason) === gist(reason) ? (state.repeats ?? 0) + 1 : 0;
@@ -323,8 +328,7 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     state.tried = [...(state.tried ?? []), result.text.slice(0, 120)].slice(-20);
     if (result.counts) state.counts = result.counts;
     if (verdict?.met && fact?.ok && fact.checked?.length) state.checkedWords = checkedSentence(fact.checked);
-    if (verdict?.met && result.evidence.trim()) return end('met');
-    if (verdict?.met) state.lastReason = NOT_SHOWN;
+    if (verdict?.met && shown) return end('met');
 
     if ((state.repeats ?? 0) >= SAME_REASON_LIMIT) {
       // Code reads the finish line by pattern and can misread it. When the model that checks says the work is done, the person

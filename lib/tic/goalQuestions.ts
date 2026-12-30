@@ -40,12 +40,17 @@ const SENSITIVE = /\b(send|sends|sending|sent|email|emails|mail|pay|pays|paying|
 /** A real choice between options: "A or B". */
 const CHOICE = /\s+or\s+/iu;
 
+/** "Shall I check it, or would you like to do it yourself?" hands Tic's own work back. It is not a choice between two outcomes. */
+const HANDS_BACK = /\bor\b[^?]*\byou\b[^?]*\b(?:yourself|yourselves|by hand|manually)\b/iu;
+
 export function routeQuestion(question: string, input: RouteInput): QuestionRoute {
   // A yes to deleting or sending one thing is not a yes to another: those need the very same words, not nearly the same.
   const sensitive = SENSITIVE.test(question);
   const same = input.decided.find((item) => (sensitive ? sameWords(item.question, question) : similar(item.question, question) >= 0.6));
   if (same) return { kind: 'decided', answer: same.answer, why: 'decided earlier' };
-  if (sensitive || CHOICE.test(question)) return { kind: 'person' };
+  if (sensitive) return { kind: 'person' };
+  if (HANDS_BACK.test(question)) return { kind: 'self', why: 'it is Tic’s own work' };
+  if (CHOICE.test(question)) return { kind: 'person' };
   const subject = subjectWords(question);
   const line = input.facts?.ok ? input.facts.quotes.find((quote) => [...subject].filter((word) => subjectWords(quote).has(word)).length >= 2) : undefined;
   if (line) return { kind: 'decided', answer: `The files already say: ${line.trim()}`, why: 'the files answer it' };

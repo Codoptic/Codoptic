@@ -79,6 +79,17 @@ function deps(turns: Array<{ text: string; evidence?: string; ask?: string }>, e
 
 const fresh = (overrides: Partial<GoalState> = {}): GoalState => ({ condition: LINE, turns: 0, startedAt: 0, ...overrides });
 
+describe('an offer to hand the work back', () => {
+  it('is settled by Tic, because checking its own work is not a choice for the person', () => {
+    expect(routeQuestion('Do you want me to write a script to verify all 120 ledgers, or would you like to handle this check yourself?', { decided: [] }).kind).toBe('self');
+  });
+
+  it('still asks when it is about sending or deleting, or is a real choice', () => {
+    expect(routeQuestion('Should I send the report, or do you want to send it yourself?', { decided: [] }).kind).toBe('person');
+    expect(routeQuestion('Do you want the report by month or by region?', { decided: [] }).kind).toBe('person');
+  });
+});
+
 describe('runGoal and the questions a turn asks', () => {
   it('a question the files answer does not stop the goal, and the answer is kept for the next turn', async () => {
     const { d, prompts, waiting, decided } = deps(

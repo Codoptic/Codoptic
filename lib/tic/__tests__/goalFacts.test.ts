@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { checkFacts } from '../goalFacts';
+import { checkFacts, sharedShape } from '../goalFacts';
 
 const LEDGER_GOAL = 'Keep working until trial/ledger.md lists every invoice in trial/invoices with its total, and its grand total equals the sum of those twelve totals.';
 // The twelve invoice totals the live trial's ledger was built from; they add up to 8,357.96, and the ledger claimed 8,407.86.
@@ -153,6 +153,23 @@ describe('a counted file the goal names is an example, not the report', () => {
     const wrong = (await checkFacts(GOAL, folder)).problems.join(' ');
     expect(wrong).toContain('for January');
     expect(wrong).toContain('add up to 4698.00');
+  });
+
+  it('tells what the files have in common, so one opened ledger is not the only proof', async () => {
+    await finished('300.25');
+    for (const [name, month, a, b, total] of [['001', 'January', 60, 40, 100], ['002', 'January', 200, 0.25, 200.25], ['003', 'February', 20, 30, 50]] as const) {
+      await writeFile(path.join(folder, 'trial', 'ledgers', `ledger-${name}.txt`), `Month: ${month}\nItem: ${a}\nItem: ${b}\nTotal: ${total}\n`);
+    }
+    const { quotes, problems } = await checkFacts(GOAL, folder);
+    expect(problems).toEqual([]);
+    expect(quotes).toContain('3 of 3 files in trial/ledgers have exactly these lines, in this order: “Month: <words>”, “Item: <amount>”, “Item: <amount>”, “Total: <amount>” (ledger-001.txt, ledger-002.txt, ledger-003.txt)');
+    expect(quotes).toContain('“Month:” in file order: January in 2, then February in 1');
+    expect(quotes).toContain('In 3 of 3 of them the last amount is the sum of the amounts before it');
+  });
+
+  it('says nothing of files that are each written their own way', async () => {
+    for (const [name, words] of [['a', 'One line'], ['b', 'Another\nof two'], ['c', 'Some: words\nand more\nand more']] as const) await writeFile(path.join(folder, 'trial', `${name}.md`), words);
+    expect(await sharedShape(folder, 'trial')).toEqual([]);
   });
 
   it('a last line asked of one of two named files holds when one of them has it', async () => {

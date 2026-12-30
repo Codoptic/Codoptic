@@ -113,6 +113,61 @@ export async function progressOf(condition: string, folder: string): Promise<Pro
   return { done, total: count.total, noun: count.noun };
 }
 
+/** A file longer than this is not one of a set of short, like files. */
+const SHAPE_LINES = 12;
+const SHAPE_FILES = 1000;
+
+/**
+ * What the files of a folder have in common, as lines of evidence: how many share each layout, what stands after each label in file
+ * order, and in how many the last amount is the sum of the ones before it. It only tells what is there and asks for nothing. The
+ * check used to see one ledger of 120 and could never settle "each ledger has".
+ */
+export async function sharedShape(folder: string, dir: string, only?: (name: string) => boolean): Promise<string[]> {
+  const full = inside(folder, dir);
+  if (!full) return [];
+  const names = (await readdir(full).catch(() => [] as string[])).filter((name) => !name.startsWith('.') && (only?.(name) ?? true)).sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).slice(0, SHAPE_FILES);
+  const files: Array<{ name: string; lines: string[] }> = [];
+  for (const name of names) {
+    const lines = (await textOf(folder, path.join(dir, name)))?.split('\n').map((line) => line.trim()).filter(Boolean);
+    if (lines) files.push({ name, lines });
+  }
+  if (files.length < 3) return [];
+  const label = /^([\p{L}][\p{L} ]{0,30}):\s*(\S.*)$/u;
+  const shapeOf = (lines: string[]) => lines.map((line) => {
+    const labelled = label.exec(line);
+    if (labelled) return `“${labelled[1]}: ${/^\$?[\d,.]+$/u.test(labelled[2]!) ? '<amount>' : '<words>'}”`;
+    return `“${line.replace(/\d[\d,.]*/gu, '#').slice(0, 60)}”`;
+  }).join(', ');
+  const groups = new Map<string, string[]>();
+  for (const file of files) {
+    const shape = file.lines.length > SHAPE_LINES ? '' : shapeOf(file.lines);
+    groups.set(shape, [...(groups.get(shape) ?? []), file.name]);
+  }
+  const ordered = [...groups].filter(([shape]) => shape).sort((a, b) => b[1].length - a[1].length);
+  // Files that are each written their own way have no layout to tell of.
+  if (!ordered.length || ordered[0]![1].length < files.length / 2) return [];
+  const told = ordered.slice(0, 3).map(([shape, of]) => `${of.length} of ${files.length} files in ${dir} have exactly these lines, in this order: ${shape}${of.length <= 3 ? ` (${of.join(', ')})` : ''}`);
+  const alike = files.filter((file) => file.lines.length <= SHAPE_LINES && shapeOf(file.lines) === ordered[0]![0]);
+  alike[0]!.lines.forEach((line, at) => {
+    const named = label.exec(line);
+    if (!named || /^\$?[\d,.]+$/u.test(named[2]!)) return;
+    const runs: Array<{ word: string; n: number }> = [];
+    for (const file of alike) {
+      const word = label.exec(file.lines[at]!)![2]!.slice(0, 40);
+      if (runs.at(-1)?.word === word) runs.at(-1)!.n += 1;
+      else runs.push({ word, n: 1 });
+    }
+    if (runs.length <= 40 && runs.length < alike.length) told.push(`“${named[1]}:” in file order: ${runs.map((run) => `${run.word} in ${run.n}`).join(', then ')}`);
+  });
+  const sums = alike.map((file) => file.lines.map((line) => label.exec(line)?.[2]).filter((word): word is string => Boolean(word && /^\$?[\d,.]+$/u.test(word))).map((word) => Number(word.replace(/[$,]/gu, ''))));
+  if (sums.every((amounts) => amounts.length >= 3)) {
+    const right = sums.filter((amounts) => same(amounts.at(-1)!, amounts.slice(0, -1).reduce((a, b) => a + b, 0))).length;
+    // Told only when it is plainly the layout of these files: elsewhere the last number is not meant to be a sum.
+    if (right >= sums.length / 2) told.push(`In ${right} of ${sums.length} of them the last amount is the sum of the amounts before it`);
+  }
+  return told;
+}
+
 /** Tells of each change in the count while a turn works. Returns the stop. A count that cannot be read is skipped. */
 export function followCount(read: () => Promise<Progress | null>, tell: (now: Progress) => void | Promise<void>, from?: number, everyMs = 5_000): () => void {
   let last = from;
@@ -177,6 +232,8 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     quotes.push(`${progress.done} ${progress.noun} are in the folder`);
     if (progress.done < progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
     else checked.push(`${progress.total} ${progress.noun}`);
+    const dir = [...condition.matchAll(FOLDER)].map((match) => match[1]!).find((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+    if (dir) quotes.push(...await sharedShape(folder, dir));
   }
   if (count && reports.size) {
     const wanted = Number(count[1]);
