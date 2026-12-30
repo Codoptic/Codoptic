@@ -20,6 +20,8 @@ export interface WorkflowRunCall {
   inputs: Record<string, string>;
   resume?: string;
   rerunFrom?: string;
+  /** Command checks the person approved on this resume, by their keys from the run record. */
+  approved?: string[];
 }
 
 export type FlowPlan = { kind: 'answer'; text: string } | { kind: 'run'; call: WorkflowRunCall };
@@ -95,8 +97,17 @@ export async function planWorkflowFlow(options: {
     }
   }
 
-  const call = parseWorkflowCall(typed, workflows);
+  // `approve=N` says the Nth command of the run's record is approved: the key is looked up there, never typed by the person.
+  const approving = /\s+approve=(\d+)\s*$/.exec(typed);
+  const call = parseWorkflowCall(approving ? typed.slice(0, approving.index) : typed, workflows);
   if (!call) return null;
+  if (approving && call.kind === 'run' && call.resume !== undefined) {
+    const record = loadRun(workflowRunsDir(options.projectRoot), call.resume);
+    const pending = record?.run.approvals ?? [];
+    const chosen = pending[Number(approving[1]) - 1];
+    if (!chosen) return { kind: 'answer', text: `There is no command waiting for your OK at number ${approving[1]} in this run.` };
+    return { kind: 'run', call: { workflow: call.workflow, inputs: call.inputs, resume: call.resume, approved: [chosen.key], ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}) } };
+  }
   if (call.kind === 'list') return { kind: 'answer', text: listText(workflows) };
   if (call.kind === 'refused') {
     if (call.missing.length) return { kind: 'answer', text: questionFor(call.name, call.missing, call.inputs) };

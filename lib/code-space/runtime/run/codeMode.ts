@@ -525,6 +525,7 @@ async function runCode(
     await runWorkflowForChat(options.workflow, {
       projectRoot: root,
       runsDir: workflowRunsDir(root),
+      sessionId: ctx.sessionId,
       spawn: (subRequest) => subagentRunner.spawn(subRequest),
       emitRuntime,
       emit,

@@ -33,6 +33,10 @@ export interface RunRecord {
   startedAt: number;
   updatedAt: number;
   steps: StepMeta[];
+  /** The conversation the run was started in, so Needs you can open it. Missing for a run recorded before this was kept. */
+  sessionId?: string;
+  /** Commands waiting for the person's OK, with the key to send back as `approved`. Empty once they are answered. */
+  approvals?: Array<{ node: string; command: string; key: string }>;
 }
 
 export interface NodeRecord {
