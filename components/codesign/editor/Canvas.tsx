@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import type { Board, CanvasNote, Design, DesignOp } from '@/lib/codesign/types';
 import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { boardScreenRect, visibleBoards } from '../canvas/visible';
-import { panBy, wheelToView, type View } from '../canvas/viewport';
+import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 
 const MARGIN = 240;
 
@@ -152,10 +152,15 @@ export function Canvas({ design, pageId, view, onView, selected, onSelect, onAct
   );
 }
 
+/** A note is drawn at its world size and scaled with the canvas, so its words shrink with the view and stay in the box. */
 function NoteView({ note, view }: { note: CanvasNote; view: View }) {
-  const at = boardScreenRect(note, view);
+  const at = worldToScreen(view, { x: note.x, y: note.y });
   return (
-    <div data-note={note.id} className="absolute overflow-hidden rounded-md bg-yellow-200 p-2 text-sm text-ink-950 shadow" style={{ left: at.x, top: at.y, width: at.w, height: at.h }}>
+    <div
+      data-note={note.id}
+      className="absolute origin-top-left overflow-hidden rounded-md bg-yellow-200 p-2 text-sm text-ink-950 shadow"
+      style={{ left: at.x, top: at.y, width: note.w, height: note.h, transform: `scale(${view.zoom})` }}
+    >
       {note.text}
     </div>
   );
