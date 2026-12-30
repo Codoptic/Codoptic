@@ -9,12 +9,12 @@ import { checkDesign } from '../../checks';
 import { closeBrowser, drawBoard, openBrowser } from '../../look/draw';
 import { newDesign } from '../../template';
 import type { Board, Design } from '../../types';
-import { findLayout } from '../catalogue';
+import { findLayout, layoutsOf } from '../catalogue';
 import { fillLayout } from '../fill';
 import { THEMES } from '../themes';
 import { sampleContent, type Variant } from './samples';
 
-const LAYOUT_IDS = ['slide-dark-metric', 'slide-wall-facts', 'slide-giant-word', 'slide-before-after', 'slide-cover-bleed'];
+const LAYOUT_IDS = layoutsOf('slide').map((l) => l.id);
 const VARIANTS: Variant[] = ['short', 'typical', 'limit'];
 const FAULT_RULES = new Set(['overlap', 'clipped', 'outside', 'overflow', 'covered']);
 
