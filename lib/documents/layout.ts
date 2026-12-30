@@ -69,11 +69,39 @@ export function chooseLayout(page: Page, index: number, previous: SlideLayout[] 
   return pick;
 }
 
-/** Rough height in inches of a text run: average glyph is 0.52 em wide, line height 1.2 em. */
+/** A conservative average glyph width in em, bold serif or sans. Words wrap whole, as a renderer wraps them. */
+export const GLYPH_EM = 0.6;
+
+/** Lines a run of text takes when its words wrap whole across the width. */
+export function wrappedLines(text: string, widthIn: number, sizePt: number): number {
+  const perLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * GLYPH_EM)));
+  let lines = 0;
+  for (const para of text.split('\n')) {
+    lines++;
+    let cur = 0;
+    for (const word of para.split(/\s+/).filter(Boolean)) {
+      // A word longer than a line breaks across lines.
+      if (word.length > perLine) {
+        if (cur > 0) lines++;
+        const parts = Math.ceil(word.length / perLine);
+        lines += parts - 1;
+        cur = word.length - (parts - 1) * perLine;
+        continue;
+      }
+      if (cur === 0) cur = word.length;
+      else if (cur + 1 + word.length <= perLine) cur += 1 + word.length;
+      else {
+        lines++;
+        cur = word.length;
+      }
+    }
+  }
+  return lines;
+}
+
+/** Height in inches of a text run at its wrapped lines: line height 1.2 em. */
 export function textHeight(text: string, widthIn: number, sizePt: number): number {
-  const charsPerLine = Math.max(1, Math.floor((widthIn * 72) / (sizePt * 0.52)));
-  const lines = text.split('\n').reduce((n, para) => n + Math.max(1, Math.ceil(para.length / charsPerLine)), 0);
-  return (lines * sizePt * 1.2) / 72;
+  return (wrappedLines(text, widthIn, sizePt) * sizePt * 1.2) / 72;
 }
 
 /** The space one title line takes, in inches: the clear gap kept under every title. */
@@ -153,7 +181,8 @@ export function fillShare(boxes: Box[], top: number, bottom: number): number {
 
 /** Grows the words until the body covers the target share. Returns undefined when even the largest size falls short. */
 function fillBody(items: [Block, number][], m: number, W: number, top: number, bottom: number, theme: Theme): Box[] | undefined {
-  for (const grow of [1, 1.15, 1.3, 1.45, 1.6, 1.8, 2]) {
+  // Words never grow to fill a page: the same body size on every slide. A short list becomes points instead.
+  for (const grow of [1]) {
     const boxes = stack(items, m, top, W, bottom, theme, grow);
     if (fillShare(boxes, top, bottom) >= FILL_TARGET) return boxes;
   }
@@ -166,7 +195,7 @@ function pointBoxes(items: [Block, number][], m: number, W: number, top: number,
   const n = pts.length;
   const gap = 0.4;
   const colW = (W - gap * (n - 1)) / n;
-  const size = n <= 2 ? theme.scale.title + 8 : theme.scale.title + 2;
+  const size = theme.scale.title;
   const out: Box[] = [];
   pts.forEach(([text, index], i) => {
     const x = m + i * (colW + gap);

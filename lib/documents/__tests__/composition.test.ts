@@ -186,3 +186,58 @@ describe('composition: sheets', () => {
     expect(ws.getRow(2).getCell(2).fill).toBeDefined();
   });
 });
+
+describe('composition: the exact poster from the samples', () => {
+  it('wraps the headline to the lines it will take, and keeps it inside the page', () => {
+    const poster: Page = { title: 'Come and dig in', blocks: [{ type: 'image', path: 'x.png', alt: 'Made-up bars', width: 8 }, { type: 'bullets', items: ['Free tours of the beds', 'Seed swap at 10 am', 'Sign up for a bed'] }] };
+    const { h, boxes } = posterBoxes(poster, THEMES.ember, { size: 'A3', orientation: 'portrait', date: 'Saturday 14 March, 9 am to 1 pm', place: 'Shed 2' });
+    const t = boxes.find((b) => b.role === 'title')!;
+    // The headline's width is the page less the margins; a bold serif glyph averages about 0.6 em.
+    const width = h > 0 ? 11.69 - 1.6 : 0;
+    const perLine = Math.floor((width * 72) / (t.size * 0.6));
+    const words = t.text.split(' ');
+    let lines = 1;
+    let cur = 0;
+    for (const w of words) {
+      if (cur === 0) cur = w.length;
+      else if (cur + 1 + w.length <= perLine) cur += 1 + w.length;
+      else {
+        lines++;
+        cur = w.length;
+      }
+    }
+    const needed = (lines * t.size * 1.2) / 72;
+    expect(t.h).toBeGreaterThanOrEqual(needed - 0.05);
+    expect(t.y + t.h).toBeLessThanOrEqual(h / 3 + 0.8);
+  });
+});
+
+describe('composition: Word keeps a heading and a figure with what follows', () => {
+  it('keeps a heading on the page with its first line, and a figure with its caption', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'keep-'));
+    const doc: DocumentModel = { kind: 'report', title: 'Keep', theme: 'plain', pages: [
+      { title: 'Costs', blocks: [{ type: 'text', text: 'Some words before the chart.' }, { type: 'chart', kind: 'bar', title: 'Spend', categories: ['Q1', 'Q2'], series: [{ name: 'Spend', values: [3, 4] }] }] },
+    ] };
+    const r = await createDocument(doc, dir, 'keep');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'word/document.xml')!.buffer()).toString('utf8');
+    const styles = (await zip.files.find((f) => f.path === 'word/styles.xml')!.buffer()).toString('utf8');
+    // Heading 1 carries keepNext in its style, so every section heading stays with its first line.
+    const heading1 = styles.slice(styles.indexOf('w:styleId="Heading1"'), styles.indexOf('w:styleId="Heading1"') + 900);
+    expect(heading1).toContain('keepNext');
+    // The chart's picture paragraph keeps with the caption that follows it.
+    const picture = xml.indexOf('<w:drawing');
+    const picturePara = xml.slice(xml.lastIndexOf('<w:p>', picture), picture);
+    expect(picturePara).toContain('keepNext');
+  });
+});
+
+describe('composition: one body size across a deck', () => {
+  it('keeps bullet and point text at one size on every content slide', () => {
+    const two: Page = { title: 'Asks', blocks: [{ type: 'bullets', items: ['Confirm the grant', 'Lend the plot'] }] };
+    const four: Page = { title: 'Why now', blocks: [{ type: 'bullets', items: ['Forty households are waiting', 'The grant closes in March', 'Two volunteers have offered', 'Tools are already donated'] }] };
+    const sizes = [two, four].flatMap((p, i) => pageBoxes(p, i + 1, THEMES.editorial).boxes.filter((b) => b.role === 'bullets' || b.role === 'point').map((b) => b.size));
+    expect(sizes.length).toBeGreaterThan(0);
+    expect(new Set(sizes).size).toBe(1);
+  });
+});
