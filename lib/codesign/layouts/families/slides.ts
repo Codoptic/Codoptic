@@ -116,15 +116,19 @@ export const SLIDE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'What the table shows, up to 70 characters.', max: 70 },
       { kind: 'table', name: 'table', required: true, hint: 'Columns (2 to 5) and rows (2 to 10). Each cell up to 22 characters.', columns: [2, 5], rows: [2, 10], max: 22 },
-      { kind: 'text', name: 'source', required: false, hint: 'Where the numbers come from.', max: 60 },
+      { kind: 'text', name: 'source', required: false, hint: 'Where the numbers come from. Leave it out if it repeats the title.', max: 60 },
     ],
     build(c) {
-      const table = c.table('table', { id: 'table', extra: { 'max-width': '100%', 'font-size': 'inherit' } });
+      const table = c.table('table', { id: 'table', dense: true, extra: { 'max-width': '100%', 'font-size': 'inherit' } });
+      // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
+      const title = String(c.content.title ?? '').trim().toLowerCase();
+      const source = String(c.content.source ?? '').trim().toLowerCase();
+      const repeats = source.length > 0 && title.length > 0 && (title.includes(source) || source.includes(title));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'title'),
         group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0' }, [table]),
-        foot('foot', c.text('source', 'small', { colour: colour('muted') })),
+        ...(repeats ? [] : [foot('foot', c.text('source', 'small', { colour: colour('muted') }))]),
       ], { justify: 'flex-start', gap: 28 });
     },
   }),

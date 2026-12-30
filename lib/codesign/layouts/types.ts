@@ -236,6 +236,8 @@ export interface ChartOpts {
 export interface TableOpts {
   extra?: Record<string, string>;
   id?: string;
+  /** Smaller type and tight rows, so up to ten rows fit beneath a title. */
+  dense?: boolean;
 }
 
 export interface FillOk {

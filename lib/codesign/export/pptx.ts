@@ -162,13 +162,14 @@ function writeNativeTable(slide: PptxGenJS.Slide, table: DesignElement, measured
           fontSize: Math.round(parseFloat(cell.style['font-size'] ?? '16') * PT_PER_PX * 10) / 10,
           align: (cell.style['text-align'] === 'right' ? 'right' : 'left') as 'left' | 'right',
           valign: 'middle' as const,
+          // Each column after the first keeps a gap on its left, so a figure column does not touch the next one.
+          margin: [4, cell.style['text-align'] === 'right' ? 8 : 4, 4, 8] as [number, number, number, number],
           border: [
             { type: 'none' as const },
             { type: 'none' as const },
             { type: 'solid' as const, pt: 0.75, color: rule?.colour ?? '000000' },
             { type: 'none' as const },
           ],
-          margin: [4, 4, 4, 0] as [number, number, number, number],
         },
       };
     }),

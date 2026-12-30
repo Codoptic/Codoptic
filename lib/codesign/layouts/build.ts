@@ -188,13 +188,16 @@ const FIGURE = /^[\s$€£¥+\-−(]*\d[\d,.\s%)]*[kKmM]?\s*$/;
 
 export function table(id: string, data: TableData, theme: Theme, size: SizeSpec, step: number, o: TableOpts = {}): DesignElement {
   const scale = SCALES[size.scale];
-  const body = roleAt(scale, 'body', step);
+  // A dense table (up to ten rows under a title on one slide) uses 16 px type (12 pt) and 14 px above and below each row.
+  const body = o.dense ? { ...roleAt(scale, 'body', step), size: 16, line: 1.25 } : roleAt(scale, 'body', step);
+  const rowPad = o.dense ? 14 : size.gutter * 0.7;
   const label = roleAt(scale, 'label', 0);
   // A column of figures reads right, with its header; a column of words reads left. Room above and below keeps a rule off the words.
   const figureColumn = (i: number) => data.rows.length > 0 && data.rows.every((r) => FIGURE.test(String(r[i] ?? '')));
   const cell = (tag: 'th' | 'td', text: string, i: number, rowIndex: number, header: boolean): DesignElement => el(`${id}-${rowIndex}-${i}`, tag, {
     'text-align': figureColumn(i) ? 'right' : 'left',
-    padding: `${px(size.gutter * 0.7)} ${px(size.gutter * 0.5)} ${px(size.gutter * 0.7)} 0`,
+    // Each column after the first has room on its left, so a figure column never touches the next column.
+    padding: `${px(rowPad)} ${px(size.gutter * 0.5)} ${px(rowPad)} ${px(i === 0 ? 0 : size.gutter * 0.5)}`,
     'border-bottom': `${px(header ? theme.weight.rule : theme.weight.hairline)} solid ${header ? colour('ink') : colour('line')}`,
     'vertical-align': 'top',
     ...(header ? {
