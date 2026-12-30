@@ -282,6 +282,18 @@ describe('restarts', () => {
 });
 
 describe('a file monitor', () => {
+  it('watches a file whose folder is made after the monitor starts, and wakes for what changed', async () => {
+    const h = harness();
+    await startMonitor({ id: 'm-late', sessionId: SESSION, runId: RUN, projectRoot: root, projectName: 'p', reason: 'later', source: { kind: 'file', path: 'later/notes.md' } }, h.deps);
+    await mkdir(path.join(root, 'later'));
+    await writeFile(path.join(root, 'later', 'notes.md'), 'one');
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await settle();
+    expect(h.wakes.map((wake) => wake.message).join('\n')).toContain('later/notes.md changed.');
+  });
+
   it('is on disk with its stamp and is listed for its conversation', async () => {
     await writeFile(path.join(root, 'notes.md'), 'one');
     const h = harness();

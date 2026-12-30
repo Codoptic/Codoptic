@@ -5,6 +5,7 @@ import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
 import { formatCommand, isCircuitBreakerTerminalCommand, isRiskyTerminalCommand, redactTerminalOutput, type TerminalCommand } from './terminalPolicy';
 import { wrapSandboxedCommand } from './sandboxRuntime';
+import { trackProcessGroup } from './processGroups';
 
 export interface TerminalRunResult {
   command: string;
@@ -254,6 +255,8 @@ export class TerminalRunner {
         detached: process.platform !== 'win32',
       });
       if (child.pid !== undefined) options.onSpawn?.(child.pid);
+      // Kept until the command ends, so a server shutdown can still stop its group (see processGroups.ts).
+      const untrackGroup = child.pid !== undefined ? trackProcessGroup(child.pid) : () => {};
 
       let escalation: NodeJS.Timeout | undefined;
       const terminate = () => {
@@ -349,6 +352,7 @@ export class TerminalRunner {
       const finish = (code: number | null, orphaned: boolean) => {
         if (settled) return;
         settled = true;
+        untrackGroup();
         clearLimit();
         if (orphanTimer) clearTimeout(orphanTimer);
         // The SIGKILL escalation stays armed after the shell exits: a descendant in the same group that ignores
@@ -396,6 +400,7 @@ export class TerminalRunner {
       child.on('error', (error) => {
         if (settled) return;
         settled = true;
+        untrackGroup();
         clearLimit();
         if (escalation) clearTimeout(escalation);
         signal?.removeEventListener('abort', abort);
