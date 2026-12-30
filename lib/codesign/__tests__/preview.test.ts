@@ -66,6 +66,8 @@ describe('the preview document', () => {
     expect(good).toContain('src="data:image/png;base64,AAAA"');
     expect(good).toContain('data-asset="logo1"');
     expect(good).toContain('--asset-logo1: url("data:image/png;base64,AAAA");');
+    const breaking = previewDocument(d, 'board-1', { assets: { logo1: 'data:image/png;base64,AA"); } </style><script>alert(1)</script>' } });
+    expect(breaking).not.toContain('alert(1)');
     const blobbed = previewDocument(d, 'board-1', { assets: { logo1: 'blob:https://x.test/abc' } });
     expect(blobbed).not.toContain('x.test');
     expect(blobbed).not.toContain('src="asset:');

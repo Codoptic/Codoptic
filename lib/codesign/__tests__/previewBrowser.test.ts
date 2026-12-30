@@ -11,7 +11,8 @@ import type { BoardBoxes, Design } from '../types';
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 /** A real woff2 font already in the repository's dependencies: nothing is installed for this test. */
 const FONT_PATH = resolve('node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2');
-const SHOT = process.env.CODESIGN_SHOT ?? '/private/tmp/claude-502/-Users-liamle-Downloads-projects-Codoptic/f949fd8a-00a2-4d64-875d-8344821b746d/codesign-full-board.png';
+/** Set to a file name to keep a picture of the full board. */
+const SHOT = process.env.CODESIGN_SHOT;
 
 const design = {
   format: 1, id: 'd', title: 't', revision: 1, pages: [{ id: 'p', name: 'P' }], notes: [], tokens: [], tweaks: [], states: { tab: 'a' }, components: [], comments: [], createdAt: 0, updatedAt: 0,
@@ -155,7 +156,22 @@ describe('the preview frame in a real browser', () => {
   it('draws a full board with a picture, a font, a gradient over a picture, states and a table', async () => {
     await send({ v: 1, type: 'state', name: 'tab', value: 'a' });
     await expect.poll(() => frame.locator('[data-cid=pa]').isVisible()).toBe(true);
-    await page.screenshot({ path: SHOT, clip: { x: 0, y: 0, width: 560, height: 680 } });
-    expect(existsSync(SHOT)).toBe(true);
+    const shot = await page.screenshot({ ...(SHOT ? { path: SHOT } : {}), clip: { x: 0, y: 0, width: 560, height: 680 } });
+    expect(shot.byteLength).toBeGreaterThan(5_000);
+  });
+
+  it('shows a picture background the editor sets while the board is open', async () => {
+    await send({ v: 1, type: 'set', id: 'kd', style: { 'background-image': 'linear-gradient(rgba(0, 0, 0, 0.2), rgba(0, 0, 0, 0.2)), asset(hero)' } });
+    await expect.poll(() => frame.evaluate(() => getComputedStyle(document.querySelector('[data-cid=kd]')!).backgroundImage)).toMatch(/blob:/);
+  });
+
+  it('keeps its pictures and fonts in an export, where no host sends them', async () => {
+    const font = `data:font/woff2;base64,${readFileSync(FONT_PATH).toString('base64')}`;
+    const out = await browser.newPage();
+    await out.setContent(previewDocument(design, 'b', { assets: { hero: PIXEL, mono: font } }));
+    await out.evaluate(() => document.fonts.ready);
+    expect(await out.evaluate(() => document.fonts.check('20px "Mono Test"') && [...document.fonts].some((face) => face.family.includes('Mono Test') && face.status === 'loaded'))).toBe(true);
+    expect(await out.evaluate(() => document.querySelector('img')!.naturalWidth)).toBe(1);
+    await out.close();
   });
 });

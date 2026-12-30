@@ -38,6 +38,13 @@ export const PLACEHOLDER_PAINT = 'linear-gradient(#eef0f4, #eef0f4)';
 
 const TOKEN_NAME_RE = /^[a-z][a-z0-9-]{0,60}$/;
 const FAMILY_RE = /^[A-Za-z0-9 _-]{1,60}$/;
+const WEIGHT_RE = /^(normal|bold|[1-9]\d{0,3}( [1-9]\d{0,3})?)$/;
+const STYLE_RE = /^(normal|italic|oblique)$/;
+/** An export's data address, whole: only base64 after the type, so it can never close the style it is written into. */
+const DATA_PICTURE_RE = /^data:image\/(?:png|jpeg|webp|gif|svg\+xml);base64,[A-Za-z0-9+/]+={0,2}$/;
+const DATA_FONT_RE = /^data:font\/woff2;base64,[A-Za-z0-9+/]+={0,2}$/;
+/** Base64 is a third longer than the bytes it holds. */
+const MAX_DATA_ADDRESS = Math.ceil((MAX_ASSET_BYTES * 4) / 3) + 100;
 
 export interface PreviewOptions {
   /** Export only: asset id to a data address. The live preview leaves this out and receives bytes over the port. */
@@ -86,13 +93,13 @@ export function previewDocument(design: Design, boardId: string, options: Previe
   // Export data addresses only. Anything else (such as an editor's blob address, which this frame cannot load) is left out.
   const exported: Record<string, string> = {};
   for (const [id, url] of Object.entries(options.assets ?? {})) {
-    if (ID_RE.test(id) && /^data:image\//.test(url) && url.length <= 2_000_000) exported[id] = url;
+    if (ID_RE.test(id) && url.length <= MAX_DATA_ADDRESS && (DATA_PICTURE_RE.test(url) || DATA_FONT_RE.test(url))) exported[id] = url;
   }
   const asset = (id: string) => exported[id];
 
   // One variable per picture: the bridge replaces it with the picture's blob address when the bytes arrive.
   const vars = [...assetIdsOf(board.root)].sort().map((id) => {
-    const url = asset(id);
+    const url = design.assets[id]?.mime === 'font/woff2' ? undefined : asset(id);
     return `--asset-${id}: ${url ? `url("${url}")` : PLACEHOLDER_PAINT};`;
   });
   const html = writeHtml(board.root, { asset });
@@ -110,13 +117,22 @@ export function previewDocument(design: Design, boardId: string, options: Previe
     if (FAMILY_RE.test(family)) fonts[id] = { family, ...(entry.weight ? { weight: entry.weight } : {}), ...(entry.style ? { style: entry.style } : {}) };
   }
 
+  // An export has no host to send its fonts, so they are written into the page.
+  const faces = Object.entries(fonts).flatMap(([id, font]) => {
+    const url = exported[id];
+    if (!url || !DATA_FONT_RE.test(url)) return [];
+    const weight = font.weight && WEIGHT_RE.test(font.weight) ? font.weight : 'normal';
+    const style = font.style && STYLE_RE.test(font.style) ? font.style : 'normal';
+    return [`@font-face { font-family: "${font.family}"; src: url("${url}") format("woff2"); font-weight: ${weight}; font-style: ${style}; }`];
+  });
+
   const data = { board: board.id, revision: design.revision, states: design.states, elements: play, fonts };
   return [
     '<!doctype html>',
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`,
     '<meta name="referrer" content="no-referrer">',
-    `<style>:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
+    `<style>${faces.length ? `${faces.join(' ')} ` : ''}:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
     '</head><body>',
     `<main data-board="${board.id}">${html}</main>`,
     `<script type="application/json" id="cdx-play">${safeJson(data)}</script>`,
