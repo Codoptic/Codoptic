@@ -4,13 +4,15 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { blankAgent, type AgentSpec } from '../agents/agentFile';
 import { loadGrants, newGrant, reserveSend, revokeGrant, saveGrants, type Grant } from '../agents/grants';
-import { dayKeyOf, runCountingSend } from '../agents/grantRun';
+import { dayKeyOf, runCountingSend as runLiftedOrPlain } from '../agents/grantRun';
 import { GRANTABLE_SEND_TOOLS, grantableSend, personAddress, REVIEWED_SEND_SOURCES } from '../agents/sendScope';
 import { saveTic } from '../store';
 
 const NOW = Date.parse('2027-01-10T09:00:00Z');
 const ticFolder = path.join(os.tmpdir(), 'unused');
 const send = { tool: 'mail_send', kind: 'send' as const };
+// These tests are sends that a grant lifted from its question, so each one is counted. A send the person approved is tested in agentLifted.test.ts.
+const runCountingSend = (ticId: string, action: typeof send, input: Record<string, unknown>, facts: { private: boolean; untrusted: boolean }, via: string, run: () => Promise<import('../tool').ToolOutcome>) => runLiftedOrPlain(ticId, action, input, facts, via, run, true);
 const clean = { private: false, untrusted: false };
 const ok = (text = 'sent') => async () => ({ text });
 const spec = (over: Partial<AgentSpec> = {}): AgentSpec => {

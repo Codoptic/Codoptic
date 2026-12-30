@@ -72,7 +72,8 @@ export interface StandingRule {
   createdAt: number;
 }
 
-export type Verdict = { verdict: 'allow' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
+/** `by: 'grant'` marks a send that an agreed grant lifted from a question; every other allow is the person's own yes or a rule. */
+export type Verdict = { verdict: 'allow'; by?: 'grant' } | { verdict: 'ask'; why: string; canRemember: boolean } | { verdict: 'refuse'; why: string };
 
 const ALLOW: Verdict = { verdict: 'allow' };
 const ask = (why: string, canRemember = false): Verdict => ({ verdict: 'ask', why, canRemember });
@@ -130,7 +131,7 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
   if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
   // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
-  if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return ALLOW;
+  if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   return base;
 }
 

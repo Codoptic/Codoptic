@@ -111,12 +111,12 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   deps.onWaiting?.(ticId, approval);
 }
 
-async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff']): Promise<ToolOutcome> {
+async function perform(ticId: string, tool: TicTool, input: Record<string, unknown>, action: ToolAction, by: AuditRow['by'], via: Via, signal?: AbortSignal, approvalId?: string, handoff?: TicDeps['handoff'], lifted = false): Promise<ToolOutcome> {
   let outcome: ToolOutcome;
   const facts = factsOf(segment(await readThread(ticId)));
   const before = ids(await readState(ticId));
   try {
-    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }));
+    outcome = await runCountingSend(ticId, { tool: tool.spec.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, input, facts, via, () => tool.run(input, { ticId, via, signal, private: facts.private, untrusted: facts.untrusted, incognito: facts.incognito, seen: action.seen, ...(handoff ? { handoff } : {}) }), lifted);
   } catch (error) {
     if (signal?.aborted) throw error;
     outcome = { text: error instanceof Error ? error.message : 'The tool failed.', failed: true };
@@ -243,7 +243,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         await request(ticId, tool, call, action, verdict.why, verdict.canRemember && !nowFacts.incognito, via, deps);
       } else {
         const byRule = action.kind === 'send' && !action.toOwner;
-        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff);
+        const { choices, ...outcome } = await perform(ticId, tool, call.input, action, byRule || action.kind === 'share' ? 'rule' : 'free', via, signal, undefined, deps.handoff, verdict.by === 'grant');
         // Choices sit under the words that asked: this step's, or else the next ones.
         if (choices && turn.text.trim()) {
           await attachChoices(ticId, stepEntry.id, choices);

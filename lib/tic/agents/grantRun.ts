@@ -57,9 +57,11 @@ export async function grantCheckFor(ticId: string, action: SendAction, input: Re
 
 /**
  * Runs one tool call. For a send by a Tic that has an agent, the count is taken under the lock before the send, and it is
- * refused if no grant covers it. Other calls run unchanged.
+ * refused if no grant covers it. Other calls, and sends the person approved, run unchanged.
  */
-export async function runCountingSend(ticId: string, action: SendAction, input: Record<string, unknown>, facts: { private: boolean; untrusted: boolean }, via: string, run: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
+export async function runCountingSend(ticId: string, action: SendAction, input: Record<string, unknown>, facts: { private: boolean; untrusted: boolean }, via: string, run: () => Promise<ToolOutcome>, lifted = false): Promise<ToolOutcome> {
+  // Only a send that an agreed grant lifted from its question is counted. A send the person approved, a routine's approval, and a message to the person run uncounted.
+  if (!lifted) return run();
   const found = action.kind === 'send' ? await agentOf(ticId) : null;
   if (!found) return run();
   const decided = await grantCheckFor(ticId, action, input, facts, via);
