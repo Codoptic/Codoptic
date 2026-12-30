@@ -18,7 +18,9 @@ const round = (n: number): number => Math.round(n * 100) / 100;
 
 /** The largest size from the list at which the words fit the width in at most three lines. The last size is the floor. */
 export function fitSize(text: string, width: number, sizes: number[], lines = 3): number {
-  const longest = Math.max(0, ...text.split(/\s+/).map((w) => w.length));
+  // A headline ties its last two words together, so that pair is one unbreakable unit for the fit.
+  const parts = text.trim().split(/\s+/);
+  const longest = Math.max(0, ...parts.map((w) => w.length), parts.length > 1 ? parts.slice(-2).join(' ').length : 0);
   return sizes.find((s) => Math.ceil((text.length * GLYPH_EM * s) / width) <= lines && longest * GLYPH_EM * s <= width) ?? sizes[sizes.length - 1]!;
 }
 

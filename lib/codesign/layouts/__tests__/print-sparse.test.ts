@@ -117,3 +117,11 @@ describe('print: a title is sized so that no word runs past the edge', () => {
     expect(fitSize('Supercalifragil', 682, [160, 96, 64, 48])).toBeLessThan(160);
   });
 });
+
+describe('print: a headline keeps its last two words together when it is sized', () => {
+  it('counts the tied pair as one word, so it cannot run past the line', () => {
+    // "in seconds" is tied on one line by the headline, and must fit the width at the size chosen.
+    const size = fitSize('Unlock a bike near you in seconds', 682, [160, 144, 128, 112, 96, 80, 64, 56], 4);
+    expect('in seconds'.length * 0.55 * size).toBeLessThanOrEqual(682);
+  });
+});
