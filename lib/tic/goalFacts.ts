@@ -6,6 +6,7 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { countOf } from './goalCount';
+import { groupProblem } from './goalGroups';
 
 export interface FactCheck {
   /** True when every fact the finish line asks for holds. */
@@ -234,6 +235,9 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     else checked.push(`${progress.total} ${progress.noun}`);
     const dir = [...condition.matchAll(FOLDER)].map((match) => match[1]!).find((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
     if (dir) quotes.push(...await sharedShape(folder, dir));
+    // Asked once all of them are there: before that, the count is what is short.
+    const uneven = dir && progress.done >= progress.total ? await groupProblem(condition, folder, dir) : null;
+    if (uneven) problems.push(uneven);
   }
   if (count && reports.size) {
     const wanted = Number(count[1]);
