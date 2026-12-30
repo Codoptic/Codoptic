@@ -293,7 +293,6 @@ describe('writeHtml and readHtml agree', () => {
     const result = read(`<section>${kids}</section>`);
     const took = performance.now() - started;
     expect(result.root.children.length).toBe(300);
-    // eslint-disable-next-line no-console
     console.info(`readHtml: 300 elements took ${took.toFixed(2)} ms`);
     expect(took).toBeLessThan(20);
   });

@@ -13,7 +13,7 @@
  */
 import { ATTR_NAME_RE, ATTR_SET, attrProblem, CANONICAL_TAG, CSS_NAME_RE, CSS_PROPS, cssValueProblem, ID_RE, TAG_SET } from './allow';
 import { LIMITS } from './ops';
-import type { DesignElement, DesignNode, ElementTag } from './types';
+import type { DesignElement, DesignNode } from './types';
 
 export interface Dropped {
   /** What was dropped, such as "<script>" or "onclick". */
