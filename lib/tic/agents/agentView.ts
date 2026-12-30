@@ -8,6 +8,7 @@ import { listRoutines } from '../routines';
 import { routineIdsOf } from './agentRoutine';
 import { readVersion } from './agentStore';
 import { startWords } from './words';
+import { resolveAgentSkills, type AgentSkillView } from './agentSkills';
 import { listTics, ticFolder } from '../store';
 import type { TicProfile } from '../types';
 import type { AgentFile } from './agentFile';
@@ -20,6 +21,8 @@ export interface AgentCard {
   ticId: string;
   name: string;
   paused: boolean;
+  /** The saved how-tos it may follow, and whether each is installed. */
+  skills: AgentSkillView[];
   /** Why it stopped by itself, such as three failures in a row. Empty when paused by the person. */
   pausedReason?: string;
   summary: PlainSummary;
@@ -61,6 +64,7 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       ...(spec.pausedReason ? { pausedReason: spec.pausedReason } : {}),
       summary: describeAgent(agent, connected),
       when: agent.starts.filter((start) => start !== 'asked').map(startWords).join('; ') || 'Only when you ask',
+      skills: (await resolveAgentSkills(tic.id, agent)).views,
       routineIds: owned.map((item) => item.id),
       nextRunAt: nextAt,
       agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt } : null,

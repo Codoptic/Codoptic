@@ -17,6 +17,7 @@ import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
+import { withSkills } from './agents/agentSkills';
 import { inOccurrence } from './agents/occurrence';
 import { connectServerTools } from './tools/connectServer';
 import { findServerTools } from './tools/findServer';
@@ -837,7 +838,7 @@ async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts
   const started = Date.now();
   const base = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
   // An agent's run is told what it already handled, so it does not repeat a send or an item.
-  const words = await withHandled(ticId, base);
+  const words = await withSkills(ticId, await withHandled(ticId, base));
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };

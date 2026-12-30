@@ -107,6 +107,16 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         {agent.summary.cannotYet.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
         {agent.needs.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
       </section>
+      {agent.skills.length > 0 && (
+        <section aria-labelledby="agent-skills" className="space-y-2">
+          <h4 id="agent-skills" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Skills it may follow</h4>
+          <ul className="space-y-1">
+            {agent.skills.map((skill) => (
+              <li key={skill.name} className="text-[14px] leading-6 text-ink-200">{skill.installed ? skill.name : <span className="text-warn">{skill.name}: not installed. Add it under Skills in Tic.</span>}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section aria-labelledby="agent-sends" className="space-y-2">
         <h4 id="agent-sends" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Who it may email</h4>
         {agent.agreement ? (
