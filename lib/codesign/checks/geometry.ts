@@ -36,6 +36,18 @@ export function overflow(ctx: Ctx): Finding[] {
   return out;
 }
 
+/** Words that run past the edge of the card behind them. A card too short for its words cuts them off or sits them on its edge, even when the words fit their own box. */
+export function clipped(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      if (!textOf(visit.el) || !box.spill || box.spill <= TOLERANCE) continue;
+      out.push(fault(board, 'clipped', `${label(visit.el)} runs ${round(box.spill)} px past the edge of its card, so part of it is cut off or sits on the edge. Make the card taller, or make the words shorter or smaller.`, visit.el.id));
+    }
+  }
+  return out;
+}
+
 /** Anything drawn past the edge of its board. A fluid board may grow downwards, so only its sides count. */
 export function outside(ctx: Ctx): Finding[] {
   const out: Finding[] = [];

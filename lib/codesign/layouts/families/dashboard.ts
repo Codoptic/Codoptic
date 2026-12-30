@@ -15,6 +15,8 @@ const card = (c: BuildCtx, extra: Record<string, string> = {}) => ({
 });
 
 const FILL = { width: 640, height: 160, fill: true } as const;
+/** The overview's charts are shorter, so the chart cards keep their padding (and the x labels clear the card edge) and the table fits the screen. */
+const OVERVIEW_FILL = { width: 640, height: 136, fill: true } as const;
 
 export const DASHBOARD_LAYOUTS: Layout[] = [
   defineLayout({
@@ -31,8 +33,8 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     build(c) {
       const kpis = c.figures('dash_kpis', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const kpiRow = group('kpis', grid('repeat(4, minmax(0, 1fr))', 24), kpis.map((k) => withStyle(k, card(c)) as DesignElement));
-      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, FILL) : undefined;
-      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...FILL, width: 420, height: 160 }) : undefined;
+      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, OVERVIEW_FILL) : undefined;
+      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420 }) : undefined;
       const table = c.table('dash_table', { id: 'dash-table' });
       return root(c, [
         c.text('dash_title', 'heading'),
@@ -40,7 +42,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
         line('charts', [
           group('trend-card', card(c, { flex: '1.7 1 0' }), [trendEl]),
           group('bars-card', card(c, { flex: '1 1 0' }), [bars]),
-        ], 24, { 'align-items': 'stretch', flex: '1 1 0', 'min-height': '0' }),
+        ], 24, { 'align-items': 'stretch' }),
         table ? group('table-card', card(c), [table]) : undefined,
       ], { pad: [36, 96], justify: 'flex-start', gap: 20 });
     },
@@ -60,7 +62,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
       const now = c.figures('metric_now', { role: 'hero', labelRole: 'body', colour: colour('ink'), labelColour: colour('muted') });
       const nowCard = group('metric-now', card(c, { flex: '0 0 340px', padding: px(32) }), now);
       const note = c.text('metric_note', 'body', { colour: colour('muted') });
-      const trendEl = trendChart('metric-trend', c.content['metric_trend'] as never, c.theme, c.size, { ...FILL, width: 900, height: 480 });
+      const trendEl = trendChart('metric-trend', c.content['metric_trend'] as never, c.theme, c.size, { ...FILL, width: 900, height: 560 });
       return root(c, [
         c.text('metric_title', 'heading'),
         line('metric-body', [
@@ -110,8 +112,8 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const title = c.text('grid_title', 'heading');
-      const trendEl = trendChart('grid-trend', c.content['grid_trend'] as never, c.theme, c.size, { ...FILL, width: 640, height: 220 });
-      const barsEl = trendChart('grid-bars', c.content['grid_bars'] as never, c.theme, c.size, { ...FILL, width: 640, height: 220 });
+      const trendEl = trendChart('grid-trend', c.content['grid_trend'] as never, c.theme, c.size, { ...FILL, width: 640, height: 240 });
+      const barsEl = trendChart('grid-bars', c.content['grid_bars'] as never, c.theme, c.size, { ...FILL, width: 640, height: 240 });
       const table = c.table('grid_table', { id: 'grid-table' });
       const alerts = c.list('grid_alerts', 'body', { colour: colour('ink') });
       const alertCard = alerts.length ? group('grid-alerts-card', card(c), [
@@ -119,7 +121,8 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
       ]) : undefined;
       return root(c, [
         title,
-        group('grid-panels', grid('repeat(2, minmax(0, 1fr))', 24, { 'grid-template-rows': '1fr 1fr' }), [
+        // Each row is as tall as its panels need, so a short alerts list is not stretched into empty space.
+        group('grid-panels', grid('repeat(2, minmax(0, 1fr))', 24, { 'grid-template-rows': 'auto auto', 'align-items': 'start' }), [
           group('grid-trend-card', card(c), [trendEl]),
           group('grid-bars-card', card(c), [barsEl]),
           group('grid-table-card', card(c), [table]),
