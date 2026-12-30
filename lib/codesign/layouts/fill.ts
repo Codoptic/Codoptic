@@ -77,6 +77,7 @@ function slotSchema(slot: SlotSpec): z.ZodType {
         labels: z.array(z.string().trim().min(1).max(18, { error: `${slot.name} labels must be 18 characters or fewer.` }), { error: `${slot.name} labels must be a list.` }),
         values: z.array(z.number({ error: `${slot.name} values must be numbers.` }).finite().min(0, { error: `${slot.name} values cannot be negative.` })),
         unit: z.string().max(4).optional(),
+        title: z.string().trim().min(1).max(40, { error: `${slot.name} title must be 40 characters or fewer.` }).optional(),
         series: z.array(z.object({ name: z.string().trim().min(1).max(18), values: z.array(z.number().finite().min(0)) })).optional(),
       }).superRefine((c, ctx) => {
         for (const [si, sr] of (c.series ?? []).entries()) if (sr.values.length !== c.labels.length) ctx.addIssue({ code: 'custom', message: `${slot.name} series ${si + 1} has ${sr.values.length} values for ${c.labels.length} labels.` });

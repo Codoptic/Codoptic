@@ -41,6 +41,8 @@ export interface TrendOpts {
   id?: string;
   /** Set on a bar chart's value labels above each bar. */
   valueLabels?: boolean;
+  /** Fill the panel it sits in: the plot stretches to the panel's width and height, with no markers, so it never distorts. */
+  fill?: boolean;
 }
 
 /** A line or bar chart with axes, labels, units and a legend when there are two series. */
@@ -79,19 +81,28 @@ export function trendChart(id: string, data: ChartData, theme: Theme, size: Size
       });
     });
   }
-  const svg = el(`${id}-plot`, 'svg', { width: px(W), height: px(H), overflow: 'visible', 'flex-shrink': '0' }, plot, { viewBox: `0 0 ${W} ${H}` });
+  const svg = o.fill
+    ? el(`${id}-plot`, 'svg', { width: '100%', height: px(H), overflow: 'visible', 'flex-shrink': '0' }, plot.filter((p) => !p.tag || p.tag !== 'circle'), { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none' })
+    : el(`${id}-plot`, 'svg', { width: px(W), height: px(H), overflow: 'visible', 'flex-shrink': '0' }, plot, { viewBox: `0 0 ${W} ${H}` });
   const shown = labelIndexes(data.labels, W);
-  const xLabels = group(`${id}-x`, { display: 'flex', 'flex-direction': 'row', width: px(W), 'justify-content': 'space-between', gap: px(8) },
+  const xLabels = group(`${id}-x`, { display: 'flex', 'flex-direction': 'row', width: o.fill ? '100%' : px(W), 'justify-content': 'space-between', gap: px(8) },
     data.labels.map((l, i) => words(`${id}-x-${i}`, 'small', shown.includes(i) ? l : '', theme, scale, 0, { colour: colour('muted'), align: 'center' })).map((w) => ({ ...w, style: { ...w.style, flex: '1 1 0', 'min-width': '0', 'white-space': 'nowrap' } })));
-  const legend = series.length >= 2 ? group(`${id}-legend`, { display: 'flex', 'flex-direction': 'row', gap: px(24), 'align-items': 'center' },
+  const legend = series.length >= 2 ? group(`${id}-legend`, { display: 'flex', 'flex-direction': 'row', 'flex-wrap': 'wrap', gap: px(24), 'align-items': 'center' },
     series.map((s, si) => group(`${id}-key-${si}`, { display: 'flex', 'flex-direction': 'row', gap: px(10), 'align-items': 'center' }, [
       el(`${id}-swatch-${si}`, 'div', {
         width: px(34), height: px(0), 'border-top': `${si === 0 ? 4 : 3}px ${si === 0 ? 'solid' : 'dashed'} ${si === 0 ? colour('chart-1') : colour('muted')}`, 'flex-shrink': '0',
       }),
       words(`${id}-series-${si}`, 'small', s.name, theme, scale, 0, { colour: colour('ink') }),
     ]))) : undefined;
-  const plotCol = group(`${id}-plot-col`, { display: 'flex', 'flex-direction': 'column', gap: px(10) }, [svg, xLabels]);
+  const plotCol = group(`${id}-plot-col`, { display: 'flex', 'flex-direction': 'column', gap: px(10), flex: '1 1 0', 'min-width': '0' }, [svg, xLabels]);
+  // Fill mode: the x labels share the panel's width, so they never run past its edge.
+  const heading = data.title ? words(`${id}-title`, 'label', data.title, theme, scale, 0, { colour: colour('ink'), weight: 600 }) : undefined;
+  if (o.fill) return group(id, { display: 'flex', 'flex-direction': 'column', gap: px(14), 'min-width': '0' }, [
+    heading, legend,
+    group(`${id}-body`, { display: 'flex', 'flex-direction': 'row', 'align-items': 'stretch' }, [yAxis, plotCol]),
+  ])!;
   return group(id, { display: 'flex', 'flex-direction': 'column', gap: px(16), width: px(W + axisW), 'max-width': '100%' }, [
+    heading,
     legend,
     group(`${id}-body`, { display: 'flex', 'flex-direction': 'row', 'align-items': 'flex-start' }, [yAxis, plotCol]),
   ])!;

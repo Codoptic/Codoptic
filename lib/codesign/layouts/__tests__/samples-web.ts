@@ -195,14 +195,14 @@ const DASHBOARD: Record<string, WebSampleValue> = {
     { value: '4.6', label: 'average rating' },
   ],
   dash_trend: {
-    kind: 'line', labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'], unit: '$',
+    title: 'Sales by month, this year and last', kind: 'line', labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'], unit: '$',
     values: [410, 455, 430, 520, 560, 540, 610, 640],
     series: [
       { name: 'This year', values: [410, 455, 430, 520, 560, 540, 610, 640] },
       { name: 'Last year', values: [380, 400, 415, 450, 490, 500, 520, 560] },
     ],
   },
-  dash_bars: { kind: 'bars', labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], unit: '$', values: [120, 140, 150, 160, 210, 260, 190] },
+  dash_bars: { title: 'Sales by weekday', kind: 'bars', labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], unit: '$', values: [120, 140, 150, 160, 210, 260, 190] },
   dash_table: {
     columns: ['Product', 'Price', 'Sold', 'Total'],
     rows: [['Sourdough', '$7', '80', '$560'], ['Seeded rye', '$9', '40', '$360'], ['Croissant', '$5', '60', '$300'], ['Pastry box', '$22', '12', '$264']],
@@ -210,7 +210,7 @@ const DASHBOARD: Record<string, WebSampleValue> = {
   metric_title: 'Loaves sold each week',
   metric_now: { value: '1,240', label: 'this week, all shops' },
   metric_trend: {
-    kind: 'line', labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'], unit: '',
+    title: 'Loaves sold per week, this year and last', kind: 'line', labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'], unit: '',
     values: [980, 1020, 1010, 1100, 1160, 1140, 1210, 1240],
     series: [
       { name: 'This year', values: [980, 1020, 1010, 1100, 1160, 1140, 1210, 1240] },
@@ -218,6 +218,39 @@ const DASHBOARD: Record<string, WebSampleValue> = {
     ],
   },
   metric_note: 'Sales rose after the spring menu and held through the summer. Last year is the dashed line.',
+  split_title: 'Riverside Bakery, weekly review',
+  split_kpis: [
+    { value: '$8,420', label: 'sales this week' },
+    { value: '1,240', label: 'loaves baked' },
+    { value: '3.1%', label: 'left unsold' },
+  ],
+  split_trend: {
+    title: 'Daily sales, this week against last', kind: 'line', labels: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'], unit: '$',
+    values: [1020, 1080, 1110, 1160, 1490, 1870, 1690],
+    series: [
+      { name: 'This week', values: [1020, 1080, 1110, 1160, 1490, 1870, 1690] },
+      { name: 'Last week', values: [980, 1040, 1070, 1120, 1380, 1760, 1600] },
+    ],
+  },
+  split_table: {
+    columns: ['Day', 'Orders', 'Sales', 'Unsold'],
+    rows: [['Friday', '212', '$1,490', '$22'], ['Saturday', '268', '$1,870', '$18'], ['Sunday', '241', '$1,690', '$31']],
+  },
+  grid_title: 'Riverside Bakery, operations',
+  grid_trend: {
+    title: 'Orders per week, last eight weeks', kind: 'line', labels: ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8'], unit: '',
+    values: [1010, 1060, 1040, 1120, 1180, 1150, 1220, 1240],
+    series: [
+      { name: 'Orders', values: [1010, 1060, 1040, 1120, 1180, 1150, 1220, 1240] },
+      { name: 'Target', values: [1000, 1000, 1050, 1050, 1100, 1100, 1150, 1150] },
+    ],
+  },
+  grid_bars: { title: 'Loaves sold by type this week', kind: 'bars', labels: ['Sourdough', 'Rye', 'Brioche', 'Baguette', 'Bagel'], unit: '', values: [460, 210, 180, 150, 90] },
+  grid_table: {
+    columns: ['Shop', 'Orders', 'Waste'],
+    rows: [['River door', '640', '2%'], ['Market stall', '380', '4%'], ['Online pick-up', '220', '1%']],
+  },
+  grid_alerts: ['Rye flour is due Thursday, order by Tuesday', 'Oven two is booked for service on Friday at seven', 'Saturday pre-orders are 12 above last week'],
 };
 
 /** The sample for a slot, when this file has one. The gallery and the tests read the Riverside sample. */
