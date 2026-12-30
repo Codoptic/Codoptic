@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newPlanId } from './journal';
 import { buildPlan, type FolderItem, type Plan, type Scanned, type Skipped } from './plan';
@@ -21,8 +22,16 @@ export interface PlanFolderOptions {
   depth?: number;
 }
 
-async function sha256(file: string): Promise<string> {
+/** Small files are read whole, which is quick; large ones are streamed so memory stays flat. */
+const WHOLE_READ_MAX = 8 * 1024 * 1024;
+const HASH_BATCH = 32;
+
+async function sha256(file: string, size: number): Promise<string> {
   const hash = createHash('sha256');
+  if (size <= WHOLE_READ_MAX) {
+    hash.update(await readFile(file));
+    return hash.digest('hex');
+  }
   await new Promise<void>((resolve, reject) => {
     createReadStream(file)
       .on('data', (chunk) => hash.update(chunk))
@@ -36,10 +45,12 @@ async function sha256(file: string): Promise<string> {
 async function hashSameSize(files: Scanned[]): Promise<Map<string, string>> {
   const bySize = new Map<number, Scanned[]>();
   for (const file of files) bySize.set(file.size, [...(bySize.get(file.size) ?? []), file]);
+  const candidates = [...bySize.values()].filter((same) => same.length > 1).flat();
   const digests = new Map<string, string>();
-  for (const same of bySize.values()) {
-    if (same.length < 2) continue;
-    for (const file of same) digests.set(file.path, await sha256(file.path));
+  for (let start = 0; start < candidates.length; start += HASH_BATCH) {
+    const batch = candidates.slice(start, start + HASH_BATCH);
+    const results = await Promise.all(batch.map(async (file) => [file.path, await sha256(file.path, file.size)] as const));
+    for (const [file, digest] of results) digests.set(file, digest);
   }
   return digests;
 }

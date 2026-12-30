@@ -4,7 +4,7 @@
  * Everything is under the Codoptic state folder (CODOPTIC_STATE_DIR moves it for tests).
  */
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Plan } from './plan';
@@ -116,4 +116,11 @@ export async function lastRunId(): Promise<string | undefined> {
   } catch {
     return undefined;
   }
+}
+
+/** Every run on this Mac, with its meta. Used at start-up to find a tidy-up a restart cut off. */
+export async function allRuns(): Promise<RunMeta[]> {
+  const names = await readdir(runsDir()).catch(() => [] as string[]);
+  const metas = await Promise.all(names.filter((name) => name.endsWith('.meta.json')).map((name) => readMeta(name.replace(/\.meta\.json$/, ''))));
+  return metas.filter((meta): meta is RunMeta => meta !== undefined);
 }

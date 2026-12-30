@@ -28,6 +28,7 @@ import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { tidyTools } from './tidy/tools';
+import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
@@ -333,6 +334,8 @@ export async function recoverHands(): Promise<void> {
       await settleHand(tic.id, hand.id, `Codoptic restarted before ${hand.toName} finished, so the task may not have been done: ${hand.task.slice(0, 200)}.`, { private: hand.private, untrusted: false });
     }
   }
+  // A tidy-up a restart cut off is offered in the chat with Finish and Put it back (tidy/restart.ts).
+  if (tics[0]) await offerCutOffTidyUps(tics[0].id).catch(() => 0);
   // Messages queued while a turn ran were in memory only before; any still waiting is run (drain stops at pause).
   for (const tic of tics) {
     if ((await readState(tic.id)).queue?.length) afterTurn(tic.id);
