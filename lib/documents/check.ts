@@ -8,7 +8,7 @@ import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout'
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title';
   where: string;
   detail: string;
 }
@@ -18,6 +18,22 @@ export interface CheckReport {
   findings: Finding[];
   /** The numbers the checks used, so a person can see what passed. */
   numbers: { minFontPt: number; worstContrast: number; pages: number; formulas: number; charts: number };
+}
+
+/** Findings that are reported to the agent to act on, but do not stop a file from being written. */
+export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title'];
+
+const RISE = /\b(rise|rises|rising|grew|grow|grows|growth|increase|increases|up)\b/i;
+const FALL = /\b(fall|falls|falling|fell|drop|drops|dropped|decline|declines|decrease|decreases|down)\b/i;
+
+/** A title that says rise or fall must match the first and last value of its single series. */
+export function titleClaim(title: string, values: number[]): string | undefined {
+  if (values.length < 2) return undefined;
+  const first = values[0] ?? 0;
+  const last = values[values.length - 1] ?? 0;
+  if (RISE.test(title) && last < first) return `the title says it rises, but the last value (${last}) is below the first (${first})`;
+  if (FALL.test(title) && last > first) return `the title says it falls, but the last value (${last}) is above the first (${first})`;
+  return undefined;
 }
 
 const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b/i;
@@ -95,7 +111,7 @@ export function checkDocument(doc: DocumentModel): CheckReport {
         }),
       );
     });
-    return { ok: findings.length === 0, findings, numbers };
+    return { ok: findings.every((f) => NON_BLOCKING.includes(f.check)), findings, numbers };
   }
 
   const usedLayouts: SlideLayout[] = [];
@@ -110,6 +126,13 @@ export function checkDocument(doc: DocumentModel): CheckReport {
         if (PLACEHOLDER.test(s)) findings.push({ check: 'placeholder', where, detail: `sample or placeholder words: "${s.slice(0, 40)}"` });
       }
     });
+    // A deck's cover may carry the deck title; any other page that repeats it is reported.
+    if (doc.title && page.title === doc.title && !(doc.kind === 'deck' && i === 0)) findings.push({ check: 'repeated-title', where, detail: 'the title repeats the document title' });
+    const chart = page.blocks.find((b) => b.type === 'chart');
+    if (chart && chart.type === 'chart' && chart.series.length === 1 && page.title) {
+      const claim = titleClaim(page.title, chart.series[0]!.values);
+      if (claim) findings.push({ check: 'title-claim', where, detail: claim });
+    }
     if (doc.kind === 'poster' && doc.poster) {
       const { boxes: pb, w, h } = posterBoxes(page, theme, doc.poster);
       for (const p of boxProblems(pb, w, h)) findings.push({ check: p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap', where, detail: p.detail });
@@ -129,5 +152,5 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       if (sizes.some((s) => s < theme.scale.min)) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
     }
   });
-  return { ok: findings.length === 0, findings, numbers };
+  return { ok: findings.every((f) => NON_BLOCKING.includes(f.check)), findings, numbers };
 }

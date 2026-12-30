@@ -72,6 +72,9 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
       return;
     case 'chart': {
       const type = block.kind === 'line' ? pptx.ChartType.line : block.kind === 'pie' ? pptx.ChartType.pie : pptx.ChartType.bar;
+      // One series is one colour; a second colour is for the point the title is about, not the series.
+      const single = block.series.length === 1 && block.kind !== 'pie';
+      const axisSize = Math.max(12, theme.scale.caption);
       slide.addChart(type, chartData(block), {
         x: box.x,
         y: box.y,
@@ -85,14 +88,18 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
         showLegend: block.series.length > 1 || block.kind === 'pie',
         legendFontFace: theme.fonts.body,
         legendFontSize: theme.scale.caption,
-        catAxisLabelFontSize: theme.scale.caption,
+        catAxisLabelFontSize: axisSize,
         catAxisLabelColor: hex(theme.colors.muted),
-        valAxisLabelFontSize: theme.scale.caption,
+        valAxisLabelFontSize: axisSize,
+        // Bars that carry their values need no gridlines; a chart without value labels keeps light ones.
+        valGridLine: single ? { style: 'none' } : { color: hex(theme.colors.rule), size: 0.5 },
+        catGridLine: { style: 'none' },
+        showValue: single,
         valAxisLabelColor: hex(theme.colors.muted),
         valAxisLabelFormatCode: '#,##0',
         catAxisLabelFontFace: theme.fonts.body,
         valAxisLabelFontFace: theme.fonts.body,
-        chartColors: [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
+        chartColors: single ? [hex(theme.colors.accent)] : [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
         barDir: 'col',
         dataLabelFontSize: theme.scale.caption,
       });

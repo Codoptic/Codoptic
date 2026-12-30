@@ -19,13 +19,17 @@ export type Block =
 
 export type SlideLayout =
   | 'title' | 'section' | 'statement' | 'content' | 'two-column' | 'picture-text' | 'stat' | 'three-figures'
-  | 'comparison' | 'timeline' | 'process' | 'table' | 'chart' | 'quote' | 'closing';
+  | 'comparison' | 'timeline' | 'process' | 'table' | 'chart' | 'quote' | 'closing' | 'points';
 
 export interface Page {
   layout?: SlideLayout;
   title?: string;
   blocks: Block[];
   notes?: string;
+  /** A source line for the footer. */
+  source?: string;
+  /** Starts a new Word page. Word sections otherwise run on. */
+  newPage?: boolean;
 }
 
 export type ColumnFormat = 'text' | 'number' | 'currency' | 'percent';
