@@ -92,9 +92,19 @@ export function positionOps(board: string, elements: DesignElement[], prop: 'x' 
   return elements.map((el) => ({ op: 'style', board, id: el.id, set: propertySet(el.style, prop, value) }));
 }
 
+/**
+ * The offset to write so an element is drawn at `target`. Its drawn position already includes its offset, so the new offset
+ * is the old one moved by the difference. Used for X and Y, which show where the element is drawn.
+ */
+export function offsetForDrawn(offset: number, drawn: number, target: number): number {
+  return Math.round((offset + (target - drawn)) * 100) / 100;
+}
+
 /** The value the canvas draws for a property of one element, when the canvas reports it. Quiet text for a placeholder. */
-export function drawnValue(box: { w: number; h: number; size?: number; colour?: string; font?: string; behind?: string } | undefined, prop: string): string | undefined {
+export function drawnValue(box: { x?: number; y?: number; w: number; h: number; size?: number; colour?: string; font?: string; behind?: string } | undefined, prop: string): string | undefined {
   if (!box) return undefined;
+  if (prop === 'x' && box.x !== undefined) return `${Math.round(box.x)}px`;
+  if (prop === 'y' && box.y !== undefined) return `${Math.round(box.y)}px`;
   if (prop === 'width') return `${Math.round(box.w)}px`;
   if (prop === 'height') return `${Math.round(box.h)}px`;
   if (prop === 'font-size' && box.size !== undefined) return `${Math.round(box.size * 100) / 100}px`;

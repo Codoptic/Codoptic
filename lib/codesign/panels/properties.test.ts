@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignElement, Token } from '@/lib/codesign/types';
 import {
   adjustNumber,
+  offsetForDrawn,
   colourHex,
   fieldValue,
   parseNumber,
@@ -128,5 +129,18 @@ describe('kindOf', () => {
     expect(kindOf([el('div', { display: 'grid' })])).toMatchObject({ container: true, grid: true, flex: false });
     expect(kindOf([el('img')])).toMatchObject({ picture: true });
     expect(kindOf([el('a')])).toMatchObject({ link: true, words: true });
+  });
+});
+
+describe('X and Y as the drawn position', () => {
+  it('shows the position the canvas draws, in pixels, rounded', () => {
+    expect(drawnValue({ x: 120.4, y: 40, w: 10, h: 10 }, 'x')).toBe('120px');
+    expect(drawnValue({ x: 120.4, y: 40.6, w: 10, h: 10 }, 'y')).toBe('41px');
+  });
+
+  it('turns a typed position into the offset to write, from where the element is drawn now', () => {
+    // Drawn at 120 with an offset of 10 (so 110 before the offset): typing 150 writes an offset of 40.
+    expect(offsetForDrawn(10, 120, 150)).toBe(40);
+    expect(offsetForDrawn(0, 120, 120)).toBe(0);
   });
 });

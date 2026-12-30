@@ -159,4 +159,21 @@ describe('PropertiesPanel', () => {
     expect(host.querySelector('section[aria-label="Picture"]')).toBeNull();
     expect(host.querySelector('section[aria-label="Link"]')).toBeNull();
   });
+
+  it('shows X and Y once, with the drawn position as the value, and moves the element to the typed position', () => {
+    const { design, board, children } = landing();
+    const target = children[0]!;
+    const measured = { [board]: { [target.id]: { x: 120, y: 40, w: 200, h: 50, scrollW: 0, scrollH: 0 } } };
+    const apply = vi.fn();
+    act(() => root.render(<PropertiesPanel design={design} designId="abcdef0123456789" selection={{ board, ids: [target.id] }} measured={measured} apply={apply} />));
+    expect(field('prop-x').value).toBe('120px');
+    expect(field('prop-y').value).toBe('40px');
+    // One label and no letter inside the box.
+    expect(field('prop-x').parentElement!.querySelector('span')).toBeNull();
+    typeInto(field('prop-x'), '150');
+    key(field('prop-x'), 'Enter');
+    const [ops] = apply.mock.calls[0] as unknown as [DesignOp[]];
+    expect(ops[0]!.op).toBe('style');
+    expect((ops[0] as { set: Record<string, string> }).set.transform).toContain('translate(30px');
+  });
 });

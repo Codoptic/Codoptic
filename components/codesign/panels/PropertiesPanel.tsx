@@ -10,7 +10,7 @@ import type { BoxReport } from '@/lib/codesign/preview';
 import type { Board, Design, DesignElement, DesignOp, Token } from '@/lib/codesign/types';
 import { findElement } from '@/components/codesign/editor/elements';
 import { layerName } from '@/lib/codesign/panels/layers';
-import { drawnValue, fieldValue, kindOf, positionOf, positionOps, styleOps, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
+import { drawnValue, fieldValue, kindOf, offsetForDrawn, parseNumber, positionOf, positionOps, styleOps, tokensFor, type FieldValue } from '@/lib/codesign/panels/properties';
 import { ChoiceField, ColourField, NumberField, TextField, CONTROL } from './fields';
 
 export interface Selection {
@@ -107,6 +107,13 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
   const write = (prop: string, css: string, merge?: string) => {
     const name = LABEL_OF[prop] ?? prop;
     if (prop === 'x' || prop === 'y') {
+      const at = drawnAt(prop);
+      if (at !== undefined) {
+        const target = parseNumber(css)?.n ?? 0;
+        const offset = positionOf(elements[0]!)[prop];
+        apply(positionOps(board.id, elements, prop, `${offsetForDrawn(offset, at, target)}px`), `Changed ${name.toLowerCase()}`, merge);
+        return;
+      }
       apply(positionOps(board.id, elements, prop, css), `Changed ${name.toLowerCase()}`, merge);
       return;
     }
@@ -115,7 +122,13 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
   const attr = (name: string, value: string, label: string, merge?: string) => {
     apply(elements.map((e) => ({ op: 'attrs' as const, board: board.id, id: e.id, set: { [name]: value } })), `Changed the ${label.toLowerCase()}`, merge);
   };
-  const field = (prop: string) => ({ value: readField(elements, prop), disabled: locked, drawn: drawn(prop) });
+  // X and Y show where one element is drawn, so the number is the real position. A typed position is written as the offset that lands there.
+  const drawnAt = (prop: 'x' | 'y') => (elements.length === 1 && box ? Math.round(prop === 'x' ? box.x : box.y) : undefined);
+  const field = (prop: string) => {
+    const at = prop === 'x' || prop === 'y' ? drawnAt(prop) : undefined;
+    const value: FieldValue = at !== undefined ? { state: 'same', value: `${at}px` } : readField(elements, prop);
+    return { value, disabled: locked, drawn: drawn(prop) };
+  };
   const numberOf = (prop: string, opts: { min?: number; tokens?: Token[]; scale?: number; unit?: string; max?: number } = {}) => ({
     ...field(prop),
     onChange: (v: string, m?: string) => write(prop, v, m),
@@ -135,10 +148,10 @@ export function PropertiesPanel({ design, designId, selection, measured, apply }
 
       <Group title="Position and size">
         <div className="grid grid-cols-4 gap-1">
-          <NumberField id="prop-x" label="X" letter="X" {...numberOf('x')} unit="px" />
-          <NumberField id="prop-y" label="Y" letter="Y" {...numberOf('y')} unit="px" />
-          <NumberField id="prop-w" label="Width" letter="W" {...numberOf('width', { min: 0 })} />
-          <NumberField id="prop-h" label="Height" letter="H" {...numberOf('height', { min: 0 })} />
+          <NumberField id="prop-x" label="X" {...numberOf('x')} unit="px" />
+          <NumberField id="prop-y" label="Y" {...numberOf('y')} unit="px" />
+          <NumberField id="prop-w" label="Width" {...numberOf('width', { min: 0 })} />
+          <NumberField id="prop-h" label="Height" {...numberOf('height', { min: 0 })} />
         </div>
       </Group>
 
