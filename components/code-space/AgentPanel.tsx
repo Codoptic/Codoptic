@@ -320,7 +320,7 @@ function renderMessageLink(children: React.ReactNode, href = '', onOpen?: (menti
   );
 }
 
-const COMPACT_MARKDOWN_COMPONENTS = {
+export const COMPACT_MARKDOWN_COMPONENTS = {
   h1: ({ children }: { children?: React.ReactNode }) => (
     <h1 className="mb-2 mt-1 text-[15px] font-semibold leading-6 text-inherit">{children}</h1>
   ),
@@ -348,11 +348,15 @@ const COMPACT_MARKDOWN_COMPONENTS = {
       {children}
     </pre>
   ),
-  code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="rounded border border-ink-700 bg-ink-950 px-1 py-0.5 [overflow-wrap:anywhere] font-mono text-[0.92em] text-accent">
-      {children}
-    </code>
-  ),
+  // A fenced block's code has a language class and sits in the block's own box: only words in a line get the small inline box.
+  code: ({ children, className }: { children?: React.ReactNode; className?: string }) =>
+    className ? (
+      <code className={`${className} font-mono`}>{children}</code>
+    ) : (
+      <code className="rounded border border-ink-700 bg-ink-950 px-1 py-0.5 [overflow-wrap:anywhere] font-mono text-[0.92em] text-accent">
+        {children}
+      </code>
+    ),
 };
 
 const PATCH_WORD: Record<string, string> = { applied: 'Applied', pending: 'Waiting', failed: 'Not applied', rejected: 'Undone' };
