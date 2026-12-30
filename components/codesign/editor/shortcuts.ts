@@ -1,0 +1,53 @@
+/** Maps a key press to a canvas action. Pure, so the shortcut table is tested without a browser. */
+export type CanvasAction = 'undo' | 'redo' | 'fit' | 'actual' | 'zoom-in' | 'zoom-out' | 'pan-hold';
+
+export interface KeyInput {
+  key: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+  /** True while a text field, editable area or select has focus: its own keys win. */
+  inField: boolean;
+}
+
+export function actionFor(e: KeyInput): CanvasAction | null {
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && (e.key === 'z' || e.key === 'Z') && !e.inField) return e.shiftKey ? 'redo' : 'undo';
+  if (e.inField || e.altKey) return null;
+  if (e.key === ' ') return 'pan-hold';
+  if (e.key === '!' || (e.shiftKey && e.key === '1')) return 'fit';
+  if (e.key === ')' || (e.shiftKey && e.key === '0')) return 'actual';
+  if (e.key === '+' || e.key === '=') return 'zoom-in';
+  if (e.key === '-' || e.key === '_') return 'zoom-out';
+  return null;
+}
+
+export type EditAction = 'delete' | 'duplicate' | 'copy' | 'paste';
+
+/** Edits of the selection. Backspace and Delete are left to text fields. */
+export function editActionFor(e: KeyInput): EditAction | null {
+  const mod = e.metaKey || e.ctrlKey;
+  if ((e.key === 'Backspace' || e.key === 'Delete') && !e.inField && !mod) return 'delete';
+  if (e.inField || e.altKey) return null;
+  if (mod && (e.key === 'd' || e.key === 'D')) return 'duplicate';
+  if (mod && (e.key === 'c' || e.key === 'C')) return 'copy';
+  if (mod && (e.key === 'v' || e.key === 'V')) return 'paste';
+  return null;
+}
+
+/** Cmd or Ctrl with A selects everything on the board in focus (or every board when none is chosen). */
+export function selectAllFor(e: KeyInput): boolean {
+  return (e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A') && !e.inField;
+}
+
+/** An arrow key nudges the selection: one pixel, or ten with Shift. */
+export function nudgeFor(e: KeyInput): { dx: number; dy: number } | null {
+  if (e.inField || e.altKey || e.metaKey || e.ctrlKey) return null;
+  const step = e.shiftKey ? 10 : 1;
+  if (e.key === 'ArrowLeft') return { dx: -step, dy: 0 };
+  if (e.key === 'ArrowRight') return { dx: step, dy: 0 };
+  if (e.key === 'ArrowUp') return { dx: 0, dy: -step };
+  if (e.key === 'ArrowDown') return { dx: 0, dy: step };
+  return null;
+}

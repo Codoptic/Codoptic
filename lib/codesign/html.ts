@@ -525,6 +525,8 @@ export function writeHtml(root: DesignElement, options: WriteOptions = {}): stri
       }
       attrs.push(`${name}="${escapeAttr(value)}"`);
     }
+    // A hidden element is marked so the preview and the exports leave it out. The rule for it comes first in the markup.
+    if (el.hidden) attrs.push('hidden');
     const open = `<${el.tag}${attrs.length ? ` ${attrs.join(' ')}` : ''}>`;
     if (VOID_OUT.has(el.tag) && el.children.length === 0) return open;
     if (el.children.length === 0) return `${open}</${el.tag}>`;
@@ -535,7 +537,13 @@ export function writeHtml(root: DesignElement, options: WriteOptions = {}): stri
     const inner = el.children.map((c) => ('tag' in c ? write(c, depth + 1) : escapeText(c.text))).join('');
     return `${open}${inner}</${el.tag}>`;
   };
-  return write(root, 0);
+  const body = write(root, 0);
+  // An author style such as display: flex would beat the browser's own rule for the hidden attribute, so the rule is written.
+  return hasHidden(root) ? `<style>[hidden]{display:none !important}</style>${body}` : body;
+}
+
+function hasHidden(el: DesignElement): boolean {
+  return Boolean(el.hidden) || el.children.some((c) => 'tag' in c && hasHidden(c));
 }
 
 /** The fields the HTML does not carry, for a caller that wants to keep them on a rewrite. */

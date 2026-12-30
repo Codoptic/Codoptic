@@ -132,7 +132,7 @@ export function previewDocument(design: Design, boardId: string, options: Previe
     '<html lang="en"><head><meta charset="utf-8">',
     `<meta http-equiv="Content-Security-Policy" content="${PREVIEW_CSP}">`,
     '<meta name="referrer" content="no-referrer">',
-    `<style>${faces.length ? `${faces.join(' ')} ` : ''}:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
+    `<style>${faces.length ? `${faces.join(' ')} ` : ''}:root { ${[tokens, ...vars].join(' ')} } html, body { margin: 0; background: var(--colour-paper, #ffffff); } [hidden] { display: none !important; } img[data-asset]:not([src]) { background: #eef0f4; }</style>`,
     '</head><body>',
     `<main data-board="${board.id}">${html}</main>`,
     `<script type="application/json" id="cdx-play">${safeJson(data)}</script>`,
