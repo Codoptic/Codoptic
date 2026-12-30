@@ -36,3 +36,13 @@ describe('make_document asks the same as create_files at each autonomy level', (
     expect(blockedByMode('read_document', 'ask')).toBeNull();
   });
 });
+
+describe('check changes nothing, so it does not ask for approval', () => {
+  it('asks for make_document to make or change a file, but not to check one', async () => {
+    const { needsApproval } = await import('../toolExecutor');
+    expect(needsApproval('make_document', { action: 'check', document: {} }, 'approval_required')).toBe(false);
+    expect(needsApproval('make_document', { action: 'create', name: 'A.docx' }, 'approval_required')).toBe(true);
+    expect(needsApproval('make_document', { action: 'edit', path: 'A.docx' }, 'approval_required')).toBe(true);
+    expect(needsApproval('create_files', { files: [] }, 'approval_required')).toBe(true);
+  });
+});
