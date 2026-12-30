@@ -123,7 +123,9 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
 
   const fontValue = fieldValue([element], 'font-family');
   const fontNow = fontValue.state === 'same' ? fontValue.value : '';
-  const fontShown = fontLabel(fontNow, tokens);
+  // An unset font shows the face the board draws, in normal ink: a grey placeholder read as an empty field.
+  const fontWords = fontNow || drawn('font-family') || '';
+  const fontShown = fontLabel(fontWords, tokens);
   const colourNow = fieldValue([element], 'color');
   const swatch = colourNow.state === 'same' ? colourNow.value : drawn('color') ?? 'currentColor';
 
@@ -175,9 +177,9 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
             data-bar-item
             aria-label="Font"
             className={`${FIELD} w-32`}
-            style={{ fontFamily: faceOf(fontDraft ?? fontNow, tokens) }}
+            style={{ fontFamily: faceOf(fontDraft ?? fontWords, tokens), width: dock ? 80 : 128 }}
             value={fontDraft ?? fontShown}
-            placeholder={drawn('font-family') ?? 'Font'}
+            placeholder="Font"
             list="text-bar-fonts"
             onChange={(e) => setFontDraft(e.target.value)}
             onBlur={() => {
@@ -204,9 +206,9 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
           data-bar-item
           aria-label="Size"
           inputMode="decimal"
-          className={`${FIELD} w-12 text-center tabular-nums`}
-          value={sizeDraft ?? (sizeNow.state === 'same' ? (tokenNameOf(sizeNow.value) ?? String(parseNumber(sizeNow.value)?.n ?? sizeNow.value)) : '')}
-          placeholder={drawn('font-size') ?? ''}
+          className={`${FIELD} w-12 shrink-0 text-center tabular-nums`}
+          value={sizeDraft ?? (sizeNow.state === 'same' ? (tokenNameOf(sizeNow.value) ?? String(parseNumber(sizeNow.value)?.n ?? sizeNow.value)) : String(parseNumber(drawn('font-size') ?? '')?.n ?? ''))}
+          placeholder="Size"
           onChange={(e) => setSizeDraft(e.target.value)}
           onBlur={() => {
             if (sizeDraft !== null) commitSize(sizeDraft);
