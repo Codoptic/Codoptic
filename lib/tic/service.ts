@@ -26,6 +26,7 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
+import { tidyTools } from './tidy/tools';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
@@ -113,7 +114,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...(await serverTools())],
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...tidyTools(), ...(await serverTools())],
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),

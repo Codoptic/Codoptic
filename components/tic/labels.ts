@@ -6,6 +6,7 @@ import { ROUTINE_FAILURE_LIMIT, type AuditRow, type Routine, type RoutineChannel
 export const KIND_WORDS: Record<ActionKind, string> = {
   send: 'Send',
   delete: 'Delete',
+  move: 'Move',
   buy: 'Buy',
   share: 'Share',
   reach: 'Open',
@@ -21,6 +22,7 @@ export const KIND_WORDS: Record<ActionKind, string> = {
 export const APPROVE_WORDS: Record<ActionKind, string> = {
   send: 'Yes, send it',
   delete: 'Yes, delete it',
+  move: 'Yes, move them',
   buy: 'Yes, buy it',
   share: 'Yes, share it',
   reach: 'Yes, open it',

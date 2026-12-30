@@ -1,0 +1,114 @@
+/**
+ * The tidy tools Tic is given. Planning changes nothing. Applying a plan needs one yes for the whole plan, shown as a list
+ * (`assess` and `detail`), and then runs without asking again. Undo puts the last tidy-up back, checking each file first.
+ */
+import os from 'node:os';
+import type { ToolSpec } from '@/lib/agent/providers/types';
+import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { applyPlan, undoRun, UNDO_DAYS } from './apply';
+import { loadPlan, savePlan } from './journal';
+import { planDetail, type Plan } from './plan';
+import { planFolder } from './planFolder';
+import { resolveFolder } from './scan';
+
+export interface TidyDeps {
+  /** The home folder: refused as a whole, and the base for plain names such as Downloads. */
+  home?: string;
+  now?: () => number;
+}
+
+const failed = (message: string): ToolOutcome => ({ text: message, failed: true, private: true });
+const problem = (error: unknown): ToolOutcome => failed(error instanceof Error ? error.message : 'The tidy-up failed.');
+const prop = (description: string) => ({ type: 'string', description });
+
+/** The short plan the person reads before the yes: counts and the first examples of each group. */
+function previewOf(plan: Plan): string {
+  const lines = plan.summary.split('\n').slice(0, 8);
+  return [...lines, `Nothing is deleted or overwritten. Undo works for ${UNDO_DAYS} days.`].join('\n');
+}
+
+export function tidyTools(deps: TidyDeps = {}): TicTool[] {
+  const home = deps.home ?? os.homedir();
+  const now = deps.now ?? (() => Date.now());
+
+  const planSpec: ToolSpec = {
+    name: 'tidy_plan',
+    description: 'Look at a folder the person names, such as Downloads, and plan a tidy-up: groups, moves, duplicates, renames and what is left alone. Changes nothing. Show the plan, then apply it with tidy_apply only after a yes.',
+    inputSchema: object({
+      folder: prop('The folder: Downloads, Desktop, Documents, or a path inside the home folder.'),
+      leave_out: { type: 'array', items: { type: 'string' }, description: 'Optional. Groups to leave as they are, such as "Photos".' },
+    }, ['folder']),
+  };
+  const plan: TicTool = {
+    spec: planSpec,
+    describe: (input) => ({ kind: 'read', target: text(input.folder), preview: `Look at ${text(input.folder)} and plan a tidy-up.` }),
+    async run(input) {
+      const resolved = resolveFolder(text(input.folder), home);
+      if ('error' in resolved) return failed(resolved.error);
+      try {
+        const leaveOut = Array.isArray(input.leave_out) ? input.leave_out.map((item) => text(item, 40)).filter(Boolean) : text(input.leave_out, 40) ? [text(input.leave_out, 40)] : [];
+        const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut });
+        await savePlan(made);
+        return { text: `${made.summary}\n\nPlan ${made.id}. Show it to the person; apply it with tidy_apply only after a yes.`, private: true };
+      } catch (error) {
+        return problem(error);
+      }
+    },
+  };
+
+  const applySpec: ToolSpec = {
+    name: 'tidy_apply',
+    description: 'Apply a tidy plan the person said yes to, by its id. Moves and renames only. Files that changed since the plan are left as they are and named.',
+    inputSchema: object({ plan: prop('The plan id from tidy_plan, eight letters and numbers.') }, ['plan']),
+  };
+  const apply: TicTool = {
+    spec: applySpec,
+    describe: (input) => ({ kind: 'move', target: text(input.plan), preview: 'Apply the tidy plan.' }),
+    async assess(input): Promise<ToolAction> {
+      const found = await loadPlan(text(input.plan, 16));
+      if (!found) return { kind: 'move', preview: 'No tidy plan with that id.' };
+      return { kind: 'move', target: found.root, preview: previewOf(found) };
+    },
+    async detail(input) {
+      const found = await loadPlan(text(input.plan, 16));
+      return found ? planDetail(found, 60) : undefined;
+    },
+    async run(input) {
+      const id = text(input.plan, 16);
+      if (!(await loadPlan(id))) return failed('No tidy plan with that id. Plan the folder again.');
+      try {
+        const report = await applyPlan(id, { now: now() });
+        const left = report.skipped.length
+          ? ` Left as they were: ${report.skipped.slice(0, 10).map((item) => `"${item.name}" (${item.why})`).join('; ')}${report.skipped.length > 10 ? `; and ${report.skipped.length - 10} more` : ''}.`
+          : '';
+        return { text: `Moved ${report.moved} files.${left} Say "undo that" to put them back.`, private: true };
+      } catch (error) {
+        return problem(error);
+      }
+    },
+  };
+
+  const undoSpec: ToolSpec = {
+    name: 'tidy_undo',
+    description: `Put back the last tidy-up, or the one named. Files changed since, or whose old place is taken, stay where they are and are named. Works for ${UNDO_DAYS} days.`,
+    inputSchema: object({ run: prop('Optional. The tidy-up to put back. Leave out for the last one.') }),
+  };
+  const undo: TicTool = {
+    spec: undoSpec,
+    describe: () => ({ kind: 'change', preview: 'Put the last tidy-up back.' }),
+    async run(input) {
+      const runId = text(input.run, 40) || undefined;
+      try {
+        const report = await undoRun(runId, { now: now() });
+        const kept = report.kept.length
+          ? ` Left where they are: ${report.kept.slice(0, 10).map((item) => `"${item.name}" (${item.why})`).join('; ')}.`
+          : '';
+        return { text: `Put back ${report.restored} files.${kept}`, private: true, failed: false };
+      } catch (error) {
+        return problem(error);
+      }
+    },
+  };
+
+  return [plan, apply, undo];
+}

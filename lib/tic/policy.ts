@@ -26,6 +26,8 @@ export type ActionKind =
   /** Gives someone else access. */
   | 'share'
   | 'delete'
+  /** Moves or renames many of the person's own files in one go. Always asks for one yes on the whole plan: no rule can lift it. */
+  | 'move'
   | 'buy'
   /** Money transfers, trades, security settings, typing a password, card or ID number. */
   | 'never';
@@ -98,6 +100,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   }
   if (kind === 'remember') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check what Tic is about to remember.`) : ALLOW;
   if (kind === 'routine') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check this routine before it runs by itself.`) : ALLOW;
+  if (kind === 'move') return ask('This moves or renames your files.');
   if (kind === 'buy') return ask('This spends your money.');
   if (kind === 'delete') return ask('This deletes something.');
   // send and share
@@ -126,7 +129,7 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   const base = builtIn(action, thread, rules);
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
-  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
   return base;
 }
 

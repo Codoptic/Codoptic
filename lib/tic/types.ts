@@ -198,7 +198,7 @@ export interface PolicyRule {
 }
 
 /** Kinds a person may write a rule for: every kind but the built-in refusals. */
-export type RuleKind = Exclude<ActionKind, 'never'>;
+export type RuleKind = Exclude<ActionKind, 'never' | 'move'>;
 
 /** Most rules a person may keep. */
 export const POLICY_MAX = 50;
