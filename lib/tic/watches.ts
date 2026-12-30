@@ -131,7 +131,9 @@ function checkSource(source: WatchSource): WatchSource {
     assertPublicUrl(source.url);
     const label = source.label.trim().slice(0, 120);
     if (!label) throw new Error('Give the words that come before the number, such as “Price”.');
-    return { kind: 'number', url: source.url.trim().slice(0, 2_000), label };
+    const below = typeof source.below === 'number' && Number.isFinite(source.below) ? source.below : undefined;
+    const above = typeof source.above === 'number' && Number.isFinite(source.above) ? source.above : undefined;
+    return { kind: 'number', url: source.url.trim().slice(0, 2_000), label, ...(below !== undefined ? { below } : {}), ...(above !== undefined ? { above } : {}) };
   }
   if (source.kind === 'folder') {
     if (!path.isAbsolute(source.path)) throw new Error('Give the folder’s full path.');
@@ -250,7 +252,7 @@ export async function checkWatch(ticId: string, watch: Watch, deps: WatchDeps, n
 /** Mail and whole-page sources here; the other sources are in watchSources.ts. */
 async function checkAnySource(ticId: string, watch: Watch, deps: WatchDeps, now: number): Promise<Check> {
   if (watch.source.kind === 'mail') return checkMail(ticId, watch, watch.source, deps, now);
-  const other = await checkOtherSource(ticId, watch, { fetchPage: deps.fetchPage, calendar: deps.calendar });
+  const other = await checkOtherSource(ticId, watch, { fetchPage: deps.fetchPage, calendar: deps.calendar }, now);
   if (other) return other;
   return checkPage(watch, watch.source as Extract<WatchSource, { kind: 'page' }>, deps);
 }
@@ -385,14 +387,22 @@ export function liveWatchDeps(wake: WatchDeps['wake'], options: { home?: string 
     },
     calendar: async (ticId, days) => {
       const settings = await readSettings(ticId);
-      const tool = appleTools(settings.apple?.on === true).find((item) => item.spec.name === 'calendar_events');
-      if (!tool) throw new Error('Mac Calendar is not connected, so this watch cannot look.');
+      // Mac Calendar and Google Calendar, whichever is turned on. Each line is one event as its tool wrote it.
+      const tools = [
+        ...(settings.apple?.on === true ? appleTools(true).filter((item) => item.spec.name === 'calendar_events') : []),
+        ...(settings.google?.on === true ? googleTools(true).filter((item) => item.spec.name === 'gcal_events') : []),
+      ];
+      if (!tools.length) throw new Error('No calendar is connected, so this watch cannot look.');
       const from = new Date();
       const to = new Date(from.getTime() + days * 24 * HOUR);
-      const outcome: ToolOutcome = await tool.run({ from: from.toISOString(), to: to.toISOString() }, { ticId, via: 'routine' });
-      if (outcome.failed) throw new Error(outcome.text);
-      // One line per event, as the tool wrote it; the watch only compares these lines, it never acts on them.
-      return outcome.text.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2));
+      const lines: string[] = [];
+      for (const tool of tools) {
+        const outcome: ToolOutcome = await tool.run({ from: from.toISOString(), to: to.toISOString() }, { ticId, via: 'routine' });
+        if (outcome.failed) throw new Error(outcome.text);
+        // The watch only compares these lines, it never acts on them.
+        lines.push(...outcome.text.split('\n').filter((line) => line.startsWith('- ')).map((line) => line.slice(2)));
+      }
+      return lines;
     },
     mail: async (ticId, account, query) => {
       const settings = await readSettings(ticId);
@@ -451,6 +461,8 @@ export function watchTools(): TicTool[] {
         part_from: { type: 'string', description: 'For a page: the words where the part to watch starts.' },
         part_to: { type: 'string', description: 'For a page: the words where the part to watch ends.' },
         label: { type: 'string', description: 'For a number: the words before it on the page, such as “Price”.' },
+        below: { type: 'number', description: 'For a number: tell me when it goes below this.' },
+        above: { type: 'number', description: 'For a number: tell me when it goes above this.' },
         path: { type: 'string', description: 'For a folder: the full path, or Downloads, Desktop or Documents.' },
         groups: { type: 'array', items: { type: 'string' }, maxItems: 12, description: 'For a folder: only these kinds of file, such as "Invoices and receipts".' },
         days: { type: 'integer', minimum: 1, maximum: 60, description: 'For calendar: how many days ahead to watch.' },
@@ -477,7 +489,7 @@ export function watchTools(): TicTool[] {
           // Only an address the person gave: a link found by search or read on a page is not enough.
           if (!(await typedAddresses(context.ticId)).has(asAddress(url))) return fail('Ask the person for the page address first. Tic only watches an address they have typed.');
           source = input.kind === 'number'
-            ? { kind: 'number', url, label: text(input.label, 120) }
+            ? { kind: 'number', url, label: text(input.label, 120), ...(typeof input.below === 'number' ? { below: input.below } : {}), ...(typeof input.above === 'number' ? { above: input.above } : {}) }
             : { kind: 'page', url, partFrom: text(input.part_from, 200) || undefined, partTo: text(input.part_to, 200) || undefined };
         } else if (input.kind === 'folder') {
           const resolved = resolveFolder(text(input.path, 400));

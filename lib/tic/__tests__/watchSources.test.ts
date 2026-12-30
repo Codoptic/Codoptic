@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createWatch, listWatches, runWatches, type WatchDeps } from '../watches';
-import { describeSource, numberAfter, parseNumber } from '../watchSources';
+import { decimalFor, describeSource, numberAfter, parseNumber } from '../watchSources';
 import type { WatchNotice } from '../watches';
 
 const TIC = 'tic_watch_src';
@@ -79,7 +79,7 @@ describe('a price or number on a page', () => {
     state.page = 'Price $1,349.00';
     await tick();
     expect(state.wakes).toHaveLength(1);
-    expect(state.wakes[0]!.text).toMatch(/Price changed from 1299 to \$1,349\.00/);
+    expect(state.wakes[0]!.text).toMatch(/Price changed from \$1,299\.00 to \$1,349\.00/);
     await tick();
     expect(state.wakes).toHaveLength(1);
   });
@@ -115,7 +115,7 @@ describe('a price or number on a page', () => {
     const [watch] = await listWatches(TIC);
     expect(watch!.failureTold).toBe(false);
     expect(watch!.failures).toBe(0);
-    expect(state.wakes.at(-1)!.text).toMatch(/changed from 1299 to \$1,400\.00/);
+    expect(state.wakes.at(-1)!.text).toMatch(/changed from \$1,299\.00 to \$1,400\.00/);
   });
 });
 
@@ -141,6 +141,8 @@ describe('a folder', () => {
     await writeFile(path.join(work, 'Invoice 4411.pdf'), 'bytes');
     await writeFile(path.join(work, 'holiday.jpg'), 'photo');
     await tick();
+    expect(state.wakes).toHaveLength(0);
+    await tick();
     expect(state.wakes).toHaveLength(1);
     expect(state.wakes[0]!.text).toMatch(/Invoice 4411\.pdf \(Invoices and receipts\)/);
     expect(state.wakes[0]!.text).not.toMatch(/holiday/);
@@ -156,12 +158,14 @@ describe('a folder', () => {
     await writeFile(path.join(work, 'empty.pdf'), '');
     await symlink(path.join(os.tmpdir(), 'elsewhere.pdf'), path.join(work, 'link.pdf')).catch(() => undefined);
     await tick();
+    await tick();
     expect(state.wakes).toHaveLength(1);
     const text = state.wakes[0]!.text;
     expect(text).toMatch(/a\.pdf/);
     expect(text).not.toMatch(/secret|empty\.pdf|link\.pdf/);
     await writeFile(path.join(work, 'a.pdf'), 'two, longer now');
     await utimes(path.join(work, 'a.pdf'), new Date(START + 5 * HOUR), new Date(START + 5 * HOUR));
+    await tick();
     await tick();
     expect(state.wakes).toHaveLength(2);
   });
@@ -171,6 +175,7 @@ describe('a folder', () => {
     await tick();
     const longName = `${'x'.repeat(150)} 👨‍👩‍👧 photo.jpg`;
     await writeFile(path.join(work, longName), 'p');
+    await tick();
     await tick();
     expect(state.wakes[0]!.text).toContain(longName);
   });
@@ -198,7 +203,7 @@ describe('calendar changes', () => {
     state.calendar = [state.calendar[0]!];
     await tick();
     expect(state.wakes).toHaveLength(2);
-    expect(state.wakes[1]!.text).toMatch(/no longer there/);
+    expect(state.wakes[1]!.text).toMatch(/Removed from the calendar: .*Standup/);
   });
 
   it('says plainly when Calendar cannot be read, after three failures', async () => {
@@ -231,7 +236,7 @@ describe('quiet hours and one message per change', () => {
     state.quiet = false;
     await tick();
     expect(state.wakes).toHaveLength(1);
-    expect(state.wakes[0]!.text).toMatch(/changed from 1299 to \$1,000\.00/);
+    expect(state.wakes[0]!.text).toMatch(/changed from \$1,299\.00 to \$1,000\.00/);
   });
 });
 
@@ -257,5 +262,126 @@ describe('add_watch through the tool', () => {
     expect(home.failed).toBe(true);
     const calendar = await add.run({ title: 'Cal', kind: 'calendar', days: 7 }, { ticId: TIC, via: 'phone' });
     expect(calendar.text).toMatch(/Mac Calendar is not turned on/);
+  });
+});
+
+describe('a bigger folder: every file is remembered', () => {
+  it('reports only the one new file in a folder of 3,000, and nothing again after', async () => {
+    const big = path.join(work, 'Big');
+    await mkdir(big);
+    for (let start = 0; start < 3_000; start += 300) {
+      await Promise.all(Array.from({ length: 300 }, (_, offset) => writeFile(path.join(big, `file-${start + offset}.txt`), `n${start + offset}`)));
+    }
+    await createWatch(TIC, { title: 'Big', source: { kind: 'folder', path: big } }, START);
+    await tick();
+    await writeFile(path.join(big, 'new-arrival.pdf'), 'new');
+    await tick();
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/new-arrival\.pdf/);
+    expect(state.wakes[0]!.text).not.toMatch(/file-\d+\.txt/);
+    const started = Date.now();
+    await tick();
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 120_000);
+
+  it('reports a download once: a file still growing waits until its size and time are steady', async () => {
+    await createWatch(TIC, { title: 'Downloads', source: { kind: 'folder', path: work } }, START);
+    await tick();
+    await writeFile(path.join(work, 'movie.mp4'), 'part one');
+    await tick();
+    expect(state.wakes).toHaveLength(0);
+    await writeFile(path.join(work, 'movie.mp4'), 'part one and two, still going');
+    await tick();
+    expect(state.wakes).toHaveLength(0);
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/movie\.mp4/);
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+  });
+});
+
+describe('the decimal mark of a price', () => {
+  it('reads "$1.899" as one dollar and ninety-nine tenths of a cent, not as 1899, and shows both values as the page writes them', async () => {
+    state.page = 'Unleaded $1.899 per litre';
+    expect(parseNumber('$1.899')).toBe(1.899);
+    await createWatch(TIC, { title: 'Fuel', source: { kind: 'number', url: 'https://fuel.example/prices', label: 'Unleaded' } }, START);
+    await tick();
+    state.page = 'Unleaded $1.949 per litre';
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/Unleaded changed from \$1\.899 to \$1\.949/);
+  });
+
+  it('decides from the page’s other prices when they use a comma', () => {
+    expect(decimalFor('Coffee 4,50 Tea 3,80 Fuel 1.899', '1.899')).toBe(',');
+    expect(parseNumber('1.899', decimalFor('Coffee 4,50 Tea 3,80 Fuel 1.899', '1.899'))).toBe(1899);
+  });
+
+  it('keeps the mark it chose at the first reading, even when a later page writes it another way', async () => {
+    state.page = 'Unleaded $1.899';
+    await createWatch(TIC, { title: 'Fuel', source: { kind: 'number', url: 'https://fuel.example/prices', label: 'Unleaded' } }, START);
+    await tick();
+    const [watch] = await listWatches(TIC);
+    expect(watch!.decimal).toBe('.');
+    state.page = 'Unleaded $1,949';
+    await tick();
+    expect(state.wakes[0]!.text).toMatch(/changed from \$1\.899 to \$1,949/);
+  });
+
+  it('tells you once when it goes below a limit, and again only after it has gone back above and below', async () => {
+    state.page = 'Unleaded $1.899';
+    await createWatch(TIC, { title: 'Fuel low', source: { kind: 'number', url: 'https://fuel.example/prices', label: 'Unleaded', below: 1.85 } }, START);
+    await tick();
+    state.page = 'Unleaded $1.849';
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/Unleaded is now \$1\.849 on .*below 1\.85\. It was \$1\.899\./);
+    state.page = 'Unleaded $1.829';
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    state.page = 'Unleaded $1.9';
+    await tick();
+    state.page = 'Unleaded $1.84';
+    await tick();
+    expect(state.wakes).toHaveLength(2);
+  });
+
+  it('tells you when it goes above a limit', async () => {
+    state.page = 'Unleaded $1.899';
+    await createWatch(TIC, { title: 'Fuel high', source: { kind: 'number', url: 'https://fuel.example/prices', label: 'Unleaded', above: 1.95 } }, START);
+    await tick();
+    state.page = 'Unleaded $1.97';
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/above 1\.95/);
+  });
+
+  it('says what the number watch will do, in one sentence', () => {
+    expect(describeSource({ kind: 'number', url: 'https://fuel.example/prices', label: 'Unleaded', below: 1.85 })).toMatch(/tell you when it goes below 1\.85/);
+  });
+});
+
+describe('a removed calendar event is named with its title and time', () => {
+  it('names the event and when it was', async () => {
+    await createWatch(TIC, { title: 'Calendar', source: { kind: 'calendar', days: 7 } }, START);
+    state.calendar = ['2027-01-05 10:00 to 11:00 · Design review (id A1, Work)'];
+    await tick();
+    state.calendar = [];
+    await tick();
+    expect(state.wakes).toHaveLength(1);
+    expect(state.wakes[0]!.text).toMatch(/Removed from the calendar: 2027-01-05 10:00 to 11:00 · Design review/);
+    expect(state.wakes[0]!.text).not.toMatch(/\(id A1/);
+  });
+});
+
+describe('a calendar watch looks at every calendar that is on', () => {
+  it('says so plainly when no calendar is connected', async () => {
+    const { liveWatchDeps } = await import('../watches');
+    const live = liveWatchDeps(async () => undefined, { home: work });
+    await expect(live.calendar!(TIC, 7)).rejects.toThrow(/No calendar is connected/);
   });
 });

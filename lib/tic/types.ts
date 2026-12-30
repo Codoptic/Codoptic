@@ -379,7 +379,7 @@ export type MailSource = { kind: 'mail'; account: 'gmail' | 'apple' | 'tic'; sen
 export type WatchSource =
   | MailSource
   | { kind: 'page'; url: string; partFrom?: string; partTo?: string }
-  | { kind: 'number'; url: string; label: string }
+  | { kind: 'number'; url: string; label: string; below?: number; above?: number }
   | { kind: 'folder'; path: string; groups?: string[] }
   | { kind: 'calendar'; days: number };
 
@@ -412,8 +412,15 @@ export interface Watch {
   held?: string[];
   /** Mail watches hold the person's mail, so a model that reads them must run on this Mac. */
   private?: boolean;
-  /** A number watch's value at the last check, as written on the page. */
+  /** A number watch's value at the last check, as the page writes it, and as a number. */
   lastValue?: string;
+  lastRaw?: string;
+  /** The decimal mark of a number watch, decided at its first reading and kept. */
+  decimal?: '.' | ',';
+  /** A folder watch: files seen but not yet steady, with the time each was first seen. */
+  pending?: Record<string, number>;
+  /** A calendar watch: the event lines at the last check, so a removed event can be named. */
+  snapshot?: string[];
   /** True once the person has been told about the current run of failures, so it is said once. */
   failureTold?: boolean;
 }
