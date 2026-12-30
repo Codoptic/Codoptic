@@ -1,0 +1,123 @@
+/**
+ * Checks run in code before a file is handed over. Each finding names the page or sheet and the element, so the agent
+ * can fix exactly that. Thresholds: contrast 4.5:1 for text, smallest text from the theme (never under 10 pt).
+ */
+import type { DocumentModel, Block } from './model';
+import { formulaProblem } from './model';
+import { pageBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout';
+import { themeFor, type Theme } from './themes';
+
+export interface Finding {
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title';
+  where: string;
+  detail: string;
+}
+
+export interface CheckReport {
+  ok: boolean;
+  findings: Finding[];
+  /** The numbers the checks used, so a person can see what passed. */
+  numbers: { minFontPt: number; worstContrast: number; pages: number; formulas: number; charts: number };
+}
+
+const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b/i;
+
+function channel(c: number): number {
+  const v = c / 255;
+  return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+}
+
+export function luminance(hex: string): number {
+  const h = hex.replace('#', '');
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
+}
+
+/** WCAG contrast ratio between two hex colours, from 1 to 21. */
+export function contrastRatio(a: string, b: string): number {
+  const la = luminance(a);
+  const lb = luminance(b);
+  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+}
+
+/** The theme's text pairs must each reach 4.5:1. Checked once per theme; a failing theme is a bug in the theme. */
+export function themeContrast(theme: Theme): { pair: string; ratio: number }[] {
+  const c = theme.colors;
+  return [
+    { pair: 'ink on page', ratio: contrastRatio(c.ink, c.page) },
+    { pair: 'muted on page', ratio: contrastRatio(c.muted, c.page) },
+    { pair: 'onAccent on accent', ratio: contrastRatio(c.onAccent, c.accent) },
+    { pair: 'ink on surface', ratio: contrastRatio(c.ink, c.surface) },
+  ];
+}
+
+function blockStrings(block: Block): string[] {
+  switch (block.type) {
+    case 'heading':
+    case 'text':
+    case 'quote':
+      return [block.text];
+    case 'bullets':
+      return block.items;
+    case 'table':
+      return [...block.header, ...block.rows.flatMap((r) => r.map(String))];
+    case 'chart':
+      return [block.title ?? '', ...block.categories, ...block.series.map((s) => s.name)];
+    case 'stat':
+      return [block.value, block.label];
+    case 'image':
+      return [block.alt];
+  }
+}
+
+export function checkDocument(doc: DocumentModel): CheckReport {
+  const theme = themeFor(doc.theme);
+  const findings: Finding[] = [];
+  let worst = Infinity;
+  for (const pair of themeContrast(theme)) {
+    worst = Math.min(worst, pair.ratio);
+    if (pair.ratio < 4.5) findings.push({ check: 'contrast', where: `theme ${theme.name}`, detail: `${pair.pair} is ${pair.ratio.toFixed(2)}:1, needs 4.5:1` });
+  }
+  const numbers = { minFontPt: Math.min(theme.scale.min, theme.scale.caption), worstContrast: worst, pages: 0, formulas: 0, charts: 0 };
+
+  if (doc.kind === 'sheet') {
+    doc.sheets?.forEach((sheet) => {
+      sheet.rows.forEach((row, r) =>
+        row.forEach((cell, c) => {
+          if (typeof cell === 'object') {
+            numbers.formulas++;
+            const problem = formulaProblem(cell.formula);
+            if (problem) findings.push({ check: 'formula', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: problem });
+          } else if (typeof cell === 'string' && PLACEHOLDER.test(cell))
+            findings.push({ check: 'placeholder', where: `${sheet.name} R${r + 1}C${c + 1}`, detail: 'sample or placeholder words' });
+        }),
+      );
+    });
+    return { ok: findings.length === 0, findings, numbers };
+  }
+
+  (doc.pages ?? []).forEach((page, i) => {
+    numbers.pages++;
+    const where = `page ${i + 1}`;
+    if (page.blocks.length === 0) findings.push({ check: 'empty-page', where, detail: 'no content' });
+    if (page.title === '') findings.push({ check: 'empty-title', where, detail: 'title is empty' });
+    page.blocks.forEach((b) => {
+      if (b.type === 'chart') numbers.charts++;
+      for (const s of blockStrings(b)) {
+        if (PLACEHOLDER.test(s)) findings.push({ check: 'placeholder', where, detail: `sample or placeholder words: "${s.slice(0, 40)}"` });
+      }
+    });
+    if (doc.kind === 'deck') {
+      const { boxes } = pageBoxes(page, i, theme, SLIDE_W, SLIDE_H);
+      for (const p of boxProblems(boxes, SLIDE_W, SLIDE_H)) {
+        const check = p.kind === 'outside' ? 'outside' : p.kind === 'overflow' ? 'overflow' : 'overlap';
+        findings.push({ check, where, detail: p.detail });
+      }
+      const sizes = boxes.map((b) => b.size);
+      if (sizes.some((s) => s < theme.scale.min)) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
+    }
+  });
+  return { ok: findings.length === 0, findings, numbers };
+}
