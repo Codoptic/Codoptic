@@ -76,15 +76,25 @@ export function markdownParts(source: string): MarkdownPart[] {
   });
   if (open) ranges.push(open);
 
-  // A block of only link definitions joins the block before it.
+  // A block of only link definitions joins the block before it, or the block after it when it opens the message.
   const merged: Array<{ first: number; last: number }> = [];
+  let leading: { first: number; last: number } | undefined;
   for (const range of ranges) {
     const body = lines.slice(range.first, range.last + 1).filter((line) => line.trim() !== '');
     const onlyDefinitions = body.length > 0 && body.every((line) => DEFINITION.test(line));
     const previous = merged.at(-1);
-    if (onlyDefinitions && previous) previous.last = range.last;
-    else merged.push({ ...range });
+    if (onlyDefinitions) {
+      if (previous) previous.last = range.last;
+      else if (leading) leading.last = range.last;
+      else leading = { ...range };
+    } else if (leading) {
+      merged.push({ first: leading.first, last: range.last });
+      leading = undefined;
+    } else {
+      merged.push({ ...range });
+    }
   }
+  if (leading) merged.push(leading);
 
   const parts: MarkdownPart[] = [];
   for (const { first, last } of merged) {

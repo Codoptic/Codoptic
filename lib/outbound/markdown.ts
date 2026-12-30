@@ -133,9 +133,13 @@ export function linkWords(label: string, url: string): string {
 export const imageWords = (alt: string | null | undefined) => (alt ? `[image: ${alt}]` : '[image]');
 
 /** A table as lined-up columns, for places with a fixed-width letter. */
+/** Columns a text takes in a fixed-width letter: a wide character such as CJK or an emoji takes two. */
+const WIDE = /\p{Extended_Pictographic}|[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+export const displayWidth = (text: string): number => Array.from(text).reduce((width, char) => width + (WIDE.test(char) ? 2 : 1), 0);
+
 export function tableText(table: Table, cell: (nodes: PhrasingContent[]) => string): string {
   const rows = table.children.map((row) => row.children.map((one) => cell(one.children).replace(/\n/g, ' ')));
-  const long = (text: string) => Array.from(text).length;
+  const long = displayWidth;
   const widths = rows[0]!.map((_, column) => rows.reduce((most, row) => Math.max(most, long(row[column] ?? '')), 1));
   const line = (row: string[]) => widths.map((width, column) => {
     const text = row[column] ?? '';

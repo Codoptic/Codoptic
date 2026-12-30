@@ -56,7 +56,12 @@ export const brief = (text: string, most = 90) => {
   const line = text.trim().split('\n')[0]!;
   return line.length > most ? `${line.slice(0, most).replace(/\s+\S*$/, '')}…` : line;
 };
-const clip = (text: string, most: number) => (text.length > most ? `${text.slice(0, most)}\n(${text.length - most} more characters are not shown. Read all of it in Codoptic before you approve.)` : text);
+/** The first `most` characters, never ending on half of an emoji. */
+const clip = (text: string, most: number) => {
+  if (text.length <= most) return text;
+  const cut = most - (/[\uD800-\uDBFF]/.test(text.charAt(most - 1)) ? 1 : 0);
+  return `${text.slice(0, cut)}\n(${text.length - cut} more characters are not shown. Read all of it in Codoptic before you approve.)`;
+};
 
 function clipBytes(text: string, most: number): string {
   if (Buffer.byteLength(text) <= most) return text;
