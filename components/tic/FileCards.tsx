@@ -19,16 +19,16 @@ const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/g
 export const isPicture = (file: Pick<TicFile, 'mime'>): boolean => PICTURE_TYPES.has(file.mime);
 
 /** One card per file a tool returned. A document's first-page picture is shown on its card, not as a file of its own. */
-export function FileCards({ files }: { files: TicFile[] }) {
+export function FileCards({ files, onUse }: { files: TicFile[]; onUse?: (file: TicFile) => void }) {
   const { cards, pageOf } = splitPages(files);
   return (
     <div className="mt-2 flex w-full max-w-[86%] flex-col gap-2">
-      {cards.map((file) => (isPicture(file) ? <PictureCard key={file.path} file={file} /> : <DocumentCard key={file.path} file={file} page={pageOf.get(file.name)} />))}
+      {cards.map((file) => (isPicture(file) ? <PictureCard key={file.path} file={file} onUse={onUse} /> : <DocumentCard key={file.path} file={file} page={pageOf.get(file.name)} onUse={onUse} />))}
     </div>
   );
 }
 
-function PictureCard({ file }: { file: TicFile }) {
+function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) => void }) {
   const [big, setBig] = useState(false);
   const [gone, setGone] = useState(false);
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
@@ -53,6 +53,7 @@ function PictureCard({ file }: { file: TicFile }) {
         <span className="min-w-0 flex-1 truncate">{file.name}</span>
         <button type="button" onClick={() => setBig(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Maximize2 size={13} aria-hidden />Enlarge</button>
         <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Download size={13} aria-hidden />Save</a>
+        {onUse && <button type="button" onClick={() => onUse(file)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised">Use in a message</button>}
         <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Copy size={13} aria-hidden />{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}</button>
       </figcaption>
       {big && (
@@ -65,7 +66,7 @@ function PictureCard({ file }: { file: TicFile }) {
   );
 }
 
-function DocumentCard({ file, page }: { file: TicFile; page?: TicFile }) {
+function DocumentCard({ file, page, onUse }: { file: TicFile; page?: TicFile; onUse?: (file: TicFile) => void }) {
   const url = ticFileUrl(file);
   const phone = onPhone();
   const [gone, setGone] = useState(false);
@@ -105,6 +106,7 @@ function DocumentCard({ file, page }: { file: TicFile; page?: TicFile }) {
         {!phone && (
           <button type="button" onClick={open} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><ExternalLink size={13} aria-hidden />Open</button>
         )}
+        {onUse && <button type="button" onClick={() => onUse(file)} className="rounded px-2 py-1 text-[12px] hover:bg-raised">Use in a message</button>}
         <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 text-[12px] hover:bg-raised"><Download size={13} aria-hidden />Save</a>
       </div>
       {note && <p role="status" className="px-3 pb-2 text-[12px] text-ink-400">{note}</p>}

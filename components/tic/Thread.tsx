@@ -11,7 +11,7 @@ import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 import { FileCards } from './FileCards';
-import type { LearnedFact } from '@/lib/tic/types';
+import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
 export interface ThreadActions {
   readOnly?: boolean;
@@ -34,6 +34,8 @@ export interface ThreadActions {
   /** Keeps a fact Tic learned from the person's words (it becomes theirs), or forgets it. */
   onKeepFact?: (factId: string) => void;
   onForgetFact?: (factId: string) => void;
+  /** Stages a file a tool made into the message being written, with the same checks as a picked file. */
+  onUseFile?: (file: TicFile) => void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -56,14 +58,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} /> : <><Bubble
+            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} /> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
-            />{entry.files?.length ? <FileCards files={entry.files} /> : null}</>}
+            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} /> : null}</>}
           </li>
         );
       })}

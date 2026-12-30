@@ -122,4 +122,14 @@ describe('file cards', () => {
     expect(host.textContent).toContain('Word document, 48 KB');
     expect(host.textContent).not.toContain('openxmlformats');
   });
+
+  it('offers Use in a message on a picture and a document, and hands the file on', async () => {
+    const used: string[] = [];
+    act(() => root.render(<FileCards files={[{ path: 'images/fox.png', mime: 'image/png', name: 'fox.png' }, { path: 'notes/plan.pdf', mime: 'application/pdf', name: 'plan.pdf' }]} onUse={(file) => used.push(file.name)} />));
+    const buttons = [...host.querySelectorAll('button')].filter((b) => b.textContent?.includes('Use in a message'));
+    expect(buttons).toHaveLength(2);
+    await act(async () => buttons[0]!.click());
+    await act(async () => buttons[1]!.click());
+    expect(used).toEqual(['fox.png', 'plan.pdf']);
+  });
 });
