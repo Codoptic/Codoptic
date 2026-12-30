@@ -4,7 +4,7 @@ export type NeedGroup = 'waiting' | 'ready' | 'wrong';
 
 export type NeedKind =
   | 'approval' | 'question' | 'tic_approval' | 'tic_question' | 'tic_private' | 'goal_waiting'
-  | 'review' | 'plan' | 'merge' | 'report_plan' | 'review_ready'
+  | 'review' | 'plan' | 'merge' | 'report_plan' | 'review_ready' | 'delivery_ready' | 'delivery_break'
   | 'failed' | 'cut_off' | 'goal_stopped' | 'report_stopped' | 'review_failed'
   | 'queue_approval' | 'queue_conflict' | 'queue_held';
 

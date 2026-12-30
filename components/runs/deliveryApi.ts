@@ -38,3 +38,8 @@ export async function saveDelivery(projectRoot: string, projectName: string, pat
 export async function openDelivery(projectRoot: string, key: string, mode: 'review' | 'draft'): Promise<DeliveryOutcome<{ line: DeliveryLine }>> {
   return call('/api/code-space/delivery/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectRoot, key, mode }) });
 }
+
+/** Starts the fix for a break that someone else's commit caused (one press; a second is refused). */
+export async function startFixDelivery(projectRoot: string, key: string): Promise<DeliveryOutcome<{ started: { runKey: string } }>> {
+  return call('/api/code-space/delivery/repair', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ projectRoot, key }) });
+}

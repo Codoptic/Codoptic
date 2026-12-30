@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Button } from '@/components/ui';
 import { STAGES, type DeliveryLine } from '@/lib/code-space/runtime/delivery/view';
 import type { ProjectChoice } from './runsApi';
-import { openDelivery, readDelivery, saveDelivery, type DeliveryProjectView } from './deliveryApi';
+import { openDelivery, readDelivery, saveDelivery, startFixDelivery, type DeliveryProjectView } from './deliveryApi';
 
 const RELOAD_MS = 30_000;
 
@@ -12,6 +12,7 @@ const ACTION_WORDS: Record<DeliveryLine['action'], string> = {
   open_review: 'Open for review',
   open_draft: 'Open as draft',
   retry: 'Add the label again to retry',
+  start_fix: 'Start a fix',
   none: '',
 };
 
@@ -54,11 +55,23 @@ export function DeliveryBoard({ projects }: { projects: ProjectChoice[] }) {
     await load();
   };
 
+  const startFix = async (view: DeliveryProjectView, line: DeliveryLine) => {
+    setBusy(true);
+    const outcome = await startFixDelivery(view.projectRoot, line.key);
+    setBusy(false);
+    if (!outcome.ok) setError(outcome.error);
+    await load();
+  };
+
+  const anyOn = views.some((view) => view.settings.enabled);
   const off = projects.filter((project) => !views.some((view) => view.projectRoot === project.rootPath && view.settings.enabled));
 
   return (
     <section aria-label="Start work from issues" className="flex flex-col gap-4 p-3">
       {error ? <p role="alert" className="text-sm text-red-600">{error}</p> : null}
+      {!anyOn ? (
+        <p className="text-sm text-neutral-700">Codoptic can start a run for each issue with a label, on its own branch, and prepare the pull request for your yes. Turn it on for a project to begin.</p>
+      ) : null}
       {views.map((view) => {
         const project = projects.find((item) => item.rootPath === view.projectRoot) ?? { id: view.projectRoot, name: view.projectName, rootPath: view.projectRoot };
         return (
@@ -84,6 +97,10 @@ export function DeliveryBoard({ projects }: { projects: ProjectChoice[] }) {
                   <input type="checkbox" checked={view.settings.watchMain} disabled={busy} onChange={(event) => void change(project, { watchMain: event.target.checked })} />
                   Watch main after merge
                 </label>
+                <label className="flex items-center gap-1" title="Off by default. On a public repository, pictures of screens are shown on pull requests only when this is on.">
+                  <input type="checkbox" checked={view.settings.showScreenshotsOnPublic} disabled={busy} onChange={(event) => void change(project, { showScreenshotsOnPublic: event.target.checked })} />
+                  Show screenshots on public pull requests
+                </label>
               </div>
             ) : null}
             {view.settings.enabled ? (
@@ -108,6 +125,10 @@ export function DeliveryBoard({ projects }: { projects: ProjectChoice[] }) {
                       <div className="flex flex-wrap gap-2">
                         <Button disabled={busy} onClick={() => void act(view, line, 'review')}>Open for review</Button>
                         <Button disabled={busy} onClick={() => void act(view, line, 'draft')}>Open as draft</Button>
+                      </div>
+                    ) : line.action === 'start_fix' ? (
+                      <div className="flex flex-wrap gap-2">
+                        <Button disabled={busy} onClick={() => void startFix(view, line)}>{ACTION_WORDS.start_fix}</Button>
                       </div>
                     ) : line.action === 'retry' ? (
                       <p className="text-xs text-neutral-600">{ACTION_WORDS.retry}</p>

@@ -31,4 +31,10 @@ describe('the one-place page', () => {
     const lines = orderLines([lineFor(entry('pr_open', { issue: 9 })), lineFor(entry('ready', { issue: 3 }))]);
     expect(lines.map((line) => line.issue)).toEqual([3, 9]);
   });
+
+  it('a break from someone else’s commit offers Start a fix; a repair in progress offers nothing', () => {
+    const brk = lineFor(entry('broken', { kind: 'break', culpritOurs: false, brokenFirstBad: 'M2', brokenCheck: 'test' }));
+    expect(brk).toMatchObject({ action: 'start_fix', needsYou: true });
+    expect(lineFor(entry('working', { kind: 'repair', culpritOurs: true })).action).toBe('none');
+  });
 });

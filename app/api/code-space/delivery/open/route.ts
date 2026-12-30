@@ -16,5 +16,5 @@ export async function POST(req: Request) {
   const mode = body.mode === 'draft' ? 'draft' : 'review';
   const result = await approveOpen(body.projectRoot, body.key, mode);
   if (!result.ok) return Response.json({ error: result.error }, { status: result.status });
-  return Response.json({ line: lineFor(result.entry) });
+  return Response.json({ line: lineFor(result.value) });
 }
