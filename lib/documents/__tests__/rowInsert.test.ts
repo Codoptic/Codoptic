@@ -62,7 +62,8 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
     expect(chart).toContain("<c:f>'Budget'!$D$2</c:f>");
     const drawing = opened.entries.get('xl/drawings/drawing1.xml')!.toString('utf8');
     const print = opened.entries.get('xl/workbook.xml')!.toString('utf8');
-    expect(print).toContain("'Budget'!$A1:$D8");
+    // The print area covers the table and the chart under it (columns A to F), and grows by the inserted row.
+    expect(print).toContain("'Budget'!$A1:$F25");
     // As in Excel: a corner of the chart at or below the new row (row 4, counted from 0 as 3) moves down one row, and one above it stays.
     const rowsOf = (xml: string) => [...xml.matchAll(/<xdr:row>(\d+)<\/xdr:row>/g)].map((m) => Number(m[1]));
     const source = zip.readZip(await readFile(file), zip.ZIP_LIMITS);
@@ -98,7 +99,7 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
     const zip = await import('../office/zip');
     const opened = zip.readZip(await readFile(out.path), zip.ZIP_LIMITS);
     if (!opened.ok) return;
-    expect(opened.entries.get('xl/workbook.xml')!.toString('utf8')).toContain("'Budget'!$A1:$D8");
+    expect(opened.entries.get('xl/workbook.xml')!.toString('utf8')).toContain("'Budget'!$A1:$F25");
   }, 60_000);
 
   it('refuses an insert where a merged cell would be split, and says why', async () => {
