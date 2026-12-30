@@ -100,7 +100,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
     async run(input, context) {
       const key = text(input.key, 120);
       if (!key) return fail('Say which item.');
-      await addHandled(context.ticId, key);
+      await addHandled(context.ticId, key, { private: context.private === true, untrusted: context.untrusted === true });
       return { text: `Noted as handled: ${key}.` };
     },
   };
