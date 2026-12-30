@@ -1,11 +1,11 @@
-import { writeFile, mkdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { ADAPTERS } from './adapters';
 import { MODELS } from './catalog';
 import { Slots } from './slots';
-import { EXTENSION, MAX_OUTPUT_BYTES, outputFormatOf } from './sniff';
+import { EXTENSION, MAX_OUTPUT_BYTES, outputFormatOf, sniffImage } from './sniff';
 import { JobStore, type JobRecord, type JobOwner } from './store';
-import type { Estimate, ImageRequest, MediaProvider, ModelInfo, ProviderAdapter, ProviderCall, Tier } from './types';
+import type { Estimate, ImageRequest, MediaProvider, ProviderAdapter, ProviderCall, Tier } from './types';
 import { BadProviderReply, ProviderRefusal } from './types';
 
 /** Two picture jobs at once. A third waits for a slot. */
@@ -21,29 +21,52 @@ export interface RunnerDeps {
 
 const controllers = new Map<string, AbortController>();
 const slots = new Slots(MAX_CONCURRENT_JOBS);
-
 const now = (): string => new Date().toISOString();
 
-/** A new job from a checked request and its route. Paid jobs wait for approval; free and local jobs go straight on. */
+/**
+ * A new job from a checked request and its route. The reference and mask pictures are written into the job's own folder
+ * at once, so a paid job that waits for approval keeps them through a restart. Paid jobs wait for approval; free and local
+ * jobs go straight on.
+ */
 export async function createJob(
   deps: RunnerDeps,
   req: ImageRequest,
-  route: { model: ModelInfo; tier: Tier; estimate: Estimate; needsApproval: boolean },
+  route: { model: { id: string; provider: MediaProvider }; tier: Tier; estimate: Estimate; needsApproval: boolean },
   owner: JobOwner,
 ): Promise<JobRecord> {
   const stamp = now();
+  const id = `img_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  const dir = deps.store.dir(id);
+  await mkdir(path.join(dir, 'inputs'), { recursive: true, mode: 0o700 });
+  const inputs: string[] = [];
+  for (const [index, bytes] of req.references.entries()) {
+    const type = sniffImage(bytes);
+    if (!type) throw new Error('A reference picture is not a PNG, JPEG, WebP or GIF picture.');
+    const name = `inputs/ref-${index + 1}.${type === 'jpg' ? 'jpg' : type}`;
+    await writeFile(path.join(dir, name), bytes, { mode: 0o600 });
+    inputs.push(name);
+  }
+  let mask: string | undefined;
+  if (req.mask) {
+    const type = sniffImage(req.mask);
+    if (!type) throw new Error('The mask is not a PNG, JPEG, WebP or GIF picture.');
+    mask = `inputs/mask.${type}`;
+    await writeFile(path.join(dir, mask), req.mask, { mode: 0o600 });
+  }
   const job: JobRecord = {
-    id: `img_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`,
+    id,
     owner,
     op: req.op,
     model: route.model.id,
     provider: route.model.provider,
     tier: route.tier,
     count: req.count,
-    prompt: req.prompt.slice(0, 1000),
+    prompt: req.prompt.slice(0, 4000),
     ...(req.size ? { size: req.size } : {}),
     format: req.format,
     estimate: route.estimate,
+    inputs,
+    ...(mask ? { mask } : {}),
     status: route.needsApproval ? 'needs_approval' : 'queued',
     progress: route.needsApproval ? 'Waiting for your approval of the cost.' : 'Waiting to start.',
     outputs: [],
@@ -51,18 +74,22 @@ export async function createJob(
     updatedAt: stamp,
   };
   await deps.store.save(job);
-  pending.set(job.id, req);
   return job;
 }
 
-/** Keeps the request's picture bytes in memory only for the life of the job; they are never written to the state folder. */
-const pending = new Map<string, ImageRequest>();
+/** The request a job was made with, read back from its folder. */
+async function loadRequest(store: JobStore, job: JobRecord): Promise<ImageRequest> {
+  const dir = store.dir(job.id);
+  const references = await Promise.all(job.inputs.map((name) => readFile(path.join(dir, name)).then((b) => new Uint8Array(b))));
+  const mask = job.mask ? new Uint8Array(await readFile(path.join(dir, job.mask))) : undefined;
+  return { prompt: job.prompt, op: job.op, count: job.count, size: job.size, references, mask, format: job.format, model: job.model };
+}
 
 /** The person approves a paid job once, with its cap. A null cap approves a job whose price is unknown. */
 export async function approveJob(deps: RunnerDeps, id: string, maxUsd: number | null): Promise<JobRecord> {
   const job = await requireJob(deps, id);
   if (job.status !== 'needs_approval') throw new Error(`Job ${id} is not waiting for approval.`);
-  const next = { ...job, approval: { maxUsd }, status: 'queued' as const, progress: 'Approved. Starting.', updatedAt: now() };
+  const next: JobRecord = { ...job, approval: { maxUsd }, status: 'queued', progress: 'Approved. Starting.', updatedAt: now() };
   await deps.store.save(next);
   return next;
 }
@@ -73,10 +100,22 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
   if (['done', 'failed', 'refused', 'cancelled', 'interrupted'].includes(job.status)) return job;
   controllers.get(id)?.abort();
   const note = job.sentAt && job.tier === 'paid' ? ' The provider may still bill for the picture already requested.' : '';
-  const next = { ...job, status: 'cancelled' as const, progress: 'Cancelled.', error: `Cancelled.${note}`.trim(), updatedAt: now() };
+  const next: JobRecord = { ...job, status: 'cancelled', progress: 'Cancelled.', error: `Cancelled.${note}`.trim(), updatedAt: now() };
   await deps.store.save(next);
-  pending.delete(id);
   return next;
+}
+
+/**
+ * A job that was cut off before its picture came back. A free or local job can be tried again: nothing was charged. A paid
+ * job cannot, because the provider may already have billed the first attempt.
+ */
+export async function retryJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
+  const job = await requireJob(deps, id);
+  if (job.status !== 'interrupted') throw new Error(`Job ${id} was not cut off, so there is nothing to try again.`);
+  if (job.tier === 'paid') throw new Error('A paid picture is not sent again automatically: the provider may have billed the first attempt. Make a new picture to pay again.');
+  const next: JobRecord = { ...job, status: 'queued', progress: 'Trying again.', error: undefined, sentAt: undefined, updatedAt: now() };
+  await deps.store.save(next);
+  return runJob(deps, id);
 }
 
 /**
@@ -86,8 +125,6 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
 export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
   const job = await requireJob(deps, id);
   if (job.status !== 'queued') return job;
-  const req = pending.get(id);
-  if (!req) return failJob(deps, job, 'The picture request was lost when Codoptic stopped. Start the job again.', 'interrupted');
   const controller = new AbortController();
   controllers.set(id, controller);
   await slots.take();
@@ -96,15 +133,15 @@ export async function runJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
     const current = await requireJob(deps, id);
     if (current.status !== 'queued') return current;
     if (current.tier === 'paid' && !withinApproval(current)) {
-      const asking = { ...current, status: 'needs_approval' as const, progress: 'The cost is more than you approved. Ask again.', updatedAt: now() };
+      const asking: JobRecord = { ...current, status: 'needs_approval', progress: 'The cost is more than you approved. Ask again.', updatedAt: now() };
       await deps.store.save(asking);
       return asking;
     }
+    const req = await loadRequest(deps.store, current);
     return await execute(deps, current, req, controller.signal);
   } finally {
     slots.give();
     controllers.delete(id);
-    pending.delete(id);
   }
 }
 
@@ -126,7 +163,6 @@ async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, sign
     const pictures = await adapter.generate(model, req, call);
     if (signal.aborted) return cancelledRecord(deps, running);
     const dir = deps.store.dir(job.id);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
     const outputs: JobRecord['outputs'] = [];
     for (const [index, bytes] of pictures.slice(0, job.count).entries()) {
       if (bytes.byteLength > MAX_OUTPUT_BYTES) throw new BadProviderReply('The picture is larger than the 20 MB limit.');
@@ -151,20 +187,20 @@ async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, sign
 
 async function cancelledRecord(deps: RunnerDeps, job: JobRecord): Promise<JobRecord> {
   const note = job.tier === 'paid' ? ' The provider may still bill for the picture already requested.' : '';
-  const next = { ...job, status: 'cancelled' as const, progress: 'Cancelled.', error: `Cancelled.${note}`, updatedAt: now() };
+  const next: JobRecord = { ...job, status: 'cancelled', progress: 'Cancelled.', error: `Cancelled.${note}`, updatedAt: now() };
   await deps.store.save(next);
   return next;
 }
 
 async function failJob(deps: RunnerDeps, job: JobRecord, error: string, status: 'failed' | 'refused' | 'interrupted'): Promise<JobRecord> {
-  const next = { ...job, status, progress: status === 'refused' ? 'Refused by the provider.' : 'Failed.', error, updatedAt: now() };
+  const next: JobRecord = { ...job, status, progress: status === 'refused' ? 'Refused by the provider.' : 'Failed.', error, updatedAt: now() };
   await deps.store.save(next);
   return next;
 }
 
 /**
- * On start: a job still running or queued is marked interrupted. It is never sent again, so a paid job is not paid for
- * twice. A paid job that had been sent says the provider may have billed it.
+ * On start: a job still running or queued is marked interrupted. It is never sent again by itself, so a paid job is not paid
+ * for twice. A paid job that had been sent says the provider may have billed it. Jobs waiting for approval keep their pictures.
  */
 export async function recoverJobs(store: JobStore): Promise<JobRecord[]> {
   const jobs = await store.list();
@@ -172,7 +208,7 @@ export async function recoverJobs(store: JobStore): Promise<JobRecord[]> {
   for (const job of jobs) {
     if (job.status !== 'running' && job.status !== 'queued') continue;
     const note = job.sentAt && job.tier === 'paid' ? ' The provider may have billed it: check the provider\'s usage page.' : '';
-    const next = { ...job, status: 'interrupted' as const, progress: 'Stopped.', error: `Codoptic stopped during this job, so it was not sent again.${note}`, updatedAt: now() };
+    const next: JobRecord = { ...job, status: 'interrupted', progress: 'Stopped.', error: `Codoptic stopped during this job, so it was not sent again.${note}`, updatedAt: now() };
     await store.save(next);
     out.push(next);
   }

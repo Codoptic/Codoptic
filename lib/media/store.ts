@@ -29,6 +29,10 @@ export interface JobRecord {
   approval?: { maxUsd: number | null };
   status: JobStatus;
   progress: string;
+  /** Reference pictures, as file names in the job folder. Kept with the job so it survives a restart. */
+  inputs: string[];
+  /** The mask picture, as a file name in the job folder. */
+  mask?: string;
   outputs: JobOutput[];
   error?: string;
   /** Set before a paid provider call is sent, so a restart knows a charge may have happened. */
