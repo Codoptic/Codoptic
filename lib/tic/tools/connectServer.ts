@@ -4,11 +4,12 @@
  * use. If any step fails the server is taken off the list again. Remote servers and tokens are not taken in chat.
  */
 import path from 'node:path';
-import { commandProblem, readMcpConfigFile, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
+import { commandProblem, readMcpConfigFile, remoteUrlProblem, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { approveShownMcpServer } from '@/lib/code-space/runtime/mcp/approvalPrompt';
 import { addUserServer, removeUserServer, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { mcpTools } from '../connectors/mcp';
+import { tokenKeyIn, TOKEN_REFUSAL } from '../connectors/remoteServer';
 import { ticRoot } from '../store';
 import { object, text, type TicTool, type ToolOutcome } from '../tool';
 
@@ -44,15 +45,50 @@ export function commandShown(command: string, args: readonly string[]): string {
 
 const tooLong = (command: string, args: readonly string[]): boolean => [command, ...args].join(' ').length > COMMAND_SHOWN_MAX;
 
+/** A remote address: the same list, approval and rollback as a local server. A server that needs a token is taken off the list. */
+async function connectRemote(deps: ConnectDeps, name: string, url: string): Promise<ToolOutcome> {
+  if (!MCP_SERVER_NAME_PATTERN.test(name)) return fail('Name the server with lower-case letters, digits and dashes.');
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return fail('That is not a web address.');
+  }
+  const refused = remoteUrlProblem(parsed, 'user');
+  if (refused) return fail(refused.reason);
+  const existing = await readMcpConfigFile(deps.file, 'user');
+  if (existing.ok && existing.servers.some((item) => item.name === name)) return fail(`A server called “${name}” is already connected. Choose another name, or remove it first.`);
+  const added = await addUserServer(deps.file, { name, url: parsed.href }).then(() => true, (error: unknown) => (error instanceof Error ? error.message : 'could not add it'));
+  if (added !== true) return fail(`The server was not added: ${added}`);
+  const rollback = () => removeUserServer(deps.file, name).catch(() => undefined);
+  const read = await readMcpConfigFile(deps.file, 'user');
+  const spec = read.ok ? read.servers.find((item) => item.name === name) : undefined;
+  if (!spec) { await rollback(); return fail('The server could not be read back, so it was not connected.'); }
+  if (!(await deps.approve(deps.root, name, mcpServerFingerprint(spec)))) { await rollback(); return fail('Not connected: the approval was not given.'); }
+  let tools: string[] = [];
+  try {
+    tools = await deps.check(spec, deps.root);
+  } catch {
+    tools = [];
+  }
+  if (!tools.length) { await rollback(); return fail(`“${name}” did not answer with any tools, so it was taken off the list. If it needs a token, connect again and add the token in Connections in the app.`); }
+  return { text: `Connected “${name}”. It can now use: ${tools.join(', ')}. Its results count as words from outside, so Tic checks before it acts on them.`, untrusted: true };
+}
+
 export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): TicTool[] {
   const connect: TicTool = {
     spec: {
       name: 'connect_server',
-      description: 'Connect a tool server that runs a program on this Mac. Shows the exact command and asks once. Remote servers are not taken here.',
-      inputSchema: object({ name: { type: 'string', maxLength: 32 }, command: { type: 'string', maxLength: 400 }, args: { type: 'array', items: { type: 'string' }, maxItems: 20 } }, ['name', 'command']),
+      description: 'Connect a tool server: a program on this Mac (command), or a remote address (url, https). Shows the exact command or address and asks once. A token is never taken here: it is typed in Connections in the app.',
+      inputSchema: object({ name: { type: 'string', maxLength: 32 }, command: { type: 'string', maxLength: 400 }, args: { type: 'array', items: { type: 'string' }, maxItems: 20 }, url: { type: 'string', maxLength: 400 } }, ['name']),
     },
     describe: (input) => {
       const name = text(input.name, 32);
+      if (tokenKeyIn(input)) return { kind: 'change', once: true, target: name, preview: `Not connected: ${TOKEN_REFUSAL}` };
+      const url = typeof input.url === 'string' ? input.url.trim() : '';
+      if (url) {
+        return { kind: 'change', once: true, target: name, preview: `Connect the “${name}” tool server at ${JSON.stringify(url)}. Its tools run on that host, and what Tic asks it goes there. Tic does not know who makes it. Anything it returns counts as words from outside, so Tic checks before it acts on them. If it needs a token, add it in Connections in the app afterwards.` };
+      }
       const command = typeof input.command === 'string' ? input.command.trim() : '';
       const args = Array.isArray(input.args) ? input.args.filter((item): item is string => typeof item === 'string') : [];
       if (tooLong(command, args)) {
@@ -67,6 +103,9 @@ export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): Ti
     },
     async run(input) {
       const name = text(input.name, 32);
+      if (tokenKeyIn(input)) return fail(TOKEN_REFUSAL);
+      const url = typeof input.url === 'string' ? input.url.trim() : '';
+      if (url) return connectRemote(deps, name, url);
       const command = typeof input.command === 'string' ? input.command.trim() : '';
       const args = Array.isArray(input.args) ? input.args.filter((item): item is string => typeof item === 'string').slice(0, 20) : [];
       if (!MCP_SERVER_NAME_PATTERN.test(name)) return fail('Name the server with lower-case letters, digits and dashes.');

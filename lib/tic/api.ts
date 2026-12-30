@@ -2,6 +2,10 @@
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
+import { saveConnectionToken } from './connectors/remoteServer';
+import { removeConnection, testConnection } from './connectors/connections';
+import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
+import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
 import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
@@ -68,6 +72,9 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('agent.takeBack'), tic: id }).strict(),
   z.object({ do: z.literal('agent.import'), tic: id, text: z.string().min(1).max(64_000), acknowledged: z.boolean() }).strict(),
   z.object({ do: z.literal('agent.remove'), tic: id }).strict(),
+  z.object({ do: z.literal('connection.token'), name: z.string().min(1).max(40), token: z.string().min(1).max(4096) }).strict(),
+  z.object({ do: z.literal('connection.test'), name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('connection.remove'), name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
@@ -148,6 +155,18 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         return imported.ok ? { ok: true } : { ok: false, error: imported.reason };
       }
       case 'agent.remove': await dropAgent(action.tic); return { ok: true };
+      case 'connection.token': {
+        const saved = await saveConnectionToken(USER_MCP_FILE(), action.name, action.token, defaultTokenStore());
+        return saved.ok ? { ok: true } : { ok: false, error: saved.reason };
+      }
+      case 'connection.test': {
+        const tested = await testConnection(action.name);
+        return tested.ok ? { ok: true, text: `It can use: ${tested.tools.join(', ')}.` } : { ok: false, error: tested.reason };
+      }
+      case 'connection.remove': {
+        await removeConnection(action.name).catch(() => undefined);
+        return { ok: true };
+      }
       case 'agent.restore': {
         const restored = await restoreAgentVersion(action.tic, action.version);
         return restored.ok ? { ok: true } : { ok: false, error: restored.reason };

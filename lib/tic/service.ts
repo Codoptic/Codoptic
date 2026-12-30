@@ -19,6 +19,8 @@ import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
 import { inOccurrence } from './agents/occurrence';
 import { connectServerTools } from './tools/connectServer';
+import { findServerTools } from './tools/findServer';
+import { listConnections, type ConnectionView } from './connectors/connections';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
 import { createResearchKit } from './tools/research';
@@ -70,7 +72,7 @@ function serverTools(): Promise<TicTool[]> {
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
 export function knownToolNames(): string[] {
-  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
   return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
@@ -126,7 +128,7 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     tools,
@@ -640,6 +642,8 @@ export interface TicView {
   tics: TicProfile[];
   /** Every agent on the person's Tics: its plain summary, schedule, agreement and what it did. */
   agents: AgentCard[];
+  /** The tool servers the person has connected, app-wide. */
+  connections: ConnectionView[];
   tic: TicProfile;
   entries: ViewEntry[];
   /** The person's saved how-tos, oldest first. */
@@ -704,7 +708,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, agents: await allAgentCards(knownToolNames()), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics, agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
