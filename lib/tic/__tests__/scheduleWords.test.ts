@@ -82,3 +82,28 @@ describe('the draft keeps the schedule the words name, whatever the model answer
     expect(plain.agent.starts).toEqual(['asked']);
   });
 });
+
+describe('the schedule is taken from the person’s own recent messages', () => {
+  it('a “yes” to an approval is passed over for the message that named the schedule; a message with none gives none', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const os = (await import('node:os')).default;
+    const path = (await import('node:path')).default;
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'schedule-said-'));
+    process.env.CODOPTIC_STATE_DIR = folder;
+    try {
+      const { saveTic, appendEntry } = await import('../store');
+      const { personsSchedule } = await import('../tools/agents');
+      const tic = await saveTic({ name: 'Said', colour: 'blue', about: '' });
+      await appendEntry(tic.id, { role: 'you', text: 'Make an agent that writes a note every 5 minutes.' });
+      await appendEntry(tic.id, { role: 'tic', text: 'Shall I make it?' });
+      await appendEntry(tic.id, { role: 'you', text: 'yes' });
+      expect(await personsSchedule(tic.id)).toEqual({ start: 'every 5 minutes' });
+      const other = await saveTic({ name: 'Said two', colour: 'blue', about: '' });
+      await appendEntry(other.id, { role: 'you', text: 'Make a note for me to read.' });
+      expect(await personsSchedule(other.id)).toBeNull();
+    } finally {
+      delete process.env.CODOPTIC_STATE_DIR;
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});

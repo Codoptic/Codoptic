@@ -104,10 +104,13 @@ export function templateDraft(sentence: string): Draft {
 }
 
 /** Drafts an agent from one sentence. A failed or unusable model answer gives the template, never an error with no draft. */
-export async function draftAgent(sentence: string, connected: readonly string[], model: ModelCall): Promise<Draft> {
+/**
+ * The draft. The schedule the person named is read in code and kept, whatever the model answered. `personal` is the schedule
+ * from the person's own recent messages (null when they named none); without it the sentence itself is read.
+ */
+export async function draftAgent(sentence: string, connected: readonly string[], model: ModelCall, personal?: { start: string } | null): Promise<Draft> {
   const draft = await draftWithModel(sentence, connected, model);
-  // The schedule the person named is read in code and kept, whatever the model answered: a model left it out in trials.
-  const named = readSchedule(sentence);
+  const named = personal !== undefined ? personal : readSchedule(sentence);
   return named ? { ...draft, agent: { ...draft.agent, starts: [named.start] } } : draft;
 }
 
@@ -134,7 +137,7 @@ export function scheduleFromWords(words: string): string | null {
   return readSchedule(words)?.start ?? null;
 }
 
-export async function reviseAgent(current: AgentFile, change: string, connected: readonly string[], model: ModelCall): Promise<Revision | { error: string }> {
+export async function reviseAgent(current: AgentFile, change: string, connected: readonly string[], model: ModelCall, personal?: { start: string } | null): Promise<Revision | { error: string }> {
   const prompt = [
     'Change the agent below as the person asks. Answer with one JSON object only, with the same keys as the agent:',
     '"name", "purpose", "instructions", "tools" (names from this list: ' + connected.join(', ') + '), "starts" (array: "asked", "daily HH:MM", "weekdays HH:MM", "weekly DAY HH:MM", "every N minutes", "every N hours", "once YYYY-MM-DDTHH:MM", "watch <name>", "message <channel>"; a schedule the person asked for must be here), "sends_to", "sends_per_day", "examples".',
@@ -148,7 +151,7 @@ export async function reviseAgent(current: AgentFile, change: string, connected:
   }
   if (!draft) return { error: 'Tic could not make that change. The agent is unchanged; try saying it another way.' };
   // A schedule the person named is kept even when the model left it out as "asked".
-  const named = readSchedule(change);
+  const named = personal !== undefined ? personal : readSchedule(change);
   const starts = named ? [named.start] : draft.agent.starts;
   const agent: AgentFile = { ...draft.agent, starts, version: current.version + 1, model: current.model, privateOnMac: current.privateOnMac, servers: current.servers, skills: current.skills, reports: current.reports, ends: current.ends };
   return { agent, previous: current };

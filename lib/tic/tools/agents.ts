@@ -1,4 +1,6 @@
 import { grantFingerprint } from '../agents/scope';
+import { readSchedule } from '../agents/scheduleWords';
+import { readThread } from '../store';
 /**
  * Agents in chat: make one from words, try it on its examples with nothing sent, change it in words, and agree its sends.
  * Agreeing is a share that always asks, once only, so no standing rule can cover it. Making and changing never send.
@@ -17,6 +19,19 @@ import type { ActionKind } from '../policy';
 import { listTics, newId, saveTic } from '../store';
 import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
 import type { TicProfile } from '../types';
+
+/**
+ * The schedule the person named in their own recent messages, newest first, read in code. A reply such as “yes” to an
+ * approval is passed over. Null when no recent message of theirs names a schedule.
+ */
+export async function personsSchedule(ticId: string): Promise<{ start: string } | null> {
+  const mine = (await readThread(ticId)).filter((entry) => entry.role === 'you' && !entry.untrusted).slice(-6).reverse();
+  for (const entry of mine) {
+    const found = readSchedule(entry.text);
+    if (found) return { start: found.start };
+  }
+  return null;
+}
 
 export interface AgentToolDeps {
   /** Asks the Tic's model. `private` follows the conversation, so private words stay on this Mac. */
@@ -119,7 +134,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const sentence = text(input.sentence, 2000);
       if (!sentence) return fail('Say what the agent should do.');
       const askFor = (prompt: string) => deps.ask(prompt, { private: context.private === true });
-      const draft = await draftAgent(sentence, deps.connected(), askFor as ModelCall);
+      const draft = await draftAgent(sentence, deps.connected(), askFor as ModelCall, await personsSchedule(context.ticId));
       const existing = new Set((await listTics()).map((tic) => tic.name.toLowerCase()));
       let name = draft.agent.name;
       for (let n = 2; existing.has(name.toLowerCase()); n += 1) name = `${draft.agent.name.slice(0, 70)} ${n}`;
@@ -162,7 +177,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       if (!found) return fail('No agent has that name.');
       const wanted = text(input.change, 1000);
       if (!wanted) return fail('Say what to change.');
-      const revision = await reviseAgent(found.agent, wanted, deps.connected(), ((prompt: string) => deps.ask(prompt, { private: context.private === true })) as ModelCall);
+      const revision = await reviseAgent(found.agent, wanted, deps.connected(), ((prompt: string) => deps.ask(prompt, { private: context.private === true })) as ModelCall, await personsSchedule(context.ticId));
       if ('error' in revision) return fail(revision.error);
       await keepVersion(found.tic.id, found.agent);
       const { name: _name, ...spec } = revision.agent;
