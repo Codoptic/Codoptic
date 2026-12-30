@@ -71,9 +71,13 @@ export async function watchMainOnce(projectRoot: string, projectName: string, en
   const findings = diagnoseMain(view.runs, view.commits, entry.parentSha);
   const broken = findings.find((finding) => finding.state === 'broken');
   if (broken && broken.state === 'broken') {
-    const culpritOurs = Boolean(entry.mergedSha && broken.candidates.includes(entry.mergedSha));
+    // Ours only when this merge is the sole candidate. With several commits in the window, nothing is blamed on this merge.
+    const count = broken.candidates.length;
+    const culpritOurs = Boolean(entry.mergedSha && count === 1 && broken.candidates[0] === entry.mergedSha);
+    const ourMergeAmong = Boolean(entry.mergedSha && broken.candidates.includes(entry.mergedSha));
     const base = { check: broken.check, lastGood: broken.lastGoodSha, firstBad: broken.firstBadSha, issue: entry.issue, url: entry.url, culpritOurs };
     const where = broken.firstBadSha.slice(0, 7);
+    const several = `It could be one of ${count} commits, and this merge is one of them.`;
     if (culpritOurs && entry.mergedSha) {
       const kind = chooseRepair({ culpritIsOurMerge: true, changedFiles: await deps.filesIn(projectRoot, entry.mergedSha) });
       const started = await startRepair(projectRoot, projectName, { ...base, kind }, deps);
@@ -89,7 +93,9 @@ export async function watchMainOnce(projectRoot: string, projectName: string, en
           url: entry.url,
           state: 'broken',
           kind: 'break',
-          reason: `"${broken.check}" fails since ${where}, not from this merge. Nothing has started; start a fix when you are ready.`,
+          reason: ourMergeAmong
+            ? `"${broken.check}" fails since ${where}. ${several} Nothing has started; start a fix when you are ready.`
+            : `"${broken.check}" fails since ${where}, not from this merge. Nothing has started; start a fix when you are ready.`,
           brokenCheck: broken.check,
           brokenLastGood: broken.lastGoodSha,
           brokenFirstBad: broken.firstBadSha,
@@ -100,7 +106,14 @@ export async function watchMainOnce(projectRoot: string, projectName: string, en
         },
         { sameIssueCheck: false },
       );
-      if (claimed.ok && entry.runId) await deps.tell(entry.runId, `Main broke: "${broken.check}" fails since ${where}, from a commit that is not this merge. Nothing has started. Start a fix from the Issues page when you are ready.`);
+      if (claimed.ok && entry.runId) {
+        await deps.tell(
+          entry.runId,
+          ourMergeAmong
+            ? `Main broke: "${broken.check}" fails since ${where}. ${several} Nothing has started. Start a fix from the Issues page when you are ready; a revert is not offered.`
+            : `Main broke: "${broken.check}" fails since ${where}, from a commit that is not this merge. Nothing has started. Start a fix from the Issues page when you are ready.`,
+        );
+      }
     }
     return entry;
   }

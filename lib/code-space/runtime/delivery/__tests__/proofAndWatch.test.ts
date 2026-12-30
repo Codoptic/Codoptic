@@ -142,11 +142,11 @@ describe('watching main', () => {
 
   it('a break from this merge starts one repair and tells once, however many looks follow', async () => {
     const now = { t: 5_000 };
-    // M0 passed, then our merge M1 broke the check (M2 still fails).
-    const runs = [run('test', 'M0', 'success', 1), run('test', 'M1', 'failure', 2), run('test', 'M2', 'failure', 3)];
+    // M0 passed, then our merge M1 broke the check: M1 is the only commit between them.
+    const runs = [run('test', 'M0', 'success', 1), run('test', 'M1', 'failure', 2)];
     const starts: Array<{ prompt: string; cwd: string }> = [];
     const tells: string[] = [];
-    const deps = mainDeps(now, runs, ['M2', 'M1', 'M0'], starts, tells);
+    const deps = mainDeps(now, runs, ['M1', 'M0'], starts, tells);
     const entry = await updateLedger(projectRoot, 'issue#5:2', () => merged({ mergedSha: 'M1' }));
     await watchMainOnce(projectRoot, 'app', entry, deps);
     await watchMainOnce(projectRoot, 'app', entry, deps);
@@ -157,6 +157,26 @@ describe('watching main', () => {
     const repairs = (await listLedger(projectRoot)).filter((item) => item.kind === 'repair');
     expect(repairs).toHaveLength(1);
     expect(repairs[0]).toMatchObject({ state: 'working', culpritOurs: true, brokenFirstBad: 'M1' });
+  });
+
+  it('a break that could be several commits, this merge among them, starts nothing and says how many; a fix can be started, never a revert', async () => {
+    const now = { t: 5_000 };
+    // M1 (ours) and M2 both sit between the last good commit M0 and the failure: the merge is not known to be the cause.
+    const runs = [run('test', 'M0', 'success', 1), run('test', 'M1', 'failure', 2), run('test', 'M2', 'failure', 3)];
+    const starts: Array<{ prompt: string; cwd: string }> = [];
+    const tells: string[] = [];
+    const deps = mainDeps(now, runs, ['M2', 'M1', 'M0'], starts, tells);
+    const entry = await updateLedger(projectRoot, 'issue#5:2', () => merged({ mergedSha: 'M1' }));
+    await watchMainOnce(projectRoot, 'app', entry, deps);
+    expect(starts).toEqual([]);
+    expect(tells).toHaveLength(1);
+    expect(tells[0]).toContain('could be one of 2 commits');
+    expect(tells[0]).toContain('this merge is one of them');
+    expect(tells[0]).not.toContain('Codoptic started');
+    const brk = (await listLedger(projectRoot)).find((item) => item.kind === 'break');
+    expect(brk).toMatchObject({ state: 'broken', culpritOurs: false, brokenFirstBad: 'M1' });
+    expect(brk!.reason).toContain('2 commits');
+    expect((await listLedger(projectRoot)).filter((item) => item.kind === 'repair')).toEqual([]);
   });
 
   it('a break from someone else’s commit starts nothing, records one waiting item, and a button can start a fix', async () => {
