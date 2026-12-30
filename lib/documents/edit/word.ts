@@ -64,6 +64,20 @@ function paragraphOf(list: WordParagraph[], at: string): WordParagraph {
   return hit;
 }
 
+/**
+ * Says where similar wording was left as it was, so the person can decide: "Waiting list of forty households" is not
+ * changed when "Forty households" is. Compared ignoring case and spacing, and only for wording of at least six characters.
+ */
+function leftAlone(done: string[], list: WordParagraph[], changedIndex: number, wanted: string): void {
+  const needle = wanted.replace(/\s+/g, ' ').trim().toLowerCase();
+  if (needle.length < 6) return;
+  const found = list
+    .filter((entry) => entry.index !== changedIndex)
+    .filter((entry) => paragraphText(entry.p, WORD_NAMES).replace(/\s+/g, ' ').toLowerCase().includes(needle))
+    .map((entry) => `p${entry.index} "${paragraphText(entry.p, WORD_NAMES).replace(/\s+/g, ' ').trim().slice(0, 80)}"`);
+  if (found.length) done.push(`Left as they were, because they hold similar wording: ${found.join('; ')}. Say if any should change too.`);
+}
+
 function tracking(opts: WordEditOptions, p: XmlElement, start: number, end: number, text: string): void {
   if (opts.track) replaceTracked(p, WORD_NAMES, start, end, text, opts.author, opts.date);
   else replaceUntracked(p, WORD_NAMES, start, end, text);
@@ -79,10 +93,11 @@ export function editWordDocument(session: EditSession, ops: Op[], opts: WordEdit
     const list = wordParagraphs(doc);
     switch (op.op) {
       case 'set_text': {
-        const { p } = paragraphOf(list, op.at);
-        const total = paragraphText(p, WORD_NAMES).length;
-        tracking(opts, p, 0, total, op.text);
+        const hit = paragraphOf(list, op.at);
+        const before = paragraphText(hit.p, WORD_NAMES);
+        tracking(opts, hit.p, 0, before.length, op.text);
         done.push(`Replaced the text of ${op.at}.`);
+        leftAlone(done, list, hit.index, before);
         break;
       }
       case 'replace_text': {
@@ -100,6 +115,7 @@ export function editWordDocument(session: EditSession, ops: Op[], opts: WordEdit
         }
         if (!count) throw new EditError(`"${op.find}" was not found in ${op.at}.`);
         done.push(`Replaced ${count} "${op.find}" with "${op.text}" in ${op.at}.`);
+        leftAlone(done, list, paragraphOf(list, op.at).index, op.find);
         break;
       }
       case 'insert_paragraph': {
