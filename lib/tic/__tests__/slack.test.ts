@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   codeIn, saveSlackTokens, sendSlackToOwner, slackStatus, startSlack, startSlackPairing, testSlack, type SlackDeps, type SocketLike,
 } from '../channels/slack';
+import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
 import { updateState } from '../store';
 import type { Approval, Entry } from '../types';
@@ -898,5 +899,21 @@ describe('the manifest for a first direct message', () => {
     expect(manifest.features.app_home.messages_tab_enabled).toBe(true);
     expect(manifest.features.app_home.messages_tab_read_only_enabled).toBe(false);
     expect(manifest.oauth_config.scopes.bot).toContain('files:write');
+  });
+});
+
+describe('stop and change of direction on Slack', () => {
+  it('reads a stop while Tic is working, answers it at once, and does not wait for the reply in progress', async () => {
+    const { deps } = makeDeps({ ask: (async () => new Promise<Entry | null>(() => undefined)) as unknown as SlackDeps['ask'] });
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    const running = startTurn(TIC, 'mac');
+    try {
+      server.send(messageEvent({ text: 'stop' }));
+      await until(() => posted(DM).some((item) => item.text.startsWith('Stopped.')));
+    } finally {
+      endTurn(TIC, running, 'stopped');
+    }
   });
 });
