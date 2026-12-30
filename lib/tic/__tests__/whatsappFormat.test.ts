@@ -44,3 +44,47 @@ describe('splitWhatsApp', () => {
     for (const piece of pieces) expect((piece.match(/```/g) ?? []).length % 2).toBe(0);
   });
 });
+
+/** The words only: WhatsApp needs no escape here, so a zero-width character is taken out before the words are compared. */
+const words = (text: string) => text.replace(/\u200B/g, '');
+
+describe('toWhatsApp, the audit rows', () => {
+  it('keeps a code span that holds a backtick whole', () => {
+    expect(toWhatsApp('Use ``a`b`` ok')).toBe('Use ```a`b``` ok');
+  });
+
+  it('leaves the marks inside code untouched', () => {
+    expect(toWhatsApp('Code `a*b*c` and `**x**` and `~~kept~~` and `[x](y)`')).toBe('Code ```a*b*c``` and ```**x**``` and ```~~kept~~``` and ```[x](y)```');
+  });
+
+  it('keeps the text of a code block that is not closed, or uses four backticks', () => {
+    expect(toWhatsApp('```\n**x**')).toBe('```\n**x**\n```');
+    expect(toWhatsApp('````\n**stays raw**\n````')).toBe('```\n**stays raw**\n```');
+  });
+
+  it('keeps double underscores around a Python name', () => {
+    expect(words(toWhatsApp('call __init__ now'))).toBe('call __init__ now');
+  });
+
+  it('shows an escaped mark as the mark', () => {
+    expect(words(toWhatsApp('\\*not italic\\*'))).toBe('*not italic*');
+  });
+
+  it('turns a link whose label has brackets into words and an address', () => {
+    expect(words(toWhatsApp('[a link [with brackets] (x)](https://example.com/a)'))).toBe('a link [with brackets] (x) (https://example.com/a)');
+  });
+
+  it('keeps bold out of a heading, so no stray stars are left', () => {
+    expect(toWhatsApp('# **Bold** title')).toBe('*Bold title*');
+  });
+
+  it('does not read a tilde used as "about" as a strike', () => {
+    const out = toWhatsApp('about ~5 minutes and ~gone~');
+    expect(words(out)).toBe('about ~5 minutes and ~gone~');
+    expect(out).toContain('\u200B~5');
+  });
+
+  it('decodes an HTML entity in the words', () => {
+    expect(words(toWhatsApp('&amp; &copy;'))).toBe('& ©');
+  });
+});
