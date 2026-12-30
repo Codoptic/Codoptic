@@ -54,6 +54,8 @@ import { safeReadTextFile } from './repoMap';
 import { hashContent } from './patchReview';
 import { agentMessageText, sanitizeAgentDisplayText } from '@/lib/code-space/agent/displaySanitizer';
 import { modelForRole } from './roleRouting';
+import { isolatedNoBranchNote } from './helperOutcome';
+import { isModelMissing, isModelNotFound, markModelMissing, noteMissingModelOnce } from '@/lib/agent/utils/modelMissing';
 import { addWorktree, handOffWorktree, worktreePath } from './worktreeManager';
 import { getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { requirementsBrief } from './workTracker';
@@ -103,6 +105,8 @@ export interface SubagentSpawnRequest {
    * hidden tests; the same model writing one module from its spec section alone went from 3/12 to 10/12.
    */
   ownedFiles?: string[];
+  /** A writer's edits wait for the person's approval even under Review each change (workflow write steps). */
+  approveWrites?: boolean;
   /** Material the helper starts with, after its task. Kept out of the run's events, which record the task. */
   reference?: string;
   /** Stops this helper alone, such as a package that reached its wall-clock limit. The run's own Stop always applies. */
@@ -545,7 +549,9 @@ export class SubagentRunner implements HelperControls {
   }
 
   private modelFor(role: SubagentRole): string {
-    return modelForRole(roleDefinition(role).lane, this.session.model, process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session));
+    const cheap = process.env.CODE_SPACE_CHEAP_MODEL?.trim() || fastModelFor(this.session);
+    // A cheap model this key cannot use is skipped for a while, so each helper does not fail on it first.
+    return modelForRole(roleDefinition(role).lane, this.session.model, cheap && !isModelMissing(cheap) ? cheap : undefined);
   }
 
   /** Resolves once the helpers of an earlier process of this run are known, so views() lists them. */
@@ -1403,7 +1409,13 @@ export class SubagentRunner implements HelperControls {
     }
     // Root Cause vs Logic (H3): autonomy came from the role alone, so a suggest_only parent could
     // spawn an implementer that wrote to disk. A child never gets more autonomy than its parent.
-    const autonomy: AutonomyLevel = minAutonomy(this.parentCtx.autonomy, readOnly ? 'suggest_only' : 'auto_safe_tools');
+    // A writer that asked for approval (a workflow's write step) under Review each change parks each edit for the person,
+    // and carries on once it is approved. Nothing is written without that answer; the parent's ceiling is kept for everything else.
+    const autonomy: AutonomyLevel = readOnly
+      ? 'suggest_only'
+      : request.approveWrites && this.parentCtx.autonomy === 'suggest_only'
+        ? 'approval_required'
+        : minAutonomy(this.parentCtx.autonomy, 'auto_safe_tools');
     // Explorers, planners and test-writers default to the provider's fast model (the Claude Code
     // Explore pattern): on the frontier model a verification test-writer took ~400s for one small
     // test. Critics and implementers keep the main model. CODE_SPACE_CHEAP_MODEL overrides.
@@ -1599,7 +1611,19 @@ export class SubagentRunner implements HelperControls {
           }
         : undefined;
       // A helper that changed source is held until a check has passed, the same way the main run is. Read-only helpers never edit, so the gate is a no-op for them.
-      result = await loop.run(childCtx, { session, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, onTurn: () => checkpoint.request(), ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      const runLoop = (useSession: ProviderSession) => loop.run(childCtx, { session: useSession, budget, signal, tools, requireCompletionCall: true, spend: this.parentCtx.spendMeter, onTurn: () => checkpoint.request(), ...(finalTool ? { finalTool } : {}), ...(writeBy ? { writeBy } : {}) });
+      try {
+        result = await runLoop(session);
+      } catch (error) {
+        // A cheap model the key cannot use (not found) does not fail the helper: it carries on on the run's own model.
+        if (!isModelNotFound(error) || session.model === this.session.model) throw error;
+        markModelMissing(session.model);
+        if (noteMissingModelOnce(this.parentCtx.runId, session.model)) {
+          await this.parentCtx.emitRuntime('run.notice', { message: `${session.model} is not available to this key, so helpers use ${this.session.model} instead.` });
+        }
+        helper.model = this.session.model;
+        result = await runLoop({ ...this.session, model: this.session.model });
+      }
       retrying = opts.stall?.silent() === true && opts.stall.retry;
     } catch (error) {
       // A failure is the helper's result, typed: the caller and the completed event both read it (no thrown error).
@@ -1659,7 +1683,7 @@ export class SubagentRunner implements HelperControls {
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
       } else {
-        summary += '\n\nThis helper worked in its own copy and changed no files.';
+        summary += `\n\n${isolatedNoBranchNote(Array.from(childCtx.ledger.keys()))}`;
       }
     }
     const state: HelperState = record?.stopReason ?? (silentNow ? 'stopped' : timedOut ? 'timed_out' : byPerson || this.parentCtx.signal?.aborted ? 'stopped' : success ? 'done' : 'failed');

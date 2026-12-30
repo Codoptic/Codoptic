@@ -75,6 +75,7 @@ import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
 import { cacheBreakOf, promptSnapshot, type PromptSnapshot } from './cacheBreak';
+import { newProgressTracker, observeProgress, progressFingerprint, readKey } from './helperProgress';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -752,6 +753,10 @@ export class CodeAgentLoop {
 
   /** Turns taken since the person asked the run to stop after its step (finishRequest.ts). */
   private finishTurns = 0;
+  /** Whether the helper's files and reads are still moving (helperProgress.ts). */
+  private progress = newProgressTracker();
+  /** Distinct reads (a file and a part of it) that returned content: reading another part is progress. */
+  private okReads = new Set<string>();
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
@@ -2158,6 +2163,19 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
+    // A helper whose files and reads have not changed for many turns is going round in place: told once to finish, then ended with the reason.
+    if (!completion && !paused && ctx.isSubagent) {
+      for (const call of turn.toolCalls) {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        if (call.name === 'read_file' && result && !result.isError) this.okReads.add(readKey(call.input));
+      }
+      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }));
+      if (verdict === 'tell') {
+        this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
+      } else if (verdict === 'end') {
+        completion = { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
+      }
+    }
     const failing = !completion && !paused ? this.failureNote(toolResults) : null;
     if (failing) this.messages.push({ role: 'user', harness: 'note', content: failing });
     if (turn.toolCalls.length && ctx.userHooks?.hooks?.PostToolBatch?.length) {

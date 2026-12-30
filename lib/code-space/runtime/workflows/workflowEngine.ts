@@ -294,7 +294,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         role: writes ? 'implementer' : 'explorer',
         task: prompt,
         readOnly: !writes,
-        ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [] } : {}),
+        ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [], approveWrites: true } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
