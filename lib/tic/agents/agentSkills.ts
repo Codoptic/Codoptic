@@ -1,3 +1,4 @@
+import { withRunClock } from './runClock';
 /**
  * The saved how-tos (skills) an agent may follow, resolved against the Tic's installed skills by id or name. A skill the
  * agent names but the Tic does not have is shown as missing, never guessed at. A skill drafted from outside words is
@@ -24,7 +25,9 @@ export async function resolveAgentSkills(ticId: string, agent: Pick<AgentFile, '
 }
 
 /** Adds the steps of the agent's installed skills to its run. Nothing is added for an agent with no skills. */
-export async function withSkills(ticId: string, words: string): Promise<string> {
+export async function withSkills(ticId: string, runWords: string): Promise<string> {
+  // The run's own time is added first, so it is there whether or not the agent follows any saved how-to.
+  const words = withRunClock(runWords);
   const agent = (await listTics()).find((tic) => tic.id === ticId)?.agent;
   if (!agent?.skills.length) return words;
   const { installed } = await resolveAgentSkills(ticId, agent);
