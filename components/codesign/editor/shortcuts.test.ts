@@ -56,3 +56,20 @@ describe('selectAllFor', () => {
     expect(selectAllFor(key('a'))).toBe(false);
   });
 });
+
+describe('editActionFor: arranging elements', () => {
+  it('groups with Cmd+G, ungroups with Shift+Cmd+G, and locks with Shift+Cmd+L', () => {
+    expect(editActionFor(key('g', { metaKey: true }))).toBe('group');
+    expect(editActionFor(key('G', { metaKey: true, shiftKey: true }))).toBe('ungroup');
+    expect(editActionFor(key('L', { metaKey: true, shiftKey: true }))).toBe('lock');
+  });
+
+  it('moves the layer forward with Cmd+] and back with Cmd+[', () => {
+    expect(editActionFor(key(']', { metaKey: true }))).toBe('forward');
+    expect(editActionFor(key('[', { ctrlKey: true }))).toBe('back');
+  });
+
+  it('leaves these keys to a text field while it has focus', () => {
+    expect(editActionFor(key('g', { metaKey: true, inField: true }))).toBeNull();
+  });
+});

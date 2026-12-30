@@ -23,7 +23,7 @@ export function actionFor(e: KeyInput): CanvasAction | null {
   return null;
 }
 
-export type EditAction = 'delete' | 'duplicate' | 'copy' | 'paste';
+export type EditAction = 'delete' | 'duplicate' | 'copy' | 'paste' | 'group' | 'ungroup' | 'forward' | 'back' | 'lock';
 
 /** Edits of the selection. Backspace and Delete are left to text fields. */
 export function editActionFor(e: KeyInput): EditAction | null {
@@ -33,6 +33,10 @@ export function editActionFor(e: KeyInput): EditAction | null {
   if (mod && (e.key === 'd' || e.key === 'D')) return 'duplicate';
   if (mod && (e.key === 'c' || e.key === 'C')) return 'copy';
   if (mod && (e.key === 'v' || e.key === 'V')) return 'paste';
+  if (mod && (e.key === 'g' || e.key === 'G')) return e.shiftKey ? 'ungroup' : 'group';
+  if (mod && (e.key === 'l' || e.key === 'L') && e.shiftKey) return 'lock';
+  if (mod && e.key === ']') return 'forward';
+  if (mod && e.key === '[') return 'back';
   return null;
 }
 

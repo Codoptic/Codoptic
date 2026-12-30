@@ -532,6 +532,96 @@ for (const [label, keys, want] of [['snap: an element snaps to the board centre'
 }
 await page.screenshot({ path: join(shots, 'move-1440-dark.png') });
 
+// Floating bar: it floats over the selection, never moves the canvas, and runs its changes through the same change path.
+const barId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E bar' }) })).json();
+  const d = made.design;
+  const ops = [['a', 20, 20], ['b', 140, 60], ['c', 40, 140]].map(([cid, x, y]) => ({
+    op: 'insert', board: d.boards[0].id, at: { parent: 'root' },
+    element: { id: cid, tag: 'div', style: { transform: `translate(${x}px, ${y}px)`, width: '60px', height: '40px', 'background-color': 'rgb(190, 220, 255)' }, children: [] },
+  }));
+  const r = await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'seed-bar' }) });
+  return r.ok ? d.id : null;
+});
+const barDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, barId);
+const rootIds = (d) => d.boards[0].root.children.map((c) => c.id);
+await page.goto(`${base}/codesign/${barId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await frame().locator('[data-cid="c"]').waitFor({ timeout: 120000 });
+await page.waitForTimeout(1500);
+const clickEl = async (cid, shift = false) => {
+  const b = await box(cid);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  if (shift) await page.keyboard.up('Shift');
+  await page.waitForTimeout(900);
+};
+const canvasBox = () => page.locator('[data-testid="canvas"]').boundingBox();
+
+const canvasBefore = await canvasBox();
+await clickEl('a');
+await page.waitForSelector('[data-selection-bar]', { timeout: 60000 });
+const canvasAfter = await canvasBox();
+check('bar: showing the floating bar does not move the canvas', Math.abs(canvasAfter.y - canvasBefore.y) < 1 && Math.abs(canvasAfter.height - canvasBefore.height) < 1, `top ${canvasBefore.y} to ${canvasAfter.y}`);
+{
+  const bar = await page.locator('[data-selection-bar]').boundingBox();
+  const sel = await page.locator('[data-element="a"]').boundingBox();
+  const vw = page.viewportSize().width;
+  const above = bar.y + bar.height <= sel.y + 1;
+  const below = bar.y >= sel.y + sel.height - 1;
+  // Close to the selection (within 24 px) and centred on it, not parked in a corner.
+  const gap = above ? sel.y - (bar.y + bar.height) : bar.y - (sel.y + sel.height);
+  const centred = Math.abs(bar.x + bar.width / 2 - (sel.x + sel.width / 2)) <= 40;
+  check('bar: sits just above or below the selection, centred on it, inside the window', (above || below) && gap <= 24 && centred && bar.x >= 0 && bar.x + bar.width <= vw, `bar ${Math.round(bar.x)},${Math.round(bar.y)} ${Math.round(bar.width)}x${Math.round(bar.height)}, gap ${Math.round(gap)}`);
+}
+// Align: two elements, then the left-edge button; the second moves to the first's left edge.
+await clickEl('b', true);
+await page.locator('[data-selection-bar]').getByLabel('Align left edges').click();
+await page.waitForTimeout(3000);
+{
+  const b = (await barDesign()).boards[0].root.children.find((c) => c.id === 'b');
+  check('align: Align left moves the second element to the first element’s left edge', (b?.style?.transform ?? '').startsWith('translate(20px'), b?.style?.transform ?? '');
+}
+// Group: Cmd+G wraps the two in one group; one Undo takes it back.
+await page.keyboard.press('Control+g');
+await page.waitForTimeout(3000);
+{
+  const d = await barDesign();
+  const group = d.boards[0].root.children.find((c) => c.children?.length === 2 && c.children.every((k) => ['a', 'b'].includes(k.id)));
+  check('group: Cmd+G wraps the two elements in one group', Boolean(group) && rootIds(d).length === 2, rootIds(d).join(','));
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(3000);
+  check('group: one Undo puts them back in the board’s order', rootIds(await barDesign()).join(',') === 'a,b,c', rootIds(await barDesign()).join(','));
+}
+// Bring forward: a moves past b.
+await page.keyboard.press('Escape');
+await clickEl('a');
+await page.keyboard.press('Control+]');
+await page.waitForTimeout(3000);
+check('order: Cmd+] brings the element forward one place', rootIds(await barDesign()).join(',') === 'b,a,c', rootIds(await barDesign()).join(','));
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(3000);
+// Lock: Shift+Cmd+L locks the element and a locked element cannot be moved.
+await page.keyboard.press('Control+Shift+L');
+await page.waitForTimeout(3000);
+check('lock: Shift+Cmd+L locks the selected element', (await barDesign()).boards[0].root.children.find((c) => c.id === 'a')?.locked === true);
+await page.keyboard.press('Control+Shift+L');
+await page.waitForTimeout(3000);
+check('lock: Shift+Cmd+L again unlocks it', !(await barDesign()).boards[0].root.children.find((c) => c.id === 'a')?.locked);
+// The bar is not drawn while a drag runs, and comes back when it ends.
+{
+  const b = await box('c');
+  await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+  await page.waitForTimeout(900);
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 30, b.y + b.height / 2 + 10, { steps: 5 });
+  const during = await page.locator('[data-selection-bar]').count();
+  await page.mouse.up();
+  await page.waitForTimeout(1500);
+  check('bar: hidden while an element is dragged, back when the drag ends', during === 0 && (await page.locator('[data-selection-bar]').count()) === 1, `during ${during}`);
+}
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

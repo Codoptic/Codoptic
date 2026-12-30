@@ -1,23 +1,26 @@
 'use client';
 
 import Link from 'next/link';
-import type { LucideIcon } from 'lucide-react';
-import { PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ClipboardPaste, Copy, Lock, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Undo2, Unlock } from 'lucide-react';
+import { PanelRight, ArrowLeft, Maximize2, Minus, Plus, Redo2, StickyNote, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
-import { pageBounds } from '../canvas/visible';
+import { boardScreenRect, pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { SidePanel } from './SidePanel';
+import { SelectionBar } from './SelectionBar';
 import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
 import { actionFor, editActionFor, nudgeFor, selectAllFor } from './shortcuts';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
+import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
+import type { Rect } from '../canvas/resize';
+import { barSlots, unionRect, type BarSlot, type BarState } from './barLayout';
 
 const SYNC_TEXT: Record<Sync, string> = {
   loading: 'Opening…',
@@ -40,7 +43,12 @@ export function CodesignEditor({ id }: { id: string }) {
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
   const [panel, setPanel] = useState<string | null>(null);
-  const holdOther = useCallback((busy: boolean) => hold(busy), [hold]);
+  // A drag or resize in progress: the bar hides until it ends, and other people's changes wait for it.
+  const [busy, setBusy] = useState(false);
+  const holdOther = useCallback((next: boolean) => {
+    hold(next);
+    setBusy(next);
+  }, [hold]);
   const [draftText, setDraftText] = useState<{ text: string; nonce: number } | undefined>(undefined);
   const [boxes, setBoxes] = useState<Boxes>({});
   const [editing, setEditing] = useState<{ board: string; id: string } | null>(null);
@@ -92,7 +100,92 @@ export function CodesignEditor({ id }: { id: string }) {
     setSelected([]);
   };
 
-  const duplicateSelected = () => copyBoards(chosen, 'Duplicated', 40);
+  // The chosen elements of one board, as the bar arranges them. Locked elements do not move, so they are left out.
+  const elBoard = elementsChosen && design ? design.boards.find((b) => b.id === elementsChosen.board) ?? null : null;
+  const elIds = elementsChosen?.ids ?? [];
+  const elItems: ArrangeItem[] = elBoard
+    ? elIds.flatMap((id) => {
+        const box = boxes[elBoard.id]?.[id];
+        const el = findElement(elBoard.root, id);
+        if (!box || !el || el.locked) return [];
+        return [{ id, box: { x: box.x, y: box.y, w: box.w, h: box.h }, style: el.style }];
+      })
+    : [];
+  const elLocked = elBoard ? elIds.length > 0 && elIds.every((id) => findElement(elBoard.root, id)?.locked) : false;
+
+  const groupElements = () => {
+    if (!elBoard) return;
+    const id = newRequestId().slice(0, 12);
+    const ops = groupOps(elBoard, elIds, id);
+    if (!ops.length) return;
+    act(ops, `Grouped ${elIds.length} elements`);
+    setElSel({ board: elBoard.id, ids: [id] });
+  };
+
+  const ungroupElements = () => {
+    if (!elBoard || elIds.length !== 1) return;
+    const group = findElement(elBoard.root, elIds[0]!);
+    const ops = ungroupOps(elBoard, elIds[0]!);
+    if (!group || !ops.length) return;
+    act(ops, 'Ungrouped');
+    setElSel({ board: elBoard.id, ids: group.children.flatMap((c) => ('tag' in c ? [c.id] : [])) });
+  };
+
+  const orderElements = (step: 'forward' | 'back') => {
+    if (!elBoard) return;
+    const ops = orderOps(elBoard, elIds, step);
+    if (ops.length) act(ops, step === 'forward' ? 'Brought forward' : 'Sent back');
+  };
+
+  const duplicateElements = () => {
+    if (!elBoard) return;
+    const ops = duplicateElementOps(elBoard, elIds, () => newRequestId().slice(0, 12));
+    if (!ops.length) return;
+    act(ops, ops.length === 1 ? 'Duplicated an element' : `Duplicated ${ops.length} elements`);
+    setElSel({ board: elBoard.id, ids: ops.flatMap((o) => (o.op === 'insert' ? [o.element.id] : [])) });
+  };
+
+  const lockElements = () => {
+    if (!elBoard) return;
+    const ops = lockOps(elBoard, elIds, !elLocked);
+    if (ops.length) act(ops, elLocked ? 'Unlocked' : 'Locked');
+  };
+
+  const alignElements = (mode: AlignMode) => {
+    if (!elBoard) return;
+    const ops = alignElementOps(elBoard.id, elItems, mode);
+    if (ops.length) act(ops, 'Aligned elements');
+  };
+
+  const spaceElements = (axis: 'x' | 'y') => {
+    if (!elBoard) return;
+    const ops = distributeElementOps(elBoard.id, elItems, axis);
+    if (ops.length) act(ops, 'Spaced elements');
+  };
+
+  const duplicateSelected = () => (elementsChosen ? duplicateElements() : copyBoards(chosen, 'Duplicated', 40));
+
+  // Everything the floating bar offers for the current selection, run by slot name.
+  const runBar = (slot: BarSlot) => {
+    const modes: Partial<Record<BarSlot, AlignMode>> = { 'align-left': 'left', 'align-centre-x': 'centre-x', 'align-right': 'right', 'align-top': 'top', 'align-centre-y': 'centre-y', 'align-bottom': 'bottom' };
+    const mode = modes[slot];
+    if (elementsChosen) {
+      if (mode) alignElements(mode);
+      else if (slot === 'distribute-x' || slot === 'distribute-y') spaceElements(slot === 'distribute-x' ? 'x' : 'y');
+      else if (slot === 'group') groupElements();
+      else if (slot === 'ungroup') ungroupElements();
+      else if (slot === 'forward' || slot === 'back') orderElements(slot);
+      else if (slot === 'duplicate') duplicateElements();
+      else if (slot === 'lock') lockElements();
+      else if (slot === 'delete') deleteSelected();
+      return;
+    }
+    if (mode) alignSelected(mode);
+    else if (slot === 'distribute-x' || slot === 'distribute-y') distributeSelected(slot === 'distribute-x' ? 'x' : 'y');
+    else if (slot === 'duplicate') duplicateSelected();
+    else if (slot === 'lock') toggleLock();
+    else if (slot === 'delete') deleteSelected();
+  };
 
   const copySelected = () => {
     clipboard.current = chosen;
@@ -147,8 +240,10 @@ export function CodesignEditor({ id }: { id: string }) {
     setPageId(pageIdNew);
   };
 
+  // The key handler always runs this render's version, so the listeners are attached once and never re-subscribed.
+  const keyDown = useRef<(e: KeyboardEvent) => void>(() => undefined);
   useEffect(() => {
-    const down = (e: KeyboardEvent) => {
+    keyDown.current = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       const inField = Boolean(target?.closest('input, textarea, select, [contenteditable="true"]'));
       const keyInput = { key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, inField };
@@ -173,7 +268,12 @@ export function CodesignEditor({ id }: { id: string }) {
         if (edit === 'delete') deleteSelected();
         else if (edit === 'duplicate') duplicateSelected();
         else if (edit === 'copy') copySelected();
-        else pasteBoards();
+        else if (edit === 'paste') pasteBoards();
+        else if (edit === 'group') groupElements();
+        else if (edit === 'ungroup') ungroupElements();
+        else if (edit === 'forward' || edit === 'back') orderElements(edit);
+        else if (elementsChosen) lockElements();
+        else toggleLock();
         return;
       }
       if (nudge && (chosen.length || elementsChosen)) {
@@ -218,6 +318,9 @@ export function CodesignEditor({ id }: { id: string }) {
         }
       }
     };
+  });
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => keyDown.current(e);
     const up = (e: KeyboardEvent) => {
       if (e.key === ' ') setPanHeld(false);
     };
@@ -227,7 +330,7 @@ export function CodesignEditor({ id }: { id: string }) {
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [fit, redo, size, undo, chosen, panHeld, elSel, design, page]);
+  }, []);
 
   if (sync === 'missing') {
     return (
@@ -240,6 +343,45 @@ export function CodesignEditor({ id }: { id: string }) {
   if (!design || !page) {
     return <div className="flex flex-1 items-center justify-center text-sm text-ink-400" role="status">{SYNC_TEXT.loading}</div>;
   }
+
+  // The bar sits over the selection. It is hidden while a drag or a text edit runs, and when the selection is off screen.
+  const barSelected = elementsChosen !== null || chosen.length > 0;
+  const barState: BarState = {
+    kind: elementsChosen ? 'elements' : 'boards',
+    count: elementsChosen ? elIds.length : chosen.length,
+    alignable: elItems.length,
+    canGroup: elBoard !== null && groupOps(elBoard, elIds, 'probe').length > 0,
+    canUngroup: elBoard !== null && elIds.length === 1 && ungroupOps(elBoard, elIds[0]!).length > 0,
+  };
+  const barAnchor = ((): Rect | null => {
+    if (busy || editing || !barSelected) return null;
+    let rect: Rect | null = null;
+    if (elBoard) {
+      const at = boardScreenRect(elBoard, view);
+      const rs = elIds.flatMap((id) => {
+        const b = boxes[elBoard.id]?.[id];
+        return b ? [{ x: at.x + b.x * view.zoom, y: at.y + b.y * view.zoom, w: b.w * view.zoom, h: b.h * view.zoom }] : [];
+      });
+      rect = rs.length ? unionRect(rs) : null;
+    } else {
+      rect = unionRect(chosen.map((b) => boardScreenRect(b, view)));
+    }
+    if (!rect) return null;
+    const onScreen = rect.x + rect.w > 0 && rect.y + rect.h > 0 && rect.x < size.w && rect.y < size.h;
+    return onScreen ? rect : null;
+  })();
+  // What the bar must not cover: the other elements of the board, or the other boards on the page.
+  const barOthers: Rect[] = !barSelected
+    ? []
+    : elBoard
+      ? Object.entries(boxes[elBoard.id] ?? {}).flatMap(([id, b]) => {
+          if (id === elBoard.root.id || elIds.includes(id)) return [];
+          const at = boardScreenRect(elBoard, view);
+          return [{ x: at.x + b.x * view.zoom, y: at.y + b.y * view.zoom, w: b.w * view.zoom, h: b.h * view.zoom }];
+        })
+      : design.boards.filter((b) => b.page === page && !chosen.includes(b)).map((b) => boardScreenRect(b, view));
+  const barSlotList = barSelected ? barSlots(barState) : [];
+  const barLocked = elementsChosen ? elLocked : chosen.every((b) => b.locked);
 
   const zoomPercent = Math.round(view.zoom * 100);
   const headerItems: HeaderItem[] = [
@@ -285,28 +427,6 @@ export function CodesignEditor({ id }: { id: string }) {
           )}
         </div>
       </header>
-      {chosen.length > 0 ? (
-        <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
-          <span className="mr-2 text-xs text-ink-300">{chosen.length === 1 ? chosen[0]!.name : `${chosen.length} boards`}</span>
-          {chosen.length > 1 ? (
-            <>
-              <IconButton label="Align left edges" icon={AlignStartVertical} onClick={() => alignSelected('left')} />
-              <IconButton label="Align centres across" icon={AlignCenterVertical} onClick={() => alignSelected('centre-x')} />
-              <IconButton label="Align right edges" icon={AlignEndVertical} onClick={() => alignSelected('right')} />
-              <IconButton label="Align tops" icon={AlignStartHorizontal} onClick={() => alignSelected('top')} />
-              <IconButton label="Align middles" icon={AlignCenterHorizontal} onClick={() => alignSelected('centre-y')} />
-              <IconButton label="Align bottoms" icon={AlignEndHorizontal} onClick={() => alignSelected('bottom')} />
-              <IconButton label="Space evenly across" icon={AlignHorizontalDistributeCenter} onClick={() => distributeSelected('x')} />
-              <IconButton label="Space evenly down" icon={AlignVerticalDistributeCenter} onClick={() => distributeSelected('y')} />
-            </>
-          ) : null}
-          <IconButton label="Duplicate" shortcut="⌘D" icon={Copy} onClick={duplicateSelected} />
-          <IconButton label="Copy" shortcut="⌘C" icon={Copy} onClick={copySelected} />
-          <IconButton label="Paste" shortcut="⌘V" icon={ClipboardPaste} onClick={pasteBoards} />
-          <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
-          <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
-        </div>
-      ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{notice}</span>
@@ -354,6 +474,7 @@ export function CodesignEditor({ id }: { id: string }) {
             />
           </div>
         ) : null}
+        <SelectionBar anchor={barAnchor} room={size} others={barOthers} slots={barSlotList} lockedAll={barLocked} away={panel !== null} onRun={runBar} />
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
@@ -363,12 +484,3 @@ export function CodesignEditor({ id }: { id: string }) {
   );
 }
 
-function IconButton({ label, shortcut, icon: Icon, onClick }: { label: string; shortcut?: string; icon: LucideIcon; onClick: () => void }) {
-  return (
-    <Tooltip text={label} shortcut={shortcut}>
-      <button type="button" onClick={onClick} aria-label={label} className={BUTTON}>
-        <Icon size={16} strokeWidth={1.8} aria-hidden />
-      </button>
-    </Tooltip>
-  );
-}
