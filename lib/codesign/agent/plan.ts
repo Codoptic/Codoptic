@@ -64,7 +64,6 @@ export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: 
 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
-/** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
 const stem = (word: string) => word.toLowerCase().replace(/(?:ies|es|s)$/, '');
 const topicWords = (words: string) => (words.match(/[\p{L}\p{N}]{3,}/gu) ?? []).map(stem).filter((w) => !['the', 'our', 'your', 'and', 'for', 'with'].includes(w));
 
@@ -75,13 +74,36 @@ const topicWords = (words: string) => (words.match(/[\p{L}\p{N}]{3,}/gu) ?? []).
 export function topicsWithoutBoard(raw: unknown, boards: Array<Record<string, unknown>>, given: string | undefined): string[] {
   if (!Array.isArray(raw) || !given) return [];
   const brief = given.toLowerCase();
-  const said = new Set(boards.flatMap((b) => topicWords(`${text(b.name)} ${text(b.purpose)}`)));
-  return raw.map(text).filter((topic) => {
-    const words = topicWords(topic);
-    return words.length > 0 && brief.includes(topic.toLowerCase()) && !words.some((w) => said.has(w));
+  const seen = new Set<string>();
+  const topics = raw.map(text).filter((topic) => {
+    const key = topicWords(topic).join(' ');
+    if (!key || seen.has(key) || !brief.includes(topic.toLowerCase())) return false;
+    seen.add(key);
+    return true;
   });
+  const about = (b: Record<string, unknown>, words: string[], where: string) => { const said = topicWords(where); return words.some((w) => said.includes(w)) && b; };
+  const unnamed = topics.filter((topic) => !boards.some((b) => about(b, topicWords(topic), text(b.name))));
+  // With a board to spare for each, one that is named for another topic, or is the cover, does not stand for this one as well:
+  // "the ask" said to "ask investors to back the team" let the team page go.
+  const free = boards.length < topics.length ? boards : boards.filter((b) => !COVER.test(text(b.name)) && !topics.some((topic) => about(b, topicWords(topic), text(b.name))));
+  return unnamed.filter((topic) => !free.some((b) => about(b, topicWords(topic), text(b.purpose))));
 }
 
+const COVER = /^(cover|title)\b/i;
+const LIST = /\b(?:cover(?:ing|s)?|includ(?:e|es|ing)|(?:slides|pages|sections|boards) (?:on|about))\s*:?\s+([^.!?;\n]+)/iu;
+
+/**
+ * The topics a brief lists itself: "Cover the team, the problem, traction and the ask." The model often leaves one out of its own
+ * list. Only a plain list of three or more short names counts, so a sentence that is not a list never asks for anything.
+ */
+export function listedTopics(given: string | undefined): string[] {
+  const list = given ? LIST.exec(given)?.[1] : undefined;
+  if (!list || /^(?:with|page|photo|picture|image|art|letter)\b/iu.test(list)) return [];
+  const items = list.split(/\s*,\s*(?:and\s+)?|\s+and\s+/iu).map((item) => item.trim()).filter(Boolean);
+  return items.length >= 3 && items.every((item) => item.split(/\s+/u).length <= 4 && topicWords(item).length > 0 && !/\d/u.test(item)) ? items : [];
+}
+
+/** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
 export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: boolean; given?: string } = {}): PlanCheck {
   const errors: string[] = [];
   const notes: string[] = [];
@@ -99,9 +121,11 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
   if (rawBoards && rawBoards.length > MAX_PLAN_BOARDS) errors.push(`A plan holds at most ${MAX_PLAN_BOARDS} boards; this one has ${rawBoards.length}. Merge boards or split the design.`);
   if (errors.length > 0 || !rawBoards || !PLAN_KINDS.includes(kind)) return { ok: false, errors };
 
-  const skipped = topicsWithoutBoard(input.topics, rawBoards, opts.given);
+  const listed = listedTopics(opts.given);
+  const asked = [...(rawBoards.length >= listed.length ? listed : []), ...(Array.isArray(input.topics) ? input.topics : [])];
+  const skipped = topicsWithoutBoard(asked, rawBoards, opts.given);
   if (skipped.length > 0) {
-    const cover = rawBoards.find((b) => /^(cover|title)\b/i.test(text(b.name)));
+    const cover = rawBoards.find((b) => COVER.test(text(b.name)));
     return { ok: false, errors: [`The person asked for ${skipped.map((t) => `"${t}"`).join(' and ')}, and no board is about ${skipped.length === 1 ? 'it' : 'them'}. Give each its own board${cover ? `, and when the number of boards is fixed, leave out "${text(cover.name)}"` : ''}.`] };
   }
 
