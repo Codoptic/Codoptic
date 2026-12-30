@@ -14,10 +14,10 @@ export interface Starter {
 }
 
 export const STARTERS: readonly Starter[] = [
-  { id: 'reminder', label: 'Remind me to pay the power bill on Friday.', text: 'Remind me to pay the power bill on Friday.', how: 'send' },
+  { id: 'reminder', label: 'Remind me to pay the power bill on Friday.', text: 'Remind me to pay the power bill on Friday.', how: 'fill' },
   { id: 'plan', label: 'Plan my day', text: 'Plan my day from my calendar.', how: 'send', needs: 'calendar' },
   { id: 'lookup', label: 'Look something up', text: 'Look up ', how: 'fill' },
-  { id: 'brief', label: 'Send me a morning brief', text: 'Send me a morning brief every weekday at 7:30.', how: 'send' },
+  { id: 'brief', label: 'Send me a morning brief', text: 'Send me a morning brief every weekday at 7:30.', how: 'fill' },
 ];
 
 const NEED_LINE: Record<NonNullable<Starter['needs']>, string> = {

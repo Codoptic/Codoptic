@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('Tic starters', () => {
-  it('sends a starter that is a whole request, and only fills one that needs the person to add something', () => {
+  it('fills the box for a starter, with a tooltip, and sends nothing until the person does', () => {
     const onFill = vi.fn();
     const onSend = vi.fn();
     container = document.createElement('div');
@@ -26,17 +26,18 @@ describe('Tic starters', () => {
     act(() => {
       root?.render(<Starters settings={{ apple: { on: true }, google: { on: true } } as never} onFill={onFill} onSend={onSend} onSettings={vi.fn()} />);
     });
-    const press = (label: string) => act(() => Array.from(container!.querySelectorAll('button')).find((button) => button.textContent?.includes(label))?.click());
+    const button = (label: string) => Array.from(container!.querySelectorAll('button')).find((item) => item.textContent?.includes(label)) as HTMLButtonElement;
+    const press = (label: string) => act(() => button(label)?.click());
 
     press('Remind me to pay the power bill on Friday.');
-    expect(onSend).toHaveBeenCalledWith('Remind me to pay the power bill on Friday.');
-    expect(onFill).not.toHaveBeenCalled();
+    expect(onFill).toHaveBeenCalledWith('Remind me to pay the power bill on Friday.');
+    expect(button('Remind me to pay the power bill on Friday.').title).toContain('Puts this in the box');
 
     press('Send me a morning brief');
-    expect(onSend).toHaveBeenCalledWith('Send me a morning brief every weekday at 7:30.');
+    expect(onFill).toHaveBeenCalledWith('Send me a morning brief every weekday at 7:30.');
 
     press('Look something up');
     expect(onFill).toHaveBeenCalledWith('Look up ');
-    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend).not.toHaveBeenCalled();
   });
 });
