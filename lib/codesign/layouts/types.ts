@@ -220,6 +220,8 @@ export interface FigureOpts {
   role?: Role;
   /** The role of the label under it. Default: small. */
   labelRole?: Role;
+  /** Extra style for the number only (a fitted size, for one). */
+  valueExtra?: Record<string, string>;
   labelColour?: string;
   id?: string;
 }

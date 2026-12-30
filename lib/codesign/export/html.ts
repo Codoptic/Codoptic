@@ -4,6 +4,7 @@
  */
 import { cssValueProblem, ID_RE } from '../allow';
 import { writeHtml } from '../html';
+import { bundledFacesFor, faceCss, faceById, OFL_COMMENT } from '../fonts';
 import type { Design } from '../types';
 import { reflowCss } from './reflow';
 
@@ -37,7 +38,9 @@ export function withElementIds(html: string): string {
 export function designHtml(design: Design, boardIds: string[], options: DocumentOptions = {}): string {
   const assets: Record<string, string> = {};
   for (const [id, url] of Object.entries(options.assets ?? {})) {
-    if (ID_RE.test(id) && /^data:image\//.test(url) && url.length <= 50_000_000) assets[id] = url;
+    // A picture, or a bundled font the design needs (its id names the face, so nothing else can be written as a font).
+    const font = faceById(id) !== undefined && /^data:font\/woff2;base64,/.test(url);
+    if (ID_RE.test(id) && (font || /^data:image\//.test(url)) && url.length <= 50_000_000) assets[id] = url;
   }
   const sections = boardIds.map((id, index) => {
     const board = design.boards.find((b) => b.id === id);
@@ -54,6 +57,9 @@ export function designHtml(design: Design, boardIds: string[], options: Document
   const phone = web ? '<meta name="viewport" content="width=device-width, initial-scale=1">' : '';
   const fluidRoots = boardIds.map((id) => design.boards.find((b) => b.id === id)).filter((b) => b?.fluid);
   const reflow = web ? `<style>${fluidRoots.map((b) => reflowCss('section[data-web]', b!.root)).join('')}</style>` : '';
+  // Each bundled font the design uses is written in, with its licence line. A font with no bytes is left out, as a picture is.
+  const faces = bundledFacesFor(design).flatMap((face) => (assets[face.id] ? [faceCss(face, assets[face.id]!)] : []));
+  const fontStyle = faces.length ? `${OFL_COMMENT} ${faces.join(' ')} ` : '';
   const title = (options.title ?? design.title).replace(/[<>&"]/g, '');
   return [
     '<!doctype html>',
@@ -62,7 +68,7 @@ export function designHtml(design: Design, boardIds: string[], options: Document
     '<meta name="referrer" content="no-referrer">',
     phone,
     `<title>${title}</title>`,
-    `<style>:root { ${tokenCss(design)} } html, body { margin: 0; }${options.clearBackground ? ' html, body, section[data-board], section[data-board] > :first-child { background: transparent !important; }' : ''}</style>`,
+    `<style>${fontStyle}:root { ${tokenCss(design)} } html, body { margin: 0; }${options.clearBackground ? ' html, body, section[data-board], section[data-board] > :first-child { background: transparent !important; }' : ''}</style>`,
     reflow,
     '</head><body>',
     ...sections,

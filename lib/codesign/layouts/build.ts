@@ -282,7 +282,7 @@ export function makeCtx(args: { theme: Theme; size: SizeSpec; content: Content; 
       const v = content[name];
       const role = o.role ?? 'figure';
       const one = (f: FigureData, id: string): DesignElement => group(id, stack(scale.small.size * 0.4, { 'align-items': o.align === 'center' ? 'center' : 'flex-start' }), [
-        words(`${id}-value`, role, f.value, theme, scale, steps[name] ?? 0, { colour: o.colour ?? colour('ink'), align: o.align ?? 'left', id: `${id}-value` }),
+        words(`${id}-value`, role, f.value, theme, scale, steps[name] ?? 0, { colour: o.colour ?? colour('ink'), align: o.align ?? 'left', id: `${id}-value`, extra: o.valueExtra }),
         words(`${id}-label`, o.labelRole ?? 'small', f.label, theme, scale, steps[name] ?? 0, { colour: o.labelColour ?? colour('muted'), align: o.align ?? 'left', id: `${id}-label` }),
       ], { keep: true })!;
       if (Array.isArray(v)) return (v as FigureData[]).map((f, i) => one(f, o.id ? `${o.id}-${i}` : `${name}-${i}`));
