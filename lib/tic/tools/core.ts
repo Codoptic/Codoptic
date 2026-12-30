@@ -94,14 +94,16 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
         const isPrivate = input.private === true || held === true;
         try {
           const result = await updateState(ticId, (state) => {
-            const existing = state.memory.find((item) => sameWords(item.text) === sameWords(body));
+            const existing = state.memory.find((item) => !item.replacedBy && sameWords(item.text) === sameWords(body));
             if (existing) {
               // The stored fact keeps its own mark. This call is private only when it holds private words itself.
               if (isPrivate) existing.private = true;
+              // The person asked for it, so a learned fact never replaces it.
+              existing.typed = true;
               return { id: existing.id, added: false, private: isPrivate };
             }
             if (state.memory.length >= MEMORY_MAX) return null;
-            const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', ...(isPrivate ? { private: true } : {}) };
+            const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', typed: true, ...(isPrivate ? { private: true } : {}) };
             state.memory.push(item);
             offerUndo(ticId, { kind: 'added', id: item.id, text: body }, `Remembered “${body}”`);
             return { id: item.id, added: true, private: isPrivate };
@@ -155,9 +157,10 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
       run: async (_input, { ticId }) => {
         try {
           const state = await readState(ticId);
-          if (!state.memory.length) return { text: 'Nothing remembered yet.' };
-          const lines = state.memory.map((item) => `${item.id} · ${ORIGIN_LABEL[item.origin]}${item.private ? ' · private' : ''}: ${item.text}`);
-          return { text: lines.join('\n'), private: state.memory.some((item) => item.private) };
+          const current = state.memory.filter((item) => !item.replacedBy);
+          if (!current.length) return { text: 'Nothing remembered yet.' };
+          const lines = current.map((item) => `${item.id} · ${ORIGIN_LABEL[item.origin]}${item.private ? ' · private' : ''}: ${item.text}`);
+          return { text: lines.join('\n'), private: current.some((item) => item.private) };
         } catch (error) {
           return problem(error);
         }

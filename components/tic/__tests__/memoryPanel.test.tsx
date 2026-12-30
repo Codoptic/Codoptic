@@ -35,4 +35,31 @@ describe('MemoryPanel', () => {
     expect(container.querySelector('strong')?.textContent).toBe('7 am');
     expect(container.textContent).not.toContain('**7 am**');
   });
+
+  it('shows a replaced fact as history, with the newer fact it gave way to, and no Change or Keep', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root!.render(
+        <MemoryPanel
+          tic={{ id: 'tic_1', name: 'Tic', colour: 'blue', about: '', createdAt: 1 }}
+          memory={[
+            { id: 'm1', text: 'The dentist is on Tuesday', at: 1, origin: 'tic', replacedBy: 'm2' },
+            { id: 'm2', text: 'The dentist is on Thursday', at: 2, origin: 'tic' },
+          ]}
+          live
+          act={async () => ({ ok: true })}
+          onExport={() => undefined}
+        />,
+      );
+    });
+    const rows = container.querySelectorAll('li');
+    expect(rows[0]!.textContent).toContain('Replaced · kept as history, not used');
+    expect(rows[0]!.textContent).toContain('Replaced: now “The dentist is on Thursday”');
+    expect(rows[0]!.querySelector('[aria-label="Change: The dentist is on Tuesday"]')).toBeNull();
+    expect(rows[0]!.querySelector('[aria-label="Keep: The dentist is on Tuesday"]')).toBeNull();
+    expect(rows[0]!.querySelector('[aria-label="Forget: The dentist is on Tuesday"]')).not.toBeNull();
+    expect(rows[1]!.textContent).not.toContain('Replaced');
+  });
 });

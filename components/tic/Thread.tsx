@@ -164,7 +164,7 @@ function Learned({ facts, readOnly, onKeep, onForget }: { facts: LearnedFact[]; 
       <ul className="mt-1 space-y-1">
         {facts.map((fact) => (
           <li key={fact.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="min-w-0 flex-1 break-words text-ink-200">{fact.text}</span>
+            <span className="min-w-0 flex-1 break-words text-ink-200">{fact.text}{fact.replaced ? <span className="block text-ink-400">Replaced: {fact.replaced}</span> : null}</span>
             {fact.decided ? (
               <span className="text-ink-400">{fact.decided === 'kept' ? 'Kept' : 'Forgotten'}</span>
             ) : !readOnly && onKeep && onForget ? (

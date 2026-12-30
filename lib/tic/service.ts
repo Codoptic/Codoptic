@@ -10,7 +10,7 @@ import type { HandRequest, TicTool, ToolOutcome } from './tool';
 import { readAudit } from './audit';
 import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
-import { currentUndo, offerUndo } from './memoryUndo';
+import { currentUndo, offerReplaced, offerUndo } from './memoryUndo';
 import { handoffTools, MAX_HANDS } from './tools/handoff';
 import { imageTools } from './tools/image';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
@@ -119,7 +119,7 @@ function modelFor(settings: TicSettings, live?: { onDelta: (delta: string) => vo
 
 /** A little after a conversation, what the person said about themselves is kept. */
 async function learnLater(ticId: string): Promise<void> {
-  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)), announce: (id, facts) => void toChannelsLearned(id, facts) });
+  scheduleLearning(ticId, { model: modelFor(await readSettings(ticId)), announce: (id, facts) => void toChannelsLearned(id, facts), replaced: offerReplaced });
 }
 
 /** Learned facts go to the chat channels with Keep and Forget buttons, when the channel can show them. */
