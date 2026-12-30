@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { safeTest } from './safeRegex';
 import { processStarted, trackProcessGroup } from './processGroups';
+import { appendJobLog, readJobLogTail, removeJobLog } from './backgroundJobLog';
 import { getRunAbortSignal } from './runAbortRegistry';
 import { processShared } from '@/lib/processShared';
 import { redactSecretText } from '@/lib/security/secrets';
@@ -190,6 +191,8 @@ export function restoreBackgroundJobs(): BackgroundJob[] {
   for (const record of readJobRecords()) {
     if (jobs.has(record.jobId) || ownedByAnotherServer(record)) continue;
     const job: BackgroundJob = { ...record };
+    // The saved log holds more of the output than the record kept, so the start of a long job is restored too.
+    job.output = readJobLogTail(job.jobId, 64_000) ?? job.output;
     if (!job.done) {
       job.done = true;
       job.lost = true;
@@ -214,7 +217,10 @@ function pruneFinishedJobs(now = Date.now()): void {
   const finished = [...jobs.values()].filter((job) => job.done && !runIsLive(job.runId)).sort((a, b) => (a.finishedAt ?? 0) - (b.finishedAt ?? 0));
   const expired = finished.filter((job) => now - (job.finishedAt ?? now) > FINISHED_JOB_TTL_MS);
   const overflow = finished.slice(0, Math.max(0, finished.length - MAX_FINISHED_JOBS));
-  for (const job of new Set([...expired, ...overflow])) jobs.delete(job.jobId);
+  for (const job of new Set([...expired, ...overflow])) {
+    jobs.delete(job.jobId);
+    removeJobLog(job.jobId);
+  }
 }
 
 /** Test hook. */
@@ -273,6 +279,7 @@ export function appendJobOutput(jobId: string, chunk: string): BackgroundJob | u
   if (!job) return undefined;
   job.totalChars = (job.totalChars ?? job.output.length) + chunk.length;
   job.output = `${job.output}${chunk}`.slice(-64_000);
+  appendJobLog(jobId, chunk);
   saveOutputSoon();
   jobEvents.emit(jobId);
   return job;
