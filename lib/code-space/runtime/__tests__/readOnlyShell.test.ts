@@ -66,6 +66,12 @@ describe.skipIf(process.platform !== 'darwin' || !seatbeltWorks())('a reviewer r
     }) as unknown as CodeAgentContext;
   const host = { decide: () => ({ permission: 'blocked' as const, approvalRequired: false, reason: 'suggest only' }) } as never;
 
+  it('reports the command and how it exited, which is what a loop journal record is checked against', async () => {
+    const passed = await runCommand(host, { id: 'c0', name: 'run_command', input: { command: 'node -e "process.exit(0)"' } }, ctx());
+    const failed = await runCommand(host, { id: 'c1', name: 'run_command', input: { command: 'node -e "process.exit(3)"' } }, ctx());
+    expect([passed.command, passed.exitCode, failed.exitCode]).toEqual(['node -e "process.exit(0)"', 0, 3]);
+  });
+
   it('loads modules and prints their exports, with no approval', async () => {
     const result = await runCommand(host, { id: 'c1', name: 'run_command', input: { command: `node -e "console.log(Object.keys(require('./m.js')))"` } }, ctx());
     expect(result.isError).toBe(false);

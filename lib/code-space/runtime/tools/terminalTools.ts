@@ -50,6 +50,7 @@ import { CodeAgentContext, ToolExecutionResult } from './context';
 import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
+import { noteRunCommand } from '../loopJournal/evidence';
 
 function tempDirOption(runId: string | undefined): { tempDir?: string } {
   const tempDir = ensureRunTempDir(runId);
@@ -235,6 +236,9 @@ async function runReadOnlyShell(call: ToolCall, ctx: CodeAgentContext, line: str
     content: `${status} · ${Math.round(ran.durationMs)}ms · project read-only\n$ ${line}\n${clipHeadTail(ran.output, MAX_TOOL_OUTPUT, 'reviewer') || '(no output)'}`,
     isError: ran.status !== 'passed',
     recoverable: true,
+    // The record a loop journal checks a stage against. Without it a helper's own checks never counted, and it was held until it gave up.
+    command: line,
+    exitCode: ran.timedOut || ran.status === 'skipped' ? null : (ran.exitCode ?? null),
   };
 }
 
@@ -669,6 +673,9 @@ function finishJob(jobId: string, line: string, ctx: CodeAgentContext, result: T
   jobResults.set(jobId, result);
   const signal = jobControllers.get(jobId)?.controller.signal;
   completeJob(jobId, { exitCode: result.exitCode ?? null, stopped: signal?.aborted ?? false });
+  // A check that moved to the background counts for the loop journal when it ends, like one that ran in front.
+  const journal = ctx.journalId ?? ctx.sessionId;
+  if (journal && !signal?.aborted) noteRunCommand(journal, line, result.timedOut ? null : (result.exitCode ?? null));
   // The model is told at its next turn, so it need not ask again and again whether the job is done.
   (ctx.finishedJobs ??= []).push({ jobId, command: line, exitCode: result.exitCode ?? null, ...(signal?.reason === STOPPED_BY_PERSON ? { byPerson: true } : {}) });
   jobControllers.delete(jobId);
