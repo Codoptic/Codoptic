@@ -116,6 +116,33 @@ const detached = findEl((await getDesign(page)).boards[0].root, (n) => n.id === 
 check('tokens: Custom value detaches the font to a plain value', !/^var\(/.test(detached?.style?.['font-family'] ?? 'var') && (detached?.style?.['font-family'] ?? '') !== '', detached?.style?.['font-family'] ?? 'none');
 await page.screenshot({ path: join(shots, 'properties-1440-dark-tokens.png') });
 
+
+// Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
+await page.getByRole('tab', { name: 'Tokens' }).click();
+const accentInput = page.getByLabel('Value of colour-accent');
+await accentInput.waitFor({ timeout: 60000 });
+const accentBefore = (await getDesign(page)).tokens.find((t) => t.name === 'colour-accent').value;
+const d1 = await getDesign(page);
+const usesAccent = [];
+const scan = (n) => { if (!n || !n.tag) return; for (const [prop, v] of Object.entries(n.style ?? {})) if (/var\(--colour-accent\)/.test(v)) usesAccent.push({ id: n.id, prop }); (n.children ?? []).forEach(scan); };
+d1.boards.forEach((b) => scan(b.root));
+const sample = usesAccent.find((u) => u.prop === 'background-color' || u.prop === 'color');
+await accentInput.fill('#ff0000');
+await accentInput.press('Enter');
+await page.waitForTimeout(2500);
+const accentNow = (await getDesign(page)).tokens.find((t) => t.name === 'colour-accent').value;
+check('tokens: changing a colour value saves the new value', accentNow === '#ff0000', accentNow);
+if (sample) {
+  const prop = sample.prop === 'background-color' ? 'backgroundColor' : 'color';
+  const computed = await frame.locator(`[data-cid="${sample.id}"]`).evaluate((el, p) => getComputedStyle(el)[p], prop);
+  check('tokens: the board shows the new colour where the token is used', computed === 'rgb(255, 0, 0)', computed);
+} else check('tokens: the board shows the new colour where the token is used', false, 'no element uses the token');
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+const accentBack = (await getDesign(page)).tokens.find((t) => t.name === 'colour-accent').value;
+check('tokens: one Take back puts the colour back', accentBack === accentBefore, accentBack);
+await page.screenshot({ path: join(shots, 'tokens-1440-dark.png') });
+
 await page.getByRole('button', { name: 'Hide the panel' }).click().catch(() => {});
 await context.close();
 
