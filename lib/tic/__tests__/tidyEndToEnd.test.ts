@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyPlan, undoRun } from '../tidy/apply';
-import { lastRunId } from '../tidy/journal';
+import { lastPlanId, lastRunId } from '../tidy/journal';
 import { tidyTools } from '../tidy/tools';
 import type { TicTool } from '../tool';
 
@@ -67,8 +67,9 @@ afterEach(async () => {
 describe('a whole tidy-up, end to end, in a temporary folder', () => {
   it('plans, says yes, stops half way, finishes, puts back, and every byte is the same as before', async () => {
     const before = await snapshotBytes(downloads);
-    const planned = await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
+    // The plan number is kept by Tic, not shown: Tidy up applies the plan just made.
+    const id = (await lastPlanId()) ?? '';
     expect(id).toMatch(/^[0-9a-f]{8}$/);
 
     // The yes: the approval card is built from the plan, and applying the plan is what the yes approves.

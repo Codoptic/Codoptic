@@ -137,6 +137,22 @@ export async function readEntries(runId: string): Promise<JournalEntry[]> {
   return entries;
 }
 
+/** The plan most recently made: "Tidy up" applies it, so the plan number never needs to be shown to the person. */
+export async function setLastPlan(planId: string): Promise<void> {
+  await writeWhole(path.join(tidyDir(), 'last-plan.json'), JSON.stringify({ planId }));
+}
+
+export async function lastPlanId(): Promise<string | undefined> {
+  const text = await readFile(path.join(tidyDir(), 'last-plan.json'), 'utf8').catch(() => undefined);
+  if (text === undefined) return undefined;
+  try {
+    const { planId } = JSON.parse(text) as { planId?: unknown };
+    return typeof planId === 'string' && PLAN_ID.test(planId) ? planId : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The run most recently started, which is what "undo that" means when no run is named. */
 export async function setLastRun(runId: string): Promise<void> {
   await writeWhole(path.join(tidyDir(), 'last.json'), JSON.stringify({ runId }));

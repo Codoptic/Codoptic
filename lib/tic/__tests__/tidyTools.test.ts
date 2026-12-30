@@ -1,3 +1,4 @@
+import { lastPlanId } from '../tidy/journal';
 import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -49,7 +50,9 @@ describe('tidy tools', () => {
     const outcome = await tool.run({ folder: 'Downloads' }, ctx);
     expect(outcome.failed).toBeFalsy();
     expect(outcome.private).toBe(true);
-    expect(outcome.text).toMatch(/Plan [0-9a-f]{8}/);
+    // The plan number is kept by Tic, not in the text the person reads.
+    expect(outcome.text).not.toMatch(/Plan [0-9a-f]{8}/);
+    expect(await lastPlanId()).toMatch(/^[0-9a-f]{8}$/);
     expect(outcome.text).toContain('Invoices and receipts');
   });
 
@@ -70,8 +73,8 @@ describe('tidy tools', () => {
   });
 
   it('shows the plan, with counts and examples, before the yes', async () => {
-    const planned = await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
+    const id = (await lastPlanId()) ?? '';
     const apply = byName('tidy_apply');
     const action = await apply.assess!({ plan: id }, { private: true });
     expect(action.preview).toMatch(/2 to move/);
@@ -81,8 +84,8 @@ describe('tidy tools', () => {
   });
 
   it('applies the approved plan and names what it could not move', async () => {
-    const planned = await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
+    const id = (await lastPlanId()) ?? '';
     const applied = await byName('tidy_apply').run({ plan: id }, ctx);
     expect(applied.failed).toBeFalsy();
     expect(applied.text).toMatch(/Tidied 2 files in Downloads/);
@@ -98,8 +101,8 @@ describe('tidy tools', () => {
   it('undoes the last tidy-up, and says when there is nothing to undo', async () => {
     const none = await byName('tidy_undo').run({}, ctx);
     expect(none.text).toMatch(/Nothing to put back/);
-    const planned = await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
+    const id = (await lastPlanId()) ?? '';
     await byName('tidy_apply').run({ plan: id }, ctx);
     const undone = await byName('tidy_undo').run({}, ctx);
     expect(undone.text).toMatch(/Put back 2/);

@@ -1,3 +1,4 @@
+import { lastPlanId } from '../tidy/journal';
 /**
  * Safety tests for the tidy-up: a name that appears where Tic is about to move a file keeps its bytes, and the original stays.
  * Everything is in a temporary home with made-up files.
@@ -38,8 +39,8 @@ async function planOne(name: string, bytes: string): Promise<{ id: string; src: 
   const src = path.join(downloads, name);
   await writeFile(src, bytes);
   await utimes(src, past, past);
-  const planned = await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
-  const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+  await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
+  const id = (await lastPlanId()) ?? '';
   return { id, src };
 }
 
@@ -76,8 +77,8 @@ describe('a step that goes wrong is recorded, and the run ends', () => {
     await writeFile(path.join(src, 'Screenshot 2026-01-01 at 10.00.00.png'), 'a screenshot');
     await utimes(path.join(src, 'Screenshot 2026-01-01 at 10.00.00.png'), past, past);
     await utimes(src, past, past);
-    const planned = await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
+    const id = (await lastPlanId()) ?? '';
     const plan = await loadPlan(id);
     const folderMove = plan!.moves.find((item) => item.isDir);
     expect(folderMove).toBeDefined();

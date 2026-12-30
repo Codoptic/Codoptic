@@ -1,3 +1,4 @@
+import { lastPlanId } from '../tidy/journal';
 /**
  * The whole flow the owner would use, in a temporary home with made-up files and no model: plan 60 files, one yes, Put it
  * back; a keep-tidy rule that tidies a new file and then stops; one folder watch. Nothing real is read or changed.
@@ -47,8 +48,8 @@ describe('the whole tidy flow, with made-up files', () => {
   it('plans 60 files, applies on one yes, and puts everything back', async () => {
     const before = await names(downloads);
     expect(before).toHaveLength(60);
-    const planned = await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(planned.text)?.[1] ?? '';
+    await tool('tidy_plan').run({ folder: 'Downloads', depth: 1, duplicates: 'trash' }, ctx);
+    const id = (await lastPlanId()) ?? '';
     expect(id).toMatch(/^[0-9a-f]{8}$/);
     const card = await tool('tidy_apply').assess!({ plan: id }, { private: true });
     expect(card.kind).toBe('move');

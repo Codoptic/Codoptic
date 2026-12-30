@@ -2,7 +2,7 @@
  * The plan the person reads: no plan number, no words meant for the model, no zero counts, and two choices. The plan number
  * reaches the model only in the tool's own result, which the chat does not show. Made-up files in temporary folders only.
  */
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -44,14 +44,22 @@ describe('the plan the person reads', () => {
     expect(outcome.choices).toEqual({ options: ['Tidy up', 'Change something'], multi: false });
   });
 
-  it('shows no plan number to the person, but keeps it for the model in the tool result', async () => {
+  it('shows no plan number and no words meant for the model, and Tidy up applies the plan just made', async () => {
     const outcome = await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    const id = /Plan ([0-9a-f]{8})/.exec(outcome.text)?.[1];
-    expect(id).toBeDefined();
-    // The approval preview is what the person reads before a yes.
-    const preview = byName('tidy_apply').describe({ plan: id! }).preview ?? '';
-    expect(preview).not.toContain(id!);
-    expect(outcome.text).toContain('model only');
+    expect(outcome.text).not.toMatch(/Plan [0-9a-f]{8}/);
+    expect(outcome.text).not.toMatch(/model|tidy_apply|never shown/i);
+    const applied = await byName('tidy_apply').run({}, ctx);
+    expect(applied.failed).toBeFalsy();
+    expect(applied.text).toMatch(/Tidied 3 files/);
+  });
+
+  it('does nothing when Tidy up is pressed a second time for a plan already applied', async () => {
+    await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
+    await byName('tidy_apply').run({}, ctx);
+    const again = await byName('tidy_apply').run({}, ctx);
+    expect(again.text).toBe('That tidy-up is already done, so nothing was moved.');
+    expect(again.choices).toBeUndefined();
+    expect(await readdir(path.join(home, 'Downloads'))).not.toContain('Invoice 1.pdf');
   });
 
   it('leaves out counts that are zero', async () => {
