@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useReducer, useRef, useState } from 'react';
-import { buildSend, initialState, readDraft, reduce, rememberDraft, sentLink, sessionForSend, type AskFolder, type AskState } from '@/lib/ask-key/askState';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { buildSend, initialState, orderFolders, readDraft, readRecentFolders, reduce, rememberDraft, rememberFolder, sentLink, sessionForSend, type AskFolder, type AskState, writeRecentFolders } from '@/lib/ask-key/askState';
 
 /** The ask box page: one text box, Tic or Code, Return sends. Loaded in the small floating box and in a browser tab. */
 interface Project { id: string; name: string; rootPath: string }
@@ -10,23 +10,34 @@ export function AskBox() {
   const [state, dispatch] = useReducer(reduce, undefined, initialState);
   const [tic] = useTicId();
   const [projects] = useProjects();
+  // The folder list is filled in after the page loads, so the first render never shows a folder order that differs.
+  const [recent, setRecent] = useState<string[]>(() => (typeof window === 'undefined' ? [] : readRecentFolders(window.localStorage)));
+  const ordered = useMemo(() => orderFolders(projects, recent), [projects, recent]);
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { field.current?.focus(); }, []);
-  // What was typed comes back when the box is shown again, or the page reloads.
+  // What was typed comes back when the box is shown again, or the page reloads; so does the folder order.
   useEffect(() => {
     const saved = readDraft(window.localStorage);
     if (saved) dispatch({ type: 'edit', text: saved });
   }, []);
   useEffect(() => {
-    const first = projects[0];
+    const first = ordered[0];
     if (state.mode !== 'code' || state.folder || !first) return;
     dispatch({ type: 'folder', folder: toFolder(first) });
-  }, [state.mode, state.folder, projects]);
+  }, [state.mode, state.folder, ordered]);
+  // The folder used last is listed first, and it is remembered when it is chosen or a task starts in it.
+  const pick = (id: string) => {
+    dispatch({ type: 'folder', folder: ordered.map(toFolder).find((item) => item.id === id) ?? null });
+    const next = rememberFolder(recent, id);
+    setRecent(next);
+    writeRecentFolders(window.localStorage, next);
+  };
 
   const submit = async () => {
     if (state.phase === 'sending' || state.draft.trim() === '') return;
     if (state.mode === 'code' && !state.folder) return void dispatch({ type: 'send' });
     dispatch({ type: 'send' });
+    if (state.folder) pick(state.folder.id);
     // One conversation per task: a fresh id, unless the person chose Follow up for this send.
     const sessionId = sessionForSend(state, crypto.randomUUID());
     let request;
@@ -58,8 +69,8 @@ export function AskBox() {
           ))}
         </div>
         {state.mode === 'code' && projects.length > 0 && (
-          <select aria-label="Folder" value={state.folder?.id ?? ''} onChange={(event) => dispatch({ type: 'folder', folder: projects.map(toFolder).find((item) => item.id === event.target.value) ?? null })} className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm">
-            {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
+          <select aria-label="Folder" value={state.folder?.id ?? ''} onChange={(event) => pick(event.target.value)} className="min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-900 px-2 py-1 text-sm">
+            {ordered.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
           </select>
         )}
         {state.mode === 'code' && projects.length === 0 && <span className="text-[13px] text-ink-400">No folders yet. Add one in Code Space.</span>}

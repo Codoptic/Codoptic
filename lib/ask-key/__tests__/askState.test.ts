@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSend, initialState, readDraft, reduce, rememberDraft, sentLink, sessionForSend, type AskState } from '../askState';
+import { buildSend, initialState, orderFolders, readDraft, readRecentFolders, RECENT_FOLDERS_KEY, reduce, rememberDraft, rememberFolder, sentLink, sessionForSend, type AskState, writeRecentFolders } from '../askState';
 
 describe('the ask page states', () => {
   it('starts idle on Tic, with nothing sent', () => {
@@ -106,5 +106,29 @@ describe('the draft', () => {
     expect(readDraft(store)).toBe('half a sentence');
     rememberDraft(store, '');
     expect(readDraft(store)).toBe('');
+  });
+});
+
+describe('the folder choice', () => {
+  it('remembers the folder used last, most recent first, without repeats and up to eight', () => {
+    expect(rememberFolder(['a', 'b'], 'c')).toEqual(['c', 'a', 'b']);
+    expect(rememberFolder(['a', 'b'], 'b')).toEqual(['b', 'a']);
+    expect(rememberFolder(['p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'], 'new')).toHaveLength(8);
+  });
+
+  it('lists the remembered folders first, in that order, then the rest as they were', () => {
+    const projects = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(orderFolders(projects, ['c', 'a']).map((item) => item.id)).toEqual(['c', 'a', 'b']);
+    expect(orderFolders(projects, ['gone']).map((item) => item.id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('is kept in the page store and read back as a list of ids', () => {
+    const items = new Map<string, string>();
+    const store = { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) };
+    expect(readRecentFolders(store)).toEqual([]);
+    writeRecentFolders(store, ['c', 'a']);
+    expect(readRecentFolders(store)).toEqual(['c', 'a']);
+    items.set(RECENT_FOLDERS_KEY, '{not a list');
+    expect(readRecentFolders(store)).toEqual([]);
   });
 });

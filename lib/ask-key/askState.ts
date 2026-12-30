@@ -99,3 +99,37 @@ export function rememberDraft(store: Pick<Storage, 'setItem' | 'removeItem'>, te
     // A store that refuses writes only loses the kept draft; the box still works.
   }
 }
+
+/** The folders the person chose, most recent first, kept in the page store. The box lists them in this order. */
+export const RECENT_FOLDERS_KEY = 'codoptic.askBox.recentFolders';
+const MAX_RECENT_FOLDERS = 8;
+
+export function rememberFolder(recent: string[], id: string): string[] {
+  return [id, ...recent.filter((item) => item !== id)].slice(0, MAX_RECENT_FOLDERS);
+}
+
+/** Remembered folders first, in their order; the rest keep the order they came in. */
+export function orderFolders<T extends { id: string }>(projects: T[], recent: string[]): T[] {
+  const rank = (id: string) => {
+    const index = recent.indexOf(id);
+    return index < 0 ? recent.length : index;
+  };
+  return [...projects].sort((a, b) => rank(a.id) - rank(b.id));
+}
+
+export function readRecentFolders(store: Pick<Storage, 'getItem'>): string[] {
+  try {
+    const value: unknown = JSON.parse(store.getItem(RECENT_FOLDERS_KEY) ?? '[]');
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string').slice(0, MAX_RECENT_FOLDERS) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function writeRecentFolders(store: Pick<Storage, 'setItem'>, ids: string[]): void {
+  try {
+    store.setItem(RECENT_FOLDERS_KEY, JSON.stringify(ids));
+  } catch {
+    // Losing the order only means the list starts again in its own order.
+  }
+}
