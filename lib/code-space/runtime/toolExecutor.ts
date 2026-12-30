@@ -247,7 +247,7 @@ export class ToolExecutor implements ToolHost {
 
   /** Permission gate + artifact store handed to the FreeRouter-backed tools. */
   readonly freeRouterHost: FreeRouterToolHost = {
-    gate: async (call, ctx, toolName) => {
+    gate: async (call, ctx, toolName, reason, options) => {
       const decision = this.decide(toolName, ctx.autonomy);
       if (decision.permission === 'blocked') {
         return {
@@ -258,7 +258,7 @@ export class ToolExecutor implements ToolHost {
         };
       }
       if (decision.permission === 'approval_required')
-        return (await this.parkApproval(call, ctx, toolName, decision.reason)) ?? null;
+        return (await this.parkApproval(call, ctx, toolName, reason ?? decision.reason, options ?? {})) ?? null;
       return null;
     },
     storeArtifact: async (ctx, kind, content, summary) => {

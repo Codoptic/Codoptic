@@ -3,6 +3,7 @@
 import { ArrowUp, ChevronRight, CornerDownLeft, File, Folder, FolderCheck, Import, Plug, Sparkles, Trash2, Upload } from 'lucide-react';
 import { ModelRow } from '@/components/settings/ModelRow';
 import { Button, Dialog, IconButton } from '@/components/ui';
+import { folderName, type RecentFolder } from '@/lib/code-space/client/recentFolders';
 import type { CodeSpaceProject } from '@/lib/code-space/core';
 import type { FolderBrowserEntry, KnowledgeGraphSummary } from './types';
 
@@ -27,6 +28,8 @@ export function FolderBrowserDialog({
   loadFolderBrowserEntries,
   closeFolderBrowser,
   handleFolderBrowserSelect,
+  recentFolders = [],
+  openRecentFolder,
 }: {
   folderBrowserRoot: string;
   folderBrowserParent: string;
@@ -38,6 +41,8 @@ export function FolderBrowserDialog({
   loadFolderBrowserEntries: (root: string, parent?: string) => Promise<void>;
   closeFolderBrowser: () => void;
   handleFolderBrowserSelect: (absolutePath: string) => Promise<void>;
+  recentFolders?: RecentFolder[];
+  openRecentFolder?: (absolutePath: string) => Promise<void>;
 }) {
   const here = folderBrowserParent ? `${folderBrowserRoot.replace(/\/+$/, '')}/${folderBrowserParent}` : folderBrowserRoot;
   const goToTyped = () => {
@@ -57,6 +62,22 @@ export function FolderBrowserDialog({
         </>
       }
     >
+      {recentFolders.length > 0 && openRecentFolder && (
+        <section aria-label="Recent folders" className="mb-3">
+          <h3 className="mb-1 text-[13px] text-ink-400">Recent folders</h3>
+          <ul className="space-y-1">
+            {recentFolders.map((item) => (
+              <li key={item.path}>
+                <button type="button" title={item.path} disabled={folderBrowserLoading} onClick={() => void openRecentFolder(item.path)} className="ui-row flex min-h-9 w-full items-center gap-2 rounded-md border border-ink-700 bg-ink-850 px-3 text-left text-[13px] text-ink-100 hover:border-accent disabled:opacity-50">
+                  <Folder size={16} aria-hidden className="shrink-0 text-accent-warm" />
+                  <span className="shrink-0">{folderName(item.path)}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-ink-500">{item.path}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <form
         className="flex items-center gap-1"
         onSubmit={(event) => {

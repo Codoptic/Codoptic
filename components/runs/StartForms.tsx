@@ -158,7 +158,10 @@ export function CompareForm({ projects, onStarted }: FormProps) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const project = projects.find((item) => item.id === projectId) ?? projects[0];
-  const models = picked ?? [settings.chosen, settings.suggestions.find((name) => name !== settings.chosen) ?? ''];
+  const [choose, setChoose] = useState<'manual' | 'auto'>('manual');
+  // Three tries by default, from the models already set up. With fewer models, the same one is asked again: each try takes its own approach.
+  const pool = [settings.chosen, ...settings.suggestions.filter((name) => name !== settings.chosen)];
+  const models = picked ?? [0, 1, 2].map((i) => pool[i] ?? settings.chosen);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -168,7 +171,7 @@ export function CompareForm({ projects, onStarted }: FormProps) {
     if (named.length < 2) return setError('Name at least two models.');
     setBusy(true);
     setError(null);
-    const started = await startComparison({ projectRoot: project.rootPath, projectName: project.name, task: task.trim(), models: named.map(settings.target) });
+    const started = await startComparison({ projectRoot: project.rootPath, projectName: project.name, task: task.trim(), models: named.map(settings.target), choose });
     setBusy(false);
     if (!started.ok) return setError(started.error);
     setTask('');
@@ -195,7 +198,21 @@ export function CompareForm({ projects, onStarted }: FormProps) {
         <datalist id={listId}>{settings.suggestions.map((name) => <option key={name} value={name} />)}</datalist>
         {models.length < 4 && <IconButton icon={Plus} label="Add a model" tone="go" onClick={() => setPicked([...models, ''])} />}
       </fieldset>
-      <p className="text-[13px] leading-5 text-ink-400">Each model works on its own copy of the last commit. Your files change only if you keep a result.</p>
+      <fieldset className="space-y-2">
+        <legend className="mb-1.5 text-[13px] font-medium text-ink-300">Who picks the result</legend>
+        <label className="ui-target flex min-h-9 cursor-pointer items-center gap-2 text-[13px] text-ink-300">
+          <input type="radio" name="choose" checked={choose === 'manual'} onChange={() => setChoose('manual')} className="h-4 w-4 accent-accent-cool" />
+          I choose
+        </label>
+        <label className="ui-target flex min-h-9 cursor-pointer items-center gap-2 text-[13px] text-ink-300" title="The evidence picks. The winner is kept only when it passes the checks; otherwise nothing is kept.">
+          <input type="radio" name="choose" checked={choose === 'auto'} onChange={() => setChoose('auto')} className="h-4 w-4 accent-accent-cool" />
+          Automatic
+        </label>
+      </fieldset>
+      <p className="text-[13px] leading-5 text-ink-400">
+        Each model works on its own copy of the last commit. Your files change only if you keep a result.
+        {' '}About {models.length} times one run: each try is a full run. {choose === 'auto' ? 'Automatic keeps the winner only when it passes the checks, and you can switch to another try with one click.' : ''}
+      </p>
       {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
       <div className="flex justify-end">
         <Button tone="go" filled type="submit" disabled={busy || !project}>

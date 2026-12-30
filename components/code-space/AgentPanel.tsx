@@ -28,6 +28,8 @@ import { ModePicker, EffortPicker } from './RunSettings';
 import { EFFORT_LABELS, asEffortLevel, fitEffort, type EffortLevel } from '@/lib/agent/providers/effort';
 import { ReviewGateCard } from './ReviewGateCard';
 import { DiffView } from './DiffView';
+import { LineNotes } from './LineNotesPanel';
+import { withLineNotes } from './lineNotesStore';
 import type { DiffConfirmationState } from './workspace/types';
 import { MissionBoard } from './MissionBoard';
 import { type ConversationRow, ResumeDialog, compactConversation, HelpDialog, SkillsDialog, UsageDialog, AgentsDialog, HooksDialog, StatusDialog, EffortDialog, DoctorDialog, RecapDialog, SandboxDialog, KeybindingsDialog, DebugDialog, EvalReviewDialog } from './CommandDialogs';
@@ -85,6 +87,8 @@ import { VoiceBar } from './voice/VoiceBar';
 import Link from 'next/link';
 import { useDiagramStore } from '@/lib/state/store';
 import { parseReviewCommand, reviewSourceOf, type ReviewRequest } from '@/lib/code-space/client/reviewCommand';
+import { bestCostLine, parseBestCommand } from '@/lib/code-space/client/bestCommand';
+import { startBestTries } from '@/components/runs/bestOfTries';
 import { parseAuditCommand } from '@/lib/code-space/client/auditCommand';
 import { startAudit, startReview } from '@/components/runs/runsApi';
 import { getApiKey } from './workspace/helpers';
@@ -97,7 +101,8 @@ import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
 
 const REVIEW_COMMAND: SlashCommand = { name: 'review', description: 'Reviewers check a change, then a checker rules on each finding', argumentHint: '[branch or #PR] [--base parent]', origin: 'app', aliases: ['code-review', 'security-review'] };
-const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, ...APP_COMMANDS];
+const BEST_COMMAND: SlashCommand = { name: 'best', description: 'Several tries at the task; the evidence picks the best one', argumentHint: '[2-4] <task>', origin: 'app' };
+const BUILT_IN: SlashCommand[] = [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...APP_COMMANDS];
 
 
 interface AgentPanelProps {
@@ -777,7 +782,7 @@ export function AgentPanel({
   const alone = !/\s/.test(prompt.trim());
   const goalTaken = /^\s*(?:\/\S+\s+)*\/goal\s/.test(prompt);
   const offeredCommands = useMemo(
-    () => slashCommands.filter((command) => (command === REVIEW_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
+    () => slashCommands.filter((command) => (command === REVIEW_COMMAND || command === BEST_COMMAND ? slash?.leading && alone : command === GOAL_COMMAND ? slash?.leading && !goalTaken : command.origin === 'app' ? slash?.leading && alone : true)),
     [slash?.leading, alone, goalTaken, slashCommands],
   );
   const showSlashPicker = slash !== null && !slashDismissed && slashLoaded && (filterCommands(offeredCommands, slash.query, slash.leading).length > 0 || (slash.query === '' && slash.leading));
@@ -790,11 +795,11 @@ export function AgentPanel({
     slashRootRequested.current = projectRootPath;
     void fetchCommands(projectRootPath).then((outcome) => {
       // The app's own commands work also when the project's could not be read.
-      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name) : [];
+      const theirs = outcome.ok ? outcome.commands.filter((command) => command.name !== GOAL_COMMAND.name && command.name !== REVIEW_COMMAND.name && command.name !== BEST_COMMAND.name) : [];
       const taken = new Set(theirs.filter((command) => command.origin !== 'skill').map((command) => command.name));
       const own = APP_COMMANDS.filter((command) => !taken.has(command.name));
       const names = new Set<string>(own.map((command) => command.name));
-      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
+      setSlashCatalog({ rootPath: projectRootPath, commands: [GOAL_COMMAND, REVIEW_COMMAND, BEST_COMMAND, ...own, ...theirs.filter((command) => !names.has(command.name))] });
     });
   }, [projectRootPath]);
   useEffect(() => {
@@ -904,6 +909,17 @@ export function AgentPanel({
         setPromptMentions((current) => (current.length ? current : mentions));
         setSteerError(err instanceof Error ? err.message : String(err));
       });
+  };
+
+  // /best: the same task on several tries, the evidence chooses. Starts beside the conversation, like a review.
+  const bestAsked = useRef<string | null>(null);
+  const runBest = async (request: { tries: number; task: string }, root: string) => {
+    setPrompt('');
+    setPromptMentions([]);
+    setReviewNotice({ text: 'Starting the tries…' });
+    const started = await startBestTries({ projectRoot: root, projectName: root.split('/').filter(Boolean).pop() ?? root, task: request.task, tries: request.tries });
+    if (started.ok) setReviewNotice({ text: `Trying ${request.tries} ways. The best one is kept when they finish and it passes.`, done: true });
+    else setReviewNotice({ text: started.error, failed: true });
   };
 
   // A review runs beside the conversation, so it can start while the agent is working.
@@ -1133,14 +1149,26 @@ export function AgentPanel({
       void runReview(review, projectRootPath);
       return;
     }
+    const best = parseBestCommand(value);
+    if (best && projectRootPath) {
+      // Asked once with the cost; the same line sent again starts it.
+      if ('error' in best) return setReviewNotice({ text: best.error });
+      if (bestAsked.current !== value) {
+        bestAsked.current = value;
+        return setReviewNotice({ text: `${bestCostLine(best.tries)} Send it again to start.` });
+      }
+      bestAsked.current = null;
+      void runBest(best, projectRootPath);
+      return;
+    }
     if (isRunning && onSteer) {
-      sendSteer(value, mentions, now ? 'steer' : 'queue');
+      sendSteer(withLineNotes(value), mentions, now ? 'steer' : 'queue');
       return;
     }
     if (isRunning) return;
     // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
     if (!projectRootPath) return;
-    onSubmitPrompt(value, mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
+    onSubmitPrompt(withLineNotes(value), mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     documents.clear();
     setPrompt('');
@@ -1663,6 +1691,7 @@ export function AgentPanel({
               <Button icon={FolderInput} tone="go" onClick={projectBar.onOpenFolder}>Open a folder</Button>
             </div>
           )}
+          <LineNotes />
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
           {voice.state === 'idle' && voice.problem && <p role="alert" className="px-1 pt-1 text-[13px] leading-[18px] text-danger">{voice.problem}</p>}
           <div className="ui-fit -mx-1.5 mt-1 flex items-center">
@@ -1683,7 +1712,7 @@ export function AgentPanel({
               {voice.state === 'idle' && <IconButton icon={Mic} label="Speak instead of typing" tip="Speak. The recording goes to a speech service." shortcut="⌥V" onClick={voice.start} />}
               {isRunning && <IconButton icon={Square} label="Stop the agent run" tip="Stop" tone="stop" className="mr-3" onClick={askStop} />}
               {voice.state !== 'idle' ? null : isRunning && onSteer && prompt.trim() ? (
-                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(prompt.trim(), promptMentions, 'steer')} />
+                <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" label="Send now, without waiting for the agent's current step" tip="Send now" shortcut="⌘↵" onClick={() => sendSteer(withLineNotes(prompt.trim()), promptMentions, 'steer')} />
               ) : isRunning ? null : (
                 <IconButton icon={ArrowUp} filled tone="go" className="rounded-xl" type="submit" label="Send" shortcut="↵" disabled={!prompt.trim()} />
               )}
