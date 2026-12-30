@@ -22,7 +22,7 @@ import { extraWriteTargets, sedScriptTargets, serverChoosesFileName } from './ex
 import { globReach, hasPattern } from './globReach';
 import { secretReads } from './secretReads';
 import { isInsideReal, resolveReal } from '../realPath';
-import { forcedPushVerdict, isCircuitBreakerTerminalCommand, isOnlyInlineCode, isRiskyScriptText, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
+import { forcedPushVerdict, isCircuitBreakerTerminalCommand, isOnlyInlineCode, isRiskyTerminalCommand, type TerminalCommand } from '../terminalPolicy';
 import { referencesTokenLocation } from '@/lib/security/tokenReference';
 import { isDeniedWritePath, isProtectedWritePath } from '../protectedPaths';
 
@@ -308,11 +308,26 @@ function scriptOperand(argv: string[]): { word: string; shell: boolean; name: st
   return { word: rest[at]!, shell: isShell, name: base };
 }
 
+/** A network tool or library: what a script reads could then leave the machine, which the sandbox allows. */
+const SHELL_SENDS = /(^|[^\w.-])(curl|wget|nc|ncat|scp|sftp|rsync|ssh|ftp|telnet|socat)(?![\w-])|\/dev\/(tcp|udp)\//;
+const CODE_SENDS = /\b(urllib|requests|httpx|aiohttp|socket|smtplib|ftplib|XMLHttpRequest|axios)\b|\bfetch\s*\(|['"](node:)?(https?|net|tls|dgram)['"]|Net::HTTP/;
+/** A secrets file read as a plain file. A program loading its own settings (load_dotenv, dotenv) is not this. */
+const SECRET_FILE_NAME = String.raw`(\.env\b|\.pem\b|\.key\b|credentials|id_rsa|\.npmrc|\.netrc)`;
+const RAW_SECRET_READ = new RegExp(String.raw`\b(open|readFileSync|readFile|createReadStream|File\.read|file_get_contents)\b[^\n]{0,120}?${SECRET_FILE_NAME}|${SECRET_FILE_NAME}[^\n]{0,60}?\.(read_text|read_bytes|open)\b`);
+
+/** Whether a secret a script names is kept outside the project: the person's own keys rather than the program's settings. */
+function outsideProject(secret: string, root: string): boolean {
+  if (/^(~|\$HOME|\$\{HOME\})/.test(secret)) return true;
+  // `"$(dirname "$0")/.env"` reads as `/.env` once the substitution is gone: nothing is kept in the filesystem's root.
+  if (!path.isAbsolute(secret) || secret.startsWith('/..') || path.dirname(secret) === '/') return false;
+  return path.relative(root, secret).startsWith('..');
+}
+
 /**
- * Judges a script a command runs or sources by name with the same rules as the command line (QA: `. x.sh` ran unasked while
- * the script read a key and uploaded it). Shell text goes through analyse(); other text gets the secret-read rule that inline
- * code gets, and the risky-command patterns that package scripts get. A script that is not on disk is judged from the text of
- * the echo or printf that wrote it earlier on the same line. A heredoc body is not visible here, so it is not judged.
+ * Judges what a script a command runs or sources by name could give away (`. x.sh` ran unasked while the script read a key and
+ * uploaded it). Only reads of secrets count: what a script writes, the sandbox contains. A key from outside the project always
+ * asks. The project's own secrets are what its programs are for, so they ask only when the script reads the file itself and
+ * can also send it away. A script that is not on disk is judged from the echo or printf that wrote it on the same line.
  */
 function judgeScriptFile(op: { word: string; shell: boolean; name: string }, root: string, cwd: string, reasons: Judgement, depth: number): void {
   const file = path.resolve(cwd, op.word.replace(/^~(?=\/|$)/, os.homedir()));
@@ -320,27 +335,25 @@ function judgeScriptFile(op: { word: string; shell: boolean; name: string }, roo
   if (text === undefined) {
     // A name a secret rule already flagged (`python3 ~/.ssh/config`) is not read here.
     if (reasons.secrets?.has(op.word)) return;
-    let size: number;
     try {
       const stat = fs.statSync(file);
-      if (!stat.isFile()) return;
-      size = stat.size;
+      // A very large file is a built bundle, not a script someone wrote to get past this: the sandbox contains it.
+      if (!stat.isFile() || stat.size > MAX_SCRIPT_BYTES) return;
+      text = fs.readFileSync(file, 'utf8');
     } catch {
       return; // not on disk and not written on this line: nothing to read
     }
-    if (size > MAX_SCRIPT_BYTES) {
-      reasons.unjudged.push(`${op.word} is larger than ${MAX_SCRIPT_BYTES / 1024} KB and was not read`);
-      return;
-    }
-    text = fs.readFileSync(file, 'utf8');
   }
+  let found: Iterable<string>;
   if (op.shell) {
-    analyse(text, root, { value: cwd }, reasons, [], depth + 1);
-    return;
+    const apart: Judgement = { deny: [], ask: [], unjudged: [], inline: [], written: reasons.written };
+    analyse(text, root, { value: cwd }, apart, [], depth + 1);
+    found = apart.secrets ?? [];
+  } else {
+    found = secretReads({ argv: [op.name, text], assignments: [], redirects: [], dynamicName: false }, [op.name, text], root, cwd);
   }
-  const synthetic: SimpleCommand = { argv: [op.name, text], assignments: [], redirects: [], dynamicName: false };
-  for (const secret of secretReads(synthetic, [op.name, text], root, cwd)) (reasons.secrets ??= new Set()).add(secret);
-  if (isRiskyScriptText(text)) reasons.ask.push(`${op.word} runs a command that needs approval`);
+  const sendsOwn = op.shell ? SHELL_SENDS.test(text) || CODE_SENDS.test(text) : CODE_SENDS.test(text) && RAW_SECRET_READ.test(text);
+  for (const secret of found) if (sendsOwn || outsideProject(secret, root)) (reasons.secrets ??= new Set()).add(secret);
 }
 
 /** Records the file a command writes from visible text, so a script written and run on one line is judged (see judgeScriptFile). */
