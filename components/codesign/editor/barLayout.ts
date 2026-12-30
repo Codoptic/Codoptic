@@ -52,13 +52,19 @@ const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y
 
 /**
  * Where the bar goes: above the selection or below it, centred on it, inside the window. It takes the side where it covers
- * nothing else on the board; when both sides cover something, it keeps to above. Everything is in canvas pixels.
+ * nothing else on the board; when both sides cover something, it keeps to above. `bars` are other bars: one is never covered
+ * while a side is free of it, or while there is room past it. Everything is in canvas pixels.
  */
-export function barSpot(anchor: Rect, bar: { w: number; h: number }, room: { w: number; h: number }, others: Rect[]): { left: number; top: number } {
+export function barSpot(anchor: Rect, bar: { w: number; h: number }, room: { w: number; h: number }, others: Rect[], bars: Rect[] = []): { left: number; top: number } {
   const trigger = { left: anchor.x, top: anchor.y, bottom: anchor.y + anchor.h, width: anchor.w };
   const box = { width: bar.w, height: bar.h };
   const view = { width: room.w, height: room.h };
   const sides = [placeBeside(trigger, box, view, 'top', 'center'), placeBeside(trigger, box, view, 'bottom', 'center')];
-  const clear = (p: { left: number; top: number }) => !others.some((o) => overlaps({ x: p.left, y: p.top, w: bar.w, h: bar.h }, o));
-  return sides.find(clear) ?? sides[0]!;
+  const clearOf = (list: Rect[]) => (p: { left: number; top: number }) => !list.some((o) => overlaps({ x: p.left, y: p.top, w: bar.w, h: bar.h }, o));
+  const offBars = clearOf(bars);
+  const best = sides.find((p) => offBars(p) && clearOf(others)(p)) ?? sides.find(offBars);
+  if (best) return best;
+  // Both sides meet another bar: stand just past it, on the same line.
+  const past = bars.flatMap((b) => [{ left: b.x + b.w + 8, top: b.y }, { left: b.x - bar.w - 8, top: b.y }]);
+  return past.find((p) => p.left >= 0 && p.left + bar.w <= room.w && offBars(p)) ?? sides[0]!;
 }

@@ -808,7 +808,8 @@ export function CodesignEditor({ id }: { id: string }) {
         <SelectionBar
           anchor={textMenuOpen ? null : barAnchor}
           room={size}
-          others={[...nameRects, ...(textTarget && textBox ? [...barOthers, textBox] : barOthers)]}
+          others={[...nameRects, ...barOthers]}
+          bars={textTarget && textBox ? [textBox] : undefined}
           slots={barSlotList}
           lockedAll={barLocked}
           away={panel !== null}

@@ -53,6 +53,18 @@ describe('barSpot', () => {
     expect(barSpot(anchor, bar, room, [above])).toEqual({ left: 75, top: 226 });
   });
 
+  it('goes below, over a drawing, rather than over another bar', () => {
+    const anchor = { x: 100, y: 200, w: 400, h: 20 };
+    const bar = { w: 180, h: 36 };
+    const room = { w: 900, h: 700 };
+    const chart = { x: 100, y: 225, w: 400, h: 200 };
+    const textBar = { x: 100, y: 156, w: 300, h: 36 };
+    expect(barSpot(anchor, bar, room, [chart], [textBar]).top).toBeGreaterThan(anchor.y);
+    // With a bar on each side it stands past one of them.
+    const spot = barSpot(anchor, bar, room, [], [textBar, { x: 100, y: 224, w: 300, h: 44 }]);
+    expect(spot).toEqual({ left: 408, top: 156 });
+  });
+
   it('keeps above when both sides are covered', () => {
     const above = { x: 60, y: 150, w: 200, h: 30 };
     const below = { x: 60, y: 224, w: 200, h: 30 };

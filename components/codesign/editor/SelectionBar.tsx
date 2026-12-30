@@ -49,7 +49,7 @@ const SHORTCUT: Partial<Record<BarSlot, string>> = { rename: 'Enter', group: 'âŒ
  * The floating bar over the selection: above it or below it, whichever covers nothing else, and never past the window's edges.
  * It is not part of the layout, so showing it never moves a board. Its own pointer presses never reach the canvas.
  */
-export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onRun, rename }: { anchor: Rect | null; room: { w: number; h: number }; others: Rect[]; slots: BarSlot[]; lockedAll: boolean; away: boolean; onRun: (slot: BarSlot) => void; rename?: { value: string; onCommit: (name: string) => void; onCancel: () => void } }) {
+export function SelectionBar({ anchor, room, others, bars, slots, lockedAll, away, onRun, rename }: { anchor: Rect | null; room: { w: number; h: number }; others: Rect[]; bars?: Rect[]; slots: BarSlot[]; lockedAll: boolean; away: boolean; onRun: (slot: BarSlot) => void; rename?: { value: string; onCommit: (name: string) => void; onCancel: () => void } }) {
   const ref = useRef<HTMLDivElement>(null);
   const [own, setOwn] = useState({ w: 0, h: 0 });
   // The bar is measured again when its buttons change; it is set only when its size really changed, so this cannot loop.
@@ -61,7 +61,7 @@ export function SelectionBar({ anchor, room, others, slots, lockedAll, away, onR
     if (r.width !== own.w || r.height !== own.h) setOwn({ w: r.width, h: r.height });
   }, [shape, own.w, own.h]);
   if (!anchor || (!slots.length && !rename)) return null;
-  const at = barSpot(anchor, own, room, others);
+  const at = barSpot(anchor, own, room, others, bars);
   return (
     <div
       ref={ref}
