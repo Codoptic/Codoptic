@@ -17,6 +17,8 @@ const card = (c: BuildCtx, extra: Record<string, string> = {}) => ({
 const FILL = { width: 640, height: 160, fill: true } as const;
 /** The overview's charts are shorter, so the chart cards keep their padding (and the x labels clear the card edge) and the table fits the screen. */
 const OVERVIEW_FILL = { width: 640, height: 136, fill: true } as const;
+/** The overview's charts when no table sits under them: they take the room the screen has left. */
+const OVERVIEW_TALL = { width: 640, height: 400, fill: true } as const;
 
 export const DASHBOARD_LAYOUTS: Layout[] = [
   defineLayout({
@@ -33,15 +35,19 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
     build(c) {
       const kpis = c.figures('dash_kpis', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const kpiRow = group('kpis', grid('repeat(4, minmax(0, 1fr))', 24), kpis.map((k) => withStyle(k, card(c)) as DesignElement));
-      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, OVERVIEW_FILL) : undefined;
-      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420 }) : undefined;
+      // The charts take the height the screen has left: a tall pair when there is no table below them, a shorter pair when there is.
       const table = c.table('dash_table', { id: 'dash-table' });
+      const chartHeight = table ? OVERVIEW_FILL.height : OVERVIEW_TALL.height;
+      const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, { ...OVERVIEW_FILL, height: chartHeight }) : undefined;
+      const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420, height: chartHeight }) : undefined;
+      // A card with no chart in it is left out, so the other chart takes the full width.
+      const trendCard = group('trend-card', card(c, { flex: bars ? '1.7 1 0' : '1 1 0' }), [trendEl]);
       return root(c, [
         c.text('dash_title', 'heading'),
         kpiRow,
         line('charts', [
-          group('trend-card', card(c, { flex: '1.7 1 0' }), [trendEl]),
-          group('bars-card', card(c, { flex: '1 1 0' }), [bars]),
+          trendCard,
+          bars ? group('bars-card', card(c, { flex: '1 1 0' }), [bars]) : undefined,
         ], 24, { 'align-items': 'stretch' }),
         table ? group('table-card', card(c), [table]) : undefined,
       ], { pad: [36, 96], justify: 'flex-start', gap: 20 });
