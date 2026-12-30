@@ -18,9 +18,11 @@ export const newActivity = (now: number): HelperActivity => ({ lastAt: now, runn
 const WAITING_EVENTS = new Set(['tool.approval.required', 'tool.parked', 'run.waiting_for_slot']);
 
 /** Notes one event the helper's loop or tools emitted. Unknown events count as nothing. */
-export function trackActivity(act: HelperActivity, event: { type: string; toolCallId?: string }, now: number): void {
+export function trackActivity(act: HelperActivity, event: { type: string; toolCallId?: string; waitMs?: number }, now: number): void {
   const id = event.toolCallId ?? '';
   if (event.type === 'text_delta') act.lastAt = now;
+  // Waiting out a provider that cannot answer: the silence counts from the end of the wait it announced.
+  else if (event.type === 'turn.retried') act.lastAt = now + (event.waitMs ?? 0);
   else if (event.type === 'tool_start') {
     act.running.add(id);
     act.waiting.delete(id);

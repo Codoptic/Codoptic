@@ -98,6 +98,8 @@ export interface OutagePolicy {
   longAfterMin?: number;
   /** Any failure that is not an outage ends the run at once: the person is there to see it (an ordinary run). */
   onlyOutages?: boolean;
+  /** A failure that waiting cannot clear for this caller: it ends the work at once. */
+  givesUp?: (error: unknown) => boolean;
   refused?: () => void;
 }
 
@@ -107,7 +109,7 @@ export interface OutagePolicy {
  * runs with nobody watching; `refused` is called first when the provider would not take the request as it is.
  */
 export async function throughOutages<T>(work: () => Promise<T>, again: () => Promise<T>, stopped: () => T, ctx: CodeAgentContext, policy: OutagePolicy = {}): Promise<T> {
-  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, refused } = policy;
+  const { signal, waitUnitMs = 60_000, tellLong, tellAfterMin = LONG_OUTAGE_MIN, longAfterMin = LONG_OUTAGE_MIN, onlyOutages = false, givesUp, refused } = policy;
   let failures = 0;
   let others = 0;
   let alike = 0;
@@ -120,7 +122,7 @@ export async function throughOutages<T>(work: () => Promise<T>, again: () => Pro
     try {
       return await next();
     } catch (error) {
-      if (signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError' || isPermanentQuota(error)) throw error;
+      if (signal?.aborted || (error as { name?: string } | null)?.name === 'AbortError' || isPermanentQuota(error) || givesUp?.(error)) throw error;
       // It worked for a while before this one, so it is a new outage, not the same one going on.
       if (Date.now() - startedAt > 10 * waitUnitMs) {
         failures = 0;

@@ -53,7 +53,8 @@ export async function runWorkflowTurn(call: WorkflowRunCall, deps: WorkflowTurnD
     {
       workflow: call.workflow.workflow,
       inputs: call.inputs,
-      runner: { spawn: (request) => deps.spawn(request) },
+      // The engine pauses on a limit and resumes by itself, so a step's helper reports it instead of waiting.
+      runner: { spawn: (request) => deps.spawn({ ...request, endOnOutage: true }) },
       runsDir: deps.runsDir,
       runId,
       ...(call.resume !== undefined ? { resume: call.resume } : {}),
