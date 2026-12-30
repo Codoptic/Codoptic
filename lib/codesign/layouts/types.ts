@@ -6,10 +6,10 @@ import type { BoardKind, DesignElement } from '../types';
 
 export type Family = 'slide' | 'report' | 'poster' | 'social' | 'phone' | 'web' | 'dashboard' | 'price' | 'certificate';
 
-export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'screen';
+export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'web-phone' | 'screen';
 
 /** One type scale per board family. Social has one per size, because a wide banner is not a story. */
-export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web';
+export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web' | 'web-phone';
 
 export interface SizeSpec {
   key: SizeKey;
@@ -69,6 +69,8 @@ export interface Theme {
     onAccent2: string;
     accent3: string;
     onAccent3: string;
+    /** An error: words and marks that say something is wrong. Passes 4.5 to 1 on paper and surface. */
+    danger: string;
     /** Six chart colours, each clearly visible on the paper (3:1 or more). */
     chart: string[];
   };
@@ -139,6 +141,10 @@ export interface ChartData {
   labels: string[];
   values: number[];
   unit?: string;
+  /** A short title saying what the chart shows, drawn above it. */
+  title?: string;
+  /** Optional extra series for a line chart, each the same length as labels. Two or more get a legend. */
+  series?: Array<{ name: string; values: number[] }>;
 }
 export interface TableData {
   columns: string[];

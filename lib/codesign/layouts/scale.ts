@@ -15,6 +15,20 @@ export const SIZES: Record<SizeKey, SizeSpec> = {
   phone: { key: 'phone', name: 'Phone', w: 390, h: 844, kind: 'screen', scale: 'phone', margin: 24, gutter: 14 },
   web: { key: 'web', name: 'Web section', w: 1440, h: 900, fluid: true, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
   screen: { key: 'screen', name: 'Screen', w: 1440, h: 900, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
+  'web-phone': { key: 'web-phone', name: 'Web section, phone', w: 390, h: 844, fluid: true, kind: 'screen', scale: 'web-phone', margin: 20, gutter: 14 },
+};
+
+/** Phone app screens. The web section on a phone (web-phone) has its own table: its headline steps down to 48 px so a long line wraps into balanced lines with no single word left on the last line. */
+const PHONE_SCALE: ScaleTable = {
+  hero: { size: 52, line: 1.0, face: 'display' },
+  title: { size: 34, line: 1.1, face: 'display' },
+  heading: { size: 22, line: 1.2, face: 'body' },
+  lead: { size: 18, line: 1.35, face: 'body' },
+  body: { size: 16, line: 1.45, face: 'body' },
+  small: { size: 13, line: 1.35, face: 'body' },
+  label: { size: 12, line: 1.2, face: 'body', caps: true, tracking: 0.1 },
+  figure: { size: 60, line: 1.12, face: 'display' },
+  quote: { size: 26, line: 1.2, face: 'display' },
 };
 
 export const SCALES: Record<ScaleKey, ScaleTable> = {
@@ -84,17 +98,8 @@ export const SCALES: Record<ScaleKey, ScaleTable> = {
     figure: { size: 150, line: 1, face: 'display' },
     quote: { size: 48, line: 1.08, face: 'display' },
   },
-  phone: {
-    hero: { size: 52, line: 1.0, face: 'display' },
-    title: { size: 34, line: 1.1, face: 'display' },
-    heading: { size: 22, line: 1.2, face: 'body' },
-    lead: { size: 18, line: 1.35, face: 'body' },
-    body: { size: 16, line: 1.45, face: 'body' },
-    small: { size: 13, line: 1.35, face: 'body' },
-    label: { size: 12, line: 1.2, face: 'body', caps: true, tracking: 0.1 },
-    figure: { size: 60, line: 1.12, face: 'display' },
-    quote: { size: 26, line: 1.2, face: 'display' },
-  },
+  phone: PHONE_SCALE,
+  'web-phone': { ...PHONE_SCALE, hero: { size: 48, line: 1, face: 'display' } },
   web: {
     hero: { size: 104, line: 1, face: 'display' },
     title: { size: 60, line: 1.1, face: 'display' },

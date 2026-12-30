@@ -98,7 +98,7 @@ function singleLayout(f: BriefFacts): string {
     case 'poster': return f.hasPictures ? 'poster-picture' : f.hasQuote ? 'poster-quote' : f.hasNumbers ? 'poster-offer' : f.hasSteps ? 'poster-agenda' : 'poster-event';
     case 'social': return f.hasQuote ? 'social-quote' : f.hasNumbers ? 'social-stat' : f.hasSteps ? 'social-tips' : 'social-announce';
     case 'phone': return f.hasPictures && f.hasNumbers ? 'phone-detail' : f.hasSteps ? 'phone-settings' : f.hasNumbers ? 'phone-activity' : 'phone-welcome';
-    case 'web': return f.hasQuote ? 'web-proof' : f.hasSteps ? 'web-steps' : f.hasNumbers ? 'web-proof' : 'web-hero';
+    case 'web': return f.hasQuote ? 'web-quote' : f.hasSteps ? 'web-steps' : f.hasNumbers ? 'web-numbers' : 'web-hero';
     case 'dashboard': return f.hasChart ? 'dashboard-overview' : 'dashboard-status';
     case 'price': return f.twoSections ? 'price-menu' : 'price-list';
     case 'certificate': return f.mood === 'playful' || f.mood === 'bold' ? 'certificate-award' : 'certificate-classic';
