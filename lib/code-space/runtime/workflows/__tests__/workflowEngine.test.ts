@@ -516,3 +516,52 @@ Do it.
     expect(waits).toEqual([]);
   });
 });
+
+describe('a writing step that went quiet after its edit', () => {
+  const quiet = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+Change a.ts.
+`;
+  const stalled = (summary: string) => ({ success: false, stalled: true, branch: 'codoptic/helper-quiet', changedFiles: ['src/a.ts'], summary });
+
+  it('fails with its branch kept when it has no check', async () => {
+    const fake = fakeRunner(async () => stalled('Stopped early: it edited src/a.ts.'));
+    const ran = await runWorkflow({ workflow: workflowOf(quiet), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    expect(ran.nodes.find((node) => node.node === 'edit')!.state).toBe('failed');
+    expect(ran.nodes.find((node) => node.node === 'edit')!.detail).toMatch(/Stopped early/);
+  });
+
+  it('is done, and says it ended early, when its review check passes on the kept branch', async () => {
+    const reviewed = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+- check: review: a.ts is right
+Change a.ts.
+`;
+    const fake = fakeRunner(async (step) => (step === '?' ? { success: true, summary: 'PASS: a.ts is right.' } : stalled('Stopped early: it edited src/a.ts.')));
+    const ran = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    const node = ran.nodes.find((n) => n.node === 'edit')!;
+    expect(node.state).toBe('done');
+    expect(node.detail).toMatch(/ended early, check passed/);
+    const verdict = fake.calls.find((call) => call.request.role === 'critic')!;
+    expect(verdict.request.baseBranch).toBe('codoptic/helper-quiet');
+  });
+
+  it('fails, with its branch named, when its review check fails', async () => {
+    const reviewed = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+- check: review: a.ts is right
+Change a.ts.
+`;
+    const fake = fakeRunner(async (step) => (step === '?' ? { success: true, summary: 'FAIL: a.ts is still wrong.' } : stalled('Stopped early: it edited src/a.ts.')));
+    const ran = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    const node = ran.nodes.find((n) => n.node === 'edit')!;
+    expect(node.state).toBe('failed');
+    expect(node.detail).toMatch(/check did not pass/);
+  });
+});

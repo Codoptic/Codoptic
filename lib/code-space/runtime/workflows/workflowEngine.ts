@@ -5,6 +5,7 @@ import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf 
 import { limitFromError, type LimitSignal } from './workflowLimits';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
+import { combineBranches, type BaseSource, type BaseStart } from './workflowBase';
 import { loadRun, newRunId, saveNode, saveRun, type NodeRecord, type RunRecord, type RunStatus, type StepMeta } from './workflowStore';
 
 /**
@@ -116,7 +117,7 @@ function typedFailure(reply: HelperReply | undefined, error?: unknown): TypedFai
   return { typed: true, ...(signal ? { limit: signal } : {}), retryable: kind === 'upstream' || kind === 'no_first_token' };
 }
 
-type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[] } | ({ ok: false; reason: string } & Partial<TypedFailure>);
+type Attempt = { ok: true; result: string; list?: unknown[]; branch?: string; changedFiles?: string[]; endedEarly?: boolean } | ({ ok: false; reason: string; stalled?: boolean } & Partial<TypedFailure>);
 
 const hashOf = (value: unknown): string => createHash('sha256').update(stable(value)).digest('hex');
 
@@ -286,17 +287,45 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     return false;
   };
 
-  // A writing step builds on the branch of the writing step it needs (the last one that made a branch), so its copy has that work.
-  const baseBranchOf = (node: Node): string | undefined => {
-    let base: string | undefined;
-    for (const name of node.step.needs) {
-      const earlier = dep(name);
-      if (earlier?.step.mode === 'write' && earlier.branch) base = earlier.branch;
-    }
-    return base;
+  /** Every writing step this step depends on, through read steps in between, each with its branch, in workflow order. */
+  const sourcesOf = (node: Node): BaseSource[] => {
+    const order = [...nodes.keys()];
+    const found = new Map<string, BaseSource>();
+    const seen = new Set<string>();
+    const visit = (names: string[]) => {
+      for (const name of names) {
+        if (seen.has(name)) continue;
+        seen.add(name);
+        const earlier = dep(name);
+        if (!earlier) continue;
+        if (earlier.step.mode === 'write') {
+          if (earlier.branch) found.set(name, { step: name, branch: earlier.branch, changedFiles: earlier.changedFiles ?? [] });
+        } else visit(earlier.step.needs);
+      }
+    };
+    visit(node.step.needs);
+    return [...found.values()].sort((a, b) => order.indexOf(a.step) - order.indexOf(b.step));
+  };
+
+  /** The commit a step's copy starts from. Several writing steps are combined; when they cannot be, the step does not start. */
+  const baseFor = (node: Node): BaseStart => {
+    const sources = sourcesOf(node);
+    if (sources.length > 1 && !options.projectRoot) return { ok: false, reason: 'Could not combine the work of the steps it needs: there is no project folder.' };
+    if (!options.projectRoot) return { ok: true, ...(sources[0] ? { ref: sources[0].branch } : {}), release: () => {} };
+    return combineBranches(options.projectRoot, run.runId, sources);
   };
 
   const attemptStep = async (node: Node, prompt: string): Promise<Attempt> => {
+    const start = baseFor(node);
+    if (!start.ok) return { ok: false, reason: start.reason };
+    try {
+      return await attemptWith(node, prompt, start.ref);
+    } finally {
+      start.release();
+    }
+  };
+
+  const attemptWith = async (node: Node, prompt: string, base: string | undefined): Promise<Attempt> => {
     const writes = node.step.mode === 'write';
     let reply: HelperReply;
     try {
@@ -306,13 +335,14 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
         readOnly: !writes,
         ...(writes ? { isolation: 'worktree' as const, ownedFiles: node.step.files ?? [], approveWrites: true } : {}),
         // A read-only step that needs a writer reads a copy with that writer's work, since the merge happens at the end of the run.
-        ...(!writes && baseBranchOf(node) ? { isolation: 'worktree' as const } : {}),
-        ...(baseBranchOf(node) ? { baseBranch: baseBranchOf(node) } : {}),
+        ...(!writes && base ? { isolation: 'worktree' as const } : {}),
+        ...(base ? { baseBranch: base } : {}),
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
       return { ok: false, reason: `Failed: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
     }
+    if (!reply.success && reply.stalled && reply.branch) return stalledAttempt(node, reply);
     if (!reply.success) return { ok: false, reason: reply.summary || 'Failed: no reason was given', ...typedFailure(reply) };
     const text = reply.summary ?? '';
     let list: unknown[] | undefined;
@@ -325,7 +355,6 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       let verdict: HelperReply;
       try {
         // The review reads the same copy the step read, so it sees the work the step made.
-        const base = baseBranchOf(node);
         verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, text), readOnly: true, ...(base ? { isolation: 'worktree' as const, baseBranch: base } : {}), ...(signal ? { signal } : {}) });
       } catch (error) {
         return { ok: false, reason: `Failed: the check could not run: ${error instanceof Error ? error.message : String(error)}`, ...typedFailure(undefined, error) };
@@ -335,6 +364,25 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       if (!judged.pass) return { ok: false, reason: `Failed: the check did not pass: ${judged.reason}` };
     }
     return { ok: true, result: text, ...(list ? { list } : {}), ...(reply.branch ? { branch: reply.branch } : {}), ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}) };
+  };
+
+  /**
+   * A writing helper that went quiet after its edit. It did not finish, so nothing is taken on its word: the step's own review
+   * decides, on the copy that holds its edits. Without a review check, or when the review fails, the step failed and its branch is named.
+   */
+  const stalledAttempt = async (node: Node, reply: HelperReply): Promise<Attempt> => {
+    const branch = reply.branch!;
+    const kept = `Its edits are kept on branch ${branch}, so the step can be run again from there.`;
+    if (node.step.check.kind !== 'review') return { ok: false, reason: `Stopped early, and the step has no check to confirm its work. ${kept}`, stalled: true };
+    let verdict: HelperReply;
+    try {
+      verdict = await runner.spawn({ role: 'critic', task: reviewPrompt(node.step.id, node.step.check.what, reply.summary ?? ''), readOnly: true, isolation: 'worktree', baseBranch: branch, ...(signal ? { signal } : {}) });
+    } catch (error) {
+      return { ok: false, reason: `Stopped early, and its check could not run: ${error instanceof Error ? error.message : String(error)}. ${kept}`, stalled: true };
+    }
+    const judged = verdict.success ? verdictOf(verdict.summary ?? '') : { pass: false, reason: verdict.summary || 'the check could not run' };
+    if (!judged.pass) return { ok: false, reason: `Stopped early, and the check did not pass: ${judged.reason}. ${kept}`, stalled: true };
+    return { ok: true, result: reply.summary ?? '', branch, ...(reply.changedFiles ? { changedFiles: reply.changedFiles } : {}), endedEarly: true };
   };
 
   const promptFor = (node: Node): string => {
@@ -353,7 +401,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     ran += 1;
     const prompt = promptFor(node);
     let attempt = await attemptStep(node, prompt);
-    if (!attempt.ok && (attempt.limit || attempt.retryable || (!attempt.typed && isRetryable(attempt.reason))) && !signal?.aborted) {
+    if (!attempt.ok && !attempt.stalled && (attempt.limit || attempt.retryable || (!attempt.typed && isRetryable(attempt.reason))) && !signal?.aborted) {
       emit(node, 'retrying', attempt.reason);
       attempt = await attemptStep(node, prompt);
     }
@@ -363,8 +411,9 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
       node.list = attempt.list;
       node.branch = attempt.branch;
       node.changedFiles = attempt.changedFiles;
+      node.detail = attempt.endedEarly ? 'ended early, check passed' : undefined;
       save(node, 'done');
-      emit(node, 'done');
+      emit(node, 'done', node.detail);
     } else if (signal?.aborted) {
       node.state = 'stopped';
       node.detail = attempt.reason;
