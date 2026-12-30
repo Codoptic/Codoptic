@@ -654,7 +654,7 @@ export function Canvas(props: Props) {
               const r = live?.resize?.rects[id] ?? { x: b.x + offset.x, y: b.y + offset.y, w: b.w, h: b.h };
               return <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: r.x * view.zoom, top: r.y * view.zoom, width: r.w * view.zoom, height: r.h * view.zoom }} />;
             })}
-            {handleRect ? (
+            {handleRect && !editing ? (
               <>
                 {elSel.ids.length > 1 ? <GroupOutline rect={handleRect} zoom={view.zoom} /> : null}
                 {HANDLES.map((h) => (

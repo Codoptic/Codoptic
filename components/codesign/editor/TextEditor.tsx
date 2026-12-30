@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { plainWords, textEditKey } from './textKeys';
 
 interface Props {
@@ -24,6 +24,14 @@ export function TextEditor({ text, at, size, onCommit, onCancel, caret, look }: 
   const [value, setValue] = useState(text);
   const field = useRef<HTMLTextAreaElement>(null);
   const done = useRef(false);
+
+  // The field is exactly as tall as its words, so it covers nothing below them, and it grows and shrinks as the words change.
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [value]);
 
   useEffect(() => {
     const el = field.current;
@@ -65,8 +73,9 @@ export function TextEditor({ text, at, size, onCommit, onCancel, caret, look }: 
           finish(true);
         }
       }}
-      className="absolute z-10 resize-none border-0 outline outline-2 -outline-offset-2 outline-accent"
-      style={{ ...look, left: at.x, top: at.y, width: Math.max(80, size.w), minHeight: Math.max(24, size.h) }}
+      rows={1}
+      className="absolute z-10 resize-none overflow-hidden border-0 outline outline-2 -outline-offset-2 outline-accent"
+      style={{ ...look, left: at.x, top: at.y, width: Math.max(80, size.w) }}
     />
   );
 }

@@ -30,11 +30,11 @@ export function ChartGrid({ board, element, act }: { board: Board; element: Desi
   };
 
   return (
-    <section aria-label="Chart values" className="flex flex-wrap items-start gap-4 border-b border-ink-800 bg-ink-900 px-3 py-2">
+    <section aria-label="Chart values" className="flex flex-wrap items-start gap-4">
       <fieldset className="flex items-center gap-1">
         <legend className="mr-2 text-xs text-ink-300">Chart</legend>
         {KINDS.map((k) => (
-          <button key={k.id} type="button" aria-pressed={spec.kind === k.id} onClick={() => apply({ ...spec, kind: k.id }, `Changed the chart to ${k.label.toLowerCase()}`, `chart-kind-${element.id}`)}
+          <button key={k.id} type="button" aria-pressed={spec.kind === k.id} onClick={() => apply({ ...spec, kind: k.id }, `Changed the chart to ${k.label.toLowerCase()}`, `grid-${element.id}`)}
             className={`rounded-md px-2 py-1 text-sm ${spec.kind === k.id ? 'bg-ink-800 text-ink-100' : 'text-ink-300 hover:bg-ink-800'}`}>
             {k.label}
           </button>
@@ -50,7 +50,7 @@ export function ChartGrid({ board, element, act }: { board: Board; element: Desi
               <td className="px-1 py-0.5">
                 <input aria-label={`Label ${i + 1}`} value={label} className={FIELD} onChange={(e) => {
                   const labels = spec.labels.map((l, j) => (j === i ? e.target.value : l));
-                  apply({ ...spec, labels }, 'Changed a chart label', `chart-label-${element.id}-${i}`);
+                  apply({ ...spec, labels }, 'Changed a chart label', `grid-${element.id}`);
                 }} />
               </td>
               <td className="px-1 py-0.5 align-top">
@@ -72,7 +72,7 @@ export function ChartGrid({ board, element, act }: { board: Board; element: Desi
                       const { [i]: _gone, ...rest } = p;
                       return rest;
                     });
-                    apply({ ...spec, values: spec.values.map((v, j) => (j === i ? n : v)) }, 'Changed a chart value', `chart-value-${element.id}-${i}`);
+                    apply({ ...spec, values: spec.values.map((v, j) => (j === i ? n : v)) }, 'Changed a chart value', `grid-${element.id}`);
                   }}
                 />
                 {problem[i] ? <span role="alert" className="mt-1 block text-xs text-warn">{problem[i]}</span> : null}
