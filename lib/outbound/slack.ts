@@ -68,8 +68,14 @@ function listText(list: List, depth: number): string {
   const indent = '  '.repeat(depth);
   return list.children.map((item: ListItem, index) => {
     const marker = list.ordered ? `${(list.start ?? 1) + index}.` : item.checked === true ? '☑' : item.checked === false ? '☐' : '•';
-    const body = item.children.map((child) => (child.type === 'list' ? `\n${listText(child, depth + 1)}` : blockText(child, depth))).join('\n');
-    return `${indent}${marker} ${body.replace(/^\n/, '')}`;
+    // A later paragraph, code block or quote of the item sits under the item's text. A nested list already carries its own indent.
+    const pad = ' '.repeat(indent.length + marker.length + 1);
+    const body = item.children.map((child, position) => {
+      if (child.type === 'list') return listText(child, depth + 1);
+      const text = blockText(child, depth);
+      return position ? text.split('\n').map((line) => (line ? `${pad}${line}` : line)).join('\n') : text;
+    }).join('\n');
+    return `${indent}${marker} ${body}`;
   }).join('\n');
 }
 
