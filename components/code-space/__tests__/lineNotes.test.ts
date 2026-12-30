@@ -87,7 +87,8 @@ describe('line notes: the list above the message box', () => {
   beforeEach(() => clearLineNotes());
 
   it('adds, edits and removes a note, and trims its text', () => {
-    const id = addLineNote({ path: 'src/a.ts', from: 2, to: 2, quoted: [{ line: 2, text: 'B' }], text: '  first  ' });
+    const id = addLineNote({ path: 'src/a.ts', from: 2, to: 2, quoted: [{ line: 2, text: 'B' }], text: '  first  ' }) ?? '';
+    expect(id).not.toBe('');
     expect(getLineNotes()[0]?.text).toBe('first');
     editLineNote(id, 'second');
     expect(getLineNotes()[0]?.text).toBe('second');
