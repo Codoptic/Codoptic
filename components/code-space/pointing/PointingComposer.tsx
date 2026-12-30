@@ -25,7 +25,7 @@ async function post<T>(body: Record<string, unknown>): Promise<T> {
  * The points for the message box of one conversation: starts and stops the picker on the shared preview tab, collects each
  * pick as it comes, and keeps the chips with the draft. What is sent is built by withPointed and pointedImages.
  */
-export function usePointingDraft(sessionId: string | undefined) {
+export function usePointingDraft(sessionId: string | undefined, projectRoot?: string) {
   const key = sessionId ?? '';
   const [owner, setOwner] = useState(key);
   const [items, setItems] = useState<Pointed[]>(() => loadPointed(key));
@@ -81,7 +81,9 @@ export function usePointingDraft(sessionId: string | undefined) {
     if (tabs.status !== 'ok' || !tabs.tabs) {
       if (tabs.status !== 'noTab') return setNotice(tabs.message ?? 'Share the preview tab first.');
       // No tab is shared: say what to do, and offer to open the app when the server has said where it is.
-      const known = await post<{ origin?: string | null }>({ do: 'preview' }).catch(() => ({ origin: null }));
+      const known = projectRoot
+        ? await post<{ origin?: string | null }>({ do: 'preview', projectRoot }).catch(() => ({ origin: null }))
+        : { origin: null };
       setOrigin(known.origin ?? null);
       return setNotice(known.origin ? (tabs.message ?? NO_TAB_NOTICE) : NO_ADDRESS_MESSAGE);
     }
@@ -96,7 +98,7 @@ export function usePointingDraft(sessionId: string | undefined) {
   /** Opens the app's address in a tab Codoptic may use. The person still presses Point to start on it. */
   const openPreview = async () => {
     type Opened = { ok?: boolean; host?: string; error?: string };
-    const opened = await post<Opened>({ do: 'open' }).catch((): Opened => ({ error: 'Codoptic could not reach the browser. Try again.' }));
+    const opened = await post<Opened>({ do: 'open', projectRoot: projectRoot ?? '' }).catch((): Opened => ({ error: 'Codoptic could not reach the browser. Try again.' }));
     if (opened.error || !opened.ok) return setNotice(opened.error ?? 'The browser did not open the preview.');
     setOrigin(null);
     setNotice(`Opened ${opened.host} in a Codoptic tab. Press Point at the preview to start.`);

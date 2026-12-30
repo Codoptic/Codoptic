@@ -691,7 +691,7 @@ export function AgentPanel({
   const pictureDraft = usePictureDraft();
   const pictures = pictureDraft;
   /** Points at the preview, waiting in the message box as chips. */
-  const pointing = usePointingDraft(session?.id);
+  const pointing = usePointingDraft(session?.id, projectRootPath);
   /** Change it: the words go back into the message box, with the picture attached. What was typed stays. */
   const changeWithPicture = (job: JobView, file: File) => {
     messageBox.current?.insertText(job.prompt);

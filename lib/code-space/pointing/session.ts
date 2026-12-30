@@ -10,7 +10,7 @@ import { processShared } from '@/lib/processShared';
 import { NO_ADDRESS_MESSAGE, POINTING_EXTENSION, cleanPointed, type Pointed } from './format';
 
 export { NO_ADDRESS_MESSAGE };
-import { knownPreview } from './preview';
+import { livePreview } from './preview';
 
 export const NO_TAB_MESSAGE = 'Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab.';
 const KEEP = 50;
@@ -50,10 +50,13 @@ export async function pointedTabs(): Promise<PointedTabs> {
   return { status: 'ok', tabs };
 }
 
-/** Opens the address the project's server last printed, in a tab of the Codoptic group, so it can be pointed at. */
-export async function openPreview(): Promise<{ ok: true; tabId: number; host: string } | { error: string }> {
-  const known = knownPreview();
+export const NOT_RUNNING_MESSAGE = 'The app is not running any more, so there is nothing to open. Start it, then try again.';
+
+/** Opens the address this project's server last printed, in a tab of the Codoptic group, so it can be pointed at. */
+export async function openPreview(root: string): Promise<{ ok: true; tabId: number; host: string } | { error: string }> {
+  const known = await livePreview(root);
   if (!known) return { error: NO_ADDRESS_MESSAGE };
+  if (known === 'down') return { error: NOT_RUNNING_MESSAGE };
   let driver: BrowserDriver;
   try {
     driver = pickDriver();

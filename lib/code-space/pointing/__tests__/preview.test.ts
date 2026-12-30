@@ -1,8 +1,10 @@
 /**
- * The address of the running app, as the project's own server printed it, and opening it in a shared tab. The browser is a
- * fake driver; a server is a fake terminal.
+ * The address of the running app, kept per project folder, as the project's own server printed it, and opening it in a shared
+ * tab. The browser is a fake driver; a server is a fake terminal. "Answers" is checked against real local listeners.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createServer, type Server } from 'node:net';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BrowserDriver } from '@/lib/browser-bridge/types';
 
 vi.mock('@/lib/browser-bridge/session', () => ({ pickDriver: vi.fn() }));
@@ -10,17 +12,35 @@ vi.mock('@/lib/browser-bridge/bridge', () => ({ linkStatus: vi.fn(() => ({ conne
 
 import { pickDriver } from '@/lib/browser-bridge/session';
 import { startDevServer } from '@/lib/code-space/runtime/screenCheck/devServer';
-import { forgetPreview, knownPreview, rememberPreview } from '../preview';
+import { answersLocally, forgetPreview, knownPreview, livePreview, rememberPreview } from '../preview';
 import { NO_ADDRESS_MESSAGE, openPreview } from '../session';
 
+const ROOT_A = path.resolve('/projects/alpha');
+const ROOT_B = path.resolve('/projects/beta');
 let calls: Array<[string, Record<string, unknown>]> = [];
 let openFails = false;
+const servers: Server[] = [];
+
+/** A real local listener on a free port, as a running app is. */
+function listen(): Promise<string> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    servers.push(server);
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as { port: number }).port}`));
+  });
+}
+
+/** An origin with nothing listening on it: a port that was open a moment ago and is now closed. */
+async function closedOrigin(): Promise<string> {
+  const origin = await listen();
+  await new Promise<void>((resolve) => servers.pop()!.close(() => resolve()));
+  return origin;
+}
 
 beforeEach(() => {
   calls = [];
   openFails = false;
-  rememberPreview('http://127.0.0.1:1');
-  rememberPreview('http://localhost:1');
+  forgetPreview();
   vi.mocked(pickDriver).mockImplementation(() => ({
     browser: 'chrome', realInput: true,
     call: async (method: string, params: Record<string, unknown> = {}) => {
@@ -35,11 +55,24 @@ beforeEach(() => {
   }) as BrowserDriver);
 });
 
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+});
+
 describe('the address of the running app', () => {
-  it('remembers the last local address, and keeps no other', () => {
-    expect(knownPreview()?.origin).toBe('http://localhost:1');
-    rememberPreview('https://app.example.com');
-    expect(knownPreview()?.origin).toBe('http://localhost:1');
+  it('keeps one address per project folder, so each project knows its own app', async () => {
+    const a = await listen();
+    const b = await listen();
+    rememberPreview(ROOT_A, a);
+    rememberPreview(ROOT_B, b);
+    expect(knownPreview(ROOT_A)?.origin).toBe(a);
+    expect(knownPreview(ROOT_B)?.origin).toBe(b);
+    expect(knownPreview(path.resolve('/projects/gamma'))).toBeNull();
+  });
+
+  it('keeps only local addresses', () => {
+    rememberPreview(ROOT_A, 'https://app.example.com');
+    expect(knownPreview(ROOT_A)).toBeNull();
   });
 
   it('is recorded when a server the project starts prints its address', async () => {
@@ -50,27 +83,54 @@ describe('the address of the running app', () => {
           signal.addEventListener('abort', () => resolve({ command: 'x', status: 'skipped', output: '', durationMs: 1 }));
         }),
     } as never;
-    const started = await startDevServer({ terminal, root: '/x', command: { kind: 'script', command: 'npm', args: ['run', 'dev'], reason: 'test' } });
+    const started = await startDevServer({ terminal, root: ROOT_A, command: { kind: 'script', command: 'npm', args: ['run', 'dev'], reason: 'test' } });
     if (started.ok) await started.stop();
-    expect(knownPreview()?.origin).toBe('http://localhost:4321');
+    expect(knownPreview(ROOT_A)?.origin).toBe('http://localhost:4321');
+    expect(knownPreview(ROOT_B)).toBeNull();
+  });
+
+  it('offers an address only while something still answers on it', async () => {
+    const live = await listen();
+    rememberPreview(ROOT_A, live);
+    expect(await livePreview(ROOT_A)).toMatchObject({ origin: live });
+    const gone = await closedOrigin();
+    rememberPreview(ROOT_B, gone);
+    expect(await livePreview(ROOT_B)).toBe('down');
+    expect(await livePreview(path.resolve('/projects/gamma'))).toBeNull();
+  });
+
+  it('decides quickly: a loopback address that does not answer is judged within a second', async () => {
+    const gone = await closedOrigin();
+    const started = Date.now();
+    expect(await answersLocally(gone)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });
 
 describe('opening the preview', () => {
-  it('opens the remembered address as a tab Codoptic may use, through the browser bridge', async () => {
-    expect(await openPreview()).toEqual({ ok: true, tabId: 21, host: 'localhost:1' });
-    expect(calls).toEqual([['open', { url: 'http://localhost:1' }]]);
+  it('opens the address of the project that asked, and no other project\'s app', async () => {
+    const a = await listen();
+    const b = await listen();
+    rememberPreview(ROOT_A, a);
+    rememberPreview(ROOT_B, b);
+    expect(await openPreview(ROOT_B)).toEqual({ ok: true, tabId: 21, host: `127.0.0.1:${new URL(b).port}` });
+    expect(calls).toEqual([['open', { url: b }]]);
   });
 
-  it('says what to do when no address is known yet', async () => {
-    forgetPreview();
-    expect(knownPreview()).toBeNull();
-    expect(await openPreview()).toEqual({ error: NO_ADDRESS_MESSAGE });
+  it('says what to do when the project has no address yet', async () => {
+    expect(await openPreview(ROOT_A)).toEqual({ error: NO_ADDRESS_MESSAGE });
+    expect(calls).toEqual([]);
+  });
+
+  it('does not open an address that no longer answers', async () => {
+    rememberPreview(ROOT_A, await closedOrigin());
+    expect(await openPreview(ROOT_A)).toEqual({ error: expect.stringMatching(/not running/) });
     expect(calls).toEqual([]);
   });
 
   it('says so when the browser refuses to open it', async () => {
+    rememberPreview(ROOT_A, await listen());
     openFails = true;
-    expect(await openPreview()).toEqual({ error: 'The browser refused.' });
+    expect(await openPreview(ROOT_A)).toEqual({ error: 'The browser refused.' });
   });
 });

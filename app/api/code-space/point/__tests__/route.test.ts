@@ -4,7 +4,8 @@
  * refusals a caller without the approval cookie or from another origin gets through the proxy, as the neighbouring routes do.
  * The browser is a fake driver; nothing real is opened.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { createServer, type Server } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
@@ -25,6 +26,16 @@ const PINNED = 'pinned-point-route-token';
 let dir: string;
 let savedToken: string | undefined;
 let savedFile: string | undefined;
+const listeners: Server[] = [];
+/** A real local listener, as a running app is: its address, for "is it answering". */
+function listenLocally(): Promise<string> {
+  return new Promise((resolve) => {
+    const server = createServer();
+    listeners.push(server);
+    server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${(server.address() as { port: number }).port}`));
+  });
+}
+
 let listener: (message: Record<string, unknown>) => void = () => undefined;
 let calls: Array<[string, Record<string, unknown>]> = [];
 const TAB = { tabId: 7, url: 'http://localhost:5173/settings?x=1', title: 'Preview' };
@@ -36,7 +47,8 @@ beforeAll(() => {
   process.env.CODOPTIC_API_TOKEN = PINNED;
   process.env.CODOPTIC_API_TOKEN_FILE = path.join(dir, 'api-token');
 });
-afterAll(() => {
+afterAll(async () => {
+  await Promise.all(listeners.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
   if (savedToken === undefined) delete process.env.CODOPTIC_API_TOKEN; else process.env.CODOPTIC_API_TOKEN = savedToken;
   if (savedFile === undefined) delete process.env.CODOPTIC_API_TOKEN_FILE; else process.env.CODOPTIC_API_TOKEN_FILE = savedFile;
   rmSync(dir, { recursive: true, force: true });
@@ -106,14 +118,26 @@ describe('/api/code-space/point handlers', () => {
     expect(await (await POST(post({ do: 'take', cursor: 0 }))).json()).toMatchObject({ picks: [], active: false });
   });
 
-  it('says where the app is, and opens it in a tab Codoptic may use', async () => {
+  it('says where the project\'s app is, and opens it in a tab Codoptic may use', async () => {
     forgetPreview();
-    expect(await (await POST(post({ do: 'preview' }))).json()).toEqual({ origin: null });
-    expect(await (await POST(post({ do: 'open' }))).json()).toEqual({ error: expect.stringMatching(/does not know the app/) });
-    rememberPreview('http://localhost:4321');
-    expect(await (await POST(post({ do: 'preview' }))).json()).toEqual({ origin: 'http://localhost:4321' });
-    expect(await (await POST(post({ do: 'open' }))).json()).toEqual({ ok: true, tabId: 21, host: 'localhost:4321' });
-    expect(calls).toContainEqual(['open', { url: 'http://localhost:4321' }]);
+    const app = await listenLocally();
+    expect(await (await POST(post({ do: 'preview', projectRoot: dir }))).json()).toEqual({ origin: null });
+    expect(await (await POST(post({ do: 'open', projectRoot: dir }))).json()).toEqual({ error: expect.stringMatching(/does not know the app/) });
+    rememberPreview(dir, app);
+    expect(await (await POST(post({ do: 'preview', projectRoot: dir }))).json()).toEqual({ origin: app });
+    expect(await (await POST(post({ do: 'open', projectRoot: dir }))).json()).toEqual({ ok: true, tabId: 21, host: new URL(app).host });
+    expect(calls).toContainEqual(['open', { url: app }]);
+    forgetPreview();
+  });
+
+  it('never offers another project\'s app, and refuses a project folder the path guard refuses', async () => {
+    forgetPreview();
+    const other = path.join(dir, 'other');
+    mkdirSync(other, { recursive: true });
+    rememberPreview(other, await listenLocally());
+    expect(await (await POST(post({ do: 'preview', projectRoot: dir }))).json()).toEqual({ origin: null });
+    expect((await POST(post({ do: 'preview', projectRoot: '/etc' }))).status).toBe(400);
+    expect((await POST(post({ do: 'open' }))).status).toBe(400);
     forgetPreview();
   });
 

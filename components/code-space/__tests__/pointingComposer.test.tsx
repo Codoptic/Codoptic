@@ -118,4 +118,35 @@ describe('the picker ends with the composer', () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it('asks for the app of its own project folder, and says so when none is known', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { do: string };
+      if (body.do === 'tabs') return reply({ status: 'noTab', message: 'Share the preview tab first.' });
+      if (body.do === 'preview') return reply({ origin: 'http://127.0.0.1:4321' });
+      return reply({});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      const el = mount(<ProjectHarness sessionId="s4" projectRoot="/projects/alpha" />);
+      await act(async () => { (el.querySelector('button') as HTMLButtonElement).click(); await new Promise((r) => setTimeout(r, 0)); });
+      expect(sent(fetchMock)).toContainEqual({ do: 'preview', projectRoot: '/projects/alpha' });
+      expect(el.textContent).toContain('Open the preview');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
+
+/** The hook with the project folder of the composer, and the tray that shows the offer. */
+function ProjectHarness({ sessionId, projectRoot }: { sessionId: string; projectRoot: string }) {
+  const draft = usePointingDraft(sessionId, projectRoot);
+  return (
+    <div>
+      <button type="button" onClick={() => void draft.start()}>start</button>
+      <PointingTray items={draft.items} notice={draft.notice} offer={draft.offer} onRemove={() => undefined} onNote={() => undefined} />
+    </div>
+  );
+}
+const sent = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { do: string });
+const reply = (body: unknown) => ({ json: async () => body }) as Response;

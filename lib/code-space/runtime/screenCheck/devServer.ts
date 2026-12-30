@@ -105,7 +105,7 @@ export async function startDevServer(input: {
     await stop();
     return { ok: false, reason: `the server printed ${found}, which is Codoptic's own address, so the agent does not open it` };
   }
-  rememberPreview(found);
+  rememberPreview(input.root, found);
   return { ok: true, origin: found, stop };
 }
 
