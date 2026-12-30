@@ -84,7 +84,7 @@ export async function finishAppRun(
     }
     rules.set(tool.name, { server: tool.server, tool: shortName, answer, agentOn: app.agents.code && app.state !== 'off' });
   }
-  return new AppRun(rules, [...apps.values()].filter((app) => app.agents.code && app.state === 'on').map((app) => app.name), signedOut);
+  return new AppRun(rules, [...apps.values()].filter((app) => app.agents.code && app.state === 'on').map((app) => app.name), signedOut, new Set(apps.keys()));
 }
 
 /** The run's view of the apps: each tool's rule, which apps are connected, and which sign-ins ended. */
@@ -93,7 +93,13 @@ export class AppRun {
     private readonly rules: ReadonlyMap<string, AppToolRule>,
     private readonly connectedNames: readonly string[],
     private readonly signedOut: () => ReadonlySet<string>,
+    private readonly appIds: ReadonlySet<string> = new Set(),
   ) {}
+
+  /** Whether a server is an app on the person's Plugins page (its sign-in can be fixed there). */
+  isApp(server: string): boolean {
+    return this.appIds.has(server);
+  }
 
   gateFor(name: string, autonomy: AutonomyLevel): AppGate {
     const rule = this.rules.get(name);

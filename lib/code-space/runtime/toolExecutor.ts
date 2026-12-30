@@ -103,6 +103,7 @@ import { userBrowser } from './tools/userBrowserTool';
 import { declareWork, markRequirement } from './tools/workTools';
 import { checkLogs, createPullRequest, gitCommit, mergeBranchTool, mergeStateTool, pullRequestStatus, replyToReview, sessionMove, sessionRename, worktreeCreate, worktreeEnter, worktreeLeave, worktreeRemove } from './tools/vcsTools';
 import { invokeMcp, toolSearch } from './tools/integrationTools';
+import { signInAfterCall } from './mcp/appNotices';
 import type { ToolHost } from './tools/host';
 import { invalidateRepositoryFileCache } from './repoMap';
 import { blockedByMode } from './tools/modePolicy';
@@ -673,6 +674,18 @@ export class ToolExecutor implements ToolHost {
                 observationCompression: 'truncate',
               });
             }
+            // An app on the person's list: the Plugins page's answer decides (mcp/appRun.ts). Any other server keeps the rule below.
+            const app = ctx.appRun?.gateFor(call.name, ctx.autonomy);
+            if (app && app.action !== 'today') {
+              if (app.action === 'refuse')
+                return { refused: app.refused ?? 'needs_approval', content: app.message ?? app.reason, isError: true, recoverable: app.recoverable ?? false };
+              // Asked every time: no remembered rule lifts it, and it offers no "always allow" (parkApproval skips both).
+              if (app.action === 'ask_every_time') {
+                const parked = await this.parkApproval(call, ctx, call.name, app.reason, { everyTime: true });
+                if (parked) return parked;
+              }
+              return signInAfterCall(ctx, call.name, await invokeMcp(this, call, ctx));
+            }
             const decision = this.decide(call.name, ctx.autonomy);
             if (decision.permission === 'blocked')
               return {
@@ -687,7 +700,7 @@ export class ToolExecutor implements ToolHost {
               const parked = await this.parkApproval(call, ctx, call.name, decision.reason);
               if (parked) return parked;
             }
-            return invokeMcp(this, call, ctx);
+            return signInAfterCall(ctx, call.name, await invokeMcp(this, call, ctx));
           }
           return { content: unknownToolMessage(call.name, this.registry.list().map((tool) => tool.name)), isError: true, recoverable: true };
       }
