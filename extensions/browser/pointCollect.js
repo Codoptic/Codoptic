@@ -95,18 +95,41 @@
     return { selector: parts.join(' > ').slice(0, 300), kind: 'path' };
   }
 
-  /** Where the page itself says this element comes from: React's development data, else an inspector plugin's data attributes. */
+  /** The component that rendered an element: the first owner in React's owner chain with a name. */
+  function ownerName(fiber) {
+    let owner = fiber._debugOwner;
+    for (let i = 0; owner && i < 30; i += 1, owner = owner._debugOwner) {
+      const type = owner.elementType || owner.type;
+      const isType = (type && typeof type === 'object') || typeof type === 'function';
+      const name = isType ? type.displayName || type.name : '';
+      if (typeof name === 'string' && name) return clip(name, 80);
+    }
+    return '';
+  }
+
+  /** A file from the creation stack, only when it is a source path of the dev bundler (webpack-internal:///…/./path). Never a bundle. */
+  const SOURCE_FRAME = /webpack-internal:\/\/\/(?:\([^)]*\)\/)*\.\/((?!node_modules\/)[^\s?#()]+\.[cm]?[jt]sx?)/;
+  function fileFromStack(stack) {
+    for (const line of String(stack || '').split('\n')) {
+      const match = SOURCE_FRAME.exec(line);
+      if (match) return match[1];
+    }
+    return '';
+  }
+
+  /**
+   * Where the page itself says this element comes from. React 19 development builds keep no _debugSource: the component comes from
+   * the owner chain and a file from the creation stack, and both are always "likely", because no source map is read here.
+   * Otherwise an inspector plugin's data attributes.
+   */
   function sourceOf(el) {
     const key = Object.keys(el).find((k) => k.startsWith('__reactFiber$') || k.startsWith('__reactInternalInstance$'));
     if (key) {
       let fiber = el[key];
       for (let i = 0; fiber && i < 30; i += 1, fiber = fiber.return) {
-        const src = fiber._debugSource;
-        if (src && typeof src.fileName === 'string') {
-          let owner = fiber._debugOwner;
-          const component = owner && owner.elementType && (owner.elementType.displayName || owner.elementType.name);
-          return { ...(component ? { component: clip(component, 80) } : {}), file: clip(src.fileName, 200), line: Number(src.lineNumber) || 0, likely: false };
-        }
+        const component = ownerName(fiber);
+        const file = fileFromStack(fiber._debugStack && fiber._debugStack.stack);
+        if (component || file) return { ...(component ? { component } : {}), ...(file ? { file: clip(file, 200) } : {}), likely: true };
       }
     }
     const file = el.getAttribute('data-source-file') || el.getAttribute('data-inspector-file') || el.getAttribute('data-loc-file');

@@ -91,12 +91,34 @@ describe('collecting one element', () => {
     expect(styles.color).toBeDefined();
   });
 
-  it('reads the source place React development builds keep, and marks it as exact only when it came from React', () => {
+  // React 19 development builds no longer keep _debugSource. They keep the element's creation stack (_debugStack) and its owner
+  // (_debugOwner). Only a source-path frame of the dev bundler is trusted for a file, and no line is taken from it.
+  it('names the component from the owner chain, and a file only from a source-path frame, always as likely', () => {
     document.body.innerHTML = '<button id="b">Save</button>';
     const el = document.getElementById('b') as HTMLElement & Record<string, unknown>;
-    const owner = { elementType: { name: 'SaveButton' }, _debugOwner: null, _debugSource: null };
-    el['__reactFiber$test'] = { _debugSource: { fileName: 'src/Save.tsx', lineNumber: 12 }, _debugOwner: owner, elementType: 'button' };
-    expect(P.collect(el, { url: 'https://a.example/' }).source).toEqual({ component: 'SaveButton', file: 'src/Save.tsx', line: 12, likely: false });
+    const stack = [
+      'Error: react-stack-top-frame',
+      '    at exports.jsx (webpack-internal:///(app-pages-browser)/./node_modules/react/cjs/react-jsx-runtime.development.js:1:1)',
+      '    at Save (webpack-internal:///(app-pages-browser)/./components/code-space/Save.tsx:12:5)',
+    ].join('\n');
+    const owner = { elementType: { name: 'SaveButton' }, _debugOwner: { elementType: { name: 'Card' }, _debugOwner: null } };
+    el['__reactFiber$test'] = { _debugStack: { stack }, _debugOwner: owner, elementType: 'button' };
+    expect(P.collect(el, { url: 'https://a.example/' }).source).toEqual({ component: 'SaveButton', file: 'components/code-space/Save.tsx', likely: true });
+  });
+
+  it('gives only the component name, as likely, when the stack only shows the built bundle', () => {
+    document.body.innerHTML = '<button id="b">Save</button>';
+    const el = document.getElementById('b') as HTMLElement & Record<string, unknown>;
+    const stack = 'Error: react-stack-top-frame\n    at exports.jsx (http://localhost:4000/bundle.js:23792:33)\n    at Save (http://localhost:4000/bundle.js:23842:55)';
+    el['__reactFiber$test'] = { _debugStack: { stack }, _debugOwner: { elementType: { name: 'Save' }, _debugOwner: null }, elementType: 'button' };
+    expect(P.collect(el, { url: 'https://a.example/' }).source).toEqual({ component: 'Save', likely: true });
+  });
+
+  it('names the component through a memo or forwardRef wrapper that has a display name', () => {
+    document.body.innerHTML = '<button id="b">Save</button>';
+    const el = document.getElementById('b') as HTMLElement & Record<string, unknown>;
+    el['__reactFiber$test'] = { _debugStack: null, _debugOwner: { elementType: { displayName: 'SaveWrapper' }, _debugOwner: null }, elementType: 'button' };
+    expect(P.collect(el, { url: 'https://a.example/' }).source).toEqual({ component: 'SaveWrapper', likely: true });
   });
 
   it('reads a source place from a data attribute left by an inspector plugin, as likely', () => {
