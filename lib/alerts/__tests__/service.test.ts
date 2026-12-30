@@ -178,8 +178,10 @@ describe('what is worth an alert', () => {
       expect(text).toContain('https://x.test');
       expect(text).not.toContain('sk-abcdef');
     }
-    expect(phone.actions?.map((action) => action.body)).toEqual(['AAAA-BBBB-CCCC-DDDD APPROVE', 'AAAA-BBBB-CCCC-DDDD DECLINE', 'AAAA-BBBB-CCCC-DDDD STOP']);
+    expect(phone.actions?.map((action) => ('body' in action ? action.body : null))).toEqual(['AAAA-BBBB-CCCC-DDDD APPROVE', 'AAAA-BBBB-CCCC-DDDD DECLINE', 'AAAA-BBBB-CCCC-DDDD STOP']);
     expect(ntfyMessage(message).actions).toBeUndefined();
+    // Answers from ntfy are off, and the phone can open Codoptic: one link there, and nothing that posts an answer.
+    expect(ntfyMessage({ ...message, open: 'https://mac.test/phone?run=r1' }).actions).toEqual([{ action: 'view', label: 'Open to answer', url: 'https://mac.test/phone?run=r1', clear: true }]);
     expect(mailMessage(message).html).not.toContain('mailto:');
   });
 
