@@ -6,11 +6,12 @@
  * The service (lib/plugins/service.ts) is reached only through AppsPort, so tests give fakes and never contact an app.
  */
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
-import { McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
-import { defaultTokenStore, LoopbackOAuthProvider, tokenKey, type TokenStore } from '@/lib/code-space/runtime/mcp/oauth';
-import { expandServerSpec, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
+import type { CallOutcome, DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
+import { defaultTokenStore, type TokenStore } from '@/lib/code-space/runtime/mcp/oauth';
+import type { McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
-import { EVERY_PROJECT } from '@/lib/code-space/runtime/workspaceTrust';
+import { listedApp } from '@/lib/plugins/listing';
+import { sessionFor } from '@/lib/plugins/probe';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from '../policy';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
@@ -45,7 +46,6 @@ const PROVIDER_NAME_PART = /^[A-Za-z0-9_-]+$/;
 const PROVIDER_NAME_LIMIT = 64;
 /** The schema of a tool of an app whose sign-in has ended: it cannot be listed, so any arguments are taken. */
 const OPEN_SCHEMA = { type: 'object', properties: {}, additionalProperties: true };
-const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
 
 /** Apps that run whatever other apps are told to do: a change made through them is not the person's own act. */
 const AUTOMATION_HUBS = new Set(['zapier', 'make']);
@@ -111,30 +111,36 @@ export function signInEnded(error: unknown): boolean {
   return error instanceof Error && (error.name === 'UnauthorizedError' || /unauthorized|401/i.test(error.message));
 }
 
-/** The server spec of a connected app: its catalogue address, or the command the catalogue pins. Null when neither is known. */
-export function specOf(app: ConnectedApp): McpServerSpec | null {
-  const url = app.catalogue?.url ?? (/^https:\/\//i.test(app.where) ? app.where : undefined);
-  if (url) return { transport: 'http', name: app.id, scope: 'user', url, headers: {}, timeoutMs: CALL_MS };
-  const command = app.catalogue?.command;
-  if (command) return { transport: 'stdio', name: app.id, scope: 'user', command: command.program, args: command.args, env: {}, timeoutMs: CALL_MS };
-  return null;
+/** The person's own list entry for a connected app, as it is saved: its address, its key reference and its own client id. Null when it is not there. */
+export async function specOf(app: ConnectedApp, userFile?: string): Promise<McpServerSpec | null> {
+  return (await listedApp(app.id, userFile))?.spec ?? null;
 }
 
-/** A real session for one app, signed in with the person's key for that app (EVERY_PROJECT: the same for every project). */
+/**
+ * A session for one connected app, made from the person's list entry and signed in the same way the Plugins page signs in (sessionFor).
+ * The session starts on first use, so making it reads nothing and starts nothing.
+ */
 export function defaultOpenApp(store: TokenStore = defaultTokenStore()): (app: ConnectedApp) => McpLike {
-  return (app) => {
-    const spec = specOf(app);
-    if (!spec) throw new Error(`${app.name} has no address or command to reach`);
-    if (spec.transport === 'stdio') {
-      const expanded = expandServerSpec(spec, process.env);
-      if (!expanded.ok) throw new Error(expanded.reason);
-      return new McpSession(expanded.spec);
-    }
-    return new McpSession(spec, {
-      fetch: createPinnedFetch({}),
-      authProvider: new LoopbackOAuthProvider(store, tokenKey(EVERY_PROJECT, app.id), RUN_REDIRECT),
-    });
+  return (app) => lazySession(async () => {
+    const spec = await specOf(app);
+    if (!spec) throw new Error(`${app.name} is not in your list`);
+    return sessionFor(spec, { store, fetch: createPinnedFetch({}) });
+  });
+}
+
+/** A session made when its first call is made. Closing one that never started does nothing. */
+function lazySession(open: () => Promise<McpLike>): McpLike {
+  let made: Promise<McpLike> | undefined;
+  const ready = (): Promise<McpLike> => (made ??= open());
+  const session: McpLike = {
+    start: async () => (await ready()).start(),
+    listTools: async () => (await ready()).listTools(),
+    callTool: async (name, input, options) => (await ready()).callTool(name, input, options),
+    close: async () => {
+      if (made) await (await made).close();
+    },
   };
+  return session;
 }
 
 /** The plain result and the one card for an app whose sign-in ended. Nothing private is in it, and nothing is retried. */

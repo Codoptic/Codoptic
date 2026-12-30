@@ -1,6 +1,6 @@
 import os from 'node:os';
 import { McpError } from '../code-space/runtime/mcp/errors';
-import type { McpServerSpec } from '../code-space/runtime/mcp/configFile';
+import { expandServerSpec, type McpServerSpec } from '../code-space/runtime/mcp/configFile';
 import { LoopbackOAuthProvider, issuerIdentity, type TokenStore } from '../code-space/runtime/mcp/oauth';
 import { resolveSecretHeaders } from '../code-space/runtime/mcp/secretRefs';
 import { McpSession, type DiscoveredTool } from '../code-space/runtime/mcp/session';
@@ -30,24 +30,43 @@ export function reasonOf(error: unknown): string {
   return redactSecretText(text).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160) || 'the app did not answer';
 }
 
+export interface SessionOptions {
+  store: TokenStore;
+  /** The network for this app. A caller picks it: the Plugins page and Tic each keep their own rules for loopback. */
+  fetch: FetchLike;
+}
+
+/**
+ * A session for one listed app, signed in the way a run signs in: the person's key for that app (signInKeyOf), the secret headers it
+ * refers to, and their own client id when they gave one. A stdio app starts in the person's home folder, with the environment a run gets.
+ * Throws when the app cannot be reached at all (a secret that is missing, or an unusable program); nothing is started by this.
+ */
+export async function sessionFor(spec: McpServerSpec, options: SessionOptions): Promise<McpSession> {
+  if (spec.transport === 'http') {
+    const filled = await resolveSecretHeaders(spec.headers, options.store);
+    if (!filled.ok) throw new Error(filled.reason);
+    const key = await signInKeyOf(options.store, spec);
+    return new McpSession({ ...spec, headers: filled.headers }, {
+      fetch: options.fetch,
+      authProvider: new LoopbackOAuthProvider(options.store, key, RUN_REDIRECT, undefined, {
+        clientId: spec.oauth?.clientId,
+        scope: spec.oauth?.scope,
+        issuerOf: issuerIdentity(spec.url, options.fetch),
+      }),
+    });
+  }
+  const expanded = expandServerSpec(spec, process.env);
+  if (!expanded.ok) throw new Error(expanded.reason);
+  return new McpSession(expanded.spec, { cwd: os.homedir() });
+}
+
 export async function listApp(spec: McpServerSpec, options: ListOptions): Promise<ListResult> {
   let session: McpSession;
   try {
-    if (spec.transport === 'http') {
-      const filled = await resolveSecretHeaders(spec.headers, options.store);
-      if (!filled.ok) return { ok: false, signIn: false, reason: filled.reason };
-      const key = await signInKeyOf(options.store, spec);
-      session = new McpSession({ ...spec, headers: filled.headers }, {
-        fetch: options.fetch ?? createPinnedFetch({ loopback: spec.scope === 'user' }),
-        authProvider: new LoopbackOAuthProvider(options.store, key, RUN_REDIRECT, undefined, {
-          clientId: spec.oauth?.clientId,
-          scope: spec.oauth?.scope,
-          issuerOf: issuerIdentity(spec.url, options.fetch),
-        }),
-      });
-    } else {
-      session = new McpSession(spec, { cwd: os.homedir() });
-    }
+    session = await sessionFor(spec, {
+      store: options.store,
+      fetch: options.fetch ?? createPinnedFetch({ loopback: spec.scope === 'user' }),
+    });
   } catch (error) {
     return { ok: false, signIn: false, reason: reasonOf(error) };
   }
