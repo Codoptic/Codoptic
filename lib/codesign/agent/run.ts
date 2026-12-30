@@ -173,7 +173,7 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
   let lastSaved: ChangeResult | undefined;
   const saver = { designId, label, historyKey, saves, setLast: (r: ChangeResult) => { lastSaved = r; } };
   const attempt = (base: Design, text: string, pics: Array<{ mediaType: string; data: string }>, past: ChatMessage[]) =>
-    runOnce({ base, system, user: text, images: pics, history: past, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
+    runOnce({ base, system, user: text, given: givenWords(input), images: pics, history: past, stream: modelStream, signal, emit, pictures, saver, toolFilter: input.toolFilter });
 
   let run = await attempt(original, user, images, history);
   let pictureNote: string | undefined;
@@ -238,6 +238,8 @@ interface RunOnce {
   base: Design;
   system: string;
   user: string;
+  /** The person's own words in this design. */
+  given?: string;
   images: Array<{ mediaType: string; data: string }>;
   history: ChatMessage[];
   stream: TurnStream;
@@ -332,6 +334,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
   });
   const port: ToolPort = {
     ...basePort,
+    given: () => args.given ?? args.user,
     measureFilled: (filled) => measureFilled(working, filled),
     publish: async () => {
       problem = (await saveSerial()) ?? problem;

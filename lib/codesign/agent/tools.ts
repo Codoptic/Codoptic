@@ -38,6 +38,8 @@ export interface ToolPort {
   measureFilled?(filled: FillOk): Promise<Overflow[]>;
   /** Builds a checked plan: its boards are filled side by side and shown as each is ready. Returns one summary line per board. */
   buildPlan?(plan: DesignPlan): Promise<string>;
+  /** The person's own words in this design, for telling a given fact from a made-up one. */
+  given?(): string;
   /** Saves what has been applied so far, so a board shows on the canvas as soon as it is ready. */
   publish?(): Promise<void>;
 }

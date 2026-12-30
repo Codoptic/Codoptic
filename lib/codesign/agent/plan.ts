@@ -4,11 +4,12 @@
  * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
  */
 import { layoutWithoutPicture, standInNote } from '../layouts/pictureless';
-import { choose, findLayout, sizeFromWords, themeById } from '../layouts';
+import { choose, findLayout, layoutsOf, sizeFromWords, themeById } from '../layouts';
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 import { nearestLayout, nearestTheme } from './nearest';
 import { groupCampaigns } from './campaign';
+import { figuresGiven, figuresNeeded, makesClaims } from './figures';
 
 export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
 export type PlanKind = (typeof PLAN_KINDS)[number];
@@ -64,7 +65,7 @@ export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 /** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
-export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: boolean } = {}): PlanCheck {
+export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: boolean; given?: string } = {}): PlanCheck {
   const errors: string[] = [];
   const notes: string[] = [];
   const kind = text(input.kind) as PlanKind;
@@ -96,6 +97,10 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
     theme = suggested.theme;
   }
 
+  // With the brief at hand, a layout that must show more figures than the brief gives is not used: its writer would make them up.
+  const figures = opts.given === undefined || !makesClaims(kind) ? Infinity : figuresGiven(opts.given);
+  const tooMany = layoutsOf(family).filter((l) => figuresNeeded(l) > figures).map((l) => l.id);
+
   const boards: PlanBoard[] = [];
   rawBoards.forEach((raw, i) => {
     const n = i + 1;
@@ -121,11 +126,16 @@ export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: b
     // A layout that is unknown, or from another family, is replaced by the nearest one of the family for this board. Never refused.
     let layout = findLayout(layoutId);
     let substituted = false;
-    const avoid = kind === 'deck' && prev ? [prev] : [];
+    const avoid = [...(kind === 'deck' && prev ? [prev] : []), ...tooMany];
     if (!layout || layout.family !== family) {
       const why = !layout ? `${layoutId} is not in the library` : `${layout.id} is a ${layout.family} layout, and a ${kind} board needs a ${family} layout`;
       layout = nearestLayout({ family, purpose: `${name} ${purpose}`, avoid, suggested: hint, size: named }) as typeof layout;
       notes.push(`Board ${n}: ${why}, so ${layout?.id} is used.`);
+      substituted = true;
+    } else if (tooMany.includes(layout.id)) {
+      const plain = nearestLayout({ family, purpose: `${name} ${purpose}`, avoid, suggested: hint, size: named }) as typeof layout;
+      notes.push(`Board ${n}: ${layout.id} needs figures the brief does not give, so ${plain?.id} is used.`);
+      layout = plain;
       substituted = true;
     } else if (avoid.includes(layout.id)) {
       // A deck never repeats a layout back to back: another of the family is chosen in code.

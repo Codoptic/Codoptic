@@ -1,0 +1,63 @@
+/**
+ * Keeps made-up figures off the boards. A layout that must show numbers is not planned for a brief that gives too few, and a
+ * writer who brings in a fact the brief does not hold is asked once to say the point in words. A pitch deck was given a problem
+ * slide of five invented statistics, "$800 lost per acre" among them (31 Dec 2026). Kinds whose content is figures by nature
+ * (a price list, a dashboard, a phone screen) keep their samples, which are marked and named in the reply. Pure.
+ */
+import type { Layout } from '../layouts/types';
+import type { PlanKind } from './plan';
+import { factsIn, givenSet, isGiven, type Fact } from './invented';
+
+/** The kinds that tell the reader something is true, so a made-up number on them is a false claim. */
+const CLAIMS: ReadonlySet<PlanKind> = new Set(['deck', 'report', 'poster', 'social', 'web']);
+/** Fewer points than this is not a chart. */
+const CHART_POINTS = 3;
+/** Facts a writer can leave out by saying the point in words. A name or a source line may be the writer's own title. */
+const CHECKED: ReadonlySet<Fact['kind']> = new Set(['figure', 'date', 'time', 'email', 'web', 'address', 'quote']);
+
+export function makesClaims(kind: PlanKind): boolean {
+  return CLAIMS.has(kind);
+}
+
+/** The figures a layout cannot be drawn without. */
+export function figuresNeeded(layout: Layout): number {
+  return layout.slots.reduce((most, slot) => {
+    if (!slot.required) return most;
+    if (slot.kind === 'chart') return Math.max(most, CHART_POINTS);
+    if (slot.kind === 'figure' && slot.numeric) return Math.max(most, slot.items?.[0] ?? 1);
+    return most;
+  }, 0);
+}
+
+/** How many different figures the person gave. */
+export function figuresGiven(given: string): number {
+  return new Set(factsIn(given, { plain: true }).filter((fact) => fact.kind === 'figure').map((fact) => fact.key)).size;
+}
+
+/** The facts in a board's words that the brief does not hold, as the reader would see them. A chart with no given value is one. */
+export function factsNotGiven(content: Record<string, unknown>, given: string): string[] {
+  const set = givenSet(given);
+  const out: string[] = [];
+  const add = (shown: string) => { if (!out.includes(shown)) out.push(shown); };
+  const read = (value: unknown, name: string): void => {
+    if (typeof value === 'string') {
+      for (const fact of factsIn(value, { name })) if (CHECKED.has(fact.kind) && !isGiven(fact, set)) add(fact.shown);
+    } else if (Array.isArray(value)) value.forEach((item) => read(item, name));
+    else if (value && typeof value === 'object') {
+      const chart = value as { labels?: unknown; values?: unknown };
+      if (Array.isArray(chart.labels) && Array.isArray(chart.values)) {
+        const held = chart.values.some((v) => typeof v === 'number' && [...set.keys].some((key) => parseFloat(key) === v));
+        if (!held) add(`the values of ${name}`);
+        return;
+      }
+      for (const item of Object.values(value)) read(item, name);
+    }
+  };
+  for (const [name, value] of Object.entries(content)) read(value, name);
+  return out;
+}
+
+/** What the writer is told, once. */
+export function sayItInWords(facts: string[]): string {
+  return `Not drawn yet. The brief does not give: ${facts.slice(0, 12).join('; ')}. A reader would take each as true. Call fill_board again with each point said in words, without it, and leave out an optional slot that has nothing else to say. Keep every fact the brief does give. Only where a required slot cannot be filled without one, keep it and name the slot in samples.`;
+}

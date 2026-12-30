@@ -194,7 +194,7 @@ export async function switchLayoutTool(input: Record<string, unknown>, port: Too
 }
 
 export async function planDesignTool(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
-  const checked = checkPlan(input, { hasPicture: pictureAvailable(port.read().assets, !!port.makePicture) });
+  const checked = checkPlan(input, { hasPicture: pictureAvailable(port.read().assets, !!port.makePicture), given: port.given?.() });
   if (!checked.ok) return err(`${checked.errors.join('\n')}\nSend the whole plan again with those fields changed.`);
   if (!port.buildPlan) return err('Building a plan is not available right now. Say so in your reply.');
   const summary = await port.buildPlan(checked.plan);
