@@ -4,6 +4,7 @@ import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
 import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
 import { saveConnectionToken } from './connectors/remoteServer';
 import { removeConnection, testConnection } from './connectors/connections';
+import { defaultConnectDeps } from './tools/connectServer';
 import { USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
@@ -157,8 +158,10 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       }
       case 'agent.remove': await dropAgent(action.tic); return { ok: true };
       case 'connection.token': {
-        const saved = await saveConnectionToken(USER_MCP_FILE(), action.name, action.token, defaultTokenStore());
-        return saved.ok ? { ok: true } : { ok: false, error: saved.reason };
+        // The person’s own save: the changed definition is approved and checked in this action, not later.
+        const deps = defaultConnectDeps();
+        const saved = await saveConnectionToken(deps.file, action.name, action.token, defaultTokenStore(), { approve: (name, fingerprint) => deps.approve(deps.root, name, fingerprint), check: (spec) => deps.check(spec, deps.root) });
+        return saved.ok ? { ok: true, text: `It can use: ${(saved.tools ?? []).join(', ')}.` } : { ok: false, error: saved.reason };
       }
       case 'connection.test': {
         const tested = await testConnection(action.name);

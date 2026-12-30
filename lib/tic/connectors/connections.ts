@@ -15,14 +15,16 @@ export interface ConnectionView {
   where: string;
   /** True when a token is kept for it in the keychain. */
   hasToken: boolean;
+  /** A remote server that has not answered and has no token yet: kept on the list, not usable, until the token is typed. */
+  needsToken: boolean;
 }
 
 export function connectionOf(spec: McpServerSpec): ConnectionView {
   if (spec.transport === 'http') {
     const hasToken = spec.headers?.Authorization === bearerReference(spec.name);
-    return { name: spec.name, kind: 'remote', where: spec.url, hasToken };
+    return { name: spec.name, kind: 'remote', where: spec.url, hasToken, needsToken: !hasToken && spec.disabled === true };
   }
-  return { name: spec.name, kind: 'local', where: [spec.command, ...(spec.args ?? [])].join(' '), hasToken: false };
+  return { name: spec.name, kind: 'local', where: [spec.command, ...(spec.args ?? [])].join(' '), hasToken: false, needsToken: false };
 }
 
 export async function listConnections(file = USER_MCP_FILE()): Promise<ConnectionView[]> {

@@ -64,11 +64,11 @@ describe('connecting remote servers and tokens by asking', () => {
     expect((await listConnections(file)).map((item) => item.name)).not.toContain('plain');
   });
 
-  it('a remote server that needs a token and does not answer is taken off the list, with the reason', async () => {
+  it('a remote server that needs a token and does not answer is kept as “Needs a token”, switched off, with the reason', async () => {
     const outcome = await connect(deps({ check: async () => { throw new Error('401'); } })).run({ name: 'private', url: 'https://private.example.com/mcp' }, ctx);
     expect(outcome.failed).toBe(true);
-    expect(outcome.text).toMatch(/needs a token, connect again and add the token in Connections/);
-    expect((await listConnections(file)).map((item) => item.name)).not.toContain('private');
+    expect(outcome.text).toMatch(/kept on the list as “Needs a token”/);
+    expect((await listConnections(file)).find((item) => item.name === 'private')).toMatchObject({ needsToken: true });
   });
 
   it('a name already in use is refused and the server with that name is left as it was', async () => {

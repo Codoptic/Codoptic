@@ -55,7 +55,7 @@ export function ConnectionsSection({ ticId, connections, live, act, onWrite }: {
               <p className="break-all text-[13px] text-ink-300" title={item.kind === 'remote' ? 'The address it talks to' : 'The program it runs on this Mac'}>
                 {item.kind === 'remote' ? 'Talks to' : 'Runs'} {item.where}
               </p>
-              {item.kind === 'remote' && <p className="text-[13px] text-ink-300">{item.hasToken ? 'Token kept in the keychain.' : 'No token kept.'}</p>}
+              {item.kind === 'remote' && <p className="text-[13px] text-ink-300">{item.needsToken ? 'Needs a token. Not usable until one is added.' : item.hasToken ? 'Token kept in the keychain.' : 'No token kept.'}</p>}
               {results[item.name] && <p role="status" className="text-[14px] leading-6 text-ink-200">{results[item.name]}</p>}
               <div className="flex flex-wrap gap-2">
                 <Button filled className="min-h-11" disabled={!live || busy === item.name} onClick={() => void test(item.name)} title="Asks it which tools it offers. Changes nothing.">

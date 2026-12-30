@@ -6,10 +6,10 @@
 import path from 'node:path';
 import { commandProblem, readMcpConfigFile, remoteUrlProblem, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
 import { approveShownMcpServer } from '@/lib/code-space/runtime/mcp/approvalPrompt';
-import { addUserServer, removeUserServer, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
+import { addUserServer, removeUserServer, setUserServerDisabled, USER_MCP_FILE } from '@/lib/code-space/runtime/mcp/userServers';
 import { MCP_SERVER_NAME_PATTERN, mcpServerFingerprint } from '@/lib/code-space/runtime/mcpApproval';
 import { mcpTools } from '../connectors/mcp';
-import { tokenKeyIn, TOKEN_REFUSAL } from '../connectors/remoteServer';
+import { secretInValue, tokenKeyIn, TOKEN_REFUSAL } from '../connectors/remoteServer';
 import { ticRoot } from '../store';
 import { object, text, type TicTool, type ToolOutcome } from '../tool';
 
@@ -71,7 +71,11 @@ async function connectRemote(deps: ConnectDeps, name: string, url: string): Prom
   } catch {
     tools = [];
   }
-  if (!tools.length) { await rollback(); return fail(`“${name}” did not answer with any tools, so it was taken off the list. If it needs a token, connect again and add the token in Connections in the app.`); }
+  // No answer: it may need a token. It stays on the list as “Needs a token”, switched off, until the token is typed in Connections.
+  if (!tools.length) {
+    await setUserServerDisabled(deps.file, name, true).catch(() => undefined);
+    return fail(`“${name}” did not answer with any tools. It is kept on the list as “Needs a token” and is not usable yet. Add the token in Connections in the app, then test it.`);
+  }
   return { text: `Connected “${name}”. It can now use: ${tools.join(', ')}. Its results count as words from outside, so Tic checks before it acts on them.`, untrusted: true };
 }
 
@@ -84,7 +88,7 @@ export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): Ti
     },
     describe: (input) => {
       const name = text(input.name, 32);
-      if (tokenKeyIn(input)) return { kind: 'change', once: true, target: name, preview: `Not connected: ${TOKEN_REFUSAL}` };
+      if (tokenKeyIn(input) || secretInValue(input)) return { kind: 'change', once: true, target: name, preview: `Not connected: ${TOKEN_REFUSAL}` };
       const url = typeof input.url === 'string' ? input.url.trim() : '';
       if (url) {
         return { kind: 'change', once: true, target: name, preview: `Connect the “${name}” tool server at ${JSON.stringify(url)}. Its tools run on that host, and what Tic asks it goes there. Tic does not know who makes it. Anything it returns counts as words from outside, so Tic checks before it acts on them. If it needs a token, add it in Connections in the app afterwards.` };
@@ -103,7 +107,7 @@ export function connectServerTools(deps: ConnectDeps = defaultConnectDeps()): Ti
     },
     async run(input) {
       const name = text(input.name, 32);
-      if (tokenKeyIn(input)) return fail(TOKEN_REFUSAL);
+      if (tokenKeyIn(input) || secretInValue(input)) return fail(TOKEN_REFUSAL);
       const url = typeof input.url === 'string' ? input.url.trim() : '';
       if (url) return connectRemote(deps, name, url);
       const command = typeof input.command === 'string' ? input.command.trim() : '';
