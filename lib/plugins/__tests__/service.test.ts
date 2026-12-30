@@ -21,7 +21,7 @@ import type { PluginAction, PluginAnswer } from '../types';
 // The Plugins service, tested against fake servers on loopback only. The vendor's own addresses are routed to a fixture on
 // 127.0.0.1, so no real app is ever reached. Every file is kept in a scratch folder.
 
-type Fixture = { url: string; base: string; revocations: unknown[]; close: () => Promise<void> };
+type Fixture = { url: string; base: string; revocations: unknown[]; expireTokens: () => void; close: () => Promise<void> };
 type FixtureModule = { startFixtureHttp: (options: { mode?: string }) => Promise<Fixture> };
 const HTTP_FIXTURE = path.join(process.cwd(), 'lib/code-space/runtime/mcp/__fixtures__/httpServer.mjs');
 const STDIO_FIXTURE = path.join(process.cwd(), 'lib/code-space/runtime/mcp/__fixtures__/stdioServer.mjs');
