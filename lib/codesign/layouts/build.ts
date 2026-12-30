@@ -92,7 +92,8 @@ export function words(id: string, role: Role, value: string, theme: Theme, scale
   const tag = (o.tag as ElementTag | undefined) ?? ROLE_TAG[role];
   const style = textStyle(theme, rs, o);
   // A headline keeps its last two words together, so a line never ends on one word alone. Only the space between them changes.
-  const tied = role === 'hero' ? value.replace(/ (\S+)$/, '\u00a0$1') : value;
+  // Not in Charter: its non-breaking space is twice as wide as its space and reads as a double one. Balanced wrapping covers it.
+  const tied = role === 'hero' && !/charter/iu.test(theme.fonts.display) ? value.replace(/ (\S+)$/, '\u00a0$1') : value;
   // Display roles are drawn tighter than the font's own height. Padding keeps each box as tall as its glyphs, so nothing reads as cut off.
   if (DISPLAY_ROLES.has(role)) {
     style.padding = '0.16em 0';
