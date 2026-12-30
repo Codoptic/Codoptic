@@ -35,3 +35,68 @@ describe('helper progress', () => {
     expect(readKey({ path: 'src.ts', offset: 10, limit: 50 })).toBe(readKey({ path: 'src.ts', offset: 10, limit: 50 }));
   });
 });
+
+describe('helper progress by what a tool returned', () => {
+  const same = progressFingerprint({ ledger: ledger({}), readCount: 0 });
+  const outcome = (name: string, input: unknown, output: string, extra: Record<string, unknown> = {}) => ({ name, input, output, ...extra });
+
+  it('counts a search with new results as progress, over twenty turns of search and shell', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 20; turn += 1) {
+      verdicts.push(observeProgress(tracker, same, [outcome('grep', { pattern: `symbol${turn}` }, `src/a${turn}.ts:1: match`), outcome('run_command', { command: `ls dir${turn}` }, `dir${turn}/x`)]));
+    }
+    expect(verdicts.filter((verdict) => verdict === 'end' || verdict === 'tell')).toEqual([]);
+  });
+
+  it('does not count a repeat of the same call with the same output as progress', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 40; turn += 1) verdicts.push(observeProgress(tracker, same, [outcome('run_command', { command: 'npm test' }, 'fail 1')]));
+    expect(verdicts.indexOf('tell')).toBe(IDLE_TELL_TURNS);
+    expect(verdicts.indexOf('end')).toBe(IDLE_TELL_TURNS + IDLE_END_TURNS);
+  });
+
+  it('ignores times, durations, temporary paths and process ids when it compares outputs', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 30; turn += 1) {
+      verdicts.push(observeProgress(tracker, same, [outcome('run_command', { command: 'npm test' }, `fail 1 at 12:0${turn % 10}:33 in ${turn * 13}ms, pid ${1000 + turn}, /private/tmp/run-${turn}/x`)]));
+    }
+    expect(verdicts).toContain('end');
+  });
+
+  it('counts a test run whose failures changed as progress', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 20; turn += 1) verdicts.push(observeProgress(tracker, same, [outcome('run_command', { command: 'npm test' }, `fail ${turn}: expected ${turn * 2}`)]));
+    expect(verdicts.filter((verdict) => verdict === 'tell' || verdict === 'end')).toEqual([]);
+  });
+
+  it('never ends a helper while a command runs in the background or a wait is pending', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 60; turn += 1) verdicts.push(observeProgress(tracker, same, [outcome('job_output', { jobId: 'j1' }, 'still running')]));
+    expect(verdicts.filter((verdict) => verdict === 'tell' || verdict === 'end')).toEqual([]);
+  });
+
+  it('counts a journal entry with new facts as progress, and ends one that restates the same facts', () => {
+    const fresh = newProgressTracker();
+    const freshVerdicts: string[] = [];
+    for (let turn = 0; turn < 40; turn += 1) freshVerdicts.push(observeProgress(fresh, same, [outcome('loop_journal', { do: 'record', summary: `fact ${turn}` }, `recorded stage ${turn}`)]));
+    expect(freshVerdicts.filter((verdict) => verdict === 'tell' || verdict === 'end')).toEqual([]);
+
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 40; turn += 1) verdicts.push(observeProgress(tracker, same, [outcome('loop_journal', { do: 'record', summary: 'the same fact' }, 'recorded stage')]));
+    expect(verdicts.indexOf('tell')).toBe(IDLE_TELL_TURNS);
+    expect(verdicts.indexOf('end')).toBe(IDLE_TELL_TURNS + IDLE_END_TURNS);
+  });
+
+  it('does not count refused calls as progress', () => {
+    const tracker = newProgressTracker();
+    const verdicts: string[] = [];
+    for (let turn = 0; turn < 40; turn += 1) verdicts.push(observeProgress(tracker, same, [outcome('read_file', { path: `missing-${turn}.txt` }, 'not found', { isError: true })]));
+    expect(verdicts).toContain('end');
+  });
+});

@@ -84,7 +84,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
+  stopReason: 'completed' | 'stuck' | 'stalled' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
   /** Up to three suggested next messages the finished reply named. Only text for the person to edit. */
   followUps?: string[];
 }
@@ -2169,14 +2169,18 @@ export class CodeAgentLoop {
         const result = toolResults.find((item) => item.toolCallId === call.id);
         if (call.name === 'read_file' && result && !result.isError) this.okReads.add(readKey(call.input));
       }
-      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }));
+      const outcomes = turn.toolCalls.map((call) => {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        return { name: call.name, input: call.input, output: result?.content ?? '', isError: result?.isError === true };
+      });
+      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }), outcomes);
       if (verdict === 'tell') {
         this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
       } else if (verdict === 'end') {
         // An edit it made stays in its copy: that is finished work with evidence, not a stuck helper. A helper with no edits is stuck, and the reason says so.
         const edited = Array.from(ctx.ledger.keys());
         completion = edited.length
-          ? { completed: true, success: true, summary: `Finished: it edited ${edited.slice(0, 5).join(', ')}. It made no further progress after being asked to finish, so it was ended. Any checks it ran are as it reported them; nothing else was verified.`, stopReason: 'stuck' }
+          ? { completed: true, success: false, summary: `Stopped early: it edited ${edited.slice(0, 5).join(', ')}. It went quiet after being asked to finish, so it was stopped. Its edits are kept on its branch and were not checked by the helper.`, stopReason: 'stalled' as const }
           : { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
       }
     }

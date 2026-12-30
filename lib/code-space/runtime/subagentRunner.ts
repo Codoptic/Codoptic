@@ -152,6 +152,8 @@ export interface SubagentResult {
   role: string;
   summary: string;
   success: boolean;
+  /** Stopped before it finished, after it had edited files: the edits are on its branch, unchecked. */
+  stalled?: boolean;
   toolCalls: number;
   advisory?: boolean;
   /** A critic's verdict, from record_verdict only. Undefined when none was recorded (audit H-05). */
@@ -1713,6 +1715,7 @@ export class SubagentRunner implements HelperControls {
       footer,
       ...(failure ? { failure } : {}),
       ...(handoff?.branch ? { branch: handoff.branch, changedFiles: handoff.files } : {}),
+      ...(result.stopReason === 'stalled' ? { stalled: true } : {}),
       ...(continuable ? { helperId: helper.id } : {}),
     };
   }

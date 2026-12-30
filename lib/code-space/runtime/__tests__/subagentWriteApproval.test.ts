@@ -114,7 +114,10 @@ describe('a writing helper that stops moving after its edit', () => {
     expect(readFileSync(path.join(tmpDir, 'out.txt'), 'utf8')).toBe('hello\n');
     expect(result.summary).not.toMatch(/nothing changed/);
     expect(result.summary).toMatch(/out\.txt/);
-    expect(result.success).toBe(true);
+    // It never finished, so it is not reported as finished: its edits are kept, and the step's own check decides.
+    expect(result.success).toBe(false);
+    expect(result.stalled).toBe(true);
+    expect(result.summary).toMatch(/Stopped early/);
     expect(mockedTurn.mock.calls.length).toBeLessThan(40);
   });
 });
