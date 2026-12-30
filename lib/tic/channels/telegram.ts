@@ -304,8 +304,9 @@ async function sendFormatted(deps: TelegramDeps, token: string, chatId: number, 
   const parts = splitFormatted(message);
   for (let i = 0; i < parts.length; i++) {
     if (await sendPiece(deps, token, chatId, parts[i]!, i === parts.length - 1 ? replyMarkup : undefined)) continue;
-    // A reply that stops part way is said so in words, rather than left to look finished.
-    if (i > 0) await callApi(deps, token, 'sendMessage', { chat_id: chatId, text: 'Tic’s reply was cut short. Ask again for the rest.' }).catch(() => null);
+    // A reply that stops part way, or never starts, is said so in words, rather than left to look finished.
+    const words = i > 0 ? 'Tic’s reply was cut short. Ask again for the rest.' : 'Tic could not send its reply. Ask again in a moment.';
+    await callApi(deps, token, 'sendMessage', { chat_id: chatId, text: words }).catch(() => null);
     return false;
   }
   return true;
