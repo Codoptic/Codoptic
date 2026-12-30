@@ -1261,11 +1261,44 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
     inputSchema: { type: 'object', properties: { summary: { type: 'string' } } },
   },
   ...FREE_ROUTER_TOOL_SPECS,
+  {
+    name: 'read_document',
+    description: 'Read a Word, PowerPoint, Excel or PDF file in the workspace as text, with slide, paragraph, cell or page locators. For exact cells give sheet and range.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Path relative to the repository root.' },
+        sheet: { type: 'string', description: 'Excel: a sheet name.' },
+        range: { type: 'string', description: 'Excel: cells such as B2:F40 on that sheet.' },
+        pages: { type: 'string', description: 'PDF: pages such as 3 or 2-5.' },
+      },
+      required: ['path'],
+    },
+  },
+  {
+    name: 'make_document',
+    description: 'Make a deck, report, poster or sheet (create), check one, edit a Word, PowerPoint or Excel file (edit ops) into a new copy, or convert (.md to Word, .csv to Excel, Office to PDF). Needs approval.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'change', 'check', 'edit', 'convert'] },
+        name: { type: 'string', description: 'create: the file name.' },
+        document: { type: 'object', description: 'create or check: the whole document.' },
+        path: { type: 'string', description: 'edit: the file in the workspace.' },
+        ops: { type: 'array', description: 'edit: operations, each with "op" and its fields.', items: { type: 'object' } },
+        track: { type: 'boolean', description: 'edit a Word file: track changes as Codoptic.' },
+        page: { type: 'number', description: 'change: the page number.' },
+        replacement: { type: 'object', description: 'change: the new page.' },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 export const ASK_MODE_TOOL_SPECS: ToolSpec[] = CODE_MODE_TOOL_SPECS.filter((spec) =>
   [
     'read_file',
+    'read_document',
     'list_files',
     'glob',
     'search_text',
