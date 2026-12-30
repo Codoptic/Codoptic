@@ -20,6 +20,19 @@ export interface HistoryStep {
   undone: boolean;
 }
 
+/** Changes this close together, on the same thing, are one step. */
+export const BURST_MS = 60_000;
+
+/** How long ago, in words a person reads: just now, 3 min ago, 2 h ago, or the date. */
+export function agoText(at: number, now: number): string {
+  const mins = Math.floor((now - at) / 60_000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
 export function whoOf(by: Author): string {
   return by === 'agent' ? 'Codesign' : 'You';
 }
@@ -30,31 +43,37 @@ export function whoOf(by: Author): string {
  */
 export function groupHistory(entries: HistoryEntry[]): HistoryStep[] {
   const byRev = new Map(entries.map((e) => [e.revision, e]));
-  const steps: Array<HistoryStep & { key?: string }> = [];
+  const steps: Array<HistoryStep & { key?: string; touched: string[] }> = [];
   const stepOf = new Map<number, (typeof steps)[number]>();
   for (const e of entries) {
     if (e.undoes !== undefined || e.redoes !== undefined) {
       const target = byRev.get((e.undoes ?? e.redoes)!);
-      const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: `${e.undoes !== undefined ? 'Took back' : 'Put back'}: ${target?.label ?? 'a change'}`, count: 1, at: e.at, undone: false };
+      const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: `${e.undoes !== undefined ? 'Took back' : 'Put back'}: ${target?.label ?? 'a change'}`, count: 1, at: e.at, undone: false, touched: [] as string[] };
       steps.push(step);
       const hit = stepOf.get((e.undoes ?? e.redoes)!);
       if (hit) hit.undone = e.undoes !== undefined;
       continue;
     }
     const top = steps[steps.length - 1];
-    if (top && e.merge && top.key === e.merge && top.by === e.by && !top.undone && top.revisions[top.revisions.length - 1] === e.revision - 1) {
+    const sameGesture = Boolean(e.merge && top && top.key === e.merge && top.revisions[top.revisions.length - 1] === e.revision - 1);
+    // Small steps on the same element, by the same person, within a minute, are one step as well (a run of typing or nudges).
+    // A go-back or a take-back is always its own step, never part of the burst before it.
+    const isReturn = /^(Went back to|Took back|Put back)/.test(e.label ?? '') || e.undoes !== undefined || e.redoes !== undefined;
+    const sameThing = Boolean(!isReturn && top && !top.undone && top.by === e.by && e.at - top.at < BURST_MS && (e.touched ?? []).some((t) => top.touched.includes(t)) && !/^(Went back to|Took back|Put back)/.test(top.label));
+    if (top && !top.undone && top.by === e.by && (sameGesture || sameThing) && top.revisions[top.revisions.length - 1] === e.revision - 1) {
       top.revisions.push(e.revision);
       top.count += 1;
       top.at = e.at;
       top.id = e.revision;
+      top.touched = [...new Set([...top.touched, ...(e.touched ?? [])])];
       stepOf.set(e.revision, top);
       continue;
     }
-    const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: e.label || 'Changed the design', count: 1, at: e.at, undone: false, key: e.merge };
+    const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: e.label || 'Changed the design', count: 1, at: e.at, undone: false, key: e.merge, touched: [...(e.touched ?? [])] };
     steps.push(step);
     stepOf.set(e.revision, step);
   }
-  return steps.map(({ key: _key, ...rest }) => rest).reverse();
+  return steps.map(({ key: _key, touched: _touched, ...rest }) => rest).reverse();
 }
 
 /**

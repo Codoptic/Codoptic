@@ -3,7 +3,7 @@ import { applyOps } from '@/lib/codesign/ops';
 import { buildSample } from '@/lib/codesign/samples/build';
 import { SAMPLES } from '@/lib/codesign/samples';
 import type { Design, DesignElement, DesignOp, HistoryEntry } from '@/lib/codesign/types';
-import { designBefore, goBackOps, groupHistory, whoOf } from './history';
+import { agoText, designBefore, goBackOps, groupHistory, whoOf } from './history';
 
 /** Makes a history entry the way the server does: the change applied, with the operations that take it back. */
 function record(design: Design, ops: DesignOp[], label: string, by: 'person' | 'agent', merge?: string): { design: Design; entry: HistoryEntry } {
@@ -105,5 +105,43 @@ describe('goBackOps', () => {
   it('says so when the design is already at that point', () => {
     const { entries, latest } = setup();
     expect(goBackOps(latest, entries, entries[entries.length - 1]!.revision).ok).toBe(false);
+  });
+});
+
+describe('agoText', () => {
+  it('says how long ago in plain words', () => {
+    const now = 10_000_000_000;
+    expect(agoText(now - 5_000, now)).toBe('just now');
+    expect(agoText(now - 3 * 60_000 - 10, now)).toBe('3 min ago');
+    expect(agoText(now - 2 * 3_600_000, now)).toBe('2 h ago');
+  });
+});
+
+describe('groupHistory bursts', () => {
+  it('joins small steps on the same element by the same person within a minute into one step', () => {
+    const base = setup().entries;
+    const burst = [1, 2, 3].map((n) => ({ ...base[0]!, revision: 99 + n, at: 1_000_000 + n * 5_000, merge: undefined, touched: ['el:heading'], label: 'Changed font size' }));
+    const steps = groupHistory([{ ...base[0]!, revision: 99, at: 999_000, merge: undefined, touched: ['el:heading'] }, ...burst]);
+    expect(steps.length).toBe(1);
+    expect(steps[0]!.count).toBe(4);
+  });
+
+  it('keeps a step apart when it is on another element or a minute later', () => {
+    const base = setup().entries;
+    const a = { ...base[0]!, revision: 100, at: 1_000_000, merge: undefined, touched: ['el:heading'] };
+    const b = { ...base[0]!, revision: 101, at: 1_000_100, merge: undefined, touched: ['el:other'] };
+    const c = { ...base[0]!, revision: 102, at: 1_000_200 + 120_000, merge: undefined, touched: ['el:heading'] };
+    expect(groupHistory([a, b, c]).length).toBe(3);
+  });
+});
+
+describe('groupHistory returns', () => {
+  it('keeps a go-back apart from the burst before it', () => {
+    const base = setup().entries;
+    const typing = { ...base[0]!, revision: 100, at: 1_000_000, merge: undefined, touched: ['el:heading'], label: 'Changed font size' };
+    const back = { ...base[0]!, revision: 101, at: 1_000_500, merge: undefined, touched: ['el:heading'], label: 'Went back to Changed font size' };
+    const steps = groupHistory([typing, back]);
+    expect(steps.length).toBe(2);
+    expect(steps[0]!.label).toMatch(/^Went back to/);
   });
 });

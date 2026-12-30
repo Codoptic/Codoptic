@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Board, Design, DesignOp, HistoryEntry, Version } from '@/lib/codesign/types';
 import { previewDocument } from '@/lib/codesign/preview';
-import { designBefore, goBackOps, groupHistory } from '@/lib/codesign/panels/history';
+import { agoText, designBefore, goBackOps, groupHistory } from '@/lib/codesign/panels/history';
 import { CONTROL } from './fields';
 
 export interface HistoryPanelProps {
@@ -28,6 +28,13 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
   const [name, setName] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [compare, setCompare] = useState<number | null>(null);
+  // The clock for "3 min ago": set after the first paint and refreshed every 30 seconds, so the words stay true.
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const lookRef = useRef<HTMLDivElement>(null);
 
   // Opening a step scrolls its before and after into view: the list is long and the step is often far down it.
@@ -52,6 +59,15 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
 
   const steps = useMemo(() => (entries ? groupHistory(entries) : []), [entries]);
   const board: Board | undefined = design.boards.find((b) => b.id === boardId) ?? design.boards[0];
+
+  /** Goes back to a step in one click: the same change as Go back to this point in a look, made without opening it. */
+  const goBackTo = (revision: number, label: string) => {
+    if (!entries) return;
+    const plan = goBackOps(design, entries, revision);
+    if (!plan.ok) return setMessage(plan.detail);
+    apply(plan.ops, `Went back to ${label}`);
+    setMessage(null);
+  };
 
   const lookAt = (revision: number) => {
     setMessage(null);
@@ -129,16 +145,21 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
 
       <ol className="space-y-1" aria-label="Steps">
         {steps.map((s) => (
-          <li key={s.id} className={`flex items-start justify-between gap-2 rounded-md px-2 py-1 ${look === s.id ? 'bg-ink-800' : ''}`}>
-            <div className="min-w-0">
-              <p className={`truncate ${s.undone ? 'text-ink-500 line-through' : 'text-ink-100'}`}>{s.label}</p>
+          <li key={s.id} className={`group flex items-center gap-2 rounded-md px-2 py-1 ${look === s.id ? 'bg-ink-800' : ''}`}>
+            {board && entries ? <StepThumb design={design} entries={entries} revision={s.id} board={board} /> : null}
+            <div className="min-w-0 flex-1">
+              <p className={`truncate ${s.undone ? 'text-ink-500 line-through' : 'text-ink-100'}`} title={s.label}>{s.label}</p>
               <p className="text-xs text-ink-400">
-                {s.who} · {new Date(s.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                {s.who} · {agoText(s.at, now || s.at)}
                 {s.count > 1 ? ` · ${s.count} changes` : ''}
                 {s.undone ? ' · taken back' : ''}
               </p>
             </div>
-            <button type="button" onClick={() => lookAt(s.id)} aria-label={`Look at the design after ${s.label}`} className="min-h-9 shrink-0 rounded-md px-2 text-accent hover:bg-ink-800 md:min-h-7">Look</button>
+            <div className="flex shrink-0 items-center">
+              <button type="button" onClick={() => lookAt(s.id)} aria-label={`Look at the design after ${s.label}`} className="min-h-9 rounded-md px-2 text-accent hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7">Look</button>
+              {/* Shown on hover or keyboard focus on a mouse; always shown on a touch screen. */}
+              <button type="button" onClick={() => goBackTo(s.id, s.label)} aria-label={`Go back to this: ${s.label}`} className="min-h-9 rounded-md px-2 text-accent opacity-100 hover:bg-ink-800 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">Go back to this</button>
+            </div>
           </li>
         ))}
       </ol>
@@ -163,5 +184,32 @@ function Preview({ title, design, board }: { title: string; design: Design; boar
         />
       </div>
     </figure>
+  );
+}
+
+/** A tiny picture of the board as it was after a step. Drawn only when it comes into view, so a long list stays light. */
+function StepThumb({ design, entries, revision, board }: { design: Design; entries: HistoryEntry[]; revision: number; board: Board }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(typeof IntersectionObserver === 'undefined');
+  useEffect(() => {
+    if (seen || !ref.current) return;
+    const io = new IntersectionObserver((es) => {
+      if (es.some((e) => e.isIntersecting)) {
+        setSeen(true);
+        io.disconnect();
+      }
+    }, { rootMargin: '120px' });
+    io.observe(ref.current);
+    return () => io.disconnect();
+  }, [seen]);
+  const doc = useMemo(() => {
+    if (!seen) return null;
+    const past = designBefore(design, entries, revision);
+    return past.ok ? previewDocument(past.design, board.id) : null;
+  }, [seen, design, entries, revision, board.id]);
+  return (
+    <div ref={ref} aria-hidden className="shrink-0 overflow-hidden rounded-sm border border-ink-800 bg-white" style={{ width: 52, height: Math.round(board.h * (52 / board.w)) }}>
+      {doc ? <iframe title="" tabIndex={-1} sandbox="allow-scripts" srcDoc={doc} className="pointer-events-none origin-top-left border-0" style={{ width: board.w, height: board.h, transform: `scale(${52 / board.w})` }} /> : null}
+    </div>
   );
 }
