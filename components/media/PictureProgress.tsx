@@ -21,6 +21,8 @@ export interface PictureProgressProps {
   onChangeIt?: (job: JobView, file: File) => void;
   /** Attaches the picture to the message box. */
   onUse?: (job: JobView, file: File) => void;
+  /** 'row': a finished picture shows only its actions, icon first with the name for screen readers. Used under a picture card. */
+  variant?: 'line' | 'row';
 }
 
 const GONE = 'This picture is no longer known here.';
@@ -37,7 +39,7 @@ export async function pictureFileOf(job: JobView): Promise<File> {
 /** The picture routes on this Mac, or the same routes through the phone's gateway. */
 const pictureRoute = (): string => (typeof window !== 'undefined' && window.location.pathname.startsWith('/phone') ? '/api/phone/pictures' : '/api/pictures');
 
-export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = true, onAgainStarted, onChangeIt, onUse }: PictureProgressProps) {
+export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = true, onAgainStarted, onChangeIt, onUse, variant = 'line' }: PictureProgressProps) {
   const [activeId, setActiveId] = useState(jobId);
   const [gone, setGone] = useState(false);
   const [job, setJob] = useState<JobView | null>(null);
@@ -127,6 +129,7 @@ export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = t
   };
 
   if (gone) return null;
+  if (!job && variant === 'row') return null;
   if (!job) return <p role="status" className="text-[13px] text-ink-400">{note ?? 'Reading the picture…'}</p>;
 
   if (job.needsApproval) {
@@ -155,6 +158,17 @@ export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = t
 
   const done = job.status === 'done';
   const stopped = job.status === 'cancelled';
+  if (variant === 'row' && done) {
+    return (
+      <div className="flex flex-wrap items-center gap-1">
+        {onChangeIt ? (
+          <Button icon={Pencil} tone="plain" onClick={() => void attach(onChangeIt)} className="min-h-[44px] px-2 md:min-h-9"><span className="sr-only md:not-sr-only">Change it</span></Button>
+        ) : null}
+        <Button icon={RotateCcw} tone="plain" busy={busy} onClick={() => void again()} className="min-h-[44px] px-2 md:min-h-9"><span className="sr-only md:not-sr-only">Try again</span></Button>
+        {note ? <p role="status" className="text-[13px] text-danger">{note}</p> : null}
+      </div>
+    );
+  }
   const message = done ? 'Picture ready.' : stopped ? 'Stopped. Nothing was saved.' : job.error ?? job.progress;
   return (
     <div className="flex flex-col gap-2 text-[13px] text-ink-300">

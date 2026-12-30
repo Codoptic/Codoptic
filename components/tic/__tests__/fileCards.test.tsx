@@ -21,12 +21,17 @@ afterEach(() => {
 const render = (files: Parameters<typeof FileCards>[0]['files']) => act(() => root.render(<FileCards files={files} />));
 
 describe('file cards', () => {
-  it('shows a picture inline from the Tic route, with Enlarge, Save and Copy', () => {
+  it('shows a picture inline from the Tic route, with one quiet row: Save and More, and Copy under More', () => {
     render([{ path: 'images/fox-1.png', mime: 'image/png', name: 'fox-1.png' }]);
     const img = host.querySelector('img');
     expect(img?.getAttribute('src')).toBe('/api/tic/files?path=images%2Ffox-1.png');
     expect(host.querySelector('a[download="fox-1.png"]')).not.toBeNull();
-    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(expect.arrayContaining(['Enlarge', 'Copy']));
+    const more = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'More');
+    expect(more).toBeDefined();
+    // Enlarge is the picture itself; Copy is in the More menu, not in the row.
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'Copy')).toBe(false);
+    act(() => more!.click());
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.includes('Copy'))).toBe(true);
   });
 
   it('shows any other file as a card with its name, type, Open and Save, and never as an image', () => {
@@ -126,10 +131,27 @@ describe('file cards', () => {
   it('offers Use in a message on a picture and a document, and hands the file on', async () => {
     const used: string[] = [];
     act(() => root.render(<FileCards files={[{ path: 'images/fox.png', mime: 'image/png', name: 'fox.png' }, { path: 'notes/plan.pdf', mime: 'application/pdf', name: 'plan.pdf' }]} onUse={(file) => used.push(file.name)} />));
+    // A picture's Use in a message is in its More menu; a document's is on its card.
+    const more = [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'More');
+    act(() => more!.click());
     const buttons = [...host.querySelectorAll('button')].filter((b) => b.textContent?.includes('Use in a message'));
     expect(buttons).toHaveLength(2);
     await act(async () => buttons[0]!.click());
     await act(async () => buttons[1]!.click());
     expect(used).toEqual(['fox.png', 'plan.pdf']);
+  });
+
+  it('groups versions of one picture: the newest is large, an earlier one is a small choice', () => {
+    act(() => root.render(<FileCards files={[
+      { path: 'images/fox.png', mime: 'image/png', name: 'fox.png', job: 'job-a' },
+      { path: 'images/fox-2.png', mime: 'image/png', name: 'fox-2.png', job: 'job-b', from: 'job-a' },
+    ]} />));
+    expect(host.querySelectorAll('img[alt="fox-2.png"]')).toHaveLength(1);
+    expect(host.querySelector('img[alt="fox.png"]')).toBeNull();
+    expect(host.querySelector('[aria-label="Show the earlier version fox.png"]')).not.toBeNull();
+    // Choosing the earlier version shows it large, and the newest becomes the small choice.
+    act(() => (host.querySelector('[aria-label="Show the earlier version fox.png"]') as HTMLButtonElement).click());
+    expect(host.querySelector('img[alt="fox.png"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Show the earlier version fox-2.png"]')).not.toBeNull();
   });
 });
