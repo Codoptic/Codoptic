@@ -13,10 +13,10 @@ import path from 'node:path';
 import { toDataURL } from 'qrcode';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
-import { ask, answer as answerApproval } from '../service';
+import { ask, answer as answerApproval, channelMessage } from '../service';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
-import type { Approval } from '../types';
+import type { Approval, Entry } from '../types';
 import { shared } from '../shared';
 import { keyStore, loadCredentials, saveCredentials, whatsAppFolder, wipeCredentials } from './whatsappAuth';
 import { WHATSAPP_PIECE, splitWhatsApp, toWhatsApp } from './whatsappFormat';
@@ -337,7 +337,10 @@ async function sendApprovals(ticId: string, link: Link, deps: WhatsAppDeps, star
 }
 
 /** One message from the owner's own chat: a file, or words. Replies are sent back to the same chat. */
-async function answerMessage(ticId: string, link: Link, message: WAMessage, deps: WhatsAppDeps): Promise<void> {
+/** A reply still being made after the message was dispatched. The queue moves on, so a stop sent meanwhile is read at once. */
+interface Delivery { delivery: Promise<void> }
+
+async function answerMessage(ticId: string, link: Link, message: WAMessage, deps: WhatsAppDeps): Promise<Delivery | undefined> {
   const content = unwrap(message.message);
   if (!content) return;
   const keys = Object.keys(content).filter((key) => key !== 'messageContextInfo');
@@ -380,8 +383,16 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
     }
   }
 
-  // Told in words when the model fails, so the owner is not left with nothing.
-  const reply = await deps.ask(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true });
+  // A stop or a change of direction is read now; the reply is sent when it is ready.
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true }, deps.ask);
+  if (handled.text) await sendText(ticId, link, deps, handled.text);
+  if (!handled.reply) return undefined;
+  return { delivery: deliverReply(ticId, link, deps, handled.reply, started) };
+}
+
+/** Sends the reply once it is ready, then the approvals it asked for. */
+async function deliverReply(ticId: string, link: Link, deps: WhatsAppDeps, replied: Promise<Entry | null>, started: number): Promise<void> {
+  const reply = await replied;
   if (reply?.text) await sendText(ticId, link, deps, reply.text);
   await sendApprovals(ticId, link, deps, started);
 }
@@ -405,14 +416,17 @@ async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: Whats
       await closeMessage(ticId);
       continue;
     }
+    let delivery: Promise<void> | undefined;
     try {
-      await answerMessage(ticId, link, message, deps);
+      delivery = (await answerMessage(ticId, link, message, deps))?.delivery;
     } catch (error) {
       // One bad message must not stop the others; the error text is kept short and never shows a key.
       setStatus(ticId, { lastError: `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}` });
       await sendText(ticId, link, deps, UNHANDLED).catch(() => false);
     }
-    await closeMessage(ticId);
+    // A reply still being made closes the message when it is sent, so a restart in the meantime reports it as interrupted.
+    if (delivery) void delivery.catch(() => sendText(ticId, link, deps, UNHANDLED).catch(() => false)).then(() => closeMessage(ticId));
+    else await closeMessage(ticId);
   }
 }
 
