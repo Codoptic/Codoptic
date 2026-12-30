@@ -8,6 +8,7 @@ import { applyChange, readDesign } from '../store';
 import { restoreOps } from './restore';
 import type { Design, Finding } from '../types';
 import type { AgentEvent } from './loop';
+import { isBrokenBoard, replaceFreeBoard } from './fallback';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
 import type { PictureMaker } from './pictures';
 
@@ -97,5 +98,14 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
       return r.saved?.ok === true;
     },
   });
+  // A free board that still breaks after its repair is drawn again as the nearest layout, with the same words, in the same request.
+  for (const [boardId, result] of Object.entries(repair)) {
+    if (result.status === 'clean' || !isBrokenBoard(result.faults) || signal?.aborted) continue;
+    const current = await readDesign(designId);
+    if (!current) break;
+    const swap = await replaceFreeBoard(current, boardId);
+    if (!swap.ok) continue;
+    await applyChange(designId, { base: current.revision, by: 'agent', ops: swap.ops, label: 'Drew a board again as a layout', merge: historyKey, requestId: `swap-${designId}-${boardId}-${Date.now()}` });
+  }
   return { turn, repair };
 }
