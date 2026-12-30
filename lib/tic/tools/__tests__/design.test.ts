@@ -26,7 +26,7 @@ const fakeTurn = async () => ({ reason: 'answered' as const, text: 'Made a poste
 describe("Tic's design tool", () => {
   it('asks for a change approval, and says what it will save', async () => {
     const [tool] = designTools({ folder, turn: fakeTurn });
-    const action = await tool!.assess({ brief: 'A poster for the night market' }, ctx());
+    const action = await tool!.assess!({ brief: 'A poster for the night market' }, {});
     expect(action).toMatchObject({ kind: 'change', target: 'design' });
     expect(action.preview).toContain('Tic folder');
   });
