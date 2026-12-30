@@ -252,19 +252,22 @@ export async function addMemoryProposal(root: string, input: { runId: string; pa
   });
 }
 
-/** Approved lessons as plain lines for a later run's context, oldest first, within the size limit. */
+/**
+ * Approved lessons as plain lines for a later run's context, oldest first, within the size limit. The newest that fit are
+ * kept: a lesson too long for what is left is skipped, and older ones that fit still count.
+ */
 export async function approvedLessonLines(root: string): Promise<string[]> {
   const store = await readLearningStore(root);
   const lines: string[] = [];
   let size = 0;
-  for (const lesson of store.lessons) {
+  for (const lesson of [...store.lessons].reverse()) {
     const line = cleanText(lesson.text, MAX_LESSON_CHARS);
     if (!line) continue;
-    if (size + line.length > MAX_LESSON_CONTEXT_CHARS) break;
+    if (size + line.length > MAX_LESSON_CONTEXT_CHARS) continue;
     lines.push(line);
     size += line.length;
   }
-  return lines;
+  return lines.reverse();
 }
 
 export async function updateLesson(root: string, lessonId: string, text: string): Promise<{ ok: true } | { ok: false; reason: string }> {

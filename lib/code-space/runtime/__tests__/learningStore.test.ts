@@ -203,9 +203,22 @@ describe('approved lessons in later runs', () => {
     await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
     await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons, rejected: [] }));
     const lines = await approvedLessonLines(root);
-    expect(lines[0]).toContain('Lesson 0');
+    expect(lines[lines.length - 1]).toContain('Lesson 19');
     expect(lines.join('').length).toBeLessThanOrEqual(MAX_LESSON_CONTEXT_CHARS);
     expect(lines.length).toBeLessThan(20);
+  });
+
+  it('keeps a newer lesson that fits when an older long one does not, and skips rather than stops', async () => {
+    const lessons = [
+      { id: 'old', text: 'Short old lesson.', runId: 'r', createdAt: 0, updatedAt: 0 },
+      ...Array.from({ length: 7 }, (_, index) => ({ id: `big${index}`, text: `Big ${index} ${'y'.repeat(290)}`, runId: 'r', createdAt: index + 1, updatedAt: index + 1 })),
+    ];
+    await mkdir(path.dirname(learningStorePath(root)), { recursive: true });
+    await writeFile(learningStorePath(root), JSON.stringify({ proposals: [], lessons, rejected: [] }));
+    const lines = await approvedLessonLines(root);
+    expect(lines[0]).toBe('Short old lesson.');
+    expect(lines.at(-1)).toContain('Big 6');
+    expect(lines.join('').length).toBeLessThanOrEqual(MAX_LESSON_CONTEXT_CHARS);
   });
 
   it('is shown to later runs as notes that do not override the person', async () => {
