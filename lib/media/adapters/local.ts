@@ -16,7 +16,7 @@ export const localAdapter: ProviderAdapter = {
     if (!LOOPBACK.has(url.hostname)) throw new BadProviderReply('The local runner must be on this Mac (127.0.0.1 or localhost).');
     const res = await call.fetch(url.toString(), {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(call.apiKey ? { 'x-codoptic-token': call.apiKey } : {}) },
       body: JSON.stringify({ model: model.apiModel, prompt: req.prompt, n: req.count, ...(req.size ? { size: req.size } : {}) }),
       signal: call.signal,
     });

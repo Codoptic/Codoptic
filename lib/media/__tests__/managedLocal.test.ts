@@ -31,18 +31,20 @@ describe('a picture from the runner on this Mac', () => {
   it('asks the supervisor for its address, and uses that address for the picture', async () => {
     const store = new JobStore();
     const seen: string[] = [];
+    const tokens: string[] = [];
     let asks = 0;
     const deps: RunnerDeps = {
       store,
       keyOf: () => '',
       baseUrlOf: () => MANAGED_LOCAL,
-      ensureLocal: async () => { asks += 1; return 'http://127.0.0.1:5555'; },
-      adapters: { local: { provider: 'local', async generate(_m: unknown, _r: unknown, call: ProviderCall) { seen.push(call.baseUrl); return [PNG]; } } } as unknown as RunnerDeps['adapters'],
+      ensureLocal: async () => { asks += 1; return { url: 'http://127.0.0.1:5555', token: 'run-token', done: () => undefined }; },
+      adapters: { local: { provider: 'local', async generate(_m: unknown, _r: unknown, call: ProviderCall) { seen.push(call.baseUrl); tokens.push(call.apiKey); return [PNG]; } } } as unknown as RunnerDeps['adapters'],
     };
     const job = await localJob(deps);
     const done = await runJob(deps, job.id);
     expect(done.status).toBe('done');
     expect(seen).toEqual(['http://127.0.0.1:5555']);
+    expect(tokens).toEqual(['run-token']);
     expect(asks).toBe(1);
   });
 

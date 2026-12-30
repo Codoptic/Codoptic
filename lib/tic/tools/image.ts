@@ -68,7 +68,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
       fetch: deps.fetch,
       keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
       baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
-      ensureLocal: () => localRunner().ensure(),
+      ensureLocal: () => localRunner().acquire(),
     };
   };
 

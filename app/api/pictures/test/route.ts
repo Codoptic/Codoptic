@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     store: new JobStore(),
     keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
     baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
-    ensureLocal: () => localRunner().ensure(),
+    ensureLocal: () => localRunner().acquire(),
     availability: { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) },
   };
   if (!parsed.data.approve) {

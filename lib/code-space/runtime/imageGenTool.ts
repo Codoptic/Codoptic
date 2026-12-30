@@ -75,7 +75,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     fetch: deps.fetch,
     keyOf: (provider: MediaProvider) => resolveProviderApiKey(provider),
     baseUrlOf: (provider: MediaProvider) => (provider === 'local' ? localEndpointFor(settings) : ''),
-    ensureLocal: () => localRunner().ensure(),
+    ensureLocal: () => localRunner().acquire(),
   };
   const availability = { key: (provider: MediaProvider) => resolveProviderApiKey(provider), localEndpoint: localEndpointFor(settings) };
 

@@ -1,6 +1,9 @@
 /** The local picture runner: started when asked, one process at a time, stopped for real, and stopped after idle minutes. Every process here is a fake. */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { LocalRunner, type RunnerChild, type RunnerDeps } from '../localRunner';
+import { LocalRunner, runnerScriptPath, type RunnerChild, type RunnerDeps } from '../localRunner';
 
 class FakeChild implements RunnerChild {
   exited = false;
@@ -20,10 +23,10 @@ class FakeChild implements RunnerChild {
   }
 }
 
-function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean } = {}) {
+function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean; noModel?: boolean } = {}) {
   let clock = 1_000_000;
   const children: FakeChild[] = [];
-  const spawned: Array<{ command: string; args: string[] }> = [];
+  const spawned: Array<{ command: string; args: string[]; extra: Record<string, string> }> = [];
   let healthCalls = 0;
   let tick: (() => void) | null = null;
   const deps: RunnerDeps = {
@@ -32,8 +35,10 @@ function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean } = {}) {
     idleMinutes: 10,
     now: () => clock,
     freePort: async () => 5555,
-    spawn: (command, args) => {
-      spawned.push({ command, args });
+    modelPath: () => (opts.noModel ? null : '/models/z-image-q8'),
+    newToken: () => `token-${spawned.length + 1}`,
+    spawn: (command, args, extra) => {
+      spawned.push({ command, args, extra });
       const child = new FakeChild(opts.exitsOnTerm ?? true);
       children.push(child);
       return child;
@@ -113,5 +118,55 @@ describe('the local picture runner', () => {
     expect(h.runner.status().state).toBe('stopped');
     await h.runner.ensure();
     expect(h.spawned).toHaveLength(2);
+  });
+
+  it('gives each run its own token and the model folder, through the environment, never in the arguments', async () => {
+    const h = harness();
+    const lease = await h.runner.acquire();
+    expect(lease.token).toBe('token-1');
+    const started = h.spawned[0]!;
+    expect(started.extra).toEqual({ HF_HUB_OFFLINE: '1', CODOPTIC_RUNNER_TOKEN: 'token-1' });
+    expect(started.args).toEqual(expect.arrayContaining(['--model-path', '/models/z-image-q8']));
+    expect(started.args.join(' ')).not.toContain('token-1');
+    lease.done();
+  });
+
+  it('refuses to start before the set up has finished, and starts nothing', async () => {
+    const h = harness({ noModel: true });
+    await expect(h.runner.ensure()).rejects.toThrow('not set up');
+    expect(h.spawned).toHaveLength(0);
+  });
+
+  it('does not stop for idleness while a picture is being made, and counts idle from the end of the picture', async () => {
+    const h = harness();
+    const lease = await h.runner.acquire();
+    h.advance(11 * 60_000);
+    h.tick();
+    expect(h.runner.status().state).toBe('running');
+    lease.done();
+    h.advance(9 * 60_000);
+    h.tick();
+    expect(h.runner.status().state).toBe('running');
+    h.advance(2 * 60_000);
+    h.tick();
+    expect(h.runner.status().state).toBe('stopped');
+  });
+});
+
+describe('finding the runner script', () => {
+  it('finds it from another folder, as a built copy started elsewhere would', () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), 'runner-script-'));
+    try {
+      mkdirSync(path.join(root, 'lib', 'media'), { recursive: true });
+      writeFileSync(path.join(root, 'lib', 'media', 'zimageRunner.py'), '');
+      const elsewhere = path.join(root, 'build', 'server');
+      mkdirSync(elsewhere, { recursive: true });
+      expect(runnerScriptPath({ env: {}, cwd: elsewhere, entry: path.join(elsewhere, 'server.js') })).toBe(path.join(root, 'lib', 'media', 'zimageRunner.py'));
+      const custom = path.join(root, 'custom.py');
+      writeFileSync(custom, '');
+      expect(runnerScriptPath({ env: { CODOPTIC_ZIMAGE_RUNNER: custom }, cwd: elsewhere })).toBe(custom);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

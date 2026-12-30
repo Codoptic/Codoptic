@@ -1,11 +1,17 @@
 /**
  * The local picture runner: a small program on this Mac's loopback address that makes Z-Image Turbo pictures with mflux.
- * It is started when a picture is asked for, only one runs at a time, Stop really stops it, and it stops by itself after idle minutes.
+ * It starts when a picture is asked for, one runs at a time, Stop really stops it, and it stops by itself after idle minutes
+ * counted from the end of the last picture; it never stops while a picture is being made.
  * The person never types an address: the address is this supervisor's own choice, on 127.0.0.1 and a free port.
+ * Each run gets a random token that every request must send, and the child exits when its stdin pipe closes, so a Codoptic
+ * that stops or crashes does not leave the model in memory.
  */
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import path from 'node:path';
+import { childEnv } from './childEnv';
 
 export interface RunnerChild {
   kill(signal?: NodeJS.Signals): boolean;
@@ -20,9 +26,14 @@ export interface RunnerDeps {
   idleMinutes: number;
   now(): number;
   freePort(): Promise<number>;
-  spawn(command: string, args: string[]): RunnerChild;
-  /** True when the process answers on its health route. */
-  health(url: string): Promise<boolean>;
+  /** The model folder the set up fetched; null when no set up has finished. */
+  modelPath(): string | null;
+  /** A new secret for one run of the program. */
+  newToken(): string;
+  /** Starts the program with stdin as a pipe. `extra` is added to an allow-listed environment; nothing else is passed. */
+  spawn(command: string, args: string[], extra: Record<string, string>): RunnerChild;
+  /** True when the process answers on its health route with the token. */
+  health(url: string, token: string): Promise<boolean>;
   sleep(ms: number): Promise<void>;
   /** Calls fn every minute; returns a cancel. */
   schedule(fn: () => void, ms: number): () => void;
@@ -30,14 +41,19 @@ export interface RunnerDeps {
 
 export interface RunnerStatus { state: 'stopped' | 'starting' | 'running' | 'stopping'; url: string | null }
 
+/** A picture in progress holds the program: it is not stopped for idleness until the lease is done. */
+export interface Lease { url: string; token: string; done(): void }
+
 const START_TRIES = 120;
 const STOP_WAIT_MS = 5_000;
 
 export class LocalRunner {
   private child: RunnerChild | null = null;
   private url: string | null = null;
+  private token: string | null = null;
   private state: RunnerStatus['state'] = 'stopped';
   private lastUsed = 0;
+  private busy = 0;
   private cancelIdle: (() => void) | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -47,31 +63,59 @@ export class LocalRunner {
     return { state: this.state, url: this.url };
   }
 
-  /** The address of the running program, starting it first when it is not running. One ask at a time. */
-  ensure(): Promise<string> {
-    const next = this.queue.then(() => this.ensureNow());
+  /** Starts the program if needed and holds it until done() is called. One ask at a time. */
+  acquire(): Promise<Lease> {
+    const next = this.queue.then(() => this.startNow());
     this.queue = next.catch(() => undefined);
-    return next;
+    return next.then(({ url, token }) => {
+      this.busy += 1;
+      let finished = false;
+      return {
+        url,
+        token,
+        done: () => {
+          if (finished) return;
+          finished = true;
+          this.busy -= 1;
+          this.lastUsed = this.deps.now();
+        },
+      };
+    });
   }
 
-  private async ensureNow(): Promise<string> {
+  /** The address of the running program, for a caller that makes no picture itself. */
+  async ensure(): Promise<string> {
+    const lease = await this.acquire();
+    lease.done();
+    return lease.url;
+  }
+
+  private async startNow(): Promise<{ url: string; token: string }> {
     this.lastUsed = this.deps.now();
-    if (this.child && this.url) return this.url;
+    if (this.child && this.url && this.token) return { url: this.url, token: this.token };
+    const modelPath = this.deps.modelPath();
+    if (!modelPath) throw new Error('The picture model is not set up yet. Set it up under Pictures in Settings.');
     this.state = 'starting';
     const port = await this.deps.freePort();
     const url = `http://127.0.0.1:${port}`;
-    const child = this.deps.spawn(this.deps.python, [this.deps.script, '--host', '127.0.0.1', '--port', String(port)]);
+    const token = this.deps.newToken();
+    const child = this.deps.spawn(
+      this.deps.python,
+      [this.deps.script, '--host', '127.0.0.1', '--port', String(port), '--model-path', modelPath],
+      { HF_HUB_OFFLINE: '1', CODOPTIC_RUNNER_TOKEN: token },
+    );
     this.child = child;
     this.url = url;
+    this.token = token;
     child.on('exit', () => {
       if (this.child === child) this.forget();
     });
     for (let attempt = 0; attempt < START_TRIES; attempt += 1) {
       if (this.child !== child) throw new Error('The picture program stopped while it was starting.');
-      if (await this.deps.health(url)) {
+      if (await this.deps.health(url, token)) {
         this.state = 'running';
         this.cancelIdle = this.deps.schedule(() => this.checkIdle(), 60_000);
-        return url;
+        return { url, token };
       }
       await this.deps.sleep(1_000);
     }
@@ -80,13 +124,14 @@ export class LocalRunner {
   }
 
   private checkIdle(): void {
-    if (this.state !== 'running') return;
+    if (this.state !== 'running' || this.busy > 0) return;
     if (this.deps.now() - this.lastUsed >= this.deps.idleMinutes * 60_000) void this.stop();
   }
 
   private forget(): void {
     this.child = null;
     this.url = null;
+    this.token = null;
     this.state = 'stopped';
     this.cancelIdle?.();
     this.cancelIdle = null;
@@ -109,13 +154,15 @@ export class LocalRunner {
   }
 }
 
-/** The one supervisor the app uses, for this Mac's own venv and script. */
-export function defaultRunnerDeps(python: string, script: string): RunnerDeps {
+/** The one supervisor the app uses, for this Mac's own venv, script and set-up model folder. */
+export function defaultRunnerDeps(python: string, script: string, modelPath: () => string | null): RunnerDeps {
   return {
     python,
     script,
     idleMinutes: 10,
     now: () => Date.now(),
+    modelPath,
+    newToken: () => randomBytes(32).toString('hex'),
     freePort: () =>
       new Promise((resolve, reject) => {
         const server = createServer();
@@ -127,16 +174,16 @@ export function defaultRunnerDeps(python: string, script: string): RunnerDeps {
           server.close(() => resolve(port));
         });
       }),
-    spawn: (command, args) => {
-      const child = nodeSpawn(command, args, { stdio: 'ignore', detached: false, env: { ...process.env, PYTHONUNBUFFERED: '1' } });
+    spawn: (command, args, extra) => {
+      const child = nodeSpawn(command, args, { stdio: ['pipe', 'ignore', 'ignore'], detached: false, env: childEnv(extra) });
       return {
         kill: (signal) => child.kill(signal),
         on: (event, cb) => child.on(event, (code: number | null) => cb(code)),
       };
     },
-    health: async (url) => {
+    health: async (url, token) => {
       try {
-        const res = await fetch(`${url}/health`, { signal: AbortSignal.timeout(1_500) });
+        const res = await fetch(`${url}/health`, { headers: { 'x-codoptic-token': token }, signal: AbortSignal.timeout(1_500) });
         return res.ok;
       } catch {
         return false;
@@ -150,4 +197,25 @@ export function defaultRunnerDeps(python: string, script: string): RunnerDeps {
   };
 }
 
-export const RUNNER_SCRIPT = (): string => path.join(process.cwd(), 'lib', 'media', 'zimageRunner.py');
+/**
+ * Finds zimageRunner.py whether Codoptic runs from the project folder or from a built copy started elsewhere: the
+ * CODOPTIC_ZIMAGE_RUNNER variable wins, then the folders above the current folder and the start script, as lib/speech does.
+ */
+export function runnerScriptPath(opts: { env?: Record<string, string | undefined>; cwd?: string; entry?: string } = {}): string {
+  const env = opts.env ?? process.env;
+  if (env.CODOPTIC_ZIMAGE_RUNNER && existsSync(env.CODOPTIC_ZIMAGE_RUNNER)) return env.CODOPTIC_ZIMAGE_RUNNER;
+  const rel = path.join('lib', 'media', 'zimageRunner.py');
+  const cwd = opts.cwd ?? process.cwd();
+  const entry = opts.entry ?? process.argv[1] ?? cwd;
+  for (const start of [cwd, path.dirname(entry)]) {
+    let here = path.resolve(start);
+    for (;;) {
+      const candidate = path.join(here, rel);
+      if (existsSync(candidate)) return candidate;
+      const up = path.dirname(here);
+      if (up === here) break;
+      here = up;
+    }
+  }
+  return path.join(cwd, rel);
+}

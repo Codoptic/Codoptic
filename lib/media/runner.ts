@@ -8,6 +8,7 @@ import { JobStore, type JobRecord, type JobOwner } from './store';
 import type { Estimate, ImageRequest, MediaProvider, ProviderAdapter, ProviderCall, Tier } from './types';
 import { BadProviderReply, ProviderRefusal } from './types';
 import { MANAGED_LOCAL } from './localSetup';
+import type { Lease } from './localRunner';
 
 /** Two picture jobs at once. A third waits for a slot. */
 export const MAX_CONCURRENT_JOBS = 2;
@@ -18,8 +19,8 @@ export interface RunnerDeps {
   fetch?: typeof fetch;
   keyOf(provider: MediaProvider): string;
   baseUrlOf(provider: MediaProvider): string;
-  /** Starts this Mac's picture program if needed and returns its address. Used when baseUrlOf gives MANAGED_LOCAL. */
-  ensureLocal?: () => Promise<string>;
+  /** Starts this Mac's picture program if needed and holds it until the lease is done. Used when baseUrlOf gives MANAGED_LOCAL. */
+  ensureLocal?: () => Promise<Lease>;
 }
 
 const controllers = new Map<string, AbortController>();
@@ -157,21 +158,31 @@ function withinApproval(job: JobRecord): boolean {
 
 async function execute(deps: RunnerDeps, job: JobRecord, req: ImageRequest, signal: AbortSignal): Promise<JobRecord> {
   const adapter = deps.adapters?.[job.provider] ?? ADAPTERS[job.provider];
+  const model = MODELS.find((m) => m.id === job.model);
+  if (!model) return failJob(deps, job, `There is no picture model called ${job.model}.`, 'failed');
   let baseUrl = deps.baseUrlOf(job.provider);
+  let apiKey = deps.keyOf(job.provider);
+  let lease: Lease | null = null;
   if (baseUrl === MANAGED_LOCAL) {
     try {
-      baseUrl = deps.ensureLocal ? await deps.ensureLocal() : '';
+      lease = deps.ensureLocal ? await deps.ensureLocal() : null;
     } catch (failure) {
       return failJob(deps, job, failure instanceof Error ? failure.message : 'The picture program could not start.', 'failed');
     }
+    if (!lease) return failJob(deps, job, 'The picture program is not set up. Set it up under Pictures in Settings.', 'failed');
+    baseUrl = lease.url;
+    apiKey = lease.token;
   }
-  const call: ProviderCall = { apiKey: deps.keyOf(job.provider), baseUrl, signal, fetch: deps.fetch ?? fetch };
-  const model = MODELS.find((m) => m.id === job.model);
-  if (!model) return failJob(deps, job, `There is no picture model called ${job.model}.`, 'failed');
+  const call: ProviderCall = { apiKey, baseUrl, signal, fetch: deps.fetch ?? fetch };
   let running: JobRecord = { ...job, status: 'running', progress: 'Waiting for the picture.', sentAt: now(), updatedAt: now() };
   await deps.store.save(running);
   try {
-    const pictures = await adapter.generate(model, req, call);
+    let pictures: Uint8Array[];
+    try {
+      pictures = await adapter.generate(model, req, call);
+    } finally {
+      lease?.done();
+    }
     if (signal.aborted) return cancelledRecord(deps, running);
     const dir = deps.store.dir(job.id);
     const outputs: JobRecord['outputs'] = [];
