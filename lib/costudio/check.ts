@@ -30,7 +30,7 @@ export interface Measured {
   black: Span[];
   freeze: Span[];
   silence: Span[];
-  /** Holds (a still with no move) are planned to stand still. */
+  /** Still pictures are planned to stand still at their ends (a camera move eases in and out), so a freeze there is expected. */
   plannedHolds: Span[];
   /** Times where a fade through black is planned. */
   plannedFades: Span[];
@@ -56,8 +56,10 @@ export function parseProbe(json: string): { seconds: number; width: number; heig
 
 /** Reads the integrated loudness and the true peak from ebur128's summary. */
 export function parseEbur(log: string): { lufs: number; truePeak: number } {
-  const lufs = /I:\s+(-?[\d.]+) LUFS/.exec(log);
-  const after = log.slice(log.indexOf('True peak'));
+  // Only the summary counts: the lines before it are running readings taken while the film was still gating in.
+  const summary = log.slice(Math.max(0, log.lastIndexOf('Summary:')));
+  const lufs = /I:\s+(-?[\d.]+) LUFS/.exec(summary);
+  const after = summary.slice(summary.indexOf('True peak'));
   const peak = /Peak:\s+(-?[\d.]+) dBFS/.exec(after);
   return { lufs: lufs ? Number(lufs[1]) : NaN, truePeak: peak ? Number(peak[1]) : NaN };
 }
@@ -117,7 +119,7 @@ export function judge(m: Measured): Finding[] {
   }
   for (const f of m.freeze) {
     if (inside(f, m.plannedHolds)) continue;
-    out.push({ level: 'warn', text: `The picture stands still from ${f.start.toFixed(1)} s to ${f.end.toFixed(1)} s, and nothing planned a hold there.` });
+    out.push({ level: 'warn', text: `The picture stands still from ${f.start.toFixed(1)} s to ${f.end.toFixed(1)} s, and no still picture is planned there.` });
   }
   for (const v of m.voiced) {
     if (v.silentFraction >= 0.8) {
@@ -133,7 +135,7 @@ export function posterTime(plan: Plan): number {
   return longest ? longest.start + longest.seconds / 2 : 0;
 }
 
-export async function checkFilm(input: { file: string; plan: Plan; format: Format; draft: boolean; holds: Move[]; workDir: string; voiced: { shot: string; start: number; end: number }[] }): Promise<{ findings: Finding[]; measured: Measured; poster: string }> {
+export async function checkFilm(input: { file: string; plan: Plan; format: Format; draft: boolean; stills: boolean[]; workDir: string; voiced: { shot: string; start: number; end: number }[] }): Promise<{ findings: Finding[]; measured: Measured; poster: string }> {
   const ff = ffmpegPath();
   const probe = await run(ffprobePath(), ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', input.file]);
   const p = parseProbe(probe.stdout);
@@ -151,7 +153,7 @@ export async function checkFilm(input: { file: string; plan: Plan; format: Forma
     const span = Math.max(0.001, v.end - v.start);
     return { shot: v.shot, start: v.start, end: v.end, silentFraction: Math.min(1, covered / span) };
   });
-  const plannedHolds = input.plan.placed.filter((_, i) => input.holds[i] === 'hold').map((x) => ({ start: x.start, end: x.start + x.seconds }));
+  const plannedHolds = input.plan.placed.filter((_, i) => input.stills[i]).map((x) => ({ start: x.start, end: x.start + x.seconds }));
   const plannedFades = input.plan.placed.filter((x) => x.overlap > 0).map((x) => ({ start: x.start, end: x.start + x.overlap }));
   const measured: Measured = {
     seconds: p.seconds, planSeconds: input.plan.total, width: p.width, height: p.height, expectWidth: expectW, expectHeight: expectH,

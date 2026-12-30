@@ -24,6 +24,12 @@ describe('parsers', () => {
     expect(parseEbur(log)).toEqual({ lufs: -14.1, truePeak: -1.4 });
   });
 
+  it('ignores the running readings before the summary', () => {
+    const running = '[Parsed_ebur128_0] t: 0.1 TARGET:-23 LUFS M: -70.0 I: -70.0 LUFS LRA: 0.0 LU FTPK: -90 dBFS TPK: -90 dBFS\n';
+    const summary = 'Summary:\n\n  Integrated loudness:\n    I:         -14.0 LUFS\n\n  True peak:\n    Peak:       -1.6 dBFS\n';
+    expect(parseEbur(running + summary)).toEqual({ lufs: -14, truePeak: -1.6 });
+  });
+
   it('reads black and frozen parts', () => {
     expect(parseBlack('[blackdetect @ 1] black_start:0 black_end:0.5 black_duration:0.5\n')).toEqual([{ start: 0, end: 0.5 }]);
     expect(parseFreeze('lavfi.freezedetect.freeze_start: 4.2\nlavfi.freezedetect.freeze_duration: 1.6\nlavfi.freezedetect.freeze_end: 5.8\n')).toEqual([{ start: 4.2, end: 5.8 }]);
