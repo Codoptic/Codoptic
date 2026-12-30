@@ -102,16 +102,22 @@ function isMoney(chart: Extract<Block, { type: 'chart' }>, page: Page): boolean 
   return MONEY_WORDS.test(`${chart.series[0]?.name ?? ''} ${page.title ?? ''} ${chart.title ?? ''}`);
 }
 
-/** The title, or its first words within TITLE_MAX characters. */
-export function fitTitle(title: string): string {
-  if (title.length <= TITLE_MAX) return title;
+/** The title, or its first words within the limit (TITLE_MAX characters unless another is given). */
+export function fitTitle(title: string, limit = TITLE_MAX): string {
+  if (title.length <= limit) return title;
   let out = '';
   for (const word of title.split(/\s+/)) {
     const next = out ? `${out} ${word}` : word;
-    if (next.length > TITLE_MAX) break;
+    if (next.length > limit) break;
     out = next;
   }
-  return out || title.slice(0, TITLE_MAX);
+  return out || title.slice(0, limit);
+}
+
+const CONTINUED = ' (continued)';
+/** The title of a table's second or later slide: the marker always stays, so the words are cut to make room for it. */
+export function continuedTitle(title: string): string {
+  return `${fitTitle(title, TITLE_MAX - CONTINUED.length)}${CONTINUED}`;
 }
 
 /** Thousands separators for a figure, so 7200 reads as 7,200. */
@@ -176,7 +182,7 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
 
 interface Part { page: Page; i: number; continued: boolean }
 
-/** Most rows one table slide holds at 14 points or more. A table with more is cut into the fewest slides that keep each at most this many, evenly. */
+/** Most rows one table slide holds (ten at 12 points, under a one-line title). A table with more is cut into the fewest slides that keep each at most this many, evenly. */
 export const TABLE_ROWS_PER_SLIDE = 10;
 /** Most rows when the title runs to two lines (more than TITLE_MAX characters): the taller title leaves less room for rows. */
 export const TABLE_ROWS_TWO_LINE_TITLE = 8;
@@ -217,7 +223,7 @@ function splitPage(page: Page, index: number): Part[] {
     }
     chunkRows(table.rows, limit).forEach((chunk, k) => {
       const blocks = k === 0 ? [...withoutTable, { ...table, rows: chunk }] : [{ ...table, rows: chunk }];
-      out.push({ page: { title: p.page.title, blocks }, i: index, continued: p.continued || k > 0 });
+      out.push({ page: { title: k === 0 ? p.page.title : continuedTitle(p.page.title ?? ''), blocks }, i: index, continued: p.continued || k > 0 });
     });
   }
   return out;
