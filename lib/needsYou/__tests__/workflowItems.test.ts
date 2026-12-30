@@ -33,6 +33,14 @@ describe('workflow runs in Needs you', () => {
     expect(item).toMatchObject({ group: 'waiting', kind: 'workflow_approval', what: 'Waiting for your OK to run npm test.', href: '/code?session=session-7', sessionId: 'session-7', runId: 'wf-approve-1' });
   });
 
+  it('an item for a waiting OK names the step to approve, and a limit or a stop can be resumed by its run id', () => {
+    saveRun(workflowRunsDir(root), base('wf-approve-2', 'stopped', { sessionId: 'session-9', approvals: [{ node: 'write-a', command: 'npm test', key: 'npm test #2' }] }));
+    saveRun(workflowRunsDir(root), base('wf-limit-2', 'paused_limit', { sessionId: 'session-10' }));
+    const items = workflowNeedsFor(root);
+    expect(items.find((item) => item.runId === 'wf-approve-2')!.resume).toEqual({ approve: 'write-a' });
+    expect(items.find((item) => item.runId === 'wf-limit-2')!.resume).toEqual({});
+  });
+
   it('lists a run paused for a model limit, and a run the person stopped', () => {
     saveRun(workflowRunsDir(root), base('wf-limit-1', 'paused_limit', { sessionId: 'session-8' }));
     saveRun(workflowRunsDir(root), base('wf-stop-1', 'stopped'));

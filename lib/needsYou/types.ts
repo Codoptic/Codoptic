@@ -31,6 +31,8 @@ export interface NeedItem {
   ticId?: string;
   /** The review or audit it is about. */
   reviewId?: string;
+  /** A saved workflow run that waits: Approve (naming the step whose command waits) or Resume, sent by its run id. */
+  resume?: { approve?: string };
   /** Approve or decline in place. Only for a tool approval that the Mac or phone can answer here. */
   decide?: { toolCallId: string };
   /** Answers the person can give here, in place: a delivery yes or a fix. Each one is checked on the server. */

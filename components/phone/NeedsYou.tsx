@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronRight, X } from 'lucide-react';
 import { Button, Dialog, IconButton } from '@/components/ui';
-import { COULD_NOT_DISMISS, COULD_NOT_LOAD, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
+import { COULD_NOT_DISMISS, COULD_NOT_LOAD, COULD_NOT_SEND, EMPTY_NOTE, GONE, GROUP_ORDER, GROUP_TITLE, sinceLine } from '@/lib/needsYou/format';
 import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
@@ -106,6 +106,17 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
     }
   };
 
+  // Approve or Resume a saved workflow run in place. The server names the run's step and key from its own record.
+  const resumeRun = async (item: NeedItem) => {
+    if (!item.resume || !item.runId) return;
+    const res = await fetch('/api/phone/workflow-runs/resume', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ runId: item.runId, ...(item.resume.approve ? { approve: item.resume.approve } : {}) }) }).catch(() => null);
+    if (res?.ok) return leave(item, 'Carrying on the workflow run.');
+    // Say why not, then read the list again: a run that has gone on by itself leaves the list.
+    const body = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+    setProblem(body?.reason ?? COULD_NOT_SEND);
+    await load();
+  };
+
   const dismissItem = async (item: NeedItem) => {
     const res = await fetch('/api/phone/needs/dismiss', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
     if (res?.ok) {
@@ -146,6 +157,9 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
                   <p className="break-words text-[15px] leading-6 text-ink-100">{item.what}</p>
                   <p className="text-[13px] leading-5 text-ink-400">{sinceLine(group, item.since, now)}</p>
                   <div className="flex items-center gap-1 pt-1">
+                    {item.resume && <button type="button" onClick={() => void resumeRun(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
+                      {item.resume.approve ? 'Approve and run' : 'Resume'}
+                    </button>}
                     {item.kind !== 'tic_private' && <button type="button" onClick={() => open(item)} className="min-h-11 rounded-lg px-3 text-[15px] font-semibold text-accent">
                       {item.kind === 'approval' || item.kind === 'question' ? 'Answer' : 'Open'}
                     </button>}

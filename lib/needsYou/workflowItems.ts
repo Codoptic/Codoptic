@@ -23,11 +23,11 @@ export function workflowNeedsFor(root: string): NeedItem[] {
     const base = { group: 'waiting' as const, who: `Workflow /${run.workflow}`, since: run.updatedAt, at: run.updatedAt, href: conversationHref(run.sessionId), runId: run.runId, ...(run.sessionId ? { sessionId: run.sessionId } : {}), dismissable: false };
     const approvals = run.approvals ?? [];
     if (approvals.length) {
-      for (const approval of approvals) out.push({ ...base, id: `workflow-approval:${run.runId}:${approval.node}`, kind: 'workflow_approval', what: `Waiting for your OK to run ${approval.command}.` });
+      for (const approval of approvals) out.push({ ...base, id: `workflow-approval:${run.runId}:${approval.node}`, kind: 'workflow_approval', what: `Waiting for your OK to run ${approval.command}.`, resume: { approve: approval.node } });
     } else if (listing.status === 'paused_limit') {
-      out.push({ ...base, id: `workflow-limit:${run.runId}`, kind: 'workflow_limit', what: 'Paused by a model limit. Resume to carry on from the first step not finished.' });
+      out.push({ ...base, id: `workflow-limit:${run.runId}`, kind: 'workflow_limit', what: 'Paused by a model limit. Resume to carry on from the first step not finished.', resume: {} });
     } else {
-      out.push({ ...base, id: `workflow-stopped:${run.runId}`, kind: 'workflow_stopped', what: 'Stopped. Resume to carry on from the first step not finished.' });
+      out.push({ ...base, id: `workflow-stopped:${run.runId}`, kind: 'workflow_stopped', what: 'Stopped. Resume to carry on from the first step not finished.', resume: {} });
     }
   }
   return out;
