@@ -38,4 +38,20 @@ describe('the Tic file route', () => {
     const res = await get('../etc.txt');
     expect(res.status).toBe(404);
   });
+
+  it('answers a check without sending the bytes, so a card can say the file is gone', async () => {
+    await writeFile(path.join(folder, 'there.pdf'), 'x');
+    const here = await GET(new Request('http://localhost/api/tic/files?path=there.pdf&check=1'));
+    expect(here.status).toBe(200);
+    expect(await here.text()).toBe('');
+    const gone = await GET(new Request('http://localhost/api/tic/files?path=gone.pdf&check=1'));
+    expect(gone.status).toBe(404);
+  });
+
+  it('is also reached from the phone route, which the gateway lets through', async () => {
+    await writeFile(path.join(folder, 'there.pdf'), 'x');
+    const { GET: phoneGet } = await import('@/app/api/phone/tic/files/route');
+    const res = await phoneGet(new Request('http://localhost/api/phone/tic/files?path=there.pdf'));
+    expect(res.status).toBe(200);
+  });
 });

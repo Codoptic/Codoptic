@@ -28,13 +28,19 @@ export function dispositionOf(kind: 'inline' | 'attachment', name: string): stri
 
 const NOT_FOUND: ServedFile = { status: 404, headers: { ...SAFE_HEADERS, 'content-type': 'text/plain; charset=utf-8' } };
 
-export async function serveTicFile(folder: string, rel: string): Promise<ServedFile> {
-  if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) return NOT_FOUND;
+/** The real path of a regular file inside the folder, checked again now. Null for anything else. */
+export async function realFileInside(folder: string, rel: string): Promise<string | null> {
+  if (!rel || path.isAbsolute(rel) || rel.split(/[\\/]/).includes('..')) return null;
   const root = await realpath(folder).catch(() => null);
   const real = await realpath(path.join(folder, rel)).catch(() => null);
-  if (!root || !real || !real.startsWith(root + path.sep)) return NOT_FOUND;
+  if (!root || !real || !real.startsWith(root + path.sep)) return null;
   const info = await stat(real).catch(() => null);
-  if (!info || !info.isFile()) return NOT_FOUND;
+  return info?.isFile() ? real : null;
+}
+
+export async function serveTicFile(folder: string, rel: string): Promise<ServedFile> {
+  const real = await realFileInside(folder, rel);
+  if (!real) return NOT_FOUND;
   const bytes = await readFile(real);
   const type = sniffImage(bytes);
   const name = path.basename(real);
