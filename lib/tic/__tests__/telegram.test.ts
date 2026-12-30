@@ -609,6 +609,27 @@ describe('replies and updates that go wrong', () => {
     await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Office leases is ready.'));
   });
 
+  it('after a restart, reports a cut-off reply and a cut-off job to the owner, once each', async () => {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    const { join } = await import('node:path');
+    const { ticFolder } = await import('../store');
+    await mkdir(ticFolder(TIC), { recursive: true });
+    // A message the owner sent before the restart, that Tic had not answered yet: written as the last process left it.
+    await writeFile(join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: 'tg:cut1', channel: 'telegram', target: String(OWNER), at: Date.now() - 60_000 }] }));
+    const job = { id: 'job_tg_cut', name: 'Office leases', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'telegram', target: String(OWNER) }, request: 'Office leases in Brisbane?', safe: true, pendingNotice: true };
+    await writeFile(join(ticFolder(TIC), 'jobs.json'), JSON.stringify({ jobs: [job] }));
+    const telegram = servingBatches([[]]);
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while working on your last message')));
+    await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted while “Office leases”')));
+    const sent = telegram.of('sendMessage').map((call) => String(call.body.text));
+    expect(sent.filter((text) => text.includes('Tic restarted while working on your last message'))).toHaveLength(1);
+    expect(sent.filter((text) => text.includes('Tic restarted while “Office leases”'))).toHaveLength(1);
+  });
+
   it('after a restart, tells the owner once what a cut-off job had got to, with Continue, and Continue starts it again', async () => {
     const { mkdir, writeFile } = await import('node:fs/promises');
     const { join } = await import('node:path');
