@@ -1,7 +1,7 @@
 /**
- * The host's end of the preview port. It opens a channel, hands one end to the frame after it loads, and checks every
- * message in both directions with the core's rules. A hit test asks the frame which element is under a point and waits a
- * short time for the answer; no answer means nothing was hit.
+ * The host's end of the preview port. A frame may finish loading before the host is listening, so the host keeps offering a
+ * fresh channel until the frame answers "ready" on one of them. Every message is checked with the core's rules in both
+ * directions. A hit test asks the frame which element is under a point and waits a short time for the answer.
  */
 import { checkFrameMessage, checkHostMessage, type FrameMessage, type HostMessage } from '@/lib/codesign/preview';
 
@@ -12,29 +12,42 @@ export interface FrameLink {
   hitTest(x: number, y: number): Promise<string | null>;
   /** Sends a checked message to the frame. Anything the rules refuse is not sent. */
   send(message: HostMessage): boolean;
+  /** True once the frame has answered on the port. */
+  readonly ready: boolean;
   dispose(): void;
 }
 
 const ANSWER_MS = 400;
+const RETRY_MS = 250;
+const TRIES = 60;
 
-/**
- * Connects to one frame. `createChannel` is injected so tests can use a fake; the editor uses the browser's MessageChannel.
- */
 export function openFrameLink(
   frame: HTMLIFrameElement,
   onFrame: (message: FrameMessage) => void,
   createChannel: () => ChannelLike = () => new MessageChannel(),
   answerMs = ANSWER_MS,
+  retryMs = RETRY_MS,
 ): FrameLink {
   let port: MessagePort | null = null;
   let seq = 0;
+  let tries = 0;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let disposed = false;
   const waiting = new Map<number, (id: string | null) => void>();
 
-  const onLoad = () => {
+  const offer = () => {
+    timer = null;
+    if (port || disposed || tries++ >= TRIES) return;
     const channel = createChannel();
     channel.port1.onmessage = (event: MessageEvent) => {
       const message = checkFrameMessage(event.data);
       if (!message) return;
+      if (!port) {
+        if (message.type !== 'ready') return;
+        port = channel.port1;
+        return;
+      }
+      if (channel.port1 !== port) return;
       if (message.type === 'under') {
         const done = waiting.get(message.seq);
         waiting.delete(message.seq);
@@ -43,39 +56,46 @@ export function openFrameLink(
       }
       onFrame(message);
     };
-    port = channel.port1;
     frame.contentWindow?.postMessage({ v: 1, type: 'init' }, '*', [channel.port2]);
+    timer = setTimeout(offer, retryMs);
   };
+  const onLoad = () => offer();
   frame.addEventListener('load', onLoad);
+  offer();
 
-  const link: FrameLink = {
+  const send = (message: HostMessage): boolean => {
+    if (!port || !checkHostMessage(message)) return false;
+    port.postMessage(message);
+    return true;
+  };
+
+  return {
     hitTest(x, y) {
       if (!port) return Promise.resolve(null);
       const current = ++seq;
-      const message = { v: 1 as const, type: 'point' as const, seq: current, x, y };
-      if (!link.send(message)) return Promise.resolve(null);
+      if (!send({ v: 1, type: 'point', seq: current, x, y })) return Promise.resolve(null);
       return new Promise((resolve) => {
-        const timer = setTimeout(() => {
+        const timeout = setTimeout(() => {
           waiting.delete(current);
           resolve(null);
         }, answerMs);
         waiting.set(current, (id) => {
-          clearTimeout(timer);
+          clearTimeout(timeout);
           resolve(id);
         });
       });
     },
-    send(message) {
-      if (!port || !checkHostMessage(message)) return false;
-      port.postMessage(message);
-      return true;
+    send,
+    get ready() {
+      return port !== null;
     },
     dispose() {
+      disposed = true;
+      if (timer) clearTimeout(timer);
       frame.removeEventListener('load', onLoad);
       port?.close();
       port = null;
       waiting.clear();
     },
   };
-  return link;
 }
