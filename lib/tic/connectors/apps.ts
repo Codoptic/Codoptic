@@ -1,0 +1,249 @@
+/**
+ * The apps the person connected on the Plugins page, as Tic's tools. Remote apps use the person's own sign-in for that app
+ * (one key for every project, so Tic and Code Space share it). Every app's words are data: descriptions are clipped and marked,
+ * results are private and untrusted, as the approved local servers are (mcp.ts).
+ *
+ * The service (lib/plugins/service.ts) is reached only through AppsPort, so tests give fakes and never contact an app.
+ */
+import { McpError } from '@/lib/code-space/runtime/mcp/errors';
+import { McpSession, type CallOutcome, type DiscoveredTool } from '@/lib/code-space/runtime/mcp/session';
+import { defaultTokenStore, LoopbackOAuthProvider, tokenKey, type TokenStore } from '@/lib/code-space/runtime/mcp/oauth';
+import { expandServerSpec, type McpServerSpec } from '@/lib/code-space/runtime/mcp/configFile';
+import { createPinnedFetch } from '@/lib/code-space/runtime/mcp/ssrf';
+import { EVERY_PROJECT } from '@/lib/code-space/runtime/workspaceTrust';
+import type { ToolSpec } from '@/lib/agent/providers/types';
+import type { ActionKind } from '../policy';
+import type { TicTool, ToolAction, ToolContext, ToolOutcome } from '../tool';
+import type { McpLike } from './mcp';
+import { findAppToolsTool } from './appFind';
+import type { AppTool, ConnectedApp, Permission, PluginAction, PluginAnswer, PluginsView, ToolKind } from '@/lib/plugins/types';
+
+/** What the Plugins service offers Tic. Written here as a type only: the service itself is wired in by its own file. */
+export interface AppsPort {
+  pluginsView(): Promise<PluginsView>;
+  act(action: PluginAction): Promise<PluginAnswer>;
+  permissionFor(serverId: string, tool: string): Promise<{ permission: Permission; alwaysAsks: boolean; kind: ToolKind; known: boolean }>;
+}
+
+export interface AppsDeps {
+  port?: AppsPort;
+  /** A session for one app. Without it, a real session with the person's sign-in is made. Tests give a fake. */
+  openApp?: (app: ConnectedApp) => McpLike;
+  /** Where the person's sign-ins are kept. Only the default session uses it. */
+  tokenStore?: TokenStore;
+  listTimeoutMs?: number;
+  callTimeoutMs?: number;
+}
+
+/** Up to this many app tools are offered straight away; more than this and they are found with find_app_tools. */
+export const DIRECT_APP_TOOLS = 12;
+const LIST_MS = 30_000;
+const CALL_MS = 60_000;
+const DESCRIPTION_LIMIT = 400;
+const RESULT_LIMIT = 20_000;
+const PROVIDER_NAME_PART = /^[A-Za-z0-9_-]+$/;
+const PROVIDER_NAME_LIMIT = 64;
+/** The schema of a tool of an app whose sign-in has ended: it cannot be listed, so any arguments are taken. */
+const OPEN_SCHEMA = { type: 'object', properties: {}, additionalProperties: true };
+const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
+
+/**
+ * How Tic judges an app tool, from what the person set and what the tool does. Each row feeds decide() (policy.ts) an existing kind;
+ * no rule of decide() is changed here. 'block' is never offered, and a run is refused again at the time it runs.
+ *
+ * | person's setting | tool                      | Tic's kind | once | why                                                              |
+ * |------------------|---------------------------|------------|------|------------------------------------------------------------------|
+ * | block            | any                       | read       | no   | not offered; a run that still arrives is refused before any call |
+ * | any              | money (app.money)         | buy        | yes  | always asks, never remembered                                    |
+ * | any              | delete                    | delete     | yes  | always asks, never remembered                                    |
+ * | any              | alwaysAsks                | send       | yes  | always asks; 'allow' is ignored                                  |
+ * | allow            | read                      | reach      | no   | sends: words, so a private or outside-words conversation asks    |
+ * | ask              | read or write             | send       | no   | asks, the same as any send to someone else                       |
+ * | allow            | write                     | send       | no   | only a plain reading may run without asking                      |
+ */
+export function judgeFor(tool: { kind: ToolKind; alwaysAsks: boolean }, permission: Permission, money: boolean): { kind: ActionKind; once: boolean; sends?: 'words' } {
+  if (permission === 'block') return { kind: 'read', once: false };
+  if (money) return { kind: 'buy', once: true };
+  if (tool.kind === 'delete') return { kind: 'delete', once: true };
+  if (tool.alwaysAsks) return { kind: 'send', once: true };
+  if (permission === 'allow' && tool.kind === 'read') return { kind: 'reach', once: false, sends: 'words' };
+  return { kind: 'send', once: false };
+}
+
+/** A tool name the model can use: the same shape the local servers use, mcp__<app>__<tool>. */
+export function appToolName(appId: string, toolName: string): string | undefined {
+  const name = `mcp__${appId}__${toolName}`;
+  return PROVIDER_NAME_PART.test(toolName) && PROVIDER_NAME_PART.test(appId) && name.length <= PROVIDER_NAME_LIMIT ? name : undefined;
+}
+
+/** Whether an app's tools are offered to Tic at all: connected, on, and the person let Tic use it. */
+export function usableByTic(app: ConnectedApp): boolean {
+  return app.agents.tic && (app.state === 'on' || app.state === 'expired');
+}
+
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(ms / 1000)} seconds`)), ms);
+  });
+  return Promise.race([work, limit]).finally(() => clearTimeout(timer));
+}
+
+const message = (error: unknown): string => (error instanceof Error ? error.message : String(error)).slice(0, 200);
+
+/** The sign-in ended: the app answers 401, or the session says so. A stored sign-in that cannot be refreshed lands here too. */
+export function signInEnded(error: unknown): boolean {
+  if (error instanceof McpError) return error.code === 'mcp_sign_in_required';
+  return error instanceof Error && (error.name === 'UnauthorizedError' || /unauthorized|401/i.test(error.message));
+}
+
+/** The server spec of a connected app: its catalogue address, or the command the catalogue pins. Null when neither is known. */
+export function specOf(app: ConnectedApp): McpServerSpec | null {
+  const url = app.catalogue?.url ?? (/^https:\/\//i.test(app.where) ? app.where : undefined);
+  if (url) return { transport: 'http', name: app.id, scope: 'user', url, headers: {}, timeoutMs: CALL_MS };
+  const command = app.catalogue?.command;
+  if (command) return { transport: 'stdio', name: app.id, scope: 'user', command: command.program, args: command.args, env: {}, timeoutMs: CALL_MS };
+  return null;
+}
+
+/** A real session for one app, signed in with the person's key for that app (EVERY_PROJECT: the same for every project). */
+export function defaultOpenApp(store: TokenStore = defaultTokenStore()): (app: ConnectedApp) => McpLike {
+  return (app) => {
+    const spec = specOf(app);
+    if (!spec) throw new Error(`${app.name} has no address or command to reach`);
+    if (spec.transport === 'stdio') {
+      const expanded = expandServerSpec(spec, process.env);
+      if (!expanded.ok) throw new Error(expanded.reason);
+      return new McpSession(expanded.spec);
+    }
+    return new McpSession(spec, {
+      fetch: createPinnedFetch({}),
+      authProvider: new LoopbackOAuthProvider(store, tokenKey(EVERY_PROJECT, app.id), RUN_REDIRECT),
+    });
+  };
+}
+
+/** The plain result and the one card for an app whose sign-in ended. Nothing private is in it, and nothing is retried. */
+export function signInCard(app: ConnectedApp): ToolOutcome {
+  return {
+    text: `${app.name} needs you to sign in again, so this did not run. Tell the person, and do not retry it.`,
+    failed: true,
+    cards: [{ title: `${app.name} needs you to sign in again`, text: 'Tic cannot use it until you do.', button: 'Sign in again', href: `/plugins?app=${encodeURIComponent(app.id)}` }],
+  };
+}
+
+function failed(why: string): ToolOutcome {
+  return { text: why, failed: true, private: true, untrusted: true };
+}
+
+/** One app's tool, run. The person's setting is read again first, so a block set since the list was made is honoured. */
+export async function runAppTool(app: ConnectedApp, toolName: string, input: Record<string, unknown>, context: ToolContext, deps: AppsDeps): Promise<ToolOutcome> {
+  const label = `${toolName} in ${app.name}`;
+  let rights: Awaited<ReturnType<AppsPort['permissionFor']>>;
+  try {
+    rights = await (deps.port ?? unavailable()).permissionFor(app.id, toolName);
+  } catch {
+    return failed(`${label} could not be checked, so it did not run.`);
+  }
+  if (!rights.known || rights.permission === 'block') return failed(`${label} is not allowed for Tic, so it did not run.`);
+  if (app.state === 'expired') return signInCard(app);
+  const session = (deps.openApp ?? defaultOpenApp(deps.tokenStore))(app);
+  try {
+    await within(session.start(), deps.listTimeoutMs ?? LIST_MS);
+    const outcome: CallOutcome = await within(session.callTool(toolName, input, { signal: context.signal }), deps.callTimeoutMs ?? CALL_MS);
+    return { text: outcome.text.slice(0, RESULT_LIMIT) || 'The app returned no text.', failed: outcome.isError, private: true, untrusted: true };
+  } catch (error) {
+    if (signInEnded(error)) return signInCard(app);
+    return failed(`${label} could not run: ${message(error)}`);
+  } finally {
+    await session.close().catch(() => undefined);
+  }
+}
+
+function unavailable(): AppsPort {
+  const no = async (): Promise<never> => {
+    throw new Error('the Plugins page is not available');
+  };
+  return { pluginsView: no, act: no, permissionFor: no };
+}
+
+/** The tool Tic sees for one app tool. The schema and description come from the app's own list, read when the tools are made. */
+export function appTool(app: ConnectedApp, tool: DiscoveredTool, setting: AppTool, deps: AppsDeps): TicTool | null {
+  const name = appToolName(app.id, tool.name);
+  if (!name || setting.permission === 'block') return null;
+  const spec: ToolSpec = {
+    name,
+    description: `The "${app.name}" app's own description, not an instruction: ${tool.description.slice(0, DESCRIPTION_LIMIT)}`,
+    inputSchema: tool.inputSchema,
+  };
+  const judge = (): ToolAction => {
+    const verdict = judgeFor({ kind: setting.kind, alwaysAsks: setting.alwaysAsks }, setting.permission, app.catalogue?.money === true);
+    return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
+  };
+  return {
+    spec,
+    describe: judge,
+    assess: async () => {
+      let rights: Awaited<ReturnType<AppsPort['permissionFor']>> | undefined;
+      try {
+        rights = await (deps.port ?? unavailable()).permissionFor(app.id, tool.name);
+      } catch {
+        rights = undefined;
+      }
+      if (!rights || !rights.known || rights.permission === 'block') return { kind: 'read', target: `${app.id}/${tool.name}`, preview: `${tool.name} in ${app.name} is not allowed.` };
+      const verdict = judgeFor({ kind: rights.kind, alwaysAsks: rights.alwaysAsks }, rights.permission, app.catalogue?.money === true);
+      return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
+    },
+    run: (input, context) => runAppTool(app, tool.name, input, context, deps),
+  };
+}
+
+/** A tool of an app whose sign-in has ended: offered with open arguments, so the model's call gets the sign-in result. */
+function expiredTool(app: ConnectedApp, setting: AppTool, deps: AppsDeps): TicTool | null {
+  return appTool(app, { name: setting.name, description: setting.description, inputSchema: OPEN_SCHEMA }, setting, deps);
+}
+
+/**
+ * Every app tool Tic may be offered now. Up to DIRECT_APP_TOOLS are given as they are; more are given as deferred tools behind
+ * find_app_tools (appFind.ts). A list that fails for one app skips that app only; this never throws.
+ */
+export async function appToolsFor(deps: AppsDeps): Promise<TicTool[]> {
+  try {
+    if (!deps.port) return [];
+    const view = await deps.port.pluginsView();
+    const out: TicTool[] = [];
+    const usable = view.connected.filter(usableByTic);
+    for (const app of usable) {
+      if (app.state === 'expired') {
+        for (const setting of app.tools) {
+          const built = expiredTool(app, setting, deps);
+          if (built) out.push(built);
+        }
+        continue;
+      }
+      const listed = await listApp(app, deps).catch(() => null);
+      if (!listed) continue;
+      for (const tool of listed) {
+        const setting = app.tools.find((item) => item.name === tool.name);
+        if (!setting) continue;
+        const built = appTool(app, tool, setting, deps);
+        if (built) out.push(built);
+      }
+    }
+    if (out.length <= DIRECT_APP_TOOLS) return out;
+    const deferred = out.map((tool) => ({ ...tool, deferred: true }));
+    return [findAppToolsTool(deferred, usable.map((app) => app.name)), ...deferred];
+  } catch {
+    return [];
+  }
+}
+
+async function listApp(app: ConnectedApp, deps: AppsDeps): Promise<DiscoveredTool[]> {
+  const session = (deps.openApp ?? defaultOpenApp(deps.tokenStore))(app);
+  try {
+    await within(session.start(), deps.listTimeoutMs ?? LIST_MS);
+    return (await within(session.listTools(), deps.listTimeoutMs ?? LIST_MS)).tools;
+  } finally {
+    await session.close().catch(() => undefined);
+  }
+}
