@@ -30,6 +30,28 @@ function inside(folder: string, relative: string): string | null {
   return full.startsWith(path.resolve(folder) + path.sep) ? full : null;
 }
 
+/** Finds a bare file name (no folder) anywhere under the Tic folder, so "ledger-01.txt" kept in trial/ledgers is found. Bounded. */
+async function locateNamed(folder: string, name: string): Promise<string | null> {
+  const MAX_VISITS = 5000;
+  let visits = 0;
+  const walk = async (dir: string, prefix: string, depth: number): Promise<string | null> => {
+    if (depth > 8 || visits > MAX_VISITS) return null;
+    const items = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    items.sort((a, b) => a.name.localeCompare(b.name));
+    for (const item of items) {
+      visits += 1;
+      if (item.isFile() && item.name === name) return path.join(prefix, item.name);
+    }
+    for (const item of items) {
+      if (!item.isDirectory()) continue;
+      const found = await walk(path.join(dir, item.name), path.join(prefix, item.name), depth + 1);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(folder, '', 0);
+}
+
 async function textOf(folder: string, relative: string): Promise<string | null> {
   const full = inside(folder, relative);
   if (!full) return null;
@@ -54,12 +76,15 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
   for (const file of files) {
     // A bare name ("invoice-12.txt") that another named path ends with ("trial/invoices/invoice-12.txt") is the same file.
     if (!file.includes('/') && files.some((other) => other !== file && other.endsWith(`/${file}`))) continue;
-    const body = await textOf(folder, file);
+    // A bare name is looked for at the top of the Tic folder first, then under it.
+    const where = file.includes('/') ? file : (await locateNamed(folder, file)) ?? file;
+    const body = await textOf(folder, where);
     if (body === null) {
       problems.push(`${file} is not in your Tic folder.`);
       continue;
     }
     bodies.set(file, body);
+    quotes.push(`${file} is at ${where}`);
   }
 
   // A count: "40 different numbered ideas" in a named file must have 40 numbered lines.

@@ -49,6 +49,22 @@ describe('the ledger goal is checked by the files', () => {
   });
 });
 
+describe('a bare file name is found where it lives', () => {
+  it('ledger-01.txt named by the goal, kept in trial/ledgers, is found and is not reported missing', async () => {
+    await mkdir(path.join(folder, 'trial', 'ledgers'), { recursive: true });
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-01.txt'), 'Month: January\nTotal: $240.00\n');
+    const facts = await checkFacts('Keep working until ledger-01.txt has a Total line with dollars.', folder);
+    expect(facts.problems).toEqual([]);
+    expect(facts.quotes.join('\n')).toContain('ledger-01.txt');
+  });
+
+  it('a bare file name that is nowhere in the Tic folder is still reported missing', async () => {
+    const facts = await checkFacts('Keep working until ledger-99.txt has a Total line with dollars.', folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('ledger-99.txt is not in your Tic folder');
+  });
+});
+
 describe('other finish lines are checked the same way', () => {
   it('a file the goal names that is missing is never met', async () => {
     const facts = await checkFacts('Keep working until trial/report.md has the figures.', folder);
