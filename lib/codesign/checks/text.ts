@@ -7,7 +7,7 @@ import { contrastRatio, parseColour, resolveColour, type Rgb } from './colour';
 export function minTextPx(board: Pick<Board, 'kind' | 'w'>): number {
   switch (board.kind) {
     case 'screen': return 12;
-    case 'document': return 10;
+    case 'document': return 12;
     case 'slide': return round(board.w * 0.013);
     case 'poster': return round(board.w * 0.012);
     case 'social': return round(board.w * 0.014);

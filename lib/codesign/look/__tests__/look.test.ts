@@ -54,6 +54,16 @@ describe('drawBoard in a real headless browser', () => {
     expect(boxes.boxes.gone).toBeUndefined();
   }, 60_000);
 
+  it('reports the family that was drawn: an installed one by name, a missing one as the system fallback', async () => {
+    const d = design(el('b1-root', 'div', [
+      el('have', 'p', [txt('Installed')], { style: { color: '#111111', 'font-family': 'Georgia', margin: '0' } }),
+      el('lack', 'p', [txt('Missing')], { style: { color: '#111111', 'font-family': 'Zzyzx Not A Font, sans-serif', margin: '0' } }),
+    ], { style: { background: '#ffffff' } }));
+    const { boxes } = await drawBoard(d, 'b1', { browser });
+    expect(boxes.boxes.have?.font).toBe('Georgia');
+    expect(boxes.boxes.lack?.font).toBe('system fallback');
+  }, 60_000);
+
   it('makes a PNG of the board at its own size, for the model to look at', async () => {
     const d = design(el('b1-root', 'div', [el('t', 'p', [txt('Hi')], { style: { color: '#111111', margin: '0' } })], { style: { background: '#ffffff' } }));
     const { png } = await drawBoard(d, 'b1', { browser, picture: true });

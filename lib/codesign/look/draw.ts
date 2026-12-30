@@ -7,6 +7,9 @@ import { chromium, type Browser } from 'playwright';
 import type { BoardBoxes, Design } from '../types';
 import { previewDocument, type PreviewOptions } from '../preview';
 
+/** A fluid board is drawn in a viewport this tall; its picture is cut to the content height. */
+export const FLUID_VIEWPORT_H = 2400;
+
 export interface DrawOptions extends PreviewOptions {
   /** A browser to reuse. Without one, a browser is opened for this call and closed after it. */
   browser?: Browser;
@@ -16,7 +19,10 @@ export interface DrawOptions extends PreviewOptions {
 
 export interface DrawResult {
   boxes: BoardBoxes;
+  /** The board as a PNG. A fluid board is cut to its content height. */
   png?: Buffer;
+  /** The height of the drawn content, in CSS px. */
+  height: number;
 }
 
 /** Headless Chromium. Playwright's own build first; the installed Chrome when that is missing. */
@@ -38,14 +44,16 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
   const owned = options.browser ? undefined : await openBrowser();
   const browser = options.browser ?? owned!;
   try {
-    const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: board.fluid ? 2400 : Math.round(board.h) }, deviceScaleFactor: 1 });
+    const page = await browser.newPage({ viewport: { width: Math.round(board.w), height: board.fluid ? FLUID_VIEWPORT_H : Math.round(board.h) }, deviceScaleFactor: 1 });
     try {
       const html = previewDocument(design, boardId, { assets: options.assets });
       await page.setContent(html, { waitUntil: 'load' });
       const measured = (await page.evaluate(MEASURE_IN_PAGE)) as BoardBoxes['boxes'];
       const boxes: BoardBoxes = { board: boardId, revision: design.revision, boxes: measured };
-      const png = options.picture ? await page.screenshot({ type: 'png', fullPage: false }) : undefined;
-      return { boxes, png };
+      const height = await page.evaluate(() => Math.ceil(document.querySelector('main')?.getBoundingClientRect().height ?? 0));
+      const cut = board.fluid ? Math.max(1, Math.min(height, FLUID_VIEWPORT_H)) : Math.round(board.h);
+      const png = options.picture ? await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: Math.round(board.w), height: cut } }) : undefined;
+      return { boxes, png, height };
     } finally {
       await page.close();
     }
@@ -67,11 +75,14 @@ const MEASURE_IN_PAGE = `(() => {
     if (!family || !canvas) return family;
     const first = family.split(',')[0].trim().replace(/^['"]|['"]$/g, '');
     if (!first) return family;
-    canvas.font = size + 'px "__cdx_missing_font__", monospace';
-    const fallback = canvas.measureText('Mmlliwgy0123 Codesign').width;
-    canvas.font = size + 'px "' + first + '", monospace';
-    const wanted = canvas.measureText('Mmlliwgy0123 Codesign').width;
-    return Math.abs(wanted - fallback) < 0.01 ? 'system fallback' : family;
+    const width = (name, generic) => {
+      canvas.font = size + 'px ' + name + ', ' + generic;
+      return canvas.measureText('Mmlliwgy0123 Codesign').width;
+    };
+    // An installed family draws the same whichever generic follows it. A missing one falls back to the generic, so the two differ.
+    const serif = width('"' + first + '"', 'serif');
+    const sans = width('"' + first + '"', 'sans-serif');
+    return Math.abs(serif - sans) < 0.01 ? family : 'system fallback';
   };
   const out = {};
   for (const e of main.querySelectorAll('[data-cid]')) {

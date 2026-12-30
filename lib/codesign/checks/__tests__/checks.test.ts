@@ -152,6 +152,12 @@ describe('contrast', () => {
 });
 
 describe('small-text', () => {
+  it('holds a document to 12 px, the smallest print type that is fair', () => {
+    const b = board('dd', 'document', 794, 1123, [el('p', 'p', [txt('Body words')], { style: { color: '#111111' } })]);
+    const m = measure('dd', { 'dd-root': box(0, 0, 794, 1123), p: box(0, 0, 300, 20, { size: 11, colour: 'rgb(17,17,17)', font: 'Arial', lines: 1 }) });
+    expect(checkDesign({ design: design([b]), measured: [m] }).some((f) => f.rule === 'small-text' && f.level === 'fault')).toBe(true);
+  });
+
   it('flags type under 12 px on a phone screen', () => {
     const { design: d, measured } = goodScreen();
     boxes0(measured).body = box(24, 130, 300, 24, { size: 10, colour: 'rgb(51, 51, 51)', font: 'Inter', lines: 1 });
