@@ -64,7 +64,7 @@ export interface WhatsAppStatus {
 
 type Obj = Record<string, unknown>;
 interface Creds { registered?: boolean; me?: { id?: string; lid?: string }; [key: string]: unknown }
-interface WAMessage { key?: { remoteJid?: string | null; fromMe?: boolean | null; id?: string | null }; message?: Obj | null }
+interface WAMessage { key?: { remoteJid?: string | null; fromMe?: boolean | null; id?: string | null }; message?: Obj | null; messageTimestamp?: unknown }
 interface Upsert { messages?: WAMessage[]; type?: string }
 interface ConnectionUpdate { connection?: string; qr?: string; lastDisconnect?: { error?: { output?: { statusCode?: number } } } }
 
@@ -175,6 +175,9 @@ const bare = (jid: string): string => jid.replace(/:\d+(?=@)/, '');
 
 const seenFile = (ticId: string) => path.join(ticFolder(ticId), 'whatsapp-seen.json');
 const sentFile = (ticId: string) => path.join(ticFolder(ticId), 'whatsapp-sent.json');
+const linkedFile = (ticId: string) => path.join(ticFolder(ticId), 'whatsapp-linked.json');
+/** Clocks of the phone and this Mac may differ by this much. */
+const CLOCK_SLACK_MS = 60_000;
 
 async function readJsonFile<T>(file: string): Promise<T | null> {
   try {
@@ -385,11 +388,16 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
 
 /** Handles a batch from the library. Only the owner's own chat is read; anything else is dropped before it is looked at. */
 async function onMessages(ticId: string, link: Link, upsert: Upsert, deps: WhatsAppDeps): Promise<void> {
+  const linkedAt = (await readJsonFile<{ at: number }>(linkedFile(ticId)))?.at ?? 0;
   for (const message of upsert.messages ?? []) {
     const remote = message.key?.remoteJid;
     const id = message.key?.id;
-    if (!remote || !id || !link.selfIds.has(bare(remote))) continue;
-    if (message.key?.fromMe && (await wasSentByTic(ticId, id))) continue;
+    // Both must hold: the person's own chat, and a message from their own account.
+    if (!remote || !id || !link.selfIds.has(bare(remote)) || message.key?.fromMe !== true) continue;
+    // Notes already in that chat before it was linked are not requests to Tic.
+    const at = asSize(message.messageTimestamp);
+    if (at !== undefined && at * 1000 < linkedAt - CLOCK_SLACK_MS) continue;
+    if (await wasSentByTic(ticId, id)) continue;
     const claim = await claimMessage(ticId, id);
     if (claim === 'done') continue;
     if (claim === 'interrupted') {
@@ -546,6 +554,7 @@ export async function linkWhatsApp(ticId: string, options: Partial<WhatsAppDeps>
   await unlinkQuietly(ticId, deps);
   const dir = deps.authDir();
   await saveCredentials(dir, await deps.freshCredentials());
+  await writeJsonFile(linkedFile(ticId), { at: deps.now() });
   setStatus(ticId, { state: 'linking', qr: undefined, lastError: undefined });
   startWhatsApp(ticId, options);
   return whatsappStatus(ticId, options);
@@ -570,6 +579,7 @@ export async function unlinkWhatsApp(ticId: string, options: Partial<WhatsAppDep
   await saveSettings(ticId, { whatsapp: { on: false } });
   await rm(sentFile(ticId), { force: true });
   await rm(seenFile(ticId), { force: true });
+  await rm(linkedFile(ticId), { force: true });
   statusByTic.delete(ticId);
 }
 

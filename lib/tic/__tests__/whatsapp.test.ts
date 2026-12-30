@@ -225,6 +225,30 @@ describe('which chat is read', () => {
     await expect(readFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), 'utf8')).rejects.toThrow();
   });
 
+  it('answers nothing that was not sent from the person’s own account', async () => {
+    const { deps, sockets, asks, answers } = makeDeps();
+    await connectedTic(deps, sockets);
+    await upsert(sockets[0]!, [message('x1', OWN, { conversation: 'yes approval_abc' }, false)]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(asks).toHaveLength(0);
+    expect(answers).toHaveLength(0);
+  });
+
+  it('leaves notes already in that chat before the link unanswered, and answers newer ones', async () => {
+    const { deps, sockets, asks } = makeDeps();
+    const tic = newTic();
+    await linkWhatsApp(tic, deps);
+    await until(() => sockets.length === 1);
+    sockets[0]!.emit('creds.update', { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
+    sockets[0]!.emit('connection.update', { connection: 'open' });
+    await untilAsync(async () => (await whatsappStatus(tic, deps)).state === 'running');
+    const seconds = Math.floor(Date.now() / 1000);
+    await upsert(sockets[0]!, [{ ...text('old', 'an old shopping list'), messageTimestamp: seconds - 3600 }], 'append');
+    await upsert(sockets[0]!, [{ ...text('new', 'what is on today?'), messageTimestamp: seconds }]);
+    await until(() => asks.length === 1);
+    expect(asks[0]).toMatchObject({ text: 'what is on today?' });
+  });
+
   it('answers the same chat under its linked identity too', async () => {
     const { deps, sockets, asks } = makeDeps();
     await connectedTic(deps, sockets);
