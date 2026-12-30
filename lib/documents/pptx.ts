@@ -5,6 +5,7 @@
 import PptxGenJS from 'pptxgenjs';
 import type { DocumentModel, Block, Page, SlideLayout } from './model';
 import { pageBoxes, posterBoxes, posterSize, SLIDE_H, SLIDE_W, type Box } from './layout';
+import { isFigure } from './docx';
 import { themeFor, type Theme } from './themes';
 import { loadPicture, fitInside } from './image';
 
@@ -22,16 +23,22 @@ function chartData(block: Extract<Block, { type: 'chart' }>) {
 }
 
 function writeTable(slide: PptxGenJS.Slide, block: Extract<Block, { type: 'table' }>, box: Box, theme: Theme): void {
-  const head = block.header.map((t) => ({ text: t, options: { bold: true, color: hex(theme.colors.onAccent), fill: { color: hex(theme.colors.accent) } } }));
-  const body = block.rows.map((row) => row.map((cell) => ({ text: String(cell), options: { color: hex(theme.colors.ink), fill: { color: hex(theme.colors.surface) } } })));
+  // Figure columns read right, and their headers sit over the figures. Rows share the box height, so a short table fills its space.
+  const figureColumn = (i: number) => block.rows.length > 0 && block.rows.every((r) => isFigure(String(r[i] ?? '')));
+  const align = (i: number) => (figureColumn(i) ? 'right' : 'left') as 'right' | 'left';
+  const head = block.header.map((t, i) => ({ text: t, options: { bold: true, color: hex(theme.colors.onAccent), fill: { color: hex(theme.colors.accent) }, align: align(i) } }));
+  const body = block.rows.map((row) => row.map((cell, i) => ({ text: String(cell), options: { color: hex(theme.colors.ink), fill: { color: hex(theme.colors.surface) }, align: align(i) } })));
+  const rows = block.rows.length + 1;
   slide.addTable([head, ...body], {
     x: box.x,
     y: box.y,
     w: box.w,
+    rowH: box.h / rows,
     fontFace: theme.fonts.body,
-    fontSize: theme.scale.body,
+    fontSize: box.size,
     border: { type: 'solid', pt: 0.5, color: hex(theme.colors.rule) },
     valign: 'middle',
+    margin: 0.08,
   });
 }
 
@@ -101,7 +108,8 @@ function writeBlock(pptx: PptxGenJS, slide: PptxGenJS.Slide, block: Block, box: 
         valAxisLabelFontFace: theme.fonts.body,
         chartColors: single ? [hex(theme.colors.accent)] : [hex(theme.colors.accent), hex(theme.colors.muted), hex(theme.colors.rule), hex(theme.colors.ink)],
         barDir: 'col',
-        dataLabelFontSize: theme.scale.caption,
+        dataLabelFontSize: axisSize,
+        dataLabelColor: ink,
       });
       return;
     }

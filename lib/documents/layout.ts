@@ -208,8 +208,11 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
       const coverW = theme.cover === 'panel' ? slideW - panelW - 2 * m : W;
       if (theme.cover === 'panel') boxes.push({ role: 'panel', x: 0, y: 0, w: panelW, h: slideH, size: 0, text: '', tone: 'accent' });
       if (theme.cover === 'band') boxes.push({ role: 'panel', x: 0, y: 0, w: slideW, h: 0.9, size: 0, text: '', tone: 'accent' });
-      boxes.push({ role: 'title', x: coverX, y: 2.2, w: coverW, h: 1.9, size: theme.scale.display, text: titleText, tone: 'ink', bold: true });
-      boxes.push(...stack(all, coverX, 4.3, coverW, bottom, theme, 1, theme.scale.heading + 6));
+      // The cover title takes the height its words need, and the subtitle sits one line below it.
+      const coverTitleH = textHeight(titleText, coverW, theme.scale.display) + 0.15;
+      boxes.push({ role: 'title', x: coverX, y: 2.0, w: coverW, h: coverTitleH, size: theme.scale.display, text: titleText, tone: 'ink', bold: true });
+      const subtitleY = 2.0 + coverTitleH + 0.35;
+      boxes.push(...stack(all, coverX, subtitleY, coverW, bottom, theme, 1, theme.scale.heading + 6));
       break;
     }
     case 'section':
@@ -287,9 +290,12 @@ export function pageBoxes(page: Page, index: number, theme: Theme, slideW = SLID
       });
       break;
     }
-    case 'quote':
-      boxes.push(...stack(all, m + 0.8, 2.0, W - 1.6, bottom, theme));
+    case 'quote': {
+      // A quote sits in the middle of the page, not at the top with an empty half below it.
+      const quoteH = all.reduce((n, [b]) => n + textHeight(blockText(b), W - 1.6, blockSize(b, theme)) + 0.3, 0);
+      boxes.push(...stack(all, m + 0.8, Math.max(top, (slideH - quoteH) / 2), W - 1.6, bottom, theme));
       break;
+    }
     case 'table':
     case 'chart':
       boxes.push(titleBox(m, TITLE_BOX_H, headingSize));

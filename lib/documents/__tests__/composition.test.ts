@@ -73,6 +73,20 @@ describe('composition: title and body', () => {
   });
 });
 
+describe('composition: tables fill their space', () => {
+  it('gives a short deck table rows of at least 0.6 in and text at the box size', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'table-fill-'));
+    const page: Page = { title: 'Plan', blocks: [{ type: 'table', header: ['Crop', 'Beds'], rows: [['Tomatoes', 4], ['Beans', 3], ['Kale', 2], ['Herbs', 3]] }] };
+    const r = await createDocument({ kind: 'deck', title: 'Plan', theme: 'plain', pages: [page] }, dir, 'table-fill');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'ppt/slides/slide1.xml')!.buffer()).toString('utf8');
+    const heights = [...xml.matchAll(/<a:tr h="(\d+)"/g)].map((m) => Number(m[1]) / 914400);
+    expect(heights.length).toBe(5);
+    for (const h of heights) expect(h).toBeGreaterThanOrEqual(0.6);
+    expect(xml).toMatch(/<a:rPr[^>]*sz="1800"/);
+  });
+});
+
 describe('composition: points and timelines', () => {
   it('gives each point its own words and number, not the whole list', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'points-'));
