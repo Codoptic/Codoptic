@@ -4,7 +4,8 @@
  */
 import { closeBrowser, drawBoard, openBrowser } from '../look/draw';
 import { lookAndFix, type LookResult } from '../look/fix';
-import { readDesign, undoStep } from '../store';
+import { applyChange, readDesign } from '../store';
+import { restoreOps } from './restore';
 import type { Design, Finding } from '../types';
 import type { AgentEvent } from './loop';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
@@ -14,6 +15,8 @@ export interface RepairOptions {
   /** Sends a message to the agent as a new turn; resolves true when that turn saved a change. */
   ask(message: string): Promise<boolean>;
   signal?: AbortSignal;
+  /** The History key of the request the repairs belong to, so a take-back joins its step. */
+  historyKey?: string;
 }
 
 /** The message the agent gets for one board's faults. Findings are data about the design, not instructions to the model. */
@@ -37,6 +40,8 @@ export async function repairBoards(designId: string, boardIds: string[], options
       if (options.signal?.aborted) break;
       let current: Design | undefined = await readDesign(designId) ?? undefined;
       if (!current) break;
+      // The design before the last round, so a round that made things worse can be taken back.
+      let before: Design | undefined;
       out[boardId] = await lookAndFix(
         {
           // The loop reads the design the agent last saved: reloaded after each reply from the agent.
@@ -46,10 +51,18 @@ export async function repairBoards(designId: string, boardIds: string[], options
             return { ...r.boxes, covers: r.covers };
           },
           revert: async () => {
-            await undoStep(designId, 'agent', `repair-revert-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
+            // Only the repair's own changes go back. An undo would remove the whole History step, which holds the request's work too.
+            const now = await readDesign(designId);
+            if (before && now) {
+              const ops = restoreOps(before, now);
+              if (ops.length) {
+                await applyChange(designId, { base: now.revision, by: 'agent', ops, label: 'Took back a repair that did not help', merge: options.historyKey, requestId: `repair-back-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
+              }
+            }
             current = (await readDesign(designId)) ?? current;
           },
           askAgent: async ({ boardId: id, round, faults, advice }) => {
+            before = (await readDesign(designId)) ?? undefined;
             const changed = await options.ask(repairMessage(id, round, faults, advice));
             current = (await readDesign(designId)) ?? current;
             return { changed };
@@ -76,6 +89,7 @@ export async function runTurnWithRepair(designId: string, input: TurnInput, emit
   if (!turn.saved?.ok || signal?.aborted) return { turn, repair: {} };
   const boards = (await readDesign(designId))?.boards.map((b) => b.id) ?? [];
   const repair = await repairBoards(designId, boards, {
+    historyKey,
     signal,
     ask: async (message) => {
       // A repair may only change the board it is about: it cannot add or remove boards.
