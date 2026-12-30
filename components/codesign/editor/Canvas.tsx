@@ -7,6 +7,7 @@ import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
+import { insertionLine, type InsertLine } from '../canvas/insertion';
 import { openFrameLink, type FrameLink } from './framePort';
 import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, textOf } from './elements';
 import { TextEditor } from './TextEditor';
@@ -54,8 +55,20 @@ type Drag =
   | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean }
   | { kind: 'resize'; x: number; y: number; zoom: number; board: string; id: string; start: BoxReport };
 
-interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[] }
-const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [] };
+interface Live { dx: number; dy: number; dw: number; dh: number; guides: Guide[]; gaps: Gap[]; insert: InsertLine | null }
+const NO_LIVE: Live = { dx: 0, dy: 0, dw: 0, dh: 0, guides: [], gaps: [], insert: null };
+
+/** Where a dragged element would land among its siblings in a row or column, with the line to draw there. */
+function reorderTarget(root: DesignElement, id: string, boxes: Record<string, BoxReport>, drop: { x: number; y: number }) {
+  const parent = parentOf(root, id);
+  if (!parent) return null;
+  const horizontal = !/column/.test(parent.style['flex-direction'] ?? '');
+  const siblings = parent.children.filter((c): c is DesignElement => 'tag' in c && c.id !== id);
+  const slots = siblings.map((x) => boxes[x.id]).filter((b): b is BoxReport => Boolean(b));
+  const centres = slots.map((r) => (horizontal ? r.x + r.w / 2 : r.y + r.h / 2));
+  const index = reorderIndex(centres, horizontal ? drop.x : drop.y);
+  return { parentId: parent.id, index, horizontal, line: insertionLine(slots, index, horizontal) };
+}
 
 /**
  * The endless canvas. Each board is a sandboxed frame with pointer events off; a press on its overlay asks the frame which
@@ -273,7 +286,7 @@ export function Canvas(props: Props) {
     const dx = (e.clientX - d.x) / d.zoom;
     const dy = (e.clientY - d.y) / d.zoom;
     if (d.kind === 'resize') {
-      const next: Live = { dx: 0, dy: 0, dw: dx, dh: dy, guides: [], gaps: [] };
+      const next: Live = { dx: 0, dy: 0, dw: dx, dh: dy, guides: [], gaps: [], insert: null };
       liveRef.current = next;
       setLive(next);
       const style = resizeStyle(d.start.w + dx, d.start.h + dy);
@@ -287,7 +300,7 @@ export function Canvas(props: Props) {
       if (!group) return;
       const raw = { x: group.x + dx, y: group.y + dy, w: group.w, h: group.h };
       const snapped = snapMove(raw, others, SNAP_PX / d.zoom);
-      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy }, others) };
+      const next: Live = { dx: dx + snapped.dx, dy: dy + snapped.dy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...raw, x: raw.x + snapped.dx, y: raw.y + snapped.dy }, others), insert: null };
       liveRef.current = next;
       setLive(next);
       return;
@@ -306,7 +319,17 @@ export function Canvas(props: Props) {
     const snapped = d.layout ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, others, SNAP_PX / d.zoom);
     const ox = dx + snapped.dx;
     const oy = dy + snapped.dy;
-    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, others) };
+    // In a row or column (without Alt) the element reorders: the outline follows the pointer and a line shows the landing place.
+    let insert: InsertLine | null = null;
+    if (d.layout && d.ids.length === 1) {
+      const id = d.ids[0]!;
+      const start = d.start[id];
+      if (start) {
+        const target = reorderTarget(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + ox, y: start.y + start.h / 2 + oy });
+        insert = target?.line ?? null;
+      }
+    }
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, others), insert };
     liveRef.current = next;
     setLive(next);
     if (!d.layout) {
@@ -354,21 +377,10 @@ export function Canvas(props: Props) {
     const ops: DesignOp[] = [];
     if (d.layout && d.ids.length === 1) {
       const id = d.ids[0]!;
-      const parent = parentOf(boardObj.root, id);
-      if (parent) {
-        const horizontal = !/column/.test(parent.style['flex-direction'] ?? '');
-        const siblings = parent.children.filter((c): c is DesignElement => 'tag' in c && c.id !== id);
-        const centres = siblings.map((s) => {
-          const r = boxes[d.board]?.[s.id];
-          if (!r) return NaN;
-          return horizontal ? r.x + r.w / 2 : r.y + r.h / 2;
-        });
-        const start = d.start[id];
-        if (start) {
-          const drop = horizontal ? start.x + start.w / 2 + l.dx : start.y + start.h / 2 + l.dy;
-          const index = reorderIndex(centres.filter((c) => !Number.isNaN(c)), drop);
-          ops.push({ op: 'move', board: d.board, id, at: { parent: parent.id, index } });
-        }
+      const start = d.start[id];
+      if (start) {
+        const target = reorderTarget(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + l.dx, y: start.y + start.h / 2 + l.dy });
+        if (target) ops.push({ op: 'move', board: d.board, id, at: { parent: target.parentId, index: target.index } });
       }
     } else {
       for (const id of d.ids) {
@@ -440,6 +452,9 @@ export function Canvas(props: Props) {
       })}
       {elBoard && elSel && elRect ? (
           <div data-element-layer={elBoard.id} className="pointer-events-none absolute" style={{ left: elRect.x, top: elRect.y, width: elRect.w, height: elRect.h }}>
+            {live?.insert ? (
+              <div data-insertion className="absolute bg-accent" style={{ left: live.insert.x * view.zoom, top: live.insert.y * view.zoom, width: Math.max(2, live.insert.w * view.zoom), height: Math.max(2, live.insert.h * view.zoom) }} />
+            ) : null}
             {elSel.ids.map((id) => {
               const b = boxes[elBoard.id]?.[id];
               if (!b) return null;

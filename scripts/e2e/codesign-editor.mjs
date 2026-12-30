@@ -88,6 +88,26 @@ if (/translate\(/.test(moved?.style?.transform ?? '')) {
   check('undo: one Undo takes the drag back', false, 'not run: the drag did not save');
 }
 
+// Without Alt, dragging an element in a column reorders it, with a line showing where it will land.
+{
+  c = await box('card');
+  await page.mouse.click(c.x + c.width / 2, c.y + c.height / 2);
+  await page.waitForTimeout(1200);
+  const bodyBox = await box('body');
+  const from = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x, from.y + 60, { steps: 4 });
+  await page.mouse.move(from.x, bodyBox.y + bodyBox.height + 30, { steps: 6 });
+  const showsLine = (await page.locator('[data-insertion]').count()) === 1;
+  await page.mouse.up();
+  await page.waitForTimeout(3000);
+  const order = (await design()).boards[0].root.children.map((x) => x.id).join(',');
+  check('reorder: a plain drag in a column moves the element and shows a line while dragging', showsLine && order === 'title,body,card', `${order}, line ${showsLine}`);
+  await page.keyboard.press('Control+z');
+  await page.waitForTimeout(3000);
+}
+
 // 3. Text edit in place: double-click the heading, type, Enter; then undo.
 const h = await box('title');
 await page.mouse.click(h.x + 10, h.y + h.height / 2);
