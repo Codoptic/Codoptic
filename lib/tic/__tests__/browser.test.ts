@@ -67,6 +67,23 @@ describe('Tic browser: opening and reading', () => {
     };
   });
 
+  it('keeps one window when the tools are built again for a later turn', async () => {
+    const first = tool(browserTools({ launch }), 'browse_open');
+    expect((await first.run({ url: 'https://example.com/a' }, ctx)).failed).toBeFalsy();
+    const later = browserTools({ launch });
+    const read = await tool(later, 'browse_read').run({}, ctx);
+    expect(read.failed).toBeFalsy();
+    await tool(later, 'browse_open').run({ url: 'https://example.com/b' }, ctx);
+    expect(launches).toHaveLength(1);
+  });
+
+  it('says what to do when the profile is still held by another Chrome', async () => {
+    const held: Launch = async () => {
+      throw new Error('browserType.launchPersistentContext: Opening in existing browser session.');
+    };
+    await expect(tool(browserTools({ launch: held }), 'browse_open').run({ url: 'https://example.com/a' }, ctx)).rejects.toThrow('Quit that Chrome window');
+  });
+
   it('judges an open as reaching a public address, and refuses anything private without opening a window', async () => {
     const open = tool(browserTools({ launch }), 'browse_open');
     expect(open.describe({ url: 'https://example.com/a' })).toMatchObject({ kind: 'reach', target: 'https://example.com/a' });

@@ -271,6 +271,28 @@ const hostOf = (url: string) => {
 
 const fail = (message: string): ToolOutcome => ({ text: message, failed: true });
 
+/**
+ * The open window, kept for the whole process: the tools are built again for every turn and for each approved action, and a
+ * second Chrome cannot use the same profile.
+ */
+interface Kept {
+  window: Promise<OpenWindow> | null;
+  timer?: ReturnType<typeof setTimeout>;
+  /** The fingerprint each ref had when it was judged. Run compares against it. */
+  judged: Map<string, string>;
+}
+const keptWindows: WeakMap<Launch, Map<string, Kept>> = ((globalThis as { __codopticTicWindows?: WeakMap<Launch, Map<string, Kept>> }).__codopticTicWindows ??= new WeakMap());
+
+function keptFor(launch: Launch, profile: string): Kept {
+  const profiles = keptWindows.get(launch) ?? new Map<string, Kept>();
+  keptWindows.set(launch, profiles);
+  const kept = profiles.get(profile) ?? { window: null, judged: new Map<string, string>() };
+  profiles.set(profile, kept);
+  return kept;
+}
+
+const IN_USE = /existing browser session|ProcessSingleton|profile is already in use/i;
+
 export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const launch = deps.launch ?? launchTicWindow;
   const folder = deps.profile ?? (() => path.join(ticRoot(), 'browser-profile'));
@@ -278,34 +300,41 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
   const waitMs = deps.waitMs ?? WAIT_MS;
   const pollMs = deps.pollMs ?? POLL_MS;
 
-  let window: Promise<OpenWindow> | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  /** The fingerprint each ref had when it was judged. Run compares against it. */
-  const judged = new Map<string, string>();
+  const kept = () => keptFor(launch, folder());
 
   const close = async () => {
-    clearTimeout(timer);
-    const open = window;
-    window = null;
+    const state = kept();
+    clearTimeout(state.timer);
+    const open = state.window;
+    state.window = null;
     if (open) await (await open).close().catch(() => undefined);
   };
   const touch = () => {
-    clearTimeout(timer);
-    timer = setTimeout(() => void close(), idleMs);
-    timer.unref?.();
+    const state = kept();
+    clearTimeout(state.timer);
+    state.timer = setTimeout(() => void close(), idleMs);
+    state.timer.unref?.();
   };
   const page = async (): Promise<PageDriver> => {
-    window ??= launch(folder()).catch((error: unknown) => {
-      window = null;
+    const state = kept();
+    state.window ??= launch(folder()).catch((error: unknown) => {
+      state.window = null;
+      if (error instanceof Error && IN_USE.test(error.message)) {
+        throw new Error('Tic’s browser is still open from before. Quit that Chrome window, then ask again.');
+      }
       throw error;
     });
     touch();
-    return (await window).page;
+    return (await state.window).page;
   };
   /** Only a window already open: judging never opens one. */
-  const current = async (): Promise<PageDriver | null> => (window ? (await window).page : null);
+  const current = async (): Promise<PageDriver | null> => {
+    const open = kept().window;
+    return open ? (await open).page : null;
+  };
   const holds = async (p: PageDriver): Promise<Hold[]> => (p.scan ? holdsIn(await p.scan()) : []);
   const judge = (ref: string, fp: Fingerprint): string => {
+    const { judged } = kept();
     if (judged.size > 500) judged.clear();
     judged.set(ref, JSON.stringify(fp));
     return JSON.stringify(fp);
@@ -315,7 +344,7 @@ export function browserTools(deps: BrowserDeps = {}): TicTool[] {
     const fp = await p.inspect(ref);
     if (!fp) return 'That control is not on the page any more. Read the page again.';
     // What the person approved counts, not a newer look at the same ref.
-    if ((shown ?? judged.get(ref)) !== JSON.stringify(fp)) return 'The control changed since it was checked. Read the page again.';
+    if ((shown ?? kept().judged.get(ref)) !== JSON.stringify(fp)) return 'The control changed since it was checked. Read the page again.';
     return fp;
   };
   const guard = async <T>(work: () => Promise<T>): Promise<T> => {
