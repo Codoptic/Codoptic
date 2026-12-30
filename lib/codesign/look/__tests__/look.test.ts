@@ -1,0 +1,114 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Browser } from 'playwright';
+import type { Board, Design, DesignElement, DesignNode, Finding } from '../../types';
+import { closeBrowser, drawBoard, openBrowser } from '../draw';
+import { lookAndFix, MAX_LOOK_ROUNDS } from '../fix';
+
+const el = (id: string, tag: DesignElement['tag'], children: DesignNode[] = [], extra: Partial<DesignElement> = {}): DesignElement => ({ id, tag, style: {}, children, ...extra });
+const txt = (text: string): DesignNode => ({ text });
+
+function design(root: DesignElement, kind: Board['kind'] = 'screen', w = 390, h = 844): Design {
+  const board: Board = { id: 'b1', name: 'Home', page: 'p1', kind, x: 0, y: 0, w, h, root };
+  return { format: 1, id: 'd1', title: 'Demo', revision: 1, pages: [{ id: 'p1', name: 'Page 1' }], boards: [board], notes: [], tokens: [], tweaks: [], states: {}, components: [], comments: [], assets: {}, createdAt: 0, updatedAt: 0 };
+}
+
+let browser: Browser | undefined;
+beforeAll(async () => {
+  browser = await openBrowser();
+}, 60_000);
+afterAll(async () => {
+  await closeBrowser(browser);
+});
+
+describe('drawBoard in a real headless browser', () => {
+  it('measures every element with a box, its words and its type size, relative to the board', async () => {
+    const d = design(el('b1-root', 'div', [
+      el('title', 'h1', [txt('Welcome back')], { style: { color: '#111111', 'font-size': '28px', 'margin': '0', 'padding-left': '24px' } }),
+    ], { style: { background: '#ffffff' } }));
+    const { boxes } = await drawBoard(d, 'b1', { browser });
+    const title = boxes.boxes.title;
+    expect(title).toBeDefined();
+    expect(title?.size).toBeCloseTo(28, 0);
+    expect(title?.colour).toBe('rgb(17, 17, 17)');
+    expect(title?.x).toBeGreaterThanOrEqual(0);
+    expect(title?.x).toBeLessThan(40);
+  }, 60_000);
+
+  it('finds words that do not fit their box, through the scroll width the browser reports', async () => {
+    const d = design(el('b1-root', 'div', [
+      el('wide', 'h1', [txt('A heading that is far too long for its box')], { style: { color: '#111111', 'font-size': '28px', width: '120px', 'white-space': 'nowrap', margin: '0' } }),
+    ], { style: { background: '#ffffff' } }));
+    const { boxes } = await drawBoard(d, 'b1', { browser });
+    const wide = boxes.boxes.wide;
+    expect(wide).toBeDefined();
+    expect(wide!.scrollW).toBeGreaterThan(wide!.w + 20);
+  }, 60_000);
+
+  it('leaves out a hidden element, so it is not checked as if it were drawn', async () => {
+    const d = design(el('b1-root', 'div', [
+      el('shown', 'p', [txt('Shown')], { style: { color: '#111111', margin: '0' } }),
+      el('gone', 'p', [txt('Hidden row')], { style: { color: '#111111', margin: '0', display: 'none' } }),
+    ], { style: { background: '#ffffff' } }));
+    const { boxes } = await drawBoard(d, 'b1', { browser });
+    expect(boxes.boxes.shown).toBeDefined();
+    expect(boxes.boxes.gone).toBeUndefined();
+  }, 60_000);
+
+  it('makes a PNG of the board at its own size, for the model to look at', async () => {
+    const d = design(el('b1-root', 'div', [el('t', 'p', [txt('Hi')], { style: { color: '#111111', margin: '0' } })], { style: { background: '#ffffff' } }));
+    const { png } = await drawBoard(d, 'b1', { browser, picture: true });
+    expect(png).toBeDefined();
+    expect(png!.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+  }, 60_000);
+});
+
+describe('lookAndFix', () => {
+  const badTitle = (): Design => design(el('b1-root', 'div', [
+    el('wide', 'h1', [txt('A heading that is far too long for its box')], { style: { color: '#111111', 'font-size': '28px', width: '120px', 'white-space': 'nowrap', margin: '0' } }),
+  ], { style: { background: '#ffffff' } }));
+
+  it('stops as clean once the agent fixes the board, and says how many rounds it took', async () => {
+    let current = badTitle();
+    let asks = 0;
+    const result = await lookAndFix({
+      read: () => current,
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      askAgent: async ({ faults }) => {
+        asks++;
+        expect(faults.length).toBeGreaterThan(0);
+        current = design(el('b1-root', 'div', [el('wide', 'h1', [txt('Short')], { style: { color: '#111111', 'font-size': '28px', margin: '0' } })], { style: { background: '#ffffff' } }));
+        return { changed: true };
+      },
+    }, 'b1');
+    expect(result.status).toBe('clean');
+    expect(asks).toBe(1);
+    expect(result.faults).toEqual([]);
+  }, 60_000);
+
+  it('hands over after the third round, naming what is still wrong, and asks no more', async () => {
+    const current = badTitle();
+    let asks = 0;
+    const result = await lookAndFix({
+      read: () => current,
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      askAgent: async () => {
+        asks++;
+        return { changed: true };
+      },
+    }, 'b1');
+    expect(MAX_LOOK_ROUNDS).toBe(3);
+    expect(asks).toBe(3);
+    expect(result.status).toBe('handed-over');
+    expect(result.faults.some((f: Finding) => f.rule === 'overflow')).toBe(true);
+  }, 60_000);
+
+  it('stops at once when the agent makes no change, rather than looping', async () => {
+    const result = await lookAndFix({
+      read: () => badTitle(),
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      askAgent: async () => ({ changed: false }),
+    }, 'b1');
+    expect(result.status).toBe('no-change');
+    expect(result.rounds).toBe(1);
+  }, 60_000);
+});
