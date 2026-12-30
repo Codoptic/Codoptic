@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { apply, isStale, parseOps } from '../ops';
-import type { Project, Shot, Take } from '../types';
+import type { Take } from '../types';
 import { project, shot } from './fixtures';
 
 const ids = (start = 1) => {
@@ -73,7 +73,9 @@ describe('apply: shots', () => {
     const moved = apply(p, [{ op: 'move_shot', id: 's3', to: 1 }]);
     if (!moved.ok) throw new Error(moved.error);
     expect(moved.project.shots.map((s) => s.id)).toEqual(['s3', 's1', 's2']);
-    expect(apply(moved.project, moved.inverse).ok && (apply(moved.project, moved.inverse) as { project: Project }).project.shots.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
+    const movedBack = apply(moved.project, moved.inverse);
+    if (!movedBack.ok) throw new Error(movedBack.error);
+    expect(movedBack.project.shots.map((s) => s.id)).toEqual(['s1', 's2', 's3']);
 
     const dup = apply(p, [{ op: 'duplicate_shot', id: 's2' }], { newId: ids(10) });
     if (!dup.ok) throw new Error(dup.error);
