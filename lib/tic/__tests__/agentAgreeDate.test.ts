@@ -45,7 +45,9 @@ describe('the yes card, the saved agreement and the send check name one last day
     expect(card.preview).toContain('until 30 January 2027');
     expect(card.preview).not.toMatch(/\d{4}-\d{2}-\d{2}/);
 
-    const why = decide({ tool: 'agree_agent', kind: 'share', input, target: 'sam@example.com', once: true } as Action, clean).why ?? '';
+    const verdict = decide({ tool: 'agree_agent', kind: 'share', input, target: 'sam@example.com', once: true } as Action, clean);
+    const why = verdict.verdict === 'ask' ? verdict.why : '';
+    expect(verdict.verdict).toBe('ask');
     expect(why).not.toMatch(/\d{4}|January|until/);
 
     const done = await named(tools, 'agree_agent').run(input, ctx);
