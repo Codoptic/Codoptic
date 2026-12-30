@@ -72,7 +72,8 @@ export function textStyle(theme: Theme, rs: RoleStyle, o: TextOpts = {}): Style 
   const style: Style = {
     'font-family': token(display ? 'font-display' : 'font-sans'),
     'font-size': px(rs.size),
-    'line-height': String(rs.line),
+    // Body faces need about 1.32 of the size for the font's own ascent and descent, or the checker reads the line as clipped.
+    'line-height': String(display ? rs.line : Math.max(rs.line, 1.32)),
     'font-weight': String(rs.weight ?? face.weight),
     'letter-spacing': `${rs.tracking ?? face.tracking}em`,
     color: o.colour ?? colour('ink'),

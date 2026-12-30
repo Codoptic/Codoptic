@@ -173,9 +173,9 @@ export const SLIDE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'What is being compared, up to 50 characters.', max: 50 },
       { kind: 'text', name: 'left_heading', required: true, hint: 'The first option, up to 30 characters.', max: 30 },
-      { kind: 'list', name: 'left_points', required: true, hint: 'Two or three points for the first option, up to 60 characters each.', max: 60, items: [2, 3] },
+      { kind: 'list', name: 'left_points', required: true, hint: 'Two or three points for the first option, up to 50 characters each.', max: 50, items: [2, 3] },
       { kind: 'text', name: 'right_heading', required: true, hint: 'The second option, up to 30 characters.', max: 30 },
-      { kind: 'list', name: 'right_points', required: true, hint: 'Two or three points for the second option, up to 60 characters each.', max: 60, items: [2, 3] },
+      { kind: 'list', name: 'right_points', required: true, hint: 'Two or three points for the second option, up to 50 characters each.', max: 50, items: [2, 3] },
     ],
     build(c) {
       const side = (prefix: string, accent: string) => col(prefix, [
@@ -359,7 +359,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The title, up to 60 characters.', max: 60 },
-      { kind: 'figure', name: 'people', required: true, hint: 'Two to four people: value is the name (up to 28 characters), label the role (up to 40).', max: 28, labelMax: 40, items: [2, 4] },
+      { kind: 'figure', name: 'people', required: true, hint: 'Two to four people: value is the name (up to 20 characters), label the role (up to 36).', max: 20, labelMax: 36, items: [2, 4] },
     ],
     build(c) {
       const people = (c.content.people as Array<{ value: string; label: string }> | undefined) ?? [];

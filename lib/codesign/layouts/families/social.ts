@@ -26,7 +26,7 @@ export const SOCIAL_LAYOUTS = [
       if (key === 'story') {
         return root(c, [
           body('top', [], { flex: '0 0 30%' }),
-          body('words', [c.text('quote', 'hero'), attribution], { 'justify-content': 'flex-start', gap: px(56) }),
+          body('words', [c.text('quote', 'title'), attribution], { 'justify-content': 'flex-start', gap: px(56) }),
           body('bottom', [], { flex: '1 1 0' }),
         ], { justify: 'flex-start', gap: 0 });
       }
@@ -84,7 +84,7 @@ export const SOCIAL_LAYOUTS = [
       const picture = c.picture('picture', { id: 'picture' });
       const words = [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'title'),
+        c.text('title', key === 'story' ? 'title' : 'heading'),
         c.text('lead', 'lead', { colour: colour('muted') }),
         c.text('cta', 'heading', { colour: colour('accent') }),
       ];
@@ -119,7 +119,7 @@ export const SOCIAL_LAYOUTS = [
     ],
     build(c) {
       const key = c.size.key;
-      const tips = c.list('bullets', key === 'story' ? 'title' : 'heading', { colour: colour('ink') });
+      const tips = c.list('bullets', key === 'story' ? 'heading' : 'lead', { colour: colour('ink') });
       const cells = tips.map((t, i) => group(`tip-${i}`, stack(12, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(18), 'min-width': '0' }), [t]));
       const cols = key === 'wide' ? cells.length : key === 'story' ? 1 : 2;
       return root(c, [
