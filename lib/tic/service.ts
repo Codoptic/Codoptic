@@ -21,6 +21,7 @@ import { withHandled } from './agents/handled';
 import { withSkills } from './agents/agentSkills';
 import { runExampleThroughLoop } from './agents/tryRun';
 import { inOccurrence } from './agents/occurrence';
+import { isAgentRun } from './agents/scope';
 import { connectServerTools } from './tools/connectServer';
 import { findServerTools } from './tools/findServer';
 import { listConnections, type ConnectionView } from './connectors/connections';
@@ -839,8 +840,9 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
 async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
   const started = Date.now();
   const base = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
-  // An agent's run is told what it already handled, so it does not repeat a send or an item.
-  const words = await withSkills(ticId, await withHandled(ticId, base));
+  // Only the agent's own runs get the time, its how-tos and what it already handled. Any other routine keeps its own words.
+  const agent = (await listTics()).find((item) => item.id === ticId)?.agent;
+  const words = agent && isAgentRun(ticId, agent) ? await withSkills(ticId, await withHandled(ticId, base)) : base;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
