@@ -56,7 +56,7 @@ describe('Tic picture tool', () => {
     expect(await readFile(path.join(folder, saved!))).toEqual(JPEG);
     expect(outcome.private).toBe(true);
     // The picture is also a file the tool returns, so the chat shows it and a channel can take it.
-    expect(outcome.files).toEqual([{ path: saved, mime: 'image/jpeg', name: path.basename(saved!), size: JPEG.length }]);
+    expect(outcome.files).toEqual([{ path: saved, mime: 'image/jpeg', name: path.basename(saved!), size: JPEG.length, job: expect.stringMatching(/^img_/) }]);
   });
 
   it('a picture made in a private chat is marked private, so reading it back keeps the chat private', async () => {

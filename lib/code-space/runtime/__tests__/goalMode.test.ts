@@ -17,6 +17,9 @@ import { STAGES } from '../loopJournal/journal';
 
 // Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.
 
+// The model's replies here are a fixed list, with none for the question whether the person asked for a change. They did.
+vi.mock('@/lib/code-space/runtime/changeAsked', () => ({ changeJudge: () => ({ begin: () => {}, wanted: async () => true, answered: async () => false }) }));
+
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
   return {

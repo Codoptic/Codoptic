@@ -126,6 +126,7 @@ export function systemPrompt({ tic, now, memory, tasks, heldTasks, earlier, feed
     'Never say something is done unless a tool result says so, and say it as the result words it.',
     'Ids such as t_… or routine_… are for tools only: never show them to the person.',
     tic.about ? `How the person wants you to be:\n${tic.about}` : '',
+    tic.agent ? `This chat belongs to the agent “${tic.name}”. When the person asks you to try, test or check it, call try_agent with no name: that runs its examples and changes nothing. When the person asks you to change it in words, call change_agent with no name; never change it on your own while you try it. Agreeing that it may email people is agree_agent, and only once the person names who. Never say you ran the agent yourself: say what the try showed.` : '',
     feedback?.length
       ? `The person marked earlier replies as wrong. Their reasons, in their own words, so do better in these ways:\n${feedback.slice(0, FEEDBACK_FACTS_MAX).map((line) => `- ${line}`).join('\n')}`
       : '',

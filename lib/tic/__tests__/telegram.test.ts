@@ -3,10 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { settleOpen } from '../openMessages';
-import { adoptEnvToken, removeTelegram, saveTelegramToken, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
+import { adoptEnvToken, removeTelegram, saveTelegramToken, sendFileToOwner, sendLearnedToOwner, sendToOwner, splitForTelegram, startPairing, startTelegram, telegramStatus, type TelegramDeps } from '../channels/telegram';
 import { endTurn, startTurn } from '../live';
 import { readSettings, saveSettings } from '../settings';
-import { ticFolder } from '../store';
+import { readThread, ticFolder } from '../store';
 import type { Approval, Entry } from '../types';
 
 const TIC = 'tic_test';
@@ -266,7 +266,7 @@ describe('learned facts on Telegram', () => {
   });
 
   it('keeps a fact when the owner presses Keep, and ignores a press from anyone else', async () => {
-    const { appendEntry, readState, readThread, updateState } = await import('../store');
+    const { appendEntry, readState, updateState } = await import('../store');
     await updateState(TIC, (state) => { state.memory.push({ id: 'm_trains', text: 'You prefer trains', at: 1, origin: 'tic' }); });
     await appendEntry(TIC, { role: 'tic', text: 'Noted.', learned: [{ id: 'm_trains', text: 'You prefer trains', from: ['e1'] }] });
     const press = (from: number, data: string) => ({ update_id: 80 + from % 10, callback_query: { id: `lk${from}`, from: { id: from }, data, message: { chat: { id: OWNER, type: 'private' }, message_id: 1 } } });
@@ -757,5 +757,31 @@ describe('stop and change of direction on Telegram', () => {
     } finally {
       endTurn(TIC, running, 'stopped');
     }
+  });
+});
+
+describe('pictures on Telegram', () => {
+  const picture = { ok: true as const, file: { path: 'images/fox.png', mime: 'image/png', name: 'fox.png', size: 4 }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), size: 4, mime: 'image/png' };
+
+  it('a reply to a picture Tic sent reaches Tic with the picture named, and the words after it', async () => {
+    const telegram = fakeTelegram((method) => (method === 'sendPhoto' ? ok({ message_id: 77 }) : ok({})));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    expect(await sendFileToOwner(TIC, picture, d)).toBe(true);
+    const { d: inbound } = await runBatches([[privateMessage(20, OWNER, 'make it darker', { reply_to_message: { message_id: 77 } })]]);
+    expect((await readThread(TIC)).find((entry) => entry.role === 'note' && entry.shown === '')?.text).toContain('images/fox.png');
+    expect(inbound.asks[0]!.text.trim()).toMatch(/^make it darker$/m);
+    expect(inbound.asks[0]!.text).not.toContain('images/fox.png');
+  });
+
+  it('a message that is no reply arrives exactly as it was typed, also after a picture', async () => {
+    const telegram = fakeTelegram((method) => (method === 'sendPhoto' ? ok({ message_id: 78 }) : ok({})));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    await sendFileToOwner(TIC, picture, d);
+    const { d: inbound } = await runBatches([[privateMessage(21, OWNER, 'again, but brighter')]]);
+    expect(inbound.asks[0]!.text).not.toContain('images/fox.png');
   });
 });

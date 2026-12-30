@@ -134,7 +134,7 @@ export function Conversation(props: ConversationProps) {
 
   // The note that a new conversation began is not something to read: the greeting shows until there are words.
   const empty = entries.every((entry) => 'fresh' in entry && entry.fresh === true) && approvals.length === 0 && pending.length === 0 && !live && queued.length === 0;
-  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile };
+  const thread = { readOnly: props.readOnly, busy, now, name, onEdit: props.onEdit, onRetry: props.onRetry, onChoose: props.onChoose, onOwnAnswer: props.onOwnAnswer, onRate: props.onRate, onStartRecording: props.onStartRecording, onSaveSkill: props.onSaveSkill, savingSkill: props.savingSkill, onKeepFact: props.onKeepFact, onForgetFact: props.onForgetFact, onUseFile: props.onUseFile, onPictureChange: props.onPictureChange, onPictureUse: props.onPictureUse };
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div ref={box} onScroll={follow} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
@@ -168,7 +168,7 @@ export function Conversation(props: ConversationProps) {
                 <LiveReply name={name} live={live} state={face.state} colour={face.colour} look={face.look} />
               </li>
             )}
-            {live?.jobs?.map((jobId) => (
+            {live?.jobs?.filter((jobId) => !entries.some((entry) => entry.files?.some((file) => file.job === jobId)))?.map((jobId) => (
               <li key={jobId} className="max-w-[86%]">
                 <PictureProgress jobId={jobId} onChangeIt={props.onPictureChange} onUse={props.onPictureUse} />
               </li>
@@ -249,8 +249,8 @@ function ApprovalCard({ approval, now, busy, disabled, onAnswer }: { approval: A
         </fieldset>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{approvalWords(approval).yes}</Button>
-        <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
+        <Button tone="good" filled icon={Check} className="min-h-11 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{approvalWords(approval).yes}</Button>
+        <Button tone="stop" icon={X} className="min-h-11 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
         {approval.canRemember && (
           <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock || !everyone} onClick={() => onAnswer(approval, true, true, chosen)}>
             <span className="min-w-0 truncate">{approval.target ? `Always for ${approval.target}` : 'Always for this'}</span>

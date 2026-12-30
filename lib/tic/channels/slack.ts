@@ -26,6 +26,7 @@ import { readState, ticFolder } from '../store';
 import type { Approval, Entry, LearnedFact } from '../types';
 import { shared } from '../shared';
 import { takeFiles, type SlackFile, type SlackMediaDeps } from './slackMedia';
+import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -496,7 +497,7 @@ async function sharePicture(deps: SlackDeps, token: string, channel: string, thr
 }
 
 /** A file by Slack's current upload flow: an address for the bytes, the bytes, then the file shared to the channel. */
-async function shareFile(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, bytes: Buffer, filename: string, title: string, mime: string): Promise<boolean> {
+async function shareFile(deps: SlackDeps, token: string, channel: string, threadTs: string | undefined, bytes: Buffer, filename: string, title: string, mime: string, onShared?: (ts: string) => Promise<void>): Promise<boolean> {
   if (deps.gate && !(await deps.gate())) return false;
   const started = await callWithRetry(deps, token, 'files.getUploadURLExternal', { filename, length: bytes.length }).catch(() => null);
   const uploadUrl = started?.ok ? asText(started.data.upload_url) : undefined;
@@ -513,7 +514,19 @@ async function shareFile(deps: SlackDeps, token: string, channel: string, thread
     channel_id: channel,
     ...(threadTs ? { thread_ts: threadTs } : {}),
   }).catch(() => null);
+  if (shared?.ok && onShared) {
+    // Slack says which message the file was posted in on the file's shares (files.info).
+    const info = await callWithRetry(deps, token, 'files.info', { file: fileId }).catch(() => null);
+    const ts = info?.ok ? postedTs(info.data, channel) : undefined;
+    if (ts) await onShared(ts);
+  }
   return !!shared?.ok;
+}
+
+/** The message ts a shared file was posted as in a channel, from a files.info reply. */
+function postedTs(data: unknown, channel: string): string | undefined {
+  const shares = (data as { file?: { shares?: { public?: Record<string, Array<{ ts?: unknown }>>; private?: Record<string, Array<{ ts?: unknown }>> } } }).file?.shares;
+  return asText(shares?.public?.[channel]?.[0]?.ts) ?? asText(shares?.private?.[channel]?.[0]?.ts);
 }
 
 const approvalBlocks = (approvalId: string, preview: string): unknown[] => {
@@ -656,7 +669,7 @@ function startProgress(deps: SlackDeps, token: string, ticId: string, channel: s
 /** Set when a reply is still being made after the event was dispatched: the event is closed once it is sent. */
 interface Hold { delivery?: Promise<void> }
 
-async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, armed: Armed, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean; openKey?: string }): Promise<Hold | undefined> {
+async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, armed: Armed, job: { channel: string; threadTs?: string; shared: boolean; text: string; files: SlackFile[]; untrusted: boolean; openKey?: string; about?: string }): Promise<Hold | undefined> {
   // Every send in this answer goes through the gate, so a switched-off or re-paired Slack posts nothing more.
   const deps: SlackDeps = { ...sourceDeps, gate: () => stillArmed(sourceDeps, ticId, armed) };
   const placeholder = await post(deps, token, ticId, job.channel, WORKING, job.threadTs ? { thread_ts: job.threadTs } : {});
@@ -681,7 +694,7 @@ async function answerOwner(ticId: string, token: string, sourceDeps: SlackDeps, 
   // The model is not called at all once Slack has been switched off: no answer is written that cannot be sent.
   if (!(await deps.gate!())) return;
   // A stop or a change of direction is read now. The reply is sent when it is ready, so the next event is not held up.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'slack', facts, { openKey: job.openKey }, deps.ask);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'slack', facts, { openKey: job.openKey, ...(job.about ? { about: job.about } : {}) }, deps.ask);
   let waitingNote = placeholder;
   if (handled.text) {
     if (placeholder) await update(deps, token, ticId, job.channel, placeholder, handled.text);
@@ -804,12 +817,15 @@ async function handleEvent(ticId: string, token: string, payload: EventsPayload,
   }
 
   const text = (event.text ?? '').replace(/^\s*<@[A-Z0-9]+>\s*/, '').trim();
+  // A reply in the thread of a picture Tic sent is about that picture: Tic is told which one, beside the person's words.
+  const about = await pictureForReply(ticId, 'slack', event.channel, event.thread_ts);
   hold.delivery = (await answerOwner(ticId, token, deps, armed, {
     openKey: `sl:${payload.event_id ?? `${event.channel}:${event.ts}`}`,
     channel: event.channel,
     threadTs: shared ? event.thread_ts ?? event.ts : undefined,
     shared,
     text,
+    ...(about ? { about: replyContext(about) } : {}),
     files: event.files ?? [],
     untrusted: !!event.attachments?.length,
   }))?.delivery;
@@ -1034,11 +1050,13 @@ function runConnection(ticId: string, socket: SocketLike, botToken: string, deps
 }
 
 /** A checked file to the owner's direct message, by Slack's current upload flow. */
-export async function sendFileToOwnerSlack(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }, options: Partial<SlackDeps> = {}): Promise<boolean> {
+export async function sendFileToOwnerSlack(ticId: string, file: { file: { name: string; path: string }; bytes: Buffer; mime: string }, options: Partial<SlackDeps> = {}): Promise<boolean> {
   const deps = withDeps(options);
   const [token, settings] = await Promise.all([deps.keychain.get(SLACK_BOT_ACCOUNT), readSettings(ticId)]);
   if (!token || !settings.slack?.userId) return false;
   const channel = await directChannel(deps, token, ticId);
   if (!channel) return false;
-  return shareFile(deps, token, channel, undefined, file.bytes, file.file.name, file.file.name, file.mime);
+  // The message the picture was posted in is kept, so a reply in its thread is about this picture.
+  const onShared = (ts: string) => recordSentPicture(ticId, { channel: 'slack', chat: channel, messageId: ts, path: file.file.path, name: file.file.name }).then(() => undefined);
+  return shareFile(deps, token, channel, undefined, file.bytes, file.file.name, file.file.name, file.mime, onShared);
 }

@@ -28,6 +28,8 @@ export type ActionKind =
   /** Gives someone else access. */
   | 'share'
   | 'delete'
+  /** Moves or renames many of the person's own files in one go. Always asks for one yes on the whole plan: no rule can lift it. */
+  | 'move'
   | 'buy'
   /** Money transfers, trades, security settings, typing a password, card or ID number. */
   | 'never';
@@ -101,6 +103,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   }
   if (kind === 'remember') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check what Tic is about to remember.`) : ALLOW;
   if (kind === 'routine') return thread.untrusted ? ask(`${READ_SOMEONE_ELSE}, so check this routine before it runs by itself.`) : ALLOW;
+  if (kind === 'move') return ask('This moves or renames your files.');
   if (kind === 'buy') return ask('This spends your money.');
   if (kind === 'delete') return ask('This deletes something.');
   // send and share
@@ -111,6 +114,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
   if (allowed && !thread.untrusted) return ALLOW;
   const why = action.tool === 'browse_click' || action.tool === 'browse_fill' ? 'This acts on a website, and may send or change something there.'
+    : action.tool === 'agree_agent' ? agreementWhy(action.input)
     : kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
   return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
 }
@@ -129,7 +133,7 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   const base = builtIn(action, thread, rules);
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
-  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
   // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
   if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   return base;
@@ -178,3 +182,14 @@ export function actionDigest(tool: string, input: unknown): string {
 export const APPROVAL_LASTS_MS = 30 * 60_000;
 /** What a routine asked while the person was away waits longer. */
 export const ROUTINE_APPROVAL_LASTS_MS = 24 * 3_600_000;
+
+/**
+ * What the yes card adds to its first line. The people, the daily count and the last day are already there, so this says
+ * only what the agreement does not cover by itself: it asks again when outside or private words are in the conversation.
+ */
+export function agreementWhy(input: unknown): string {
+  const data = (input && typeof input === 'object' ? input : {}) as { people?: unknown };
+  const people = Array.isArray(data.people) ? data.people.filter((item): item is string => typeof item === 'string') : [];
+  if (!people.length) return 'It may not email anyone until you name who.';
+  return 'Each email is checked against this agreement. An email asks you again if this conversation has words from outside or your private data.';
+}

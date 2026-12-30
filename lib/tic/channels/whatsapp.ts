@@ -26,6 +26,7 @@ import { keyStore, loadCredentials, saveCredentials, whatsAppFolder, wipeCredent
 import { WHATSAPP_PIECE, splitWhatsApp, toWhatsApp } from './whatsappFormat';
 import { takeWhatsAppFile, type Transcriber, type WhatsAppFile } from './whatsappMedia';
 import type { Describe } from '../attachments';
+import { pictureForReply, recordSentPicture, replyContext } from '../pictureReplies';
 
 export const WHATSAPP_ACCOUNT = 'tic-whatsapp-linked-device';
 const BACKOFF_START_MS = 2_000;
@@ -273,9 +274,16 @@ class NotOwnChat extends Error {}
  * The only place a message leaves for WhatsApp. It refuses any destination that is not the person's own number or own linked
  * identity, so no bug or prompt can message someone else.
  */
-export async function sendToOwn(link: Link, jid: string, content: Obj, messageId: string): Promise<void> {
+export async function sendToOwn(link: Link, jid: string, content: Obj, messageId: string): Promise<string> {
   if (!link.selfIds.has(bare(jid))) throw new NotOwnChat('Tic only writes to the owner’s own chat.');
-  await link.sock.sendMessage(jid, content, { messageId });
+  const sent = (await link.sock.sendMessage(jid, content, { messageId })) as { key?: { id?: string } } | undefined;
+  // The id WhatsApp gives the message: a reply that quotes it is about this message.
+  return sent?.key?.id ?? messageId;
+}
+
+/** The id of the message this one quotes, if it quotes one. */
+function quotedIdOf(content: Obj): string | undefined {
+  return Object.values(content).map((value) => asObj(asObj(value)?.contextInfo)?.stanzaId).find((id): id is string => typeof id === 'string');
 }
 
 const newMessageId = () => `3EB0${randomBytes(8).toString('hex').toUpperCase()}`;
@@ -388,8 +396,10 @@ async function answerMessage(ticId: string, link: Link, message: WAMessage, deps
     }
   }
 
+  // A reply that quotes a picture Tic sent is about that picture: Tic is told which one, beside the person's words.
+  const about = await pictureForReply(ticId, 'whatsapp', bare(message.key?.remoteJid ?? ''), quotedIdOf(content));
   // A stop or a change of direction is read now; the reply is sent when it is ready.
-  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}` }, deps.ask);
+  const handled = await channelMessage(ticId, body.slice(0, 20_000), 'whatsapp', facts, { sayFailure: true, openKey: `wa:${message.key?.id}`, ...(about ? { about: replyContext(about) } : {}) }, deps.ask);
   if (handled.text) await sendText(ticId, link, deps, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, link, deps, handled.reply, started) };
@@ -650,7 +660,7 @@ export async function sendWhatsAppToOwner(ticId: string, text: string, options: 
 }
 
 /** A checked file to the owner's WhatsApp chat: a picture as an image, anything else as a document. */
-export async function sendFileToOwnerWhatsApp(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }): Promise<boolean> {
+export async function sendFileToOwnerWhatsApp(ticId: string, file: { file: { name: string; path: string }; bytes: Buffer; mime: string }): Promise<boolean> {
   const link = links.get(ticId);
   const settings = await readSettings(ticId);
   if (!link || settings.whatsapp?.on !== true || !settings.whatsapp.jid) return false;
@@ -658,7 +668,8 @@ export async function sendFileToOwnerWhatsApp(ticId: string, file: { file: { nam
     ? { image: file.bytes, caption: file.file.name }
     : { document: file.bytes, mimetype: file.mime, fileName: file.file.name };
   try {
-    await sendToOwn(link, settings.whatsapp.jid, content, `tic-file-${Date.now().toString(36)}`);
+    const id = await sendToOwn(link, settings.whatsapp.jid, content, `tic-file-${Date.now().toString(36)}`);
+    await recordSentPicture(ticId, { channel: 'whatsapp', chat: bare(settings.whatsapp.jid), messageId: id, path: file.file.path, name: file.file.name }).catch(() => undefined);
     return true;
   } catch {
     return false;

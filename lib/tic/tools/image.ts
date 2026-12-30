@@ -111,7 +111,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: localEndpointFor(settingsNow) }, monthlyPaidCapUsd: settingsNow.monthlyPaidCapUsd },
       );
       if (!result.ok) return fail(result.error);
-      await deps2.store.save({ ...result.planned.job, destination: { kind: 'tic' } });
+      await deps2.store.save({ ...result.planned.job, destination: { kind: 'tic', ticId: context.ticId, private: privateChat, via: context.via } });
       // The chat shows this job's line while the picture is made.
       addLiveJob(context.ticId, result.planned.job.id);
       let job: JobRecord;
@@ -140,7 +140,7 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         // A picture Tic made keeps the mark of the conversation it was made in (its prompt may hold private words).
         await markMadeFile(context.ticId, path.join(folder, rel), { private: privateChat });
         saved.push(rel);
-        files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length });
+        files.push({ path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id });
       }
       // private: the prompt can hold private words, so the reply is kept on this Mac.
       return { text: `Made ${saved.length} picture${saved.length === 1 ? '' : 's'} with ${job.model}, saved in your Tic folder: ${saved.join(', ')}.`, private: true, files };
