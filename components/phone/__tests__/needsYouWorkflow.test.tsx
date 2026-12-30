@@ -63,4 +63,31 @@ describe('Needs you on the phone: a waiting workflow run', () => {
     expect(screen.textContent).toContain('Carrying on the workflow run.');
     expect(screen.querySelector('[data-need-row]')).toBeNull();
   });
+  it('Open on a workflow row shows that workflow on the phone: its steps and what waits, not only the conversation', async () => {
+    const onOpenRun = vi.fn();
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/phone/workflow-runs?runId=wf-ph-1') {
+        return json({ ok: true, runId: 'wf-ph-1', workflow: 'tidy', status: 'stopped', steps: [{ id: 'write-a', state: 'waiting' }, { id: 'write-b', state: 'done' }], approvals: ['write-a'] });
+      }
+      return json(WAITING);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const base = { home: null, onClose: () => undefined, onDecide: () => undefined, onOpenRun, onOpenTic: () => undefined, onOpenReview: () => undefined, onOpenReports: () => undefined };
+    await act(async () => root!.render(<NeedsYouSheet {...base} />));
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    const open = [...host.querySelectorAll<HTMLButtonElement>('button')].find((candidate) => candidate.textContent === 'Open');
+    expect(open).toBeDefined();
+    await act(async () => open!.click());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    expect((fetchMock.mock.calls as unknown as Array<[string]>).some(([url]) => url === '/api/phone/workflow-runs?runId=wf-ph-1')).toBe(true);
+    const sheet = host.querySelector('[aria-label="Workflow /tidy"]');
+    expect(sheet).not.toBeNull();
+    expect(sheet!.textContent).toContain('Write a');
+    expect(sheet!.textContent).toContain('Waiting for your OK');
+    expect(sheet!.textContent).toContain('Done');
+    expect(onOpenRun).not.toHaveBeenCalled();
+  });
 });

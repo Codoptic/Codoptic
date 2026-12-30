@@ -7,6 +7,7 @@ import { COULD_NOT_DISMISS, COULD_NOT_LOAD, COULD_NOT_SEND, EMPTY_NOTE, GONE, GR
 import type { NeedItem, NeedsYouView } from '@/lib/needsYou/types';
 import type { HomeView, NeedView } from '@/lib/remote/types';
 import { useNow } from './parts';
+import { WorkflowSheet } from './WorkflowSheet';
 
 const EMPTY: NeedsYouView = { groups: { waiting: [], ready: [], wrong: [] }, count: 0, unreadable: [] };
 
@@ -47,6 +48,8 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const [failed, setFailed] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const focusAt = useRef<number | null>(null);
+  // A saved workflow run opened from its row: its steps, on the phone, with a way on to the conversation.
+  const [workflowRun, setWorkflowRun] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const res = await fetch('/api/phone/needs', { cache: 'no-store' }).catch(() => null);
@@ -84,6 +87,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const open = (item: NeedItem) => {
     // A private Tic chat has nothing to open on the phone: the line only says it waits on the Mac.
     if (item.kind === 'tic_private') return;
+    if (item.kind.startsWith('workflow_') && item.runId) return setWorkflowRun(item.runId);
     if (item.kind === 'tic_approval' || item.kind === 'tic_question') {
       onClose();
       return onOpenTic(item.ticId);
@@ -139,6 +143,7 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
   const empty = view !== null && list.count === 0;
 
   return (
+    <>
     <Dialog title="Needs you" description={view && !empty ? `${list.count} waiting for you` : undefined} onClose={onClose} width={560}>
       <div ref={rootRef} className="space-y-6">
         {view && view.unreadable.length > 0 && <p className="rounded-lg border border-warn/40 px-3 py-2 text-[13px] leading-5 text-ink-300">Could not read {view.unreadable.join(', ')} just now. The rest is shown.</p>}
@@ -172,5 +177,16 @@ export function NeedsYouSheet({ home, onClose, onDecide, onOpenRun, onOpenTic, o
         ))}
       </div>
     </Dialog>
+    {workflowRun && (
+      <WorkflowSheet
+        runId={workflowRun}
+        onClose={() => setWorkflowRun(null)}
+        onOpenConversation={() => {
+          onClose();
+          onOpenRun(workflowRun);
+        }}
+      />
+    )}
+    </>
   );
 }
