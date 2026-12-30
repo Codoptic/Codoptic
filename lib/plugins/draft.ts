@@ -24,3 +24,26 @@ export function takeAsk(target: AskTarget, store: Pick<Storage, 'getItem' | 'rem
     return null;
   }
 }
+
+/** The composer's words after a staged ask: an empty box takes the ask; a draft the person has is kept, and the ask goes on a new line after it. */
+export function draftWithAsk(existing: string, asked: string | null): string {
+  if (asked === null || asked === '') return existing;
+  if (existing.trim() === '') return asked;
+  return `${existing}${existing.endsWith('\n') ? '' : '\n'}${asked}`;
+}
+
+/** Focuses the editable box in root (or root itself) with the caret after its last character. Nothing is sent. False when there is no box. */
+export function focusAtEnd(root: Element | null | undefined): boolean {
+  if (!root || typeof window === 'undefined') return false;
+  const box = root.matches('[contenteditable="true"]') ? root : root.querySelector<HTMLElement>('[contenteditable="true"]');
+  if (!box) return false;
+  box.focus();
+  const selection = window.getSelection();
+  if (!selection) return false;
+  const range = document.createRange();
+  range.selectNodeContents(box);
+  range.collapse(false);
+  selection.removeAllRanges();
+  selection.addRange(range);
+  return true;
+}
