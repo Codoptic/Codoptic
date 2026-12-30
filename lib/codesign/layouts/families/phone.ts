@@ -63,8 +63,8 @@ export const PHONE_LAYOUTS = [
     slots: [
       { kind: 'picture', name: 'picture', required: false, hint: 'An optional picture across the top. Give it alt text.' },
       { kind: 'text', name: 'title', required: true, hint: 'The name of the thing, up to 30 characters.', max: 30, role: 'heading' },
-      { kind: 'figure', name: 'figure', required: true, hint: 'One figure: value up to 8 characters, label up to 36.', max: 8, labelMax: 36 },
-      { kind: 'text', name: 'body', required: false, hint: 'A short description, up to 200 characters.', max: 200, role: 'body' },
+      { kind: 'figure', name: 'figure', required: true, hint: 'One figure: value up to 6 characters, label up to 30.', max: 6, labelMax: 30 },
+      { kind: 'text', name: 'body', required: false, hint: 'A short description, up to 140 characters.', max: 140, role: 'body' },
       { kind: 'text', name: 'cta', required: false, hint: 'The button, up to 20 characters.', max: 20 },
     ],
     build(c) {

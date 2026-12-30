@@ -48,14 +48,12 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'note', required: false, hint: 'How the figures were made, up to 240 characters.', max: 240, role: 'small' },
     ],
     build(c) {
-      const chart = c.chart('chart', { id: 'chart', width: 420, height: 300, colours: [colour('chart-1')] });
+      const chart = c.chart('chart', { id: 'chart', width: 682, height: 250, colours: [colour('chart-1')] });
       const table = c.table('table', { id: 'table' });
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'heading'), bar('rule', '48px', c.theme.weight.heavy), c.text('highlight', 'lead')], 12),
-        line('figures', [
-          col('chart-col', [chart], 10, { flex: '0 0 420px' }),
-          col('table-col', [table], 12, { flex: '1 1 0', 'min-width': '0' }),
-        ], c.size.gutter, { 'align-items': 'flex-start', flex: '1 1 auto' }),
+        col('chart-col', [chart], 10, { 'align-items': 'stretch' }),
+        col('table-col', [table], 12, { 'min-width': '0' }),
         footer('foot', c.text('note', 'small', { colour: colour('muted') }), undefined),
       ], { justify: 'flex-start', gap: c.size.gutter * 1.5 });
     },
