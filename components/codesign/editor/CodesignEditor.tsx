@@ -27,6 +27,7 @@ import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuF
 import { InsertMenu } from '../insert/InsertMenu';
 import { useInserts } from '../insert/useInserts';
 import { IconPicker } from '../insert/IconPicker';
+import { InsertEditor } from '../insert/InsertEditor';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
@@ -605,7 +606,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: () => undefined, table: () => undefined })} /></span>
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: inserts.placeChart, table: () => undefined })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -663,6 +664,9 @@ export function CodesignEditor({ id }: { id: string }) {
           <IconButton label={chosen.some((b) => !b.locked) ? 'Lock' : 'Unlock'} icon={chosen.some((b) => !b.locked) ? Lock : Unlock} onClick={toggleLock} />
           <IconButton label="Delete" shortcut="Delete" icon={Trash2} onClick={deleteSelected} />
         </div>
+      ) : null}
+      {elBoard && elIds.length === 1 && findElement(elBoard.root, elIds[0]!) ? (
+        <InsertEditor key={elIds[0]} board={elBoard} element={findElement(elBoard.root, elIds[0]!)!} act={act} />
       ) : null}
       {notice ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">

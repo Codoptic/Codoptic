@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest';
+import { chartElement, chartSpecOf, parseValue, sampleChart, type ChartSpec } from './chart';
+
+const bars: ChartSpec = { kind: 'bars', labels: ['Jan', 'Feb', 'Mar'], values: [12, 18, 9] };
+
+describe('parseValue', () => {
+  it('reads a number, with spaces round it', () => {
+    expect(parseValue('12')).toBe(12);
+    expect(parseValue(' 3.5 ')).toBe(3.5);
+    expect(parseValue('-4')).toBe(-4);
+  });
+
+  it('refuses what is not a finite number', () => {
+    expect(parseValue('')).toBeNull();
+    expect(parseValue('twelve')).toBeNull();
+    expect(parseValue('12%')).toBeNull();
+    expect(parseValue('Infinity')).toBeNull();
+  });
+});
+
+describe('sampleChart', () => {
+  it('starts each kind with four sample values, one per label', () => {
+    for (const kind of ['bars', 'line', 'donut'] as const) {
+      const spec = sampleChart(kind);
+      expect(spec.kind).toBe(kind);
+      expect(spec.labels).toHaveLength(4);
+      expect(spec.values).toHaveLength(4);
+    }
+  });
+});
+
+describe('chartElement and chartSpecOf', () => {
+  it('draws a bar chart that keeps its numbers, so the grid can be read back from the element', () => {
+    const el = chartElement('ch1', bars, { x: 40, y: 60 });
+    expect(el.tag).toBe('div');
+    expect(el.style).toMatchObject({ position: 'absolute', left: '40px', top: '60px' });
+    expect(chartSpecOf(el)).toEqual(bars);
+    expect(JSON.stringify(el)).toContain('data-chart');
+  });
+
+  it('draws a donut from its numbers too, and keeps the kind', () => {
+    const donut: ChartSpec = { kind: 'donut', labels: ['A', 'B'], values: [3, 1] };
+    const el = chartElement('ch2', donut, { x: 0, y: 0 });
+    expect(chartSpecOf(el)).toEqual(donut);
+    expect(el.children.length).toBeGreaterThan(0);
+  });
+
+  it('reads nothing from an element that is not a chart, or whose numbers are damaged', () => {
+    expect(chartSpecOf({})).toBeNull();
+    const broken = { id: 'y', tag: 'div' as const, style: {}, attrs: { 'data-chart': '{not json' }, children: [] };
+    expect(chartSpecOf(broken)).toBeNull();
+    const short = { id: 'z', tag: 'div' as const, style: {}, attrs: { 'data-chart': JSON.stringify({ kind: 'bars', labels: ['a', 'b'], values: [1] }) }, children: [] };
+    expect(chartSpecOf(short)).toBeNull();
+  });
+});

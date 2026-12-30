@@ -5,6 +5,7 @@ import type { Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
 import { insertPoint } from '../editor/insertElement';
 import { iconElement } from './icons';
+import { chartElement, sampleChart, type ChartKind } from './chart';
 import { altFromName, checkPictureFile, pictureElement, pictureSize, targetBoard } from './picture';
 import { naturalSize, newAssetId, sendPicture } from './pictureUpload';
 import { screenToWorld, type View } from '../canvas/viewport';
@@ -69,26 +70,39 @@ export function useInserts(ctx: InsertContext) {
     c.announce('Added a picture');
   }, []);
 
-  /** Puts an icon at the middle of the view, on the board there. */
-  const placeIcon = useCallback((name: string) => {
-    setIconsOpen(false);
+  /**
+   * Puts one element made by `build` at the middle of the view, on the board there, and selects it. One History step. Says
+   * what was added in the live line, or why it could not be added.
+   */
+  const placeAtView = useCallback((label: string, size: { w: number; h: number }, build: (id: string, at: { x: number; y: number }) => DesignElement) => {
     const c = latest.current;
     if (!c.design || !c.page) return;
     const boards = c.design.boards.filter((b) => b.page === c.page);
     const centre = screenToWorld(c.view, { x: c.size.w / 2, y: c.size.h / 2 });
     const board = targetBoard(boards, centre, centre);
     if (!board) {
-      const words = 'Move the view over a board first, then add the icon.';
+      const words = `Move the view over a board first, then add ${label}.`;
       setNote(words);
       c.announce(words);
       return;
     }
-    const at = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, { w: 48, h: 48 });
+    const at = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
     const id = newRequestId().slice(0, 12);
-    c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: iconElement(id, name, at) }], `Added the ${name} icon`);
+    c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at) }], `Added ${label}`);
     c.select(board.id, id);
     setNote(null);
   }, []);
+
+  /** Puts an icon at the middle of the view. */
+  const placeIcon = useCallback((name: string) => {
+    setIconsOpen(false);
+    placeAtView(`the ${name} icon`, { w: 48, h: 48 }, (id, at) => iconElement(id, name, at));
+  }, [placeAtView]);
+
+  /** Puts a chart of a kind, with sample numbers to type over, at the middle of the view. */
+  const placeChart = useCallback((kind: ChartKind) => {
+    placeAtView(kind === 'donut' ? 'a donut chart' : kind === 'line' ? 'a line chart' : 'a bar chart', { w: 432, h: 240 }, (id, at) => chartElement(id, sampleChart(kind), at));
+  }, [placeAtView]);
 
   /** The Picture item: opens the file chooser for one picture. */
   const choosePicture = useCallback(() => {
@@ -131,5 +145,5 @@ export function useInserts(ctx: InsertContext) {
     },
   };
 
-  return { note, clearNote: () => setNote(null), choosePicture, openIcons: () => setIconsOpen(true), iconsOpen, closeIcons: () => setIconsOpen(false), placeIcon, dropProps };
+  return { note, clearNote: () => setNote(null), choosePicture, openIcons: () => setIconsOpen(true), iconsOpen, closeIcons: () => setIconsOpen(false), placeIcon, placeChart, dropProps };
 }

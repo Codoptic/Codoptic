@@ -1,0 +1,96 @@
+/**
+ * Charts on a board: bars, a line or a donut, drawn from numbers by the layouts' own chart code, and kept as numbers on the
+ * element so the grid can be read and typed into. Pure, so the rules are tested without a browser.
+ */
+import { trendChart } from '@/lib/codesign/layouts/chart-web';
+import { el, group, px, words, colour } from '@/lib/codesign/layouts/build';
+import { SCALES, SIZES } from '@/lib/codesign/layouts/scale';
+import { THEMES } from '@/lib/codesign/layouts/themes';
+import type { ChartData } from '@/lib/codesign/layouts/types';
+import type { DesignElement } from '@/lib/codesign/types';
+
+export type ChartKind = 'bars' | 'line' | 'donut';
+export interface ChartSpec {
+  kind: ChartKind;
+  labels: string[];
+  values: number[];
+}
+
+/** The most points a chart holds: more would not read at this size. */
+export const MAX_POINTS = 12;
+const KINDS: ChartKind[] = ['bars', 'line', 'donut'];
+
+/** A number typed into a grid cell, or null when it is not one. */
+export function parseValue(text: string): number | null {
+  const t = text.trim();
+  if (t === '') return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Sample numbers for a new chart of a kind, so it shows something at once. */
+export function sampleChart(kind: ChartKind): ChartSpec {
+  return { kind, labels: ['Jan', 'Feb', 'Mar', 'Apr'], values: [12, 18, 9, 22] };
+}
+
+const ATTR = 'data-chart';
+
+/** The chart's numbers from the element, or null when the element is not a chart or its numbers are damaged. */
+export function chartSpecOf(element: Pick<DesignElement, 'attrs'>): ChartSpec | null {
+  const raw = element.attrs?.[ATTR];
+  if (!raw) return null;
+  try {
+    const body = JSON.parse(raw) as Partial<ChartSpec>;
+    if (!body || !KINDS.includes(body.kind as ChartKind)) return null;
+    if (!Array.isArray(body.labels) || !Array.isArray(body.values)) return null;
+    if (body.labels.length !== body.values.length || body.values.length === 0 || body.values.length > MAX_POINTS) return null;
+    if (!body.values.every((v) => typeof v === 'number' && Number.isFinite(v))) return null;
+    return { kind: body.kind as ChartKind, labels: body.labels.map(String), values: body.values };
+  } catch {
+    return null;
+  }
+}
+
+const THEME = THEMES[0]!;
+const SIZE = SIZES.web;
+const W = 360;
+const H = 200;
+
+/** A donut: one arc per value, in the chart colours in turn. Its labels and values sit beside it. */
+function donut(id: string, spec: ChartSpec): DesignElement {
+  const scale = SCALES[SIZE.scale];
+  const total = spec.values.reduce((sum, v) => sum + Math.max(0, v), 0);
+  const r = 70;
+  const circ = 2 * Math.PI * r;
+  let offset = 0;
+  const arcs = spec.values.map((v, i) => {
+    const len = total > 0 ? (Math.max(0, v) / total) * circ : 0;
+    const arc = el(`${id}-arc-${i}`, 'circle', { fill: 'none', stroke: colour(`chart-${(i % 6) + 1}`), 'stroke-width': '28' }, [], {
+      cx: '100', cy: '100', r: String(r), 'stroke-dasharray': `${len.toFixed(2)} ${circ.toFixed(2)}`, 'stroke-dashoffset': (-offset).toFixed(2),
+    });
+    offset += len;
+    return arc;
+  });
+  const ring = el(`${id}-ring`, 'svg', { width: px(200), height: px(200), 'flex-shrink': '0' }, [el(`${id}-turn`, 'g', { transform: 'rotate(-90 100 100)' }, arcs)], { viewBox: '0 0 200 200' });
+  const legend = group(`${id}-legend`, { display: 'flex', 'flex-direction': 'column', gap: px(6) },
+    spec.labels.map((label, i) => words(`${id}-key-${i}`, 'small', `${label}: ${spec.values[i]}`, THEME, scale, 0, { colour: colour('ink') })));
+  return group(`${id}-body`, { display: 'flex', 'flex-direction': 'row', gap: px(20), 'align-items': 'center' }, [ring, legend])!;
+}
+
+/** The drawn chart for a spec: the layouts' bar and line chart, or a donut. */
+function drawn(id: string, spec: ChartSpec): DesignElement {
+  if (spec.kind === 'donut') return donut(id, spec);
+  const data: ChartData = { kind: spec.kind, labels: spec.labels, values: spec.values };
+  return trendChart(id, data, THEME, SIZE, { width: W, height: H });
+}
+
+/** A chart element at `at`: its drawing, with its numbers kept on it. */
+export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: number }): DesignElement {
+  return {
+    id,
+    tag: 'div',
+    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, 'max-width': '100%' },
+    attrs: { [ATTR]: JSON.stringify(spec) },
+    children: [drawn(`${id}-c`, spec)],
+  };
+}
