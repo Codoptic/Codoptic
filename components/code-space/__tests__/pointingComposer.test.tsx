@@ -111,9 +111,23 @@ describe('the picker ends with the composer', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     try {
+      sessionStorage.setItem('codoptic.pointing', '1');
       mount(<Harness sessionId="s2" />);
       await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
-      expect(sent(fetchMock)).toContainEqual({ do: 'stop' });
+      expect(sent(fetchMock)).toEqual([{ do: 'stop' }]);
+      expect(sessionStorage.getItem('codoptic.pointing')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('asks the server nothing on a page that was not pointing', async () => {
+    const fetchMock = vi.fn(async () => reply({}));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      mount(<Harness sessionId="s3" />);
+      await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect(fetchMock).not.toHaveBeenCalled();
     } finally {
       vi.unstubAllGlobals();
     }

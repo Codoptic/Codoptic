@@ -30,13 +30,17 @@ const hostOf = (url: string) => {
   try { return new URL(url).host; } catch { return ''; }
 };
 
+/** The bridge words its message for the agent, so a missing browser is said again here for the person who pressed the button. */
+const whyNoBrowser = (error: unknown): string =>
+  error instanceof BrowserError && error.code !== 'notConnected' ? error.message : 'Your browser is not connected to Codoptic. Open it, or connect it in Settings, Browsers.';
+
 /** The shared tabs, the local preview first. Says why there are none, in words for the screen. */
 export async function pointedTabs(): Promise<PointedTabs> {
   let driver: BrowserDriver;
   try {
     driver = pickDriver();
   } catch (error) {
-    return { status: 'notConnected', message: error instanceof BrowserError ? error.message : 'No browser is connected to Codoptic.' };
+    return { status: 'notConnected', message: whyNoBrowser(error) };
   }
   if (!driver.onTab || driver.browser === 'safari') return { status: 'unsupported', message: 'Safari cannot point at a page. Use Chrome, Edge or Brave.' };
   if (!atLeast(linkStatus(driver.browser).extension, POINTING_EXTENSION)) {
@@ -61,7 +65,7 @@ export async function openPreview(root: string): Promise<{ ok: true; tabId: numb
   try {
     driver = pickDriver();
   } catch (error) {
-    return { error: error instanceof BrowserError ? error.message : 'No browser is connected to Codoptic.' };
+    return { error: whyNoBrowser(error) };
   }
   if (!driver.onTab || driver.browser === 'safari') return { error: 'Safari cannot point at a page. Use Chrome, Edge or Brave.' };
   if (!atLeast(linkStatus(driver.browser).extension, POINTING_EXTENSION)) return { error: 'The Codoptic extension in your browser is older than this Codoptic. Open the browser\'s extensions page, find Codoptic and press its reload button, then try again.' };

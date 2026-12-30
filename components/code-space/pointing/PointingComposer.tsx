@@ -15,6 +15,18 @@ const TAKE_EVERY_MS = 600;
 /** How long the notice about a frame from another site stays, when the person does not point again first. */
 export const FRAME_NOTICE_MS = 4000;
 
+/** Set while this page points, so a reload knows there is a picker to end, and an ordinary page asks the server nothing. */
+const POINTING_KEY = 'codoptic.pointing';
+const markPointing = (on: boolean) => {
+  try {
+    if (on) sessionStorage.setItem(POINTING_KEY, '1');
+    else sessionStorage.removeItem(POINTING_KEY);
+  } catch { /* Without the store, the picker still ends with Escape. */ }
+};
+const wasPointing = () => {
+  try { return sessionStorage.getItem(POINTING_KEY) === '1'; } catch { return false; }
+};
+
 /** The shared tabs, or why there are none (the server's answer to "tabs"). */
 type TabsReply = { status: string; tabs?: Array<{ tabId: number; local: boolean; host: string }>; message?: string };
 
@@ -64,15 +76,19 @@ export function usePointingDraft(sessionId: string | undefined, projectRoot?: st
 
   // A reload of this page leaves the picker running with nobody to take its picks: it is ended here. Leaving the composer ends it too.
   const pointingNow = useRef(false);
-  useEffect(() => { pointingNow.current = pointing; }, [pointing]);
   useEffect(() => {
-    void post<{ active?: boolean }>({ do: 'take', cursor: 0 }).then((taken) => {
-      if (taken.active) void post({ do: 'stop' }).catch(() => undefined);
-    }).catch(() => undefined);
+    if (wasPointing()) void post({ do: 'stop' }).catch(() => undefined);
+    markPointing(false);
     return () => {
-      if (pointingNow.current) void post({ do: 'stop' }).catch(() => undefined);
+      if (!pointingNow.current) return;
+      markPointing(false);
+      void post({ do: 'stop' }).catch(() => undefined);
     };
   }, []);
+  useEffect(() => {
+    if (pointing !== pointingNow.current) markPointing(pointing);
+    pointingNow.current = pointing;
+  }, [pointing]);
 
   useEffect(() => {
     if (!pointing) return;

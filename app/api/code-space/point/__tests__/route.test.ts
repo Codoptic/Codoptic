@@ -6,7 +6,6 @@
  */
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { NextRequest } from 'next/server';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,7 +42,8 @@ const TAB = { tabId: 7, url: 'http://localhost:5173/settings?x=1', title: 'Previ
 beforeAll(() => {
   savedToken = process.env.CODOPTIC_API_TOKEN;
   savedFile = process.env.CODOPTIC_API_TOKEN_FILE;
-  dir = mkdtempSync(path.join(os.tmpdir(), 'codoptic-point-route-'));
+  // Inside the project, as the neighbouring tests do: the path guard refuses the Mac's own temporary folder.
+  dir = mkdtempSync(path.join(process.cwd(), '.tmp-point-route-'));
   process.env.CODOPTIC_API_TOKEN = PINNED;
   process.env.CODOPTIC_API_TOKEN_FILE = path.join(dir, 'api-token');
 });
