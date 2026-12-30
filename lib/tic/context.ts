@@ -99,6 +99,8 @@ export interface PromptParts {
   tic: TicProfile;
   now: Date;
   memory: readonly MemoryItem[];
+  /** Remembered facts left out of `memory` for the budget. Tic is told to read them with list_memory. */
+  memoryMore?: number;
   tasks: readonly Task[];
   /** Open tasks noted from outside words, left out of this list. */
   heldTasks?: number;
@@ -113,7 +115,7 @@ export interface PromptParts {
   briefPreferences?: readonly string[];
 }
 
-export function systemPrompt({ tic, now, memory, tasks, heldTasks, earlier, feedback, briefPreferences }: PromptParts): string {
+export function systemPrompt({ tic, now, memory, memoryMore, tasks, heldTasks, earlier, feedback, briefPreferences }: PromptParts): string {
   const open = tasks.filter((task) => task.status !== 'done');
   return [
     `You are ${tic.name}, the person's personal assistant, part of Codoptic on their Mac. It is ${now.toLocaleString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit' })} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).`,
@@ -138,6 +140,7 @@ export function systemPrompt({ tic, now, memory, tasks, heldTasks, earlier, feed
       : '',
     earlier?.gap ? 'Some older messages from this conversation are not in view. If the person refers to something you cannot see, use search_history before you say you do not know it.' : '',
     memory.length ? `What you remember about the person:\n${memory.map((item) => `- ${item.text}`).join('\n')}` : '',
+    memoryMore ? `${memoryMore} more ${memoryMore === 1 ? 'memory is' : 'memories are'} remembered but not shown here. Call list_memory to read them before you say you do not know something about the person.` : '',
     open.length ? `Open tasks:\n${open.map((task) => `- [${task.id}] ${task.title}${task.status === 'needs_you' ? ' (waiting on the person)' : ''}`).join('\n')}` : '',
     heldTasks ? `There ${heldTasks === 1 ? 'is 1 more open task' : `are ${heldTasks} more open tasks`} noted from mail, messages or pages. Call list_tasks to read ${heldTasks === 1 ? 'it' : 'them'}.` : '',
   ].filter(Boolean).join('\n\n');

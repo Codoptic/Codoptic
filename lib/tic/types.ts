@@ -102,6 +102,8 @@ export interface LearnedFact {
   from: string[];
   /** The person's answer. Unset while it waits for them, which leaves it in use. */
   decided?: 'kept' | 'forgotten';
+  /** The older fact this one replaced, shown as "Replaced: …". */
+  replaced?: string;
 }
 
 /** A good or bad mark on one of Tic's replies. The reason is the person's own words, given only with a bad mark. */
@@ -165,6 +167,18 @@ export interface MemoryItem {
   origin: 'you' | 'tic' | 'outside';
   /** Learned from the person's mail, messages or files, so it only goes to a model on this Mac. */
   private?: boolean;
+  /** Set when a newer fact about the same thing took its place: the old fact is kept as history, out of the prompt. Holds the newer item's id. */
+  replacedBy?: string;
+  /** Saved because the person asked Tic to remember it, so a learned fact never replaces it. */
+  typed?: boolean;
+}
+
+/** A learned fact that took the place of an older one, as the undo needs it. */
+export interface Replacement {
+  oldId: string;
+  oldText: string;
+  newId: string;
+  newText: string;
 }
 
 /** Most memories Tic keeps. */

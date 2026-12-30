@@ -8,6 +8,7 @@ import { grantCheckFor, runCountingSend } from './agents/grantRun';
 import { agentToolLimit } from './agents/toolLimit';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
+import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
 import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
@@ -206,7 +207,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const state = await readState(ticId);
     // Memory and tasks that came from private things go only where private things may go.
     // Memories from outside wait for the person to confirm them, so they are not put in the prompt.
-    const memory = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private));
+    // Facts that were replaced stay as history only. What is shown is chosen for the person's latest message (see memoryPick.ts).
+    const kept = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private) && !item.replacedBy);
+    const picked = pickMemory(kept, window.findLast((entry) => entry.role === 'you')?.text ?? '');
     // A task noted from outside words is listed only once such words are in the conversation; until then it is a count.
     const shown = state.tasks.filter((task) => facts.private || !task.private);
     const tasks = shown.filter((task) => facts.untrusted || !task.outside);
@@ -225,7 +228,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory: picked.shown, memoryMore: picked.left, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
