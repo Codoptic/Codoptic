@@ -277,6 +277,36 @@ function packed(lines: string[], max: number): string {
   return out;
 }
 
+/** A page whose only content is speaker notes: no words, figures or pictures, just notes. */
+const isNotesOnly = (page: Page): boolean =>
+  page.blocks.every((b) => (b.type === 'text' && !b.text.trim()) || (b.type === 'heading' && !b.text.trim())) && Boolean(page.notes?.trim());
+
+/**
+ * Removes the pages that hold only speaker notes, so they do not become empty slides. Their notes (and their title, unless it is
+ * just "Notes") are added to the notes of the slide before them; a notes-only page with no slide before it goes to the slide after it.
+ */
+export function foldNotePages(pages: Page[]): Page[] {
+  const out: Page[] = [];
+  let carry: string[] = [];
+  for (const page of pages) {
+    if (isNotesOnly(page)) {
+      const title = page.title?.trim();
+      const words = [...(title && title.toLowerCase() !== 'notes' ? [title] : []), page.notes!.trim()];
+      const previous = out.at(-1);
+      if (previous) previous.notes = [previous.notes, ...words].filter(Boolean).join('\n');
+      else carry = [...carry, ...words];
+      continue;
+    }
+    const kept: Page = { ...page };
+    if (carry.length) {
+      kept.notes = [...carry, page.notes ?? ''].filter(Boolean).join('\n');
+      carry = [];
+    }
+    out.push(kept);
+  }
+  return out;
+}
+
 /** The candidates with any layout the slide before already uses moved to the back, so neighbouring slides differ when another layout fits. */
 export function avoidRepeat<T extends { layout: string }>(plans: T[], previous: string | undefined): T[] {
   if (!previous) return plans;
@@ -355,7 +385,7 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
 }
 
 async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, attempt: number): Promise<CodesignSlides | { ok: false; errors: string[] }> {
-  const pages = doc.pages ?? [];
+  const pages = foldNotePages(doc.pages ?? []);
   if (pages.length === 0) return { ok: false, errors: ['there are no pages to draw'] };
   const poster = doc.kind === 'poster';
   const size: SizeKey = poster ? 'poster' : 'slide';
