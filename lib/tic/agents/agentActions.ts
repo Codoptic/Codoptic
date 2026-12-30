@@ -5,6 +5,7 @@
 import { listTics, saveTic } from '../store';
 import { putAgent, dropAgent } from './agentRoutine';
 import { importAgent, type ImportReview } from './shareAgent';
+import { keepVersion, readVersion } from './agentStore';
 import { loadGrants, revokeGrant, saveGrants } from './grants';
 
 export async function setAgentPaused(ticId: string, paused: boolean): Promise<void> {
@@ -16,6 +17,23 @@ export async function setAgentPaused(ticId: string, paused: boolean): Promise<vo
   delete spec.routineId;
   delete spec.pausedReason;
   await putAgent(ticId, { ...(spec as Omit<NonNullable<typeof tic.agent>, 'paused' | 'routineId'>), paused });
+}
+
+/**
+ * Puts an earlier version back. The current version is kept first, so this can be undone the same way. The restored agent
+ * starts paused. Its instructions differ from the agreed ones, so any agreement is ended by the change, as for any change.
+ */
+export async function restoreAgentVersion(ticId: string, version: number): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const tic = (await listTics()).find((item) => item.id === ticId);
+  if (!tic?.agent) return { ok: false, reason: 'That Tic has no agent.' };
+  const earlier = await readVersion(ticId, tic.name, version);
+  if (!earlier) return { ok: false, reason: `Version ${version} is not kept any more.` };
+  const current = { name: tic.name, ...tic.agent };
+  delete (current as { paused?: boolean }).paused;
+  await keepVersion(ticId, current as Parameters<typeof keepVersion>[1]);
+  const { name: _name, ...restored } = earlier;
+  await putAgent(ticId, { ...restored, version: tic.agent.version + 1, paused: true });
+  return { ok: true };
 }
 
 /** Takes every agreed send back at once. Nothing is sent under the agreement after this. */

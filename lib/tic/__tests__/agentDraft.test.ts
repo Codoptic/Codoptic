@@ -29,7 +29,7 @@ describe('making an agent by talking', () => {
     expect(draft.source).toBe('model');
     expect(draft.agent.name).toBe('Invoice totals');
     expect(draft.questions).toHaveLength(2);
-    expect(describeAgent(draft.agent, CONNECTED).cannotYet).toEqual(['sheets.write is not connected yet']);
+    expect(describeAgent(draft.agent, CONNECTED).cannotYet).toEqual(['Sheets write is not connected yet']);
   });
 
   it('gives a plain draft when the model answer breaks a rule, and never adds powers the answer did not clearly ask for', async () => {

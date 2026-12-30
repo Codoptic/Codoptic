@@ -53,7 +53,7 @@ describe('the Agents screen: pause, take back, import with review, and the cards
   it('the card shows the plain summary, the agreement, what it needs, and an export with no recipients', async () => {
     const [card] = (await allAgentCards(['gmail_send'])).filter((item) => item.ticId === ticId);
     expect(card?.summary.does).toMatch(/weekly numbers/);
-    expect(card?.when).toBe('weekdays 08:30');
+    expect(card?.when).toBe('Weekdays at 8:30 am');
     expect(card?.agreement).toBeNull();
     expect(card?.needs).toEqual(expect.arrayContaining(['Agree its sends to let it email anyone']));
     expect(card?.file).not.toContain('sam@example.com');

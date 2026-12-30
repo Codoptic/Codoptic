@@ -6,6 +6,8 @@ import path from 'node:path';
  */
 import { listRoutines } from '../routines';
 import { routineIdsOf } from './agentRoutine';
+import { readVersion } from './agentStore';
+import { startWords } from './words';
 import { listTics, ticFolder } from '../store';
 import type { TicProfile } from '../types';
 import type { AgentFile } from './agentFile';
@@ -33,8 +35,8 @@ export interface AgentCard {
   log: Array<Pick<GrantEntry, 'at' | 'to' | 'ref' | 'status' | 'undo'>>;
   /** The agent's file, for export. Contains no grant and no recipient list other than what it asks for. */
   file: string;
-  /** Earlier versions kept under history, newest first. */
-  versions: number[];
+  /** Earlier versions kept under history, newest first, each with what it did in plain words. */
+  versions: Array<{ version: number; does: string }>;
 }
 
 export async function agentCardsOf(tics: TicProfile[], connected: readonly string[], now = Date.now()): Promise<AgentCard[]> {
@@ -58,14 +60,14 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       paused: spec.paused === true,
       ...(spec.pausedReason ? { pausedReason: spec.pausedReason } : {}),
       summary: describeAgent(agent, connected),
-      when: agent.starts.filter((start) => start !== 'asked').join('; ') || 'Only when you ask',
+      when: agent.starts.filter((start) => start !== 'asked').map(startWords).join('; ') || 'Only when you ask',
       routineIds: owned.map((item) => item.id),
       nextRunAt: nextAt,
       agreement: grant ? { recipients: grant.recipients, dailyCap: grant.dailyCap, usedToday: grant.days[today] ?? 0, endsAt: grant.endsAt } : null,
       needs,
       log: (grant?.log ?? []).slice(-10).reverse().map((entry) => ({ at: entry.at, to: entry.to, ref: entry.ref, status: entry.status, undo: entry.undo })),
       file: exportAgent(agent).text,
-      versions: await versionsOf(tic.id, tic.name),
+      versions: await Promise.all((await versionsOf(tic.id, tic.name)).map(async (version) => ({ version, does: (await readVersion(tic.id, tic.name, version))?.purpose ?? 'Could not be read.' }))),
     });
   }
   return cards;

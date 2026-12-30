@@ -6,6 +6,7 @@
  * sentence in its words is flagged, so a line planted in a shared file is shown to the person and never acted on.
  */
 import { type AgentFile, parseAgentFile, renderAgentFile } from './agentFile';
+import { startWords, toolWords } from './words';
 
 const SECRET = /\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abpr]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|[A-Za-z0-9+/_-]{40,})\b/g;
 const ADDRESS = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
@@ -93,13 +94,13 @@ export interface PlainSummary {
 
 export function describeAgent(agent: AgentFile, connected: readonly string[]): PlainSummary {
   const starts = agent.starts.filter((start) => start !== 'asked');
-  const when = starts.length ? starts.join('; ') : 'Only when you ask';
+  const when = starts.length ? starts.map(startWords).join('; ') : 'Only when you ask';
   const touches = [
-    ...agent.tools.filter((tool) => connected.includes(tool)).map((tool) => `Can use ${tool}`),
+    ...agent.tools.filter((tool) => connected.includes(tool)).map((tool) => `Can use: ${toolWords(tool)}`),
     ...(agent.sendsTo.length ? [`Asks to send to ${agent.sendsTo.join(', ')}`] : []),
     ...(agent.limits.sendsPerDay > 0 ? [`At most ${agent.limits.sendsPerDay} message${agent.limits.sendsPerDay === 1 ? '' : 's'} a day, once agreed`] : ['Sends nothing']),
   ];
   const never = ['Buys anything or spends money', 'Deletes things for good', 'Sends to anyone you have not agreed to', 'Changes its own instructions or tools'];
-  const cannotYet = agent.tools.filter((tool) => !connected.includes(tool)).map((tool) => `${tool} is not connected yet`);
+  const cannotYet = agent.tools.filter((tool) => !connected.includes(tool)).map((tool) => `${toolWords(tool)} is not connected yet`);
   return { does: agent.purpose, when, touches, never, cannotYet };
 }

@@ -78,9 +78,9 @@ describe('import', () => {
 describe('plain words', () => {
   it('says what it does, when, what it touches, what it never does, and what is not connected', () => {
     const summary = describeAgent(sample(), ['mail.read']);
-    expect(summary.when).toBe('weekdays 09:00');
-    expect(summary.touches).toEqual(expect.arrayContaining(['Can use mail.read', 'Asks to send to sam@example.com']));
-    expect(summary.cannotYet).toEqual(['sheets.write is not connected yet']);
+    expect(summary.when).toBe('Weekdays at 9:00 am');
+    expect(summary.touches).toEqual(expect.arrayContaining(['Can use: Mail read', 'Asks to send to sam@example.com']));
+    expect(summary.cannotYet).toEqual(['Sheets write is not connected yet']);
     expect(summary.never).toEqual(expect.arrayContaining(['Buys anything or spends money']));
   });
 });

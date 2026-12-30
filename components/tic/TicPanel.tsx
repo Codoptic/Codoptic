@@ -31,6 +31,8 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
 export interface TicPanelProps {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
+  /** Puts text in Tic's message box for the person to finish. Nothing is sent. */
+  onWrite?: (text: string) => void;
   onClose: () => void;
   view: TicView;
   /** The run going on now, as the screen follows it. */
@@ -47,7 +49,7 @@ export interface TicPanelProps {
 }
 
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
-export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow }: TicPanelProps) {
+export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow }: TicPanelProps) {
   const tic = view.tic;
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
@@ -64,7 +66,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         <UndoNotice undo={view.memoryUndo} onUndo={(token) => void act({ do: 'memory.undo', tic: tic.id, token })} />
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
-        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} live={live} act={act} />}
+        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}

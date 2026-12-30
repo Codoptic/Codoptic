@@ -1,7 +1,7 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
-import { importAgentFile, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
+import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
 import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
@@ -68,6 +68,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('agent.takeBack'), tic: id }).strict(),
   z.object({ do: z.literal('agent.import'), tic: id, text: z.string().min(1).max(64_000), acknowledged: z.boolean() }).strict(),
   z.object({ do: z.literal('agent.remove'), tic: id }).strict(),
+  z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
@@ -147,6 +148,10 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         return imported.ok ? { ok: true } : { ok: false, error: imported.reason };
       }
       case 'agent.remove': await dropAgent(action.tic); return { ok: true };
+      case 'agent.restore': {
+        const restored = await restoreAgentVersion(action.tic, action.version);
+        return restored.ok ? { ok: true } : { ok: false, error: restored.reason };
+      }
       case 'brief.preferences.clear': await clearBriefPreferences(action.tic, action.id); return { ok: true };
       case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
       case 'skill.draft': {

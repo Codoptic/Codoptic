@@ -1,10 +1,11 @@
 'use client';
 
-import { ArrowLeft, Download, Pause, Play, Upload } from 'lucide-react';
+import { ArrowLeft, Download, Pause, Play, Plus, Upload } from 'lucide-react';
 import { useState } from 'react';
 import { Button, IconButton } from '@/components/ui';
 import { importAgent } from '@/lib/tic/agents/shareAgent';
 import type { AgentCard } from '@/lib/tic/agents/agentView';
+import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
 
 export interface AgentsPanelProps {
@@ -13,6 +14,8 @@ export interface AgentsPanelProps {
   agents: AgentCard[];
   live: boolean;
   act: Act;
+  /** Puts text in the message box for the person to finish. Nothing is sent. */
+  onWrite: (text: string) => void;
 }
 
 const STATE_WORDS = { paused: 'Paused', needs: 'Needs you', ready: 'On' } as const;
@@ -32,17 +35,20 @@ const dateOf = (value: number) => new Date(value).toLocaleDateString('en-AU', { 
 const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { hour: 'numeric', minute: '2-digit' });
 
 /** The Agents list, one agent's page, and import with review. Every change is an action the server checks. */
-export function AgentsPanel({ ticId, agents, live, act }: AgentsPanelProps) {
+export function AgentsPanel({ ticId, agents, live, act, onWrite }: AgentsPanelProps) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const open = agents.find((agent) => agent.ticId === openId);
   if (importing) return <ImportAgent ticId={ticId} act={act} live={live} onDone={() => setImporting(false)} />;
-  if (open) return <AgentPage agent={open} live={live} act={act} onBack={() => setOpenId(null)} />;
+  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Heading id="agents-list">Agents</Heading>
-        <Button icon={Upload} className="min-h-11" disabled={!live} onClick={() => setImporting(true)}>Import an agent</Button>
+        <div className="flex flex-wrap gap-2">
+          <Button icon={Plus} tone="go" filled className="min-h-11" onClick={() => onWrite('Make me an agent that reads new invoices in my mail each morning and puts the totals in a sheet.')}>New agent</Button>
+          <Button icon={Upload} filled className="min-h-11" disabled={!live} onClick={() => setImporting(true)}>Import an agent</Button>
+        </div>
       </div>
       {agents.length === 0 ? (
         <EmptyNote>No agents yet. Try: “Make me an agent that sends the weekly numbers to these two people.”</EmptyNote>
@@ -69,7 +75,7 @@ export function AgentsPanel({ ticId, agents, live, act }: AgentsPanelProps) {
   );
 }
 
-function AgentPage({ agent, live, act, onBack }: { agent: AgentCard; live: boolean; act: Act; onBack: () => void }) {
+function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void }) {
   const [message, setMessage] = useState('');
   const run = async (action: Parameters<Act>[0], done: string) => {
     const reply = await act(action);
@@ -97,7 +103,7 @@ function AgentPage({ agent, live, act, onBack }: { agent: AgentCard; live: boole
         <ul className="list-disc space-y-1 pl-5 text-[14px] leading-6 text-ink-200">
           {agent.summary.touches.map((line) => <li key={line}>{line}</li>)}
         </ul>
-        <p className="text-[14px] leading-6 text-ink-300">Never: {agent.summary.never.join('; ')}.</p>
+        <p className="text-[14px] leading-6 text-ink-300">{neverSentence(agent.summary.never)}</p>
         {agent.summary.cannotYet.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
         {agent.needs.map((line) => <p key={line} className="text-[14px] leading-6 text-warn">{line}.</p>)}
       </section>
@@ -127,21 +133,31 @@ function AgentPage({ agent, live, act, onBack }: { agent: AgentCard; live: boole
         )}
       </section>
       {agent.versions.length > 0 && (
-        <p className="text-[14px] text-ink-300">Earlier versions kept: {agent.versions.map((version) => `v${version}`).join(', ')}.</p>
+        <section aria-labelledby="agent-versions" className="space-y-2">
+          <h4 id="agent-versions" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Earlier versions</h4>
+          <ul className="space-y-2">
+            {agent.versions.map((item) => (
+              <li key={item.version} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-ink-600 p-3">
+                <span className="min-w-0 text-[14px] leading-6 text-ink-200">Version {item.version}: {item.does}</span>
+                <Button filled className="min-h-11" disabled={!live} title="Put this version back. The current one is kept, and the agent starts paused." onClick={() => void run({ do: 'agent.restore', tic: agent.ticId, version: item.version }, `Version ${item.version} is back. It is paused until you resume it.`)}>Restore</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       <div className="flex flex-wrap gap-2">
-        <Button icon={agent.paused ? Play : Pause} className="min-h-11" disabled={!live} title={agent.paused ? 'Start it again on its schedule' : 'Stop its schedule and its sends'} onClick={() => void run({ do: 'agent.pause', tic: agent.ticId, paused: !agent.paused }, agent.paused ? 'Resumed.' : 'Paused. It will not run or send until you resume it.')}>
+        <Button icon={agent.paused ? Play : Pause} filled tone={agent.paused ? 'go' : 'plain'} className="min-h-11" disabled={!live} title={agent.paused ? 'Start it again on its schedule' : 'Stop its schedule and its sends'} onClick={() => void run({ do: 'agent.pause', tic: agent.ticId, paused: !agent.paused }, agent.paused ? 'Resumed.' : 'Paused. It will not run or send until you resume it.')}>
           {agent.paused ? 'Resume' : 'Pause'}
         </Button>
         {agent.routineIds.length > 0 && (
-          <Button className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
+          <Button filled className="min-h-11" disabled={!live} title="Run it now, as its schedule would" onClick={() => void runAll(agent.routineIds, agent.ticId, run)}>Run now</Button>
         )}
         {agent.agreement && (
-          <Button className="min-h-11" disabled={!live} title="Nothing is sent under the agreement after this" onClick={() => void run({ do: 'agent.takeBack', tic: agent.ticId }, 'The agreement is taken back. Its next send will ask.')}>Take back the agreement</Button>
+          <Button filled className="min-h-11" disabled={!live} title="Nothing is sent under the agreement after this" onClick={() => void run({ do: 'agent.takeBack', tic: agent.ticId }, 'The agreement is taken back. Its next send will ask.')}>Take back the agreement</Button>
         )}
-        <Button icon={Download} className="min-h-11" onClick={download}>Export</Button>
+        <Button icon={Download} filled className="min-h-11" onClick={download}>Export</Button>
+        <Button filled className="min-h-11" disabled={!live} title="Puts a change in the message box for you to finish. Nothing is sent." onClick={() => onWrite(`Change ${agent.name}: `)}>Change</Button>
       </div>
-      <p className="text-[13px] leading-5 text-ink-300">To change it, say “change {agent.name}: …” in chat. The earlier version is kept.</p>
       {message && <p role="status" className="text-[14px] text-ink-200">{message}</p>}
     </div>
   );
@@ -172,7 +188,7 @@ function ImportAgent({ ticId, act, live, onDone }: { ticId: string; act: Act; li
         <span className="text-[14px] text-ink-200">Paste the agent’s file</span>
         <textarea value={text} onChange={(event) => { setText(event.target.value); setReview(null); }} rows={10} className="w-full rounded-2xl border border-ink-600 bg-transparent p-3 font-mono text-[13px] text-ink-100" />
       </label>
-      <Button className="min-h-11" onClick={check} disabled={!text.trim()}>Review</Button>
+      <Button tone="go" filled className="min-h-11" onClick={check} disabled={!text.trim()}>Review</Button>
       {review?.ok && (
         <div className="space-y-3 rounded-2xl border border-ink-600 p-4">
           <p className="text-[15px] font-semibold text-ink-100">{review.review.agent.name}</p>
