@@ -477,13 +477,17 @@ export async function stop(ticId: string): Promise<string[]> {
   return waiting.filter((item) => !item.handed).map((item) => item.text);
 }
 
-/** What a stop says in one line: what the run had already done (from the log), and what was dropped from the queue. */
-async function stopLine(ticId: string, since: number, dropped: number): Promise<string> {
+/**
+ * What a stop says, in plain words: what the run had already done (from the log), the step that was running, and what was
+ * dropped from the queue. It never says the log is empty; a person reads this, not a list of rows.
+ */
+async function stopLine(ticId: string, since: number, dropped: number, running?: string): Promise<string> {
   const done = [...new Set((await readAudit(ticId, 200)).filter((row) => row.at >= since && row.ok)
     .map((row) => `${row.tool.replace(/_/g, ' ')}${row.target ? ` (${row.target})` : ''}`))];
-  const doneText = done.length ? `Done before the stop: ${done.join('; ')}.` : 'No actions were logged before the stop.';
+  const doing = running?.replace(/_/g, ' ');
   const droppedText = dropped ? ` ${dropped} waiting ${dropped === 1 ? 'message was' : 'messages were'} dropped.` : '';
-  return `Stopped. ${doneText}${droppedText} The rest was not finished.`;
+  if (done.length) return `Stopped. Done before the stop: ${done.join('; ')}.${doing ? ` I was in the middle of ${doing}.` : ''}${droppedText} The rest was not finished.`;
+  return `Stopped. ${doing ? `I was in the middle of ${doing}, and hadn't` : "I hadn't"} finished anything yet.${droppedText}`;
 }
 
 /** Words that change the work itself. Any other message while Tic is busy is added to what it is doing, not a replacement. */
@@ -506,10 +510,12 @@ export async function channelMessage(ticId: string, message: string, via: Via, f
     return { reply: askNow(ticId, message, via, facts, options) };
   }
   if (isStopWords(message)) {
-    const since = currentTurn(ticId)?.startedAt ?? Date.now();
+    const live = currentTurn(ticId);
+    const since = live?.startedAt ?? Date.now();
+    const running = live?.steps.find((step) => !step.done)?.tool;
     const dropped = (await readState(ticId)).queue?.length ?? 0;
     await stop(ticId);
-    return { text: await stopLine(ticId, since, dropped) };
+    return { text: await stopLine(ticId, since, dropped, running) };
   }
   const live = currentTurn(ticId);
   const first = opening.get(ticId);

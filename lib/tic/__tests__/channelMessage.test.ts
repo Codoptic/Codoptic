@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers/types';
 import { ticView } from '../api';
-import { busy } from '../live';
+import { busy, endTurn, startTurn, stepStart } from '../live';
 import { channelMessage, resumeQueue, say } from '../service';
 import { registerChannelSender } from '../channelReplies';
 import { firstTic, readState, readThread, updateState } from '../store';
@@ -158,5 +158,31 @@ describe('a queued message after a restart', () => {
     await resumeQueue(tic.id);
     await until(() => sent.length === 1, 10_000, 'reply sent to the channel');
     expect(sent[0]).toEqual({ target: '4242', text: 'Done after restart.' });
+  });
+});
+
+describe('what a stop says', () => {
+  it('says plainly that nothing was finished when no step had run', async () => {
+    const tic = await firstTic();
+    const running = startTurn(tic.id, 'telegram');
+    try {
+      const outcome = await channelMessage(tic.id, 'cancel', 'telegram', {});
+      expect(outcome.text).toBe("Stopped. I hadn't finished anything yet.");
+    } finally {
+      endTurn(tic.id, running, 'stopped');
+    }
+  });
+
+  it('names the step that was running when the stop came', async () => {
+    const tic = await firstTic();
+    const running = startTurn(tic.id, 'telegram');
+    try {
+      stepStart(tic.id, 's1', 'browser_open');
+      const outcome = await channelMessage(tic.id, 'stop', 'telegram', {});
+      expect(outcome.text).toBe("Stopped. I was in the middle of browser open, and hadn't finished anything yet.");
+      expect(outcome.text).not.toMatch(/No actions were logged/);
+    } finally {
+      endTurn(tic.id, running, 'stopped');
+    }
   });
 });
