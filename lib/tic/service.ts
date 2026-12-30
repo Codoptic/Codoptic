@@ -34,6 +34,7 @@ import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { tidyTools } from './tidy/tools';
 import { withCalendarUndo } from './undo/calendar';
+import { meetingTools } from './meetings/tools';
 import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
@@ -121,7 +122,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   return {
     tokensToday: ticTokensToday,
-    tools: [...coreTools(), ...routineTools(), ...withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), ...googleTools(settings.google?.on === true),
+    tools: [...coreTools(), ...routineTools(), ...withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), ...meetingTools(), ...googleTools(settings.google?.on === true),
       ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...(await serverTools())],
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
