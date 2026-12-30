@@ -44,6 +44,46 @@ const FIGURE = /(?<![\w.,/])([+\-−]?)((?:A\$|AU\$|US\$|NZ\$|\$|£|€)?)(\d{1,
 const NAME_CUE = /\b(name|author|speaker|signed|signature|attribution|cite|credit|byline|recipient|founder)\b/i;
 const SOURCE = /(^|\b)(sources?|field data|surveys?|studies|study|data from|according to)\b/i;
 const EXEMPT_BEFORE = /(step|page|pg|part|no|number|slide|item|question|q|week|day|chapter|section|#)\.?\s*$/i;
+/**
+ * The role of a slot, from its name (the layout names each text element after its slot). Whatever fills a slot of a role is a
+ * fact of that role, however it is written, so it is a sample unless the person's words hold it.
+ */
+export type SlotRole = 'person' | 'role' | 'quote' | 'price' | 'date' | 'time' | 'contact';
+const SLOT_ROLES: Array<[SlotRole, RegExp]> = [
+  ['quote', /(^|_)(quote|testimonial)(_|$)/i],
+  ['person', /(^|_)(name|person|speaker|author|owner|founder|presenter|host|guest|member|customer|client|signed|who)(_|\d|$)/i],
+  ['role', /(^|_)(role|position|job|designation|jobtitle)(_|\d|$)/i],
+  ['price', /(^|_)(price|cost|fare|fee|rate|amount|total)(_|\d|$)/i],
+  ['date', /(^|_)(date|deadline)(_|\d|$)/i],
+  ['time', /(^|_)(time|start|end|hours)(_|\d|$)/i],
+  ['contact', /(^|_)(contact|email|phone|website|url|address)(_|\d|$)/i],
+];
+/** The visible placeholders a board may keep: a name or role the person did not give is written as one of these. */
+const PLACEHOLDER = /^(name|role|title|date|time|price|contact|\$0|0:00|00:00)$/i;
+
+export function slotRoleOf(name: string | undefined): SlotRole | undefined {
+  if (!name) return undefined;
+  return SLOT_ROLES.find(([, re]) => re.test(name))?.[0];
+}
+
+const ROLE_FACT: Record<SlotRole, FactKind> = { person: 'name', role: 'name', quote: 'quote', price: 'figure', date: 'date', time: 'time', contact: 'web' };
+
+/** A fact for the whole words of a slot of a role, when the given words do not hold them. Placeholders are not facts. */
+export function slotFactIn(text: string, name: string | undefined): Fact[] {
+  const role = slotRoleOf(name);
+  const shown = text.trim();
+  if (!role || !shown || PLACEHOLDER.test(shown)) return [];
+  return [{ kind: ROLE_FACT[role], shown, key: '', norm: norm(shown) }];
+}
+
+/** The role fact for a slot's words, unless the person gave them whole, or gave every figure in them. */
+function roleSampleIn(text: string, name: string | undefined, given: { keys: Set<string>; text: string }): Fact[] {
+  if (given.text.includes(norm(text.trim()))) return [];
+  const figures = factsIn(text, { plain: true });
+  if (figures.length > 0 && figures.every((f) => isGiven(f, given))) return [];
+  return slotFactIn(text, name);
+}
+
 /** An element named like a counter is an index, not a fact. */
 const EXEMPT_ELEMENT = /page|folio|index|counter|step|num/i;
 const MONTH_INDEX: Record<string, number> = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
@@ -150,7 +190,11 @@ export function inventedFacts(design: Design, given: string): Sample[] {
       const text = directTextOf(visit.el);
       if (!text) continue;
       const label = `${visit.el.name ?? ''} ${board.name}`;
-      const facts = factsIn(text, { name: visit.el.name, label, quote: visit.el.tag === 'blockquote' }).filter((f) => !isGiven(f, set));
+      // A slot of a role: its whole words must be given, or each figure in them. Otherwise its words are a sample.
+      const facts = [
+        ...factsIn(text, { name: visit.el.name, label, quote: visit.el.tag === 'blockquote' }).filter((f) => !isGiven(f, set)),
+        ...roleSampleIn(text, visit.el.name, set),
+      ];
       if (facts.length === 0) continue;
       out.push({ boardId: board.id, boardName: board.name, elementId: visit.el.id, marked: visit.el.attrs?.['data-sample'] !== undefined, facts });
     }
