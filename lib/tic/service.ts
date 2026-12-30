@@ -24,6 +24,7 @@ import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, rec
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { recoverJobs } from './jobs';
+import { closeOpen, stopOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
@@ -363,8 +364,9 @@ async function drain(ticId: string): Promise<void> {
     // A chat channel waiting for this message gets its reply; a stop gives nothing, and a failure gives the usual line.
     const entry = reply ?? (report.outcome === 'failed' ? { id: newId('e'), at: Date.now(), role: 'tic' as const, text: COULD_NOT_ANSWER, failed: true } : null);
     const waiting = next.waitId ? settleReply(next.waitId, entry) : false;
-    // No channel is waiting (for example, after a restart): the reply goes back to the chat the message came from.
+    // No channel is waiting (for example, after a restart): the reply goes back to the chat the message came from, and the message is closed.
     if (!waiting && next.replyTo && entry?.text) await sendToChannel(ticId, next.replyTo, entry.text).catch(() => false);
+    if (!waiting && next.openKey) await closeOpen(ticId, next.openKey);
     await learnLater(ticId);
   }
 }
@@ -477,6 +479,8 @@ export async function stop(ticId: string): Promise<string[]> {
     if (item.waitId) settleReply(item.waitId, null);
   }
   stopTurn(ticId);
+  // Replies still in flight finish first, so nothing is written after the stop.
+  await stopOpen(ticId);
   return waiting.filter((item) => !item.handed).map((item) => item.text);
 }
 
@@ -506,7 +510,7 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
  * what Tic is doing and read at its next step, and the channel is told it was noted.
  */
-export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
   const asked = jobWords(message);
@@ -528,24 +532,24 @@ export async function channelMessage(ticId: string, message: string, via: Via, f
   const replaces = REPLACES.test(words);
   if (!replaces && live && live.steps.length === 0 && Date.now() - live.startedAt < BURST_MS && first && first.at >= live.startedAt - 50) {
     opening.delete(ticId);
-    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true, replyTo: options.replyTo });
+    return queueWords(ticId, `${first.text}\n${words}`, via, { merge: true, replyTo: options.replyTo, openKey: options.openKey });
   }
   if (!replaces) {
     await appendEntry(ticId, { role: facts.untrusted ? 'note' : 'you', text: words, via, ...(facts.untrusted ? { untrusted: true } : {}), ...(facts.private ? { private: true } : {}) });
     return { text: 'Noted. I will take it in with what I am doing.' };
   }
-  return queueWords(ticId, words, via, { replyTo: options.replyTo });
+  return queueWords(ticId, words, via, { replyTo: options.replyTo, openKey: options.openKey });
 }
 
 /** Puts a message next in line ahead of the run that is going, and stops that run. `merge` keeps its note out of the thread. */
-async function queueWords(ticId: string, words: string, via: Via, { merge = false, replyTo }: { merge?: boolean; replyTo?: ReplyTo }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+async function queueWords(ticId: string, words: string, via: Via, { merge = false, replyTo, openKey }: { merge?: boolean; replyTo?: ReplyTo; openKey?: string }): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const waitId = newId('w');
   const reply = waitForReply(waitId);
   try {
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId, ...(replyTo ? { replyTo } : {}) }, ...queue];
+      state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, waitId, ...(replyTo ? { replyTo } : {}), ...(openKey ? { openKey } : {}) }, ...queue];
     });
   } catch (error) {
     settleReply(waitId, null);
