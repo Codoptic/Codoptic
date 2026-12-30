@@ -22,4 +22,12 @@ describe('boardSrcdoc', () => {
     expect(html).toContain('&lt;script&gt;');
     expect(html).toContain("default-src 'none'");
   });
+
+  it('shows a picture from its data address when the editor has loaded the bytes', () => {
+    const pic = { ...board, root: { id: 'r1', tag: 'div' as const, style: {}, children: [{ id: 'pic1', tag: 'img' as const, style: {}, attrs: { src: 'asset:a1b2c3d4e5f6', alt: 'logo' }, children: [] }] } } as Board;
+    const withPic: Design = { ...design, boards: [pic], assets: { a1b2c3d4e5f6: { file: 'a1b2c3d4e5f6.png', mime: 'image/png', name: 'logo.png', w: 2, h: 2 } } };
+    const url = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(boardSrcdoc(withPic, 'b1', { a1b2c3d4e5f6: url })).toContain(url);
+    expect(boardSrcdoc(withPic, 'b1')).not.toContain(url);
+  });
 });

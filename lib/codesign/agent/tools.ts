@@ -38,6 +38,8 @@ export interface ToolPort {
   measureFilled?(filled: FillOk): Promise<Overflow[]>;
   /** Builds a checked plan: its boards are filled side by side and shown as each is ready. Returns one summary line per board. */
   buildPlan?(plan: DesignPlan): Promise<string>;
+  /** The person's own words in this design, for telling a given fact from a made-up one. */
+  given?(): string;
   /** Saves what has been applied so far, so a board shows on the canvas as soon as it is ready. */
   publish?(): Promise<void>;
 }
@@ -357,7 +359,9 @@ function stringMap(v: unknown): Record<string, string> {
 
 function findBoard(d: Design, ref: string): Board | undefined {
   const key = clean(ref).toLowerCase();
-  return d.boards.find((b) => b.id.toLowerCase() === key) ?? d.boards.find((b) => b.name.toLowerCase() === key);
+  return d.boards.find((b) => b.id.toLowerCase() === key) ?? d.boards.find((b) => b.name.toLowerCase() === key)
+    // "id · name", as the outline prints it.
+    ?? d.boards.find((b) => key.startsWith(`${b.id.toLowerCase()} `));
 }
 
 function notFoundBoard(d: Design, ref: string): ToolOutput {

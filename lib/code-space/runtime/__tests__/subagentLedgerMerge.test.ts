@@ -63,6 +63,45 @@ describe('subagent ledger merge survives a failed helper run (audit F6)', () => 
   });
 });
 
+describe('a provider that cannot answer a helper', () => {
+  const missing = () => Object.assign(new Error('No key can call the model'), { code: 'model_not_entitled', status: 404 });
+  const finished = { completed: true, success: true, summary: 'Wrote it.', stopReason: 'completion' };
+
+  it('is waited out, so the helper goes on with its work', async () => {
+    let calls = 0;
+    vi.spyOn(CodeAgentLoop.prototype, 'run').mockImplementation(async () => {
+      calls += 1;
+      if (calls <= 3) throw missing();
+      return finished as never;
+    });
+    const result = await new SubagentRunner(makeParent(), session, 'demo', { outageWaitUnitMs: 1 }).spawn({ role: 'implementer', task: 'write touched.ts' });
+    expect(result).toMatchObject({ success: true, summary: 'Wrote it.' });
+    expect(calls).toBeGreaterThanOrEqual(4);
+  });
+
+  it('ends the helper with a typed failure for a caller that pauses by itself', async () => {
+    vi.spyOn(CodeAgentLoop.prototype, 'run').mockRejectedValue(missing());
+    const result = await new SubagentRunner(makeParent(), session, 'demo', { outageWaitUnitMs: 1 }).spawn({ role: 'implementer', task: 'write touched.ts', endOnOutage: true });
+    expect(result).toMatchObject({ success: false, failure: { kind: 'model_missing' } });
+  });
+
+  it('ends at once when only this helper was given a model nobody can call', async () => {
+    const run = vi.spyOn(CodeAgentLoop.prototype, 'run').mockRejectedValue(missing());
+    run.mockClear();
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'implementer', task: 'write touched.ts', model: 'no-such-model' });
+    expect(result).toMatchObject({ success: false, failure: { kind: 'model_missing' } });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops waiting when the helper is stopped', async () => {
+    vi.spyOn(CodeAgentLoop.prototype, 'run').mockRejectedValue(missing());
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 30);
+    const result = await new SubagentRunner(makeParent(), session, 'demo').spawn({ role: 'implementer', task: 'write touched.ts', signal: stop.signal });
+    expect(result.success).toBe(false);
+  });
+});
+
 describe('helper fan-out', () => {
   it('has no cap: every helper asked for runs, all at once, with no turn or change limit', async () => {
     let atWork = 0;

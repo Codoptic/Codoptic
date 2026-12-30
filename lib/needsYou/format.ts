@@ -2,7 +2,7 @@ import type { NeedGroup } from './types';
 
 /** The words "Needs you" shows on the Mac and the phone. Plain, short, no exclamation marks. */
 export const GROUP_ORDER: readonly NeedGroup[] = ['waiting', 'ready', 'wrong'];
-export const GROUP_TITLE: Record<NeedGroup, string> = { waiting: 'Waiting for an answer', ready: 'Ready to look at', wrong: 'Went wrong' };
+export const GROUP_TITLE: Record<NeedGroup, string> = { waiting: 'Waiting for you', ready: 'Ready to look at', wrong: 'Went wrong' };
 export const EMPTY_NOTE = 'Nothing needs you';
 export const ALREADY_ANSWERED = 'That was already answered.';
 /** The server says the request is no longer waiting; the row goes, and the line says why. */

@@ -49,7 +49,7 @@ import { loadUserHooks } from '../userHooks';
 import { skillHint } from '../skills';
 import { agentIndexLines, resolveAgents, userAgentsRoot } from '../customAgents';
 import { createHash } from 'node:crypto';
-import { ToolBudget } from '../toolBudget';
+import { LONG_WORK_TURNS, ToolBudget } from '../toolBudget';
 import { type ProviderSession } from '@/lib/agent/providers';
 import { loadEnvironmentContract } from '../environmentContract';
 import {
@@ -109,8 +109,6 @@ import type { OutsideAgentId } from '@/lib/agents/outside/types';
 import { outsideAgent } from '@/lib/agents/outside/registry';
 import { missedWords, OutsideLoop } from './outsideLoop';
 
-/** Ordinary Code-mode work that used this many model turns is kept going as a mission, including research that changed no files. */
-export const LONG_WORK_TURNS = 20;
 const MISSION_JOURNAL = 'Round 1 of the loop journal is already open. Call loop_journal with do "next", record each stage with evidence, and decide only after Revalidate. This run cannot finish until the journal records a complete round. Run the project\'s checks before you finish.';
 
 function offerMissionJournal(ctx: CodeAgentContext): void {
@@ -526,6 +524,7 @@ async function runCode(
     await runWorkflowForChat(options.workflow, {
       projectRoot: root,
       runsDir: workflowRunsDir(root),
+      sessionId: ctx.sessionId,
       spawn: (subRequest) => subagentRunner.spawn(subRequest),
       emitRuntime,
       emit,

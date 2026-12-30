@@ -6,7 +6,7 @@
  */
 import { el, colour, group, px, stack, token, words as roleWords } from '../build';
 import type { ChartData, Layout } from '../types';
-import { icon, placeholder, sparkline } from '../parts';
+import { icon, sparkline } from '../parts';
 import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
 import type { DesignElement } from '../../types';
@@ -89,13 +89,24 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     purpose: 'A full picture across the whole slide with the words on a calm band along the foot.',
     avoidWhen: 'There is no picture to show, or the words run past two lines.',
     slots: [
-      { kind: 'picture', name: 'picture', required: false, hint: 'The full-width picture. Give it alt text. Without one, a quiet pattern holds the place.' },
+      { kind: 'picture', name: 'picture', required: false, hint: 'The full-width picture. Give it alt text. Without one, the title sits on a field of colour.' },
       { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the band.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The title on the band, up to 60 characters.', max: 60 },
       { kind: 'text', name: 'lead', required: false, hint: 'One line on the band, up to 120 characters.', max: 120 },
     ],
     build(c) {
-      const picture = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', c.size.w, Math.round(c.size.h * 0.6));
+      const picture = c.picture('picture', { id: 'picture', position: 'center 40%' });
+      if (!picture) {
+        // With no picture the title takes its place on a field of colour, so the top of the slide is never an empty pattern.
+        const on = colour('on-accent');
+        return root(c, [
+          region('field', { flex: '1 1 0', 'min-height': '0', background: colour('accent'), padding: px(M), 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': c.has('kicker') ? 'space-between' : 'center', gap: px(28) }, [
+            c.text('kicker', 'label', { colour: on }),
+            c.text('title', 'title', { colour: on }),
+          ]),
+          c.has('lead') && region('band', { background: colour('surface'), padding: `${px(M * 0.6)} ${px(M)}`, 'box-sizing': 'border-box' }, [c.text('lead', 'lead')]),
+        ], { pad: 0, gap: 0, justify: 'flex-start' });
+      }
       const band = region('band', { background: colour('surface'), padding: `${px(M * 0.6)} ${px(M)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(12) }, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'heading'),
@@ -125,8 +136,9 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       const names = (['large', 'small_a', 'small_b', 'tall'] as const).filter((n) => c.has(n));
       const n = names.length;
       const pad = px(M * 0.5);
+      // A card grows to its words and takes the free height: its row is at least its content, so no words are cut off.
       const card = (id: string, children: Array<DesignElement | undefined | false | null>, place: Record<string, string>, justify = 'space-between') =>
-        region(id, { background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: pad, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': justify, 'min-height': '0', overflow: 'hidden', ...place }, children);
+        region(id, { background: colour('surface'), 'border-radius': px(c.theme.radius.lg), padding: pad, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': justify, ...place }, children);
       const at = (column: string, row = '1'): Record<string, string> => ({ 'grid-column': column, 'grid-row': row });
       // Where each present card sits, by how many there are.
       const places: Record<string, Record<string, string>> = n === 1
@@ -136,18 +148,20 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
           : n === 3
             ? { [names[0]!]: at('1 / span 2', '1'), [names[1]!]: at('3', '1'), [names[2]!]: at('1 / span 3', '2') }
             : { large: at('1 / span 2', '1'), small_a: at('3', '1'), small_b: at('1', '2'), tall: at('2 / span 2', '2') };
-      // The large card's words are set to fit its own cell: large when it is the only card, the heading size when it shares.
+      // The title takes its own height; the cards take the rest. Beside other cards the large card's words are sized to half the room.
       const gap = c.size.gutter;
       const gridW = c.size.w - 2 * M;
-      // The title may wrap to two lines, so the cards are sized for that, never for the one-line case.
-      const gridH = c.size.h - 2 * M - c.scale.title.size * 1.05 * 2 - 36;
-      const rowH = n <= 2 ? gridH : (gridH - gap) / 2;
+      // Beside other cards the title takes the heading role, so the cards keep the room their words need. The title may wrap to
+      // two lines, so the cards are sized for that, never for the one-line case.
+      const titleSize = n === 1 ? c.scale.title.size : c.scale.heading.size;
+      const gridH = c.size.h - 2 * M - titleSize * 1.3 * 2 - 28;
+      const largeRowH = n <= 2 ? gridH : (gridH - gap) / 2;
       const largeW = n === 1 ? gridW : n === 2 ? (gridW - gap) * (1.4 / 2.4) : (gridW - 2 * gap) * (2.4 / 3.4) + gap;
       const largeText = String(c.content.large ?? '');
       const pad2 = M; // the card's padding on both sides
       const largeSize = n === 1
         ? fitSize(largeText, largeW - pad2, gridH - pad2, c.scale.title.size, 1.44)
-        : fitSize(largeText, largeW - pad2, rowH - pad2, c.scale.heading.size, 1.6);
+        : fitSize(largeText, largeW - pad2, largeRowH - pad2, c.scale.heading.size, 1.15);
       const cards: DesignElement[] = [];
       for (const name of names) {
         const place = places[name]!;
@@ -157,9 +171,10 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
         if (name === 'tall') cards.push(region('tall', { ...place, 'min-height': '0', display: 'flex', 'border-radius': px(c.theme.radius.lg), overflow: 'hidden' }, [c.picture('tall', { id: 'tall-pic' })])!);
       }
       const columns = n === 1 ? 'minmax(0, 1fr)' : n === 2 ? 'minmax(0, 1.4fr) minmax(0, 1fr)' : 'minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)';
-      const rows = n <= 2 ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) minmax(0, 1fr)';
+      // Each row is as tall as its tallest card, and the grid's free height is shared between the rows, so no card is cut and none is left short.
+      const rows = n <= 2 ? 'auto' : 'auto auto';
       const grid = region('grid', { display: 'grid', 'grid-template-columns': columns, 'grid-template-rows': rows, gap: px(c.size.gutter), flex: '1 1 auto', 'min-height': '0' }, cards);
-      return root(c, [c.text('title', 'title'), grid], { gap: 36 });
+      return root(c, [c.text('title', n === 1 ? 'title' : 'heading'), grid], { gap: 28 });
     },
   }),
 
@@ -180,7 +195,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       // With a takeaway, the figure sits beside what it means and the trend is a shorter line under both, so the figure keeps
       // most of the slide. Without one, the figure is the slide and the trend sits under it.
       const sparkH = takeaway ? 84 : 110;
-      const spark = trend ? sparkline('spark', trend.values, 1136, sparkH, { colourName: 'accent-3', weight: 6 }) : undefined;
+      // The trend is drawn in the words' own colour on the ground: accent-3 read 1.5 to 2.5:1 on the dark grounds, the words always pass.
+      const spark = trend ? sparkline('spark', trend.values, 1136, sparkH, { colourName: 'paper', weight: 6 }) : undefined;
       // A display figure carries 0.16 em above and below it, and a 1.15 line, so its height is budgeted at 1.47 em.
       const colW = takeaway ? (c.size.w - 2 * M) * 0.6 : c.size.w - 2 * M;
       const maxH = c.size.h * (takeaway ? 0.42 : trend ? 0.4 : 0.6);

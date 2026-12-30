@@ -311,6 +311,24 @@ describe('assets', () => {
     expect(back?.mime).toBe('image/png');
   });
 
+  it('adds a picture and its place on the board as one change, which one undo takes back', async () => {
+    const d = await fresh();
+    const board = d.boards[0]!;
+    const assetId = 'a1b2c3d4e5f6';
+    const element = { id: 'pic1', tag: 'img' as const, style: { position: 'absolute', left: '10px', top: '10px', width: '100px', height: '50px' }, attrs: { src: `asset:${assetId}`, alt: 'logo' }, children: [] };
+    const at = { parent: board.root.id, index: board.root.children.length };
+    const stored = await storeAsset(d.id, { bytes: png, ext: 'png', mime: 'image/png', name: 'logo.png', w: 2, h: 2 }, { assetId, ops: [{ op: 'insert', board: board.id, at, element }] });
+    expect(stored?.assetId).toBe(assetId);
+    const placed = await readDesign(d.id);
+    expect(placed?.assets[assetId]).toBeTruthy();
+    expect(placed?.boards[0]!.root.children.some((c) => 'tag' in c && c.id === 'pic1')).toBe(true);
+    const undone = await undoStep(d.id, 'person', rid());
+    expect(undone.ok).toBe(true);
+    const after = await readDesign(d.id);
+    expect(after?.assets[assetId]).toBeUndefined();
+    expect(after?.boards[0]!.root.children.some((c) => 'tag' in c && c.id === 'pic1')).toBe(false);
+  });
+
   it('refuses to read an asset that is not in the design', async () => {
     const d = await fresh();
     expect(await readAsset(d.id, 'aaaaaaaaaaaa')).toBeNull();

@@ -1,15 +1,17 @@
 /**
- * Repairs a board that was made from a layout, by code, before any model is asked. The same words are tried in the other
- * layouts of its family and size; each candidate is drawn and checked with the same measured checks as the look step. The first
- * with no fault wins. When none is clean, the one with the fewest and mildest faults wins, the original board included.
- * A layout that would leave words out is used only when nothing else is clean, and the caller is told which words.
+ * Repairs a board that was made from a layout, by code, before any model is asked. The board's own layout is tried first with its
+ * type one and two steps smaller, then the other layouts of its family and size. Only a candidate that holds every word of the board
+ * is tried: a layout that would leave a word out is never chosen. Each candidate is drawn and checked with the same measured checks
+ * as the look step. The first with no fault wins. When none is clean, the complete candidate with the fewest and mildest faults wins,
+ * the original board included, and the model is asked to shorten the words.
  */
 import type { Browser } from 'playwright';
 import { drawBoard } from '../look/draw';
 import { findingsOf } from '../look/fix';
 import { findLayout, layoutsOf } from '../layouts';
+import { fillLayout } from '../layouts';
 import type { FillOk, Layout, SizeKey } from '../layouts';
-import { contentOfBoard, fillBoardContent, remapContent } from './fill';
+import { contentOfBoard, fillBoardContent, remapContent, tagSlots } from './fill';
 import { measureFilled } from './measure-filled';
 import type { Board, Design, DesignOp, Finding } from '../types';
 
@@ -31,14 +33,11 @@ export interface LayoutRepair {
   /** The measured faults of the board after the repair. */
   faults: Finding[];
   advice: Finding[];
-  /** Words the chosen layout leaves out. Only set when nothing clean keeps every word. */
-  left: string[];
 }
 
 interface Candidate {
   layout: string;
   board: Board;
-  left: string[];
   faults: Finding[];
   advice: Finding[];
   ops: DesignOp[];
@@ -51,6 +50,33 @@ function worseThan(a: { faults: Finding[]; advice: Finding[] }, b: { faults: Fin
   const sb = b.faults.filter((f) => SEVERE.has(f.rule)).length;
   if (sa !== sb) return sa > sb;
   return a.advice.length > b.advice.length;
+}
+
+/** The text of a value, as the pieces a board shows: words, list items and the value and label of each figure. */
+function fragmentsOf(value: unknown): string[] {
+  if (typeof value === 'string') return value.trim() ? [JSON.stringify(value).slice(1, -1)] : [];
+  if (typeof value === 'number') return [String(value)];
+  if (Array.isArray(value)) return value.flatMap(fragmentsOf);
+  if (value && typeof value === 'object') return Object.values(value).flatMap(fragmentsOf);
+  return [];
+}
+
+/** True when every word the board had is still shown, in the same slot or in another one. A slot left out is a lost word. */
+export function keepsEveryWord(original: Record<string, unknown>, kept: Record<string, unknown>): boolean {
+  const json = JSON.stringify(kept);
+  return Object.entries(original).every(([key, value]) => {
+    if (value === undefined || value === null || value === '') return true;
+    if (key in kept && kept[key] === value) return true;
+    return fragmentsOf(value).every((fragment) => json.includes(fragment));
+  });
+}
+
+/** The same layout with every text slot stepped down the type scale by one or two steps. Undefined when it cannot be drawn. */
+function fillSmaller(from: Layout, theme: string, size: SizeKey, content: Record<string, unknown>, step: number): FillOk | undefined {
+  const extra = Object.fromEntries(from.slots.filter((s) => s.kind === 'text').map((s) => [s.name, step]));
+  const result = fillLayout(from.id, { theme, size, content }, extra);
+  if (!result.ok) return undefined;
+  return { ...result, root: tagSlots(result.root, from, content) };
 }
 
 /** The layouts the boards either side of this one on its page already use: a neighbour is never given the same layout. */
@@ -107,7 +133,7 @@ export async function repairLayoutByCode(design: Design, boardId: string, browse
   const content = contentOfBoard(board)?.content ?? record.content;
   const size = (from.sizes.includes(record.size as SizeKey) ? record.size : from.defaultSize) as SizeKey;
   const original = findingsOf(design, boardId, await drawBoard(design, boardId, { browser }).then((r) => ({ ...r.boxes, covers: r.covers, missingPictures: r.missingPictures })));
-  const keep: LayoutRepair = { changed: false, layout: from.id, ops: [], faults: original.faults, advice: original.advice, left: [] };
+  const keep: LayoutRepair = { changed: false, layout: from.id, ops: [], faults: original.faults, advice: original.advice };
   if (original.faults.length === 0) return keep;
 
   const budget = options.budgetMs ?? LAYOUT_REPAIR_BUDGET_MS;
@@ -120,33 +146,42 @@ export async function repairLayoutByCode(design: Design, boardId: string, browse
     // The layout that keeps the most words comes first, then the one that names the most of the same slots, then the library's order.
     .sort((a, b) => a.moved.left.length - b.moved.left.length || b.shared - a.shared || a.l.id.localeCompare(b.l.id));
 
-  const lossy: Candidate[] = [];
-  const kept: Candidate[] = [];
-  let tried = 0;
-  for (const { l, moved } of order) {
-    if (tried >= maxTries || Date.now() - started > budget) break;
-    tried += 1;
-    const filled = await fillBoardContent({ layout: l.id, theme: record.theme, size, content: moved.content }, (f) => measureFilled(design, f));
-    if (!filled.ok) continue;
-    const next = boardWith(board, l, filled, moved.content);
+  const drawCandidate = async (layout: Layout, filled: FillOk, moved: Record<string, unknown>): Promise<Candidate> => {
+    const next = boardWith(board, layout, filled, moved);
     const trial = withBoard(design, next);
     const drawn = await drawBoard(trial, boardId, { browser }).then((r) => ({ ...r.boxes, covers: r.covers, missingPictures: r.missingPictures }));
     const { faults, advice } = findingsOf(trial, boardId, drawn);
-    const candidate: Candidate = { layout: l.id, board: next, left: moved.left, faults, advice, ops: swapOps(design, board, next, filled.tokens) };
-    if (faults.length === 0 && moved.left.length === 0) return { changed: true, layout: l.id, ops: candidate.ops, faults, advice, left: [] };
-    if (faults.length === 0) lossy.push(candidate);
-    else if (moved.left.length === 0) kept.push(candidate);
-  }
+    return { layout: layout.id, board: next, faults, advice, ops: swapOps(design, board, next, filled.tokens) };
+  };
 
-  // Nothing clean keeps every word: a clean layout that leaves words out is taken, and the caller is told which words.
-  const cleanLossy = lossy[0];
-  if (cleanLossy) return { changed: true, layout: cleanLossy.layout, ops: cleanLossy.ops, faults: [], advice: cleanLossy.advice, left: cleanLossy.left };
+  // Candidates that keep every word: the board's own layout with smaller type first, then the other layouts of its family.
+  const candidates: Candidate[] = [];
+  let tried = 0;
+  for (const step of [1, 2]) {
+    if (tried >= maxTries || Date.now() - started > budget) break;
+    const filled = fillSmaller(from, record.theme, size, content, step);
+    if (!filled) continue;
+    tried += 1;
+    const candidate = await drawCandidate(from, filled, content);
+    candidates.push(candidate);
+    if (candidate.faults.length === 0) return { changed: true, layout: candidate.layout, ops: candidate.ops, faults: [], advice: candidate.advice };
+  }
+  for (const { l, moved } of order) {
+    if (tried >= maxTries || Date.now() - started > budget) break;
+    if (!keepsEveryWord(content, moved.content)) continue;
+    tried += 1;
+    const filled = await fillBoardContent({ layout: l.id, theme: record.theme, size, content: moved.content }, (f) => measureFilled(design, f));
+    if (!filled.ok) continue;
+    const candidate = await drawCandidate(l, filled, moved.content);
+    if (candidate.faults.length === 0) return { changed: true, layout: l.id, ops: candidate.ops, faults: [], advice: candidate.advice };
+    candidates.push(candidate);
+  }
 
   // Nothing is clean: the fewest and mildest faults win, the board as it is included.
   let best: LayoutRepair = keep;
-  for (const c of kept) {
+  for (const c of candidates) {
     if (worseThan({ faults: best.faults, advice: best.advice }, { faults: c.faults, advice: c.advice })) {
-      best = { changed: true, layout: c.layout, ops: c.ops, faults: c.faults, advice: c.advice, left: [] };
+      best = { changed: true, layout: c.layout, ops: c.ops, faults: c.faults, advice: c.advice };
     }
   }
   return best;

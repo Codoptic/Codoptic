@@ -10,7 +10,6 @@ import type { Design, Finding } from '../types';
 import type { AgentEvent } from './loop';
 import { isBrokenBoard, replaceFreeBoard } from './fallback';
 import { repairLayoutByCode } from './layout-repair';
-import { contentOfBoard } from './fill';
 import { runAgentTurn, type TurnInput, type TurnOutcome } from './run';
 import type { PictureMaker } from './pictures';
 
@@ -33,8 +32,8 @@ export function repairMessage(boardId: string, round: number, faults: Finding[],
   ].join('\n');
 }
 
-/** What a repair found for one board: the look result, and the words a code repair left out of its layout (none unless nothing clean kept them). */
-export type BoardRepair = LookResult & { dropped?: string[] };
+/** What a repair found for one board: the look result. */
+export type BoardRepair = LookResult;
 
 /** Runs look-and-fix on each board, in order. A board made from a layout is first repaired by code, then looked at again. */
 export async function repairBoards(designId: string, boardIds: string[], options: RepairOptions): Promise<Record<string, BoardRepair>> {
@@ -46,13 +45,10 @@ export async function repairBoards(designId: string, boardIds: string[], options
       if (options.signal?.aborted) break;
       let current: Design | undefined = await readDesign(designId) ?? undefined;
       if (!current) break;
-      let dropped: string[] | undefined;
       // A board made from a layout is repaired by code first. The model is asked only about what code could not make clean.
       const picked = await repairLayoutByCode(current, boardId, browser).catch(() => undefined);
       if (picked?.changed) {
         const board = current.boards.find((b) => b.id === boardId);
-        const words = board ? contentOfBoard(board)?.content ?? {} : {};
-        dropped = picked.left.map((slot) => String(words[slot] ?? slot));
         const saved = await applyChange(designId, { base: current.revision, by: 'agent', ops: picked.ops, label: `Drew ${board?.name ?? boardId} again with another layout`, merge: options.historyKey, requestId: `layout-${designId}-${boardId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}` });
         if (saved.ok) current = (await readDesign(designId)) ?? current;
       }
@@ -86,7 +82,7 @@ export async function repairBoards(designId: string, boardIds: string[], options
         },
         boardId,
       );
-      out[boardId] = dropped?.length ? { ...look, dropped } : look;
+      out[boardId] = look;
     }
   } finally {
     await closeBrowser(browser);
@@ -109,15 +105,11 @@ export function faultSentence(faults: Finding[]): string {
 
 const FIT_RULES = new Set<Finding['rule']>(['overflow', 'clipped', 'outside', 'overlap', 'covered', 'word-split']);
 
-/**
- * The lines the reply adds for the boards a repair could not finish, each board named once. Words a layout had to leave out are
- * named too, so the person can see what did not go in.
- */
+/** The lines the reply adds for the boards a repair could not finish, each board named once. */
 export function repairNotes(repair: Record<string, BoardRepair>, names: Record<string, string>): string[] {
   const lines: string[] = [];
   for (const [boardId, r] of Object.entries(repair)) {
     const name = names[boardId] ?? boardId;
-    if (r.dropped?.length) lines.push(`${name}: ${r.dropped.map((w) => `"${w}"`).join(', ')} did not fit any layout that keeps every word, so ${r.dropped.length === 1 ? 'it is' : 'they are'} left out.`);
     if (r.status !== 'clean' && r.faults.length > 0) lines.push(`${name}: ${faultSentence(r.faults)}`);
   }
   return lines;

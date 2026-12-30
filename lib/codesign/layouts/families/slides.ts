@@ -2,6 +2,7 @@
 import { colour, el, group, px, stack, token, words } from '../build';
 import type { DesignElement } from '../../types';
 import type { Layout } from '../types';
+import { fitSize } from '../parts-posters';
 import { bar, body, col, defineLayout, line, root } from './common';
 
 const sizes = ['slide'] as const;
@@ -51,13 +52,16 @@ export const SLIDE_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'meta', required: false, hint: 'Date, presenter or place.', max: 60 },
     ],
     build(c) {
+      // The title takes at most 38% of the board's height, so the block with its subtitle and footer always fits the slide.
+      const heroSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * M, c.size.h * 0.38, c.scale.hero.size, 1.0);
       return root(c, [
+        // The block is at least its own height, so a two-line subtitle pushes the footer down instead of lying over it.
         body('centre', [
           c.text('kicker', 'label', { colour: colour('accent'), align: 'center' }),
-          c.text('title', 'hero', { align: 'center' }),
+          c.text('title', 'hero', { align: 'center', extra: { 'font-size': px(heroSize) } }),
           bar('rule', '120px', c.theme.weight.heavy),
           c.text('subtitle', 'lead', { colour: colour('muted'), align: 'center' }),
-        ], { 'align-items': 'center', gap: px(32) }),
+        ], { 'align-items': 'center', gap: px(32), 'min-height': 'auto' }),
         line('foot', [c.text('meta', 'small', { colour: colour('muted'), align: 'center' })], 0, { 'justify-content': 'center' }),
       ]);
     },
@@ -77,11 +81,12 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const on = colour('on-accent');
       return root(c, [
         group('top', { padding: `${px(M)} ${px(M)} 0`, 'box-sizing': 'border-box' }, [c.text('kicker', 'label', { colour: on })]),
+        // With no kicker above it, the title centres in the free height instead of sinking to the foot and leaving the top empty.
         body('title-block', [
           c.text('title', 'hero', { colour: on }),
           bar('rule', '160px', c.theme.weight.heavy, 'on-accent'),
           c.text('subtitle', 'lead', { colour: on }),
-        ], { 'justify-content': 'flex-end', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)}`, 'box-sizing': 'border-box' }),
+        ], { 'justify-content': c.has('kicker') ? 'flex-end' : 'center', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)}`, 'box-sizing': 'border-box' }),
         foot('foot', c.text('meta', 'small', { colour: on })),
       ], { paper: 'accent', ink: 'on-accent', pad: 0, gap: 0, justify: 'flex-start' });
     },
@@ -98,12 +103,13 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       return root(c, [
-        c.text('index', 'hero', { colour: colour('accent'), extra: { 'font-size': px(200) } }),
+        c.text('index', 'hero', { colour: colour('accent'), extra: { 'font-size': px(150) } }),
+        // With no number, the title centres in the free height instead of sinking to the foot and leaving the top empty.
         body('lower', [
           c.text('title', 'title'),
           bar('rule', '120px', c.theme.weight.heavy),
           c.text('lead', 'lead', { colour: colour('muted') }),
-        ], { 'justify-content': 'flex-end', gap: px(32) }),
+        ], { 'justify-content': c.has('index') ? 'flex-end' : 'center', gap: px(32) }),
       ], { justify: 'space-between' });
     },
   }),

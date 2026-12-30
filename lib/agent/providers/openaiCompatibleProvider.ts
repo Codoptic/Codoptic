@@ -202,6 +202,7 @@ export abstract class OpenAICompatibleProvider implements Provider {
     return Object.assign(new Error(`${this.id} could not serve ${model} just now (${reason.slice(0, 160)}); skipping it for now.`), {
       status: 404,
       code: 'model_not_entitled',
+      model,
       rungFailed: true,
       cause: err,
     });

@@ -29,6 +29,8 @@ export interface DetachedRunInput {
   effort?: EffortLevel;
   /** The conversation that started it, when a run did. */
   startedBy?: string;
+  /** The conversation to write into, for a run that carries on a workflow in its own conversation. A new one otherwise. */
+  sessionId?: string;
   /** Work in the run's own copy of the project, so it does not share files with another run there. */
   ownCopy?: boolean;
   /** The branch that copy starts from (stacked on it). */
@@ -61,7 +63,7 @@ export function startDetachedRun(input: DetachedRunInput): Promise<DetachedStart
       ]);
       // Full access is never taken from the caller. Review or safe may be set by the phone's own stored choice.
       const request = AgentRuntimeRequestSchema.parse({
-        sessionId: `mcp-${Date.now()}-${randomBytes(4).toString('hex')}`,
+        sessionId: input.sessionId ?? `mcp-${Date.now()}-${randomBytes(4).toString('hex')}`,
         projectRoot: input.projectRoot,
         projectName: input.projectName,
         messages: [{ role: 'user', content: input.prompt }],

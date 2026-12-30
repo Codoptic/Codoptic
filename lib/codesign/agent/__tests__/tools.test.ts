@@ -57,6 +57,7 @@ describe('read_outline and read_board', () => {
     const { port } = fakePort(design());
     const out = await runTool('read_board', { board: '#b1' }, port);
     expect(out.isError).toBeFalsy();
+    expect((await runTool('read_board', { board: `b1 · ${port.read().boards[0]!.name}` }, port)).isError).toBeFalsy();
   });
 
   it('says plainly when the board is not there', async () => {

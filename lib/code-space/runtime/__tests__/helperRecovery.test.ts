@@ -192,7 +192,7 @@ it('stops a helper that goes silent twice, and says what is left', async () => {
 it('gives a foreground helper that fails a typed failure and a completed event, without throwing', async () => {
   mocked.mockRejectedValue(Object.assign(new Error('model not found'), { status: 404, retryAfterMs: 5000 }));
   const made = runner();
-  const result = await made.spawn({ role: 'explorer', task: 'look' });
+  const result = await made.spawn({ role: 'explorer', task: 'look', endOnOutage: true });
   expect(result).toMatchObject({ success: false, failure: { kind: 'model_missing', retryAfterMs: 5000, message: 'model not found' } });
 });
 

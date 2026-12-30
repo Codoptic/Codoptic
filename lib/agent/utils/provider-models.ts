@@ -1,4 +1,5 @@
 import type { ProviderId } from '../providers/types';
+import { isModelMissing } from './modelMissing';
 
 /**
  * FreeRouter models. Aliases route across healthy free-tier upstreams; pinned ids never
@@ -116,5 +117,8 @@ export function getProviderRescueModel(provider: ProviderId, model: string, env:
 export function getProviderFastModel(provider: ProviderId, sessionModel: string): string {
   const envName = provider === 'freerouter' ? 'FREE_ROUTER_FAST_MODEL' : provider === 'nvidia' ? 'NVIDIA_NIM_FAST_MODEL' : '';
   const fromEnv = envName && typeof process !== 'undefined' ? process.env[envName]?.trim() : '';
-  return fromEnv || PROVIDER_FAST_MODELS[provider] || sessionModel;
+  const fast = fromEnv || PROVIDER_FAST_MODELS[provider];
+  // A fast model this key cannot use (not found) is skipped for a while: the session's own model does the work.
+  if (!fast || isModelMissing(fast)) return sessionModel;
+  return fast;
 }

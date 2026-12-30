@@ -150,3 +150,27 @@ describe('switch_layout moves a board to another layout and keeps its words', ()
     expect(requests).toHaveLength(0);
   });
 });
+
+describe('a picture layout with no picture on it', () => {
+  it('is drawn as its stand-in even when a picture could be made, and as itself with one', async () => {
+    const words = { kicker: 'Harbourline Coffee', headline: 'Ember Roast' };
+    const layoutUsed = async (d: Design, extra: Record<string, unknown> = {}) => {
+      const { port: p, requests } = port(d);
+      p.makePicture = async () => ({ error: 'not used' });
+      const slots = findLayout('social-picture')!.slots;
+      const content = Object.fromEntries(Object.entries(words).filter(([k]) => slots.some((s) => s.name === k)));
+      const out = await runTool('fill_board', { name: 'Square', layout: 'social-picture', content: { ...sampleTexts('social-picture'), ...content, ...extra } }, p);
+      expect(out.isError, out.text).toBeFalsy();
+      const add = requests[0]!.ops.find((op) => op.op === 'board.add');
+      return add?.op === 'board.add' ? add.board.fill?.layout : undefined;
+    };
+    expect(await layoutUsed(emptyDesign())).toBe('social-announce');
+    const held = { ...emptyDesign(), assets: { cup: { id: 'cup', name: 'cup.png', type: 'image/png', w: 800, h: 800 } } } as unknown as Design;
+    expect(await layoutUsed(held, { picture: { asset: 'cup', alt: 'A cup of coffee' } })).toBe('social-picture');
+  });
+});
+
+function sampleTexts(layout: string): Record<string, unknown> {
+  const full = sampleContent(findLayout(layout)!, 'typical') as Record<string, unknown>;
+  return Object.fromEntries(Object.entries(full).filter(([, v]) => typeof v === 'string'));
+}

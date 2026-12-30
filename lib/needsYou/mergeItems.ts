@@ -6,7 +6,7 @@ import type { NeedItem } from './types';
 
 /**
  * The merge queue's holds, as "Needs you" lists them: a copy waiting for a yes to run a check, or for a conflict to be settled,
- * goes under "Waiting for an answer"; a check that failed, or a copy that could not be merged, goes under "Ready to look at".
+ * goes under "Waiting for you"; a check that failed, or a copy that could not be merged, goes under "Ready to look at".
  * A copy waiting on another copy, or on a run still working in it, is not a thing to answer, so it is left out.
  */
 

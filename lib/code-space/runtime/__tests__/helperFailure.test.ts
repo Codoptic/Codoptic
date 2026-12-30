@@ -54,7 +54,7 @@ function runner(): SubagentRunner {
 it('gives a failed helper a typed failure with the wait the provider asked for', async () => {
   mocked.mockRejectedValue(Object.assign(new Error('model not found'), { status: 404, retryAfterMs: 5000 }));
   const made = runner();
-  await made.spawn({ role: 'explorer', task: 'look', background: true });
+  await made.spawn({ role: 'explorer', task: 'look', background: true, endOnOutage: true });
   await made.wait(['h1'], { mode: 'all', timeoutMs: 5000 });
   const tracked = (made as unknown as { tracked: Map<string, { failure?: unknown; state: string }> }).tracked.get('h1')!;
   expect(tracked.state).toBe('failed');

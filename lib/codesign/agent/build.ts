@@ -9,6 +9,7 @@ import { findLayout, layoutsOf, SIZES } from '../layouts';
 import type { Layout, SizeKey } from '../layouts';
 import { describeLayout, remapContent } from './fill';
 import { applySharedWords, sharedWordsFrom } from './campaign';
+import { factsNotGiven, makesClaims, sayItInWords } from './figures';
 import { fillBoardTool } from './layout-tools';
 import { mapSlotNames } from './slot-names';
 import type { DesignPlan, PlanBoard, SharedWords } from './plan';
@@ -89,6 +90,7 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
   ];
   const tools = providerTools((name) => name === 'fill_board');
   let lastError = 'the model did not call fill_board';
+  let asked = false;
   let lastFailure: { layout: string; content: Record<string, unknown> } | undefined;
 
   for (let attempt = 1; attempt <= MAX_BUILD_ATTEMPTS; attempt += 1) {
@@ -114,6 +116,13 @@ async function buildBoard(plan: DesignPlan, board: PlanBoard, x: number, deps: B
     const layout = findLayout(board.layout);
     const given = input.content && typeof input.content === 'object' && !Array.isArray(input.content) ? (input.content as Record<string, unknown>) : undefined;
     const content = layout && given && plan.words && board.campaign ? applySharedWords(layout, given, plan.words) : input.content;
+    // A made-up fact is sent back once. After that the board is drawn, and its samples are marked and named in the reply.
+    const madeUp = given && !asked && makesClaims(plan.kind) && attempt < MAX_BUILD_ATTEMPTS ? factsNotGiven(given, deps.port.given?.() ?? deps.brief) : [];
+    if (madeUp.length) {
+      asked = true;
+      messages.push({ role: 'tool', content: '', toolResults: [{ toolCallId: call.id, content: sayItInWords(madeUp), isError: true }] });
+      continue;
+    }
     // The plan decides the board; its writer gives only the words. Writers used to name and lay out the board themselves, and
     // three of five each made the cover of the deck they had read about (31 Dec 2026).
     const out = await fillBoardTool({ content, samples: input.samples, name: board.name, layout: board.layout, size: board.size, theme: plan.theme }, deps.port, undefined, { x });

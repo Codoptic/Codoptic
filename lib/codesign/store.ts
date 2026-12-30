@@ -500,8 +500,12 @@ export async function restoreVersion(id: string, versionId: string, requestId: s
 
 // ---- assets ----------------------------------------------------------------------------------------------------------
 
-export async function storeAsset(id: string, file: { bytes: Buffer; ext: string; mime: string; name: string; w?: number; h?: number }): Promise<{ assetId: string; asset: Design['assets'][string] } | null> {
-  const assetId = randomBytes(6).toString('hex');
+/**
+ * Stores a picture as one change. `ops` are added to that change, so a picture placed on a board (its insert) is one
+ * History step with the picture itself. `assetId` lets the caller name the picture before it is sent.
+ */
+export async function storeAsset(id: string, file: { bytes: Buffer; ext: string; mime: string; name: string; w?: number; h?: number }, extra: { assetId?: string; ops?: DesignOp[] } = {}): Promise<{ assetId: string; asset: Design['assets'][string] } | null> {
+  const assetId = extra.assetId ?? randomBytes(6).toString('hex');
   const fileName = `${assetId}.${file.ext}`;
   const target = path.join(dirOf(id), 'assets', fileName);
   try {
@@ -516,7 +520,7 @@ export async function storeAsset(id: string, file: { bytes: Buffer; ext: string;
   const asset = { file: fileName, mime: file.mime, name: file.name.slice(0, 200), ...(file.w ? { w: file.w } : {}), ...(file.h ? { h: file.h } : {}) };
   const current = await readDesign(id);
   if (!current) return null;
-  const result = await applyChange(id, { base: current.revision, by: 'person', ops: [{ op: 'asset.put', id: assetId, asset }], label: `Added ${file.name}`, requestId: newId() });
+  const result = await applyChange(id, { base: current.revision, by: 'person', ops: [{ op: 'asset.put', id: assetId, asset }, ...(extra.ops ?? [])], label: `Added ${file.name}`, requestId: newId() });
   if (!result.ok) {
     await fs.rm(target, { force: true });
     return null;

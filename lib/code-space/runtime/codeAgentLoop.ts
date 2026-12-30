@@ -20,7 +20,7 @@ import { RefusedWork } from './refusedWork';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import type { ContextGraphResult } from './contextGraphEngine';
 import { listRepositoryFiles } from './repoMap';
-import { ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
+import { LONG_WORK_TURNS, ToolBudget, isCommandTool, isMutatingTool } from './toolBudget';
 import { coerceToolInput, foreignWriteRefusal, mapForeignToolCall, rebaseToolPaths } from './inputCoercion';
 import { salvageCutOffWrite, salvageNote } from './cutOffWrite';
 import { CompletionEvidence, isTestPath, isValidationCommand, namedFilesOf, unnamedNewFiles } from './completionEvidence';
@@ -67,6 +67,7 @@ import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival 
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
+import { isWithdrawn } from './loopJournal/withdrawal';
 import { changeJournal, loadJournal } from './loopJournal/store';
 import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
@@ -75,6 +76,7 @@ import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
 import { cacheBreakOf, promptSnapshot, type PromptSnapshot } from './cacheBreak';
+import { newProgressTracker, observeProgress, progressFingerprint, readKey } from './helperProgress';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -83,7 +85,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
+  stopReason: 'completed' | 'stuck' | 'stalled' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
   /** Up to three suggested next messages the finished reply named. Only text for the person to edit. */
   followUps?: string[];
 }
@@ -206,6 +208,8 @@ function prepareToolCall(rawCall: ToolCall, tools: ToolSpec[], root: string, cut
 /** Thrown inside the loop when a `steer` message cut a model reply short. Never leaves the loop. */
 /** Cut-off replies in a row that are answered with a note and another try, before the run treats the reply as final. */
 const MAX_CUT_OFF_NOTES = 3;
+/** How often a file sent as plain text when none was asked for is held for create_files, in one run. */
+const MAX_STRAY_FILES = 3;
 /** Failed calls in a row, with none succeeding between, before the model is told to change approach. */
 const FAILURES_BEFORE_NOTE = 8;
 /** How a finish is refused while background helpers work. */
@@ -220,6 +224,8 @@ const CUT_OFF_NOTE_START = 'Your last reply reached the output limit';
 const MAX_QUIET_LONG_WRITE_REPLIES = 4;
 /** A part with neither protocol line, shorter than this, is a remark about the file and not a part of it. */
 const FILE_PART_FLOOR = 600;
+/** A first reply shorter than this says nothing about the file either ("ok", a stray full stop). */
+const NO_ATTEMPT_CHARS = 12;
 
 class SteerPreempt extends Error {}
 
@@ -629,6 +635,13 @@ export class CodeAgentLoop {
   private sentPrompt?: PromptSnapshot;
   private lastPrompt?: PromptSnapshot;
   private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number; provider?: string; model?: string } = { ms: 0, reasoningChars: 0, textChars: 0 };
+  /** The model that answered each turn, in order, without repeats: what a helper's result reports as the models it ran on. */
+  private servedModelList: string[] = [];
+
+  /** The models that answered this run's turns, in the order they first answered. */
+  servedModels(): string[] {
+    return [...new Set(this.servedModelList)];
+  }
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
@@ -708,6 +721,7 @@ export class CodeAgentLoop {
 
   /** Replies in a row cut off at the output limit before any tool call arrived, each answered with a note. */
   private cutOffNotes = 0;
+  private strayFiles = 0;
 
   /** Replies in a row that called no tool and were sent back (requireCompletionCall). Reset by any tool call. */
   private textOnlyTurnBacks = 0;
@@ -742,7 +756,9 @@ export class CodeAgentLoop {
    */
   /** Opens a helper's own journal once it has worked as long as a run that becomes a mission. */
   private async openHelperJournal(ctx: CodeAgentContext, turnsUsed: number): Promise<void> {
-    if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= 8)) return;
+    if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= LONG_WORK_TURNS)) return;
+    // A helper without the journal tool (a workflow step, whose check is its proof) is not given a journal it cannot write.
+    if (ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) return;
     // Execute, Test and Revalidate need a command this helper ran. A helper that cannot run one would be held forever.
     if (ctx.allowedToolNames && !ctx.allowedToolNames.has('run_command')) return;
     let opened = false;
@@ -762,6 +778,8 @@ export class CodeAgentLoop {
   private async journalHold(ctx: CodeAgentContext, turnsUsed = 0): Promise<string | null> {
     const journalKey = ctx.journalId ?? ctx.sessionId;
     if (!journalKey) return null;
+    // A helper that cannot use the journal, or has had it withdrawn, is not held by it.
+    if (ctx.isSubagent && ((ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) || isWithdrawn(journalKey))) return null;
     this.personSpokeAt ??= ctx.goesOnByItself ? 0 : ctx.runStartedAt ?? 0;
     await this.openHelperJournal(ctx, turnsUsed);
     const journal = await loadJournal(journalKey);
@@ -776,6 +794,10 @@ export class CodeAgentLoop {
 
   /** Turns taken since the person asked the run to stop after its step (finishRequest.ts). */
   private finishTurns = 0;
+  /** Whether the helper's files and reads are still moving (helperProgress.ts). */
+  private progress = newProgressTracker();
+  /** Distinct reads (a file and a part of it) that returned content: reading another part is progress. */
+  private okReads = new Set<string>();
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
@@ -1295,6 +1317,23 @@ export class CodeAgentLoop {
         this.outputEscalations = 0;
         this.cutOffNotes = 0;
       }
+      // A whole file, marked as asked for a file, when none was being written: it was read as talk and lost, and the run then said
+      // it had created it (textkit run of 31 December 2026). It is held, and the next create_files that leaves its text out takes it.
+      const markedAt = turn.toolCalls.length || ctx.heldWrite ? -1 : turn.text.split('\n').findIndex((line) => line.trim() === LONG_WRITE_START);
+      if (markedAt !== -1 && this.strayFiles < MAX_STRAY_FILES && !opts.budget.turnsExhausted()) {
+        const end = longWriteEnd(turn.text);
+        const cut = end === -1 && turn.stopReason === 'max_tokens';
+        const body = longWriteText(end === -1 ? turn.text : turn.text.slice(0, end));
+        // A cut reply keeps its complete lines.
+        const text = cut ? body.slice(0, body.lastIndexOf('\n') + 1) : `${body.trimEnd()}\n`;
+        if (text.trim()) {
+          this.strayFiles += 1;
+          this.mustAct = true;
+          ctx.heldWrite = { text, finished: !cut };
+          this.messages.push({ role: 'user', harness: 'note', content: `Nothing was saved: no file was being written, so the ${text.length.toLocaleString('en-AU')} characters after ${LONG_WRITE_START} are held. Call create_files now with only the path and reason of that file, and leave its content out: the held text goes into it.` });
+          continue;
+        }
+      }
       // Cut off at the output limit before a usable tool call (often one long file in one call, or a reasoning model that spent the
       // budget thinking). The cut reply is discarded, so the model cannot see what happened: it is told, with more room for the next
       // reply. Without the note it wrote the same 32,768-token file again from the start (re-bench sys2: 218 s, no tool call arrived,
@@ -1538,7 +1577,7 @@ export class CodeAgentLoop {
       ctx.stoppedWrite = { ...write, replies: 0, remarks: 0 };
       (ctx.unfinishedFiles ??= new Set()).add(write.path);
       const holds = ctx.ledger.get(write.path)?.afterContent ?? ctx.proposedLedger.get(write.path)?.afterContent ?? '';
-      notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: read its end, then add what is missing with create_files append: true.${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
+      notes.push(`${write.path} holds ${holds.length.toLocaleString('en-AU')} characters and was never marked finished. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${write.queue?.length ? ` Not written yet: ${write.queue.map((file) => file.path).join(', ')}.` : ''}`);
       return;
     }
     if (text.trim()) write.remarks = 0;
@@ -1546,6 +1585,8 @@ export class CodeAgentLoop {
     // the file (re-bench sysC12: "Let me write content to it now" became the first lines of a module).
     // A file being rewritten gets one more such reply: taking a remark would replace the whole file with it.
     if (!carried && write.path && (write.replies === 1 || (rewriting && write.replies === 2)) && !started && !finished && !cut && text.trim() && !text.split('\n').some((line) => line.trim() === LONG_WRITE_START)) {
+      // A word or two is no attempt at the file, so it counts towards giving the tools back.
+      if (text.trim().length < NO_ATTEMPT_CHARS) write.remarks = (write.remarks ?? 0) + 1;
       notes.push(`Nothing was written: that reply had neither the ${LONG_WRITE_START} line nor the ${LONG_WRITE_END} line. ${longWriteStartNote(write.path, write.queue?.map((file) => file.path), write.replace, holding)}`);
       return;
     }
@@ -1676,7 +1717,7 @@ export class CodeAgentLoop {
             ? `Nothing was added to ${write.path}. Your tools are back.`
             : finishedHere
             ? `${write.path} is written: ${holds.length.toLocaleString('en-AU')} characters, ${lines} lines, over ${write.replies} replies. Your tools are back.${leftOut}${broken}${write.replies > 1 && isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`
-            : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: read its end, and add what is missing with create_files append: true.${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
+            : `${write.path} has had ${write.quiet} replies in a row that added nothing, without ${LONG_WRITE_END}, so writing it stopped at ${lines} lines. Your tools are back: ${plainWriteFailed(ctx, write.path, holds)}${isMarkdownPath(write.path) ? repeatedHeadingsNote(write.path, holds) : ''}`,
       );
       return;
     }
@@ -1854,6 +1895,8 @@ export class CodeAgentLoop {
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
     this.lastAttemptMs = Date.now() - attemptStartedAt;
+    const answeredBy = answered?.servedBy ?? answered?.model;
+    if (answeredBy) this.servedModelList.push(answeredBy);
     this.lastTurnStats = {
       ms: Date.now() - startedAt,
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
@@ -2046,7 +2089,7 @@ export class CodeAgentLoop {
           const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && ctx.work
             ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
             : '';
-          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only') ?? null);
+          const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only', typeof call.input.summary === 'string' ? call.input.summary : '') ?? null);
           if (completionWorkHold) {
             // The check sends the work back, so it says what the request was, as well as what is open.
             const asked = opts.task?.trim() ? `The request: "${opts.task.trim().slice(0, 300)}"\n` : '';
@@ -2210,6 +2253,27 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
+    // A helper whose files and reads have not changed for many turns is going round in place: told once to finish, then ended with the reason.
+    if (!completion && !paused && ctx.isSubagent) {
+      for (const call of turn.toolCalls) {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        if (call.name === 'read_file' && result && !result.isError) this.okReads.add(readKey(call.input));
+      }
+      const outcomes = turn.toolCalls.map((call) => {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        return { name: call.name, input: call.input, output: result?.content ?? '', isError: result?.isError === true };
+      });
+      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }), outcomes);
+      if (verdict === 'tell') {
+        this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
+      } else if (verdict === 'end') {
+        // An edit it made stays in its copy: that is finished work with evidence, not a stuck helper. A helper with no edits is stuck, and the reason says so.
+        const edited = Array.from(ctx.ledger.keys());
+        completion = edited.length
+          ? { completed: true, success: false, summary: `Stopped early: it edited ${edited.slice(0, 5).join(', ')}. It went quiet after being asked to finish, so it was stopped. Its edits are kept on its branch and were not checked by the helper.`, stopReason: 'stalled' as const }
+          : { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
+      }
+    }
     const failing = !completion && !paused ? this.failureNote(toolResults) : null;
     if (failing) this.messages.push({ role: 'user', harness: 'note', content: failing });
     if (turn.toolCalls.length && ctx.userHooks?.hooks?.PostToolBatch?.length) {
@@ -2574,7 +2638,8 @@ export class CodeAgentLoop {
     // Under a gateway deadline a file's text goes in plain replies, not in the tool call: the upstream sends a tool call only
     // once it is complete, so one cut off at the deadline is lost whole (sysC2: 14 calls, 120,536 tokens, about 2,800 s).
     if (!REPLY_DEADLINE_MS[opts.session.id]) return specs;
-    return specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
+    // A file whose text did not come as plain replies is sent with its text, so the field for it is back until it has been.
+    return ctx.textInCall?.size ? specs : specs.map((spec) => (spec.name === 'create_files' ? deadlineCreateFilesSpec(spec) : spec));
   }
 }
 
@@ -2646,6 +2711,17 @@ function deadlineCreateFilesSpec(spec: ToolSpec): ToolSpec {
       },
     },
   };
+}
+
+/**
+ * A file whose text did not come as plain replies: the next call for it carries the text itself. Told to list it without its text once
+ * more, a model did so seven times over seven minutes, each time leaving the file as it was (31 Dec 2026).
+ */
+function plainWriteFailed(ctx: CodeAgentContext, filePath: string, holds: string): string {
+  (ctx.textInCall ??= new Map()).set(filePath, 0);
+  return holds
+    ? 'read its end, then send what is missing in one create_files call, in content, with append: true.'
+    : 'send its text in one create_files call, in content.';
 }
 
 /** What to tell the model when a finished file does not parse: where, and to fix those lines rather than write it again. */
@@ -3093,8 +3169,10 @@ export function transientTurnWait(err: unknown, retriesSoFar: number, maxStatedW
 }
 
 export function shortFailure(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/\s+/g, ' ').slice(0, 120);
+  const message = (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ').trim();
+  if (message.length <= 160) return message;
+  // Ends at a whole word, so a cut advice does not read as a broken one ("Use a").
+  return `${message.slice(0, 159).replace(/\s+\S*$/, '')}…`;
 }
 
 export function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {

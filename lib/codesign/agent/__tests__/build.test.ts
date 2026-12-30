@@ -74,6 +74,25 @@ function fill(id: string, name: string, layout: string, content: Record<string, 
 }
 
 describe('building a plan fills its boards side by side', () => {
+  it('sends a made-up figure back once, then draws what the writer gives', async () => {
+    const one: DesignPlan = { ...plan, boards: [{ name: 'Problem', purpose: 'Growers water blind', layout: 'slide-section', size: 'slide' }] };
+    for (const stubborn of [false, true]) {
+      const { port, state } = memoryPort();
+      const told: string[] = [];
+      const { stream, counts } = workers((name, attempt, last) => {
+        if (last) told.push(last);
+        const title = attempt === 1 || stubborn ? 'Growers waste 30% of their water' : 'Growers water blind';
+        return [fill(`c-${attempt}`, name, 'slide-section', { ...typical('slide-section'), title })];
+      });
+      await buildPlan(one, { port, stream, brief: 'Seed deck for Brightwell Labs, 14 paying farms' });
+      expect(counts.get('Problem')).toBe(2);
+      expect(told[0]).toContain('The brief does not give: ');
+      expect(told[0]).toContain('30%');
+      expect(state.design.boards).toHaveLength(1);
+      expect(JSON.stringify(state.design.boards[0]!.root).includes('30%')).toBe(stubborn);
+    }
+  });
+
   it('fills every board, keeps the planned order on the canvas, and saves as each board is ready', async () => {
     const { port, state } = memoryPort();
     const { stream } = workers((name) => {
