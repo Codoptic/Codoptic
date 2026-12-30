@@ -1131,6 +1131,8 @@ export function AgentPanel({
       return;
     }
     if (isRunning) return;
+    // With no folder open there is nothing to run in. Keep the text in the box; the line above the box says what to do.
+    if (!projectRootPath) return;
     onSubmitPrompt(value, mentions, { images: pictures.toRequest(), files: documents.toRequest(), ownCopy: projectBar?.ownCopy?.on, ...(projectBar?.ownCopy?.on && projectBar.ownCopy.from ? { copyFrom: projectBar.ownCopy.from } : {}) });
     pictures.clear();
     documents.clear();
@@ -1639,6 +1641,12 @@ export function AgentPanel({
               {followUpsShown.map((text) => (
                 <button key={text} type="button" title="Put this in the message box to edit" onClick={() => { messageBox.current?.insertText(text); spendFollowUps(); }} className="min-h-8 max-w-full truncate rounded-full border border-ink-600 px-3 text-left text-[13px] leading-5 text-ink-200 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">{text}</button>
               ))}
+            </div>
+          )}
+          {!projectRootPath && projectBar && prompt.trim() && (
+            <div data-testid="no-project-hint" className="mb-2 flex flex-wrap items-center gap-2 text-[13px] text-ink-300">
+              <span role="status">Open a folder to send this. Your message is kept.</span>
+              <Button icon={FolderInput} tone="go" onClick={projectBar.onOpenFolder}>Open a folder</Button>
             </div>
           )}
           <FileMentionInput ref={messageBox} onSlash={noteSlash} commandNames={commandNames} value={prompt} projectRoot={projectRootPath} mentions={promptMentions} onChange={(nextValue, nextMentions) => { setPrompt(nextValue); setPromptMentions(nextMentions); if (nextValue.trim()) spendFollowUps(); }} onSubmit={(nextValue, nextMentions, options) => { spendFollowUps(); send(nextValue, nextMentions, options?.now); }} mentionIndex={effectiveIndex} serverResources={serverResources} indexStatus={indexStatus} indexError={indexError} openFiles={openFiles} recentFiles={recentFiles} currentEditorFilePath={currentEditorFilePath} disabled={false} placeholder={isRunning ? (touchKeyboard() ? 'Message the agent. It reads this after its current step. Send now interrupts the step.' : 'Message the agent. It reads this after its current step. ⌘↵ sends it now.') : 'Describe the change. @ adds a file, / shows commands and skills'} onFiles={attach} />
