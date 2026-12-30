@@ -1,0 +1,166 @@
+/**
+ * The content model for every document. A document is described once, here, and each format is written from it:
+ * slides, Word pages, spreadsheets and posters. Nothing in this file knows about Tic, Code Space or Codesign.
+ */
+import { THEME_NAMES, type ThemeName } from './themes';
+
+export type DocumentKind = 'deck' | 'report' | 'sheet' | 'poster';
+export const DOCUMENT_KINDS: DocumentKind[] = ['deck', 'report', 'sheet', 'poster'];
+
+export type Block =
+  | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
+  | { type: 'text'; text: string }
+  | { type: 'bullets'; items: string[] }
+  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string }
+  | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
+  | { type: 'image'; path: string; alt: string; width?: number }
+  | { type: 'quote'; text: string; by?: string }
+  | { type: 'stat'; value: string; label: string };
+
+export type SlideLayout = 'title' | 'content' | 'two-column' | 'stat' | 'quote' | 'table' | 'chart';
+
+export interface Page {
+  layout?: SlideLayout;
+  title?: string;
+  blocks: Block[];
+  notes?: string;
+}
+
+export type ColumnFormat = 'text' | 'number' | 'currency' | 'percent';
+
+export interface SheetColumn {
+  header: string;
+  format?: ColumnFormat;
+  width?: number;
+}
+
+export type Cell = string | number | { formula: string };
+
+export interface Sheet {
+  name: string;
+  columns: SheetColumn[];
+  rows: Cell[][];
+  freezeHeader?: boolean;
+}
+
+export interface DocumentModel {
+  kind: DocumentKind;
+  title: string;
+  theme: ThemeName;
+  author?: string;
+  pages?: Page[];
+  sheets?: Sheet[];
+}
+
+export type ValidResult = { ok: true; document: DocumentModel } | { ok: false; errors: string[] };
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): v is string => typeof v === 'string';
+const MAX_PAGES = 60;
+const MAX_TEXT = 4000;
+
+/** A formula is a string with balanced brackets and quotes. The engine does not calculate it; Excel or LibreOffice does. */
+export function formulaProblem(formula: string): string | undefined {
+  const body = formula.startsWith('=') ? formula.slice(1) : formula;
+  if (!body.trim()) return 'an empty formula';
+  let depth = 0;
+  let quoted = false;
+  for (const ch of body) {
+    if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === '(') depth++;
+    else if (!quoted && ch === ')') depth--;
+    if (depth < 0) return 'a closing bracket with no opening bracket';
+  }
+  if (depth !== 0 || quoted) return 'unbalanced brackets or quotes';
+  return undefined;
+}
+
+function checkBlock(block: unknown, where: string, errors: string[]): void {
+  if (!isObject(block) || !str(block.type)) {
+    errors.push(`${where}: a block needs a type`);
+    return;
+  }
+  switch (block.type) {
+    case 'heading':
+    case 'text':
+    case 'quote':
+      if (!str(block.text) || block.text.length > MAX_TEXT) errors.push(`${where}: ${block.type} needs text up to ${MAX_TEXT} characters`);
+      return;
+    case 'bullets':
+      if (!Array.isArray(block.items) || block.items.length === 0 || !block.items.every(str)) errors.push(`${where}: bullets need a list of text items`);
+      return;
+    case 'table': {
+      if (!Array.isArray(block.header) || !block.header.every(str)) errors.push(`${where}: a table needs a header list`);
+      if (!Array.isArray(block.rows)) errors.push(`${where}: a table needs rows`);
+      else if (block.rows.some((r) => !Array.isArray(r) || r.length !== (block.header as unknown[])?.length)) errors.push(`${where}: every table row must match the header width`);
+      return;
+    }
+    case 'chart': {
+      if (!['bar', 'line', 'pie'].includes(String(block.kind))) errors.push(`${where}: chart kind must be bar, line or pie`);
+      if (!Array.isArray(block.categories) || block.categories.length === 0) errors.push(`${where}: chart needs categories`);
+      if (!Array.isArray(block.series) || block.series.length === 0) errors.push(`${where}: chart needs at least one series`);
+      else
+        for (const s of block.series as unknown[]) {
+          if (!isObject(s) || !Array.isArray(s.values) || !s.values.every((n) => typeof n === 'number' && Number.isFinite(n)))
+            errors.push(`${where}: each chart series needs numeric values`);
+          else if (Array.isArray(block.categories) && s.values.length !== block.categories.length)
+            errors.push(`${where}: series "${String(s.name)}" has ${s.values.length} values for ${block.categories.length} categories`);
+        }
+      return;
+    }
+    case 'image': {
+      if (!str(block.path) || !/\.(png|jpe?g)$/i.test(block.path)) errors.push(`${where}: a picture must be a PNG or JPEG file`);
+      if (!str(block.alt) || !block.alt.trim()) errors.push(`${where}: a picture needs alt text`);
+      return;
+    }
+    case 'stat':
+      if (!str(block.value) || !str(block.label)) errors.push(`${where}: a stat needs a value and a label`);
+      return;
+    default:
+      errors.push(`${where}: unknown block type "${block.type}"`);
+  }
+}
+
+function checkPage(page: unknown, where: string, errors: string[]): void {
+  if (!isObject(page)) return void errors.push(`${where}: a page must be an object`);
+  if (page.title !== undefined && (!str(page.title) || page.title.length > 300)) errors.push(`${where}: a page title must be text up to 300 characters`);
+  if (!Array.isArray(page.blocks)) return void errors.push(`${where}: a page needs a blocks list`);
+  page.blocks.forEach((b, i) => checkBlock(b, `${where} block ${i + 1}`, errors));
+}
+
+/** Checks the shape of a document. It returns a clean model or the list of things to fix, each naming the page or sheet. */
+export function validateDocument(input: unknown): ValidResult {
+  const errors: string[] = [];
+  if (!isObject(input)) return { ok: false, errors: ['the document must be an object'] };
+  const kind = input.kind;
+  const theme = input.theme ?? 'plain';
+  if (!DOCUMENT_KINDS.includes(kind as DocumentKind) || !THEME_NAMES.includes(theme as ThemeName))
+    errors.push(`kind must be one of ${DOCUMENT_KINDS.join(', ')} and theme one of ${THEME_NAMES.join(', ')}`);
+  if (!str(input.title) || !input.title.trim()) errors.push('the document needs a title');
+  if (kind === 'sheet') {
+    if (!Array.isArray(input.sheets) || input.sheets.length === 0) errors.push('a sheet document needs at least one sheet');
+    else
+      input.sheets.forEach((s: unknown, i) => {
+        if (!isObject(s) || !str(s.name) || !s.name.trim() || s.name.length > 31) return void errors.push(`sheet ${i + 1}: needs a name up to 31 characters`);
+        if (!Array.isArray(s.columns) || s.columns.length === 0) return void errors.push(`sheet "${s.name}": needs columns`);
+        if (!Array.isArray(s.rows)) return void errors.push(`sheet "${s.name}": needs rows`);
+        s.rows.forEach((row: unknown, r) => {
+          if (!Array.isArray(row)) return void errors.push(`sheet "${s.name}" row ${r + 1}: must be a list of cells`);
+          row.forEach((cell: unknown, c) => {
+            if (isObject(cell)) {
+              const problem = str(cell.formula) ? formulaProblem(cell.formula) : 'a formula cell needs a formula text';
+              if (problem) errors.push(`sheet "${s.name}" row ${r + 1} column ${c + 1}: ${problem}`);
+            } else if (!(typeof cell === 'string' || (typeof cell === 'number' && Number.isFinite(cell)))) {
+              errors.push(`sheet "${s.name}" row ${r + 1} column ${c + 1}: a cell must be text, a number or a formula`);
+            }
+          });
+        });
+      });
+  } else {
+    if (!Array.isArray(input.pages) || input.pages.length === 0) errors.push('a document needs at least one page');
+    else if (input.pages.length > MAX_PAGES) errors.push(`at most ${MAX_PAGES} pages`);
+    else input.pages.forEach((p, i) => checkPage(p, `page ${i + 1}`, errors));
+  }
+  if (errors.length) return { ok: false, errors };
+  return { ok: true, document: { ...(input as unknown as DocumentModel), theme: theme as ThemeName } };
+}
