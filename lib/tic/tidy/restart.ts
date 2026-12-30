@@ -25,8 +25,9 @@ export async function offerCutOffTidyUps(ticId: string, append: (id: string, ent
   const cut = await cutOffTidyUps();
   for (const item of cut) {
     await append(ticId, {
-      role: 'note',
-      text: `The tidy-up of ${item.root} was cut off after ${item.moved} files (plan ${item.planId}). Say "Finish" to complete it, or "Put it back" to undo what moved.`,
+      // Tic's own message, so the two buttons show under it: Finish completes the tidy-up, Put it back undoes what moved.
+      role: 'tic',
+      text: `The tidy-up of ${item.root} was cut off after ${item.moved} ${item.moved === 1 ? 'file' : 'files'}, so it is not finished. Finish it, or put back what moved.`,
       choices: { options: [...FINISH_WORDS], multi: false },
     });
   }

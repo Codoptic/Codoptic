@@ -36,12 +36,15 @@ describe('a tidy-up cut off by a restart', () => {
     expect(cut).toHaveLength(1);
     expect(cut[0]?.moved).toBe(1);
 
-    const written: Array<{ text: string; choices?: { options: string[] } }> = [];
+    const written: Array<{ role: string; text: string; choices?: { options: string[] } }> = [];
     const offered = await offerCutOffTidyUps('tic_test', async (_ticId, entry) => {
-      written.push({ text: entry.text, choices: entry.choices });
+      written.push({ role: entry.role, text: entry.text, choices: entry.choices });
     });
     expect(offered).toBe(1);
-    expect(written[0]?.text).toMatch(/cut off after 1 files/);
+    // An ordinary message from Tic with the two buttons, not a small note: the words say what happened and no plan number.
+    expect(written[0]?.role).toBe('tic');
+    expect(written[0]?.text).toMatch(/cut off after 1 file, so it is not finished/);
+    expect(written[0]?.text).not.toMatch(/plan [0-9a-f]{8}/);
     expect(written[0]?.choices?.options).toEqual(['Finish', 'Put it back']);
   });
 
