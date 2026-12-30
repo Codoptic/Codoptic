@@ -10,7 +10,7 @@ import { trackRun, untrackRun } from './runClients';
 import { acquireWorkspaceLock, releaseWorkspaceLock } from './workspaceLock';
 import { addWorktree, handOffWorktree, removeWorktree, worktreePath } from './worktreeManager';
 import { chooseTry, type Choice, type JudgeFn } from './tryChooser';
-import { checksFor, gatherEvidence, modelJudge, pointsOf, testCommandFor, type Gathered, type GatherInput, type Runnable } from './tryEvidence';
+import { checksFor, confirmChecks, gatherEvidence, modelJudge, pointsOf, testCommandFor, type Gathered, type GatherInput, type Runnable } from './tryEvidence';
 
 /**
  * The same task given to several models, or several tries of one model. Each try works in its own git worktree of the last
@@ -130,6 +130,8 @@ export interface StartOptions {
   gather?: (comparison: Comparison) => Promise<Gathered>;
   /** Replaces the command runner used for checks and tests. Tests only. */
   run?: GatherInput['run'];
+  /** Runs `fn` after `ms`: the grace period before early stop. Injected by tests; default is a real timer. */
+  schedule?: (fn: () => void, ms: number) => void;
 }
 
 /** Judge and options kept in memory for this server's run. After a restart the choice runs without a judge. */
@@ -259,16 +261,29 @@ async function runTry(comparison: Comparison, index: number, request: AgentRunti
   if (comparison.choose === 'auto' && verified && !failure && files.length) scheduleStopOthers(id, index, liveOptions.get(id)?.graceMs ?? EARLY_GRACE_MS);
 }
 
-/** A try passed its own checks: the others get a short grace period, then the ones still going are stopped. */
+/**
+ * A try passed its own checks: the others get a grace period. Then the checks are run again by the gatherer, on a copy of
+ * the passing try's branch, and only when they all pass are the others that are still going stopped. The run's own word
+ * alone never stops another try.
+ */
 function scheduleStopOthers(id: string, passedIndex: number, graceMs: number): void {
-  const timer = setTimeout(() => {
-    void loadComparison(id).then((record) => {
-      for (const item of record?.tries ?? []) {
+  const options = liveOptions.get(id) ?? {};
+  const later = options.schedule ?? ((fn: () => void, ms: number) => {
+    const timer = setTimeout(fn, ms);
+    timer.unref?.();
+  });
+  later(() => {
+    void (async () => {
+      const record = await loadComparison(id);
+      const passed = record?.tries[passedIndex];
+      if (!record || !passed?.branch) return;
+      const confirmed = await confirmChecks({ root: record.projectRoot, id, index: passedIndex, branch: passed.branch, base: record.base, checks: record.checks, signal: AbortSignal.timeout(10 * 60_000), ...(options.run ? { run: options.run } : {}) });
+      if (!confirmed) return;
+      for (const item of record.tries) {
         if (item.index !== passedIndex && (item.state === 'queued' || item.state === 'working')) tryStops.get(stopKey(id, item.index))?.abort('passed-elsewhere');
       }
-    });
+    })().catch(() => undefined);
   }, graceMs);
-  timer.unref?.();
 }
 
 function changedLines(root: string, base: string, branch: string): ComparisonTry['files'] {
@@ -375,14 +390,23 @@ export async function switchTry(id: string, index: number): Promise<Comparison> 
  * restart that interrupted it starts it again from them. Nothing is kept when no try passes.
  */
 export async function settle(id: string): Promise<void> {
+  // Claimed before the first await: two calls at once must not both choose.
   if (settling.has(id) || running.has(id)) return;
+  settling.add(id);
+  try {
+    await settleClaimed(id);
+  } finally {
+    settling.delete(id);
+  }
+}
+
+async function settleClaimed(id: string): Promise<void> {
   const comparison = await loadComparison(id);
   if (!comparison || comparison.choose !== 'auto' || comparison.discarded || comparison.kept !== undefined) return;
   if (comparison.tries.some((item) => item.state === 'queued' || item.state === 'working')) return;
   // A choice that found no winner is final: nothing is kept by itself, and the person decides.
   if (comparison.choice && comparison.choice.winner === undefined) return;
-  settling.add(id);
-  try {
+  {
     let choice = comparison.choice;
     if (!choice) {
       const options = liveOptions.get(id) ?? {};
@@ -406,8 +430,6 @@ export async function settle(id: string): Promise<void> {
         });
       }
     }
-  } finally {
-    settling.delete(id);
   }
 }
 

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { createAgentEvent, type AgentEventType } from '../events';
-import { discardComparison, loadComparison, startComparison, switchTry, type Comparison } from '../compareRuns';
+import { discardComparison, keepTry, loadComparison, resumeComparisons, startComparison, stopComparison, switchTry, type Comparison } from '../compareRuns';
 import type { AgentRuntimeRequest } from '../run/schemas';
 import type { Gathered } from '../tryEvidence';
 import type { TryEvidence } from '../tryChooser';
@@ -102,5 +102,86 @@ describe('choosing automatically', () => {
     const result = (await loadComparison(comparison.id))!;
     expect(result.kept).toBeUndefined();
     expect(result.choice).toBeUndefined();
+  });
+});
+
+const three = [{ providerId: 'openai' as const, model: 'first' }, { providerId: 'openai' as const, model: 'second' }, { providerId: 'openai' as const, model: 'third' }];
+/** Try 'first' finishes; the others run until they are stopped. */
+async function blocking(req: AgentRuntimeRequest, emit: (event: AgentSSEEvent) => void, signal: AbortSignal) {
+  if (req.model === 'first') return agent(req, emit);
+  emit(event('run.created', `run:${req.model}`));
+  await new Promise<void>((resolve) => signal.addEventListener('abort', () => resolve(), { once: true }));
+}
+const passFirst = async (comparison: Comparison): Promise<Gathered> => ({
+  tries: comparison.tries.map((item) => ({ index: item.index, done: item.state === 'done', diff: '', filesChanged: item.files.map((file) => file.path), changedLines: 1, checks: [{ name: 'keep', before: true, after: item.index === 0 }], ownVerified: item.verified, deletedTests: false, unrelatedFiles: [] })),
+  tests: [],
+  notes: [],
+});
+const pause = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+describe('stopping the others early', () => {
+  it('stops the others after the grace period, once the gatherer confirms the passing try’s checks, and still chooses among what finished', async () => {
+    const timers: Array<() => void> = [];
+    const ran: string[] = [];
+    const { comparison, finished } = await startComparison(request(), three, 60_000, blocking, {
+      choose: 'auto', gather: passFirst, checks: [{ name: 'keep', command: 'node', args: ['check.js'] }],
+      run: async (_cmd, cwd) => {
+        ran.push(cwd);
+        return true;
+      },
+      schedule: (fn) => timers.push(fn),
+    });
+    for (let i = 0; i < 200 && timers.length === 0; i++) await pause();
+    expect(timers).toHaveLength(1);
+    timers[0]!();
+    await finished;
+    const result = (await loadComparison(comparison.id))!;
+    expect(result.tries.map((item) => item.state)).toEqual(['done', 'stopped', 'stopped']);
+    expect(ran).toHaveLength(1);
+    expect(result.kept).toBe(0);
+  });
+
+  it('does not stop the others on the run’s own word when the gatherer cannot confirm its checks', async () => {
+    const timers: Array<() => void> = [];
+    const { comparison, finished } = await startComparison(request(), three, 60_000, blocking, {
+      choose: 'auto', gather: passFirst, checks: [{ name: 'keep', command: 'node', args: ['check.js'] }],
+      run: async () => false,
+      schedule: (fn) => timers.push(fn),
+    });
+    for (let i = 0; i < 200 && timers.length === 0; i++) await pause();
+    timers[0]!();
+    await pause();
+    await pause();
+    expect((await loadComparison(comparison.id))!.tries.map((item) => item.state)).toEqual(['done', 'working', 'working']);
+    stopComparison(comparison.id);
+    await finished;
+  });
+});
+
+describe('a restart in the middle of choosing', () => {
+  it('chooses once from the saved results, keeps once, and keeping twice is refused', async () => {
+    const { comparison, finished } = await startComparison(request(), models, 60_000, agent);
+    await finished;
+    // Cut off while choosing: the record says automatic and holds no choice yet.
+    const file = path.join(process.env.CODOPTIC_STATE_DIR!, '_comparisons', `${comparison.id}.json`);
+    const record = JSON.parse(await readFile(file, 'utf8'));
+    record.choose = 'auto';
+    await writeFile(file, JSON.stringify(record));
+
+    await Promise.all([resumeComparisons(), resumeComparisons()]);
+    // Kept first, then marked as kept by the evidence: wait for both.
+    for (let i = 0; i < 200 && !(await loadComparison(comparison.id))!.choice?.keptBy; i++) await pause();
+    const first = (await loadComparison(comparison.id))!;
+    expect(first.kept).toBe(0);
+    expect(first.choice).toMatchObject({ winner: 0, keptBy: 'automatic' });
+
+    await resumeComparisons();
+    await pause();
+    expect((await loadComparison(comparison.id))!.choice!.at).toBe(first.choice!.at);
+    expect(await readFile(path.join(repo, 'a.txt'), 'utf8')).toBe('first\n');
+
+    const twice = await Promise.allSettled([keepTry(comparison.id, 1), keepTry(comparison.id, 0)]);
+    expect(twice.map((item) => item.status)).toEqual(['rejected', 'rejected']);
+    await discardComparison(comparison.id);
   });
 });
