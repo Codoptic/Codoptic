@@ -6,6 +6,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { openPackage, MAX_FILE_BYTES, type OpenedPackage } from '../office/package';
+import { BudgetError, withTimeBudget } from '../office/budget';
 import { untrustedFrame } from '@/lib/security/untrustedFrame';
 import { readWord } from './word';
 import { readDeck } from './pptx';
@@ -27,10 +28,14 @@ export type ReadResult =
 
 const EXT: Record<string, ReadKind> = { '.docx': 'docx', '.docm': 'docx', '.pptx': 'pptx', '.pptm': 'pptx', '.xlsx': 'xlsx', '.xlsm': 'xlsx', '.pdf': 'pdf' };
 
+/** The most time one read may take. A hostile part stops at this budget, not when the server's thread is free. */
+export const READ_BUDGET_MS = 20_000;
+
 export async function readDocumentBytes(buffer: Buffer, name: string, req: ReadRequest = {}): Promise<ReadResult> {
   try {
-    return await readKnown(buffer, name, req);
+    return await withTimeBudget(READ_BUDGET_MS, () => readKnown(buffer, name, req));
   } catch (error) {
+    if (error instanceof BudgetError) return { ok: false, reason: 'the file took too long to read, so the read was stopped. It may be very large or built to be slow.' };
     // A part that is not plain XML, or any other surprise, is a refusal, never a crash in the caller.
     const why = error instanceof Error ? error.message.slice(0, 120) : 'unknown error';
     return { ok: false, reason: `the file is damaged or uses something this reader does not open (${why}).` };

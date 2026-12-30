@@ -36,7 +36,7 @@ describe('drawing the pages of a long PDF', () => {
     expect(drawn.ok).toBe(true);
     expect(drawn.pictures.map((p) => path.basename(p))).toEqual(['page-01.png', 'page-02.png', 'page-03.png']);
     expect((await readdir(out)).filter((n) => n.endsWith('.png'))).toHaveLength(3);
-    expect((await readFile(drawn.pictures[0])).subarray(1, 4).toString('latin1')).toBe('PNG');
+    expect((await readFile(drawn.pictures[0]!)).subarray(1, 4).toString('latin1')).toBe('PNG');
     expect(seconds).toBeLessThan(60);
   }, 120_000);
 });

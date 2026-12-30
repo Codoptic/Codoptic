@@ -12,6 +12,7 @@ import { formulaCellsOf, recalculateWorkbook, storeValues, type CellProblem } fr
 import { countPagesOfBytes } from '../pages';
 import { findSoffice } from '../render';
 import { EditError, EditSession } from './session';
+import { BudgetError, withTimeBudget } from '../office/budget';
 import { parseOps, type Op } from './ops';
 import { editWordDocument } from './word';
 import { editDeck } from './pptx';
@@ -42,7 +43,19 @@ export type EditOutcome =
 
 const KIND_OF_EXT: Record<string, OfficeKind> = { docx: 'docx', docm: 'docx', pptx: 'pptx', pptm: 'pptx', xlsx: 'xlsx', xlsm: 'xlsx' };
 
+/** The most time one edit may take, parsing and writing included. LibreOffice has its own limit. */
+const EDIT_BUDGET_MS = 60_000;
+
 export async function applyDocumentEdits(file: string, request: EditRequest, now = new Date()): Promise<EditOutcome> {
+  try {
+    return await withTimeBudget(EDIT_BUDGET_MS, () => applyEdits(file, request, now));
+  } catch (error) {
+    if (error instanceof BudgetError) return { ok: false, reason: 'Nothing was saved: the edit took too long, so it was stopped. The original is unchanged.' };
+    throw error;
+  }
+}
+
+async function applyEdits(file: string, request: EditRequest, now: Date): Promise<EditOutcome> {
   const ops = parseOps(request.ops);
   if (!ops.ok) return { ok: false, reason: ops.reason };
   const info = await readFile(file).catch(() => undefined);

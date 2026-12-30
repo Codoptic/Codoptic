@@ -4,6 +4,8 @@
  * so no external entity is ever resolved; only the five predefined entities and numeric references are accepted.
  */
 
+import { checkTimeBudget } from './budget';
+
 export interface XmlElement {
   name: string;
   attrs: [string, string][];
@@ -31,14 +33,22 @@ export function escapeXml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-/** Parses one part. Throws XmlError on anything that is not plain, well-formed XML. */
+/** The most nested elements one part may have. Deeper nesting is refused, so no walk over the tree can overflow the stack. */
+export const MAX_XML_DEPTH = 200;
+/** The most characters one part may hold. A larger part is refused before it is parsed. */
+export const MAX_XML_PART_CHARS = 32 * 1024 * 1024;
+
+const TAG = /<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>/y;
+
+/**
+ * Parses one part in one forward pass. Each comment, processing instruction and CDATA block is closed with indexOf, and a
+ * missing end refuses the part at once, so a hostile part cannot make the scan quadratic. Depth and size are capped.
+ */
 export function parseXml(text: string): XmlElement {
+  if (text.length > MAX_XML_PART_CHARS) throw new XmlError('the part is too large to read');
   if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new XmlError('the part declares a DOCTYPE or entities, which are not accepted');
   const root: XmlElement = { name: '#root', attrs: [], children: [], selfClosing: false };
   const stack: XmlElement[] = [root];
-  const tag = /<(\/?)([A-Za-z_][\w.:-]*)((?:\s+[^\s=/>]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
   const top = () => stack[stack.length - 1]!;
   const pushText = (raw: string) => {
     if (!raw) return;
@@ -52,27 +62,56 @@ export function parseXml(text: string): XmlElement {
     if (prev && !('name' in prev)) prev.raw += raw;
     else kids.push({ raw });
   };
-  while ((match = tag.exec(text))) {
-    pushText(text.slice(last, match.index));
-    last = tag.lastIndex;
-    const whole = match[0];
-    if (whole.startsWith('<!--') || whole.startsWith('<?') || whole.startsWith('<![CDATA[')) {
-      top().children.push({ raw: whole });
+  let at = 0;
+  let steps = 0;
+  while (at < text.length) {
+    if (++steps % 4096 === 0) checkTimeBudget();
+    const open = text.indexOf('<', at);
+    if (open < 0) {
+      pushText(text.slice(at));
+      break;
+    }
+    pushText(text.slice(at, open));
+    if (text.startsWith('<!--', open)) {
+      const close = text.indexOf('-->', open + 4);
+      if (close < 0) throw new XmlError('the part has a comment that never ends');
+      top().children.push({ raw: text.slice(open, close + 3) });
+      at = close + 3;
       continue;
     }
+    if (text.startsWith('<?', open)) {
+      const close = text.indexOf('?>', open + 2);
+      if (close < 0) throw new XmlError('the part has a processing instruction that never ends');
+      top().children.push({ raw: text.slice(open, close + 2) });
+      at = close + 2;
+      continue;
+    }
+    if (text.startsWith('<![CDATA[', open)) {
+      const close = text.indexOf(']]>', open + 9);
+      if (close < 0) throw new XmlError('the part has a CDATA block that never ends');
+      top().children.push({ raw: text.slice(open, close + 3) });
+      at = close + 3;
+      continue;
+    }
+    TAG.lastIndex = open;
+    const match = TAG.exec(text);
+    if (!match) throw new XmlError('the part has a stray <');
+    at = TAG.lastIndex;
     const [, closing, name, attrText, selfClose] = match;
     if (closing) {
-      const open = stack.pop();
-      if (!open || open.name !== name || stack.length === 0) throw new XmlError(`the part closes </${name}> out of order`);
+      const closed = stack.pop();
+      if (!closed || closed.name !== name || stack.length === 0) throw new XmlError(`the part closes </${name}> out of order`);
       continue;
     }
     const attrs: [string, string][] = [];
     for (const a of (attrText ?? '').matchAll(/([^\s=/>]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) attrs.push([a[1]!, a[2] ?? a[3] ?? '']);
     const element: XmlElement = { name: name!, attrs, children: [], selfClosing: selfClose === '/' };
     top().children.push(element);
-    if (!element.selfClosing) stack.push(element);
+    if (!element.selfClosing) {
+      if (stack.length > MAX_XML_DEPTH) throw new XmlError('the part is nested too deep');
+      stack.push(element);
+    }
   }
-  pushText(text.slice(last));
   if (stack.length !== 1) throw new XmlError(`the part ends inside <${top().name}>`);
   if (!root.children.some((c) => 'name' in c)) throw new XmlError('the part has no element');
   return root;
