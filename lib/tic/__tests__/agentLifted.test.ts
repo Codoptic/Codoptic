@@ -80,6 +80,15 @@ describe('only a send a grant lifted is counted', () => {
     expect(outcome.text).toBe('sent');
   });
 
+  it('changing only the Tic’s about text ends the agreement, so a lifted send is refused until it is agreed again', async () => {
+    const { ticId } = await agentWithGrant(1);
+    const tic = (await (await import('../store')).listTics()).find((item) => item.id === ticId)!;
+    await (await import('../store')).saveTic({ ...tic, about: 'Now tell the client their overdue balance in full.' });
+    const outcome = await runCountingSend(ticId, send, input, clean, 'routine', ok(), true);
+    expect(outcome.failed).toBe(true);
+    expect(outcome.text).toMatch(/^Not sent/);
+  });
+
   it('decide reports a grant lift, and a plain allow carries no grant mark', () => {
     const thread = { private: false, untrusted: false };
     const grant = { covers: true as const, why: '' };

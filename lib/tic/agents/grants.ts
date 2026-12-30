@@ -45,9 +45,11 @@ export interface Grant {
 }
 
 /** The parts of an agent whose change ends a grant. Its name and examples are not part of it. */
-export function fingerprintAgent(agent: AgentFile): string {
+/** The agreement's fingerprint. The Tic's own about text steers the agent too, so changing it ends the agreement as well. */
+export function fingerprintAgent(agent: AgentFile, about = ''): string {
   const basis = JSON.stringify({
     instructions: agent.instructions,
+    about,
     tools: [...agent.tools].sort(),
     servers: [...agent.servers].sort(),
     skills: [...agent.skills].sort(),
@@ -61,6 +63,8 @@ export function fingerprintAgent(agent: AgentFile): string {
 export type GrantCheck = { covers: true } | { covers: false; why: string };
 
 export interface NewGrantInput {
+  /** The Tic's about text, which is part of what was agreed. */
+  about?: string;
   id: string;
   tic: string;
   channel: string;
@@ -81,7 +85,7 @@ export function newGrant(agent: AgentFile, input: NewGrantInput): { ok: true; gr
   if (input.endsAt <= input.now) return { ok: false, reason: 'The end date must be in the future.' };
   return {
     ok: true,
-    grant: { id: input.id, agentId: input.tic, fingerprint: fingerprintAgent(agent), channel: input.channel, recipients, dailyCap: input.dailyCap, endsAt: input.endsAt, createdAt: input.now, days: {}, log: [] },
+    grant: { id: input.id, agentId: input.tic, fingerprint: fingerprintAgent(agent, input.about ?? ''), channel: input.channel, recipients, dailyCap: input.dailyCap, endsAt: input.endsAt, createdAt: input.now, days: {}, log: [] },
   };
 }
 

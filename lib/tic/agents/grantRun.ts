@@ -44,7 +44,7 @@ export async function grantCheckFor(ticId: string, action: SendAction, input: Re
   const grant = grants[grants.length - 1];
   const check = checkGrant(grant, {
     agentId: ticId,
-    fingerprint: fingerprintAgent(found.agent),
+    fingerprint: fingerprintAgent(found.agent, found.tic.about ?? ''),
     channel: GRANT_CHANNEL,
     recipients: toRecipients(input) ?? [],
     now,
@@ -72,7 +72,7 @@ export async function runCountingSend(ticId: string, action: SendAction, input: 
   const reserved = await reserveSend(ticId, grant.id, {
     agentId: ticId,
     // The current agent, not the grant's stored copy: a change since the agreement must be seen here.
-    fingerprint: fingerprintAgent(found.agent),
+    fingerprint: fingerprintAgent(found.agent, found.tic.about ?? ''),
     channel: GRANT_CHANNEL,
     recipients: toRecipients(input) ?? [],
     now: Date.now(),
