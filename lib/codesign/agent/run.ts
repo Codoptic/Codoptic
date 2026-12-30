@@ -18,6 +18,7 @@ import type { PictureMaker } from './pictures';
 import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan } from './build';
+import { turnChanges, turnReply } from './reply';
 import { measureFilled } from './measure-filled';
 import type { ToolPort } from './tools';
 
@@ -91,7 +92,20 @@ function findElement(el: DesignElement, id: string): DesignElement | undefined {
   return undefined;
 }
 
+/**
+ * One turn. A turn that saved a change ends with a reply: the model's words, or one written from what changed, with the sample
+ * words listed. A stopped turn keeps what it said.
+ */
 export async function runAgentTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
+  const before = await readDesign(designId);
+  const out = await runTurn(designId, input, emit, signal, stream, pictures);
+  if (!before || out.reason === 'stopped' || out.saved?.ok !== true) return out;
+  const after = await readDesign(designId);
+  if (!after) return out;
+  return { ...out, text: turnReply({ text: out.text, ...turnChanges(before, after) }) };
+}
+
+async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent) => void, signal?: AbortSignal, stream?: TurnStream, pictures?: PictureMaker): Promise<TurnOutcome> {
   let original = await readDesign(designId);
   if (!original) return { reason: 'missing', text: '', message: 'There is no such design.' };
 
