@@ -26,19 +26,19 @@ const narrow = (el: DesignElement, name: string): boolean => {
 
 describe('a filled board is measured in the browser before it is added', () => {
   it('reports nothing for sample words that fit their boxes', async () => {
-    const layout = findLayout('slide-statement')!;
+    const layout = findLayout('slide-giant-word')!;
     const r = await fillBoardContent({ layout: layout.id, theme: 'paper-serif', content: sampleContent(layout, 'typical', false, false) });
     if (!r.ok) throw new Error(r.errors.join('; '));
     expect(await measureFilled(createDesignForTest(), r)).toEqual([]);
   }, 60_000);
 
   it('reports the element whose words do not fit, with the height they need and the height of the box', async () => {
-    const layout = findLayout('slide-statement')!;
+    const layout = findLayout('slide-giant-word')!;
     const r = await fillBoardContent({ layout: layout.id, theme: 'paper-serif', content: sampleContent(layout, 'typical', false, false) });
     if (!r.ok) throw new Error(r.errors.join('; '));
-    const target = findNamed(r.root, 'statement');
+    const target = findNamed(r.root, 'word');
     expect(target).toBeDefined();
-    narrow(r.root, 'statement');
+    narrow(r.root, 'word');
     const found = await measureFilled(createDesignForTest(), r);
     const hit = found.find((f) => f.id === target?.id);
     expect(hit).toBeDefined();

@@ -40,7 +40,7 @@ describe('a free board that still breaks after its repair is drawn again as the 
 
   it('refuses a board that was made from a layout, because that board is not free HTML', async () => {
     const d = freeDesign();
-    d.boards[0] = { ...d.boards[0]!, fill: { layout: 'slide-statement', theme: 'paper-serif', size: 'slide', content: {} } };
+    d.boards[0] = { ...d.boards[0]!, fill: { layout: 'slide-giant-word', theme: 'paper-serif', size: 'slide', content: {} } };
     const r = await replaceFreeBoard(d, 'h1');
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.reason).toMatch(/made from a layout already/);

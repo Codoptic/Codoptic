@@ -61,9 +61,9 @@ const plan: DesignPlan = {
   theme: 'paper-serif',
   boards: [
     { name: 'Cover', purpose: 'Brightwell Labs raises $2.4m', layout: 'slide-cover-centre', size: 'slide' },
-    { name: 'Problem', purpose: 'Frost takes fruit before anyone sees it', layout: 'slide-statement', size: 'slide' },
-    { name: 'Traction', purpose: 'Fourteen paying farms', layout: 'slide-big-number', size: 'slide' },
-    { name: 'Ask', purpose: 'We are raising the next round', layout: 'slide-closing-ask', size: 'slide' },
+    { name: 'Problem', purpose: 'Frost takes fruit before anyone sees it', layout: 'slide-giant-word', size: 'slide' },
+    { name: 'Traction', purpose: 'Fourteen paying farms', layout: 'slide-dark-metric', size: 'slide' },
+    { name: 'Ask', purpose: 'We are raising the next round', layout: 'slide-closing-action', size: 'slide' },
   ],
 };
 
@@ -116,8 +116,8 @@ describe('building a plan fills its boards side by side', () => {
     });
     const summary = await buildPlan(plan, { port, stream, brief: 'Seed deck' });
     expect(summary).toMatch(/Built 4 of 4 boards/);
-    expect(summary).toMatch(/Traction was drawn with slide-[a-z-]+ instead of slide-big-number/);
-    expect(state.design.boards.find((b) => b.name === 'Traction')?.fill?.layout).not.toBe('slide-big-number');
+    expect(summary).toMatch(/Traction was drawn with slide-[a-z-]+ instead of slide-dark-metric/);
+    expect(state.design.boards.find((b) => b.name === 'Traction')?.fill?.layout).not.toBe('slide-dark-metric');
   });
 
   it('says plainly which board could not be drawn, and keeps the others', async () => {

@@ -54,7 +54,7 @@ describe('the layout tools are in the tool list, with short descriptions', () =>
 describe('fill_board adds one board from a layout', () => {
   it('adds the board with its layout record, and the design holds the words', async () => {
     const d = emptyDesign();
-    const layout = findLayout('slide-statement')!;
+    const layout = findLayout('slide-giant-word')!;
     const { port: p, requests } = port(d);
     const out = await runTool('fill_board', { name: 'Problem', layout: layout.id, content: sampleContent(layout, 'typical', false, false) }, p);
     expect(out.isError).toBeFalsy();
@@ -66,18 +66,18 @@ describe('fill_board adds one board from a layout', () => {
   it('refuses a board with a missing slot, names the slot, and adds nothing', async () => {
     const d = emptyDesign();
     const { port: p, requests } = port(d);
-    const out = await runTool('fill_board', { name: 'Problem', layout: 'slide-statement', content: {} }, p);
+    const out = await runTool('fill_board', { name: 'Problem', layout: 'slide-giant-word', content: {} }, p);
     expect(out.isError).toBe(true);
     expect(out.text).toMatch(/is required/);
     expect(requests).toHaveLength(0);
   });
 
   it('refuses a second board with the name of a board already in the design, and adds nothing', async () => {
-    const existing = await layoutBoard('b-problem', 'slide-statement', sampleContent(findLayout('slide-statement')!, 'typical', false, false));
+    const existing = await layoutBoard('b-problem', 'slide-giant-word', sampleContent(findLayout('slide-giant-word')!, 'typical', false, false));
     existing.name = 'Problem';
     const d = emptyDesign([existing]);
     const { port: p, requests } = port(d);
-    const out = await runTool('fill_board', { name: 'Problem', layout: 'slide-statement', content: sampleContent(findLayout('slide-statement')!, 'typical', false, false) }, p);
+    const out = await runTool('fill_board', { name: 'Problem', layout: 'slide-giant-word', content: sampleContent(findLayout('slide-giant-word')!, 'typical', false, false) }, p);
     expect(out.isError).toBe(true);
     expect(out.text).toMatch(/already has a board named "Problem"/);
     expect(requests).toHaveLength(0);
@@ -87,7 +87,7 @@ describe('fill_board adds one board from a layout', () => {
     const { port: p } = port(emptyDesign());
     const out = await runTool('fill_board', { name: 'X', layout: 'slide-fancy', content: {} }, p);
     expect(out.isError).toBe(true);
-    expect(out.text).toMatch(/There is no layout "slide-fancy". Use one of:.*slide-statement/);
+    expect(out.text).toMatch(/There is no layout "slide-fancy". Use one of:.*slide-giant-word/);
   });
 });
 
@@ -97,7 +97,7 @@ describe('plan_design checks the plan, then hands the boards to the builder', ()
     title: 'Brightwell Labs',
     boards: [
       { name: 'Cover', purpose: 'Brightwell Labs raises $2.4m', layout: 'slide-cover-centre' },
-      { name: 'Problem', purpose: 'Frost takes fruit before anyone sees it', layout: 'slide-statement' },
+      { name: 'Problem', purpose: 'Frost takes fruit before anyone sees it', layout: 'slide-giant-word' },
     ],
   };
 
@@ -114,13 +114,13 @@ describe('plan_design checks the plan, then hands the boards to the builder', ()
     const out = await runTool('plan_design', plan, p);
     expect(out.isError).toBeFalsy();
     expect(out.text).toBe('Built 2 boards.');
-    expect(plans[0]?.boards.map((b) => b.layout)).toEqual(['slide-cover-centre', 'slide-statement']);
+    expect(plans[0]?.boards.map((b) => b.layout)).toEqual(['slide-cover-centre', 'slide-giant-word']);
   });
 });
 
 describe('switch_layout moves a board to another layout and keeps its words', () => {
   it('keeps the words of the board, and a hand edit made on the board', async () => {
-    const layout = findLayout('slide-statement')!;
+    const layout = findLayout('slide-giant-word')!;
     const content = sampleContent(layout, 'typical', false, false);
     const board = await layoutBoard('b1', layout.id, content);
     // The person edits the statement by hand.
@@ -129,22 +129,22 @@ describe('switch_layout moves a board to another layout and keeps its words', ()
     while (stack.length) {
       const n = stack.shift()!;
       if (!('tag' in n)) continue;
-      if (n.name === 'statement') n.children = [{ text: 'Frost takes a third of the fruit.' }];
+      if (n.name === 'word') n.children = [{ text: 'Frost' }];
       stack.push(...n.children);
     }
     const d = emptyDesign([edited]);
     const { port: p, requests } = port(d);
-    const out = await runTool('switch_layout', { board: 'b1', layout: 'slide-quote' }, p);
+    const out = await runTool('switch_layout', { board: 'b1', layout: 'slide-section' }, p);
     expect(out.isError, out.text).toBeFalsy();
     const add = requests[0]!.ops.find((op) => op.op === 'board.add');
-    expect(add && 'board' in add && add.board.fill?.layout).toBe('slide-quote');
-    expect(add && 'board' in add && add.board.fill?.content.quote).toBe('Frost takes a third of the fruit.');
+    expect(add && 'board' in add && add.board.fill?.layout).toBe('slide-section');
+    expect(add && 'board' in add && Object.values(add.board.fill?.content ?? {})).toContain('Frost');
   });
 
   it('says so, and changes nothing, for a board that was not made from a layout', async () => {
     const hand: Board = { id: 'b2', name: 'Hand', page: 'p1', kind: 'slide', x: 0, y: 0, w: 1280, h: 720, root: el('r', 'div', [{ text: 'Hi' }]) };
     const { port: p, requests } = port(emptyDesign([hand]));
-    const out = await runTool('switch_layout', { board: 'b2', layout: 'slide-quote' }, p);
+    const out = await runTool('switch_layout', { board: 'b2', layout: 'slide-quote-initials' }, p);
     expect(out.isError).toBe(true);
     expect(out.text).toMatch(/not made from a layout/);
     expect(requests).toHaveLength(0);
