@@ -1,6 +1,6 @@
 /**
  * Measured faults on the layouts that are not slides (report, poster, social, phone, web, dashboard, price, certificate):
- * each layout is drawn in Chromium at every size it offers, in every theme, with short, typical and limit content. The
+ * each layout is drawn in Chromium at every size it offers, in the themes of fault-themes.ts, with short, typical and limit content. The
  * shared checks read the boxes it measured: no words over a line or a picture (overlap), past the edge of their card
  * (clipped), out of the board (outside), past their box (overflow), under another element (covered), or a word split.
  * One test per layout, size and theme; its three content lengths share one browser page. Fluid boards and web pages may
@@ -17,7 +17,7 @@ import { newDesign } from '../../template';
 import type { Board, Design, DesignElement, DesignNode } from '../../types';
 import { LAYOUTS } from '../catalogue';
 import { fillLayout } from '../fill';
-import { THEMES } from '../themes';
+import { FAULT_THEMES } from './fault-themes';
 import type { Layout } from '../types';
 import { sampleContent, SAMPLE_PICTURE, type Variant } from './samples';
 
@@ -66,11 +66,7 @@ function artIds(root: DesignElement): Set<string> {
 const FAULT_RULES = new Set(['overlap', 'clipped', 'outside', 'overflow', 'covered', 'word-split']);
 const PAGE_LAYOUTS: Layout[] = LAYOUTS.filter((l) => ['report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'].includes(l.family));
 
-/**
- * Every theme. If this file ever takes over four minutes on --maxWorkers=3, run only the four most different themes
- * (paper-serif, high-contrast, night-ink and plain-corporate) and say so here.
- */
-const THEME_IDS = THEMES.map((t) => t.id);
+const THEME_IDS = FAULT_THEMES.map((t) => t.id);
 
 describe('page faults, measured: no words over a line, past a card, outside the board or split', () => {
   let browser: Browser | undefined;

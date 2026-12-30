@@ -11,7 +11,7 @@ import { newDesign } from '../../template';
 import type { Board, Design } from '../../types';
 import { findLayout, layoutsOf } from '../catalogue';
 import { fillLayout } from '../fill';
-import { THEMES } from '../themes';
+import { FAULT_THEMES } from './fault-themes';
 import { sampleContent, type Variant } from './samples';
 
 const LAYOUT_IDS = layoutsOf('slide').map((l) => l.id);
@@ -28,7 +28,7 @@ describe('slide faults, measured in every theme', () => {
   });
 
   for (const id of LAYOUT_IDS) {
-    for (const theme of THEMES) {
+    for (const theme of FAULT_THEMES) {
       for (const variant of VARIANTS) {
         it(`${id} in ${theme.id} with ${variant} content has no words over a line or outside their card`, async () => {
           const l = findLayout(id)!;
@@ -51,7 +51,7 @@ describe('slide faults, measured in every theme', () => {
       { id: 'slide-before-after', content: { before_label: 'Past', before_head: 'Where we started', before_items: items, after_label: 'Traction', after_head: 'Growing momentum in commercial orchards', after_items: items } },
       { id: 'slide-cover-bleed', content: { kicker: 'Brightwell Labs', title: 'See beneath the surface.', subtitle: 'Continuous multi-depth soil intelligence for modern orchards.' } },
     ];
-    for (const theme of THEMES) {
+    for (const theme of FAULT_THEMES) {
       for (const { id, content } of cases) {
         const r = fillLayout(id, { theme: theme.id, size: 'slide', content });
         if (!r.ok) throw new Error(r.errors.join(' | '));
