@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { startDetachedRun } from '@/lib/code-space/runtime/detachedRun';
+import { followSession } from '@/lib/code-space/runtime/followSession';
 import { RunAgentSchema } from '@/lib/code-space/runtime/run/schemas';
 import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { guardPath } from '@/lib/security/pathGuard';
@@ -33,7 +34,7 @@ const StartBody = z
     copyFrom: z.string().trim().min(1).max(200).optional(),
     /** Another coding agent on this Mac that does the work. */
     agent: RunAgentSchema.optional(),
-    /** The conversation to write into, so a follow-up joins it. A new one when missing. */
+    /** The conversation to write into. One that has had a run is carried on, with all that was said; otherwise it starts. */
     sessionId: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/, { message: 'The conversation id is not valid.' }).optional(),
   })
   .strict()
@@ -51,6 +52,9 @@ export async function POST(req: Request) {
   if (!guarded.ok || !isFolder) {
     return Response.json({ error: guarded.ok ? 'That project folder does not exist on this Mac.' : (guarded.reason ?? 'That project folder is not allowed.') }, { status: 400 });
   }
+
+  const followed = parsed.data.sessionId ? await followSession(parsed.data.sessionId, parsed.data.prompt) : null;
+  if (followed) return followed.ok ? Response.json({ runId: followed.runId }, { status: 201 }) : Response.json({ error: followed.message }, { status: 409 });
 
   const started = await startDetachedRun({
     projectRoot: guarded.resolved,

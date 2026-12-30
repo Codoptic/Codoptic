@@ -55,7 +55,7 @@ export function AskBox() {
     }
     // Tic answers at once. A Code run is started on the server and goes on by itself, so the page does not hold the answer.
     rememberDraft(window.localStorage, '');
-    dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId, tic }), conversation: sessionId });
+    dispatch({ type: 'sent', link: sentLink({ mode: state.mode, sessionId, tic }), ...(state.mode === 'code' ? { conversation: sessionId } : {}) });
   };
 
   return (
