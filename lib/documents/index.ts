@@ -105,23 +105,33 @@ export interface CreateResult {
   pictureErrors?: string[];
 }
 
-/** Page numbers for the contents of a report, read from its render. Without a render they stay blank, and the file says so. */
+/** The text of each drawn page of a Word file, or undefined when it cannot be drawn here. */
+async function drawnPageTexts(bytes: Buffer): Promise<string[] | undefined> {
+  const work = await mkdtemp(path.join(os.tmpdir(), 'toc-pass-'));
+  try {
+    const probe = path.join(work, 'report.docx');
+    await writeFile(probe, bytes);
+    const rendered = await renderToPdf(probe);
+    return rendered.ok ? await pdfPageTexts(rendered.pdf) : undefined;
+  } finally {
+    await rm(work, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * A report's contents list and its page numbers, from the drawn pages. The plain report is drawn first: a contents list is
+ * added only when it draws to four pages or more, and its page numbers are read from the render until they settle.
+ * Without a render the report is kept as it is, with no contents list.
+ */
 async function withContentsNumbers(doc: DocumentModel, pictures: Map<string, PictureInfo>, first: Buffer): Promise<Buffer> {
   const headings = (doc.pages ?? []).filter((p) => p.title).map((p) => p.title as string);
-  let bytes = first;
+  const plainTexts = await drawnPageTexts(first);
+  if (!plainTexts || plainTexts.length < 4) return first;
+  let bytes = (await encode(doc, pictures, headings.map(() => undefined))).bytes;
   let used: (number | undefined)[] | undefined;
   for (let pass = 0; pass < 3; pass++) {
-    const work = await mkdtemp(path.join(os.tmpdir(), 'toc-pass-'));
-    let found: (number | undefined)[] | undefined;
-    try {
-      const probe = path.join(work, 'report.docx');
-      await writeFile(probe, bytes);
-      const rendered = await renderToPdf(probe);
-      const texts = rendered.ok ? await pdfPageTexts(rendered.pdf) : undefined;
-      found = texts ? headingPages(texts, headings) : undefined;
-    } finally {
-      await rm(work, { recursive: true, force: true }).catch(() => undefined);
-    }
+    const texts = await drawnPageTexts(bytes);
+    const found = texts ? headingPages(texts, headings) : undefined;
     if (!found || found.some((n) => n === undefined) || JSON.stringify(found) === JSON.stringify(used)) break;
     used = found;
     bytes = (await encode(doc, pictures, found)).bytes;
@@ -147,7 +157,7 @@ export async function createDocument(input: unknown, folder: string, name: strin
     }
   if (pictureErrors.length) return { ok: false, errors: pictureErrors, report };
   const { kind, bytes: first } = await encode(doc, pictures);
-  // A report's contents take the page numbers the render shows. Written, drawn, read, written again until they settle.
+  // A report's contents list depends on how many pages it draws, so it is decided from the render.
   const bytes = kind === 'docx' && wantsContents(doc) ? await withContentsNumbers(doc, pictures, first) : first;
   await mkdir(folder, { recursive: true });
   const file = await freshPath(folder, safeName(name), kind);

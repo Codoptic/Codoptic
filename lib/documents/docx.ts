@@ -132,8 +132,8 @@ export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string
   }
 }
 
-/** A report gets a contents list once it has four pages and three headings. */
-export const wantsContents = (doc: DocumentModel): boolean => (doc.pages ?? []).length >= 4 && (doc.pages ?? []).filter((p) => p.title).length >= 3;
+/** A report can have a contents list only with three headings. Whether it has one depends on the drawn pages (index.ts). */
+export const wantsContents = (doc: DocumentModel): boolean => !doc.form && (doc.pages ?? []).filter((p) => p.title).length >= 3;
 
 export async function writeReport(doc: DocumentModel, pictures: Map<string, PictureInfo>, contentsPages?: (number | undefined)[]): Promise<Buffer> {
   const theme = themeFor(doc.theme);
@@ -141,10 +141,10 @@ export async function writeReport(doc: DocumentModel, pictures: Map<string, Pict
   const pages = doc.pages ?? [];
   const children: (Paragraph | Table)[] = [];
   const headings = pages.filter((p) => p.title).map((p) => p.title as string);
-  // A contents list only from four pages: shorter reports go straight to the content.
 
   children.push(new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] }));
-  const withContents = pages.length >= 4 && headings.length >= 3;
+  // The contents list comes only when the caller has the drawn page numbers (contentsPages), so it is decided by the render.
+  const withContents = contentsPages !== undefined && headings.length >= 3;
   if (withContents) {
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: 'Contents' })] }));
     // Each entry: its number, a dotted leader, and the page it starts on, read from the drawn pages when they are known.
