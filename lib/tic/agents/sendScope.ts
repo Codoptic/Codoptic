@@ -53,13 +53,12 @@ export function grantableSend(action: Pick<Action, 'tool' | 'kind' | 'toOwner' |
   if (!recipients.length) return { ok: false, why: 'No recipient is named.' };
   const group = recipients.find((address) => !personAddress(address));
   if (group) return { ok: false, why: `${group} looks like a group address, not a person.` };
+  // No send tool takes an attachment that an agreement could cover yet, and the Tic folder holds the conversation, memory and
+  // settings. So an attachment is refused whatever its folder: nothing is attached under an agreement until a shared-files
+  // folder is named and checked by its real path.
   if (input.attachments !== undefined) {
-    if (!Array.isArray(input.attachments) || !input.attachments.every((item) => typeof item === 'string')) return { ok: false, why: 'The attachments are not readable.' };
-    const root = path.resolve(ticFolder);
-    for (const item of input.attachments as string[]) {
-      const resolved = path.resolve(item);
-      if (!resolved.startsWith(`${root}${path.sep}`)) return { ok: false, why: 'An attachment from outside Tic’s folder cannot be agreed in advance.' };
-    }
+    if (!Array.isArray(input.attachments)) return { ok: false, why: 'The attachments are not readable.' };
+    if (input.attachments.length) return { ok: false, why: 'A file cannot be attached under an agreement.' };
   }
   return { ok: true };
 }

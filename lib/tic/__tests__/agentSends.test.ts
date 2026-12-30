@@ -48,10 +48,13 @@ describe('which sends a grant may ever cover', () => {
     }
   });
 
-  it('allows an attachment only from inside Tic’s own folder', () => {
+  it('refuses every attachment in an agreed send: no send tool takes one yet, and the Tic folder holds the conversation and settings', () => {
     const folder = path.join(os.tmpdir(), 'tic-folder-x');
-    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, 'invoice.pdf')] }, folder)).toEqual({ ok: true });
+    // Inside the Tic folder, in its staging folder, and outside it: all refused, because nothing can be agreed for a file.
+    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, 'invoice.pdf')] }, folder).ok).toBe(false);
+    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, 'attachments', 'staged', 'x', 'invoice.pdf')] }, folder).ok).toBe(false);
     expect(grantableSend(send, { to: ['sam@example.com'], attachments: [path.join(folder, '..', 'other.pdf')] }, folder).ok).toBe(false);
+    expect(grantableSend(send, { to: ['sam@example.com'], attachments: [] }, folder)).toEqual({ ok: true });
   });
 
   it('knows a person from a group address', () => {
