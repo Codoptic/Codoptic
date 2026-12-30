@@ -50,7 +50,10 @@ function givenLines(page: Page): string[] {
   const drawn = fitTitle(fullTitle);
   const cut = drawn === fullTitle ? '' : fullTitle.slice(drawn.length).trim();
   return [drawn, cut, ...page.blocks.flatMap((b): string[] => {
-    if (b.type === 'text') return [b.text];
+    if (b.type === 'text') {
+      const quoted = splitQuote(b.text);
+      return quoted ? [quoted.quote, quoted.by] : [b.text];
+    }
     if (b.type === 'bullets') return b.items;
     if (b.type === 'quote') return [b.text, b.by ?? ''];
     if (b.type === 'stat') return [b.value, b.label];
@@ -81,6 +84,17 @@ function leftOutLines(page: Page, content: unknown, extra: string[] = []): strin
 }
 
 const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
+
+/**
+ * A quoted text with a person after it, as one text: `"Words" Name`, or the words on two lines with a dash before the name. The words
+ * keep their line breaks; the name is returned apart from them. Undefined when the text is not a quote with a name.
+ */
+export function splitQuote(text: string): { quote: string; by: string } | undefined {
+  const hit = /^\s*["\u201c]([\s\S]+?)["\u201d]\s*[\u2014\u2013-]*\s*([A-Z][^"\u201c\u201d\n\u2014\u2013]{1,60}?)\s*$/.exec(text);
+  if (!hit) return undefined;
+  const quote = hit[1]!.trim();
+  return quote ? { quote, by: hit[2]!.trim() } : undefined;
+}
 
 /** The longest title a slide layout takes, in characters (the shortest title field among the slide layouts is 58). */
 const TITLE_MAX = 50;
@@ -166,12 +180,15 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   // A chart of money keeps the document's currency sign, so its values read as the table's do ($7,200).
   const unit = chart && isMoney(chart, page) ? currency : undefined;
   const quote = first(blocks, 'quote');
+  // A quote written as text, with its person after it, takes the same layout as a quote block.
+  const textQuote = blocks.map((b) => (b.type === 'text' ? splitQuote(b.text) : undefined)).find(Boolean);
+  const quoted = quote?.by ? { text: quote.text, by: quote.by } : textQuote ? { text: textQuote.quote, by: textQuote.by } : undefined;
   const plans: Plan[] = [];
   if (index === 0) plans.push({ layout: 'slide-cover-centre', content: { title: page.title || deckTitle, subtitle: words[0] ?? '', meta: words[1] ?? '' } });
   if (table) plans.push({ layout: 'slide-table', content: { title, table: { columns: table.header, rows: table.rows.map((r) => r.map(String)) }, source: words.at(-1) ?? '' } });
   if (chart && chart.series[0] && chart.categories.length >= 3) plans.push({ layout: 'slide-chart-hero', content: { title, chart: { kind: chart.kind === 'line' ? 'line' : chart.kind === 'pie' ? 'donut' : 'bars', labels: chart.categories, values: chart.series[0].values, unit }, takeaway: words[0] ?? chartSentence(chart, unit), source: '' } });
   if (stat) plans.push({ layout: 'slide-dark-metric', content: { figure: { value: stat.value, label: stat.label }, takeaway: words[0] ?? '' } });
-  if (quote?.by) plans.push({ layout: 'slide-quote-initials', content: { quote: quote.text, initials: initials(quote.by.split(',')[0]!), name: quote.by, role: '' } });
+  if (quoted) plans.push({ layout: 'slide-quote-initials', content: { quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
   // The colour panel is never left empty: it carries the section number and the deck's name, both from the document.
