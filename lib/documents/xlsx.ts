@@ -28,7 +28,9 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
   ws.columns = sheet.columns.map((c, i) => {
     // Wide enough for the longest header or cell in the column, at the body size; a person can still widen it.
     const longest = [c.header, ...sheet.rows.map((r) => (typeof r[i] === 'object' ? '0000000000' : String(r[i] ?? '')))].reduce((n, t) => Math.max(n, t.length), 0);
-    return { header: c.header, width: c.width ?? Math.max(12, Math.min(48, Math.ceil(longest * 1.25) + 2)) };
+    // The first column also holds the sheet title, which is set larger than the body.
+    const titled = i === 0 && sheet.title ? Math.ceil(sheet.title.length * 1.3) : 0;
+    return { header: c.header, width: c.width ?? Math.max(12, Math.min(48, Math.ceil(longest * 1.25) + 2), Math.min(60, titled)) };
   });
   // A title takes row 1; the header moves to row 2. Formulas in the model count from the header, so they shift down too.
   const offset = sheet.title ? 1 : 0;
