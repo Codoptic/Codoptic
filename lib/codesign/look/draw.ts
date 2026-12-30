@@ -3,7 +3,7 @@
  * boxes, so this step measures the rest itself: the box, the scroll size, the lines, the type size and colour, and the
  * family that was actually drawn. It reads the preview document the core writes and changes nothing in it.
  */
-import { chromium, type Browser } from 'playwright';
+import { chromium, type Browser, type Page } from 'playwright';
 import type { BoardBoxes, Design } from '../types';
 import { previewDocument, type PreviewOptions } from '../preview';
 
@@ -36,6 +36,14 @@ export async function openBrowser(): Promise<Browser> {
 
 export async function closeBrowser(browser: Browser | undefined): Promise<void> {
   await browser?.close();
+}
+
+/** Waits until the fonts and pictures of the open page have loaded, so measuring and drawing see the final layout. */
+export async function settlePage(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await Promise.all(Array.from(document.images).map((img) => (img.complete ? null : new Promise((done) => { img.onload = img.onerror = done; }))));
+  });
 }
 
 export async function drawBoard(design: Design, boardId: string, options: DrawOptions = {}): Promise<DrawResult> {
@@ -71,8 +79,8 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
  * Runs inside the page. Written as one function so it can be sent as text. A family that is not installed is reported as the
  * system fallback, so a font check can tell a missing font from a drawn one.
  */
-const MEASURE_IN_PAGE = `(() => {
-  const main = document.querySelector('main');
+export const MEASURE_IN_PAGE = `(() => {
+  const main = document.querySelector('main') || document.querySelector('section[data-board]');
   if (!main) return {};
   const origin = main.getBoundingClientRect();
   const canvas = document.createElement('canvas').getContext('2d');
