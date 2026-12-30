@@ -29,7 +29,11 @@ const MESSAGE_BODY = 90 * 1024 * 1024;
 const FILE_BODY = 3 * 1024 * 1024;
 const FILES = /^\/api\/phone\/projects\/[a-f0-9]{16}\/files$/;
 const MESSAGE = /^\/api\/phone\/(act|start)$/;
+/** A picture a Code Space run saved: by run and picture id only; the Mac finds the file from the run's own record. */
+const PHONE_PICTURE = /^\/api\/phone\/code-space\/pictures\/[A-Za-z0-9_-]{4,80}\/[A-Za-z0-9_-]{4,80}$/;
+
 const APP_GET = [
+  PHONE_PICTURE,
   /^\/_next\/static\/[\w./@()[\]~%-]+$/,
   /^\/api\/phone\/(home|stream|projects|push|schedules|diagrams|recap|attachment|branches|folders|commands|agents|hooks|helpers|sandbox|review-eval)$/,
   // Tic: its conversation, what waits for a yes, tasks and routines.
@@ -101,6 +105,11 @@ const BASE_HEADERS: Record<string, string> = {
 // frame-src blob: lets the page show a PDF it has fetched; nothing else is framed.
 const csp = (scripts: string) =>
   `default-src 'none'; script-src ${scripts}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-src blob:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`;
+
+/** Whether a GET path is one the phone may reach through the gateway (paired sessions only; the gateway checks that first). */
+export function phoneGetAllowed(pathname: string): boolean {
+  return APP_GET.some((rule) => rule.test(pathname));
+}
 
 export function createGateway(options: GatewayOptions): http.Server {
   const server = http.createServer((req, res) => {
