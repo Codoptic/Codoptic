@@ -58,6 +58,11 @@ describe('a slide table reads as the rest of the deck', () => {
     for (const c of cells.slice(3)) expect(c.sz).toBe(1200);
   }, 240_000);
 
+  it('reads a table of up to four rows at 18 points, so a short table is not lost', async () => {
+    const cells = await tableCells(['Item', 'Owner', 'Cost'], rowsOf(2));
+    for (const c of cells.slice(3)) expect(c.sz).toBe(1800);
+  }, 240_000);
+
   it('reads a column of figures right, header included', async () => {
     // A blank figure does not turn the column left: the header and the figure still read right.
     const cells = await tableCells(['Item', 'Owner', 'Cost'], [['Beds', 'Crew one', '$7,200'], ['Tank', 'Crew two', '']]);

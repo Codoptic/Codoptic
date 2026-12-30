@@ -244,6 +244,8 @@ export interface TableOpts {
   dense?: boolean;
   /** Body type in px for a dense table. Missing, it is 16 px (12 pt). */
   bodySize?: number;
+  /** Space above and below each row in px for a dense table. Missing, it is 8 px. */
+  rowPad?: number;
 }
 
 export interface FillOk {

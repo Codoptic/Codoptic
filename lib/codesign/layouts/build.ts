@@ -191,7 +191,7 @@ export function table(id: string, data: TableData, theme: Theme, size: SizeSpec,
   const scale = SCALES[size.scale];
   // A dense table (up to ten rows under a title on one slide) is 14 pt for up to eight rows and 12 pt for more (o.bodySize), with 8 px above and below each row.
   const body = o.dense ? { ...roleAt(scale, 'body', step), size: o.bodySize ?? 16, line: 1.25 } : roleAt(scale, 'body', step);
-  const rowPad = o.dense ? 8 : size.gutter * 0.7;
+  const rowPad = o.dense ? (o.rowPad ?? 8) : size.gutter * 0.7;
   const label = roleAt(scale, 'label', 0);
   // A column of figures reads right, with its header; a column of words reads left. Room above and below keeps a rule off the words.
   // An empty cell does not decide the column: a figure column with one blank figure still reads right.

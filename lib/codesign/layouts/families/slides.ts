@@ -126,7 +126,16 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const titleBox = c.text('title', 'title', { extra: { 'min-height': px(lines * titleStyle.size * titleStyle.line) } });
       // Up to eight rows read at 14 pt (18.67 px); nine or more at 12 pt (16 px), so ten rows fit beneath a one-line title.
       const rowCount = (c.content.table as { rows?: unknown[] } | undefined)?.rows?.length ?? 0;
-      const table = c.table('table', { id: 'table', dense: true, bodySize: rowCount >= 9 ? 16 : 18.67, extra: { 'max-width': '100%', 'font-size': 'inherit' } });
+      // A few rows read larger (18 pt for up to four rows), so a short table does not look lost on the slide.
+      const few = rowCount <= 4;
+      const dense = rowCount >= 9;
+      const pitch = few ? 96 : 64;
+      // A two-line title leaves more room above the table, so its last line does not touch the header.
+      const above = lines >= 2 ? 40 : 28;
+      // The table asks for a row pitch, and no more than the room under the title and above the bottom margin, so the rows spread to fill the slide.
+      const room = c.size.h - 2 * c.size.margin - lines * titleStyle.size * titleStyle.line - above - 40;
+      const height = Math.max(0, Math.min(rowCount * pitch + 48, room));
+      const table = c.table('table', { id: 'table', dense: true, bodySize: few ? 24 : dense ? 16 : 18.67, rowPad: few ? 14 : dense ? 6 : 9, extra: { 'max-width': '100%', 'font-size': 'inherit', height: px(height) } });
       // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
       const title = String(c.content.title ?? '').trim().toLowerCase();
       const source = String(c.content.source ?? '').trim().toLowerCase();
@@ -135,7 +144,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
         c.text('kicker', 'label', { colour: colour('accent') }),
         // The title keeps the height of the lines it may take, so the table starts below them even when the words wrap further than the browser drew them.
         titleBox,
-        group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0' }, [table]),
+        group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0', 'padding-top': px(lines >= 2 ? above - 28 : 0) }, [table]),
         ...(repeats ? [] : [foot('foot', c.text('source', 'small', { colour: colour('muted') }))]),
       ], { justify: 'flex-start', gap: 28 });
     },
