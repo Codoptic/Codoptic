@@ -10,6 +10,8 @@ import { checkDocument, type CheckReport } from './check';
 import { loadDeckPictures } from './pptx';
 import { writeSlides } from './slides';
 import { writeReport, wantsContents } from './docx';
+import { writeBrief } from './brief';
+import { writeForm } from './forms';
 import { headingPages, pdfPageTexts } from './contents';
 import { renderToPdf } from './render';
 import { writeSheetBook } from './xlsx';
@@ -60,6 +62,9 @@ export async function encode(doc: DocumentModel, pictures: Map<string, PictureIn
         const drawn = chartPng(block, theme);
         withCharts.set(`chart:${block.title ?? ''}:${block.categories.join('|')}`, { type: 'png', ...drawn });
       }
+    if (doc.form === 'letter' || doc.form === 'minutes') return { kind: 'docx', bytes: await writeForm(doc, withCharts) };
+    // A brief is one page in its own layout, not the report cut short.
+    if (doc.form === 'brief') return { kind: 'docx', bytes: await writeBrief(doc, withCharts) };
     return { kind: 'docx', bytes: await writeReport(doc, withCharts, contentsPages) };
   }
   return { kind: 'pptx', bytes: await writeSlides(doc, pictures) };

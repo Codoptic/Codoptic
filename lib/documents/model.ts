@@ -62,12 +62,34 @@ export interface PosterFormat {
   place?: string;
 }
 
+/** A letter or meeting minutes: a report with its own layout. */
+export type FormKind = 'letter' | 'minutes' | 'brief';
+
+export interface LetterDetails {
+  date?: string;
+  to?: string[];
+  greeting?: string;
+  signOff?: string;
+  signer?: string;
+}
+
+export interface MinutesDetails {
+  meeting?: string;
+  date?: string;
+  place?: string;
+  attendees?: string[];
+}
+
 export interface DocumentModel {
   kind: DocumentKind;
   title: string;
   theme: ThemeName;
   author?: string;
   poster?: PosterFormat;
+  /** For a report: set to write a letter or meeting minutes in their own layouts. */
+  form?: FormKind;
+  letter?: LetterDetails;
+  minutes?: MinutesDetails;
   pages?: Page[];
   sheets?: Sheet[];
 }
@@ -156,6 +178,9 @@ export function validateDocument(input: unknown): ValidResult {
   const theme = input.theme ?? 'plain';
   if (!DOCUMENT_KINDS.includes(kind as DocumentKind) || !THEME_NAMES.includes(theme as ThemeName))
     errors.push(`kind must be one of ${DOCUMENT_KINDS.join(', ')} and theme one of ${THEME_NAMES.join(', ')}`);
+  // A form is only a letter or minutes, and only a report can be one.
+  if (input.form !== undefined && (!['letter', 'minutes', 'brief'].includes(input.form as string) || kind !== 'report'))
+    errors.push('form must be letter, minutes or brief, and only a report can take one');
   if (!str(input.title) || !input.title.trim()) errors.push('the document needs a title');
   if (input.poster !== undefined) {
     const p = input.poster as Record<string, unknown>;

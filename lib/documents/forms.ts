@@ -1,0 +1,78 @@
+/**
+ * A letter and meeting minutes: a report written in its own layout. A letter has the date and the recipient above
+ * the body, a greeting, the body, and a sign-off. Minutes have the meeting details, the attendees, then the agenda
+ * and the actions in the order the page gives them.
+ */
+import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle } from 'docx';
+import type { DocumentModel, Block } from './model';
+import { themeFor, type Theme } from './themes';
+import { blockParagraphs, hex } from './docx';
+import type { PictureInfo } from './image';
+
+const TWIPS = 1440;
+
+function line(text: string, theme: Theme, opts: { bold?: boolean; after?: number } = {}): Paragraph {
+  return new Paragraph({ spacing: { after: opts.after ?? 0 }, children: [new TextRun({ text, font: theme.fonts.body, size: theme.scale.body * 2, bold: opts.bold, color: hex(theme.colors.ink) })] });
+}
+
+function bodyOf(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
+  const blocks: Block[] = (doc.pages ?? []).flatMap((p) => p.blocks);
+  return blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
+}
+
+function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
+  const d = doc.letter ?? {};
+  const out: (Paragraph | Table)[] = [];
+  if (doc.author) out.push(line(doc.author, theme, { bold: true, after: 240 }));
+  if (d.date) out.push(line(d.date, theme, { after: 240 }));
+  for (const t of d.to ?? []) out.push(line(t, theme));
+  if (d.to?.length) out.push(new Paragraph({ spacing: { after: 240 }, children: [] }));
+  const subject = doc.pages?.[0]?.title ?? doc.title;
+  out.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: subject, bold: true, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
+  if (d.greeting) out.push(line(d.greeting, theme, { after: 200 }));
+  out.push(...bodyOf(doc, theme, pictures));
+  if (d.signOff) out.push(new Paragraph({ spacing: { before: 240, after: 600 }, children: [new TextRun({ text: d.signOff, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
+  if (d.signer) out.push(line(d.signer, theme, { bold: true }));
+  return out;
+}
+
+function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
+  const m = doc.minutes ?? {};
+  const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
+  const rule = { style: BorderStyle.SINGLE, size: 4, color: hex(theme.colors.rule) };
+  const meta = [['Meeting', m.meeting], ['Date', m.date], ['Place', m.place]].filter((r): r is [string, string] => Boolean(r[1]));
+  const out: (Paragraph | Table)[] = [new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: m.meeting ?? doc.title })] })];
+  if (meta.length) {
+    out.push(new Table({
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      borders: { top: rule, bottom: rule, left: none, right: none, insideHorizontal: none, insideVertical: none },
+      rows: meta.map(([k, v]) => new TableRow({ children: [
+        new TableCell({ width: { size: 22, type: WidthType.PERCENTAGE }, margins: { top: 60, bottom: 60, left: 0, right: 120 }, children: [line(k, theme, { bold: true })] }),
+        new TableCell({ width: { size: 78, type: WidthType.PERCENTAGE }, margins: { top: 60, bottom: 60, left: 120, right: 0 }, children: [line(v, theme)] }),
+      ] })),
+    }));
+    out.push(new Paragraph({ spacing: { after: 200 }, children: [] }));
+  }
+  if (m.attendees?.length) {
+    out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: 'Attendees' })] }));
+    for (const a of m.attendees) out.push(new Paragraph({ bullet: { level: 0 }, spacing: { after: 60 }, children: [new TextRun({ text: a, font: theme.fonts.body, size: theme.scale.body * 2 })] }));
+  }
+  for (const page of doc.pages ?? []) {
+    if (page.title) out.push(new Paragraph({ heading: HeadingLevel.HEADING_2, children: [new TextRun({ text: page.title })] }));
+    page.blocks.forEach((b, i) => out.push(...blockParagraphs(b, theme, pictures, page.blocks[i + 1])));
+  }
+  return out;
+}
+
+export async function writeForm(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
+  const theme = themeFor(doc.theme);
+  const margin = Math.round(theme.margin * TWIPS);
+  const children = doc.form === 'minutes' ? minutes(doc, theme, pictures) : letter(doc, theme, pictures);
+  const document = new Document({
+    creator: doc.author ?? 'Codoptic',
+    title: doc.title,
+    styles: { default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } } },
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } }, children }],
+  });
+  return Buffer.from(await Packer.toBuffer(document));
+}

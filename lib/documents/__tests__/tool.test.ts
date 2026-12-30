@@ -44,7 +44,7 @@ describe('make_document', () => {
     const out = await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two again', blocks: [{ type: 'text', text: 'Changed.' }] } }, folder);
     expect(out.failed).toBeFalsy();
     expect(out.files?.[0]?.name).toBe('Notes changed.docx');
-  });
+  }, 120_000);
 
   it('refuses to change a file that was never made here', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));

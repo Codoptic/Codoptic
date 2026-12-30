@@ -28,13 +28,13 @@ import type { Block, DocumentModel } from './model';
 import { themeFor, type Theme } from './themes';
 import { fitInside, type PictureInfo } from './image';
 
-const hex = (c: string): string => c.replace('#', '');
+export const hex = (c: string): string => c.replace('#', '');
 const TWIPS_PER_INCH = 1440;
 /** A4 width in inches, and the text width between the theme's margins. Nothing is drawn wider than this. */
 const PAGE_WIDTH_IN = 11906 / TWIPS_PER_INCH;
 export const textWidthIn = (theme: Theme): number => PAGE_WIDTH_IN - 2 * theme.margin;
 
-function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number } = {}): Paragraph {
+export function para(text: string, theme: Theme, opts: { size?: number; bold?: boolean; italic?: boolean; color?: string; keepNext?: boolean; before?: number; after?: number } = {}): Paragraph {
   return new Paragraph({
     ...(opts.keepNext ? { keepNext: true } : {}),
     spacing: { before: opts.before ?? 0, after: opts.after ?? 140 },
@@ -73,7 +73,7 @@ function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
   });
 }
 
-function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block): (Paragraph | Table)[] {
+export function blockParagraphs(block: Block, theme: Theme, pictures: Map<string, PictureInfo>, next?: Block): (Paragraph | Table)[] {
   // A line that introduces a list, a table, a figure or a quote stays on the page with what follows it.
   const introduces = next !== undefined && next.type !== 'text' && next.type !== 'heading';
   switch (block.type) {
