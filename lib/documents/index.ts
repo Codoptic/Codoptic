@@ -33,10 +33,23 @@ export const MIME: Record<FileKind, string> = {
 };
 
 /** Keeps the file name simple and safe: letters, digits, dashes, spaces; no path parts. */
+/** Longest name in bytes, so a name plus its extension stays well under common file-system limits. */
+const NAME_BYTES = 120;
+
+/**
+ * A file name from words in any script: letters and digits of every language (Vietnamese, Chinese, Arabic and others),
+ * in one normal form. Path parts, control characters, emoji, punctuation and leading dots or dashes are dropped.
+ */
 export function safeName(raw: string): string {
-  const base = path.basename(raw.replace(/\\/g, '/')).replace(/\.(pptx|docx|xlsx|pdf)$/i, '');
-  const cleaned = base.replace(/[^A-Za-z0-9 _-]+/g, '').trim().replace(/\s+/g, ' ').slice(0, 80);
-  return cleaned || 'Document';
+  const base = path.basename(raw.replace(/\\/g, '/')).normalize('NFC').replace(/\.(pptx|docx|xlsx|pdf)$/i, '');
+  const cleaned = base.replace(/[^\p{L}\p{M}\p{N} _-]+/gu, '').trim().replace(/\s+/g, ' ').replace(/^[ _-]+/, '');
+  // Cut by whole characters, never through one, so the name stays valid text.
+  let out = '';
+  for (const ch of cleaned) {
+    if (Buffer.byteLength(out + ch, 'utf8') > NAME_BYTES) break;
+    out += ch;
+  }
+  return out.trim() || 'Document';
 }
 
 /** A path that does not exist yet: Plan.pptx, then Plan (2).pptx and so on. Existing files are never overwritten. */
