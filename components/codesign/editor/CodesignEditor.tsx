@@ -1,14 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { PanelRight, ArrowLeft, Maximize2, Minus, Plus, Redo2, StickyNote, Undo2 } from 'lucide-react';
+import { PanelRight, ArrowLeft, Circle as CircleIcon, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Type, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { useDesign, type Sync } from '../client/useDesign';
 import { newRequestId } from '../client/planChange';
 import { boardScreenRect, pageBounds } from '../canvas/visible';
-import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
+import { fitRect, MAX_ZOOM, MIN_ZOOM, screenToWorld, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { SidePanel } from './SidePanel';
 import { SelectionBar } from './SelectionBar';
@@ -16,7 +16,8 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, editActionFor, nudgeFor, selectAllFor } from './shortcuts';
+import { actionFor, editActionFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
 import { alignElementOps, distributeElementOps, duplicateElementOps, groupOps, lockOps, orderOps, ungroupOps, type ArrangeItem } from '../canvas/elementArrange';
 import type { Rect } from '../canvas/resize';
@@ -226,6 +227,22 @@ export function CodesignEditor({ id }: { id: string }) {
     }
   }, [design, measured, fitted, fit]);
 
+  // A new element lands where the person is looking: centred on the middle of the view, on the board there, and selected.
+  const insertKind = (kind: InsertKind) => {
+    if (!design || !page) return;
+    const mid = screenToWorld(view, { x: size.w / 2, y: size.h / 2 });
+    const onPage = design.boards.filter((b) => b.page === page);
+    const board = onPage.find((b) => mid.x >= b.x && mid.x <= b.x + b.w && mid.y >= b.y && mid.y <= b.y + b.h) ?? onPage[0];
+    if (!board) return;
+    const at = insertPoint(board, { x: mid.x - board.x, y: mid.y - board.y }, INSERT_SIZE[kind]);
+    const id = newRequestId().slice(0, 12);
+    act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: newElement(kind, id, at) }], `Added ${INSERT_LABEL[kind].toLowerCase()}`);
+    setSelected([]);
+    setElSel({ board: board.id, ids: [id] });
+    // A text element opens for typing at once, so the person can write straight away.
+    if (kind === 'text') setEditing({ board: board.id, id });
+  };
+
   const addNote = () => {
     if (!design || !page) return;
     const at = { x: Math.round(-view.x + size.w / view.zoom / 2 - 90), y: Math.round(-view.y + size.h / view.zoom / 2 - 60) };
@@ -274,6 +291,12 @@ export function CodesignEditor({ id }: { id: string }) {
         else if (edit === 'forward' || edit === 'back') orderElements(edit);
         else if (elementsChosen) lockElements();
         else toggleLock();
+        return;
+      }
+      const insert = insertFor(keyInput);
+      if (insert && !panHeld) {
+        e.preventDefault();
+        insertKind(insert);
         return;
       }
       if (nudge && (chosen.length || elementsChosen)) {
@@ -388,6 +411,10 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'undo', label: 'Take back', shortcut: '⌘Z', icon: Undo2, run: undo },
     { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', run: addNote },
+    { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text') },
+    { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle') },
+    { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle') },
+    { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line') },
     { id: 'panel', label: panel ? 'Hide the panel' : 'Show the panel', icon: PanelRight, pressed: panel !== null, run: () => setPanel((p) => (p ? null : 'chat')) },
     { id: 'zoom-out', label: 'Zoom out', shortcut: '-', icon: Minus, disabled: view.zoom <= MIN_ZOOM, run: () => setView((v) => zoomAt(v, { x: size.w / 2, y: size.h / 2 }, 0.8)) },
     { id: 'zoom', label: 'Zoom', text: `${zoomPercent}%`, readout: true },

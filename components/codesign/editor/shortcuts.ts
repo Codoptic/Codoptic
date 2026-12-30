@@ -55,3 +55,16 @@ export function nudgeFor(e: KeyInput): { dx: number; dy: number } | null {
   if (e.key === 'ArrowDown') return { dx: 0, dy: step };
   return null;
 }
+
+export type InsertKind = 'text' | 'rectangle' | 'circle' | 'line';
+
+/** A bare letter adds an element: T text, R rectangle, O circle, L line. Not while typing, and not with a modifier. */
+export function insertFor(e: KeyInput): InsertKind | null {
+  if (e.inField || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return null;
+  const k = e.key.toLowerCase();
+  if (k === 't') return 'text';
+  if (k === 'r') return 'rectangle';
+  if (k === 'o') return 'circle';
+  if (k === 'l') return 'line';
+  return null;
+}

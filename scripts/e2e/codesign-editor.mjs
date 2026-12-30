@@ -622,6 +622,46 @@ check('lock: Shift+Cmd+L again unlocks it', !(await barDesign()).boards[0].root.
   check('bar: hidden while an element is dragged, back when the drag ends', during === 0 && (await page.locator('[data-selection-bar]').count()) === 1, `during ${during}`);
 }
 
+// Insert: T, R, O and L add an element at the middle of the view, selected; text opens for typing at once.
+const insId = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E insert' }) })).json();
+  return made.design.id;
+});
+const insDesign = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, insId);
+const insRoot = async () => (await insDesign()).boards[0].root;
+await page.goto(`${base}/codesign/${insId}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+await page.waitForTimeout(2000);
+await page.locator('[data-testid="canvas"]').click({ position: { x: 20, y: 20 } });
+await page.keyboard.press('t');
+await page.getByLabel('Words of the selected element').waitFor({ timeout: 60000 });
+await page.getByLabel('Words of the selected element').fill('Hello insert');
+await page.keyboard.press('Enter');
+await page.waitForTimeout(3000);
+{
+  const kids = (await insRoot()).children;
+  check('insert: T adds a text element that opens for typing, and the words are kept', kids.length === 1 && kids[0].tag === 'p' && kids[0].children?.[0]?.text === 'Hello insert', JSON.stringify(kids.map((k) => k.tag)));
+}
+await page.keyboard.press('r');
+await page.waitForTimeout(2500);
+{
+  const kids = (await insRoot()).children;
+  const rect = kids[1];
+  const outline = await page.locator('[data-element]').first().boundingBox().catch(() => null);
+  const canvas = await page.locator('[data-testid="canvas"]').boundingBox();
+  const inside = outline && outline.x >= canvas.x && outline.y >= canvas.y && outline.x + outline.width <= canvas.x + canvas.width && outline.y + outline.height <= canvas.y + canvas.height;
+  check('insert: R adds a rectangle in the accent colour, selected, inside the window', kids.length === 2 && rect?.style?.['background-color'] === 'var(--colour-accent)' && Boolean(inside), `${kids.length} elements, selected box ${outline ? Math.round(outline.width) + 'x' + Math.round(outline.height) : 'none'}`);
+}
+await page.getByLabel('Add a circle').click();
+await page.waitForTimeout(2500);
+{
+  const kids = (await insRoot()).children;
+  check('insert: the circle button adds a round element', kids.length === 3 && kids[2].style?.['border-radius'] === '50%', kids[2]?.style?.['border-radius'] ?? 'none');
+}
+await page.keyboard.press('Control+z');
+await page.waitForTimeout(3000);
+check('insert: one Undo takes back the last insert', (await insRoot()).children.length === 2);
+
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {
   for (const scheme of ['light', 'dark']) {

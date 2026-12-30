@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { actionFor } from './shortcuts';
+import { actionFor, insertFor } from './shortcuts';
 
 const key = (k: string, extra: Partial<Parameters<typeof actionFor>[0]> = {}) => ({ key: k, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, inField: false, ...extra });
 
@@ -71,5 +71,16 @@ describe('editActionFor: arranging elements', () => {
 
   it('leaves these keys to a text field while it has focus', () => {
     expect(editActionFor(key('g', { metaKey: true, inField: true }))).toBeNull();
+  });
+});
+
+describe('insertFor', () => {
+  it('picks a text, rectangle, circle or line with T, R, O and L, and not while typing or with a modifier', () => {
+    expect(insertFor(key('t'))).toBe('text');
+    expect(insertFor(key('R'))).toBe('rectangle');
+    expect(insertFor(key('o'))).toBe('circle');
+    expect(insertFor(key('l'))).toBe('line');
+    expect(insertFor(key('t', { inField: true }))).toBeNull();
+    expect(insertFor(key('t', { metaKey: true }))).toBeNull();
   });
 });
