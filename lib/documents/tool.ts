@@ -15,18 +15,26 @@ import { lookAtPicture, lookFindings, type LookFinding } from './look';
 import { THEME_NAMES, themeFor } from './themes';
 import { renderedFontFindings } from './renderedFonts';
 import { candidateNames, forgiveDocument, forgiveReplacement } from './forgiving';
+import { formulaSentence, workOutFormulas } from './recalculate';
+import { convertAction, editAction, readAction } from './fileActions';
 
 export interface MakeDocumentOutcome {
   text: string;
   failed?: boolean;
+  failed?: boolean;
+  /** Set by read: the person's own file was read, so it is private. */
+  private?: boolean;
+  untrusted?: boolean;
   /** The finished file only, for the chat. */
   files?: { path: string; mime: string; name: string }[];
   /** Pictures of the drawn pages, for the model to look at. Never sent to the chat with the file. */
   pictures?: { path: string; mime: string; name: string }[];
+  /** For read: the full path of the file read. */
+  read?: string;
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; action "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (the name it was made with, with or without .docx); action "check" tests `document` and writes nothing. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 export const MAKE_DOCUMENT_SPEC = {
   name: 'make_document',
@@ -34,7 +42,13 @@ export const MAKE_DOCUMENT_SPEC = {
   inputSchema: {
     type: 'object',
     properties: {
-      action: { type: 'string', enum: ['create', 'change', 'check'], description: 'create, change or check.' },
+      action: { type: 'string', enum: ['create', 'change', 'check', 'read', 'edit', 'convert'], description: 'create, change, check, read, edit or convert.' },
+      path: { type: 'string', description: 'For read and edit: the file inside the folder.' },
+      sheet: { type: 'string', description: 'For read: a sheet name.' },
+      range: { type: 'string', description: 'For read: cells such as B2:F40 on that sheet.' },
+      pages: { type: 'string', description: 'For read: PDF pages such as 3 or 2-5.' },
+      ops: { type: 'array', description: 'For edit: operations, each with "op" and its fields.', items: { type: 'object' } },
+      track: { type: 'boolean', description: 'For edit in Word: track changes as Codoptic.' },
       name: { type: 'string', description: 'File name without extension, for create. For change: the name of the file made earlier.' },
       document: { type: 'object', description: 'The whole document, for create or check.' },
       page: { type: 'number', description: 'For change: the page number to replace, counted from 1.' },
@@ -70,6 +84,9 @@ export function describeAction(input: Record<string, unknown>): string {
   const action = String(input.action ?? '');
   const name = typeof input.name === 'string' ? input.name : 'a document';
   if (action === 'check') return 'Check a document without saving it.';
+  if (action === 'read') return `Read ${String(input.path ?? 'a file')}.`;
+  if (action === 'edit') return `Edit ${String(input.path ?? 'a file')} and save a copy; the original stays.`;
+  if (action === 'convert') return `Convert ${String(input.path ?? 'a file')} into another kind of file.`;
   if (action === 'change') return `Change page ${String(input.page ?? '?')} of ${name}.`;
   return `Make a new file called ${name}.`;
 }
@@ -144,6 +161,19 @@ async function lookAt(file: string, docKind: string, expectedPages: number, fold
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
 export async function runMakeDocument(input: Record<string, unknown>, folder: string, look: PageLook = drawAllPages): Promise<MakeDocumentOutcome> {
   const action = input.action;
+  if (action === 'read') {
+    const out = await readAction(input, folder);
+    return { text: out.text, failed: out.failed, private: out.private, untrusted: out.untrusted, read: out.read };
+  }
+  if (action === 'edit') {
+    const out = await editAction(input, folder);
+    return { text: out.text, failed: out.failed, files: out.files };
+  }
+  if (action === 'convert') {
+    const out = await convertAction(input, folder);
+    return { text: out.text, failed: out.failed, files: out.files };
+  }
+
   if (action === 'check') {
     const valid = validateDocument(forgiveDocument(input.document));
     if (!valid.ok) return fail(`The document needs fixing: ${valid.errors.join('; ')}`);
@@ -167,7 +197,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const seen = await lookAt(result.path, String((input.document as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
-    return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
+    const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
+    return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${formulas}${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   if (action === 'change') {

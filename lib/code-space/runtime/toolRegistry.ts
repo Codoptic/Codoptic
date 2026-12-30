@@ -829,6 +829,36 @@ export function createDefaultToolRegistry(): ToolRegistry {
       }),
     );
   }
+  registry.register(
+    baseTool({
+      name: 'generate_image',
+      description: 'Generate a JPEG with FreeRouter (Cloudflare FLUX) and save it in the workspace.',
+      inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, size: { type: 'string' } }, ['prompt', 'path']),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+      timeoutMs: 120_000,
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'read_document',
+      description: 'Read a Word, PowerPoint, Excel or PDF file in the workspace as text, with slide, paragraph, cell or page locators.',
+      inputSchema: objectSchema({ path: { type: 'string' }, sheet: { type: 'string' }, range: { type: 'string' }, pages: { type: 'string' } }, ['path']),
+      riskLevel: 'safe',
+      permission: 'auto',
+      observationCompression: 'truncate',
+    }),
+  );
+  registry.register(
+    baseTool({
+      name: 'make_document',
+      description: 'Make a deck, report, poster or sheet, check one, edit a Word, PowerPoint or Excel file into a new copy, or convert a file. Writes a new file, so it needs approval.',
+      inputSchema: objectSchema({ action: { type: 'string' }, name: { type: 'string' }, path: { type: 'string' }, document: { type: 'object' }, ops: { type: 'array' }, track: { type: 'boolean' }, page: { type: 'number' }, replacement: { type: 'object' } }, ['action']),
+      riskLevel: 'medium',
+      permission: 'approval_required',
+      timeoutMs: 120_000,
+    }),
+  );
   // Names the specs offer but this registry did not hold. An unregistered name is now denied (toolExecutor.decide),
   // so each one needs an explicit entry. The input schema lives in tools/specs.ts, which imports this module, so
   // the entry carries only the permission record and a permissive placeholder schema (audit Phase 0).

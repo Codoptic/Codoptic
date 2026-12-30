@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** One script, three jobs. argv: mode ('text', 'draw' or 'count'), the PDF path, the output folder, dpi, pages ('all' or '1,4,9'). */
+/** One script, two jobs. argv: mode ('text' or 'draw'), the PDF path, the output folder, the dots per inch, and for draw an optional list of page numbers (counting from 1) to draw. */
 export const PDF_PAGES_JXA = `
 ObjC.import('Foundation');
 ObjC.import('AppKit');
@@ -20,27 +20,28 @@ ObjC.import('PDFKit');
 function run(argv) {
   const mode = argv[0];
   const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(argv[1]));
-  if (!doc) return JSON.stringify({ error: 'cannot-open' });
-  if (doc.isLocked) return JSON.stringify({ error: 'locked' });
-  // A file PDFKit cannot read gives no page count (or zero): that is unreadable, not an empty document.
-  const count = Number(doc.pageCount);
-  if (!count) return JSON.stringify({ error: 'cannot-open' });
-  if (mode === 'count') return JSON.stringify({ count: count });
+  // A locked file, or one PDFKit cannot read, says so: the text reader then reports why instead of giving no text.
+  if (!doc) return mode === 'text' ? JSON.stringify({ error: 'cannot-open' }) : '0';
+  if (doc.isLocked) return mode === 'text' ? JSON.stringify({ error: 'locked' }) : '0';
+  if (!(doc.pageCount > 0)) return mode === 'text' ? JSON.stringify({ error: 'cannot-open' }) : '0';
+  const count = doc.pageCount;
   if (mode === 'text') {
     const texts = [];
     for (let i = 0; i < count; i++) {
       const s = doc.pageAtIndex(i).string;
-      texts.push(s ? ObjC.unwrap(s) : '');
+      // A page with no text answers null (NSNull) here; an empty text is what it means.
+      const text = s ? ObjC.unwrap(s) : null;
+      texts.push(typeof text === 'string' ? text : '');
     }
-    return JSON.stringify({ texts: texts });
+    return JSON.stringify(texts);
   }
   const outDir = argv[2];
-  const scale = Number(argv[3]) / 72;
-  const want = argv[4] === 'all' ? null : argv[4].split(',').map(Number);
+  const dpi = Number(argv[3]);
+  const scale = dpi / 72;
   const MEDIA_BOX = 0;
-  const done = [];
-  for (let i = 0; i < count; i++) {
-    if (want && want.indexOf(i + 1) < 0) continue;
+  const wanted = argv[4] ? argv[4].split(',').map(Number).filter((n) => n >= 1 && n <= count) : null;
+  const indexes = wanted ? wanted.map((n) => n - 1) : Array.from({ length: count }, (_, i) => i);
+  for (const i of indexes) {
     const page = doc.pageAtIndex(i);
     const box = page.boundsForBox(MEDIA_BOX);
     const w = Math.round(box.size.width * scale);
@@ -57,21 +58,21 @@ function run(argv) {
     const png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $.NSDictionary.dictionary);
     const name = outDir + '/page-' + String(i + 1).padStart(2, '0') + '.png';
     png.writeToFileAtomically(name, true);
-    done.push(i + 1);
   }
-  return JSON.stringify({ drawn: done });
+  return String(count);
 }
 `;
 
 /** Output from osascript can be large: the text of a long PDF runs to megabytes. The limit is generous, not unbounded. */
 const OUTPUT_LIMIT = 512 * 1024 * 1024;
 
-async function osascript(args: string[]): Promise<string> {
+async function osascript(mode: string, pdf: string, outDir: string, dpi: number, pages?: number[]): Promise<string> {
   const work = await mkdtemp(path.join(os.tmpdir(), 'pdf-jxa-'));
   try {
     const script = path.join(work, 'pdf-pages.js');
     await writeFile(script, PDF_PAGES_JXA);
-    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, ...args], { timeout: 300_000, maxBuffer: OUTPUT_LIMIT });
+    const extra = pages ? [pages.join(',')] : [];
+    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, mode, pdf, outDir, String(dpi), ...extra], { timeout: 120_000, maxBuffer: OUTPUT_LIMIT });
     return stdout.trim();
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
@@ -86,10 +87,10 @@ export async function pdfPageTextsResult(pdf: Buffer): Promise<PageTexts> {
   try {
     const pdfPath = path.join(work, 'render.pdf');
     await writeFile(pdfPath, pdf);
-    const parsed = JSON.parse(await osascript(['text', pdfPath, work, '72', 'all'])) as { texts?: string[]; error?: string };
-    if (parsed.error === 'locked') return { ok: false, reason: 'The PDF is locked with a password, so its text cannot be read.' };
-    if (parsed.error || !Array.isArray(parsed.texts)) return { ok: false, reason: 'The PDF cannot be read.' };
-    return { ok: true, texts: parsed.texts };
+    const parsed = JSON.parse(await osascript('text', pdfPath, work, 0)) as unknown;
+    if (Array.isArray(parsed)) return { ok: true, texts: parsed as string[] };
+    if ((parsed as { error?: string })?.error === 'locked') return { ok: false, reason: 'The PDF is locked with a password, so its text cannot be read.' };
+    return { ok: false, reason: 'The PDF cannot be read.' };
   } catch (error) {
     return { ok: false, reason: `The PDF cannot be read: ${error instanceof Error ? error.message.slice(0, 160) : 'osascript failed'}` };
   } finally {
@@ -104,14 +105,12 @@ export async function pdfPageTexts(pdf: Buffer): Promise<string[] | undefined> {
 }
 
 /**
- * Draws the chosen pages of a PDF to page-01.png and so on in outDir. Without a list, every page is drawn.
- * Returns the paths, in page order.
+ * Draws pages of a PDF to page-01.png, page-02.png and so on in outDir, and returns their paths in page order. With `pages`
+ * (counting from 1) only those pages are drawn, so a long PDF costs no more than the pages asked for.
  */
 export async function drawPdfPages(pdfPath: string, outDir: string, dpi = 110, pages?: number[]): Promise<string[]> {
-  const info = JSON.parse(await osascript(['count', pdfPath, outDir, String(dpi), 'all'])) as { count?: number; error?: string };
-  if (info.error || !info.count) return [];
-  const wanted = pages ? pages.filter((p) => p >= 1 && p <= (info.count ?? 0)) : undefined;
-  const list = wanted ? wanted.join(',') : 'all';
-  const out = JSON.parse(await osascript(['draw', pdfPath, outDir, String(dpi), list])) as { drawn?: number[] };
-  return (out.drawn ?? []).map((n) => path.join(outDir, `page-${String(n).padStart(2, '0')}.png`));
+  const count = Number(await osascript('draw', pdfPath, outDir, dpi, pages));
+  const total = Number.isFinite(count) ? count : 0;
+  const numbers = pages ? pages.filter((n) => n >= 1 && n <= total) : Array.from({ length: total }, (_, i) => i + 1);
+  return numbers.map((n) => path.join(outDir, `page-${String(n).padStart(2, '0')}.png`));
 }

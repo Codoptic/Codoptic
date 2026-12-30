@@ -21,6 +21,8 @@ export interface PendingValidationFile {
   existedBefore: boolean;
   /** Hunks kept or turned down on their own. Keep and check writes the ones not turned down. */
   hunkStatus?: Record<string, 'accepted' | 'rejected'>;
+  /** A file made as bytes: undo removes it only while its bytes still have this SHA-256. */
+  sha256?: string;
 }
 
 export interface PendingValidationRecord {

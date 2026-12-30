@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
 import { createDocument } from '../index';
 import { findSoffice, renderToPdf } from '../render';
+import { runSoffice } from '../officeRun';
 import { drawPdfPages, pdfPageTextsResult } from '../pdfJxa';
 
 const run = promisify(execFile);
@@ -59,13 +60,13 @@ describe('PDF reading limits', () => {
   }, 400_000);
 
   it('says a password-protected PDF is locked, and does not return empty text', async () => {
-    if (!(await findSoffice())) return;
+    const binary = await findSoffice();
+    if (!binary) return;
     const dir = await mkdtemp(path.join(os.tmpdir(), 'pdf-locked-'));
     const made = await createDocument({ kind: 'report', title: 'Locked', theme: 'plain', pages: [{ title: 'One', blocks: [{ type: 'text', text: 'Invented words.' }] }] }, dir, 'source');
     expect(made.ok).toBe(true);
-    // LibreOffice writes the password into the PDF; PDFKit's own write did not encrypt in a check on this Mac.
-    const profile = await mkdtemp(path.join(os.tmpdir(), 'lo-profile-'));
-    await run('/Applications/LibreOffice.app/Contents/MacOS/soffice', [`-env:UserInstallation=file://${profile}`, '--headless', '--norestore', '--convert-to', 'pdf:writer_pdf_Export:{"EncryptFile":{"type":"boolean","value":"true"},"DocumentOpenPassword":{"type":"string","value":"invented-pass"}}', '--outdir', dir, made.path!], { timeout: 120_000 });
+    // LibreOffice writes the password into the PDF (its own export option; PDFKit's write did not encrypt on this Mac).
+    await runSoffice(binary, ['--convert-to', 'pdf:writer_pdf_Export:{"EncryptFile":{"type":"boolean","value":"true"},"DocumentOpenPassword":{"type":"string","value":"invented-pass"}}', '--outdir', dir, made.path!], dir);
     const locked = await readFile(path.join(dir, 'source.pdf'));
     const r = await pdfPageTextsResult(locked);
     expect(r.ok).toBe(false);
