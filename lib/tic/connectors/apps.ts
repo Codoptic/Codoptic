@@ -38,7 +38,8 @@ export interface AppsDeps {
 
 /** Up to this many app tools are offered straight away; more than this and they are found with find_app_tools. */
 export const DIRECT_APP_TOOLS = 12;
-const LIST_MS = 30_000;
+/** Each app's list is given this long; an app that is slower keeps its last known tools (appToolsFor). */
+export const LIST_MS = 8_000;
 const CALL_MS = 60_000;
 const DESCRIPTION_LIMIT = 400;
 const RESULT_LIMIT = 20_000;
@@ -95,10 +96,15 @@ export function usableByTic(app: ConnectedApp): boolean {
   return app.agents.tic && (app.state === 'on' || app.state === 'expired');
 }
 
+/** An app that did not answer in time. A slow listing is not a failed one: its last known tools are kept. */
+export class SlowAppError extends Error {
+  override name = 'SlowAppError';
+}
+
 function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const limit = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(ms / 1000)} seconds`)), ms);
+    timer = setTimeout(() => reject(new SlowAppError(`no answer within ${Math.round(ms / 1000)} seconds`)), ms);
   });
   return Promise.race([work, limit]).finally(() => clearTimeout(timer));
 }
@@ -223,33 +229,47 @@ function expiredTool(app: ConnectedApp, setting: AppTool, deps: AppsDeps): TicTo
   return appTool(app, { name: setting.name, description: setting.description, inputSchema: OPEN_SCHEMA }, setting, deps);
 }
 
+/** What one app's listing came to: its tools, or it was slow (its last known tools are used), or it failed (it is skipped). */
+type Listing = { tools: DiscoveredTool[] } | { slow: true } | { failed: true };
+
+async function listingFor(app: ConnectedApp, deps: AppsDeps): Promise<Listing> {
+  try {
+    return { tools: await listApp(app, deps) };
+  } catch (error) {
+    return error instanceof SlowAppError ? { slow: true } : { failed: true };
+  }
+}
+
 /**
- * Every app tool Tic may be offered now. Up to DIRECT_APP_TOOLS are given as they are; more are given as deferred tools behind
- * find_app_tools (appFind.ts). A list that fails for one app skips that app only; this never throws.
+ * Every app tool Tic may be offered now. Apps are listed at the same time, each with LIST_MS; an app that is slow keeps the tools it
+ * last had (from the state file), so one slow app never holds up the answer. Up to DIRECT_APP_TOOLS are given as they are; more are
+ * given as deferred tools behind find_app_tools (appFind.ts). A list that fails skips that app only; this never throws.
  */
 export async function appToolsFor(deps: AppsDeps): Promise<TicTool[]> {
   try {
     if (!deps.port) return [];
     const view = await deps.port.pluginsView();
-    const out: TicTool[] = [];
     const usable = view.connected.filter(usableByTic);
-    for (const app of usable) {
-      if (app.state === 'expired') {
+    const listings = await Promise.all(usable.map((app) => (app.state === 'expired' ? Promise.resolve(null) : listingFor(app, deps))));
+    const out: TicTool[] = [];
+    usable.forEach((app, index) => {
+      const listing = listings[index];
+      if (listing === null || (listing !== undefined && 'slow' in listing)) {
+        // An app whose sign-in ended, or a slow one: its last known tools, with open arguments.
         for (const setting of app.tools) {
           const built = expiredTool(app, setting, deps);
           if (built) out.push(built);
         }
-        continue;
+        return;
       }
-      const listed = await listApp(app, deps).catch(() => null);
-      if (!listed) continue;
-      for (const tool of listed) {
+      if (!listing || 'failed' in listing) return;
+      for (const tool of listing.tools) {
         const setting = app.tools.find((item) => item.name === tool.name);
         if (!setting) continue;
         const built = appTool(app, tool, setting, deps);
         if (built) out.push(built);
       }
-    }
+    });
     if (out.length <= DIRECT_APP_TOOLS) return out;
     const deferred = out.map((tool) => ({ ...tool, deferred: true }));
     return [findAppToolsTool(deferred, usable.map((app) => app.name)), ...deferred];

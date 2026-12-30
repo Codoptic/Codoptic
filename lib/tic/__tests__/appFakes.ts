@@ -52,6 +52,8 @@ export interface FakeApp {
   /** Thrown by start() or by every call, for a sign-in that ended or a server that is down. */
   startError?: Error;
   callError?: Error;
+  /** start() never answers, as a slow app does. */
+  hang?: boolean;
 }
 
 export const listed = (name: string, description = `${name} for the app.`): DiscoveredTool => ({
@@ -67,6 +69,7 @@ export function fakeOpen(apps: Record<string, FakeApp>, opened: string[] = []): 
     return {
       start: async () => {
         opened.push(app.id);
+        if (fake.hang) await new Promise(() => undefined);
         if (fake.startError) throw fake.startError;
       },
       listTools: async () => ({ tools: fake.tools, rejected: [] }),

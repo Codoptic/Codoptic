@@ -70,6 +70,19 @@ describe('appToolsFor: which tools are offered', () => {
     expect(tools.map((tool) => tool.spec.name)).toEqual(['mcp__good__y']);
   });
 
+  it('keeps a slow app\'s last known tools, and does not hold up the other apps', async () => {
+    const { port } = fakePort([connectedApp('slow', [appTool('a', 'read', 'allow')]), connectedApp('fast', [appTool('b', 'read', 'allow')])]);
+    const started = Date.now();
+    const tools = await appToolsFor({ port, listTimeoutMs: 100, openApp: fakeOpen({ slow: { tools: [listed('a')], hang: true }, fast: { tools: [listed('b')] } }) });
+    expect(tools.map((tool) => tool.spec.name).sort()).toEqual(['mcp__fast__b', 'mcp__slow__a']);
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it('lists each app with an 8 second limit', async () => {
+    const { LIST_MS } = await import('../connectors/apps');
+    expect(LIST_MS).toBe(8_000);
+  });
+
   it('never throws when the Plugins page is not there', async () => {
     expect(await appToolsFor({})).toEqual([]);
   });
