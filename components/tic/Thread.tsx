@@ -56,14 +56,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} /> : <Bubble
+            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} /> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
-            />}
+            />{entry.files?.length ? <FileCards files={entry.files} /> : null}</>}
           </li>
         );
       })}
