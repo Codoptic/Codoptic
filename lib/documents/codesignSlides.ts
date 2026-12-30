@@ -41,6 +41,37 @@ const DARK = new Set(['night']);
 
 const texts = (blocks: Block[]): string[] => blocks.flatMap((b) => (b.type === 'text' ? [b.text] : []));
 const first = <T extends Block['type']>(blocks: Block[], type: T) => blocks.find((b): b is Extract<Block, { type: T }> => b.type === type);
+/** Every line of words a page gives, so none can be lost without a word in the reply. */
+function givenLines(page: Page): string[] {
+  return [page.title ?? '', ...page.blocks.flatMap((b): string[] => {
+    if (b.type === 'text') return [b.text];
+    if (b.type === 'bullets') return b.items;
+    if (b.type === 'quote') return [b.text, b.by ?? ''];
+    if (b.type === 'stat') return [b.value, b.label];
+    if (b.type === 'table') return [...b.header, ...b.rows.flat().map(String)];
+    return [];
+  })].map((line) => line.trim()).filter(Boolean);
+}
+
+/** Every string a filled layout carries, in one text, so a line is found wherever the layout put it. */
+function carriedText(content: unknown): string {
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') out.push(v);
+    else if (Array.isArray(v)) v.forEach(walk);
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(content);
+  return out.join('\n');
+}
+
+/** The lines of a page that the chosen layout does not carry. */
+function leftOutLines(page: Page, content: unknown): string[] {
+  // Compared without case: a label style may set capitals, and the words are still on the page.
+  const carried = carriedText(content).replace(/\s+/g, ' ').toLowerCase();
+  return givenLines(page).filter((line) => !carried.includes(line.replace(/\s+/g, ' ').toLowerCase()));
+}
+
 const initials = (name: string): string => name.split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 3).toUpperCase();
 
 /** Candidate layouts for one slide, most wanted first. The first one that fills with the page's words is used. */
@@ -75,20 +106,34 @@ function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const stat = first(page.blocks, 'stat');
   const list = first(page.blocks, 'bullets');
   const words = [...texts(page.blocks), ...(list?.items ?? [])];
+  const kicker = page.title && page.title !== doc.title ? page.title : '';
+  // The text blocks that fit the footer band of 80 characters, in order. The rest are named as left out.
+  const footer = packed(texts(page.blocks), 80);
   const plans: Plan[] = [];
-  if (stat) plans.push({ layout: 'poster-offer', content: { kicker: '', figure: { value: stat.value, label: stat.label }, title: doc.title, body: texts(page.blocks).join(' '), cta: texts(page.blocks).at(-1) ?? '', footer: '' } });
-  if (list) plans.push({ layout: 'poster-agenda', content: { kicker: '', title: doc.title, items: list.items, footer: '' } });
-  plans.push({ layout: 'poster-quote', content: { kicker: '', quote: words.join(' ') || doc.title, attribution: '', role: '' } });
-  plans.push({ layout: 'poster-quote', content: { kicker: '', quote: words[0] ?? doc.title, attribution: '', role: '' } });
+  if (stat) plans.push({ layout: 'poster-offer', content: { kicker, figure: { value: stat.value, label: stat.label }, title: doc.title, body: texts(page.blocks).join(' '), cta: texts(page.blocks).at(-1) ?? '', footer: '' } });
+  if (list) plans.push({ layout: 'poster-agenda', content: { kicker, title: doc.title, items: list.items, footer } });
+  plans.push({ layout: 'poster-quote', content: { kicker, quote: words.join(' ') || doc.title, attribution: '', role: '' } });
+  plans.push({ layout: 'poster-quote', content: { kicker, quote: words[0] ?? doc.title, attribution: '', role: '' } });
   return plans;
 }
 
+/** As many of the lines as fit in `max` characters, joined in order. */
+function packed(lines: string[], max: number): string {
+  let out = '';
+  for (const line of lines) {
+    const next = out ? `${out} ${line}` : line;
+    if (next.length > max) break;
+    out = next;
+  }
+  return out;
+}
+
 /** Fills the first candidate that fits. Returns undefined and the reasons when none fits. */
-function fillFirst(plans: Plan[], theme: string, size: SizeKey): { ok: FillOk } | { errors: string[] } {
+function fillFirst(plans: Plan[], theme: string, size: SizeKey): { ok: FillOk; content: Content } | { errors: string[] } {
   const errors: string[] = [];
   for (const plan of plans) {
     const res = fillLayout(plan.layout, { theme, size, content: plan.content });
-    if (res.ok) return { ok: res };
+    if (res.ok) return { ok: res, content: plan.content };
     errors.push(`${plan.layout}: ${res.errors.join(' ')}`);
   }
   return { errors };
@@ -130,13 +175,13 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
     const filled = fillFirst(plans, theme, size);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
+    const content = filled.content;
     if (res.layout !== plans[0]!.layout) notes.push(`Page ${i + 1} is drawn as ${res.layout}: the first choice did not fit its words.`);
-    // A table, chart, figure or quote is not carried by the generic layouts: it is named, not dropped without a word.
-    const generic = res.layout === 'slide-colour-edge' || res.layout === 'slide-section' || res.layout === 'poster-quote';
-    const kept = page.blocks.filter((b) => ['table', 'chart', 'stat', 'quote'].includes(b.type) && !(b.type === 'chart' && b.categories.length < 3)).map((b) => b.type);
-    if (generic && kept.length) notes.push(`Page ${i + 1}: the ${[...new Set(kept)].join(' and ')} did not fit a layout and is not on the page. Check it.`);
+    // Every line the person gave is on the page or named here: a line the layout cannot hold is left out in plain words.
+    const left = leftOutLines(page, content);
+    if (left.length) notes.push(`Left out of page ${i + 1}: ${left.map((line) => `"${line}"`).join(', ')}. The layout has no room for ${left.length === 1 ? 'it' : 'them'}; shorten ${left.length === 1 ? 'it' : 'them'} or move ${left.length === 1 ? 'it' : 'them'} to another page.`);
     for (const t of res.tokens) tokens.set(t.name, t);
-    boards.push({ id: `board-${i + 1}`, name: page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid });
+    boards.push({ id: `board-${i + 1}`, name: page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: page.notes });
     x += res.w + 80;
   }
   const now = Date.now();

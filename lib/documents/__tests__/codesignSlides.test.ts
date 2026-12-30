@@ -92,3 +92,65 @@ describe('every font a Codesign theme can put into a file', () => {
     }
   });
 });
+
+const ONE_PIXEL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+async function zipNames(file: Buffer): Promise<string[]> {
+  const zip = await unzipper.Open.buffer(file);
+  return zip.files.map((f) => f.path);
+}
+
+describe('speaker notes and pictures on Codesign pages', () => {
+  it('keeps each page\'s speaker notes in the file', async () => {
+    const doc: DocumentModel = { ...deck, pages: [{ ...deck.pages![1]!, notes: 'Invented speaker note about the table.' }, ...deck.pages!.slice(2)] };
+    const r = await codesignSlides(doc, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const notes = await Promise.all((await unzipper.Open.buffer(r.bytes)).files.filter((f) => /^ppt\/notesSlides\/notesSlide\d+\.xml$/.test(f.path)).map((f) => f.buffer()));
+    expect(notes.map((b) => b.toString('utf8')).join('\n')).toContain('Invented speaker note about the table.');
+  }, 240_000);
+
+  it('shows a picture given for a page, even when the page also has a table', async () => {
+    const doc: DocumentModel = { kind: 'deck', title: 'Garden plan (invented)', theme: 'plain', pages: [
+      { title: 'Costs', blocks: [{ type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200']] }, { type: 'image', path: 'invented-site.png' } as never] },
+    ] };
+    const pictures = new Map([['invented-site.png', { type: 'png' as const, width: 1, height: 1, data: ONE_PIXEL_PNG }]]);
+    const r = await codesignSlides(doc, pictures);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const media = (await zipNames(r.bytes)).filter((n) => n.startsWith('ppt/media/'));
+    expect(media.length).toBeGreaterThan(0);
+  }, 240_000);
+});
+
+/** Every line of words the person gave, from the page titles and blocks. */
+function wordsGiven(doc: DocumentModel): string[] {
+  return (doc.pages ?? []).flatMap((p) => [p.title ?? '', ...p.blocks.flatMap((b): string[] => {
+    if (b.type === 'text' || b.type === 'heading') return [b.text];
+    if (b.type === 'bullets') return b.items;
+    if (b.type === 'quote') return [b.text, b.by ?? ''];
+    if (b.type === 'stat') return [b.value, b.label];
+    if (b.type === 'table') return [...b.header, ...b.rows.flat()];
+    return [];
+  })]).filter(Boolean);
+}
+
+describe('no word the person gave is lost', () => {
+  it('puts every line of the flyer in the file or in a Left out note', async () => {
+    const r = await codesignSlides(flyerFull, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    const reply = r.notes.join(' ');
+    // Case is not compared: a label style sets capitals, and the words are still there.
+    const lower = (t: string) => t.toLowerCase();
+    for (const line of wordsGiven(flyerFull)) expect(lower(xml).includes(lower(line)) || lower(reply).includes(lower(line)), line).toBe(true);
+  }, 240_000);
+});
+
+const flyerFull: DocumentModel = { kind: 'poster', title: 'Ellery Street garden open day', theme: 'field', pages: [
+  { title: 'Open day', blocks: [
+    { type: 'text', text: 'Saturday 14 February 2027, 9am to 12pm' },
+    { type: 'text', text: 'Come and see the site, meet the volunteers and sign up for a plot.' },
+    { type: 'bullets', items: ['Free entry', 'Tea and coffee', 'Plot sign-up on the day'] },
+  ] },
+] };
