@@ -91,8 +91,17 @@ function writeLoginAgent(settings: AskKeySettings, parsed: { keyCode: number; mo
   writeFileSync(file, renderLaunchAgent({ app: binaryPath(), socket: socketFile(), url: askBoxAddress(settings.port), keyCode: parsed.keyCode, modifiers: parsed.modifiers }), { mode: 0o600 });
 }
 
+/** Changes the box one at a time: two presses at once wait for each other, so no two helpers or builds start together. */
+const changes = processShared('askKeyChanges', () => ({ tail: Promise.resolve() as Promise<unknown> }));
+
 /** Turns the box on or off, or changes its shortcut, port or login start. Builds the app once, when its code changed. */
-export async function setAskKey(change: Partial<AskKeySettings>): Promise<AskKeyView> {
+export function setAskKey(change: Partial<AskKeySettings>): Promise<AskKeyView> {
+  const next = changes.tail.then(() => applyAskKeyChange(change));
+  changes.tail = next.catch(() => undefined);
+  return next;
+}
+
+async function applyAskKeyChange(change: Partial<AskKeySettings>): Promise<AskKeyView> {
   if (process.platform !== 'darwin') throw new AskKeyError('The ask box works on a Mac only.');
   const next: AskKeySettings = { ...readAskKeySettings(), ...change };
   const parsed = parseShortcut(next.shortcut);
