@@ -527,6 +527,32 @@ describe('waiting out a provider outage', () => {
     expect(late.goal).toMatchObject({ status: 'met', checklist: ['a holds', 'b holds'], checks: [{ met: false }, { met: true }] });
   });
 
+  it.each([
+    ['the agent then runs something', 2, 'met'],
+    ['nothing is ever run', 99, 'waiting'],
+  ])('shows a point the independent check left open only by something run: %s', async (_name, runsFrom, status) => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const { GoalEvidence } = await import('../goalEvidence');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const points = ['One sharp.', 'A tab clef.'].map((requirement, index) => ({ id: `P${index + 1}`, requirement, example: 'e', expected: 'x' }));
+    const goal = await openedGoal({ condition: 'x', maxMs: 60_000, root, request: request('x') });
+    const evidence = await GoalEvidence.open(goal);
+    let sent = 0;
+    const continueWith = vi.fn(async (_message: string) => {
+      sent += 1;
+      if (sent >= runsFrom) evidence.note({ name: 'run_command', input: { command: 'npm test' } }, { content: 'tab clef ok' }, new Map());
+      return ok;
+    });
+    const judge = async () => ({ met: true, reason: 'shown', checklist: ['The tests pass.'] });
+    const ctx = { runId: 'r', ledger: new Map(), agreedPoints: points, goalEvidence: evidence, emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const independent = async () => ({ mark: '', rounds: 1, result: { status: 'passed', points, held: ['P1'], faults: [], open: ['P2'], probes: {}, outputs: {} } });
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: {} as never, prompt: 'x', newBudget: () => ({}) as never, judge: judge as never, independent: independent as never, waitUnitMs: 0.01 });
+    const saved = await loadGoal('s-goal');
+    expect(saved).toMatchObject({ status });
+    expect(saved!.checks).toHaveLength(3);
+    expect(continueWith.mock.calls[1]![0]).toContain('Nothing was run to show these points');
+  });
+
   // 26 Dec 2026, the person: a goal ends when it is met, and nothing else gives it up.
   it('rests and asks for another way when it gets no further, tells the person once, and goes on', async () => {
     const { driveToGoal } = await import('../run/goalDriver');

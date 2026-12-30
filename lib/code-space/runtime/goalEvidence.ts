@@ -119,6 +119,16 @@ export class GoalEvidence {
     return times >= 3 ? { tool: latest.tool, times, error: latest.result.slice(0, 600) } : null;
   }
 
+  /** The number of the last call recorded. */
+  mark(): number {
+    return this.last;
+  }
+
+  /** Whether the agent ran something after that call. Codoptic's own mission checks run every round, so they do not count. */
+  ranSince(mark: number): boolean {
+    return this.records.some((record) => record.n > mark && RUNS.has(record.tool) && !record.input.includes('"by":"Codoptic'));
+  }
+
   saved(): Promise<void> {
     return this.writing;
   }

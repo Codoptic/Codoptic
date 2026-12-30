@@ -110,7 +110,12 @@ function readUnmet(value: unknown, count: number): number[] | null {
   if (!parts.length) return [];
   const text = parts.map(String).join(', ').trim();
   if (/^(\[\s*\]|none)$/i.test(text)) return [];
-  const numbers = Array.from(text.matchAll(/\d+/g), (match) => Number(match[0])).filter((number) => number >= 1 && number <= count);
+  // "R16-R21" names every item between, not the two ends.
+  const spelt = text.replace(/(\d+)\s*(?:-|–|—|\bto\b)\s*R?(\d+)/g, (range, from, to) => {
+    const [first, last] = [Number(from), Number(to)];
+    return last > first && last <= count ? Array.from({ length: last - first + 1 }, (_, at) => first + at).join(', ') : range;
+  });
+  const numbers = Array.from(spelt.matchAll(/\d+/g), (match) => Number(match[0])).filter((number) => number >= 1 && number <= count);
   return numbers.length ? Array.from(new Set(numbers)) : null;
 }
 
@@ -177,13 +182,19 @@ function deriveList(session: ProviderSession, input: { condition: string; reques
   return askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
 }
 
+/** The items a separate check could not settle: reading the code again is not what settles them. */
+function unsettledBlock(items: string[], unsettled: string[] = []): string {
+  const numbers = items.flatMap((item, index) => (unsettled.includes(item) ? [`R${index + 1}`] : []));
+  return numbers.length ? `A separate check could not settle ${numbers.join(', ')}. Count one of these as held only when the output of something that was run shows it.` : '';
+}
+
 /**
  * Null when no model gave a usable answer: the caller must not read that as met. When no model could be reached at all the
  * provider's error is thrown, so an unattended run can wait it out instead of stopping.
  */
 export async function judgeGoal(
   session: ProviderSession,
-  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
+  input: { condition: string; request: string; summary: string; filesChanged: string[]; messages: ChatMessage[]; projectFiles?: string[]; checklist?: string[]; /** Points the independent check left open. */ unsettled?: string[]; /** The goal's own record of what its tools returned. Without one, the conversation's calls. */ evidence?: string },
   signal?: AbortSignal,
 ): Promise<GoalVerdict | null> {
   const files = filesBlock(input.projectFiles);
@@ -197,6 +208,7 @@ export async function judgeGoal(
     `The goal's condition, set by the person:\n${input.condition}`,
     requestBlock(input, 'What they asked for:'),
     `Checklist:\n${items.map((item, index) => `R${index + 1}. ${item}`).join('\n')}`,
+    unsettledBlock(items, input.unsettled),
     files,
     `Files changed so far: ${input.filesChanged.slice(0, 200).join(', ') || 'none'}`,
     `The agent's summary (a claim):\n${clip(input.summary || '(none)', 3_000)}`,

@@ -263,6 +263,7 @@ export async function driveToGoal(input: {
   let { idle, rests, mark, giveUps } = goal.stall ?? { idle: 0, rests: 0, mark: '', giveUps: 0 };
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
+  let unsettledNow = goal.unsettled;
   for (;;) {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
@@ -296,7 +297,8 @@ export async function driveToGoal(input: {
     try {
       // Read afresh each time: the judge takes "every module" apart into the files that are there now.
       const projectFiles = await listRepositoryFiles(ctx.root).catch(() => []);
-      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text() }, signal);
+      const unsettled = unsettledNow?.points;
+      const check = () => judge(input.session, { condition: goal.condition, request: input.prompt, summary: result.summary, filesChanged: Array.from(ctx.ledger.keys()), messages: loop.exportThread(), projectFiles, checklist, evidence: ctx.goalEvidence?.text(), unsettled }, signal);
       // An agent that says itself it has not finished needs no judge: it goes on with what it named. The first check still runs, since
       // it takes the condition apart into the checklist.
       settled = result.success && !checks?.problem ? ((await ctx.mission?.settled()) ?? null) : null;
@@ -402,11 +404,22 @@ export async function driveToGoal(input: {
         // from that. One already on the list was just judged as shown.
         const list = checklist ?? checked.checklist ?? [goal.condition];
         const unshown = outcome.open.filter((point) => !list.includes(point));
+        // Asked to show a point, the agent has to run something: the judge's word on the same output settles nothing.
+        const asked = unsettledNow?.points.filter((point) => outcome.open!.includes(point)) ?? [];
+        const idleOnThem = asked.length && ctx.goalEvidence && !ctx.goalEvidence.ranSince(unsettledNow!.after);
         if (unshown.length) {
           checklist = [...list, ...unshown];
           const named = unshown.map((point) => `- ${point}`).join('\n');
+          unsettledNow = { points: [...asked, ...unshown], after: ctx.goalEvidence?.mark() ?? 0, asked: 0 };
           checked = { ...checked, met: false, reason: `The rest is shown, but these points could not be settled by the independent check:\n${named}`.slice(0, 3_000) };
           sendBack = `The goal is not met yet. The independent check of your result could not settle these points:\n${named}\n\nFor each one, run a command whose output shows that it holds, and fix it if it does not. Then call attempt_completion again.`;
+        } else if (idleOnThem) {
+          const named = asked.map((point) => `- ${point}`).join('\n');
+          checked = { ...checked, met: false, reason: `Nothing has been run since these points were named, so they are not shown:\n${named}`.slice(0, 3_000) };
+          // Twice without a run is a point no command can show, or an agent that will not: the person decides.
+          if (unsettledNow!.asked >= 1) needsLook = `these points could not be shown by running anything: ${asked.join('; ')}`.slice(0, 1_000);
+          else sendBack = `The goal is not met yet. Nothing was run to show these points:\n${named}\n\nFor each one, run a command or check whose output shows that it holds. If none can show it, say so and why.`;
+          unsettledNow = { ...unsettledNow!, asked: needsLook ? 0 : unsettledNow!.asked + 1 };
         } else {
           checked = { ...checked, reason: `${checked.reason}\nThe independent check could not settle these points; what the agent ran shows them: ${outcome.open.join('; ')}.`.slice(0, 3_000) };
         }
@@ -434,6 +447,7 @@ export async function driveToGoal(input: {
       current.checks.push({ at: Date.now(), met: checked.met, reason: checked.reason });
       current.checkCount += 1;
       if (checklist) current.checklist = checklist;
+      if (unsettledNow) current.unsettled = unsettledNow;
       if (checked.met) current.status = 'met';
       current.stall = stuck ? { mark, idle: 0, rests: rests + 1, giveUps } : { mark, idle, rests, giveUps };
       current.note = stuck ? `It is not getting further, so it rests ${restMin} minutes and then tries another way.` : undefined;

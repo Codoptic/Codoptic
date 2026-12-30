@@ -48,6 +48,13 @@ describe('goal judge checklist', () => {
     expect(await judgeGoal(session, { ...input, checklist: ['a', 'b'] })).toMatchObject({ met });
   });
 
+  it('names every item of a range and says which a separate check left open', async () => {
+    mocked.mockReset().mockResolvedValue(call('goal_verdict', { unmet: 'R2-R4', reason: 'Seen.' }));
+    const verdict = await judgeGoal(session, { ...input, checklist: ['a', 'b', 'c', 'd'], unsettled: ['c'] });
+    expect(verdict).toMatchObject({ met: false, unmet: [2, 3, 4] });
+    expect(JSON.stringify(mocked.mock.calls[0])).toContain('could not settle R3.');
+  });
+
   it.each([['all of them'], [''], ['R9'], [undefined]])('takes %j as no answer, never as met', async (unmet) => {
     mocked.mockReset().mockResolvedValue(call('goal_verdict', { unmet, reason: 'Seen.' }));
     expect(await judgeGoal(session, { ...input, checklist: ['a', 'b'] })).toBeNull();
