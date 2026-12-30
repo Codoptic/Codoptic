@@ -1,0 +1,83 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WorkflowRunCard } from '../WorkflowRunCard';
+import type { WorkflowRunView } from '@/lib/code-space/runtime/workflows/workflowView';
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+(globalThis as typeof globalThis & { React: typeof React }).React = React;
+
+let root: Root | null = null;
+let container: HTMLDivElement | null = null;
+beforeEach(() => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+afterEach(() => {
+  act(() => root?.unmount());
+  container?.remove();
+  root = null;
+  container = null;
+});
+
+function run(overrides: Partial<WorkflowRunView>): WorkflowRunView {
+  return {
+    runId: 'wf-run-1',
+    workflow: 'research-question',
+    status: 'running',
+    steps: [{ id: 'gather', state: 'done', startedAt: Date.UTC(2026, 11, 30, 9, 0, 0) }, { id: 'write-up', state: 'running' }, { id: 'check-claims', state: 'pending' }],
+    current: 'write-up',
+    resumeFrom: 'write-up',
+    startedAt: Date.UTC(2026, 11, 30, 9, 0, 0),
+    merged: [],
+    held: [],
+    finishedHelpers: 0,
+    ...overrides,
+  };
+}
+
+function render(view: WorkflowRunView, handlers: { onStop?: () => void; onSend?: (text: string) => void; disabled?: boolean } = {}) {
+  act(() => root!.render(<WorkflowRunCard run={view} disabled={handlers.disabled ?? false} onStop={handlers.onStop ?? (() => {})} onSend={handlers.onSend ?? (() => {})} />));
+  return container!;
+}
+
+function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
+  return [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label) as HTMLButtonElement | undefined;
+}
+
+describe('WorkflowRunCard', () => {
+  it('lists the steps in order, marks the running one, and offers Stop while it runs', () => {
+    const onStop = vi.fn();
+    const el = render(run({}), { onStop });
+    const items = [...el.querySelectorAll('li')].map((li) => li.getAttribute('aria-current') ?? '');
+    expect(items).toEqual(['', 'step', '']);
+    expect(el.textContent).toContain('Running');
+    act(() => button(el, 'Stop')!.click());
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(button(el, 'Resume')).toBeUndefined();
+  });
+
+  it('sends the run id with Resume after a stop, and with a step for Run again from here', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: undefined }), { onSend });
+    act(() => button(el, 'Resume')!.click());
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1');
+    act(() => button(el, 'Run again from gather')!.click());
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather');
+  });
+
+  it('shows a failed step with its reason, and offers Save as workflow after a finished run with two helpers', () => {
+    const onSend = vi.fn();
+    const failed = render(run({ status: 'failed', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'The model stopped mid-answer.' }], failure: { step: 'write-up', reason: 'The model stopped mid-answer.' } }), { onSend });
+    expect(failed.textContent).toContain('Failed at write-up: The model stopped mid-answer.');
+    const done = render(run({ status: 'done', current: undefined, resumeFrom: undefined, finishedHelpers: 3 }), { onSend });
+    act(() => button(done, 'Save as workflow')!.click());
+    expect(onSend).toHaveBeenLastCalledWith('/save-workflow wf-run-1');
+  });
+
+  it('keeps Resume disabled while another run is going in the conversation', () => {
+    const el = render(run({ status: 'stopped' }), { disabled: true });
+    expect(button(el, 'Resume')!.disabled).toBe(true);
+  });
+});
