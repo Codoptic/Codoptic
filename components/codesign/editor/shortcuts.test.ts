@@ -22,3 +22,28 @@ describe('actionFor', () => {
     expect(actionFor(key('q'))).toBeNull();
   });
 });
+
+import { editActionFor, nudgeFor } from './shortcuts';
+
+describe('editActionFor', () => {
+  it('deletes, duplicates, copies and pastes the selection', () => {
+    expect(editActionFor(key('Backspace'))).toBe('delete');
+    expect(editActionFor(key('Delete'))).toBe('delete');
+    expect(editActionFor(key('d', { metaKey: true }))).toBe('duplicate');
+    expect(editActionFor(key('c', { metaKey: true }))).toBe('copy');
+    expect(editActionFor(key('v', { ctrlKey: true }))).toBe('paste');
+  });
+
+  it('leaves Backspace alone inside a text field', () => {
+    expect(editActionFor(key('Backspace', { inField: true }))).toBeNull();
+  });
+});
+
+describe('nudgeFor', () => {
+  it('moves the selection by one pixel with an arrow, and by ten with Shift', () => {
+    expect(nudgeFor(key('ArrowLeft'))).toEqual({ dx: -1, dy: 0 });
+    expect(nudgeFor(key('ArrowDown', { shiftKey: true }))).toEqual({ dx: 0, dy: 10 });
+    expect(nudgeFor(key('ArrowUp', { inField: true }))).toBeNull();
+    expect(nudgeFor(key('a'))).toBeNull();
+  });
+});
