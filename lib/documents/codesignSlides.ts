@@ -163,19 +163,37 @@ function splitPage(page: Page, index: number): Part[] {
   return out;
 }
 
-/** Candidate layouts for a flyer: a figure, a list, or a quote, whichever the words give. */
+/** Splits a title into up to three lines of words: the first at most 14 characters, the second at most 24, the rest after. */
+function titleLines(title: string): [string, string, string] {
+  const words = title.split(/\s+/).filter(Boolean);
+  const take = (limit: number): string => {
+    let out = '';
+    while (words.length) {
+      const next = out ? `${out} ${words[0]}` : words[0];
+      if (out && next.length > limit) break;
+      out = next;
+      words.shift();
+    }
+    return out;
+  };
+  const one = take(14);
+  const two = take(24);
+  return [one, two, words.join(' ')];
+}
+
+/** Candidate layouts for a flyer: a programme for three to five items, else the type layout with the title large and the rest beneath. */
 function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const stat = first(page.blocks, 'stat');
   const list = first(page.blocks, 'bullets');
-  const words = [...texts(page.blocks), ...(list?.items ?? [])];
   const kicker = page.title && page.title !== doc.title ? page.title : '';
   // The text blocks that fit the footer band of 80 characters, in order. The rest are named as left out.
   const footer = packed(texts(page.blocks), 80);
   const plans: Plan[] = [];
-  if (stat) plans.push({ layout: 'poster-offer', content: { kicker, figure: { value: stat.value, label: stat.label }, title: doc.title, body: texts(page.blocks).join(' '), cta: texts(page.blocks).at(-1) ?? '', footer: '' } });
-  if (list) plans.push({ layout: 'poster-agenda', content: { kicker, title: doc.title, items: list.items, footer } });
-  plans.push({ layout: 'poster-quote', content: { kicker, quote: words.join(' ') || doc.title, attribution: '', role: '' } });
-  plans.push({ layout: 'poster-quote', content: { kicker, quote: words[0] ?? doc.title, attribution: '', role: '' } });
+  if (list && list.items.length >= 3 && list.items.length <= 5) plans.push({ layout: 'poster-agenda', content: { kicker, title: doc.title, items: list.items, foot: footer } });
+  const [one, two, rest] = titleLines(doc.title);
+  const beneath = [rest, list?.items.join(' \u00B7 ') ?? ''].filter(Boolean).join(' \u00B7 ');
+  plans.push({ layout: 'poster-type', content: { kicker, first: one, second: two, third: beneath, foot: footer } });
+  if (stat) plans.push({ layout: 'poster-notice', content: { message: doc.title, action: stat.value, detail: [stat.label, footer].filter(Boolean).join(' ') } });
   return plans;
 }
 
