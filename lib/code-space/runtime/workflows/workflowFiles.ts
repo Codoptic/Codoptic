@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { scanMarkdownDir, type ProjectCommandFile } from '../customCommands';
 import { parseWorkflow, WORKFLOW_NAME, type Workflow, type WorkflowProblem } from './workflowFormat';
+import { BUILTIN_WORKFLOWS } from './builtinWorkflows';
 
 /**
  * Where saved workflows live: `.codoptic/workflows/<name>.md` in a project and `~/.codoptic/workflows/<name>.md` for the
@@ -19,7 +20,7 @@ export function userWorkflowsRoot(): string {
 export interface WorkflowFile {
   /** The command name: the file's name, which must match the name in its front matter. */
   name: string;
-  origin: 'project' | 'user';
+  origin: 'project' | 'user' | 'builtin';
   description: string;
   path: string;
   workflow: Workflow;
@@ -68,7 +69,7 @@ export async function resolveWorkflows(options: WorkflowOptions): Promise<{ work
   const workflows: WorkflowFile[] = [];
   const taken = new Set<string>();
 
-  const add = (file: ProjectCommandFile, origin: 'project' | 'user') => {
+  const add = (file: ProjectCommandFile, origin: 'project' | 'user' | 'builtin') => {
     const parsed = parseWorkflow(file.content);
     if (!parsed.ok) {
       findings.push(`${file.path}: ${describeProblems(parsed.errors)}`);
@@ -89,6 +90,16 @@ export async function resolveWorkflows(options: WorkflowOptions): Promise<{ work
       continue;
     }
     add(file, 'user');
+  }
+  // The built-in ones come last: a file of the same name in the project or the person's folder wins, silently.
+  for (const [name, text] of Object.entries(BUILTIN_WORKFLOWS)) {
+    if (taken.has(name)) continue;
+    const parsed = parseWorkflow(text);
+    if (!parsed.ok) {
+      findings.push(`built-in workflow ${name}: ${describeProblems(parsed.errors)}`);
+      continue;
+    }
+    workflows.push({ name, origin: 'builtin', description: parsed.workflow.description, path: `built-in/${name}.md`, workflow: parsed.workflow, text });
   }
   return { workflows, findings };
 }

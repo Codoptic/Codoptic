@@ -37,3 +37,9 @@ export function draftWorkflowText(options: { run: RunRecord; nodes: Map<string, 
   if (!WORKFLOW_NAME.test(options.name)) problems.push(`the name "${options.name}" must be lowercase letters, digits and hyphens`);
   return { text, problems };
 }
+
+/** Whether to offer "save this as a workflow" after a run: it finished, and several helpers did steps in it. */
+export function offerSave(run: RunRecord, nodes: Map<string, NodeRecord>): { offer: boolean; helpers: number } {
+  const helpers = [...nodes.values()].filter((record) => record.state === 'done').length;
+  return { offer: run.status === 'done' && helpers >= 2, helpers };
+}

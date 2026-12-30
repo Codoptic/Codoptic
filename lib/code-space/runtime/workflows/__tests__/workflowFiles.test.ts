@@ -42,6 +42,9 @@ afterEach(async () => {
   for (const dir of [root, userRoot, runsDir]) await rm(dir, { recursive: true, force: true });
 });
 
+// The built-in workflows are always listed too; these tests look at the person's and the project's own files.
+const own = (items: WorkflowFile[]) => items.filter((item) => item.origin !== 'builtin');
+
 const putProject = (name: string, text: string) => writeFile(path.join(root, PROJECT_WORKFLOW_DIR, `${name}.md`), text);
 const putUser = (name: string, text: string) => writeFile(path.join(userRoot, `${name}.md`), text);
 
@@ -51,23 +54,23 @@ describe('finding workflows, with the trust rule', () => {
     await putUser('tidy', GOOD.replace('review-change', 'tidy'));
 
     const untrusted = await resolveWorkflows({ projectRoot: root, projectTrusted: false, userRoot });
-    expect(untrusted.workflows.map((item) => item.name)).toEqual(['tidy']);
+    expect(own(untrusted.workflows).map((item) => item.name)).toEqual(['tidy']);
 
     const trusted = await resolveWorkflows({ projectRoot: root, projectTrusted: true, userRoot });
-    expect(trusted.workflows.map((item) => `${item.origin}:${item.name}`).sort()).toEqual(['project:review-change', 'user:tidy']);
+    expect(own(trusted.workflows).map((item) => `${item.origin}:${item.name}`).sort()).toEqual(['project:review-change', 'user:tidy']);
   });
 
   it('reports a bad project file with its line and reason, and leaves it out', async () => {
     await putProject('broken', GOOD.replace('name: review-change', 'name: broken').replace('{{input.focus}}', '{{input.nope}}'));
     const found = await resolveWorkflows({ projectRoot: root, projectTrusted: true, userRoot });
-    expect(found.workflows).toEqual([]);
+    expect(own(found.workflows)).toEqual([]);
     expect(found.findings).toEqual([expect.stringMatching(/broken\.md: line \d+: uses input "nope", which the workflow does not declare/)]);
   });
 
   it('refuses a file whose name in the front matter is not its file name', async () => {
     await putProject('other-name', GOOD);
     const found = await resolveWorkflows({ projectRoot: root, projectTrusted: true, userRoot });
-    expect(found.workflows).toEqual([]);
+    expect(own(found.workflows)).toEqual([]);
     expect(found.findings).toEqual([expect.stringContaining('the file is named "other-name"')]);
   });
 
@@ -75,7 +78,7 @@ describe('finding workflows, with the trust rule', () => {
     await putProject('review-change', GOOD);
     await putUser('review-change', GOOD);
     const found = await resolveWorkflows({ projectRoot: root, projectTrusted: true, userRoot });
-    expect(found.workflows.map((item) => item.origin)).toEqual(['project']);
+    expect(own(found.workflows).map((item) => item.origin)).toEqual(['project']);
     expect(found.findings).toEqual([expect.stringContaining('user workflow is shadowed by the project workflow')]);
   });
 });
@@ -100,11 +103,10 @@ describe('trust', () => {
 describe('the slash menu', () => {
   it('lists each workflow with its input hint, and /workflows itself, but not a name a command already uses', async () => {
     const workflows = await listed();
-    expect(workflowListings(workflows, new Set())).toEqual([
-      { name: 'review-change', description: 'Review a change from several angles', argumentHint: 'target focus', origin: 'workflow' },
-      { name: 'workflows', description: 'See your saved workflows and their runs', origin: 'workflow' },
-    ]);
-    expect(workflowListings(workflows, new Set(['review-change'])).map((item) => item.name)).toEqual(['workflows']);
+    const names = (taken: string[]) => workflowListings(workflows, new Set(taken)).map((item) => item.name);
+    expect(names([])).toEqual(['review-change', 'change-many-files', 'research-question', 'workflows']);
+    expect(workflowListings(own(workflows), new Set())[0]).toEqual({ name: 'review-change', description: 'Review a change from several angles', argumentHint: 'target focus', origin: 'workflow' });
+    expect(names(['review-change'])).toEqual(['change-many-files', 'research-question', 'workflows']);
   });
 });
 
