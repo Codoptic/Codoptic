@@ -125,17 +125,30 @@ function stepOf(input: unknown): MacStep | string {
 /** Typing changes a field. Everything else presses, chooses or launches, so it asks the person first. */
 const KIND: Record<MacStep['action'], ToolAction['kind']> = { type: 'change', scroll: 'change', open: 'change', press: 'send', key: 'send', menu: 'send', click: 'send' };
 
+/**
+ * What the person reads on the card. The whole typed text is shown. A step that the app's window does not name says so, so
+ * the person knows it is not checked against any control.
+ */
 function describeStep(step: MacStep, app: string, label: string | undefined): string {
   const on = label ? `"${label}"` : step.ref ?? '';
+  const unnamed = ' Tic cannot see which control this is, so it is not named or checked.';
   switch (step.action) {
     case 'press': return `Press ${on} in ${app}`;
-    case 'type': return `Type "${step.text ?? ''}" into ${on} in ${app}`;
-    case 'key': return `Press the ${step.key ?? ''} key in ${app}`;
+    case 'type': return `Type "${step.text ?? ''}" into ${on} in ${app}${step.replace ? ', replacing what is there' : ''}`;
+    case 'key': return label ? `Press the ${step.key ?? ''} key on ${on} in ${app}` : `Press the ${step.key ?? ''} key in ${app}.${unnamed}`;
     case 'menu': return `Choose ${step.path ?? ''} in ${app}`;
-    case 'click': return `Click at ${step.x ?? '?'}, ${step.y ?? '?'} in ${app}`;
-    case 'scroll': return `Scroll in ${app}`;
+    case 'click': return `Click at ${step.x ?? '?'}, ${step.y ?? '?'} in ${app}. Tic cannot see what is at this point, so it is not named or checked.`;
+    case 'scroll': return label ? `Scroll ${on} in ${app}` : `Scroll in ${app}.${unnamed}`;
     case 'open': return `Open ${app}`;
   }
+}
+
+/** What changed in the window after a step, said plainly. */
+function windowChange(before: MacWindow, after: MacWindow): string {
+  const parts: string[] = [];
+  if (before.title !== after.title) parts.push(`The window is now called "${after.title}".`);
+  if (before.lines.join('\n') !== after.lines.join('\n')) parts.push('The text in the window changed.');
+  return parts.length ? parts.join(' ') : 'Nothing in the window changed.';
 }
 
 export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
@@ -194,7 +207,7 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
         app: { type: 'string', description: 'The app’s name' },
         step: object({
           action: { type: 'string', enum: [...ACTIONS] },
-          ref: { type: 'string', description: 'The ref from mac_look, such as m5' },
+          ref: { type: 'string', description: 'The ref from mac_look, such as m5. Needed for press and type; optional for key and scroll' },
           text: { type: 'string' },
           replace: { type: 'boolean' },
           key: { type: 'string' },
@@ -231,14 +244,15 @@ export function computerTools(on: boolean, deps: ComputerDeps = {}): TicTool[] {
       if (typeof step === 'string') return fail(step);
       const found = await allowed(text(input.app, 200));
       if ('refuse' in found) return fail(found.refuse);
+      const before = await client.read(found.app);
       if (step.ref) {
         // The refs of the latest look are the ones the app uses, so the line is checked again just before the step.
-        const now = refLine(await client.read(found.app), step.ref);
+        const now = refLine(before, step.ref);
         if (now === undefined || now !== (context.seen ?? judged.get(key(found.app, step.ref)))) return fail('The window changed since the step was checked. Look at the app again first.');
       }
       await client.act(found.app, step);
       const after = await client.read(found.app);
-      return { text: `Done in ${found.app.name}.\n${windowText(after)}`, private: true, untrusted: true };
+      return { text: `Done in ${found.app.name}. ${windowChange(before, after)}\n${windowText(after)}`, private: true, untrusted: true };
     },
   };
 
