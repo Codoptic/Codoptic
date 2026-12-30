@@ -94,7 +94,7 @@ describe('applying a change', () => {
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.why).toBe('stale');
-    expect(r.why === 'stale' && r.touched).toContain('el:root');
+    expect((r as { touched?: string[] }).touched).toContain('el:root');
     expect(r.why === 'stale' && r.design.boards[0]!.root.children[0]).toEqual({ text: 'Person' });
   });
 
@@ -215,7 +215,7 @@ describe('undo and redo', () => {
     await applyChange(d.id, req(1, [{ op: 'style', board: 'board-1', id: 'root', set: { color: 'blue' } }], { by: 'agent' }));
     const r = await undoStep(d.id, 'person', rid());
     expect(r).toMatchObject({ ok: false, why: 'stale' });
-    expect(r.ok === false && r.touched).toContain('el:root');
+    expect((r as { touched?: string[] }).touched).toContain('el:root');
   });
 
   it('taking back the agent’s last change is one call', async () => {
@@ -241,7 +241,7 @@ describe('undo and redo', () => {
     const d = await fresh();
     const r = await undoStep(d.id, 'agent', rid());
     expect(r).toMatchObject({ ok: false, why: 'invalid' });
-    expect(r.ok === false && r.detail).toMatch(/no change left/);
+    expect((r as { detail?: string }).detail).toMatch(/no change left/);
   });
 });
 
