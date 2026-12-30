@@ -82,11 +82,12 @@ export function telegramMessage(source: string): Formatted {
       case 'list':
         node.children.forEach((item, index) => {
           if (index) write(node.spread ? '\n\n' : '\n');
-          const bullet = node.ordered ? `${(node.start ?? 1) + index}. ` : '• ';
+          // A task item shows its box in place of the bullet; an ordered one keeps its number before the box.
+          const box = typeof item.checked === 'boolean' ? (item.checked ? '☑ ' : '☐ ') : undefined;
+          const bullet = node.ordered ? `${(node.start ?? 1) + index}. ${box ?? ''}` : (box ?? '• ');
           write(bullet);
           const outer = indent;
           indent += ' '.repeat(bullet.length);
-          if (typeof item.checked === 'boolean') write(item.checked ? '☑ ' : '☐ ');
           blocks(item.children, item.spread ? '\n\n' : '\n');
           indent = outer;
         });
