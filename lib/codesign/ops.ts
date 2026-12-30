@@ -321,6 +321,9 @@ function withText(el: DesignElement, text: string): DesignElement {
   return { ...el, children };
 }
 
+/** What one operation did: the operation as applied, and the operations that take it back. */
+type OpResult = { op: DesignOp; inverse: DesignOp[] };
+
 class Draft {
   design: Design;
   /** Keys of the design whose arrays this change has already copied. */
@@ -484,7 +487,7 @@ class Draft {
     }
   }
 
-  private opText(op: Extract<DesignOp, { op: 'text' }>) {
+  private opText(op: Extract<DesignOp, { op: 'text' }>): OpResult {
     need(typeof op.text === 'string' && op.text.length <= LIMITS.textChars, `Text is up to ${LIMITS.textChars.toLocaleString('en-AU')} characters.`);
     const { found } = this.locate(op.board, op.id);
     const before = found.el;
@@ -503,7 +506,7 @@ class Draft {
     return { op, inverse: [{ op: 'replace', board: op.board, id: op.id, element: before }] };
   }
 
-  private opStyle(op: Extract<DesignOp, { op: 'style' }>) {
+  private opStyle(op: Extract<DesignOp, { op: 'style' }>): OpResult {
     need(isObj(op.set), 'A style change needs a set of styles.');
     const { found } = this.locate(op.board, op.id);
     const before = found.el;
@@ -527,7 +530,7 @@ class Draft {
     return { op, inverse: [{ op: 'style', board: op.board, id: op.id, set: inverse }] };
   }
 
-  private opAttrs(op: Extract<DesignOp, { op: 'attrs' }>) {
+  private opAttrs(op: Extract<DesignOp, { op: 'attrs' }>): OpResult {
     need(isObj(op.set), 'An attribute change needs a set of attributes.');
     const { found } = this.locate(op.board, op.id);
     const before = found.el;
@@ -556,7 +559,7 @@ class Draft {
     return { op, inverse: [{ op: 'attrs', board: op.board, id: op.id, set: inverse }] };
   }
 
-  private opProps(op: Extract<DesignOp, { op: 'props' }>) {
+  private opProps(op: Extract<DesignOp, { op: 'props' }>): OpResult {
     need(isObj(op.set), 'A property change needs a set of properties.');
     for (const key of Object.keys(op.set)) need(PROPS_KEYS.has(key), `An element cannot set "${key}" this way.`);
     const { found } = this.locate(op.board, op.id);
@@ -569,7 +572,7 @@ class Draft {
     return { op, inverse: [{ op: 'replace', board: op.board, id: op.id, element: before }] };
   }
 
-  private opInsert(op: Extract<DesignOp, { op: 'insert' }>) {
+  private opInsert(op: Extract<DesignOp, { op: 'insert' }>): OpResult {
     const at: Place = op.at;
     need(isObj(at) && typeof at.parent === 'string', 'An insert needs a parent element.');
     const bi = this.boardIndex(op.board);
@@ -590,7 +593,7 @@ class Draft {
     return { op: { op: 'insert', board: op.board, at: { parent: at.parent, index }, element }, inverse: [{ op: 'remove', board: op.board, id: element.id }] };
   }
 
-  private opMove(op: Extract<DesignOp, { op: 'move' }>) {
+  private opMove(op: Extract<DesignOp, { op: 'move' }>): OpResult {
     const { found, bi, board } = this.locate(op.board, op.id);
     need(found.path.length > 0, 'A board’s root cannot be moved. Move the board instead.');
     this.assertUnlocked(found.el, 'moved');
@@ -616,7 +619,7 @@ class Draft {
     return { op: { op: 'move', board: op.board, id: op.id, at: { parent: finalParent.id, index: finalIndex } }, inverse: [{ op: 'move', board: op.board, id: op.id, at: { parent: oldParent.id, index: oldIndex } }] };
   }
 
-  private opRemove(op: Extract<DesignOp, { op: 'remove' }>) {
+  private opRemove(op: Extract<DesignOp, { op: 'remove' }>): OpResult {
     const { found, bi, board } = this.locate(op.board, op.id);
     need(found.path.length > 0, 'A board’s root cannot be removed. Remove the board instead.');
     this.assertUnlocked(found.el, 'removed');
@@ -630,7 +633,7 @@ class Draft {
     return { op, inverse: [{ op: 'insert', board: op.board, at: { parent: parent.id, index }, element: found.el }] };
   }
 
-  private opReplace(op: Extract<DesignOp, { op: 'replace' }>) {
+  private opReplace(op: Extract<DesignOp, { op: 'replace' }>): OpResult {
     const { found, bi, board } = this.locate(op.board, op.id);
     this.assertUnlocked(found.el, 'replaced');
     const checked = checkElement(op.element, found.path.length + 1);
@@ -646,7 +649,7 @@ class Draft {
     return { op: { ...op, element }, inverse: [{ op: 'replace', board: op.board, id: op.id, element: before }] };
   }
 
-  private opBoardAdd(op: Extract<DesignOp, { op: 'board.add' }>) {
+  private opBoardAdd(op: Extract<DesignOp, { op: 'board.add' }>): OpResult {
     need(isObj(op.board), 'A board must be an object.');
     const incoming = op.board as Board;
     need(this.design.boards.length < LIMITS.boards, `A design may hold at most ${LIMITS.boards} boards.`);
@@ -668,7 +671,7 @@ class Draft {
     return { op: { op: 'board.add', board, index: pos }, inverse: [{ op: 'board.remove', board: id }] };
   }
 
-  private opBoardSet(op: Extract<DesignOp, { op: 'board.set' }>) {
+  private opBoardSet(op: Extract<DesignOp, { op: 'board.set' }>): OpResult {
     need(isObj(op.set), 'A board change needs a set of fields.');
     const bi = this.boardIndex(op.board);
     const board = this.design.boards[bi]!;
@@ -685,7 +688,7 @@ class Draft {
     return { op, inverse: [{ op: 'board.remove', board: op.board }, { op: 'board.add', board, index: bi }] };
   }
 
-  private opBoardOrder(op: Extract<DesignOp, { op: 'board.order' }>) {
+  private opBoardOrder(op: Extract<DesignOp, { op: 'board.order' }>): OpResult {
     need(Array.isArray(op.order), 'A board order is a list of board ids.');
     const current = this.design.boards.map((b) => b.id);
     need(current.length === op.order.length && new Set(op.order).size === op.order.length && op.order.every((id) => current.includes(id)), 'The new board order must list every board once.');
@@ -700,7 +703,7 @@ class Draft {
     return { op, inverse: [{ op: 'board.order', order: current }] };
   }
 
-  private opBoardRemove(op: Extract<DesignOp, { op: 'board.remove' }>) {
+  private opBoardRemove(op: Extract<DesignOp, { op: 'board.remove' }>): OpResult {
     const bi = this.boardIndex(op.board);
     const board = this.design.boards[bi]!;
     if (!this.unlocked && board.locked) throw locked(`Board "${board.name}" is locked, so it cannot be removed. Unlock it first.`);
@@ -713,20 +716,20 @@ class Draft {
     return { op, inverse: [{ op: 'board.add', board, index: bi }] };
   }
 
-  private opNotePut(op: Extract<DesignOp, { op: 'note.put' }>) {
+  private opNotePut(op: Extract<DesignOp, { op: 'note.put' }>): OpResult {
     const note = checkNote(op.note, this.design);
     this.touch(`note:${note.id}`);
     const r = this.putItem('notes', note, (n) => n.id, op.index, (n, at) => ({ op: 'note.put', note: n, index: at }), (id) => ({ op: 'note.remove', id }));
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opNoteRemove(op: Extract<DesignOp, { op: 'note.remove' }>) {
+  private opNoteRemove(op: Extract<DesignOp, { op: 'note.remove' }>): OpResult {
     this.touch(`note:${op.id}`);
     const put = this.removeItem<CanvasNote>('notes', op.id, (n) => n.id, 'note', (n, at) => ({ op: 'note.put', note: n, index: at }));
     return { op, inverse: [put] };
   }
 
-  private opPagePut(op: Extract<DesignOp, { op: 'page.put' }>) {
+  private opPagePut(op: Extract<DesignOp, { op: 'page.put' }>): OpResult {
     const page = op.page;
     need(isObj(page) && typeof page.id === 'string' && ID_RE.test(page.id), 'A page needs an id of letters, digits, - and _.');
     need(typeof page.name === 'string' && page.name.length > 0 && page.name.length <= 80, 'A page name is text of 1 to 80 characters.');
@@ -735,7 +738,7 @@ class Draft {
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opPageRemove(op: Extract<DesignOp, { op: 'page.remove' }>) {
+  private opPageRemove(op: Extract<DesignOp, { op: 'page.remove' }>): OpResult {
     const places = usesOf(this.design, 'page', op.id);
     if (places.length) throw invalid(describeUses(`The page "${op.id}"`, places));
     need(this.design.pages.length > 1, 'A design needs at least one page.');
@@ -744,14 +747,14 @@ class Draft {
     return { op, inverse: [put] };
   }
 
-  private opTokenPut(op: Extract<DesignOp, { op: 'token.put' }>) {
+  private opTokenPut(op: Extract<DesignOp, { op: 'token.put' }>): OpResult {
     const token = checkToken(op.token);
     this.touch(`token:${token.name}`);
     const r = this.putItem('tokens', token, (t) => t.name, op.index, (t, at) => ({ op: 'token.put', token: t, index: at }), (name) => ({ op: 'token.remove', name }));
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opTokenRemove(op: Extract<DesignOp, { op: 'token.remove' }>) {
+  private opTokenRemove(op: Extract<DesignOp, { op: 'token.remove' }>): OpResult {
     const places = usesOf(this.design, 'token', op.name);
     if (places.length) throw invalid(describeUses(`The token "${op.name}"`, places));
     this.touch(`token:${op.name}`);
@@ -759,20 +762,20 @@ class Draft {
     return { op, inverse: [put] };
   }
 
-  private opTweakPut(op: Extract<DesignOp, { op: 'tweak.put' }>) {
+  private opTweakPut(op: Extract<DesignOp, { op: 'tweak.put' }>): OpResult {
     const tweak = checkTweak(op.tweak);
     this.touch(`tweak:${tweak.id}`);
     const r = this.putItem('tweaks', tweak, (t) => t.id, op.index, (t, at) => ({ op: 'tweak.put', tweak: t, index: at }), (id) => ({ op: 'tweak.remove', id }));
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opTweakRemove(op: Extract<DesignOp, { op: 'tweak.remove' }>) {
+  private opTweakRemove(op: Extract<DesignOp, { op: 'tweak.remove' }>): OpResult {
     this.touch(`tweak:${op.id}`);
     const put = this.removeItem<Tweak>('tweaks', op.id, (t) => t.id, 'tweak', (t, at) => ({ op: 'tweak.put', tweak: t, index: at }));
     return { op, inverse: [put] };
   }
 
-  private opStatePut(op: Extract<DesignOp, { op: 'state.put' }>) {
+  private opStatePut(op: Extract<DesignOp, { op: 'state.put' }>): OpResult {
     need(typeof op.name === 'string' && TOKEN_NAME_RE.test(op.name), 'A state name is lower-case letters, digits and dashes.');
     need(typeof op.value === 'string' && op.value.length <= 200, 'A state value is text of up to 200 characters.');
     const had = Object.prototype.hasOwnProperty.call(this.design.states, op.name);
@@ -783,7 +786,7 @@ class Draft {
     return { op, inverse: [had ? { op: 'state.put', name: op.name, value: previous! } : { op: 'state.remove', name: op.name }] };
   }
 
-  private opStateRemove(op: Extract<DesignOp, { op: 'state.remove' }>) {
+  private opStateRemove(op: Extract<DesignOp, { op: 'state.remove' }>): OpResult {
     if (!Object.prototype.hasOwnProperty.call(this.design.states, op.name)) throw gone(`There is no state "${op.name}".`);
     const places = usesOf(this.design, 'state', op.name);
     if (places.length) throw invalid(describeUses(`The state "${op.name}"`, places));
@@ -796,7 +799,7 @@ class Draft {
     return { op, inverse: [{ op: 'state.put', name: op.name, value }] };
   }
 
-  private opComponentPut(op: Extract<DesignOp, { op: 'component.put' }>) {
+  private opComponentPut(op: Extract<DesignOp, { op: 'component.put' }>): OpResult {
     const component = op.component;
     need(isObj(component) && typeof component.id === 'string' && ID_RE.test(component.id), 'A component needs an id of letters, digits, - and _.');
     need(typeof component.name === 'string' && component.name.length > 0 && component.name.length <= 120, 'A component name is text of 1 to 120 characters.');
@@ -810,7 +813,7 @@ class Draft {
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opComponentRemove(op: Extract<DesignOp, { op: 'component.remove' }>) {
+  private opComponentRemove(op: Extract<DesignOp, { op: 'component.remove' }>): OpResult {
     const places = usesOf(this.design, 'component', op.id);
     if (places.length) throw invalid(describeUses(`The component "${op.id}"`, places));
     this.touch(`component:${op.id}`);
@@ -822,20 +825,20 @@ class Draft {
     return { op, inverse: [put] };
   }
 
-  private opCommentPut(op: Extract<DesignOp, { op: 'comment.put' }>) {
+  private opCommentPut(op: Extract<DesignOp, { op: 'comment.put' }>): OpResult {
     const comment = checkComment(op.comment, this.design);
     this.touch(`comment:${comment.id}`);
     const r = this.putItem('comments', comment, (c) => c.id, op.index, (c, at) => ({ op: 'comment.put', comment: c, index: at }), (id) => ({ op: 'comment.remove', id }));
     return { op: r.op, inverse: [r.inverse] };
   }
 
-  private opCommentRemove(op: Extract<DesignOp, { op: 'comment.remove' }>) {
+  private opCommentRemove(op: Extract<DesignOp, { op: 'comment.remove' }>): OpResult {
     this.touch(`comment:${op.id}`);
     const put = this.removeItem<Comment>('comments', op.id, (c) => c.id, 'comment', (c, at) => ({ op: 'comment.put', comment: c, index: at }));
     return { op, inverse: [put] };
   }
 
-  private opAssetPut(op: Extract<DesignOp, { op: 'asset.put' }>) {
+  private opAssetPut(op: Extract<DesignOp, { op: 'asset.put' }>): OpResult {
     need(typeof op.id === 'string' && ID_RE.test(op.id), 'An asset needs an id of letters, digits, - and _.');
     const a = op.asset;
     need(isObj(a) && typeof a.file === 'string' && FILE_RE.test(a.file), 'An asset file name is not valid.');
@@ -849,7 +852,7 @@ class Draft {
     return { op, inverse: [had ? { op: 'asset.put', id: op.id, asset: previous! } : { op: 'asset.remove', id: op.id }] };
   }
 
-  private opAssetRemove(op: Extract<DesignOp, { op: 'asset.remove' }>) {
+  private opAssetRemove(op: Extract<DesignOp, { op: 'asset.remove' }>): OpResult {
     if (!Object.prototype.hasOwnProperty.call(this.design.assets, op.id)) throw gone(`There is no asset "${op.id}".`);
     const places = usesOf(this.design, 'asset', op.id);
     if (places.length) throw invalid(describeUses(`The asset "${op.id}"`, places));
@@ -862,7 +865,7 @@ class Draft {
     return { op, inverse: [{ op: 'asset.put', id: op.id, asset: previous }] };
   }
 
-  private opTitle(op: Extract<DesignOp, { op: 'title' }>) {
+  private opTitle(op: Extract<DesignOp, { op: 'title' }>): OpResult {
     need(typeof op.title === 'string' && op.title.length <= 200, 'A title is text of up to 200 characters.');
     const previous = this.design.title;
     this.design = { ...this.design, title: op.title };
