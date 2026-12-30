@@ -3,7 +3,7 @@
  * markup characters, so those are escaped and nothing else is. A long reply is split at block boundaries; a code block that
  * must be cut is closed and reopened, so each piece renders on its own. Built on the same parser as telegram.ts and email.ts.
  */
-import type { Blockquote, Code, List, ListItem, PhrasingContent, RootContent } from 'mdast';
+import type { Blockquote, Code, List, ListItem, PhrasingContent, RootContent, Table } from 'mdast';
 import { imageWords, linkAddress, MERMAID_LABEL, parseMarkdown, plainInline, tableText } from './markdown';
 
 /** Slack's limit for text is about 40,000 characters, but long messages read badly. Pieces stay well under that. */
@@ -103,6 +103,63 @@ function blockText(node: RootContent, depth: number): string {
 /** The whole message as one mrkdwn string. Empty input gives an empty string. */
 export function slackText(source: string): string {
   return parseMarkdown(source).children.map((node) => blockText(node, 0)).filter(Boolean).join('\n\n');
+}
+
+/** Slack's table block: at most 100 rows, 20 columns and 10,000 characters of cell text in a message. */
+const TABLE_ROWS = 100;
+const TABLE_COLUMNS = 20;
+const TABLE_CHARACTERS = 10_000;
+/** A section block takes at most 3,000 characters of mrkdwn. */
+const SECTION_CHARACTERS = 3_000;
+
+/**
+ * The message as Block Kit blocks, with each table as a native table block and the words between them as sections, or null
+ * when there is no table, or a table or section is beyond Slack's limits. The plain text form still goes with the blocks.
+ */
+export function slackBlocks(source: string): unknown[] | null {
+  const blocks: unknown[] = [];
+  let words: string[] = [];
+  let characters = 0;
+  let tables = 0;
+  const flush = (): boolean => {
+    const text = words.join('\n\n');
+    words = [];
+    if (!text) return true;
+    if (text.length > SECTION_CHARACTERS) return false;
+    blocks.push({ type: 'section', text: { type: 'mrkdwn', text } });
+    return true;
+  };
+  for (const node of parseMarkdown(source).children) {
+    if (node.type !== 'table') {
+      const text = blockText(node, 0);
+      if (text) words.push(text);
+      continue;
+    }
+    if (!flush()) return null;
+    const native = tableBlock(node);
+    if (!native) return null;
+    characters += native.characters;
+    if (characters > TABLE_CHARACTERS) return null;
+    tables++;
+    blocks.push(native.block);
+  }
+  if (!tables || !flush()) return null;
+  return blocks;
+}
+
+function tableBlock(table: Table): { block: unknown; characters: number } | null {
+  if (table.children.length > TABLE_ROWS || table.children.some((row) => row.children.length > TABLE_COLUMNS)) return null;
+  let characters = 0;
+  const rows = table.children.map((row) => row.children.map((cell) => {
+    // A raw_text cell is taken as written, so no escaping is needed; an empty one needs a space to be shown.
+    const text = plainInline(cell.children).replace(/\n/g, ' ');
+    characters += text.length;
+    return { type: 'raw_text', text: text || ' ' };
+  }));
+  const alignment = { left: 'left', right: 'right', center: 'center' } as const;
+  // Column settings are sent only when a column is aligned; otherwise Slack's defaults apply.
+  const column_settings = table.align?.some((align) => align) ? table.align.map((align) => (align && alignment[align] ? { align: alignment[align] } : {})) : undefined;
+  return { block: { type: 'table', ...(column_settings ? { column_settings } : {}), rows }, characters };
 }
 
 /**

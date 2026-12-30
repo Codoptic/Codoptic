@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { escapeSlack, slackLiteral, slackText, splitSlack, SLACK_PIECE_LIMIT } from '../slack';
+import { escapeSlack, slackBlocks, slackLiteral, slackText, splitSlack, SLACK_PIECE_LIMIT } from '../slack';
 
 describe('Slack mrkdwn', () => {
   it('escapes only the three characters Slack reads as markup', () => {
@@ -85,5 +85,28 @@ describe('the same text rules as the other channels', () => {
 
   it('writes a details block as its summary in bold, then its body', () => {
     expect(slackText('<details><summary>More</summary>\n\nThe body.\n\n</details>')).toBe('*More*\n\nThe body.');
+  });
+});
+
+describe('Slack table blocks', () => {
+  const table = (rows: number, columns: number) => Array.from({ length: rows }, (_, r) => `| ${Array.from({ length: columns }, (_, c) => `r${r}c${c}`).join(' | ')} |`).join('\n');
+  const head = (columns: number) => `| ${Array.from({ length: columns }, (_, c) => `H${c}`).join(' | ')} |\n|${'---|'.repeat(columns)}`;
+
+  it('sends a small table as a native table block, with the words before it as a section', () => {
+    const blocks = slackBlocks('Intro *here*\n\n| Name | Qty |\n|---|---|\n| Ana & Co | 2 |') as Array<Record<string, unknown>>;
+    expect(blocks).toEqual([
+      { type: 'section', text: { type: 'mrkdwn', text: 'Intro _here_' } },
+      { type: 'table', rows: [
+        [{ type: 'raw_text', text: 'Name' }, { type: 'raw_text', text: 'Qty' }],
+        [{ type: 'raw_text', text: 'Ana & Co' }, { type: 'raw_text', text: '2' }],
+      ] },
+    ]);
+  });
+
+  it('keeps the table as a code block when there is no table, or it is beyond Slack limits', () => {
+    expect(slackBlocks('no table here')).toBeNull();
+    // A header and 100 rows is 101 rows, one more than Slack takes.
+    expect(slackBlocks(`${head(2)}\n${table(100, 2)}`)).toBeNull();
+    expect(slackBlocks(`${head(21)}\n${table(1, 21)}`)).toBeNull();
   });
 });

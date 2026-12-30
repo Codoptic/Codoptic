@@ -14,7 +14,7 @@ import { promisify } from 'node:util';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
-import { escapeSlack, slackText, splitSlack } from '@/lib/outbound/slack';
+import { escapeSlack, slackBlocks, slackText, SLACK_PIECE_LIMIT, splitSlack } from '@/lib/outbound/slack';
 import { ask, answer as answerApproval } from '../service';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
@@ -458,10 +458,13 @@ async function sendReply(deps: SlackDeps, token: string, ticId: string, channel:
       }
       continue;
     }
-    for (const chunk of splitSlack(slackText(piece.source))) {
-      if (first && (await update(deps, token, ticId, channel, first, chunk))) { first = undefined; sentAny = true; continue; }
+    // A piece with a table goes as Slack's table block when it fits; its plain text is still sent with it as the fallback.
+    const whole = slackText(piece.source);
+    const native = whole.length <= SLACK_PIECE_LIMIT ? slackBlocks(piece.source) : null;
+    for (const chunk of native ? [whole] : splitSlack(whole)) {
+      if (first && (await update(deps, token, ticId, channel, first, chunk, native ?? undefined))) { first = undefined; sentAny = true; continue; }
       first = undefined;
-      const posted = await postOutcome(deps, token, ticId, channel, chunk, threadExtra);
+      const posted = await postOutcome(deps, token, ticId, channel, chunk, native ? { ...threadExtra, blocks: native } : threadExtra);
       if (posted.kind === 'gated') return;
       if (posted.kind === 'failed') return stopped();
       sentAny = true;

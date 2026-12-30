@@ -555,6 +555,26 @@ describe('answers', () => {
   });
 });
 
+describe('tables in Slack replies', () => {
+  it('sends a table as a native table block, with the plain text kept as the fallback', async () => {
+    const { deps, replyFor } = makeDeps();
+    await pairOwner();
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Here are the orders.\n\n| Item | Qty |\n|---|---|\n| Pens | 3 |' };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'orders please' }));
+    // The working note may be replaced in place, so the reply can be a chat.update as well as a chat.postMessage.
+    const withBlocks = () => [...server.ofMethod('chat.postMessage'), ...server.ofMethod('chat.update')].find((call) => Array.isArray(call.body.blocks));
+    await until(() => withBlocks() !== undefined);
+    const sent = withBlocks()!;
+    expect(sent.body.blocks).toEqual([
+      { type: 'section', text: { type: 'mrkdwn', text: 'Here are the orders.' } },
+      { type: 'table', rows: [[{ type: 'raw_text', text: 'Item' }, { type: 'raw_text', text: 'Qty' }], [{ type: 'raw_text', text: 'Pens' }, { type: 'raw_text', text: '3' }]] },
+    ]);
+    expect(String(sent.body.text)).toContain('Pens');
+  });
+});
+
 describe('replies and events that go wrong', () => {
   it('retries a piece Slack keeps failing, at most three times, then says the reply was cut short and posts nothing more', async () => {
     const { deps, replyFor, waits } = makeDeps();
