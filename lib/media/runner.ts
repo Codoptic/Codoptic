@@ -117,12 +117,18 @@ export async function cancelJob(deps: RunnerDeps, id: string): Promise<JobRecord
  * job cannot, because the provider may already have billed the first attempt.
  */
 export async function retryJob(deps: RunnerDeps, id: string): Promise<JobRecord> {
+  await prepareRetry(deps, id);
+  return runJob(deps, id);
+}
+
+/** Puts a cut-off free or local job back in the queue, and returns it, without making the picture. */
+export async function prepareRetry(deps: RunnerDeps, id: string): Promise<JobRecord> {
   const job = await requireJob(deps, id);
   if (job.status !== 'interrupted') throw new Error(`Job ${id} was not cut off, so there is nothing to try again.`);
   if (job.tier === 'paid') throw new Error('A paid picture is not sent again automatically: the provider may have billed the first attempt. Make a new picture to pay again.');
   const next: JobRecord = { ...job, status: 'queued', progress: 'Trying again.', error: undefined, sentAt: undefined, updatedAt: now() };
   await deps.store.save(next);
-  return runJob(deps, id);
+  return next;
 }
 
 /**

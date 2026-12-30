@@ -16,6 +16,7 @@ import { approveJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { JobStore, type JobRecord } from '@/lib/media/store';
 import type { MediaProvider } from '@/lib/media/types';
 import { ticFilesFolder } from './work';
+import { addLiveJob } from '../live';
 import type { TicFile } from '../types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 import { localEndpointFor, localRunner } from '@/lib/media/localSetup';
@@ -108,6 +109,9 @@ export function imageTools(deps: ImageToolDeps = {}): TicTool[] {
         { ...deps2, availability: { key: (p) => resolveProviderApiKey(p), localEndpoint: localEndpointFor(settingsNow) }, monthlyPaidCapUsd: settingsNow.monthlyPaidCapUsd },
       );
       if (!result.ok) return fail(result.error);
+      await deps2.store.save({ ...result.planned.job, destination: { kind: 'tic' } });
+      // The chat shows this job's line while the picture is made.
+      addLiveJob(context.ticId, result.planned.job.id);
       let job: JobRecord;
       if (result.planned.route.needsApproval) {
         // Tic's own approval asked for this call with the cost on the card: that is the one approval for this job.

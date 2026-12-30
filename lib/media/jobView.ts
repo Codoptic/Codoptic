@@ -19,6 +19,10 @@ export interface JobView {
   canStop: boolean;
   count: number;
   outputs: Array<{ index: number; format: string }>;
+  /** The estimated cost in US dollars, or null when the price is not known. Shown before a paid picture is sent. */
+  estimateUsd: number | null;
+  /** True while the picture waits for the person's yes. */
+  needsApproval: boolean;
   error?: string;
 }
 
@@ -38,6 +42,8 @@ export function jobView(job: JobRecord, nowMs: number): JobView {
     canStop: !terminal,
     count: job.count,
     outputs: job.outputs.map((output, index) => ({ index: index + 1, format: output.format })),
+    estimateUsd: job.estimate.totalUsd ?? null,
+    needsApproval: job.status === 'needs_approval',
     ...(job.error ? { error: job.error } : {}),
   };
 }

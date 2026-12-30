@@ -86,6 +86,7 @@ export async function runImageGen(call: ToolCall, ctx: CodeAgentContext, gate: I
     { ...runner, availability, monthlyPaidCapUsd: settings.monthlyPaidCapUsd },
   );
   if (!planned.ok) return fail(`${name}: ${planned.error}`);
+  await runner.store.save({ ...planned.planned.job, destination: { kind: 'code', rootPath: ctx.root, runId: ctx.runId, rel: rel } });
   const route = planned.planned.route;
   if (route.needsApproval) {
     // Paid always asks, every time. The card shows the model, the number of pictures and the cost; approval runs only these arguments.

@@ -13,6 +13,9 @@ export interface JobOutput {
   bytes: number;
 }
 
+/** Where a finished picture is kept by its owner: a project folder for Code Space, or Tic's folder. Never sent to a phone. */
+export type JobDestination = { kind: 'code'; rootPath: string; runId: string; rel: string } | { kind: 'tic' };
+
 export interface JobRecord {
   id: string;
   owner: JobOwner;
@@ -34,6 +37,8 @@ export interface JobRecord {
   /** The mask picture, as a file name in the job folder. */
   mask?: string;
   outputs: JobOutput[];
+  /** Where the owner keeps the pictures, so a picture made again lands in the same place. */
+  destination?: JobDestination;
   error?: string;
   /** Set before a paid provider call is sent, so a restart knows a charge may have happened. */
   sentAt?: string;
