@@ -6,7 +6,8 @@ import { mkdir, readFile, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import { validateDocument, type DocumentModel } from './model';
 import { checkDocument, type CheckReport } from './check';
-import { loadDeckPictures, writeDeck } from './pptx';
+import { loadDeckPictures } from './pptx';
+import { writeSlides } from './slides';
 import { writeReport } from './docx';
 import { writeSheetBook } from './xlsx';
 import { loadPicture, type PictureInfo } from './image';
@@ -58,7 +59,7 @@ export async function encode(doc: DocumentModel, pictures: Map<string, PictureIn
       }
     return { kind: 'docx', bytes: await writeReport(doc, withCharts) };
   }
-  return { kind: 'pptx', bytes: await writeDeck(doc, pictures) };
+  return { kind: 'pptx', bytes: await writeSlides(doc, pictures) };
 }
 
 export interface CreateResult {
