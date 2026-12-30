@@ -524,11 +524,15 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  * sent within two seconds, before Tic has done a step, is merged with the first into one run; any other message is added to
  * what Tic is doing and read at its next step, and the channel is told it was noted.
  */
-export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
+export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string; about?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
   const asked = jobWords(message);
   if (asked) return { text: await answerJobWords(ticId, asked) };
+  // What the message replies to is told to Tic beside the person's words, never inside them: put in front, it hid "stop" (31 Dec 2026).
+  if (options.about && !isStopWords(message) && !(await readSettings(ticId)).paused) {
+    await appendEntry(ticId, { role: 'note', text: options.about, shown: '', via, ...(facts.private ? { private: true } : {}) });
+  }
   if (!busy(ticId) || (await readSettings(ticId)).paused) {
     opening.set(ticId, { text: words, at: Date.now() });
     return { reply: askNow(ticId, message, via, facts, options) };

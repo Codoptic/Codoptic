@@ -14,12 +14,12 @@ vi.mock('nodemailer', () => ({
 
 import { sendEmail } from '@/lib/alerts/channels';
 import { AlertSettingsSchema } from '@/lib/alerts/settings';
-import { checkEmailNow, settleEmailReplies, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
+import { checkEmailNow, settleEmailReplies, emailStatus, EMAIL_ACCOUNT, provenByProvider, removeEmail, saveEmail, sendEmailToOwner, sendFileToOwnerEmail, startEmail, stopEmail, type EmailDeps, type MailClient, type MailMessage, type MailTransport, adoptEnvEmail, saveOwners } from '../channels/email';
 import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
 import { endTurn, startTurn } from '../live';
 import { readSettings } from '../settings';
-import { ticFolder } from '../store';
+import { readThread, ticFolder } from '../store';
 import type { Entry } from '../types';
 
 const OWNER = 'owner@example.com';
@@ -117,8 +117,10 @@ function fakeBox(): Box {
   const transport: MailTransport = {
     sendMail: async (message) => {
       if (box.smtpFails) throw new Error('refused');
-      box.sent.push(message);
-      return { response: '250 OK' };
+      // The id the mail server gives the message: a reply that names it in In-Reply-To is about this message.
+      const messageId = `<tic-${box.sent.length + 1}@example.com>`;
+      box.sent.push({ ...message, messageId } as typeof message);
+      return { response: '250 OK', messageId };
     },
     verify: async () => true,
     close: () => undefined,
@@ -755,5 +757,30 @@ describe('Tic mailbox: attachments are untrusted, and are checked before anythin
     await checkAgain(box);
     expect(download.mock.calls.filter(([, part]) => part === '2')).toHaveLength(0);
     expect(box.asked[0]?.text).toMatch(/Not read \(Tic reads up to 10 files/);
+  });
+});
+
+describe('pictures by email', () => {
+  const picture = { file: { name: 'fox.png', path: 'images/fox.png' }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), mime: 'image/png' };
+
+  it('a reply to a picture Tic mailed the owner, through In-Reply-To, is about that picture', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    expect(await sendFileToOwnerEmail(ticId, picture, box.deps)).toBe(true);
+    box.messages.push(raw(2, { extra: ['In-Reply-To: <tic-1@example.com>'] }, 'make it darker'));
+    await checkAgain(box);
+    expect(box.asked).toHaveLength(1);
+    expect((await readThread(ticId)).find((entry) => entry.role === 'note' && entry.shown === '')?.text).toContain('images/fox.png');
+    expect(box.asked[0]!.text.trim()).toMatch(/^make it darker$/m);
+    expect(box.asked[0]!.text).not.toContain('images/fox.png');
+  });
+
+  it('a mail that is no reply arrives exactly as it was typed, also after a picture', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await sendFileToOwnerEmail(ticId, picture, box.deps);
+    box.messages.push(raw(3, {}, 'again, but brighter'));
+    await checkAgain(box);
+    expect(box.asked[0]!.text).not.toContain('images/fox.png');
   });
 });

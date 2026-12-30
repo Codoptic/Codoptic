@@ -32,7 +32,12 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
       // Tic's own instruction to itself is not something the person typed.
       if (asked) continue;
     }
-    if (entry.role === 'tool' || !(entry.shown ?? entry.text).trim()) continue;
+    // A tool result that made files keeps its file cards: the picture or document is in the chat where it was made.
+    if (entry.role === 'tool') {
+      if (entry.files?.length) out.push(entry);
+      continue;
+    }
+    if (!(entry.shown ?? entry.text).trim()) continue;
     // A reply made in the turn has no origin of its own. A check-in's are working notes: what it has to tell the person, like a
     // reminder or a digest, is written into the chat with its origin, and that always shows.
     const reply = entry.role === 'tic' && !entry.via;
