@@ -49,6 +49,31 @@ async function foundModel(backend: Backend): Promise<string | null> {
   return (usable.find((model) => /turbo/i.test(model.name)) ?? usable[0])?.path ?? null;
 }
 
+/** A tenth of a second of silence, as a WAV file. */
+function silence(): Uint8Array {
+  const samples = 1_600;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write('RIFF', 0);
+  wav.writeUInt32LE(36 + samples * 2, 4);
+  wav.write('WAVEfmt ', 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16_000, 24);
+  wav.writeUInt32LE(32_000, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write('data', 36);
+  wav.writeUInt32LE(samples * 2, 40);
+  return wav;
+}
+
+/** Loads the model before the first real recording, which would otherwise wait for it. Does nothing when speech is in the cloud. */
+export async function warmLocalSpeech(): Promise<void> {
+  if (readSpeechSettings().engine !== 'mac') return;
+  await transcribeOnMac({ bytes: silence(), mime: 'audio/wav' }).catch(() => undefined);
+}
+
 export function stopLocalSpeech(): void {
   worker.stop();
 }

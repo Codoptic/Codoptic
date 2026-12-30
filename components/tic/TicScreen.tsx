@@ -320,7 +320,11 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
         paused={paused}
         onPause={() => void togglePause()}
         onFresh={() => setStarting(true)}
-        onTalk={() => setTalking(true)}
+        onTalk={() => {
+          setTalking(true);
+          // A local speech model takes a while to load: start before the first words.
+          void fetch('/api/speech/warm', { method: 'POST' }).catch(() => undefined);
+        }}
         onHistory={() => setHistoryOpen(true)}
         busy={view.busy}
         live={reachable && !pausing}
