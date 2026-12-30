@@ -222,7 +222,7 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
   const [menuOpen, setMenuOpen] = useState(false);
   const rerunShown = canRerun && (step.state === 'failed' || menuOpen);
   const icon = STEP_ICON[step.state];
-  const words = step.state === 'pending' && waitingForLimit ? 'Waiting for a model limit to reset' : STEP_WORDS[step.state];
+  const words = step.retrying ? 'Trying again' : step.state === 'pending' && waitingForLimit ? 'Waiting for a model limit to reset' : STEP_WORDS[step.state];
   return (
     <li aria-current={current ? 'step' : undefined} className={`flex min-w-0 flex-wrap items-center gap-x-2 rounded-md px-2 py-1 ${current ? 'bg-ink-800' : ''}`}>
       <span aria-hidden="true" className={`w-4 shrink-0 text-center ${icon.tone}`}>
@@ -233,6 +233,7 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
       {step.items && step.items.total > 0 && <span className="text-ink-400">{step.items.done} of {step.items.total} items</span>}
       {step.startedAt !== undefined && <span className="text-ink-500">{clock(step.startedAt)}</span>}
       {step.made && <span className="basis-full pl-6 text-ink-200">{step.made}</span>}
+      {step.retrying && <span className="basis-full pl-6 text-warning">{step.retrying}</span>}
       {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
       {step.waitingCommand && (
         <span className="flex basis-full flex-wrap items-center gap-2 pl-6">

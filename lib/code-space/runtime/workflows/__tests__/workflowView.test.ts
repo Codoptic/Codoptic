@@ -36,6 +36,21 @@ describe('the run card view', () => {
     expect(run!.status).toBe('interrupted');
   });
 
+  it('says a step is trying again, and why, while its check failed and a repair runs', () => {
+    const events = [started(), step('gather', 'done', 1100), step('write-up', 'retrying', 1200, 'The check failed: tidy/a.md must contain SUMMARY-OK. Then more.')];
+    const [run] = foldWorkflowRuns(events, { live: true });
+    const writeUp = run!.steps.find((s) => s.id === 'write-up')!;
+    expect(writeUp.state).toBe('running');
+    expect(writeUp.retrying).toBe('The check failed: tidy/a.md must contain SUMMARY-OK.');
+    expect(run!.steps.find((s) => s.id === 'gather')!.retrying).toBeUndefined();
+  });
+
+  it('stops saying it is trying again once the repair reports', () => {
+    const events = [started(), step('write-up', 'retrying', 1200, 'The check failed.'), step('write-up', 'running', 1300)];
+    const [run] = foldWorkflowRuns(events, { live: true });
+    expect(run!.steps.find((s) => s.id === 'write-up')!.retrying).toBeUndefined();
+  });
+
   it('takes the end from the finish event, with merged and held branches', () => {
     const finish = ev('workflow.finished', { status: 'done', merged: ['a'], held: [{ node: 'b', branch: 'x', reason: 'conflict' }], summary: 'ok' }, 2000);
     const [run] = foldWorkflowRuns([started(), step('gather', 'done', 1100), finish], { live: false });

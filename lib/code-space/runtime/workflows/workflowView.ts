@@ -26,6 +26,8 @@ export interface WorkflowStepView {
   model?: string;
   /** A command waiting for the person's OK: the command as shown, and the step to name in Approve. */
   waitingCommand?: string;
+  /** Set while a repair runs after a failed check: the check's reason, in one sentence. */
+  retrying?: string;
 }
 
 export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
@@ -137,6 +139,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
       const doneDetail = nodes.map(([, value]) => value.detail).find((detail) => typeof detail === 'string' && detail.length > 0 && state === 'done');
       const model = nodes.map(([, value]) => value.model).find((item) => typeof item === 'string' && item.length > 0);
       const waitingCommand = nodes.map(([, value]) => value.command).find((item) => typeof item === 'string' && item.length > 0);
+      const retryingNode = nodes.find(([, value]) => value.state === 'retrying');
       return {
         id,
         state,
@@ -146,6 +149,8 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         ...(doneDetail ? { made: firstSentence(doneDetail) } : {}),
         ...(model ? { model } : {}),
         ...(state === 'stopped' && waitingCommand ? { waitingCommand } : {}),
+        // A check failed and a repair is running: the step says so, and why, until the repair reports.
+        ...(state === 'running' && retryingNode ? { retrying: firstSentence(retryingNode[1].detail ?? 'The check failed, so it is trying again.') } : {}),
       };
     });
 

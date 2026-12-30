@@ -47,6 +47,13 @@ function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
 }
 
 describe('WorkflowRunCard', () => {
+  it('says a step is trying again, with the failed check, while its repair runs', () => {
+    const el = render(run({ steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'running', retrying: 'The check failed: tidy/a.md must contain SUMMARY-OK.' }], current: 'write-up' }));
+    expect(el.textContent).toContain('Trying again');
+    expect(el.textContent).toContain('The check failed: tidy/a.md must contain SUMMARY-OK.');
+    expect(el.textContent).not.toContain('Running now');
+  });
+
   it('sends Resume once, then shows it is busy so a second press does nothing', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });
