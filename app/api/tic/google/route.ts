@@ -5,6 +5,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { disconnectGoogle, googleStatus, GoogleError, saveGoogleClient, startGoogleConnect } from '@/lib/tic/connectors/google';
 import { saveSettings } from '@/lib/tic/settings';
 import { firstTic } from '@/lib/tic/store';
+import { plainWords } from '@/lib/tic/plainWords';
 
 const turn = async (on: boolean) => saveSettings((await firstTic()).id, { google: { on } });
 
@@ -20,7 +21,7 @@ const Body = z.discriminatedUnion('do', [
 const macOnly = () => Response.json({ error: 'Google sign-in is set up on the Mac only.' }, { status: 409 });
 
 function failed(error: unknown) {
-  if (error instanceof GoogleError) return Response.json({ error: error.message }, { status: 409 });
+  if (error instanceof GoogleError) return Response.json({ error: plainWords(error.message, 'Google could not be set up. Try again.') }, { status: 409 });
   return Response.json({ error: 'Google could not be set up.' }, { status: 409 });
 }
 

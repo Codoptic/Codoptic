@@ -111,7 +111,7 @@ describe('Tic screen: conversation and approvals', () => {
     await act(async () => { typeInBox(box, 'Remind me at 5'); });
     await act(async () => { container.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     const post = calls.find((call) => call.method === 'POST');
-    expect(post?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Remind me at 5' });
+    expect(post?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Remind me at 5', clientId: expect.stringMatching(/^pending-/) });
     expect(wordsIn(container.querySelector('[data-testid="tic-editor"]') as HTMLElement)).toBe('');
   });
 
@@ -248,6 +248,7 @@ describe('Tic screen: a link to one Tic’s chat', () => {
     await render();
     await flush();
     expect(calls.some((call) => call.method === 'GET' && call.url.includes('tic=tic_gone'))).toBe(true);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
+    // The page says so once, and shows the first Tic rather than an empty screen.
+    expect(textOf()).toContain('That Tic is no longer here. Showing your first Tic.');
   });
 });

@@ -63,6 +63,8 @@ export interface Entry {
   addresses?: string[];
   /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
   choices?: Choices;
+  /** The id the screen gave the message it sent, so the screen can tell it has reached the server. */
+  clientId?: string;
   /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */
   feedback?: Feedback;
   /** Set on the reply a routine wrote: a morning brief, or a research digest. */
@@ -105,6 +107,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** The screen's id for the message it sent. */
+  clientId?: string;
   /** A task another Tic handed over, which reports its result back when it runs. */
   handed?: HandedFrom;
   /** Sent by "Change direction": it runs next, ahead of the others. */
@@ -162,6 +166,8 @@ export interface Approval {
   canRemember: boolean;
   /** The hand-off chain the request was made in, so an approved hand-off keeps its loop and hop limits. */
   chain?: string[];
+  /** Several recipients in one request: the person may untick some, and only the ticked ones run. */
+  picks?: string[];
   createdAt: number;
   expiresAt: number;
   status: 'waiting' | 'approved' | 'declined' | 'lapsed' | 'done' | 'failed';

@@ -10,8 +10,10 @@ import { ThreadItems } from './Thread';
 export interface HistoryProps {
   name: string;
   conversations: ConversationSummary[];
-  load: (id: string) => Promise<ChoiceEntry[] | null>;
+  load: (id: string) => Promise<ChoiceEntry[] | 'gone' | null>;
   onClose: () => void;
+  /** Called when a conversation turns out not to be there, so the list is read again. */
+  onGone?: () => void;
 }
 
 interface Opened {
@@ -20,10 +22,12 @@ interface Opened {
   entries: ChoiceEntry[] | null;
   /** The conversation could not be read: it is not empty, so say so and offer to try again. */
   failed?: boolean;
+  /** It is not here any more: said plainly, and the list is read again. */
+  gone?: boolean;
 }
 
 /** Past conversations, read only. Pick one to read it; nothing here can be answered or changed. */
-export function History({ name, conversations, load, onClose }: HistoryProps) {
+export function History({ name, conversations, load, onClose, onGone }: HistoryProps) {
   const [opened, setOpened] = useState<Opened | null>(null);
   const now = Date.now();
 
@@ -32,13 +36,15 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
     let cancelled = false;
     void load(opened.id).then((entries) => {
       if (cancelled) return;
+      if (entries === 'gone') onGone?.();
       setOpened((current) => {
         if (!current || current.id !== opened.id) return current;
-        return entries ? { ...current, entries } : { ...current, entries: null, failed: true };
+        if (entries === 'gone') return { ...current, entries: null, gone: true };
+        return Array.isArray(entries) ? { ...current, entries } : { ...current, entries: null, failed: true };
       });
     });
     return () => { cancelled = true; };
-  }, [load, opened]);
+  }, [load, onGone, opened]);
 
   if (opened) {
     return (
@@ -49,7 +55,9 @@ export function History({ name, conversations, load, onClose }: HistoryProps) {
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-4 pt-3">
           <p className="mb-3 text-center text-[13px] leading-5 text-ink-400">Read only. Nothing here can be answered or changed.</p>
           <h3 className="mb-3 text-center text-[15px] font-semibold text-ink-100">{opened.title}</h3>
-          {opened.failed ? (
+          {opened.gone ? (
+            <p role="alert" className="text-center text-[15px] leading-6 text-ink-100">That conversation is no longer here. Pick another from the list.</p>
+          ) : opened.failed ? (
             <div role="alert" className="flex flex-col items-center gap-3 text-center">
               <p className="text-[15px] leading-6 text-ink-100">Could not open that conversation. Check the connection, then try again.</p>
               <IconButton icon={RotateCw} tone="go" className="!h-11 !w-11" label="Try again" tip="Try again" onClick={() => setOpened({ ...opened, entries: null, failed: false })} />

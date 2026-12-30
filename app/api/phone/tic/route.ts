@@ -16,7 +16,11 @@ export async function GET(req: Request) {
   if (params.get('export') === '1') return ticExportResponse(tic);
   if (params.get('stream') === '1') return ticStreamResponse(tic, req.signal, { redact: redactSecretsDeep });
   const conversation = params.get('conversation');
-  if (conversation) return Response.json(redactSecretsDeep(await ticConversation(tic, conversation)));
+  if (conversation) {
+    const found = await ticConversation(tic, conversation);
+    if ('gone' in found) return Response.json({ error: 'That conversation is no longer here.', gone: true }, { status: 404 });
+    return Response.json(redactSecretsDeep(found));
+  }
   return Response.json(redactSecretsDeep(await ticView(tic)));
 }
 

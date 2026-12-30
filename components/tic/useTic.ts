@@ -25,7 +25,10 @@ export interface TicLive {
   act: (action: ChatAction) => Promise<TicReply>;
   /** True while a message is being sent: the stream is open even before Tic reports busy. */
   saving: boolean;
-  loadConversation: (id: string) => Promise<ChoiceEntry[] | null>;
+  /** The conversation is not this Tic's (removed, or another Tic's): the screen forgets it. */
+  loadConversation: (id: string) => Promise<ChoiceEntry[] | 'gone' | null>;
+  /** The Tic asked for is no longer here: the screen falls back to the first one. */
+  missing: string | null;
 }
 
 /** Reads a Tic, streams its reply while it is busy, and sends its actions. `endpoint` is the Mac or phone route; the Tic id goes in as `?tic=`. */
@@ -33,6 +36,7 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
   const [view, setView] = useState<TicLiveView | null>(null);
   const [live, setLive] = useState<LiveTurn | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const [sending, setSending] = useState(0);
   const [kick, setKick] = useState(0);
   const pickedRef = useRef(picked);
@@ -68,8 +72,12 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }
       // A newer read has started: this answer is out of date.
       if (mine !== seq.current) return null;
+      // The server shows the first Tic when the one asked for is gone. That is not shown as if it were the one asked for.
+      const asked = pickedRef.current;
+      if (asked && body.tic.id !== asked) { setMissing(asked); return null; }
       commit(body);
       setError(null);
+      setMissing(null);
       return body;
     } catch {
       setError("Can't reach Tic just now. Trying again.");
@@ -121,12 +129,13 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     return reply;
   }, [refresh, urlFor]);
 
-  const loadConversation = useCallback(async (id: string): Promise<ChoiceEntry[] | null> => {
+  const loadConversation = useCallback(async (id: string): Promise<ChoiceEntry[] | 'gone' | null> => {
     const ticId = viewRef.current?.tic.id;
     if (!ticId) return null;
     try {
       const response = await fetch(`${urlFor(ticId)}&conversation=${encodeURIComponent(id)}`, { cache: 'no-store' });
       if (response.status === 401) { unauthorised.current?.(); return null; }
+      if (response.status === 404) return 'gone';
       const body = (await response.json().catch(() => null)) as { entries?: ChoiceEntry[] } | null;
       if (!response.ok || !body || !Array.isArray(body.entries)) return null;
       return body.entries;
@@ -192,5 +201,5 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
     };
   }, [refresh, picked]);
 
-  return { view, live, error, setError, refresh, act, saving: sending > 0, loadConversation };
+  return { view, live, error, setError, refresh, act, saving: sending > 0, loadConversation, missing };
 }

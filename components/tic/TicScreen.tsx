@@ -27,7 +27,8 @@ import { COLOURS, greetingOf } from './labels';
 import type { ChatAction } from './liveTypes';
 import { NewChatDialog } from './NewChatDialog';
 import { NewTicDialog } from './NewTicDialog';
-import { readDraft, writeDraft } from './drafts';
+import { readDraft, readSending, writeDraft, writeSending } from './drafts';
+import { heldByServer, orphaned, ORPHAN_MS, type SendingWords } from './sending';
 import { TicPanel } from './TicPanel';
 import { downloadTicExport } from './exportFile';
 import { useTic } from './useTic';
@@ -78,14 +79,34 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     const wanted = new URLSearchParams(window.location.search).get('tic');
     if (wanted && /^[a-z0-9_-]{1,64}$/i.test(wanted)) setPicked(wanted);
   }, []);
-  const { view, live, error, refresh, act, loadConversation } = useTic(endpoint, picked, onUnauthorised, confirm);
+  const { view, live, error, refresh, act, loadConversation, missing } = useTic(endpoint, picked, onUnauthorised, confirm);
   const [draft, setDraftText] = useState('');
   const draftNow = useRef('');
   const keptFor = useRef<string | null>(null);
   const [answering, setAnswering] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // A Tic that is no longer here (a saved or linked id): the page shows the first Tic, and says so once.
+  useEffect(() => {
+    if (!missing) return;
+    setPicked(null);
+    setNotice('That Tic is no longer here. Showing your first Tic.');
+    const address = new URL(window.location.href);
+    address.searchParams.delete('tic');
+    window.history.replaceState(null, '', address.toString());
+  }, [missing]);
   const [unsent, setUnsent] = useState<Unsent | null>(null);
-  const [pending, setPending] = useState<PendingMessage[]>([]);
+  // Sent from this screen and not yet in the server's data. Kept on this device, and cleared only once the view holds the message.
+  const [pending, setPending] = useState<SendingWords[]>([]);
+  const pendingFor = useRef<string | null>(null);
+  // Messages whose request is still open in this visit: they are never taken back to the box as not sent.
+  const inFlight = useRef(new Set<string>());
+  const setSending = useCallback((next: SendingWords[] | ((now: SendingWords[]) => SendingWords[])) => {
+    setPending((now) => {
+      const value = typeof next === 'function' ? next(now) : next;
+      if (pendingFor.current) writeSending(pendingFor.current, value);
+      return value;
+    });
+  }, []);
   const [panel, setPanel] = useState<PanelTab | null>(null);
   const exportNow = () => { if (view) void downloadTicExport(endpoint, view.tic.id).then((problem) => setNotice(problem ?? 'Export saved.')); };
   /** The saved how-to chosen for the next message. */
@@ -129,7 +150,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     if (keptFor.current) writeDraft(keptFor.current, text);
   }, []);
 
-  // Each Tic keeps its own unsent words.
+  // Each Tic keeps its own unsent words, and the messages still being sent.
   useEffect(() => {
     if (!ticId) return;
     keptFor.current = ticId;
@@ -137,7 +158,29 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     const kept = readDraft(ticId);
     draftNow.current = kept;
     setDraftText(kept);
+    pendingFor.current = ticId;
+    setPending(readSending(ticId));
   }, [ticId]);
+
+  // A message leaves "sending" only when the server's data holds it. One that never shows, and is not on its way, goes back to the box.
+  useEffect(() => {
+    if (!view) return;
+    const now = Date.now();
+    const held = (item: SendingWords) => heldByServer(item.id, view.entries, view.queued ?? []);
+    const open = (item: SendingWords) => inFlight.current.has(item.id);
+    const lost = pending.filter((item) => !held(item) && !open(item) && orphaned(item, now));
+    // An accepted message that never shows is dropped quietly: the server took it.
+    const gone = (item: SendingWords) => held(item) || lost.includes(item) || (item.accepted === true && !open(item) && now - item.at > ORPHAN_MS);
+    if (pending.some(gone)) setSending(pending.filter((item) => !gone(item)));
+    if (lost.length) {
+      const words = lost.map((item) => item.typed ?? item.text).filter(Boolean).join('\n');
+      const restored = words !== '' && draftNow.current.trim() === '';
+      if (restored) setDraft(words);
+      setUnsent({ text: words, error: 'It did not reach Tic before the page was reloaded.', restored, files: false });
+    }
+    // Runs on each read of Tic, and when the saved list is first read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, pending]);
 
   const run = useCallback(async (action: ChatAction) => {
     setNotice(null);
@@ -214,15 +257,19 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     const id = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setUnsent(null);
     setNotice(null);
-    setPending((now) => [...now, { id, text: text || (chosen ? `Using ${chosen.name}` : 'Sending files') }]);
+    inFlight.current.add(id);
+    setSending((now) => [...now, { id, text: text || (chosen ? `Using ${chosen.name}` : 'Sending files'), typed: text, at: Date.now() }]);
     if (fromBox) setDraft('');
-    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}), ...(chosen ? { skill: chosen.id } : {}) });
-    setPending((now) => now.filter((item) => item.id !== id));
+    const reply = await act({ do: mode, tic: tic.id, text, ...(refs.length ? { attachments: refs } : {}), ...(chosen ? { skill: chosen.id } : {}), clientId: id });
+    inFlight.current.delete(id);
     if (reply.ok) {
+      // Still shown as sending until the view holds it: only then does the saved message take its place.
+      setSending((now) => now.map((item) => (item.id === id ? { ...item, accepted: true } : item)));
       if (refs.length) attach.clear();
       if (chosen) setSkill(null);
       return;
     }
+    setSending((now) => now.filter((item) => item.id !== id));
     const restored = fromBox && draftNow.current.trim() === '';
     if (restored) setDraft(text);
     setUnsent({ text, error: reply.error, restored, files: refs.length > 0 });
@@ -244,9 +291,9 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
     return reply.error;
   };
 
-  const answer = async (approval: Approval, yes: boolean, remember: boolean) => {
+  const answer = async (approval: Approval, yes: boolean, remember: boolean, only?: string[]) => {
     setAnswering(approval.id);
-    await run({ do: 'answer', tic: tic.id, approval: approval.id, yes, remember: remember || undefined });
+    await run({ do: 'answer', tic: tic.id, approval: approval.id, yes, remember: remember || undefined, ...(only ? { only } : {}) });
     setAnswering(null);
   };
 
@@ -305,7 +352,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>
 
       {historyOpen ? (
-        <History name={tic.name} conversations={view.conversations ?? []} load={loadConversation} onClose={() => setHistoryOpen(false)} />
+        <History name={tic.name} conversations={view.conversations ?? []} load={loadConversation} onClose={() => setHistoryOpen(false)} onGone={() => void refresh()} />
       ) : (
         <>
           {entries.length === 0 && nextCheckWords(view.routines, Date.now()) && (
@@ -331,7 +378,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             settings={view.settings}
             onSettings={() => setPanel('settings')}
             onRate={(entryId, rating, reason) => void run({ do: 'feedback', tic: tic.id, entry: entryId, rating, ...(reason ? { reason } : {}) })}
-            onAnswer={(approval, yes, remember) => void answer(approval, yes, remember)}
+            onAnswer={(approval, yes, remember, only) => void answer(approval, yes, remember, only)}
             onSuggest={(text) => editWords(text)}
             onChoose={(text) => void send(text, false)}
             onOwnAnswer={() => box.current?.focus()}

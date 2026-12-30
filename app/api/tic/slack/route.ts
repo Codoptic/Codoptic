@@ -4,6 +4,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { removeSlack, saveSlackTokens, slackStatus, startSlack, startSlackPairing, testSlack } from '@/lib/tic/channels/slack';
 import { saveSettings } from '@/lib/tic/settings';
 import { firstTic } from '@/lib/tic/store';
+import { plainWords } from '@/lib/tic/plainWords';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -43,6 +44,6 @@ export async function POST(req: Request) {
     return Response.json({ ok: true });
   } catch (error) {
     // Slack's and the checks' own words are written for the person and never carry a token.
-    return Response.json({ error: error instanceof Error ? error.message : 'Slack could not be set up.' }, { status: 409 });
+    return Response.json({ error: plainWords(error instanceof Error ? error.message : undefined, 'Slack could not be set up. Try again.') }, { status: 409 });
   }
 }
