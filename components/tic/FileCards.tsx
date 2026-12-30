@@ -33,6 +33,12 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
   const [gone, setGone] = useState(false);
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
   const url = ticFileUrl(file);
+  // A probe, as for documents: a picture that was moved or deleted says so, even when its error came before the page attached a handler.
+  useEffect(() => {
+    let live = true;
+    fetch(`${url}&check=1`).then((res) => { if (live && res.status === 404) setGone(true); }, () => undefined);
+    return () => { live = false; };
+  }, [url]);
   const copy = async () => {
     try {
       const blob = await (await fetch(url)).blob();
@@ -50,7 +56,7 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
         <img src={url} alt={file.name} onError={() => setGone(true)} className="max-h-72 w-full object-contain" />
       </button>
       <figcaption className="flex flex-wrap items-center gap-2 px-3 py-2 text-[12px] text-ink-400">
-        <span className="min-w-0 flex-1 truncate">{file.name}</span>
+        <span className="min-w-[8rem] flex-1 truncate">{file.name}</span>
         <button type="button" onClick={() => setBig(true)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Maximize2 size={13} aria-hidden />Enlarge</button>
         <a href={url} download={file.name} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Download size={13} aria-hidden />Save</a>
         {onUse && <button type="button" onClick={() => onUse(file)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised">Use in a message</button>}
