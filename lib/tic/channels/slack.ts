@@ -763,6 +763,12 @@ async function handleEvent(ticId: string, token: string, payload: EventsPayload,
   });
 }
 
+/** Whether an approval is settled: answered, lapsed, or no longer there. One still waiting keeps its buttons. */
+async function approvalSettled(ticId: string, approvalId: string, now: number): Promise<boolean> {
+  const item = (await readState(ticId)).approvals.find((approval) => approval.id === approvalId);
+  return !item || item.status !== 'waiting' || item.expiresAt <= now;
+}
+
 async function handleInteractive(ticId: string, token: string, payload: InteractivePayload, deps: SlackDeps): Promise<void> {
   const settings = await readSettings(ticId);
   const slack = settings.slack;
@@ -780,8 +786,10 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
     const learned = deps.learned ?? { keep: keepLearned, forget: forgetLearned };
     const outcome = await (keep ? learned.keep(ticId, factId) : learned.forget(ticId, factId)).then(
       () => (keep ? 'Kept.' : 'Forgotten.'),
-      (error: unknown) => (error instanceof Error ? error.message : 'It could not be done.'),
+      () => null,
     );
+    // Only a fact that was really kept or forgotten loses its buttons; a failed try keeps them, so it can be pressed again.
+    if (!outcome) return;
     // Updated in place: the buttons go, so the fact cannot be answered twice.
     const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
     await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
@@ -793,6 +801,11 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
   if (answered.has(approvalId)) return;
   answered.add(approvalId);
   const result = await deps.answer(ticId, approvalId, match[2] === 'y', false, 'slack');
+  // The buttons go only when the approval is settled. A paused or failed answer leaves it waiting, so it may be pressed again.
+  if (!result.ok && !(await approvalSettled(ticId, approvalId, deps.now()))) {
+    answered.delete(approvalId);
+    return;
+  }
   const outcome = result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That is no longer waiting.');
   // Updated in place: the buttons go, so the answer cannot be given twice.
   const kept = (payload.message?.blocks ?? []).filter((block) => block.type !== 'actions');
