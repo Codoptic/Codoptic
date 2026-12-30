@@ -60,12 +60,14 @@ export function posterIcon(id: string, name: string, o: { size: number; colourNa
 
 /**
  * The largest size, at most `cap`, at which `text` wraps into a box of `w` by `h`. Short words grow to the cap, so a board with
- * little content still fills its room. Width per character is estimated at 0.52 em, which holds for the theme faces.
+ * little content still fills its room. Width per character is estimated at 0.6 em, which is wider than the theme faces, so a word never breaks.
  */
 export function fitSize(text: string, w: number, h: number, cap: number, lineHeight = 1.1): number {
   const words_ = text.split(/\s+/).filter(Boolean);
   for (let size = Math.floor(cap); size >= 24; size -= 2) {
-    const perLine = Math.max(1, Math.floor(w / (size * 0.52)));
+    const perLine = Math.max(1, Math.floor(w / (size * 0.6)));
+    // A single word wider than the line would break mid-word, so this size is too big.
+    if (words_.some((word) => word.length > perLine)) continue;
     let lines = 1;
     let cur = 0;
     for (const word of words_) {

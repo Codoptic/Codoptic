@@ -43,9 +43,9 @@ const TEXTS: Record<string, Texts> = {
     foot: ['Harbour wharf, 19 to 21 September'],
   },
   'poster-agenda': {
-    kicker: ['Quarterly review, spring'],
-    title: ['Savings grew for the third year in a row', 'Savings grew this year'],
-    foot: ['Larkfield Savings, 12 March, branch hall'],
+    kicker: ['Saturday 19 September'],
+    title: ['Lantern Fair programme', 'Community evening'],
+    foot: ['Harbour wharf, free to enter, all ages'],
   },
   'poster-picture': {
     kicker: ['Lantern Fair, spring'],
@@ -98,7 +98,7 @@ const TEXTS: Record<string, Texts> = {
 };
 
 const LISTS: Record<string, Lists> = {
-  'poster-agenda': { items: ['Pick a monthly amount', 'Set a goal and date', 'Review each quarter', 'Ask a branch adviser', 'Pause at any time'] },
+  'poster-agenda': { items: ['6pm Welcome and music', '6:30pm Food stalls', '7pm Lantern walk', '7:30pm Storytelling', '8:30pm Close'] },
 };
 
 const FIGURES: Record<string, Figures> = {
