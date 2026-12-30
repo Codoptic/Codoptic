@@ -46,6 +46,8 @@ export interface TicFile {
   name: string;
   /** The picture job that made this file, so its card can show the job's line: Try again, Change it, Use it. */
   job?: string;
+  /** The picture this one is a new version of: the job that made the first picture of the message. */
+  from?: string;
   /** Bytes, when the tool that made the file knows them. */
   size?: number;
 }

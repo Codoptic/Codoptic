@@ -3,10 +3,12 @@
  * once; the picture is made in the background and saved when it is done. Nothing paid starts without a yes.
  * Kept outside lib/media so the shared job core does not know about Code Space or Tic.
  */
+import { existsSync } from 'node:fs';
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveWorkspacePath } from '@/lib/code-space/runtime/repoMap';
 import { chooseRoute, type Availability } from '@/lib/media/catalog';
+import { pictureNameFor } from '@/lib/media/pictureName';
 import { recordRunPictures } from '@/lib/media/runPictures';
 import { approveJob, prepareRetry, requireJob, runJob, type RunnerDeps } from '@/lib/media/runner';
 import { planImage } from '@/lib/media/service';
@@ -119,9 +121,11 @@ async function saveInTic(job: JobRecord, dest: Extract<NonNullable<JobRecord['de
     const bytes = new Uint8Array(await readFile(output.file));
     const type = outputFormatOf(bytes);
     if (!type) throw new Error('the picture bytes do not match a PNG, JPEG or WebP');
-    const rel = `images/${job.id}-${index + 1}.${EXTENSION[type]}`;
+    // Named from what was asked; a name already in the folder gets a number, so no picture is overwritten.
+    const name = pictureNameFor(job.prompt, EXTENSION[type], (candidate) => existsSync(path.join(folder, 'images', candidate)));
+    const rel = `images/${name}`;
     await writeFile(path.join(folder, rel), bytes, { mode: 0o600 });
-    const file = { path: rel, mime: MIME[type], name: path.posix.basename(rel), size: bytes.length, job: job.id };
+    const file = { path: rel, mime: MIME[type], name, size: bytes.length, job: job.id, ...(dest.from ? { from: dest.from } : {}) };
     if (dest.from) await addVersion(dest.ticId, dest.from, file);
     if (dest.via && !dest.private) await deliverFiles(dest.ticId, dest.via as Via, [file], folder).catch(() => undefined);
   }

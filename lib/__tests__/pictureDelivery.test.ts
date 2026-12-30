@@ -125,13 +125,14 @@ describe('try again', () => {
     expect(calls).toBe(1);
   });
 
-  it('a Tic picture made again is saved in the Tic folder under the new job name', async () => {
+  it('a Tic picture made again is saved in the Tic folder, named from what was asked', async () => {
     const store = new JobStore(path.join(root, 'state', 'media'));
     const previous = await previousJob(store, { kind: 'tic', ticId: 'tic-x' });
     const result = await tryAgain(deps(store, false), previous);
     const done = await waitForDone(store, result.job.id);
     await deliver(store, done);
-    expect(existsSync(path.join(root, 'tic', 'images', `${done.id}-1.png`))).toBe(true);
+    // The file is named from what was asked, not from the job id.
+    expect(existsSync(path.join(root, 'tic', 'images', 'a-fox-in-the-snow.png'))).toBe(true);
   });
 });
 
@@ -149,6 +150,9 @@ describe('Tic pictures', () => {
       files = ((await readThread(ticId)).find((item) => item.id === entry.id)?.files ?? []).map((file) => file.job ?? '');
     }
     expect(files).toEqual([first.id, result.job.id]);
+    const version = ((await readThread(ticId)).find((item) => item.id === entry.id)?.files ?? [])[1];
+    expect(version?.from).toBe(first.id);
+    expect(version?.name).toMatch(/^a-fox-in-the-snow(-\d+)?\.png$/);
     expect((await store.load(result.job.id))?.delivered).toBe(true);
   });
 
