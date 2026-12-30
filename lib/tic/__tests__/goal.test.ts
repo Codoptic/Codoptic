@@ -67,6 +67,26 @@ describe('keep working until', () => {
     expect(saves.filter((item) => !item.inTurn).map((item) => item.turns)).toEqual([1, 2]);
   });
 
+  it('keeps what code found in the files in front of the model until it is fixed, whatever is decided in between', async () => {
+    const wrong = 'report.md gives 3199.00 for January, but the ledgers add up to 3288.50.';
+    let looks = 0;
+    const { d, prompts } = deps({
+      turns: [{ text: 'Wrote the report.' }, { text: 'Which folder?', ask: 'What is the full path to your folder?' }, { text: 'Fixed January.', evidence: 'January 3288.50' }],
+      verdicts: [{ met: true, reason: 'all right' }],
+      answers: ['The trial folder'],
+    });
+    d.facts = async () => { looks += 1; return looks < 3 ? { ok: false, problems: [wrong], quotes: [] } : { ok: true, problems: [], quotes: [] }; };
+    const state = await runGoal(fresh(), d, new AbortController().signal);
+    expect(state.ended).toBe('met');
+    expect(prompts[0]).not.toContain('worked out');
+    for (const prompt of prompts.slice(1)) {
+      expect(prompt).toContain(wrong);
+      expect(prompt).toContain('Fix each of these first');
+    }
+    expect(prompts[1]!.split(wrong)).toHaveLength(2);
+    expect(state.filesSay).toBeUndefined();
+  });
+
   it('does not say met when the check passes but nothing was shown', async () => {
     const { d } = deps({
       turns: [{ text: 'Booked, I think.', evidence: '' }, { text: 'Still no proof.', evidence: '' }],

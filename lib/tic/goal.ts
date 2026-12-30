@@ -31,6 +31,8 @@ export interface GoalState {
   checklist?: string[];
   lastSummary?: string;
   lastReason?: string;
+  /** What code found wrong in the files at the last look. Kept beside the last reason, which an answer or a decision replaces. */
+  filesSay?: string;
   /** How many checks in a row gave the same reason. */
   repeats?: number;
   /** Set after three checks gave the same reason: the approach is changed, and the next repeat asks. */
@@ -124,7 +126,8 @@ export function goalPrompt(state: GoalState): string {
   return [
     `Keep working until: “${state.condition}”.`,
     state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
-    state.lastReason ? `The last check said: ${state.lastReason}` : '',
+    state.lastReason && state.lastReason !== state.filesSay ? `The last check said: ${state.lastReason}` : '',
+    state.filesSay ? `Codoptic read your files and worked out: ${state.filesSay} Fix each of these first, by writing those files again with these amounts and names. Do not read everything back or add it all up again before that. If one of them is not part of the finish line, say so and leave it.` : '',
     state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried. Leave work that is already right as it is.' : '',
     ...(state.decided?.length ? [`Already decided, do not ask again: ${state.decided.slice(-10).map((item) => `${item.question} ${item.answer}`).join(' ')}`] : []),
     'Work only towards that. Show what you checked: quote the result that proves it. If only the person can decide something, end with one line starting “DECISION:” and the question, and stop.',
@@ -273,7 +276,9 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     }
     if (result.ask) {
       // Code routes the question first: one already decided or answered by the files goes on without the person.
-      const route = routeQuestion(result.ask, { decided: state.decided ?? [], facts: deps.facts ? await deps.facts(signal) : undefined });
+      const facts = deps.facts ? await deps.facts(signal) : undefined;
+      if (facts) state.filesSay = facts.ok ? undefined : facts.problems.join(' ');
+      const route = routeQuestion(result.ask, { decided: state.decided ?? [], facts });
       if (route.kind === 'person') {
         if (!(await askAndWait(result.ask))) return end('stopped');
       } else {
@@ -289,6 +294,7 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
 
     // The facts the files give come first: a claim they contradict is not met, and the model is not asked about it.
     const fact = deps.facts ? await deps.facts(signal) : null;
+    state.filesSay = fact && !fact.ok ? fact.problems.join(' ') : undefined;
     let verdict: GoalVerdict | null = null;
     if (fact && !fact.ok) {
       verdict = { met: false, reason: fact.problems.join(' ') };
