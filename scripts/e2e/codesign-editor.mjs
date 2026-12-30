@@ -60,14 +60,17 @@ check('select: a click on the card selects that element', (await page.locator('[
 // 2. Drag the selected card; one undo step takes it back.
 c = await box('card');
 const start = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
+// Alt held: the card moves freely. Without Alt, an element in a row or column is reordered instead.
+await page.keyboard.down('Alt');
 await page.mouse.move(start.x, start.y);
 await page.mouse.down();
 await page.mouse.move(start.x + 40, start.y + 20, { steps: 6 });
 await page.mouse.move(start.x + 90, start.y + 40, { steps: 6 });
 await page.mouse.up();
+await page.keyboard.up('Alt');
 await page.waitForTimeout(3000);
 let moved = el(await design(), 'card');
-check('drag: releasing the card saves one move', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
+check('drag: Alt-drag saves one move of the card', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
 await page.screenshot({ path: join(shots, 'drag-1440-dark.png') });
 if (/translate\(/.test(moved?.style?.transform ?? '')) {
   await page.keyboard.press('Control+z');
@@ -80,6 +83,8 @@ if (/translate\(/.test(moved?.style?.transform ?? '')) {
 
 // 3. Text edit in place: double-click the heading, type, Enter; then undo.
 const h = await box('title');
+await page.mouse.click(h.x + 10, h.y + h.height / 2);
+await page.waitForTimeout(800);
 await page.mouse.dblclick(h.x + 10, h.y + h.height / 2);
 await page.getByLabel('Words of the selected element').waitFor({ timeout: 60000 });
 await page.getByLabel('Words of the selected element').fill('Changed title');

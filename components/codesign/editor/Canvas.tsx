@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Board, CanvasNote, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { boardSrcdoc } from '../canvas/boardSrcdoc';
@@ -12,6 +12,16 @@ import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle,
 import { TextEditor } from './TextEditor';
 
 const MARGIN = 240;
+
+/** Each board's document, kept while the board and the tokens are the same objects, so a frame reloads only when its board changes. */
+const documents = new WeakMap<Board, { tokens: unknown; html: string }>();
+function documentFor(design: Design, board: Board): string {
+  const hit = documents.get(board);
+  if (hit && hit.tokens === design.tokens) return hit.html;
+  const html = boardSrcdoc(design, board.id);
+  documents.set(board, { tokens: design.tokens, html });
+  return html;
+}
 const SNAP_PX = 6;
 
 export type Boxes = Record<string, Record<string, BoxReport>>;
@@ -61,6 +71,8 @@ export function Canvas(props: Props) {
   const links = useRef(new Map<string, FrameLink>());
   const frameEls = useRef(new Map<string, HTMLIFrameElement>());
   const pressed = useRef(0);
+  /** The last press on a board, so a second press close to it in time and place is read as a double-click. */
+  const lastPress = useRef<{ at: number; x: number; y: number; id: string } | null>(null);
   const onBoxesRef = useRef(onBoxes);
   useEffect(() => {
     onBoxesRef.current = onBoxes;
@@ -130,8 +142,7 @@ export function Canvas(props: Props) {
 
   /** The board's document, rebuilt only when the board or its tokens change, so its frame is not reloaded for other edits. */
   // Rebuilt only when the design changes, not during a drag, so a frame is reloaded only when its board really changed.
-  const docs = useMemo(() => new Map(design.boards.map((b) => [b.id, boardSrcdoc(design, b.id)])), [design]);
-  const docOf = (board: Board) => docs.get(board.id) ?? '';
+  const docOf = (board: Board) => documentFor(design, board);
 
   const boards = design.boards.filter((b) => b.page === pageId);
   const shown = visibleBoards(boards, view, size, MARGIN);
@@ -164,8 +175,12 @@ export function Canvas(props: Props) {
     const r = e.currentTarget.getBoundingClientRect();
     const px = (e.clientX - r.left) / view.zoom;
     const py = (e.clientY - r.top) / view.zoom;
-    const { clientX: x0, clientY: y0, shiftKey } = e;
+    const { clientX: x0, clientY: y0, shiftKey, altKey } = e;
     const zoom = view.zoom;
+    const now = performance.now();
+    const prev = lastPress.current;
+    const double = Boolean(prev && now - prev.at < 450 && Math.hypot(x0 - prev.x, y0 - prev.y) < 6 && prev.id === board.id);
+    lastPress.current = { at: now, x: x0, y: y0, id: board.id };
     e.currentTarget.setPointerCapture(e.pointerId);
     // A press on a selected element starts its drag at once, so a quick drag is not lost while the frame answers.
     if (elSel?.board === board.id && !shiftKey) {
@@ -174,14 +189,14 @@ export function Canvas(props: Props) {
         return b && px >= b.x && py >= b.y && px <= b.x + b.w && py <= b.y + b.h;
       });
       const movable = inside.filter((id) => !findElement(board.root, id)?.locked);
-      if (inside.length && movable.length && e.detail < 2) {
+      if (inside.length && movable.length && !double) {
         const start: Record<string, BoxReport> = {};
         for (const id of movable) {
           const b = boxes[board.id]?.[id];
           if (b) start[id] = b;
         }
         const parent = parentOf(board.root, elSel.ids[0]!);
-        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? ''));
+        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !altKey;
         drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
         setActive(drag.current);
         return;
@@ -190,7 +205,7 @@ export function Canvas(props: Props) {
     void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
       if (pressed.current !== token) return;
       const element = hit && hit !== board.root.id ? findElement(board.root, hit) : null;
-      if (element && e.detail >= 2 && isTextual(element)) {
+      if (element && double && isTextual(element)) {
         onElSel({ board: board.id, ids: [element.id] });
         onBoardSel([], false);
         onEditing({ board: board.id, id: element.id });
@@ -223,7 +238,7 @@ export function Canvas(props: Props) {
         if (b) start[id] = b;
       }
       const parent = parentOf(board.root, element.id);
-      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? ''));
+      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !altKey;
       drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
       setActive(drag.current);
     });

@@ -81,4 +81,21 @@ describe('openFrameLink', () => {
     expect(link.send({ v: 1, type: 'set', id: 'title', style: { 'background-image': 'url(https://x)' } } as never)).toBe(false);
     expect(c.sent).toHaveLength(1);
   });
+
+  it('offers a new port when the frame reloads, and forgets the port of the old page', () => {
+    const f = fakeFrame();
+    const listeners: Array<() => void> = [];
+    (f.frame as unknown as { addEventListener: (t: string, fn: () => void) => void }).addEventListener = (_t, fn) => listeners.push(fn);
+    const first = fakeChannel();
+    const second = fakeChannel();
+    const channels = [first, second];
+    const link = openFrameLink(f.frame, () => {}, () => channels.shift()!.channel, 400, 10_000);
+    first.reply({ v: 1, type: 'ready' });
+    expect(link.ready).toBe(true);
+    listeners.forEach((fn) => fn());
+    expect(link.ready).toBe(false);
+    expect(f.posted.length).toBe(2);
+    second.reply({ v: 1, type: 'ready' });
+    expect(link.ready).toBe(true);
+  });
 });

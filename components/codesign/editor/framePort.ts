@@ -59,7 +59,14 @@ export function openFrameLink(
     frame.contentWindow?.postMessage({ v: 1, type: 'init' }, '*', [channel.port2]);
     timer = setTimeout(offer, retryMs);
   };
-  const onLoad = () => offer();
+  // A frame that reloads (its document changed) has a new page with no port: drop the old one and offer again.
+  const onLoad = () => {
+    port?.close();
+    port = null;
+    waiting.clear();
+    tries = 0;
+    offer();
+  };
   frame.addEventListener('load', onLoad);
   offer();
 
