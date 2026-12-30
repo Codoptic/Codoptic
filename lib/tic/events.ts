@@ -2,6 +2,9 @@
  * A small event interface for "when this happens, do that". A listener registers once and is told each Tic event as a kind,
  * a plain description, a stable id and the time. The id is made from the Tic, the kind and the change itself, so the same
  * change is delivered once, however many times it is seen. Listeners never change the event.
+ *
+ * Memory: the "already delivered" record is kept in this process only, so a restart forgets it. A listener that must not act
+ * twice keeps its own record of the ids it has handled (saved where it acts), and checks that before it acts on an event.
  */
 import { createHash } from 'node:crypto';
 import { processShared } from '@/lib/processShared';

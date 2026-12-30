@@ -178,6 +178,15 @@ export function listWatches(ticId: string): Promise<Watch[]> {
   return readWatches(ticId).then((list) => list.sort((a, b) => a.createdAt - b.createdAt));
 }
 
+/** Pauses or resumes a watch. A paused watch is not checked; its history stays. */
+export async function setWatchEnabled(ticId: string, id: string, enabled: boolean): Promise<void> {
+  await inTurn(watchesFile(ticId), async () => {
+    const list = await readWatches(ticId);
+    if (!list.some((item) => item.id === id)) throw new Error('That watch is gone.');
+    await writeWatches(ticId, list.map((item) => (item.id === id ? { ...item, enabled } : item)));
+  });
+}
+
 export async function removeWatch(ticId: string, id: string): Promise<void> {
   await inTurn(watchesFile(ticId), async () => {
     const list = await readWatches(ticId);
@@ -290,6 +299,8 @@ export async function runWatches(ticId: string, deps: WatchDeps): Promise<number
     const failedNow = checked.watch.failures >= FAILURES_TO_TELL && !watch.failureTold;
     const told = failedNow ? true : checked.watch.failures === 0 ? false : watch.failureTold === true;
     const pending = [...(watch.held ?? []), ...checked.lines, ...(failedNow ? [failureLine(checked.watch)] : [])].slice(-HELD_MAX);
+    // A new report takes the next number; a retry of the held report keeps the number it had, so it is delivered once.
+    const reportSeq = checked.lines.length || failedNow ? (watch.reportSeq ?? 0) + 1 : (watch.reportSeq ?? 0);
     let held: string[] = [];
     let problem: string | null = null;
     if (pending.length && (await deps.quiet(ticId))) {
@@ -298,7 +309,7 @@ export async function runWatches(ticId: string, deps: WatchDeps): Promise<number
       try {
         await deps.wake(ticId, noticeFor(checked.watch, pending));
         woke += 1;
-        await emitTicEvent({ kind: 'watch.changed', ticId, description: pending.join(' '), key: `${watch.id}|${pending.join('|')}` });
+        await emitTicEvent({ kind: 'watch.changed', ticId, description: pending.join(' '), key: `${watch.id}|report ${reportSeq}` });
       } catch (error) {
         held = pending;
         problem = `Tic could not be told yet: ${messageOf(error)}`;
@@ -309,7 +320,7 @@ export async function runWatches(ticId: string, deps: WatchDeps): Promise<number
       const current = list.find((item) => item.id === watch.id);
       // A watch removed during its check is simply gone.
       if (!current) return;
-      Object.assign(current, checked.watch, { held: held.length ? held : undefined, error: problem ?? checked.watch.error, failureTold: told });
+      Object.assign(current, checked.watch, { held: held.length ? held : undefined, error: problem ?? checked.watch.error, failureTold: told, reportSeq });
       await writeWatches(ticId, list);
     });
   }

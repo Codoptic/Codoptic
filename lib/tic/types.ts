@@ -425,4 +425,6 @@ export interface Watch {
   snapshot?: string[];
   /** True once the person has been told about the current run of failures, so it is said once. */
   failureTold?: boolean;
+  /** Counts the reports this watch has made: a new report gets the next number, and a retry of the same report keeps it. */
+  reportSeq?: number;
 }
