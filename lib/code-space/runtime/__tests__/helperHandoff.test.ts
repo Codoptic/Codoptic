@@ -46,6 +46,10 @@ function turn(partial: Partial<AssistantTurn>): AssistantTurn {
   return { text: '', toolCalls: [], stopReason: 'tool_use', ...partial };
 }
 
+function finishTurn(summary: string): AssistantTurn {
+  return turn({ stopReason: 'end_turn', toolCalls: [{ id: `done-${summary}`, name: 'attempt_completion', input: { success: true, completedOriginalRequest: true, summary } }] });
+}
+
 beforeEach(() => {
   // Under the working folder: the path guard refuses writes in the system temp folder (/var on macOS).
   dir = mkdtempSync(path.join(process.cwd(), '.tmp-helper-handoff-'));
@@ -121,6 +125,47 @@ describe('a work package or helper that wrote files: its copy is saved before th
       expect(existsSync(named!)).toBe(true);
       expect(readFileSync(path.join(named!, 'feature.txt'), 'utf8')).toBe('helper work\n');
       expect(named).toBe(worktreePath(repo, path.basename(named!)));
+    } finally {
+      runner.dispose();
+    }
+  });
+
+  it('a hand-over that left a secret-named file out tells the lead what was left out and where the folder is', async () => {
+    const runId = 'run-handoff-secret';
+    const kept = path.join(repo, '.kept-helper-folder');
+    mockedTurn.mockImplementation(async () => finishTurn('wrote README.md'));
+    vi.mocked(handOffWorktree).mockImplementationOnce(() => ({
+      branch: 'codoptic/helper-secret',
+      files: ['README.md'],
+      excluded: [{ path: 'credentials.json', why: 'its name looks like a secret file' }],
+      problem: `Left out, because they look like secrets: credentials.json (its name looks like a secret file). To commit one on purpose, name it in files. The folder is kept at ${kept}.`,
+    }));
+    const parent = {
+      root: repo,
+      runId,
+      projectId: 'p',
+      sessionId: 's',
+      autonomy: 'auto_safe_tools',
+      emit: () => {},
+      emitRuntime: async () => {},
+      ledger: new Map<string, LedgerEntry>(),
+      proposedFiles: new Set(),
+      proposedLedger: new Map(),
+      editFailures: new Map(),
+      readFiles: alreadyRead(),
+      artifacts: new Map(),
+      checkpoints: [],
+      registry: createDefaultToolRegistry(),
+      permission: new PermissionManager(),
+      terminal: new TerminalRunner(),
+    } as CodeAgentContext;
+    const runner = new SubagentRunner(parent, SESSION, 'demo');
+    try {
+      const result = await runner.spawn({ role: 'implementer', task: 'WRITE-SECRET update the readme', isolation: 'worktree' });
+      expect(result.branch).toBe('codoptic/helper-secret');
+      expect(result.summary).toContain('codoptic/helper-secret');
+      expect(result.summary).toContain('credentials.json');
+      expect(result.summary).toContain(`The folder is kept at ${kept}.`);
     } finally {
       runner.dispose();
     }

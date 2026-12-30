@@ -46,6 +46,14 @@ export async function runInDependencyOrder<F extends { path: string; uses?: read
   );
 }
 
+/** A writer stopped while it waited for its turn. Its work never started. */
+export class SlotWaitStopped extends Error {
+  constructor() {
+    super('Stopped while waiting for a writer slot.');
+    this.name = 'SlotWaitStopped';
+  }
+}
+
 /** Lets up to `limit` writers work at once. Two that own the same file never overlap; the later one waits. */
 export class WriterSlots {
   private readonly working = new Set<readonly string[]>();
@@ -53,9 +61,11 @@ export class WriterSlots {
 
   constructor(private readonly limit: () => number = writersAtOnce) {}
 
-  async run<T>(files: readonly string[], work: () => Promise<T>): Promise<T> {
+  /** `signal` ends the wait: a writer aborted while queued leaves the queue, and its work never starts. */
+  async run<T>(files: readonly string[], work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new SlotWaitStopped();
     while (this.working.size >= this.limit() || [...this.working].some((owned) => owned.some((file) => files.includes(file)))) {
-      await new Promise<void>((resolve) => this.waiting.push(resolve));
+      await this.wait(signal);
     }
     this.working.add(files);
     try {
@@ -66,5 +76,20 @@ export class WriterSlots {
       this.waiting = [];
       for (const wake of woken) wake();
     }
+  }
+
+  private wait(signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const wake = () => {
+        signal?.removeEventListener('abort', stop);
+        resolve();
+      };
+      const stop = () => {
+        this.waiting = this.waiting.filter((next) => next !== wake);
+        reject(new SlotWaitStopped());
+      };
+      this.waiting.push(wake);
+      signal?.addEventListener('abort', stop, { once: true });
+    });
   }
 }

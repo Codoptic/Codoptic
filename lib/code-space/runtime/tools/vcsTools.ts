@@ -6,7 +6,7 @@ import { writeAgentArtifact } from '@/lib/code-space/agent/artifacts';
 import { formatAutonomyBlockedToolMessage } from '../autonomyPolicy';
 import { activeProjectRoots } from '../worktreeCleanup';
 import { projectStatePath } from '@/lib/code-space/projectStateDir';
-import { addWorktree, handOffWorktree, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
+import { addWorktree, dependencyLinks, handOffWorktree, ignoredLeftBehind, ignoredNote, isHeldWorktree, removeWorktree, worktreePath } from '../worktreeManager';
 import { describeExcluded, planCommit } from '../commitSafety';
 import { clipHeadTail } from '../outputClip';
 import { abortMerge, continueMerge, mergeBranch, mergeStatus, mergeTouchedPaths, type ConflictFile, type MergeOutcome } from '../branchMerge';
@@ -488,7 +488,7 @@ export async function sessionMove(host: ToolHost, call: ToolCall, ctx: CodeAgent
   return worktreeEnter(host, { ...call, input: { ...call.input, id } }, ctx);
 }
 
-/** Remove a worktree this project made. A dirty one is kept unless force is true. A helper still at work is never removed. */
+/** Remove a worktree this project made. A dirty one is kept unless force is true. A helper still at work, or one holding ignored run output, is never removed. */
 export async function worktreeRemove(host: ToolHost, call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
   const id = worktreeId(call.input.id ?? call.input.name);
   if (!id) return { content: 'worktree_remove id must be letters, digits, "-" or "_", and must not start with helper-.', isError: true, recoverable: true };
@@ -510,6 +510,9 @@ export async function worktreeRemove(host: ToolHost, call: ToolCall, ctx: CodeAg
   if (dirty.status === 0 && dirty.stdout.trim() && call.input.force !== true) {
     return { content: `Worktree ${id} has uncommitted changes. Pass force true to remove it anyway.`, isError: true, recoverable: true };
   }
+  // Ignored output the run made is not in git, so removing the folder would lose it. Force does not override this.
+  const kept = ignoredLeftBehind(repo, dest, dependencyLinks(dest));
+  if (kept.length) return { content: `Worktree ${id} is kept. ${ignoredNote(kept)} The folder is at ${dest}; remove it by hand once those files are not needed.`, isError: true, recoverable: true };
   const gone = removeWorktree(repo, id);
   if (gone) void runWorktreeRemoveHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, id, path: dest }).catch(() => undefined);
   return gone

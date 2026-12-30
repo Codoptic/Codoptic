@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -347,6 +348,24 @@ describe('worktree_create and worktree_remove (dispatched through ToolExecutor)'
     expect(refused.content).toMatch(/uncommitted|dirty|force/i);
     const forced = await new ToolExecutor().execute(call('worktree_remove', { id: 'agent-dirty', force: true }), makeContext(tmpDir, 'full_access_local'));
     expect(forced.isError).toBeFalsy();
+  });
+
+  it('refuses to remove a worktree holding ignored run output, even with force, and names the files and the folder', async () => {
+    await writeFile(path.join(tmpDir, '.gitignore'), 'local-data/\n', 'utf8');
+    await git(tmpDir, 'add', '-A');
+    await git(tmpDir, 'commit', '-q', '-m', 'ignore local data');
+    await new ToolExecutor().execute(call('worktree_create', { id: 'agent-data' }), makeContext(tmpDir, 'full_access_local'));
+    const { worktreePath } = await import('../worktreeManager');
+    const dest = worktreePath(tmpDir, 'agent-data');
+    await mkdir(path.join(dest, 'local-data'), { recursive: true });
+    await writeFile(path.join(dest, 'local-data', 'results.db'), 'keep me\n', 'utf8');
+    for (const input of [{ id: 'agent-data' }, { id: 'agent-data', force: true }]) {
+      const refused = await new ToolExecutor().execute(call('worktree_remove', input), makeContext(tmpDir, 'full_access_local'));
+      expect(refused.isError).toBe(true);
+      expect(refused.content).toContain('local-data/results.db');
+      expect(refused.content).toContain(dest);
+      expect(existsSync(path.join(dest, 'local-data', 'results.db'))).toBe(true);
+    }
   });
 
   it('is blocked under suggest_only', async () => {

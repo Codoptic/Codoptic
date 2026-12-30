@@ -3,7 +3,7 @@ import { helperEffort } from './runEffort';
 import { helperHome, loadRetainedHelpers, persistRetainedHelper } from './helperRetain';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { WriterSlots } from './writerSchedule';
+import { SlotWaitStopped, WriterSlots } from './writerSchedule';
 import type { ChatMessage, ProviderSession, ToolSpec } from '@/lib/agent/providers';
 import type { AutonomyLevel } from '@/lib/code-space/domain';
 import { CodeAgentLoop } from './codeAgentLoop';
@@ -630,7 +630,10 @@ export class SubagentRunner implements HelperControls {
       const files = claim.ownedFiles?.length ? claim.ownedFiles : undefined;
       const record = this.track(claim.id, { role: claim.role, task: request.task, files, callId: request.callId, timeoutMs });
       if (request.callId) this.byCall.set(request.callId, claim.id);
-      this.settle(record, files ? this.slots.run(files, () => this.continueHelper(claim, request)) : this.continueHelper(claim, request));
+      this.settle(record, files ? this.slots.run(files, () => this.continueHelper(claim, request), record.control.signal).catch((error: unknown) => {
+        if (error instanceof SlotWaitStopped) return { role: claim.role, summary: 'It was stopped before it started, so it did no work and changed no files.', success: false, toolCalls: 0 };
+        throw error;
+      }) : this.continueHelper(claim, request));
       return this.startedResult(request.role, claim.id, files, timeoutMs);
     }
     if (!parseSubagentRole(request.role)) {
@@ -643,7 +646,13 @@ export class SubagentRunner implements HelperControls {
     const id = `h${this.helperSeq}`;
     const record = this.track(id, { role: request.role, task: request.task, files: owned?.length ? owned : undefined, callId: request.callId, timeoutMs });
     if (request.callId) this.byCall.set(request.callId, id);
-    const work = owned?.length ? this.slots.run(owned, () => this.run(request, id)) : this.run(request, id);
+    // A helper stopped while queued for its file never starts: the wait ends with the stop, and it reports that it did no work.
+    const work = owned?.length
+      ? this.slots.run(owned, () => this.run(request, id), record.control.signal).catch((error: unknown) => {
+        if (error instanceof SlotWaitStopped) return { role: request.role, summary: 'It was stopped before it started, so it did no work and changed no files.', success: false, toolCalls: 0 };
+        throw error;
+      })
+      : this.run(request, id);
     this.settle(record, work);
     return this.startedResult(request.role, id, record.files, timeoutMs);
   }
@@ -1360,6 +1369,7 @@ export class SubagentRunner implements HelperControls {
     if (opts.isolation) {
       if (handoff?.branch) {
         summary += `\n\nThis helper worked in its own copy of the last commit, without the uncommitted changes in your working tree. Its changes are on branch ${handoff.branch} (${handoff.files.length} file${handoff.files.length === 1 ? '' : 's'}: ${handoff.files.slice(0, 12).join(', ')}${handoff.files.length > 12 ? ', ...' : ''}). Nothing was changed in your working tree. To bring them in: git merge ${handoff.branch}`;
+        if (handoff.problem) summary += `\n\nNot all of its work is on that branch: ${handoff.problem}`;
       } else if (handoff?.problem) {
         summary += `\n\nThe helper's changes could not be saved on a branch: ${handoff.problem}`;
       } else {

@@ -327,6 +327,39 @@ describe('background helpers: file ownership', () => {
     expect(parent.heldByHelper?.('owned.ts')).toBeUndefined();
   });
 
+  it('stops a background writer queued behind another writer: it leaves the queue and never starts', async () => {
+    const one = gate();
+    const events: string[] = [];
+    let oneCalls = 0;
+    mockedTurn.mockImplementation(async (_session, messages) => {
+      if (marked(messages, 'WRITE-ONE')) {
+        oneCalls += 1;
+        if (oneCalls === 1) {
+          events.push('one start');
+          await one.wait;
+          return turn({ toolCalls: [{ id: 'w1', name: 'create_files', input: { files: [{ path: 'shared.ts', content: 'export const one = 1;\n' }] } }] });
+        }
+        events.push('one end');
+        return finish('one done');
+      }
+      if (marked(messages, 'WRITE-TWO')) {
+        events.push('two start');
+        return finish('two done');
+      }
+      throw new Error('unexpected model call');
+    });
+    const runner = runnerFor(makeParent());
+    await runner.spawn({ role: 'implementer', task: 'WRITE-ONE', ownedFiles: ['shared.ts'], background: true });
+    await runner.spawn({ role: 'implementer', task: 'WRITE-TWO', ownedFiles: ['shared.ts'], background: true });
+    await until(() => events.includes('one start'));
+    expect(runner.stop('h2')).toMatchObject({ ok: true });
+    await runner.wait(['h2'], { mode: 'all', timeoutMs: 5000 });
+    expect(runner.views().find((view) => view.id === 'h2')).toMatchObject({ state: 'stopped' });
+    one.open();
+    await runner.wait(['h1'], { mode: 'all', timeoutMs: 5000 });
+    expect(events).toEqual(['one start', 'one end']);
+  });
+
   it('runs two background writers of one file one after the other, never together', async () => {
     const one = gate();
     const events: string[] = [];

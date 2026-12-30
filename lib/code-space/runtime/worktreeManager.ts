@@ -129,6 +129,12 @@ export function ignoredLeftBehind(root: string, folder: string, leaveOut: string
     .filter((name) => !sameFileInProject(root, folder, name));
 }
 
+/** The note the person and the lead read when a folder is kept for output git does not keep. */
+export function ignoredNote(names: string[]): string {
+  const shown = names.slice(0, 12).join(', ') + (names.length > 12 ? ', ...' : '');
+  return `Git does not keep these files the run made, so they are only in the folder: ${shown}.`;
+}
+
 export function removeWorktree(root: string, packageId: string): boolean {
   const dest = worktreePath(root, packageId);
   heldFolders.delete(realOrSelf(dest));
@@ -191,11 +197,12 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   const run = (args: string[]) => spawnSync('git', args, { cwd: dest, encoding: 'utf8' });
   const plan = planCommit(dest, { leaveOut: dependencyLinks(dest) });
   if (plan.error) return { branch: null, files: [], problem: `git status failed: ${plan.error}` };
-  if (!plan.files.length && !plan.excluded.length) {
+  if (!plan.files.length) {
+    const kept = ignoredLeftBehind(root, dest, dependencyLinks(dest));
+    if (plan.excluded.length || kept.length) return { branch: null, files: [], excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept) };
     removeWorktree(root, packageId);
     return { branch: null, files: [] };
   }
-  if (!plan.files.length) return { branch: null, files: [], excluded: plan.excluded, problem: `${describeExcluded(plan.excluded)} The folder is kept at ${dest}.` };
   const steps: Array<{ name: string; args: string[] }> = [
     { name: 'checkout', args: ['checkout', '-q', '-b', branch] },
     { name: 'add', args: ['add', '-A', '--', ...plan.files] },
@@ -207,8 +214,14 @@ function saveHelperWork(root: string, packageId: string, branch: string, message
   }
   const listed = run(['show', '--name-only', '--format=', 'HEAD']);
   const files = listed.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
-  // Kept back secrets stay in the folder, so the folder is kept too.
-  if (plan.excluded.length) return { branch, files, excluded: plan.excluded, problem: `${describeExcluded(plan.excluded)} The folder is kept at ${dest}.` };
+  // Kept back secrets and ignored output stay in the folder, so the folder is kept too.
+  const kept = ignoredLeftBehind(root, dest, dependencyLinks(dest));
+  if (plan.excluded.length || kept.length) return { branch, files, excluded: plan.excluded, problem: keptProblem(dest, plan.excluded, kept) };
   removeWorktree(root, packageId);
   return { branch, files, excluded: plan.excluded };
+}
+
+/** Why a helper's folder stays: the secret-named files left out, and the ignored output git does not keep. */
+function keptProblem(dest: string, excluded: ExcludedFile[], ignored: string[]): string {
+  return [excluded.length ? describeExcluded(excluded) : '', ignored.length ? ignoredNote(ignored) : '', `The folder is kept at ${dest}.`].filter(Boolean).join(' ');
 }
