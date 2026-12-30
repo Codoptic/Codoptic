@@ -38,7 +38,6 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
   const placed = useMemo(() => placeShots(project.shots, project.voice.rate), [project.shots, project.voice.rate]);
   const total = filmSeconds(placed);
   const placedRef = useRef(placed);
-  placedRef.current = placed;
   const [playing, setPlaying] = useState(false);
   const [shown, setShown] = useState({ index: -1, word: -1, t: 0 });
   const [showSafe, setShowSafe] = useState(false);
@@ -50,7 +49,11 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
   const audio = useRef<HTMLAudioElement | null>(null);
   const playingRef = useRef(false);
   const selectedRef = useRef(selectedIndex);
-  selectedRef.current = selectedIndex;
+  // The clock reads the latest shots and selection without restarting when they change.
+  useEffect(() => {
+    placedRef.current = placed;
+    selectedRef.current = selectedIndex;
+  });
 
   useEffect(() => {
     setReduced(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false);
@@ -173,7 +176,7 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onSelectIndex]);
+  }, [onSelectIndex, seek]);
 
   const size = FORMAT_SIZE[format];
   const area = safeArea(format);

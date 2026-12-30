@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
 import { IconButton } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui';
-import { assetUrl, environment, exportFilm, makePicture, uploadAsset } from '../api';
+import { environment, exportFilm, makePicture, uploadAsset } from '../api';
 import { useFilm, type Sync } from '../client/useFilm';
 import { markOwnRequest } from '../client/ownRequests';
 import { Player } from '../player/Player';
@@ -46,7 +46,7 @@ export function Editor({ id }: { id: string }) {
   const film = useFilm(id);
   const { project } = film;
   const phone = usePhone();
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [pickedId, setSelectedId] = useState<string | null>(null);
   const [format, setFormat] = useState<Format | null>(null);
   const [panel, setPanel] = useState<'shot' | 'film'>('shot');
   const [phoneTab, setPhoneTab] = useState<'shots' | 'film' | 'chat'>('shots');
@@ -55,7 +55,6 @@ export function Editor({ id }: { id: string }) {
   const [exportIds, setExportIds] = useState<string[]>([]);
   const [ffmpeg, setFfmpeg] = useState<{ ok: boolean; command: string; finder: boolean }>({ ok: true, command: 'brew install ffmpeg', finder: true });
   const [playhead, setPlayhead] = useState(0);
-  const [selectedIndex, setSelectedIndex] = useState(0);
   const [note, setNote] = useState<string | null>(null);
 
   useEffect(() => {
@@ -67,19 +66,13 @@ export function Editor({ id }: { id: string }) {
   }, []);
 
   const shots = useMemo(() => project?.shots ?? [], [project?.shots]);
+  // The shot shown is the one picked, or the first when none is picked or the picked one is gone.
+  const selectedId = shots.some((s) => s.id === pickedId) ? pickedId : (shots[0]?.id ?? null);
   const shotIndex = shots.findIndex((s) => s.id === selectedId);
+  const selectedIndex = Math.max(0, shotIndex);
   const selected: Shot | null = shotIndex >= 0 ? shots[shotIndex]! : null;
   const currentFormat: Format = format ?? project?.formats[0] ?? '16:9';
   const wordsPerMinute = project?.voice.rate ?? 160;
-
-  useEffect(() => {
-    if (selectedId === null && shots.length > 0) setSelectedId(shots[0]!.id);
-    if (selectedId !== null && shotIndex < 0) setSelectedId(shots[0]?.id ?? null);
-  }, [shots, selectedId, shotIndex]);
-
-  useEffect(() => {
-    setSelectedIndex(Math.max(0, shotIndex));
-  }, [shotIndex]);
 
   const onSelectIndex = useCallback((i: number) => {
     const shot = shots[i];

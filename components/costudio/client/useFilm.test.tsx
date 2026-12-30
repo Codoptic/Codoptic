@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Project } from '@/lib/costudio/types';
@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
   undo: vi.fn(),
   redo: vi.fn(),
   history: vi.fn(async () => ({ canUndo: true, canRedo: false })),
-  subscribe: vi.fn(() => () => {}),
+  subscribe: vi.fn((_id: string, _fn: unknown) => () => {}),
 }));
 vi.mock('../api', () => api);
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -23,9 +23,15 @@ const project = (rev: number, title = 'Rain'): Project => ({
 });
 
 let box: HTMLDivElement;
-let view: FilmView | null = null;
-function Probe() {
-  view = useFilm('f1');
+const seen: { current: FilmView | null } = { current: null };
+function capture(v: FilmView) {
+  seen.current = v;
+}
+function Probe({ onView }: { onView: (v: FilmView) => void }) {
+  const v = useFilm('f1');
+  useEffect(() => {
+    onView(v);
+  });
   return null;
 }
 const flush = () => act(async () => {
@@ -33,7 +39,7 @@ const flush = () => act(async () => {
 });
 
 beforeEach(() => {
-  view = null;
+  seen.current = null;
   box = document.body.appendChild(document.createElement('div'));
   api.readFilm.mockResolvedValue({ project: project(1), jobs: [] });
   api.change.mockReset();
@@ -43,11 +49,11 @@ afterEach(() => box.remove());
 it('shows a change at once and sends it on the revision it was made on', async () => {
   api.change.mockResolvedValue({ ok: true, rev: 2, project: project(2, 'Storm') });
   const root = createRoot(box);
-  await act(async () => root.render(<Probe />));
+  await act(async () => root.render(<Probe onView={capture} />));
   await flush();
-  expect(view!.sync).toBe('ready');
-  await act(async () => view!.act([{ op: 'set', fields: { title: 'Storm' } }], 'Rename'));
-  expect(view!.project?.title).toBe('Storm');
+  expect(seen.current!.sync).toBe('ready');
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Storm' } }], 'Rename'));
+  expect(seen.current!.project?.title).toBe('Storm');
   expect(api.change).toHaveBeenCalledWith('f1', expect.objectContaining({ rev: 1, ops: [{ op: 'set', fields: { title: 'Storm' } }] }));
   root.unmount();
 });
@@ -55,44 +61,44 @@ it('shows a change at once and sends it on the revision it was made on', async (
 it('takes the present film and says so when another change came first, so nothing is silently lost', async () => {
   api.change.mockResolvedValue({ ok: false, why: 'stale', detail: 'x', project: project(5, 'Theirs') });
   const root = createRoot(box);
-  await act(async () => root.render(<Probe />));
+  await act(async () => root.render(<Probe onView={capture} />));
   await flush();
-  await act(async () => view!.act([{ op: 'set', fields: { title: 'Mine' } }]));
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Mine' } }]));
   await flush();
-  expect(view!.project?.title).toBe('Theirs');
-  expect(view!.notice).toMatch(/changed this film first/);
+  expect(seen.current!.project?.title).toBe('Theirs');
+  expect(seen.current!.notice).toMatch(/changed this film first/);
   root.unmount();
 });
 
 it('keeps the change and shows Offline when the network is down, then sends it when it returns', async () => {
   api.change.mockRejectedValueOnce(new TypeError('offline')).mockResolvedValueOnce({ ok: true, rev: 2, project: project(2, 'Mine') });
   const root = createRoot(box);
-  await act(async () => root.render(<Probe />));
+  await act(async () => root.render(<Probe onView={capture} />));
   await flush();
-  await act(async () => view!.act([{ op: 'set', fields: { title: 'Mine' } }]));
+  await act(async () => seen.current!.act([{ op: 'set', fields: { title: 'Mine' } }]));
   await flush();
-  expect(view!.sync).toBe('offline');
+  expect(seen.current!.sync).toBe('offline');
   await act(async () => window.dispatchEvent(new Event('online')));
   await flush();
   expect(api.change).toHaveBeenCalledTimes(2);
-  expect(view!.sync).toBe('ready');
+  expect(seen.current!.sync).toBe('ready');
   root.unmount();
 });
 
 it('takes a change from another window and says so, but not a change this window made', async () => {
   let listener: ((e: { type: string; rev: number; requestId: string }) => void) | null = null;
-  api.subscribe.mockImplementation((_id: string, fn: never) => {
-    listener = fn;
+  api.subscribe.mockImplementation((_id: string, fn: unknown) => {
+    listener = fn as typeof listener;
     return () => {};
   });
   api.readFilm.mockResolvedValueOnce({ project: project(1), jobs: [] }).mockResolvedValueOnce({ project: project(3, 'Elsewhere'), jobs: [] });
   const root = createRoot(box);
-  await act(async () => root.render(<Probe />));
+  await act(async () => root.render(<Probe onView={capture} />));
   await flush();
   await act(async () => listener!({ type: 'change', rev: 2, requestId: 'someone-else' }));
   await flush();
-  expect(view!.project?.title).toBe('Elsewhere');
-  expect(view!.notice).toBe('Changed in another window. The latest version is shown.');
+  expect(seen.current!.project?.title).toBe('Elsewhere');
+  expect(seen.current!.notice).toBe('Changed in another window. The latest version is shown.');
 
   markOwnRequest('plan-1');
   api.readFilm.mockClear();

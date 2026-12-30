@@ -1,11 +1,15 @@
 'use client';
 
-import { useEffect, useState, type InputHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useState, type InputHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 
 /** A text box that keeps the words while typing and sends them once, when the person leaves the box or presses Enter. */
 export function CommitText({ value, onCommit, label, multiline = false, bare = false, className = '', ...rest }: { value: string; onCommit: (text: string) => void; label: string; multiline?: boolean; bare?: boolean; className?: string } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'>) {
   const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const [sent, setSent] = useState(value);
+  if (value !== sent) {
+    setSent(value);
+    setText(value);
+  }
   const done = () => {
     if (text !== value) onCommit(text);
   };
