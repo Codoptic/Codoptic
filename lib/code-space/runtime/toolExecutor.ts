@@ -10,6 +10,7 @@ import { finishRequested } from './finishRequest';
 import { existsSync } from 'node:fs';
 import { lspQuery } from './tools/lspTools';
 import { ToolDeadlineError, withToolDeadline } from './toolDeadline';
+import { runMakeDocumentCode, runReadDocument } from './tools/documentTools';
 import { evaluateRules, isRuleOfferable, loadRules, ruleScope, suggestRuleFor } from './permissionRules';
 import { CODE_CORE_TOOL_NAMES, CODE_MODE_TOOL_SPECS, isLoadableTool } from './tools/specs';
 import { type ToolCall } from '@/lib/agent/providers';
@@ -230,7 +231,7 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
 }
 
 /** Tools whose handler does not call decide, so the executor gates them before dispatch. */
-const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native']);
+const PRE_DISPATCH_GATED = new Set(['git_commit', 'exit_plan_mode', 'reverse_open', 'reverse_native', 'make_document']);
 
 /** What the person declined in each run, for acts that are asked every time. */
 const declinedActs = new WeakMap<CodeAgentContext, Set<string>>();
@@ -397,6 +398,10 @@ export class ToolExecutor implements ToolHost {
       switch (call.name) {
         case 'read_file':
           return await readFile(this, call, ctx);
+        case 'read_document':
+          return await runReadDocument(call, ctx);
+        case 'make_document':
+          return await runMakeDocumentCode(call, ctx);
         case 'list_files':
           return await listFiles(this, call, ctx);
         case 'glob':

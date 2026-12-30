@@ -1,0 +1,32 @@
+/**
+ * Code Space's two document tools, the same as Tic's make_document read and edit actions, split in two so the
+ * permissions are right: `read_document` only reads, so it runs in Ask and Plan mode too; `make_document` writes, so
+ * the registry asks for approval before it runs. Every file it makes is recorded in the change ledger as a new file,
+ * so undo removes it. The original is never changed.
+ */
+import path from 'node:path';
+import type { ToolCall } from '@/lib/agent/providers';
+import { readAction, editAction } from '@/lib/documents/fileActions';
+import { runMakeDocument } from '@/lib/documents/tool';
+import type { CodeAgentContext, ToolExecutionResult } from './context';
+
+const WRITTEN = new Set(['.docx', '.pptx', '.xlsx', '.pdf']);
+
+export async function runReadDocument(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  const out = await readAction(call.input, ctx.root);
+  return { content: out.text, isError: out.failed === true, recoverable: true };
+}
+
+export async function runMakeDocumentCode(call: ToolCall, ctx: CodeAgentContext): Promise<ToolExecutionResult> {
+  if (call.input.action === 'read') return { content: 'Use read_document to read a file.', isError: true, recoverable: true };
+  const out = call.input.action === 'edit' ? await editAction(call.input, ctx.root) : await runMakeDocument(call.input, ctx.root);
+  if (out.failed) return { content: out.text, isError: true, recoverable: true };
+  for (const file of out.files ?? []) {
+    if (!WRITTEN.has(path.extname(file.path).toLowerCase())) continue;
+    const rel = path.relative(ctx.root, file.path).split(path.sep).join('/');
+    if (!rel || rel.startsWith('..')) continue;
+    ctx.ledger.set(rel, { beforeContent: '', afterContent: '', deleted: false, existedBefore: false });
+    await ctx.emitRuntime('file.created', { path: rel });
+  }
+  return { content: out.text };
+}
