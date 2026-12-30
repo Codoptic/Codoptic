@@ -19,7 +19,7 @@ export const MODES: Array<{ id: Mode; label: string; hint: string }> = [
   { id: 'agent', label: 'Diagram from a repository', hint: 'A repository as one diagram' },
   { id: 'multi-layer', label: 'Layered diagrams from a repository', hint: 'A repository as a set of linked layers' },
   { id: 'custom-prompt', label: 'Diagram from an idea', hint: 'Describe it, answer a few questions, get a diagram' },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules' },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules' },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory' },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table' },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health' },
@@ -41,7 +41,7 @@ export const MODE_ROUTES: Record<Mode, string> = {
 const PLACES: Array<{ id: Mode; label: string; hint: string; icon: LucideIcon; covers: Mode[] }> = [
   { id: 'code-space', label: 'Code', hint: 'Give the agent a task and review its work', icon: Code2, covers: ['code-space'] },
   { id: 'editor', label: 'Diagrams', hint: 'Draw, generate and edit diagrams', icon: Workflow, covers: ['editor', 'agent', 'multi-layer', 'custom-prompt'] },
-  { id: 'runs', label: 'Runs', hint: 'Runs, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
+  { id: 'runs', label: 'Runs', hint: 'Runs, research, reviews, comparisons and schedules', icon: Activity, covers: ['runs'] },
   { id: 'tic', label: 'Tic', hint: 'Your personal assistant: conversation, tasks, routines and memory', icon: Bot, covers: ['tic'] },
   { id: 'analytics', label: 'Analytics', hint: 'Tokens by day, model and kind, in pictures and a table', icon: ChartNoAxesColumn, covers: ['analytics'] },
   { id: 'settings', label: 'Settings', hint: 'Models and keys, alerts and health', icon: Settings2, covers: ['settings'] },
