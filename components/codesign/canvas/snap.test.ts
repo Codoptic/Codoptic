@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { gapsTo, snapMove, snapToGrid, type Snapped } from './snap';
 
-const board = { x: 0, y: 0, w: 100, h: 100 };
-
 describe('snapToGrid', () => {
   it('rounds to the nearest grid step, including below zero', () => {
     expect(snapToGrid(13, 8)).toBe(16);

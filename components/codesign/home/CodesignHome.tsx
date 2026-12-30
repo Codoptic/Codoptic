@@ -19,7 +19,7 @@ export function CodesignHome() {
       <section aria-label="Your designs" className="flex flex-1 flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-ink-700 p-10 text-center">
         <PenTool size={28} strokeWidth={1.6} aria-hidden className="text-ink-400" />
         <p className="text-base font-medium text-ink-100">No designs yet</p>
-        <p className="max-w-sm text-sm leading-6 text-ink-400">Boards, slides and documents you make here are kept on this Mac, in the design's own folder.</p>
+        <p className="max-w-sm text-sm leading-6 text-ink-400">Boards, slides and documents you make here are kept on this Mac, in the design’s own folder.</p>
       </section>
     </main>
   );

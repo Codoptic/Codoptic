@@ -41,5 +41,5 @@ export function ancestorsOf(root: DesignElement, id: string): string[] | null {
 export function levelUp(root: DesignElement, id: string): string | null {
   const path = ancestorsOf(root, id);
   if (!path || path.length < 2) return null;
-  return path[path.length - 2];
+  return path[path.length - 2] ?? null;
 }
