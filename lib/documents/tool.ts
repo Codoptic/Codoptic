@@ -18,7 +18,10 @@ import { renderedFontFindings } from './renderedFonts';
 export interface MakeDocumentOutcome {
   text: string;
   failed?: boolean;
+  /** The finished file only, for the chat. */
   files?: { path: string; mime: string; name: string }[];
+  /** Pictures of the drawn pages, for the model to look at. Never sent to the chat with the file. */
+  pictures?: { path: string; mime: string; name: string }[];
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
@@ -163,7 +166,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const seen = await lookAt(result.path, String((input.document as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
-    return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind), ...seen.files] };
+    return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   if (action === 'change') {
@@ -179,7 +182,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const looks = await looksSoFar(file);
     const pages = (await readFile(sidecarPath(result.path!, 'model'), 'utf8').then((t) => (JSON.parse(t) as { pages?: unknown[] }).pages?.length ?? 1, () => 1));
     const seen = await lookAt(result.path, await docKindOf(file), pages, folder, look, file, looks);
-    return { text: `Changed page ${pageNumber}. Saved as ${path.basename(result.path)}; the first file is unchanged. ${seen.text}`, files: [outcomeFile(result.path, result.kind), ...seen.files] };
+    return { text: `Changed page ${pageNumber}. Saved as ${path.basename(result.path)}; the first file is unchanged. ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };
   }
 
   return fail(`Unknown action. Use create, change or check. Themes: ${THEME_NAMES.join(', ')}.`);

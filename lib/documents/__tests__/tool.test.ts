@@ -63,7 +63,9 @@ describe('make_document', () => {
   it('attaches a picture of page one with the file when one can be drawn', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
     const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, await fixedLook(folder, [0.08, 0.2, 0.84, 0.6]));
-    expect(out.files?.map((f) => f.mime)).toEqual([MIME_DOCX, 'image/png']);
+    // The chat gets the file alone; the picture is for the model to look at.
+    expect(out.files?.map((f) => f.mime)).toEqual([MIME_DOCX]);
+    expect(out.pictures?.map((f) => f.mime)).toEqual(['image/png']);
     expect(out.text).toMatch(/Look 1 of 3: no empty lower areas/);
   });
 
@@ -74,7 +76,8 @@ describe('make_document', () => {
     expect(out.text).toMatch(/Look 1 of 3 found: page 1: the lower/);
     expect(out.text).toMatch(/Fix these with a change to each named page/);
     // The file, the first page, and the flagged second page.
-    expect(out.files?.map((f) => f.mime)).toEqual(['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'image/png', 'image/png']);
+    expect(out.files?.map((f) => f.mime)).toEqual(['application/vnd.openxmlformats-officedocument.presentationml.presentation']);
+    expect(out.pictures?.map((f) => f.mime)).toEqual(['image/png', 'image/png']);
   });
 
   it('hands over after three looks at one file and draws no more', async () => {
