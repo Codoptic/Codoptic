@@ -25,6 +25,7 @@ export interface ToolOutcome {
   private?: boolean;
   untrusted?: boolean;
   addresses?: string[];
+  files?: { path: string; mime: string; name: string }[];
   /** Options to show under the reply this step belongs to. */
   choices?: Choices;
 }
