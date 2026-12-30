@@ -123,3 +123,23 @@ describe('newToken', () => {
 });
 
 export type { DesignOp };
+
+describe('removing a token in use', () => {
+  it('keeps every place looking the same when it is detached to its value, and undo brings the token and its uses back', () => {
+    const d = landing();
+    const accent = d.tokens.find((t) => t.name === 'colour-accent')!;
+    const before = allStyles(d);
+    const outcome = removeTokenOps(d, 'colour-accent', { value: accent.value });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    const applied = applyOps(d, outcome.ops);
+    expect(applied.ok).toBe(true);
+    if (!applied.ok) return;
+    expect(allStyles(applied.design)).toEqual(before.map((v) => replaceVar(v, 'colour-accent', accent.value)));
+    const back = applyOps(applied.design, applied.undo, { undo: true });
+    expect(back.ok).toBe(true);
+    if (!back.ok) return;
+    expect(back.design.tokens.find((t) => t.name === 'colour-accent')).toEqual(accent);
+    expect(allStyles(back.design)).toEqual(before);
+  });
+});

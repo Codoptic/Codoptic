@@ -112,4 +112,24 @@ describe('TokensPanel', () => {
     expect(apply).toHaveBeenCalledTimes(1);
     expect(now().tokens.some((t) => t.kind === 'space')).toBe(true);
   });
+
+  it('shows one swatch that opens the picker, with the name and the value on the same row', () => {
+    render(landing());
+    const li = host.querySelector<HTMLInputElement>('input[aria-label="Value of colour-accent"]')!.closest('li')!;
+    const picker = li.querySelector<HTMLInputElement>('input[type="color"]')!;
+    const value = li.querySelector<HTMLInputElement>('input[aria-label="Value of colour-accent"]')!;
+    expect(picker).not.toBeNull();
+    expect(picker.parentElement).toBe(value.parentElement);
+    expect(li.querySelectorAll('span[aria-hidden]').length).toBe(0);
+  });
+
+  it('says what happens to the places when a token in use is removed, and defaults to keeping their look', () => {
+    render(landing());
+    const li = host.querySelector<HTMLInputElement>('input[aria-label="Value of colour-accent"]')!.closest('li')!;
+    const remove = [...li.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!;
+    act(() => remove.click());
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Replace colour-accent with"]')!;
+    expect(select.value).toBe('value:');
+    expect(li.textContent).toContain('Undo brings it back');
+  });
 });

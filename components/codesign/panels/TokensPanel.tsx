@@ -57,7 +57,8 @@ export function TokensPanel({ design, apply }: TokensPanelProps) {
 function TokenRow({ design, token, apply }: { design: Design; token: Token; apply: TokensPanelProps['apply'] }) {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [replacement, setReplacement] = useState('');
+  // The default keeps every place looking the same: the token's value takes its place.
+  const [replacement, setReplacement] = useState('value:');
   const [error, setError] = useState<string | null>(null);
   const used = usageOf(design, token.name);
   const useText = used.elements === 0 ? 'Not used' : `Used in ${used.elements} ${used.elements === 1 ? 'place' : 'places'}`;
@@ -93,43 +94,44 @@ function TokenRow({ design, token, apply }: { design: Design; token: Token; appl
     setRemoving(true);
   };
 
+  const keepsLook = replacement === '' || replacement.startsWith('value:');
   return (
     <li className="space-y-2 rounded-md border border-ink-800 p-2">
       <div className="flex items-center gap-2">
-        {token.kind === 'colour' ? <span aria-hidden className="h-6 w-6 shrink-0 rounded-md border border-ink-700" style={{ background: token.value }} /> : null}
-        {renaming === null ? (
-          <button type="button" onClick={() => setRenaming(token.name)} className="min-h-9 min-w-0 truncate rounded px-1 text-left text-ink-100 hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent md:min-h-0" aria-label={`Rename ${token.name}`}>
-            {token.label ?? token.name}
-          </button>
-        ) : (
-          <input
-            aria-label={`New name for ${token.name}`}
-            autoFocus
-            value={renaming}
-            onChange={(e) => setRenaming(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') saveName();
-              else if (e.key === 'Escape') {
-                setRenaming(null);
-                setError(null);
-              }
-            }}
-            onBlur={saveName}
-            className="min-h-9 min-w-0 flex-1 rounded-md border border-ink-700 bg-ink-950 px-2 text-sm focus-visible:outline-2 focus-visible:outline-accent"
-          />
-        )}
-        <span className="ml-auto shrink-0 text-xs text-ink-400">{useText}</span>
-      </div>
-      <div className="flex items-center gap-2">
+        {/* One swatch: it is the picker for a colour. */}
         {token.kind === 'colour' ? (
           <input
             type="color"
             aria-label={`Pick a colour for ${token.name}`}
             value={colourHex(token.value) ?? '#000000'}
             onChange={(e) => saveValue(e.target.value, `token:${token.name}`)}
-            className="h-11 w-11 shrink-0 cursor-pointer rounded-md border border-ink-700 bg-transparent p-0.5 focus-visible:outline-2 focus-visible:outline-accent md:h-9 md:w-9"
+            className="h-8 w-8 shrink-0 cursor-pointer rounded-md border border-ink-700 bg-transparent p-0.5 focus-visible:outline-2 focus-visible:outline-accent"
           />
         ) : null}
+        <div className="min-w-0 flex-1">
+          {renaming === null ? (
+            <button type="button" onClick={() => setRenaming(token.name)} className="block max-w-full truncate rounded px-1 text-left text-ink-100 hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent" aria-label={`Rename ${token.name}`}>
+              {token.label ?? token.name}
+            </button>
+          ) : (
+            <input
+              aria-label={`New name for ${token.name}`}
+              autoFocus
+              value={renaming}
+              onChange={(e) => setRenaming(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveName();
+                else if (e.key === 'Escape') {
+                  setRenaming(null);
+                  setError(null);
+                }
+              }}
+              onBlur={saveName}
+              className="min-h-9 w-full rounded-md border border-ink-700 bg-ink-950 px-2 text-sm focus-visible:outline-2 focus-visible:outline-accent"
+            />
+          )}
+          <p className="px-1 text-xs text-ink-400">{useText}</p>
+        </div>
         <input
           aria-label={`Value of ${token.name}`}
           defaultValue={token.value}
@@ -138,29 +140,30 @@ function TokenRow({ design, token, apply }: { design: Design; token: Token; appl
             if (e.key === 'Enter') saveValue((e.target as HTMLInputElement).value);
           }}
           onBlur={(e) => saveValue(e.target.value)}
-          className={CONTROL}
+          className={`${CONTROL} w-28 shrink-0`}
         />
+        {removing ? null : (
+          <button type="button" onClick={askOrRemove} className="shrink-0 rounded px-1 text-xs text-ink-400 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent">Remove</button>
+        )}
       </div>
       {removing ? (
         <div className="space-y-2 rounded-md bg-ink-900 p-2">
-          <label htmlFor={`replace-${token.name}`} className="text-xs text-ink-300">What replaces {token.name} in its {used.elements} {used.elements === 1 ? 'place' : 'places'}?</label>
+          <p className="text-xs text-ink-300">
+            {used.elements} {used.elements === 1 ? 'place' : 'places'} {keepsLook ? `keep ${token.value} and stop using ${token.name}` : `change to ${replacement.replace(/^var\(--|\)$/g, '')}`}. Undo brings it back.
+          </p>
+          <label htmlFor={`replace-${token.name}`} className="sr-only">What replaces {token.name} in its {used.elements} {used.elements === 1 ? 'place' : 'places'}?</label>
           <select id={`replace-${token.name}`} aria-label={`Replace ${token.name} with`} value={replacement} onChange={(e) => setReplacement(e.target.value)} className={CONTROL}>
-            <option value="">Choose</option>
-            <option value="value:">Its value, {token.value}</option>
+            <option value="value:">Keep its value, {token.value}</option>
             {sameKind.map((t) => (
-              <option key={t.name} value={t.name}>{t.label ?? t.name}</option>
+              <option key={t.name} value={t.name}>Use {t.label ?? t.name}</option>
             ))}
           </select>
           <div className="flex gap-2">
-            <button type="button" disabled={!replacement} onClick={remove} className={`${BUTTON} disabled:opacity-50`}>Remove and replace</button>
+            <button type="button" disabled={!replacement} onClick={remove} className={`${BUTTON} disabled:opacity-50`}>{keepsLook ? `Remove from ${used.elements} ${used.elements === 1 ? 'place' : 'places'}` : 'Remove and replace'}</button>
             <button type="button" onClick={() => { setRemoving(false); setError(null); }} className={BUTTON}>Keep it</button>
           </div>
         </div>
-      ) : (
-        <div className="flex justify-end">
-          <button type="button" onClick={askOrRemove} className="min-h-9 rounded-md px-2 text-sm text-ink-300 hover:bg-ink-800 hover:text-ink-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-0 md:py-1">Remove</button>
-        </div>
-      )}
+      ) : null}
       {error ? <p role="alert" className="text-xs text-warn">{error}</p> : null}
     </li>
   );
