@@ -422,11 +422,11 @@ export async function unqueue(ticId: string, id: string): Promise<void> {
 }
 
 /** A message answered before this returns: what channels send back. */
-export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean } = {}): Promise<Entry | null> {
+export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean; report?: { outcome?: RunOutcome } } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
-    const report: { outcome?: RunOutcome } = {};
+    const report = options.report ?? {};
     const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
@@ -726,14 +726,14 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
  * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
  * already did is not repeated.
  */
-async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null): Promise<Entry | null> {
+async function backgroundTurn(ticId: string, routine: Routine, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
   const started = Date.now();
   const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
   const tag = routine.kind === 'brief' ? USAGE_TAG.brief : routine.kind === 'checkin' ? USAGE_TAG.checkin : routineTag(routine.id);
-  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text) })));
+  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text), report })));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
@@ -777,8 +777,13 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   const started = Date.now();
   const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
   stoodAside.delete(ticId);
-  const reply = await backgroundTurn(ticId, routine, facts);
+  const report: { outcome?: RunOutcome } = {};
+  const reply = await backgroundTurn(ticId, routine, facts, report);
   if (!reply && routine.kind === 'checkin' && stoodAside.delete(ticId)) return { outcome: 'skipped', note: 'You wrote to Tic, so this check-in stood aside.' };
+  // Stopping, changing direction or pausing is the person's choice, not a failure: it is skipped and leaves the streak alone.
+  if (!reply && report.outcome === 'stopped') return { outcome: 'skipped', note: 'Stopped by you.' };
+  if (!reply && report.outcome === 'redirected') return { outcome: 'skipped', note: 'You changed direction, so this run stood aside.' };
+  if (!reply && (await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
   // Marked so a thumbs-down on it can set the reason for the next brief.
   if (routine.kind === 'brief') await setEntryDigest(ticId, reply.id, 'brief');
@@ -855,6 +860,8 @@ async function wakeWatch(ticId: string, notice: WatchNotice): Promise<void> {
 async function toChannels(ticId: string, title: string, message: string, notice: Notice): Promise<string[]> {
   const settings = await readSettings(ticId);
   if (!allowedBy(settings, notice)) return [];
+  const anyChannel = settings.telegram?.on || (settings.slack?.on && settings.slack.userId) || settings.whatsapp?.on || settings.email?.on;
+  if (anyChannel && notice !== 'reminder' && inQuietHours(settings.quiet)) return ['Quiet hours, so it waited in the app.'];
   const notes: string[] = [];
   // Loaded when used: each channel also calls back into this file.
   if (settings.telegram?.on) {

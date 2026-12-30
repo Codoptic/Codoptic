@@ -9,6 +9,7 @@ import { unified } from 'unified';
 import { keepIntrawordStarsLiteral } from '@/lib/markdown/literal';
 import { transformHtml } from '@/lib/markdown/html';
 import { markdownParts } from '@/lib/markdown/bounds';
+import { redactSecretText } from '@/lib/security/secrets';
 
 // One tilde means "about" far more often than it means struck out.
 const parser = unified().use(remarkParse).use(remarkGfm, { singleTilde: false });
@@ -37,17 +38,51 @@ export function parseMarkdown(source: string): Root {
         children.push({ type: 'paragraph', children: [{ type: 'text', value: part.text }] });
         continue;
       }
-      if (PILED_UP.test(part.text)) throw new Error('Nested too deeply.');
-      const tree = parser.parse(part.text);
-      keepIntrawordStarsLiteral(tree, part.text);
-      children.push(...normalise(tree, part.text).children);
+      // Only the block too deep to read is shown as its words; the rest of the message keeps its formatting.
+      try {
+        if (PILED_UP.test(part.text)) throw new Error('Nested too deeply.');
+        const tree = parser.parse(part.text);
+        keepIntrawordStarsLiteral(tree, part.text);
+        children.push(...normalise(tree, part.text).children);
+      } catch {
+        children.push({ type: 'paragraph', children: [{ type: 'text', value: part.text }] });
+      }
     }
     const root: Root = { type: 'root', children };
     transformHtml(root, false);
+    wrapDetails(root as unknown as Element);
     return root;
   } catch {
     return { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', value: source }] }] };
   }
+}
+
+const DETAILS_BLOCKS = new Set(['details', 'summary']);
+
+/** The text of a details or summary element is wrapped in paragraphs, as a block is, so every converter reads all of it. */
+interface Element { type: string; data?: { hName?: unknown }; children?: Element[] }
+
+/** The allow-listed html elements are not in the mdast types, so they are read here as plain nodes. */
+function wrapDetails(node: Element): void {
+  if (!node.children) return;
+  for (const child of node.children) wrapDetails(child);
+  if (node.type !== 'htmlElement' || !DETAILS_BLOCKS.has(String(node.data?.hName))) return;
+  const out: Element[] = [];
+  let run: Element[] = [];
+  const flush = () => {
+    if (run.length) out.push({ type: 'paragraph', children: run });
+    run = [];
+  };
+  for (const child of node.children) {
+    const inline = child.type === 'text' || child.type === 'break' || (child.type === 'htmlElement' && !DETAILS_BLOCKS.has(String(child.data?.hName)));
+    if (inline) run.push(child);
+    else {
+      flush();
+      out.push(child);
+    }
+  }
+  flush();
+  node.children = out;
 }
 
 /** References become ordinary links and footnotes become words, so nothing written is dropped when drawn. */
@@ -101,9 +136,13 @@ export function linkWords(label: string, url: string): string {
 export const imageWords = (alt: string | null | undefined) => (alt ? `[image: ${alt}]` : '[image]');
 
 /** A table as lined-up columns, for places with a fixed-width letter. */
+/** Columns a text takes in a fixed-width letter: a wide character such as CJK or an emoji takes two. */
+const WIDE = /\p{Extended_Pictographic}|[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u;
+export const displayWidth = (text: string): number => Array.from(text).reduce((width, char) => width + (WIDE.test(char) ? 2 : 1), 0);
+
 export function tableText(table: Table, cell: (nodes: PhrasingContent[]) => string): string {
   const rows = table.children.map((row) => row.children.map((one) => cell(one.children).replace(/\n/g, ' ')));
-  const long = (text: string) => Array.from(text).length;
+  const long = displayWidth;
   const widths = rows[0]!.map((_, column) => rows.reduce((most, row) => Math.max(most, long(row[column] ?? '')), 1));
   const line = (row: string[]) => widths.map((width, column) => {
     const text = row[column] ?? '';
@@ -131,27 +170,86 @@ export function plainInline(nodes: PhrasingContent[]): string {
   }).join('');
 }
 
-function plainBlock(node: RootContent): string {
+/** How a table is written: lined-up columns for a fixed-width letter, or one line per row for a phone. */
+type Tables = (table: Table) => string;
+const aligned: Tables = (table) => tableText(table, plainInline);
+
+function plainBlock(node: RootContent, tables: Tables): string {
   switch (node.type) {
     case 'paragraph': case 'heading': return plainInline(node.children);
-    case 'blockquote': return prefix(plainBlocks(node.children), '> ');
+    case 'blockquote': return prefix(plainBlocks(node.children, tables), '> ');
     case 'code': return `${node.lang === 'mermaid' ? `${MERMAID_LABEL}:\n` : ''}${prefix(node.value, '    ')}`;
     case 'list': return node.children.map((item, index) => {
       const mark = node.ordered ? `${(node.start ?? 1) + index}. ` : '- ';
       const check = item.checked === true ? '[x] ' : item.checked === false ? '[ ] ' : '';
-      const body = check + item.children.map(plainBlock).join(item.spread ? '\n\n' : '\n');
+      const body = check + item.children.map((child) => plainBlock(child, tables)).join(item.spread ? '\n\n' : '\n');
       return mark + body.replace(/\n(?!\n)/g, `\n${' '.repeat(mark.length)}`);
     }).join(node.spread ? '\n\n' : '\n');
-    case 'table': return tableText(node, plainInline);
+    case 'table': return tables(node);
     case 'thematicBreak': return '----------';
     case 'html': return node.value;
-    default: return 'children' in node ? plainBlocks(node.children as RootContent[]) : '';
+    default: return 'children' in node ? plainBlocks(node.children as RootContent[], tables) : '';
   }
 }
 
-const plainBlocks = (nodes: RootContent[]) => nodes.map(plainBlock).join('\n\n');
+const plainBlocks = (nodes: RootContent[], tables: Tables) => nodes.map((node) => plainBlock(node, tables)).join('\n\n');
 
 /** The words without their Markdown marks, readable as they are. */
 export function plainText(source: string): string {
-  return plainBlocks(parseMarkdown(source).children) || source;
+  return plainBlocks(parseMarkdown(source).children, aligned) || source;
+}
+
+/** A table row as "name: value", the first row naming the columns. */
+const tableLines: Tables = (table) => {
+  const [head, ...rows] = table.children.map((row) => row.children.map((cell) => plainInline(cell.children).replace(/\n/g, ' ')));
+  return (rows.length ? rows : [head!]).map((row) => row.map((value, column) => (rows.length && head![column] ? `${head![column]}: ${value}` : value)).join(', ')).join('\n');
+};
+
+/**
+ * The words for a phone notification: Markdown read, its marks removed, and each table row as "name: value". Secrets are
+ * removed before the Markdown is read and again after, so no mark can hide one.
+ */
+export function phoneText(source: string): string {
+  const clean = redactSecretText(source);
+  return redactSecretText(plainBlocks(parseMarkdown(clean).children, tableLines) || clean);
+}
+
+/** Text cut into pieces of at most `limit` UTF-16 units, never between the two halves of a character such as an emoji. */
+export function chunkByCharacters(text: string, limit: number): string[] {
+  const pieces: string[] = [];
+  let current = '';
+  for (const character of text) {
+    if (current.length + character.length > limit) {
+      pieces.push(current);
+      current = '';
+    }
+    current += character;
+  }
+  if (current || !pieces.length) pieces.push(current);
+  return pieces;
+}
+
+/**
+ * Puts a zero-width space before each *, _, ~ or backtick that a chat app could read as formatting. A mark can open formatting
+ * when a non-space follows it and no letter or digit comes before it, and close it the other way round. A mark that can do
+ * neither, such as "a * b" or "3*4", is left as typed. Used on words only, never on code, links or addresses.
+ */
+export function escapeMarks(text: string): string {
+  const isWord = (char: string) => /\w/.test(char);
+  const isSpace = (char: string) => char === '' || /\s/.test(char);
+  return text.replace(/[*_~`]/g, (mark, index: number) => {
+    const before = text[index - 1] ?? '';
+    const after = text[index + 1] ?? '';
+    const opens = !isSpace(after) && !isWord(before);
+    const closes = !isSpace(before) && !isWord(after);
+    return opens || closes ? `\u200B${mark}` : mark;
+  });
+}
+
+/** Cut to `most` characters at a word boundary, with an ellipsis. Run it only on text that is already redacted. */
+export function cutWords(text: string, most: number): string {
+  if (text.length <= most) return text;
+  const cut = text.slice(0, most - 1);
+  const space = cut.search(/\s\S*$/);
+  return `${space > most / 2 ? cut.slice(0, space) : cut}…`;
 }

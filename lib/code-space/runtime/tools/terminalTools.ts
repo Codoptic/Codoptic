@@ -7,7 +7,8 @@ import { type ToolCall } from '@/lib/agent/providers';
 import { existsSync, promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { redactTerminalOutput, type TerminalCommand } from '../terminalPolicy';
-import { clampCommandTimeout, type TerminalRunResult } from '../terminalRunner';
+import { clampCommandTimeout, stripAnsi, type TerminalRunResult } from '../terminalRunner';
+import { collapseCarriageReturns } from '../liveOutput';
 import { isRecognisedCheckCommand, ranNoTests } from '../checkCommands';
 import { relatedTestsLine } from '../testSelection';
 import { changedStateHash, checkCacheKey, lookupCheck, markCheckUnsure, storeCheck } from '../checkCache';
@@ -41,16 +42,24 @@ import { clipHeadTail } from '../outputClip';
 import {
   createPtySession,
   writePtySession,
+  getPtySession,
   readPtySession,
   waitForPtySession,
   signalPtySession,
   disposePtySession,
 } from '../ptySessionManager';
 import { CodeAgentContext, ToolExecutionResult } from './context';
-import { MAX_TOOL_OUTPUT, clip, str } from './shared';
+import { MAX_TOOL_OUTPUT, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
 import { noteRunCommand } from '../loopJournal/evidence';
+import { foldTerminalInput, isShellProcess, typesCd, writesRelative } from '../terminalInput';
+import { followFolder, startFolder, type FolderState } from '../terminalFolder';
+
+/** The folder a terminal's shell is in: the one followed from its cd lines, or the folder it started in. */
+function folderOf(session: { rootPath: string; folder?: FolderState }): FolderState {
+  return session.folder ?? startFolder(session.rootPath);
+}
 
 function tempDirOption(runId: string | undefined): { tempDir?: string } {
   const tempDir = ensureRunTempDir(runId);
@@ -389,7 +398,10 @@ export async function runCommand(
   const escapes = ctx.autonomy === 'full_access_local' ? [] : await symlinkEscapes(line, cwd, ctx.root);
   const unresolved = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
   // Code on the line runs unasked, in the sandbox and with no network, unless the agent asks to leave it (QA B: runs waited for a person over `node -e`).
-  const offline = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && !background && call.input.escalateSandbox !== true && readOnlyShellAvailable();
+  // Code on the line runs with no network unless the agent asks to leave. A background command gets the same network rule as the
+  // foreground one, but still asks in the same cases, so it is not offline in the approval check.
+  const offlineRun = Boolean(shellDecision.offlineInstead) && ctx.autonomy !== 'full_access_local' && call.input.escalateSandbox !== true && readOnlyShellAvailable();
+  const offline = offlineRun && !background;
   const needsApproval =
     decision.permission === 'approval_required' ||
     (shellDecision.verdict === 'ask' && ctx.autonomy !== 'full_access_local' && !offline) ||
@@ -456,7 +468,16 @@ export async function runCommand(
           }
         },
         controller.signal,
-        { allowRisky: true, onSpawn: (pid) => recordJobProcess(job.jobId, pid) },
+        {
+          allowRisky: true,
+          onSpawn: (pid) => recordJobProcess(job.jobId, pid),
+          // The same rights as the foreground command: its folders, temp folder, sandbox and project protection.
+          sandbox: escalate ? false : undefined,
+          protectProject: ctx.autonomy !== 'full_access_local',
+          extraDirs: ctx.extraDirs,
+          ...(tempDir ? { tempDir } : {}),
+          ...(offlineRun ? { offline: true } : {}),
+        },
       )
       .then((result) => finishJob(job.jobId, line, ctx, result, stop));
     return {
@@ -899,15 +920,82 @@ export async function terminalWrite(
   if (gated) return gated;
   const sessionId = str(call.input.sessionId);
   const data = str(call.input.data);
-  // Text written into a live shell runs as commands, so it gets the same judgement as run_command
-  // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
-  const cwd = ctx.shellCwd ?? ctx.root;
-  for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
-    const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) });
-    if (judged.verdict === 'deny') {
+  const session = getPtySession(sessionId);
+  if (!session) return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
+  // Text written into a live shell runs as commands, so it gets the same judgement as run_command. A program that is not a
+  // shell (a REPL, an editor, a pager, a prompt) keeps the judgement it had: each line alone, from the run shell's folder.
+  if (!isShellProcess(session.pty.process)) {
+    const cwd = ctx.shellCwd ?? ctx.root;
+    for (const line of data.split(/\r\n|\r|\n/).map((item) => item.trim()).filter(Boolean)) {
+      const judged = decideShellCommand(line, { root: ctx.root, cwd, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) });
+      if (judged.verdict === 'deny') {
+        return {
+          refused: 'always_blocked',
+          content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
+          isError: true,
+          recoverable: true,
+        };
+      }
+      const clobbered = await unreadOverwrites(line, cwd, ctx);
+      if (clobbered.length) {
+        return {
+          content: `Input refused: it would overwrite ${clobbered.join(', ')}, a tracked project file this run has not read. Read it first, or write a new file.`,
+          isError: true,
+          recoverable: true,
+        };
+      }
+      const unresolvedInput = ctx.autonomy === 'full_access_local' ? [] : unresolvedOverwriteTargets(line, cwd);
+      if (unresolvedInput.length > 0) {
+        const parked = await host.parkApproval(
+          call,
+          ctx,
+          'terminal_write',
+          `${unresolvedInput.join(', ')} is a write target whose path depends on a variable or a substitution, so where it lands cannot be checked`,
+        );
+        if (parked) return parked;
+      }
+      if (judged.verdict === 'ask' && (judged.secrets || ctx.autonomy !== 'full_access_local')) {
+        const parked = await host.parkApproval(call, ctx, 'terminal_write', judged.reasons.join('; '));
+        if (parked) return parked;
+      }
+    }
+    if (!writePtySession(sessionId, data))
+      return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
+    await ctx.emitRuntime('terminal.output', { sessionId, stream: 'stdin', chunk: data });
+    return { content: `Wrote ${data.length} byte(s) to ${sessionId}.` };
+  }
+  // A shell: each logical line is judged whole, from the folder the shell is in. A line with a cd is also judged part by part,
+  // each part in the folder it runs in, and the folder is followed from the cd lines.
+  let folder = folderOf(session);
+  for (const { text: line, known } of foldTerminalInput(session.typed, data).completed) {
+    if (!line.trim()) {
+      if (!known && ctx.autonomy !== 'full_access_local') {
+        const parked = await host.parkApproval(call, ctx, 'terminal_write', 'the line typed so far cannot be read from the keys sent');
+        if (parked) return parked;
+      }
+      continue;
+    }
+    const start = folder;
+    const cwd = start.folder ?? session.rootPath;
+    const parts: Array<{ text: string; folder: FolderState }> = [];
+    let after = start;
+    if (typesCd(line)) {
+      for (const text of line.split(/&&|;/)) {
+        parts.push({ text, folder: after });
+        after = await followFolder(text, after);
+      }
+    } else {
+      parts.push({ text: line, folder: start });
+    }
+    const judgements = [
+      ...(typesCd(line) ? [decideShellCommand(line, { root: ctx.root, cwd: start.folder ?? undefined, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) })] : []),
+      ...parts.map((part) => decideShellCommand(part.text, { root: ctx.root, cwd: part.folder.folder ?? undefined, sandboxActive: sandboxEnabled(), ...tempDirOption(ctx.runId) })),
+    ];
+    const deny = judgements.find((judged) => judged.verdict === 'deny');
+    if (deny) {
       return {
         refused: 'always_blocked',
-        content: `Input refused (blocked at every autonomy level): ${judged.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
+        content: `Input refused (blocked at every autonomy level): ${deny.reasons.join('; ')}. Do not retry it; find another way or report the blocker.`,
         isError: true,
         recoverable: true,
       };
@@ -930,15 +1018,37 @@ export async function terminalWrite(
       );
       if (parked) return parked;
     }
-    if (judged.verdict === 'ask' && (judged.secrets || ctx.autonomy !== 'full_access_local')) {
-      const parked = await host.parkApproval(call, ctx, 'terminal_write', judged.reasons.join('; '));
+    // Only a relative write asks when the folder is not known; reading, building and running do not.
+    const unknownWrite = parts.find((part) => part.folder.folder === null && writesRelative(part.text));
+    if (unknownWrite && ctx.autonomy !== 'full_access_local') {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', `${unknownWrite.text.trim().slice(0, 80)} writes to a relative path, and the folder the terminal is in is not known`);
       if (parked) return parked;
     }
+    // A line whose text cannot be known (history recall, completion, a cursor move) is not taken to be safe.
+    if (!known && ctx.autonomy !== 'full_access_local') {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', `the line typed so far cannot be read from the keys sent (${line.slice(0, 80)})`);
+      if (parked) return parked;
+    }
+    const ask = judgements.find((judged) => judged.verdict === 'ask');
+    if (ask && (ask.secrets || ctx.autonomy !== 'full_access_local')) {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', ask.reasons.join('; '));
+      if (parked) return parked;
+    }
+    folder = after;
   }
   if (!writePtySession(sessionId, data))
     return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
+  session.folder = folder;
   await ctx.emitRuntime('terminal.output', { sessionId, stream: 'stdin', chunk: data });
   return { content: `Wrote ${data.length} byte(s) to ${sessionId}.` };
+}
+
+/**
+ * A terminal's text as the model reads it: colour codes out, a progress line that rewrites itself shows its last frame, and
+ * secrets redacted. The person's own terminal view is not changed by this.
+ */
+function terminalTextForModel(raw: string): string {
+  return redactTerminalOutput(collapseCarriageReturns(stripAnsi(raw)));
 }
 
 export async function terminalRead(
@@ -958,15 +1068,14 @@ export async function terminalRead(
     projectRoot: ctx.root,
     runId: ctx.runId,
     kind: 'terminal_log',
-    content: snapshot.output,
+    content: terminalTextForModel(snapshot.output),
     summary: `PTY ${sessionId}: ${snapshot.exited ? 'exited' : 'running'}`,
   });
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact);
+  const text = terminalTextForModel(snapshot.output);
   return {
-    content: clip(
-      `sessionId: ${sessionId}\nstatus: ${snapshot.exited ? `exited (${snapshot.exitCode ?? 'unknown'})` : 'running'}\nartifactId: ${artifact.artifactId}\n\n${snapshot.output || '(no output yet)'}`,
-    ),
+    content: `sessionId: ${sessionId}\nstatus: ${snapshot.exited ? `exited (${snapshot.exitCode ?? 'unknown'})` : 'running'}\nartifactId: ${artifact.artifactId}\n\n${clipHeadTail(text || '(no output yet)', MAX_TOOL_OUTPUT, artifact.artifactId)}`,
   };
 }
 
@@ -989,15 +1098,14 @@ export async function terminalWait(
     projectRoot: ctx.root,
     runId: ctx.runId,
     kind: 'terminal_log',
-    content: snapshot.output,
+    content: terminalTextForModel(snapshot.output),
     summary: `PTY wait ${sessionId}: ${snapshot.matched ? 'matched' : snapshot.exited ? 'exited' : 'timeout'}`,
   });
   ctx.artifacts.set(artifact.artifactId, artifact);
   ctx.contextLedger?.addArtifact('terminal', artifact);
+  const text = terminalTextForModel(snapshot.output);
   return {
-    content: clip(
-      `sessionId: ${sessionId}\nmatched: ${snapshot.matched}\nexited: ${snapshot.exited}\nexitCode: ${snapshot.exitCode ?? 'n/a'}\nartifactId: ${artifact.artifactId}\n\n${snapshot.output || '(no output)'}`,
-    ),
+    content: `sessionId: ${sessionId}\nmatched: ${snapshot.matched}\nexited: ${snapshot.exited}\nexitCode: ${snapshot.exitCode ?? 'n/a'}\nartifactId: ${artifact.artifactId}\n\n${clipHeadTail(text || '(no output)', MAX_TOOL_OUTPUT, artifact.artifactId)}`,
     isError: !snapshot.matched && !snapshot.exited,
     recoverable: true,
   };

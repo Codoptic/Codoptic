@@ -22,7 +22,7 @@ import { type TerminalCommand } from '../terminalPolicy';
 import { type AgentEventType } from '../events';
 import { type LoadedInstruction } from '../instructionLoader';
 import { buildRecallDirective, type ContextSufficiencyReport } from '../workflowPolicy';
-import { type MemoryContext } from '../memoryManager';
+import { formatMemoryContext, type MemoryContext } from '../memoryManager';
 import { extractBuildPlanPath } from '@/lib/code-space/planBuild';
 import { ContextLedger } from '../contextLedger';
 import { getCodeSpaceStore } from '../serverStore';
@@ -659,6 +659,8 @@ async function runCode(
     // Same conversation: keep everything the model already read, said and did, refresh the system
     // contract (autonomy may have changed), and add the new message as the next user turn.
     loop.importThread(priorThread.messages);
+    // The current memory replaces the copy the conversation kept, once; the new message comes after it.
+    loop.setMemoryBlock(formatMemoryContext(memoryContext));
     if (request.sessionId) await updateMission(root, request.sessionId, (mission) => noteMission(mission, prompt, options.resumed === true));
     loop.replaceSystemPrompt(systemPromptWithMcp);
     // A run that paused to ask had already changed files; this run owns them now, so they are
@@ -700,7 +702,9 @@ async function runCode(
       ) + skillHint(prompt, ctx.diskSkills ?? diskSkills),
       prompt,
     );
+    // The mark is taken before the memory is added: the person's message must be the last one when it is recorded.
     recordTurnMark(holder, loop, options.resumed, request.messages.filter((message) => message.role === 'user').length, runId);
+    loop.setMemoryBlock(formatMemoryContext(memoryContext));
   }
   // The pictures the person attached to this message (checked against the model by the runtime before this point).
   loop.attachUserImages(request.images ?? []);
