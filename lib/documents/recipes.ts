@@ -82,8 +82,7 @@ function reportRecipe(r: Loose, theme: ThemeName): RecipeResult {
   if (sections.length === 0) errors.push('a report needs at least one section');
   if (errors.length) return { ok: false, errors };
   const pages: Page[] = [];
-  const subtitle = clean(r.subtitle);
-  pages.push({ title: 'Summary', blocks: [...(subtitle ? [textBlock(subtitle)] : []), textBlock(summary)] });
+  pages.push({ title: 'Summary', blocks: [textBlock(summary)] });
   for (const s of sections) {
     const heading = clean(s.heading);
     if (!heading) {
@@ -108,10 +107,18 @@ function reportRecipe(r: Loose, theme: ThemeName): RecipeResult {
     }
     pages.push({ title: heading, blocks });
   }
+  // The next steps field joins a section of the same name, so the report has one such section, not two.
   const steps = linesOf(r.nextSteps);
-  if (steps.length) pages.push({ title: 'Next steps', blocks: [{ type: 'bullets', items: steps }] });
+  if (steps.length) {
+    const existing = pages.find((p) => p.title?.toLowerCase() === 'next steps');
+    const list = existing?.blocks.find((b): b is Extract<Block, { type: 'bullets' }> => b.type === 'bullets');
+    if (existing && list) list.items.push(...steps);
+    else if (existing) existing.blocks.push({ type: 'bullets', items: steps });
+    else pages.push({ title: 'Next steps', blocks: [{ type: 'bullets', items: steps }] });
+  }
   if (errors.length) return { ok: false, errors };
-  return { ok: true, document: { kind: 'report', title, theme, pages } };
+  const subtitle = clean(r.subtitle);
+  return { ok: true, document: { kind: 'report', title, theme, pages, ...(subtitle ? { subtitle } : {}) } };
 }
 
 /** The sheet format of each column type. Text and dates are written as they are. */

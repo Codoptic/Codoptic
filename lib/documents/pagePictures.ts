@@ -21,9 +21,13 @@ export interface PagePictures {
   partial?: string;
 }
 
-/** The draw path needs a real page list; a fallback never claims to cover more than it draws. */
+/**
+ * How many pages could be drawn, when the file's own page count is known. A count of 0 means no count is known (a
+ * workbook has no page list in the model), so nothing is reported for it. Flowing sections mean the model's page
+ * count is not the file's page count, so callers pass the PDF's count, never the model's.
+ */
 export function pageCoverage(expectedPages: number, drawn: number): string | undefined {
-  if (drawn === expectedPages) return undefined;
+  if (expectedPages <= 0 || drawn === expectedPages) return undefined;
   return `${drawn} of ${expectedPages} pages could be drawn`;
 }
 
@@ -46,7 +50,7 @@ async function quickLook(file: string, outDir: string): Promise<string | undefin
  * Draws the pages of one file into `outDir` as page-01.png, page-02.png and so on. `only` (pages counting from 1) draws just
  * those pages. A PDF is drawn as it is, without a LibreOffice render first, so a long scan costs only the pages asked for.
  */
-export async function drawPages(file: string, outDir: string, expectedPages: number, dpi = 110, only?: number[]): Promise<PagePictures> {
+export async function drawPages(file: string, outDir: string, expectedPages = 0, dpi = 110, only?: number[]): Promise<PagePictures> {
   await mkdir(outDir, { recursive: true });
   const isPdf = (await readFile(file).then((b) => b.subarray(0, 5).toString('latin1')).catch(() => '')) === '%PDF-';
   if (isPdf) {

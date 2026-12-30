@@ -2,10 +2,11 @@
  * A one-page brief: the title, one lead sentence across the top, then two columns. The left column holds the words,
  * the right holds the figures and tables. It is a layout of its own, not a report cut short.
  */
-import { Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType, BorderStyle, AlignmentType, Footer, PageNumber, HeightRule, ShadingType } from 'docx';
+import { Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType, BorderStyle, HeightRule, ShadingType } from 'docx';
 import type { Block, DocumentModel } from './model';
 import { themeFor, type Theme } from './themes';
-import { blockParagraphs, hex, para } from './docx';
+import { blockParagraphs, hex, pageFooter, para } from './docx';
+import { wordTheme } from './wordType';
 import type { PictureInfo } from './image';
 
 const TWIPS = 1440;
@@ -39,7 +40,7 @@ function factRow(facts: Block[], theme: Theme): Table {
         width: { size: share, type: WidthType.PERCENTAGE },
         margins: { top: 60, bottom: 60, left: 0, right: 200 },
         children: [
-          new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: stat.value, font: theme.fonts.heading, size: (theme.scale.heading + 4) * 2, bold: true, color: hex(theme.colors.accent) })] }),
+          new Paragraph({ spacing: { after: 40 }, children: [new TextRun({ text: stat.value, font: theme.fonts.heading, size: (theme.scale.heading + 8) * 2, bold: true, color: hex(theme.colors.accent) })] }),
           para(stat.label, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 0 }),
         ],
       });
@@ -47,19 +48,11 @@ function factRow(facts: Block[], theme: Theme): Table {
   });
 }
 
-function column(blocks: Block[], theme: Theme, pictures: Map<string, PictureInfo>, widthPct: number): TableCell {
-  const children = blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
-  return new TableCell({
-    width: { size: widthPct, type: WidthType.PERCENTAGE },
-    margins: { top: 0, bottom: 0, left: 0, right: 280 },
-    children: children.length ? (children as (Paragraph | Table)[]) : [new Paragraph({ children: [] })],
-  });
-}
-
 export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
   // A brief is read at a larger size than a report, so one page holds its words and figures at a readable size.
-  const base = themeFor(doc.theme);
-  const theme: Theme = { ...base, scale: { ...base.scale, body: base.scale.body + 2 } };
+  // A brief is read at the top of the range, 11 pt, so one page holds its words and figures and fills down to the contact.
+  const base = wordTheme(themeFor(doc.theme));
+  const theme: Theme = { ...base, scale: { ...base.scale, body: 11 } };
   const page = doc.pages?.[0];
   const parts = splitBrief(page?.blocks ?? []);
   const margin = Math.round(theme.margin * TWIPS);
@@ -67,35 +60,51 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
     new Paragraph({ spacing: { after: 120 }, children: [new TextRun({ text: doc.title, font: theme.fonts.heading, size: theme.scale.title * 2, bold: true, color: hex(theme.colors.ink) })] }),
   ];
   if (page?.title) top.push(para(page.title, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 200 }));
-  if (parts.lead) top.push(new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 6) * 2, color: hex(theme.colors.accent) })] }));
+  if (parts.lead) top.push(new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 9) * 2, color: hex(theme.colors.accent) })] }));
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-  // The two columns fill the page down to the foot band, so the page is used from top to bottom.
+  // Without a contact box the two columns fill the page down to the foot, so the page is used from top to bottom. With a
+  // contact box the rows take the height their words need, and the box follows the content with no fixed height, so no
+  // empty space is held above it.
   const usable = 11.69 - 2 * theme.margin;
   const notes = page?.notes?.trim();
-  const topHeight = 3.3;
-  const bandHeight = notes ? 1.1 : 0;
-  // The columns take their height; a full-width row holds any table, and it fills what is left above the band.
+  const topHeight = 3.6;
+  const bodyHeight = usable - topHeight - 0.2;
+  // The columns take their height; a full-width row holds any table, and it fills what is left.
   // Without a table or chart the columns take all the height left; with one, they share it with the wide row.
-  const bodyHeight = usable - topHeight - bandHeight - 0.2;
   const columnsHeight = Math.max(2.4, parts.wide.length ? bodyHeight * 0.45 : bodyHeight);
   const wideHeight = Math.max(1.5, bodyHeight - columnsHeight);
   const rows: TableRow[] = [];
+  const fill = !notes;
   if (parts.facts.length) {
     rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
   }
+  // The ask sits in a band straight under the facts, so the page reads top to bottom with no empty middle. The words
+  // then run the full width, and any space left over falls above the contact band, not between the parts.
+  const aside = page?.aside ?? [];
+  if (aside.length) {
+    const askBlocks = aside.flatMap((b, i) => blockParagraphs(b, theme, pictures, aside[i + 1]));
+    rows.push(new TableRow({ children: [new TableCell({
+      columnSpan: 2,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
+      margins: { top: 160, bottom: 160, left: 240, right: 240 },
+      children: askBlocks as (Paragraph | Table)[],
+    })] }));
+    rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: [new Paragraph({ spacing: { after: 120 }, children: [] })] })] }));
+  }
   rows.push(new TableRow({
-    height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST },
-    children: [column(parts.left, theme, pictures, 56), column(page?.aside ?? [], theme, pictures, 44)],
+    ...(fill ? { height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST } } : {}),
+    children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: (parts.left.length ? parts.left.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.left[i + 1])) : [new Paragraph({ children: [] })]) as (Paragraph | Table)[] })],
   }));
   if (parts.wide.length) {
     const wideBlocks = parts.wide.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.wide[i + 1]));
     rows.push(new TableRow({
-      height: { value: Math.round(wideHeight * TWIPS), rule: HeightRule.ATLEAST },
+      ...(fill ? { height: { value: Math.round(wideHeight * TWIPS), rule: HeightRule.ATLEAST } } : {}),
       children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: wideBlocks as (Paragraph | Table)[] })],
     }));
   }
   if (notes) {
-    rows.push(new TableRow({ height: { value: Math.round(bandHeight * TWIPS), rule: HeightRule.ATLEAST }, children: [new TableCell({
+    rows.push(new TableRow({ children: [new TableCell({
       columnSpan: 2,
       width: { size: 100, type: WidthType.PERCENTAGE },
       shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
@@ -108,14 +117,14 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
     borders: { top: none, bottom: none, left: none, right: none, insideHorizontal: none, insideVertical: none },
     rows,
   });
-  const footer = new Footer({ children: [new Paragraph({ alignment: AlignmentType.RIGHT, children: [new TextRun({ children: [PageNumber.CURRENT], size: theme.scale.caption * 2, color: hex(theme.colors.muted), font: theme.fonts.body })] })] });
   const document = new Document({
     creator: doc.author ?? 'Codoptic',
     title: doc.title,
     styles: { default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } } },
     sections: [{
       properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } },
-      footers: { default: footer },
+      footers: { default: pageFooter(theme), first: pageFooter(theme) },
+      // The brief is one page, and its title is drawn at the top of it, so the page is not given a running header.
       children: [...top, detail],
     }],
   });

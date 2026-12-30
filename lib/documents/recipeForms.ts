@@ -8,6 +8,19 @@ import { clean, itemsOf, linesOf, money, numberOf, paragraphsOf, partyLines, tex
 
 const bullets = (items: string[]): Block => ({ type: 'bullets', items });
 
+/**
+ * The details at the top of an invoice or quote: a row of labels with their values (number, dates), then the sender and
+ * the recipient side by side. A plain table, so it reads as a layout and not as a form. Missing values are left out.
+ */
+function detailBlocks(labelled: [string, string][], parties: [string, string[]][]): Block[] {
+  const shown = labelled.filter(([, v]) => v);
+  const blocks: Block[] = [];
+  if (shown.length) blocks.push({ type: 'table', header: shown.map(([k]) => k), rows: [shown.map(([, v]) => v)], plain: true });
+  const sides = parties.filter(([, lines]) => lines.length);
+  if (sides.length) blocks.push({ type: 'table', header: sides.map(([k]) => k), rows: [sides.map(([, lines]) => lines.join('\n'))], plain: true });
+  return blocks;
+}
+
 /** Adds a check once, in the order it was found. */
 function note(checks: string[], what: string, missing: boolean): void {
   if (missing && !checks.includes(what)) checks.push(what);
@@ -36,19 +49,14 @@ function minutesRecipe(r: Loose, theme: ThemeName): RecipeResult {
     if (i.decision) blocks.push(textBlock(`Decision: ${i.decision}`));
     return { title: i.heading, blocks };
   });
-  if (actions.length) {
-    const blocks: Block[] = [{ type: 'table', header: ['Action', 'Owner', 'Due'], rows: actions }];
-    const next = clean(r.nextMeeting);
-    if (next) blocks.push(textBlock(`Next meeting: ${next}`));
-    pages.push({ title: 'Actions', blocks });
-  }
+  if (actions.length) pages.push({ title: 'Actions', blocks: [{ type: 'table', header: ['Action', 'Owner', 'Due'], rows: actions }] });
   const meeting = clean(r.meeting);
   const document: DocumentModel = {
     kind: 'report',
     form: 'minutes',
     title,
     theme,
-    minutes: { meeting: meeting || undefined, date: clean(r.date) || undefined, place: clean(r.place) || undefined, attendees: attendees.length ? attendees : undefined },
+    minutes: { meeting: meeting || undefined, date: clean(r.date) || undefined, place: clean(r.place) || undefined, attendees: attendees.length ? attendees : undefined, nextMeeting: clean(r.nextMeeting) || undefined },
     pages,
   };
   return { ok: true, document, checks };
@@ -74,7 +82,7 @@ function pricedLines(value: unknown): { lines: { description: string; quantity: 
 }
 
 /** The price table: the lines, then the subtotal, the tax when there is a rate, and the total. Figures are text, so they print as dollars. */
-function priceTable(lines: ReturnType<typeof pricedLines>['lines'], taxName: string, rate: number | undefined): { rows: (string | number)[][]; total: number } {
+function priceTable(lines: ReturnType<typeof pricedLines>['lines'], taxName: string, rate: number | undefined): { rows: (string | number)[][]; total: number; summary: number } {
   const subtotal = lines.reduce((sum, l) => sum + l.cents, 0);
   const tax = rate !== undefined ? Math.round((subtotal * rate) / 100) : undefined;
   const total = subtotal + (tax ?? 0);
@@ -82,7 +90,8 @@ function priceTable(lines: ReturnType<typeof pricedLines>['lines'], taxName: str
   rows.push(['Subtotal', '', '', money(subtotal)]);
   if (tax !== undefined) rows.push([`${taxName} (${rate}%)`, '', '', money(tax)]);
   rows.push(['Total', '', '', money(total)]);
-  return { rows, total };
+  // The subtotal and tax rows are quiet; the total is bold above a rule.
+  return { rows, total, summary: tax !== undefined ? 3 : 2 };
 }
 
 function invoiceRecipe(r: Loose, theme: ThemeName): RecipeResult {
@@ -102,12 +111,9 @@ function invoiceRecipe(r: Loose, theme: ThemeName): RecipeResult {
   note(checks, 'your business name and address', from.length === 0);
   note(checks, 'the client name and address', to.length === 0);
   if (priced.left) note(checks, 'a price for an item, which is left out', true);
-  const { rows } = priceTable(priced.lines, taxName, rate);
-  const blocks: Block[] = [];
-  for (const [label, value] of [['Invoice number', clean(r.number)], ['Date', clean(r.date)], ['Due date', clean(r.dueDate)], ['From', from.join(', ')], ['To', to.join(', ')]] as const) {
-    if (value) blocks.push(textBlock(`${label}: ${value}`));
-  }
-  blocks.push({ type: 'table', header: ['Item', 'Quantity', 'Unit price', 'Amount'], rows });
+  const { rows, summary } = priceTable(priced.lines, taxName, rate);
+  const blocks: Block[] = detailBlocks([['Invoice number', clean(r.number)], ['Date', clean(r.date)], ['Due date', clean(r.dueDate)]], [['From', from], ['To', to]]);
+  blocks.push({ type: 'table', header: ['Item', 'Quantity', 'Unit price', 'Amount'], rows, summaryRows: summary });
   if (payment.length) blocks.push({ type: 'heading', text: 'How to pay', level: 2 }, ...payment.map(textBlock));
   const notes = paragraphsOf(r.notes);
   blocks.push(...notes.map(textBlock));
@@ -134,13 +140,10 @@ function quoteRecipe(r: Loose, theme: ThemeName): RecipeResult {
   note(checks, 'your business name and address', from.length === 0);
   note(checks, 'the client name', to.length === 0);
   if (priced.left) note(checks, 'a price for an item, which is left out', true);
-  const details: Block[] = [];
-  for (const [label, value] of [['Quote number', clean(r.number)], ['Date', clean(r.date)], ['Valid until', clean(r.validUntil)], ['From', from.join(', ')], ['For', to.join(', ')]] as const) {
-    if (value) details.push(textBlock(`${label}: ${value}`));
-  }
-  const pages: Page[] = [{ blocks: details }];
+  const pages: Page[] = [{ blocks: detailBlocks([['Quote number', clean(r.number)], ['Date', clean(r.date)], ['Valid until', clean(r.validUntil)]], [['From', from], ['For', to]]) }];
   pages.push({ title: 'Scope of work', blocks: scope.map(textBlock) });
-  pages.push({ title: 'Price', blocks: [{ type: 'table', header: ['Item', 'Quantity', 'Unit price', 'Amount'], rows: priceTable(priced.lines, taxName, rate).rows }] });
+  const price = priceTable(priced.lines, taxName, rate);
+  pages.push({ title: 'Price', blocks: [{ type: 'table', header: ['Item', 'Quantity', 'Unit price', 'Amount'], rows: price.rows, summaryRows: price.summary }] });
   if (timeline.length) pages.push({ title: 'Timeline', blocks: [bullets(timeline)] });
   if (notIncluded.length) pages.push({ title: 'Not included', blocks: [bullets(notIncluded)] });
   return { ok: true, document: { kind: 'report', title, theme, pages }, checks };
@@ -157,15 +160,13 @@ function planRecipe(r: Loose, theme: ThemeName): RecipeResult {
   const checks: string[] = [];
   note(checks, 'dates for each phase', phases.some((p) => !p.dates));
   note(checks, 'who owns the plan', !owner);
-  const summaryBlocks: Block[] = [];
-  if (owner) summaryBlocks.push(textBlock(`Owner: ${owner}`));
-  summaryBlocks.push(textBlock(summary));
+  const summaryBlocks: Block[] = [textBlock(summary)];
   const goal = clean(r.goal);
   if (goal) summaryBlocks.push(textBlock(goal));
   const pages: Page[] = [{ title: 'Summary', blocks: summaryBlocks }];
   pages.push({ title: 'Phases', blocks: [{ type: 'table', header: ['Phase', 'Dates', 'Deliverables'], rows: phases.map((p) => [p.name, p.dates, p.deliverables.join('; ')]) }] });
   if (risks.length) pages.push({ title: 'Risks', blocks: [{ type: 'table', header: ['Risk', 'How it is handled'], rows: risks }] });
   if (next.length) pages.push({ title: 'Next steps', blocks: [bullets(next)] });
-  return { ok: true, document: { kind: 'report', title: clean(r.title) || summary.slice(0, 60), theme, pages }, checks };
+  return { ok: true, document: { kind: 'report', title: clean(r.title) || summary.slice(0, 60), theme, pages, ...(owner ? { subtitle: `Owner: ${owner}` } : {}) }, checks };
 }
 

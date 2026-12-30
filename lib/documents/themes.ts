@@ -13,7 +13,7 @@ export interface Theme {
   fonts: { heading: string; body: string; mono: string };
   colors: { page: string; ink: string; muted: string; accent: string; surface: string; onAccent: string; rule: string };
   /** Point sizes. `min` is the smallest text any format may use. */
-  scale: { display: number; title: number; heading: number; body: number; caption: number; min: number };
+  scale: { display: number; title: number; heading: number; body: number; caption: number; min: number; sub?: number };
   /** Inches. */
   margin: number;
   /** How a table header and a card are drawn: filled, ruled, or plain. */
