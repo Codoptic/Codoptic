@@ -13,6 +13,7 @@ import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canva
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { ExportMenu } from '../export/ExportMenu';
 import { HandToCode } from '../export/HandToCode';
+import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
 import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
@@ -40,6 +41,23 @@ export function CodesignEditor({ id }: { id: string }) {
   const [selected, setSelected] = useState<string[]>([]);
   const [exporting, setExporting] = useState(false);
   const [handing, setHanding] = useState(false);
+  const designId = design?.id;
+  // The words typed in the Design home's box go into the chat, unsent, once this design opens.
+  useEffect(() => {
+    if (!designId) return;
+    const key = OFFER_KEY(designId);
+    let text: string | null = null;
+    try {
+      text = sessionStorage.getItem(key);
+      sessionStorage.removeItem(key);
+    } catch {
+      text = null;
+    }
+    if (text) {
+      setDraftText({ text, nonce: Date.now() });
+      setPanel('chat');
+    }
+  }, [designId]);
   const [panHeld, setPanHeld] = useState(false);
   const [fitted, setFitted] = useState(false);
   const [elSel, setElSel] = useState<ElementSelection | null>(null);
