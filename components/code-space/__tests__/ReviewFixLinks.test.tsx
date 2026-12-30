@@ -39,4 +39,14 @@ describe('the conversation links to its fix runs', () => {
     expect(document.body.textContent).toContain('Fix for Uncommitted changes is running');
     expect(document.body.textContent).not.toContain('Other');
   });
+
+  it('drops the links of one conversation when the page shows another', async () => {
+    markConversationReviewed('conv-1');
+    await act(async () => { root.render(<ReviewFixLinks sessionId="conv-1" refreshKey={undefined} />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(document.body.textContent).toContain('Fix for Uncommitted changes is running');
+    await act(async () => { root.render(<ReviewFixLinks sessionId="conv-2" refreshKey={undefined} />); });
+    await act(async () => { await Promise.resolve(); });
+    expect(document.body.textContent).not.toContain('Fix for Uncommitted changes');
+  });
 });
