@@ -39,9 +39,9 @@ const byName = (name: string): TicTool => {
 };
 
 describe('the plan the person reads', () => {
-  it('offers exactly two choices, Tidy up and Change something', async () => {
+  it('offers exactly two choices, Tidy up Downloads (the folder the button names) and Change something', async () => {
     const outcome = await byName('tidy_plan').run({ folder: 'Downloads' }, ctx);
-    expect(outcome.choices).toEqual({ options: ['Tidy up', 'Change something'], multi: false });
+    expect(outcome.choices).toEqual({ options: ['Tidy up Downloads', 'Change something'], multi: false });
   });
 
   it('shows no plan number and no words meant for the model, and Tidy up applies the plan just made', async () => {

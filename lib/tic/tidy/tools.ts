@@ -7,12 +7,13 @@ import path from 'node:path';
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import { object, text, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
 import { applyPlan, undoRun, UNDO_DAYS } from './apply';
-import { lastPlanId, loadPlan, readMeta, runOfPlan, savePlan, setLastPlan } from './journal';
+import { listPlanForFolder, loadPlan, readMeta, runOfPlan, savePlan } from './journal';
 import { planDetail, type Plan } from './plan';
 import { planFolder } from './planFolder';
 import { PUT_BACK_CHOICES, tidyCardText } from './card';
 import { createKeepTidy, stopKeepTidy } from './keepTidy';
 import { resolveFolder } from './scan';
+import { ALREADY_DONE, buttonFor, nameOfPlan, pickPlan } from './pendingPlans';
 
 export interface TidyDeps {
   /** The home folder: refused as a whole, and the base for plain names such as Downloads. */
@@ -23,8 +24,6 @@ export interface TidyDeps {
 const failed = (message: string): ToolOutcome => ({ text: message, failed: true, private: true });
 const problem = (error: unknown): ToolOutcome => failed(error instanceof Error ? error.message : 'The tidy-up failed.');
 const prop = (description: string) => ({ type: 'string', description });
-/** The plan named, or the plan just made when none is named. */
-const planIdOf = async (input: Record<string, unknown>): Promise<string> => text(input.plan, 16) || (await lastPlanId()) || '';
 
 /** The short plan the person reads before the yes: counts and the first examples of each group. */
 function previewOf(plan: Plan): string {
@@ -59,12 +58,14 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
         const duplicatesTo = input.duplicates === 'trash' ? 'trash' : 'folder';
         const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth, duplicatesTo, confirmProject: input.confirm_project === true });
         await savePlan(made);
-        // The plan number is kept here, not in the text: "Tidy up" applies the latest plan, so no number reaches the person or the model.
-        await setLastPlan(made.id);
+        // The plan is listed for its folder, not by number: its button names the folder, so no plan number reaches the person or the model.
+        const replaced = await listPlanForFolder(made.id, made.root, now());
+        const name = await nameOfPlan(made.id, home);
+        const note = replaced.length ? `This replaces the earlier plan for ${name}, so its Tidy up button now does this plan.\n` : '';
         return {
-          text: previewOf(made),
+          text: note + previewOf(made),
           private: true,
-          choices: { options: ['Tidy up', 'Change something'], multi: false },
+          choices: { options: [buttonFor(name), 'Change something'], multi: false },
         };
       } catch (error) {
         return problem(error);
@@ -74,34 +75,42 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
 
   const applySpec: ToolSpec = {
     name: 'tidy_apply',
-    description: 'Apply a tidy plan the person said yes to, by its id. Moves and renames only. Files that changed since the plan are left as they are and named.',
-    inputSchema: object({ plan: prop('Optional. A plan id to apply. Leave out for the plan just made.') }),
+    description: 'Apply the tidy plan the person said yes to. Pass the folder as the button names it, such as "Downloads" for "Tidy up Downloads". Leave the folder out only when one plan waits. Moves and renames only; files that changed since the plan are left as they are and named.',
+    inputSchema: object({ folder: prop('The folder as the Tidy up button names it, such as Downloads. Leave out only when one plan waits.') }),
   };
   const apply: TicTool = {
     spec: applySpec,
-    describe: (input) => ({ kind: 'move', target: text(input.plan), preview: 'Apply the tidy plan.' }),
+    describe: (input) => ({ kind: 'move', target: text(input.folder), preview: 'Apply the tidy plan.' }),
     async assess(input): Promise<ToolAction> {
-      const found = await loadPlan(await planIdOf(input));
-      if (!found) return { kind: 'move', preview: 'No tidy plan with that id.' };
+      const picked = await pickPlan(input, home);
+      if (!picked.ok) return { kind: 'move', preview: picked.text };
+      const found = await loadPlan(picked.planId);
+      if (!found) return { kind: 'move', preview: 'No tidy plan waits for that folder.' };
       return { kind: 'move', target: found.root, preview: previewOf(found) };
     },
     async detail(input) {
-      const found = await loadPlan(await planIdOf(input));
+      const picked = await pickPlan(input, home);
+      const found = picked.ok ? await loadPlan(picked.planId) : undefined;
       return found ? planDetail(found, 60) : undefined;
     },
     async run(input) {
-      const id = await planIdOf(input);
+      const picked = await pickPlan(input, home);
+      // Asking which plan, or saying it is done or missing, moves nothing.
+      if (!picked.ok) return { text: picked.text, ...(picked.options ? { choices: { options: picked.options, multi: false } } : {}), private: true };
+      const id = picked.planId;
       const found = await loadPlan(id);
       if (!found) return failed('No tidy plan to apply. Plan the folder again.');
       // A second "Tidy up" for a plan already applied does nothing: no new run, no move.
       const earlier = await runOfPlan(id);
-      if (earlier && (await readMeta(earlier))?.status !== 'applying') return { text: 'That tidy-up is already done, so nothing was moved.', private: true };
+      if (earlier && (await readMeta(earlier))?.status !== 'applying') return { text: ALREADY_DONE, private: true };
       try {
         const report = await applyPlan(id, { now: now() });
         const trashed = [...found.duplicates].filter((move) => move.toAbsolute).length;
         const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped, trashed: trashed - report.trashFellBack, trashFellBack: report.trashFellBack });
         return { text, choices: { ...PUT_BACK_CHOICES, options: [...PUT_BACK_CHOICES.options] }, private: true };
       } catch (error) {
+        // Two presses at once: the one that lost finds the plan already applied, and says so.
+        if (await runOfPlan(id)) return { text: ALREADY_DONE, private: true };
         return problem(error);
       }
     },

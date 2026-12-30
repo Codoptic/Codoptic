@@ -4,6 +4,7 @@
  * Everything is under the Codoptic state folder (CODOPTIC_STATE_DIR moves it for tests).
  */
 import { randomBytes } from 'node:crypto';
+import { inTurn } from '../store';
 import { appendFile, mkdir, open, readdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -138,20 +139,56 @@ export async function readEntries(runId: string): Promise<JournalEntry[]> {
   return entries;
 }
 
-/** The plan most recently made: "Tidy up" applies it, so the plan number never needs to be shown to the person. */
-export async function setLastPlan(planId: string): Promise<void> {
-  await writeWhole(path.join(tidyDir(), 'last-plan.json'), JSON.stringify({ planId }));
+/** One plan the person was shown, with the folder it is for. Plans from a keep-tidy watch are not listed here. */
+export interface IndexedPlan {
+  planId: string;
+  root: string;
+  madeAt: number;
 }
 
-export async function lastPlanId(): Promise<string | undefined> {
-  const text = await readFile(path.join(tidyDir(), 'last-plan.json'), 'utf8').catch(() => undefined);
-  if (text === undefined) return undefined;
+const INDEX_KEEP = 50;
+const INDEX_LOCK = 'tidy.plan-index';
+const indexFile = () => path.join(tidyDir(), 'plan-index.json');
+
+async function readIndex(): Promise<IndexedPlan[]> {
+  const text = await readFile(indexFile(), 'utf8').catch(() => undefined);
+  if (text === undefined) return [];
   try {
-    const { planId } = JSON.parse(text) as { planId?: unknown };
-    return typeof planId === 'string' && PLAN_ID.test(planId) ? planId : undefined;
+    const parsed = JSON.parse(text) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is IndexedPlan => typeof item?.planId === 'string' && PLAN_ID.test(item.planId) && typeof item.root === 'string' && typeof item.madeAt === 'number');
   } catch {
-    return undefined;
+    return [];
   }
+}
+
+/**
+ * Lists a plan for its folder. A plan for the same folder that no run has applied yet is replaced, and returned, so the caller can
+ * say so. Plans already applied stay listed as history, so a second Tidy up can say it is done.
+ */
+export function listPlanForFolder(planId: string, root: string, madeAt: number): Promise<IndexedPlan[]> {
+  return inTurn(INDEX_LOCK, async () => {
+    const replaced: IndexedPlan[] = [];
+    const kept: IndexedPlan[] = [];
+    for (const entry of await readIndex()) {
+      if (entry.root === root && !(await runOfPlan(entry.planId))) replaced.push(entry);
+      else kept.push(entry);
+    }
+    kept.push({ planId, root, madeAt });
+    await writeWhole(indexFile(), JSON.stringify(kept.slice(-INDEX_KEEP)));
+    return replaced;
+  });
+}
+
+/** Every plan listed, with whether a run has applied it. */
+export async function indexedPlans(): Promise<{ entry: IndexedPlan; applied: boolean }[]> {
+  return Promise.all((await readIndex()).map(async (entry) => ({ entry, applied: (await runOfPlan(entry.planId)) !== undefined })));
+}
+
+/** The plan most recently made that no run has applied, or undefined. Tests and the one-plan case use it; the buttons name a folder. */
+export async function lastPlanId(): Promise<string | undefined> {
+  const waiting = (await indexedPlans()).filter((item) => !item.applied).sort((a, b) => b.entry.madeAt - a.entry.madeAt);
+  return waiting[0]?.entry.planId;
 }
 
 /** The run most recently started, which is what "undo that" means when no run is named. */
