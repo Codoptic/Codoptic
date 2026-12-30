@@ -6,6 +6,7 @@
  */
 import type { Board, BoardBoxes, BoardKind, ChangeRequest, ChangeResult, Design, DesignElement, DesignNode, DesignOp, Token } from '../types';
 import { checkDesign } from '../checks';
+import { markerIn } from '../checks/content';
 import { fixPictures } from './pictures-fix';
 import { applyDefaults } from './defaults';
 
@@ -146,6 +147,8 @@ function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput 
   const w = Number(input.width);
   const h = Number(input.height);
   if (!(w > 0 && h > 0 && w <= 10000 && h <= 10000)) return { text: 'The width and height must be numbers between 1 and 10000. Write the board again with real sizes.', isError: true };
+  const marker = markerIn(text(input.html));
+  if (marker) return { text: `The board has "${marker}" in it. Boards never carry brackets, template tags or placeholder words. Leave out the element that needs that fact, or write plain sample words and set data-sample on the element. Write the board again.`, isError: true };
   const parsed = port.parseBoardHtml(text(input.html));
   if (!parsed.ok) return { text: `The HTML could not be read: ${parsed.error}. Write the board again as plain HTML with elements, and no scripts.`, isError: true };
   const pictureNotes = [...fixPictures(parsed.root, d.assets), ...applyDefaults(parsed.root, d.tokens)];
@@ -166,6 +169,8 @@ function changeElements(input: Record<string, unknown>, port: ToolPort): ToolOut
   if (!board) return notFoundBoard(d, boardRef);
   const changes = Array.isArray(input.changes) ? (input.changes as Array<Record<string, unknown>>) : [];
   if (changes.length === 0) return { text: 'No changes were given. Send a list with an id and what to change on it.', isError: true };
+  const stray = changes.map((c) => markerIn(text(c.text))).find((m) => m);
+  if (stray) return { text: `A change has "${stray}" in its words. Boards never carry brackets, template tags or placeholder words. Use the real words, or plain sample words and set data-sample. Send the change again.`, isError: true };
   if (changes.length > MAX_CHANGES) return { text: `Send at most ${MAX_CHANGES} changes at a time; send the rest in another call.`, isError: true };
 
   const ops: DesignOp[] = [];

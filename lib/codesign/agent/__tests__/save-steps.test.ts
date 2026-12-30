@@ -126,4 +126,19 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
     const said = events.find((e) => e.type === 'tool' && e.name === 'write_board');
     expect(said && 'summary' in said ? said.summary : '').toContain(added[0]!.id);
   });
+
+  it('refuses a board that carries a bracketed placeholder, and adds nothing', async () => {
+    const id = await savedApp();
+    const before = (await readDesign(id))!;
+    const stream = playing([
+      { calls: [call('c1', 'write_board', { name: 'Price', kind: 'document', width: 600, height: 800, html: '<p>Price [PLACEHOLDER: monthly]</p>' })] },
+      { text: 'Done.' },
+    ]);
+    const events: AgentEvent[] = [];
+    await runAgentTurn(id, { message: 'a price page' }, (e) => events.push(e), undefined, stream);
+    const after = (await readDesign(id))!;
+    expect(after.boards.length).toBe(before.boards.length);
+    const tool = events.find((e) => e.type === 'tool' && e.name === 'write_board');
+    expect(tool && 'ok' in tool ? tool.ok : true).toBe(false);
+  });
 });
