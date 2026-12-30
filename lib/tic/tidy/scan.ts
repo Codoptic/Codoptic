@@ -2,14 +2,22 @@
  * Looks at one folder the person named, at its top level only. It never follows a link, never reads inside a file, and
  * leaves hidden files, folders, apps, project folders and cloud placeholders that are not downloaded where they are.
  */
-import { lstat, readdir } from 'node:fs/promises';
+import { lstat, readdir, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type { Scanned, Skipped } from './plan';
 
 const ALIASES: Record<string, string> = { downloads: 'Downloads', desktop: 'Desktop', documents: 'Documents' };
 /** Folders Tic never tidies, even inside a person's own folder tree. */
-const SYSTEM_ROOTS = ['/System', '/Library', '/Applications', '/usr', '/bin', '/sbin', '/etc', '/private/etc', '/cores', '/Users'];
+const SYSTEM_ROOTS = ['/system', '/library', '/applications', '/usr', '/bin', '/sbin', '/etc', '/private/etc', '/cores'];
+/** Folders macOS treats as one item (apps, photo libraries, projects in apps): never opened, moved or sorted inside. */
+export const PACKAGE_EXT = /\.(app|photoslibrary|photolibrary|band|fcpbundle|imovielibrary|musiclibrary|tvlibrary|logicx|pages|numbers|key|framework|bundle|xcodeproj|xcworkspace|playground|lrdata|lrcat|rtfd|sparseimage|dmg|pkg)$/i;
+/** Files that mark a folder as a project: a folder with one of these is left alone unless the person names it again. */
+export const PROJECT_FILES = ['package.json', 'pyproject.toml', 'setup.py', 'Cargo.toml', 'go.mod', 'Gemfile', 'pom.xml', 'build.gradle', 'Makefile', 'Package.swift', 'requirements.txt', 'composer.json', 'tsconfig.json', 'Podfile', 'CMakeLists.txt', 'Dockerfile'];
+export interface GuardOptions {
+  /** The person named this folder again after being told it holds project files. */
+  projectConfirmed?: boolean;
+}
 
 /** The folder the person named, as a full path. Plain names such as Downloads mean the person's own folder. */
 export function resolveFolder(input: string, home = os.homedir()): { root: string } | { error: string } {
@@ -25,22 +33,37 @@ export function resolveFolder(input: string, home = os.homedir()): { root: strin
 
 const exists = (file: string) => lstat(file).then(() => true, () => false);
 
-/** Why Tic will not tidy this folder, in the person's words; undefined when it may. */
-export async function guardFolder(root: string, home = os.homedir()): Promise<string | undefined> {
-  const resolved = path.resolve(root);
-  const homeRoot = path.resolve(home);
-  if (resolved === '/' || resolved === homeRoot) return 'Tic does not tidy your whole home folder or the top of the disk. Name a folder inside it, such as Downloads.';
-  const homeLibrary = path.join(homeRoot, 'Library');
-  const inside = (base: string) => resolved === base || resolved.startsWith(`${base}/`);
-  if (SYSTEM_ROOTS.some(inside) || inside(homeLibrary)) return 'That is a system folder, so Tic leaves it alone.';
-  const underHome = resolved.startsWith(`${homeRoot}/`) ? resolved.slice(homeRoot.length + 1).split('/') : [path.basename(resolved)];
-  if (underHome.some((part) => part.startsWith('.'))) return 'That is a hidden folder, so Tic leaves it alone.';
-  if (resolved.endsWith('.app')) return 'That is an app, so Tic leaves it alone.';
-  const info = await lstat(resolved).catch(() => null);
+/** Why Tic will not tidy this folder, in the person's words; undefined when it may. Works on the real path, so links and letter case do not get past it. */
+export async function guardFolder(root: string, home = os.homedir(), options: GuardOptions = {}): Promise<string | undefined> {
+  const lexical = path.resolve(root);
+  const info = await lstat(lexical).catch(() => null);
   if (!info) return 'There is no folder with that name.';
   if (info.isSymbolicLink()) return 'That is a link, so Tic does not follow it.';
   if (!info.isDirectory()) return 'That is a file, not a folder.';
-  if (await exists(path.join(resolved, '.git'))) return 'That is a project folder with Git, so Tic leaves it alone.';
+  const resolved = (await realpath(lexical).catch(() => lexical)).replace(/\/+$/, '') || '/';
+  const homeReal = (await realpath(path.resolve(home)).catch(() => path.resolve(home))).replace(/\/+$/, '');
+  const low = resolved.toLowerCase();
+  const homeLow = homeReal.toLowerCase();
+  if (resolved === '/' || low === homeLow) return 'Tic does not tidy your whole home folder or the top of the disk. Name a folder inside it, such as Downloads.';
+  const inside = (base: string) => low === base || low.startsWith(`${base}/`);
+  // Another person's home folder is left alone too; the person's own home is only ever tidied below it.
+  const otherHome = low.startsWith('/users/') && !low.startsWith(`${homeLow}/`);
+  if (SYSTEM_ROOTS.some(inside) || inside(`${homeLow}/library`) || otherHome) return 'That is a system folder, so Tic leaves it alone.';
+  if (low.startsWith(`${homeLow}/`)) {
+    const parts = resolved.slice(homeReal.length + 1).split('/');
+    if (parts.some((part) => part.startsWith('.'))) return 'That is a hidden folder, so Tic leaves it alone.';
+  }
+  if (PACKAGE_EXT.test(path.basename(resolved))) return 'That is an app or a library package, so Tic leaves it alone.';
+  // A folder inside a Git project is left alone, however deep the project's own .git is above it.
+  for (let dir = resolved; ; dir = path.dirname(dir)) {
+    if (await exists(path.join(dir, '.git'))) return 'That is inside a project with Git, so Tic leaves it alone.';
+    if (dir === path.dirname(dir)) break;
+  }
+  if (!options.projectConfirmed) {
+    for (const file of PROJECT_FILES) {
+      if (await exists(path.join(resolved, file))) return `That folder holds project files (${file}), so Tic leaves it alone. If you still want it tidied, say so and name the folder again.`;
+    }
+  }
   return undefined;
 }
 
@@ -62,7 +85,7 @@ export async function scanFolder(root: string): Promise<{ files: Scanned[]; skip
     if (info.isSymbolicLink()) {
       skipped.push({ name, why: 'A link, not followed, so left alone.' });
     } else if (info.isDirectory()) {
-      if (name.endsWith('.app')) skipped.push({ name, why: 'An app, left alone.' });
+      if (PACKAGE_EXT.test(name)) skipped.push({ name, why: 'An app or a library package, left alone.' });
       else folders.push({ name, path: full });
     } else if (info.isFile()) {
       // A file that is listed but has no blocks on disk is a cloud placeholder: moving it would download nothing, so it stays.

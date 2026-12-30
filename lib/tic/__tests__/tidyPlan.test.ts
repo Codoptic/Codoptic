@@ -124,7 +124,7 @@ describe('scanning a folder', () => {
     expect(await guardFolder('/System/Library', home)).toMatch(/system/);
     expect(await guardFolder(path.join(home, 'Library'), home)).toMatch(/system/);
     expect(await guardFolder(path.join(home, '.codoptic'), home)).toMatch(/hidden/);
-    expect(await guardFolder(path.join(home, 'Repo'), home)).toMatch(/project folder with Git/);
+    expect(await guardFolder(path.join(home, 'Repo'), home)).toMatch(/inside a project with Git/);
     expect(await guardFolder(path.join(home, 'Missing'), home)).toMatch(/no folder/);
   });
 

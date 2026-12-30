@@ -42,6 +42,7 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       leave_out: { type: 'array', items: { type: 'string' }, description: 'Optional. Groups to leave as they are, such as "Photos".' },
       depth: { type: 'integer', minimum: 0, maximum: 3, description: 'Optional. How many folders deep to sort files inside subfolders that stay put. 0 by default.' },
       duplicates: { type: 'string', enum: ['folder', 'trash'], description: 'Optional. Where exact duplicates go: "folder" (the default, a _Duplicates folder) or "trash" (the Mac Trash, never emptied here).' },
+      confirm_project: { type: 'boolean', description: 'Optional. Only after Tic said the folder holds project files and the person named it again: true to tidy it anyway.' },
     }, ['folder']),
   };
   const plan: TicTool = {
@@ -54,7 +55,7 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
         const leaveOut = Array.isArray(input.leave_out) ? input.leave_out.map((item) => text(item, 40)).filter(Boolean) : text(input.leave_out, 40) ? [text(input.leave_out, 40)] : [];
         const depth = Math.min(3, Math.max(0, Math.floor(Number(input.depth) || 0)));
         const duplicatesTo = input.duplicates === 'trash' ? 'trash' : 'folder';
-        const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth, duplicatesTo });
+        const { plan: made } = await planFolder(resolved.root, { now: now(), home, hash: true, leaveOut, depth, duplicatesTo, confirmProject: input.confirm_project === true });
         await savePlan(made);
         return { text: `${made.summary}\n\nPlan ${made.id}. Show it to the person; apply it with tidy_apply only after a yes.`, private: true };
       } catch (error) {

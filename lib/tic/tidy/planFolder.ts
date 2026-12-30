@@ -14,6 +14,8 @@ import { folderVerdict, nestedFiles, walkSubtree } from './folders';
 
 export interface PlanFolderOptions {
   now?: number;
+  /** The person named a folder that holds project files again, after being told. */
+  confirmProject?: boolean;
   /** The home folder, which is refused as a whole. Defaults to the person's home folder. */
   home?: string;
   /** Whether to look for exact duplicates by content. Off, only sizes are compared, so no duplicates are found. */
@@ -66,7 +68,7 @@ async function hashSameSize(files: Scanned[]): Promise<Map<string, string>> {
 /** The plan for one folder. Throws, with the reason in plain words, when the folder must not be tidied. */
 export async function planFolder(root: string, options: PlanFolderOptions = {}): Promise<{ plan: Plan }> {
   const now = options.now ?? Date.now();
-  const refusal = await guardFolder(root, options.home);
+  const refusal = await guardFolder(root, options.home, { projectConfirmed: options.confirmProject === true });
   if (refusal) throw new Error(refusal);
   const scanned = await scanFolder(root);
   const ignored = new Set(options.ignore ?? []);
