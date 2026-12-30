@@ -38,10 +38,15 @@ export function parseMarkdown(source: string): Root {
         children.push({ type: 'paragraph', children: [{ type: 'text', value: part.text }] });
         continue;
       }
-      if (PILED_UP.test(part.text)) throw new Error('Nested too deeply.');
-      const tree = parser.parse(part.text);
-      keepIntrawordStarsLiteral(tree, part.text);
-      children.push(...normalise(tree, part.text).children);
+      // Only the block too deep to read is shown as its words; the rest of the message keeps its formatting.
+      try {
+        if (PILED_UP.test(part.text)) throw new Error('Nested too deeply.');
+        const tree = parser.parse(part.text);
+        keepIntrawordStarsLiteral(tree, part.text);
+        children.push(...normalise(tree, part.text).children);
+      } catch {
+        children.push({ type: 'paragraph', children: [{ type: 'text', value: part.text }] });
+      }
     }
     const root: Root = { type: 'root', children };
     transformHtml(root, false);
@@ -174,6 +179,29 @@ const tableLines: Tables = (table) => {
 export function phoneText(source: string): string {
   const clean = redactSecretText(source);
   return redactSecretText(plainBlocks(parseMarkdown(clean).children, tableLines) || clean);
+}
+
+/** Text cut into pieces of at most `limit` UTF-16 units, never between the two halves of a character such as an emoji. */
+export function chunkByCharacters(text: string, limit: number): string[] {
+  const pieces: string[] = [];
+  let current = '';
+  for (const character of text) {
+    if (current.length + character.length > limit) {
+      pieces.push(current);
+      current = '';
+    }
+    current += character;
+  }
+  if (current || !pieces.length) pieces.push(current);
+  return pieces;
+}
+
+/**
+ * Puts a zero-width space before each *, _, ~ or backtick that a chat app could read as formatting: one at a word edge, not
+ * one between two letters or digits. Used on words only, never on code, links or addresses, which people copy.
+ */
+export function escapeMarks(text: string): string {
+  return text.replace(/[*_~`]/g, (mark, index: number) => (/\w/.test(text[index - 1] ?? '') && /\w/.test(text[index + 1] ?? '') ? mark : `\u200B${mark}`));
 }
 
 /** Cut to `most` characters at a word boundary, with an ellipsis. Run it only on text that is already redacted. */
