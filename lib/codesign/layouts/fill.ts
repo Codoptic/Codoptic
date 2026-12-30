@@ -238,7 +238,7 @@ function wordsOf(node: DesignNode, id: string): string | undefined {
     else for (const child of n.children) collect(child);
   };
   collect(hit);
-  return parts.join(' ');
+  return parts.join(' ').replace(/\u00a0/g, ' ');
 }
 
 /** The slot whose given words are these words, or the longest given words the element contains. Builders may give an element any id, so the words decide. */

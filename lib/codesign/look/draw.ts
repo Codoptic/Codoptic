@@ -150,6 +150,8 @@ export const MEASURE_IN_PAGE = `(() => {
     for (const rr of range.getClientRects()) if (rr.height > 0) tops.add(Math.round(rr.top));
     // A word whose letters land on two lines is broken mid-word ("Openin" / "g hours"). A whole word moved to the next line stays on one.
     const broken = [];
+    // Each word's line (its top edge), so the words on the last line can be counted.
+    const wordTops = [];
     for (const node of e.childNodes) {
       if (node.nodeType !== 3) continue;
       for (const m of node.data.matchAll(/\\S+/g)) {
@@ -158,9 +160,27 @@ export const MEASURE_IN_PAGE = `(() => {
         wr.setEnd(node, m.index + m[0].length);
         const tops = [];
         for (const q of wr.getClientRects()) if (q.height > 0) tops.push(q.top);
+        if (tops.length) wordTops.push({ word: m[0], top: Math.min(...tops) });
         if (tops.length && Math.max(...tops) - Math.min(...tops) > size * 0.5) broken.push(m[0]);
       }
     }
+    // The nearest card behind the words (an ancestor with its own background, below the board root), and how far the words run past its edge.
+    const lines = [];
+    for (const n of e.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) if (r.width >= 1 && r.height >= 1) lines.push(r);
+    }
+    let card = e.parentElement;
+    while (card && card !== main && !(card.hasAttribute('data-cid') && card.parentElement !== main && getComputedStyle(card).backgroundColor !== 'rgba(0, 0, 0, 0)')) card = card.parentElement;
+    let spill = 0;
+    if (card && card !== main && lines.length) {
+      const cr = card.getBoundingClientRect();
+      for (const r of lines) spill = Math.max(spill, r.bottom - cr.bottom, cr.top - r.top, r.right - cr.right, cr.left - r.left);
+    }
+    const lastTop = wordTops.length ? Math.max(...wordTops.map((w) => w.top)) : 0;
+    const lastWords = wordTops.filter((w) => Math.abs(w.top - lastTop) < 2).length;
     out[e.dataset.cid] = {
       x: r.left - origin.left,
       y: r.top - origin.top,
@@ -170,6 +190,9 @@ export const MEASURE_IN_PAGE = `(() => {
       scrollH: e.scrollHeight,
       lines: tops.size,
       broken,
+      lastWords,
+      card: card && card !== main && card.hasAttribute('data-cid') ? card.getAttribute('data-cid') : undefined,
+      spill: Math.round(Math.max(0, spill) * 10) / 10,
       font: drawnFamily(cs.fontFamily, size),
       size,
       colour: cs.color,

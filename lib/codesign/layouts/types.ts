@@ -9,7 +9,7 @@ export type Family = 'slide' | 'report' | 'poster' | 'social' | 'phone' | 'web' 
 export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'web-phone' | 'screen';
 
 /** One type scale per board family. Social has one per size, because a wide banner is not a story. */
-export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web';
+export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web' | 'web-phone';
 
 export interface SizeSpec {
   key: SizeKey;

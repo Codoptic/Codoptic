@@ -121,7 +121,7 @@ export const WEB_LAYOUTS: Layout[] = [
         pill(c, 'hero_cta'),
       ], isPhone(c) ? 18 : 28, { 'justify-content': 'center', 'align-items': 'flex-start', flex: '1 1 0', 'min-width': '0' });
       if (isPhone(c)) return band(c, [visual(c, 'hero-visual', picture, 300), text], { justify: 'flex-start', extra: { padding: `${px(24)} ${px(20)} ${px(40)}` } });
-      return band(c, [line('hero-body', [text, visual(c, 'hero-visual', picture, 560, 40)], 96, { 'align-items': 'center' })], { justify: 'center' });
+      return band(c, [line('hero-body', [text, visual(c, 'hero-visual', picture, 560, 30)], 96, { 'align-items': 'center' })], { justify: 'center' });
     },
   }),
 
