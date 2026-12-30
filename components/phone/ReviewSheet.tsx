@@ -1,7 +1,7 @@
 'use client';
 
 import { Square } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Dialog, IconButton } from '@/components/ui';
 import { SLOW_REPLY_MS } from '@/components/code-space/workspace/runStatus';
 import { Waiting, Words } from './parts';
@@ -87,6 +87,22 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
     else setProblem(null);
     await load();
   };
+  // Fix and Carry on start work on the Mac. A second tap before the first answer comes back must not start it twice.
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const sendOnce = async (body: Record<string, unknown>) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    try {
+      await send(body);
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
+    }
+  };
+  // The first tap on Delete only asks; the second, on the same spot, deletes (as on the Mac).
+  const [confirmDelete, setConfirmDelete] = useState(false);
   return (
     <Dialog title="Review" description={review ? `${review.title} · ${review.projectName}` : undefined} onClose={onClose} actions={review?.state === 'working' ? <IconButton icon={Square} label="Stop review" tip="Stop this review" tone="stop" onClick={() => void stop()} /> : undefined}>
       {problem && <p role="alert" className="text-danger">{problem}</p>}
@@ -103,7 +119,7 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
             </ul>
           )}
           {review.audit && (review.state === 'stopped' || review.state === 'failed') && (
-            <Button tone="go" filled onClick={() => void send({ resume: true })}>Carry on</Button>
+            <Button tone="go" filled busy={sending} onClick={() => void sendOnce({ resume: true })}>Carry on</Button>
           )}
           {shown.length > 0 && (
             <ul className="divide-y divide-ink-700 border-y border-ink-700">
@@ -160,7 +176,11 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
             </details>
           )}
           {review.state !== 'working' && (
-            <button type="button" onClick={() => void send({ delete: true })} className="min-h-11 text-sm text-danger">Delete this review</button>
+            confirmDelete ? (
+              <Button tone="stop" filled onClick={() => { setConfirmDelete(false); void send({ delete: true }); }}>Delete for good</Button>
+            ) : (
+              <button type="button" onClick={() => setConfirmDelete(true)} className="min-h-11 text-sm text-danger">Delete this review</button>
+            )
           )}
           {review.audit && review.state === 'done' && review.audit.gone.length > 0 && (
             <div className="text-sm text-ink-400"><p className="text-ink-300">Gone since the last audit</p>{review.audit.gone.map((item) => <p key={item.key}>{item.severity} · {item.title} · <span className="font-mono">{item.file}</span></p>)}</div>
@@ -172,7 +192,7 @@ export function ReviewSheet({ id, onClose }: { id: string; onClose: () => void }
             fixing ? (
               <p role="status" className="text-sm text-ink-400">Fixing the ticked findings. Its run is in Runs.</p>
             ) : (
-              <Button tone="go" filled disabled={toFix === 0} onClick={() => void send({ fix: true })}>
+              <Button tone="go" filled disabled={toFix === 0} busy={sending} onClick={() => void sendOnce({ fix: true })}>
                 {toFix === 0 ? 'Tick a finding to fix' : `Fix ${toFix} finding${toFix === 1 ? '' : 's'}`}
               </Button>
             )
