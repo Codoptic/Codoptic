@@ -25,8 +25,8 @@ import { blankAgent } from '../agents/agentFile';
 describe('the choices under a drafted agent', () => {
   it('offers agreeing to send only when the agent can send', () => {
     const quiet = blankAgent({ name: 'A', purpose: 'p', instructions: 'i' });
-    expect(draftChoices(quiet).options).toEqual(['Try it', 'Change something', 'Resume']);
+    expect(draftChoices(quiet).options).toEqual(['Try A', 'Change A', 'Turn on A']);
     const sending = blankAgent({ name: 'A', purpose: 'p', instructions: 'i', sendsTo: ['priya@example.com'], limits: { minutes: 15, steps: 30, sendsPerDay: 1 } });
-    expect(draftChoices(sending).options).toEqual(['Try it', 'Change something', 'Agree who it may email', 'Resume']);
+    expect(draftChoices(sending).options).toEqual(['Try A', 'Change A', 'Agree who A may email', 'Turn on A']);
   });
 });
