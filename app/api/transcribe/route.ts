@@ -1,4 +1,4 @@
-import { audioType, MAX_AUDIO_BYTES, transcribe } from '@/lib/agent/freerouter/transcribe';
+import { audioType, localSpeechMessage, MAX_AUDIO_BYTES, transcribe } from '@/lib/agent/freerouter/transcribe';
 import { readBodyLimited } from '@/lib/security/bodyLimit';
 
 export const runtime = 'nodejs';
@@ -14,6 +14,8 @@ export async function POST(req: Request): Promise<Response> {
     const { text, model } = await transcribe({ bytes: read.bytes, mime }, { signal: req.signal, timeoutMs: 45_000 });
     return Response.json({ text: text.trim(), model });
   } catch (error) {
+    const local = localSpeechMessage(error);
+    if (local) return Response.json({ error: local }, { status: 503 });
     const status = (error as { status?: number }).status;
     console.error('[transcribe] failed', status ?? '', error instanceof Error ? error.name : '');
     return Response.json(

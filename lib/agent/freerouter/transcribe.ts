@@ -2,6 +2,9 @@ import { getKeyPool, withKeyRotation } from '@/lib/agent/providers/keyPool';
 import { makeRetryError } from '@/lib/agent/providers/retry';
 import { freeRouterConfigured, transcribeWithGateway, type FreeRouterCallOptions } from './client';
 import { recordServiceUse } from '@/lib/analytics/record';
+import { readSpeechSettings } from '@/lib/speech/settings';
+import { transcribeOnMac } from '@/lib/speech/local';
+import { LocalSpeechError } from '@/lib/speech/worker';
 
 /** FreeRouter takes 4 MiB a request, form fields included. */
 export const MAX_AUDIO_BYTES = 4 * 1024 * 1024 - 64 * 1024;
@@ -21,6 +24,10 @@ export const audioFile = ({ bytes, mime }: Recording): [Blob, string] => [new Bl
 
 /** Speech to text: both of FreeRouter's transcription models, then Fish Audio with this machine's own keys. */
 export async function transcribe(recording: Recording, opts: FreeRouterCallOptions = {}): Promise<{ text: string; model: string }> {
+  // "On this Mac" never falls back to a cloud service: a failure is reported, and the person can switch in Settings.
+  if (readSpeechSettings().engine === 'mac') {
+    return { text: await transcribeOnMac(recording, { signal: opts.signal }), model: 'on-this-mac' };
+  }
   let last: unknown = null;
   if (freeRouterConfigured()) {
     for (const model of ['fish/transcribe-2-pro', 'elevenlabs/scribe_v2'] as const) {
@@ -54,4 +61,9 @@ export async function transcribe(recording: Recording, opts: FreeRouterCallOptio
   // The Fish route is counted here; the gateway route is counted by its own call.
   recordServiceUse({ kind: 'voice', provider: 'fish', model: 'transcribe-2-pro' });
   return { text, model: 'fish-audio:transcribe-2-pro' };
+}
+
+/** The message to show for a failed transcription on this Mac, or null for any other failure. */
+export function localSpeechMessage(error: unknown): string | null {
+  return error instanceof LocalSpeechError ? error.message : null;
 }
