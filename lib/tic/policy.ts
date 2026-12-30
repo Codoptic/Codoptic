@@ -52,6 +52,11 @@ export interface Action {
   sends?: 'search' | 'link' | 'words';
   /** One yes is for this once: the target is too broad to stand for later ones, as a button press on a whole site is. */
   once?: boolean;
+  /**
+   * The person set this tool to allow in its app. It lifts a send question the way an allow rule does, only in a clean conversation
+   * (not private, not untrusted, not handed over), and never for a buy, a move, a delete or a once action.
+   */
+  standing?: 'allow';
 }
 
 export interface ThreadFacts {
@@ -134,6 +139,8 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (effect === 'ask' && base.verdict === 'allow') return ask('You asked Tic to check this first.');
   // A purchase needs the person's yes every time, so no rule of theirs can lift it.
   if (effect === 'allow' && base.verdict === 'ask' && action.kind !== 'buy' && action.kind !== 'move' && !action.once && !thread.private && !thread.untrusted) return ALLOW;
+  // The person's own yes for this app tool: the same lift as an allow rule, but never in a hand-over.
+  if (action.standing === 'allow' && base.verdict === 'ask' && action.kind === 'send' && !action.once && !thread.handed && !thread.private && !thread.untrusted) return ALLOW;
   // An agreed grant lifts only a send question, and only for a named recipient on a clean conversation. Nothing else changes.
   if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   return base;
