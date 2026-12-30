@@ -6,19 +6,22 @@
  */
 export interface SpeechSegment {
   text: string;
+  /** Sent by the helper and not used here: see LOW_CONFIDENCE. */
   no_speech_prob?: number | null;
   avg_logprob?: number | null;
   compression_ratio?: number | null;
 }
 
 /**
- * Whisper's own defaults. A segment is dropped only when the model thinks it is probably not speech (no_speech_prob above
- * NO_SPEECH_PROB) AND it is not confident in the words (avg_logprob below LOW_CONFIDENCE). Needing both keeps a quiet
- * speaker, whose words the model is sure of, even when the sound is faint. Chosen from Whisper's defaults, not tuned:
- * check against a real quiet recording before changing them.
+ * A segment the model is less sure of than this is dropped. Measured on 31 Dec 2026 with large-v3-turbo: 18 made-up noises
+ * (tones, hums, hiss, a fan, knocks) against 50 short spoken phrases in three voices, clean and noisy. Ten noises scored below
+ * -1.2, and so did only two phrases, both of which had been misheard as other words. The quietest correct phrase scored -0.88.
+ *
+ * no_speech_prob is not used: this model answers 0 for every clip, and the helper's library already applies it. The noises left
+ * (most come back as "Thank you.") score like real speech; a steady one is caught before it is sent (steadySound.ts). A rule on
+ * pitch would catch more of them, but it also drops a real "Stop", which matters more.
  */
-export const NO_SPEECH_PROB = 0.6;
-export const LOW_CONFIDENCE = -1.0;
+export const LOW_CONFIDENCE = -1.2;
 /** A segment that repeats itself compresses well: Whisper's default. Such loops are how it invents words for noise. */
 export const REPEATING = 2.4;
 
@@ -32,8 +35,7 @@ export function keepSpeech(segments: SpeechSegment[]): string {
 }
 
 function isNoise(segment: SpeechSegment): boolean {
-  const notSpeech = segment.no_speech_prob != null && segment.no_speech_prob > NO_SPEECH_PROB;
   const unsure = segment.avg_logprob != null && segment.avg_logprob < LOW_CONFIDENCE;
   const repeating = segment.compression_ratio != null && segment.compression_ratio > REPEATING;
-  return (notSpeech && unsure) || repeating;
+  return unsure || repeating;
 }

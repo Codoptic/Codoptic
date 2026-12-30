@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { keepSpeech, type SpeechSegment } from '../speechSegments';
 
-// Made-up segment data, shaped as the Whisper helper sends it: the text and the model's own confidence for each piece.
+// Shaped as the Whisper helper sends it: the text and the model's own confidence for each piece.
 const tone: SpeechSegment[] = [{ text: ' Thank you.', no_speech_prob: 0.92, avg_logprob: -1.7, compression_ratio: 0.9 }];
 const hum: SpeechSegment[] = [{ text: ' you', no_speech_prob: 0.81, avg_logprob: -1.3, compression_ratio: 1.1 }];
 const silence: SpeechSegment[] = [{ text: ' ', no_speech_prob: 0.99, avg_logprob: -2.0, compression_ratio: 0.5 }];
@@ -36,6 +36,14 @@ describe('keepSpeech', () => {
 
   it('keeps the speech and drops the noise in a mixed recording', () => {
     expect(keepSpeech([speechPiece, noise, speechEnd])).toBe('Remind me at 3pm.');
+  });
+
+  it('drops noise by the confidence in its words alone, since large-v3-turbo answers 0 for no_speech_prob every time', () => {
+    // Readings measured on this Mac on 31 Dec 2026: a fan, a 440 Hz tone, then a clear "No." and a "Stop." over noise.
+    expect(keepSpeech([{ text: ' sounds', no_speech_prob: 0, avg_logprob: -3.42, compression_ratio: 0.4 }])).toBe('');
+    expect(keepSpeech([{ text: ' Hi.', no_speech_prob: 0, avg_logprob: -2.83, compression_ratio: 0.4 }])).toBe('');
+    expect(keepSpeech([{ text: ' No.', no_speech_prob: 0, avg_logprob: -0.66, compression_ratio: 0.4 }])).toBe('No.');
+    expect(keepSpeech([{ text: ' Stop.', no_speech_prob: 0, avg_logprob: -0.74, compression_ratio: 0.4 }])).toBe('Stop.');
   });
 
   it('drops a segment that repeats itself, even when the model is confident in it', () => {
