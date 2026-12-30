@@ -2,6 +2,7 @@
 import { fetchWithTimeout } from '@/lib/code-space/client/fetchWithTimeout';
 import type { DeliveryLine } from '@/lib/code-space/runtime/delivery/view';
 import type { DeliverySettings } from '@/lib/code-space/runtime/delivery/settings';
+import type { GithubStatus } from '@/lib/code-space/runtime/delivery/ghStatus';
 
 export type DeliveryOutcome<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -25,9 +26,14 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<DeliveryOut
   }
 }
 
-export async function readDelivery(): Promise<DeliveryOutcome<DeliveryProjectView[]>> {
-  const outcome = await call<{ projects: DeliveryProjectView[] }>('/api/code-space/delivery');
-  return outcome.ok ? { ok: true, value: outcome.value.projects } : outcome;
+export interface DeliveryView {
+  projects: DeliveryProjectView[];
+  /** Whether the GitHub CLI can be used. Checked before anything is switched on. */
+  github: GithubStatus;
+}
+
+export async function readDelivery(): Promise<DeliveryOutcome<DeliveryView>> {
+  return call<DeliveryView>('/api/code-space/delivery');
 }
 
 export async function saveDelivery(projectRoot: string, projectName: string, patch: Partial<DeliverySettings>): Promise<DeliveryOutcome<{ settings: DeliverySettings }>> {
