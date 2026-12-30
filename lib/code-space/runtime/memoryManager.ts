@@ -252,6 +252,14 @@ export function formatMemoryContext(context: MemoryContext): string {
 
 const OLD_MARK = '[OLD: not used for 30 days or more; check it still holds]';
 
+/** How the memory block of a thread begins: the first words of formatMemoryContext, in either form. */
+const MEMORY_BLOCK_STARTS = ['Project memories: ', 'Relevant project memories loaded from /memories'];
+
+/** True for the reload message that carries the project memory in a thread, so a newer copy can replace it. */
+export function isMemoryBlock(message: { harness?: string; content: string }): boolean {
+  return message.harness === 'reload' && MEMORY_BLOCK_STARTS.some((start) => message.content.startsWith(start));
+}
+
 /** The budget in one line, with a note when the memories are over it. */
 export function formatBudget(budget: { usedChars: number; budgetChars: number }): string {
   const over = budget.usedChars > budget.budgetChars ? ' Over budget: merge or trim memories.' : '';

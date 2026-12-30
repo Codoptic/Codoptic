@@ -47,7 +47,7 @@ import { defaultIsRetryable, providerFailureKind } from '@/lib/agent/providers/r
 import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
-import { formatMemoryContext, type MemoryContext } from './memoryManager';
+import { formatMemoryContext, isMemoryBlock, type MemoryContext } from './memoryManager';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
 import { refreshRunSkills } from './skillLoader';
@@ -279,6 +279,8 @@ const MAX_IMAGES_IN_THREAD = 3;
 
 export class CodeAgentLoop {
   readonly messages: ChatMessage[] = [];
+  /** The project memory text this run works from; re-placed after every compaction. */
+  private memoryBlock?: string;
   /** Prompt size the provider reported for the last request; a floor for the thread's measured size (audit H4). */
   private reportedPromptTokens?: number;
   /** A PreCompact hook has held one automatic compaction; the next one goes ahead whatever the hook says. */
@@ -771,6 +773,27 @@ export class CodeAgentLoop {
     });
   }
 
+  /**
+   * The project memory the run works from, kept as one reload message after the brief. A thread that already holds a copy
+   * (a continued conversation, or the thread after a compaction) gets this text in its place, so it is never in there twice.
+   */
+  setMemoryBlock(text: string): void {
+    this.memoryBlock = text;
+    this.placeMemoryBlock();
+  }
+
+  private placeMemoryBlock(): void {
+    if (this.memoryBlock === undefined) return;
+    const message: ChatMessage = { role: 'user', harness: 'reload', content: this.memoryBlock };
+    const stale = this.messages.findIndex((item) => isMemoryBlock(item));
+    if (stale >= 0) {
+      this.messages[stale] = message;
+      return;
+    }
+    const brief = this.messages.findIndex((item, index) => index > 0 && item.role === 'user' && !item.harness);
+    this.messages.splice(brief > 0 ? brief + 1 : 1, 0, message);
+  }
+
   /** Replace the thread with a previously exported one. */
   importThread(messages: ChatMessage[]): void {
     this.messages.length = 0;
@@ -1010,6 +1033,7 @@ export class CodeAgentLoop {
           if (nestedRules) this.messages.push({ role: 'user', harness: 'reload', content: nestedRules });
           if (mission) this.messages.push({ role: 'user', harness: 'reload', content: formatMissionBlock(mission, opts.mission?.limits) });
           this.messages.push(...tail);
+          this.placeMemoryBlock();
           if (ctx.todoBoard) this.messages.push({ role: 'user', harness: 'reload', content: ctx.todoBoard.format() });
           await ctx.emitRuntime('context.compacted', { messages: this.messages.length, summaryChars: summary.length });
           void runPostCompactHooks(ctx.userHooks, { root: ctx.root, runId: ctx.runId, source: focus !== undefined ? 'manual' : 'auto' }).catch(() => undefined);
@@ -2882,7 +2906,6 @@ export async function buildCodeSeedMessage(
     task: prompt,
     fileIndex: repositoryFiles.slice(0, budget.maxIndexEntries),
     mentionedSkeletons: mentioned,
-    memoryTree: memoryContext ? formatMemoryContext(memoryContext) : undefined,
   });
   // A repository too big to list gets a ranked outline in the first message, so the first turns are not spent exploring.
   // Its size is a small share of the window, and it sits in the stable prefix of the thread.
@@ -2915,7 +2938,8 @@ export async function buildCodeSeedMessage(
     'Definition of Done for this implementation run:',
     formatWorkflowDodMarkdown(),
     '',
-    memoryContext ? formatMemoryContext(memoryContext) : 'Project memories: not loaded.',
+    // The memory is kept as a message of its own after the brief (setMemoryBlock), so compaction cannot cut it.
+    memoryContext ? undefined : 'Project memories: not loaded.',
     '',
     contextLedgerSummary || 'Context ledger: not initialized.',
     '',
