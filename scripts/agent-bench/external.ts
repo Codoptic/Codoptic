@@ -5,18 +5,24 @@
  *   npx tsx scripts/agent-bench/external.ts a <agent> <task> <label>   # write SPEC.md
  *   npx tsx scripts/agent-bench/external.ts pool <task> <label>        # join every agent's spec, Codoptic's included
  *   npx tsx scripts/agent-bench/external.ts b <agent> <task> <label>   # rebuild from the pooled spec, then grade
+ *   npx tsx scripts/agent-bench/external.ts bench <agent> <label> [task,task]   # the outcome tasks of tasks.ts
  */
 import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { RE_BASE, RE_TASKS, copyProject, gradeB, prepareB, promptA, promptB, type ReTask } from './re-bench';
+import { changedFiles, createTaskFixture } from './fixture';
+import { TASKS, type BenchRun, type Grade } from './tasks';
 
 type Agent = 'claude' | 'codex' | 'opencode';
 const AGENTS: Agent[] = ['claude', 'codex', 'opencode'];
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const LIMIT_MS = 45 * 60_000;
 export const TEST_COMMANDS = ['node *', 'npm test*', 'npm run test*', 'npx vitest*'];
+/** The outcome tasks also need Python, the history and, for one, a build. */
+const BENCH_COMMANDS = [...TEST_COMMANDS, 'npm run *', 'python3 *', 'pytest*', 'git log*', 'git show*', 'git diff*', 'git status*', 'git blame*', 'rg *'];
+const BENCH_LIMIT_MS = 30 * 60_000;
 
 /** The shell's environment without any credential: each tool signs in its own way, and tests need none. */
 function cleanEnv(): Record<string, string> {
@@ -31,7 +37,7 @@ function localEnv(name: string): string {
 }
 
 /** OpenCode gets its own settings folder, so the user's stay untouched. The key is passed by name, never written. */
-function openCodeHome(): Record<string, string> {
+function openCodeHome(commands: string[]): Record<string, string> {
   const home = path.join(os.tmpdir(), 'codoptic-bench-opencode');
   mkdirSync(path.join(home, 'config', 'opencode'), { recursive: true });
   writeFileSync(
@@ -41,20 +47,20 @@ function openCodeHome(): Record<string, string> {
       model: 'freerouter/fr-code',
       share: 'disabled',
       autoupdate: false,
-      permission: { edit: 'allow', webfetch: 'deny', external_directory: 'deny', bash: { '*': 'deny', 'ls*': 'allow', 'cat *': 'allow', 'grep *': 'allow', ...Object.fromEntries(TEST_COMMANDS.map((command) => [command, 'allow'])) } },
+      permission: { edit: 'allow', webfetch: 'deny', external_directory: 'deny', bash: { '*': 'deny', 'ls*': 'allow', 'cat *': 'allow', 'grep *': 'allow', ...Object.fromEntries(commands.map((command) => [command, 'allow'])) } },
     }),
   );
   return { XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'data'), BENCH_BASE_URL: localEnv('FREE_ROUTER_BASE_URL'), BENCH_API_KEY: localEnv('FREE_ROUTER_API_KEY') };
 }
 
-function invocation(agent: Agent, prompt: string, dir: string): { command: string; args: string[]; env: Record<string, string> } {
+function invocation(agent: Agent, prompt: string, dir: string, commands: string[]): { command: string; args: string[]; env: Record<string, string> } {
   if (agent === 'claude') {
     return {
       command: 'claude',
       args: [
         '-p', prompt, '--model', 'claude-haiku-5-5', '--permission-mode', 'acceptEdits', '--setting-sources', '', '--strict-mcp-config',
         '--output-format', 'stream-json', '--verbose',
-        '--allowedTools', ...TEST_COMMANDS.map((command) => `Bash(${command.replace(/ ?\*$/, ':*')})`),
+        '--allowedTools', ...commands.map((command) => `Bash(${command.replace(/ ?\*$/, ':*')})`),
         '--disallowedTools', 'WebFetch', 'WebSearch',
       ],
       env: cleanEnv(),
@@ -63,18 +69,18 @@ function invocation(agent: Agent, prompt: string, dir: string): { command: strin
   if (agent === 'codex') {
     return { command: 'codex', args: ['exec', '-m', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ignore-user-config', '--ephemeral', '--json', '-C', dir, prompt], env: cleanEnv() };
   }
-  return { command: path.join(os.homedir(), '.npm-global/bin/opencode'), args: ['run', '--pure', '--format', 'json', '--dir', dir, prompt], env: { ...cleanEnv(), ...openCodeHome() } };
+  return { command: path.join(os.homedir(), '.npm-global/bin/opencode'), args: ['run', '--pure', '--format', 'json', '--dir', dir, prompt], env: { ...cleanEnv(), ...openCodeHome(commands) } };
 }
 
-async function run(agent: Agent, prompt: string, dir: string, transcript: string): Promise<{ seconds: number; exit: string; readOriginal: boolean }> {
-  const { command, args, env } = invocation(agent, prompt, dir);
+async function run(agent: Agent, prompt: string, dir: string, transcript: string, limitMs = LIMIT_MS, commands = TEST_COMMANDS): Promise<{ seconds: number; exit: string; readOriginal: boolean }> {
+  const { command, args, env } = invocation(agent, prompt, dir, commands);
   const started = Date.now();
   const log = createWriteStream(transcript);
   const exit = await new Promise<string>((resolve) => {
     const child = spawn(command, args, { cwd: dir, env: env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     child.stdout.pipe(log, { end: false });
     child.stderr.pipe(log, { end: false });
-    const timer = setTimeout(() => process.kill(-child.pid!, 'SIGKILL'), LIMIT_MS);
+    const timer = setTimeout(() => process.kill(-child.pid!, 'SIGKILL'), limitMs);
     child.on('error', (error) => resolve(`failed to start: ${error.message}`));
     child.on('close', (code, signal) => {
       clearTimeout(timer);
@@ -85,6 +91,59 @@ async function run(agent: Agent, prompt: string, dir: string, transcript: string
   // A copy is all an agent is meant to see: a mention of the real project in its transcript voids the result.
   const readOriginal = readFileSync(transcript, 'utf8').includes(path.join(os.homedir(), 'Downloads/projects') + path.sep);
   return { seconds: Math.round((Date.now() - started) / 1000), exit, readOriginal };
+}
+
+/** The agent's last words and the tools it used, from whichever event format it prints. */
+export function readTranscript(agent: Agent, log: string): { text: string; tools: string[] } {
+  let text = '';
+  const tools: string[] = [];
+  for (const line of log.split('\n')) {
+    if (!line.startsWith('{')) continue;
+    let event: any; // eslint-disable-line @typescript-eslint/no-explicit-any
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (agent === 'claude') {
+      for (const block of event.type === 'assistant' ? (event.message?.content ?? []) : []) {
+        if (block.type === 'tool_use') tools.push(String(block.name));
+      }
+      if (event.type === 'result' && typeof event.result === 'string') text = event.result;
+    } else if (agent === 'codex') {
+      const item = event.type === 'item.completed' ? event.item : undefined;
+      if (item?.type === 'agent_message') text = String(item.text ?? '');
+      else if (item && item.type !== 'reasoning') tools.push(String(item.type));
+    } else {
+      const part = event.part ?? event.properties?.part;
+      if (part?.type === 'text' && typeof part.text === 'string') text = part.text;
+      if (part?.type === 'tool') tools.push(String(part.tool));
+    }
+  }
+  return { text, tools };
+}
+
+async function bench(agent: Agent, label: string, only: string[]): Promise<void> {
+  const rows: Array<{ task: string; ok: boolean; detail: string; seconds: number; tools: number; exit: string }> = [];
+  const base = path.join(os.homedir(), 'Downloads', 'codoptic-agent-bench', 'h2h', label, agent);
+  for (const task of TASKS.filter((entry) => !only.length || only.includes(entry.id))) {
+    const dir = path.join(base, task.id);
+    createTaskFixture(task, dir);
+    const transcript = `${dir}.transcript.jsonl`;
+    const outcome = await run(agent, task.prompt, dir, transcript, BENCH_LIMIT_MS, BENCH_COMMANDS);
+    const { text, tools } = readTranscript(agent, readFileSync(transcript, 'utf8'));
+    const seen: BenchRun = { text, tools, changedFiles: changedFiles(dir), askedUser: tools.some((tool) => /ask|question/i.test(tool)) };
+    let grade: Grade;
+    try {
+      grade = task.grade(dir, seen);
+    } catch (error) {
+      grade = { ok: false, detail: `grader crashed: ${(error as Error).message.slice(0, 200)}` };
+    }
+    rows.push({ task: task.id, ...grade, seconds: outcome.seconds, tools: tools.length, exit: outcome.exit });
+    console.log(`${grade.ok ? 'PASS' : 'FAIL'} ${task.id} ${outcome.seconds}s tools=${tools.length} ${outcome.exit} :: ${grade.detail}`);
+    writeFileSync(`${base}.json`, JSON.stringify(rows, null, 2));
+  }
+  console.log(`${rows.filter((row) => row.ok).length}/${rows.length} passed`);
 }
 
 const taskById = (id: string): ReTask => {
@@ -104,6 +163,12 @@ async function main(): Promise<void> {
     mkdirSync(dir, { recursive: true });
     const outcome = await run(rest[0] as Agent, 'Create add.js exporting add(a, b), then a check.js that asserts add(1, 2) === 3 with node:assert, and run it with node. Reply with one line.', dir, `${dir}.transcript.jsonl`);
     console.log(JSON.stringify({ ...outcome, files: ['add.js', 'check.js'].filter((file) => existsSync(path.join(dir, file))) }));
+    return;
+  }
+  if (command === 'bench') {
+    const [agent, label, only] = rest as [Agent, string, string | undefined];
+    if (!AGENTS.includes(agent) || !label) throw new Error('usage: external.ts bench <claude|codex|opencode> <label> [task,task]');
+    await bench(agent, label, only?.split(',') ?? []);
     return;
   }
   if (command === 'pool') {
