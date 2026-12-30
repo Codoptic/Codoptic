@@ -13,6 +13,7 @@ import { pageBounds } from '../canvas/visible';
 import { fitRect, MAX_ZOOM, MIN_ZOOM, zoomAt, zoomTo, type View } from '../canvas/viewport';
 import { Canvas, type Boxes, type ElementSelection } from './Canvas';
 import { ExportMenu } from '../export/ExportMenu';
+import { PhoneMoreMenu } from './PhoneMoreMenu';
 import { HandToCode } from '../export/HandToCode';
 import { OFFER_KEY } from '../home/homeClient';
 import { SidePanel } from './SidePanel';
@@ -291,6 +292,7 @@ export function CodesignEditor({ id }: { id: string }) {
           </Tooltip>
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
+          <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${PHONE_HIDDEN.has(item.id) ? 'hidden md:inline' : ''}`} aria-live="polite">{item.text}</span>
@@ -325,7 +327,7 @@ export function CodesignEditor({ id }: { id: string }) {
           ))}
         </div>
       </div>
-      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name }))} open={exporting} onOpenChange={setExporting} /> : null}
+      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
       {chosen.length > 0 ? (
         <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
@@ -398,7 +400,7 @@ export function CodesignEditor({ id }: { id: string }) {
       </div>
       <footer className="flex items-center justify-between border-t border-ink-800 px-3 py-1 text-xs text-ink-400">
         <span role="status">{SYNC_TEXT[sync]}</span>
-        <span>{design.boards.filter((b) => b.page === page).length} boards</span>
+        <span>{design.boards.filter((b) => b.page === page).length} {design.boards.filter((b) => b.page === page).length === 1 ? 'board' : 'boards'}</span>
       </footer>
     </section>
   );
