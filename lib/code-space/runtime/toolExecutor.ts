@@ -216,7 +216,7 @@ function loadTools(call: ToolCall, ctx: CodeAgentContext): ToolExecutionResult {
     .filter((name): name is string => typeof name === 'string')
     // Models also send the list as one string, half quoted: '["reverse_open", reverse_trace]' (live).
     .flatMap((name) => name.match(/[\w.:-]+/g) ?? []);
-  const mcpNames = ctx.mcp?.knownToolNames() ?? new Set<string>();
+  const mcpNames = new Set([...(ctx.mcp?.knownToolNames() ?? [])].filter((name) => ctx.appRun?.visible(name) ?? true));
   const loaded = names.filter((name) => isLoadableTool(name, mcpNames));
   const unknown = names.filter((name) => !isLoadableTool(name, mcpNames) && !CODE_CORE_TOOL_NAMES.includes(name));
   ctx.loadedTools ??= new Set();
