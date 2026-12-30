@@ -22,6 +22,8 @@ export interface ToolCall {
    * Never executed as is: the loop may recover a cut-off file write from it (see salvageCutOffWrite).
    */
   partialArguments?: string;
+  /** The reply was whole, but these arguments are not valid JSON: why, for the model. Never executed. */
+  invalidArguments?: string;
 }
 
 /** A picture a tool returned, base64 without a data-URL prefix. Only sent to a model that takes images. */

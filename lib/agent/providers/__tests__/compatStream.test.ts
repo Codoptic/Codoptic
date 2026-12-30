@@ -464,6 +464,26 @@ describe('streamed tool calls cut off mid-arguments', () => {
     expect(final && final.type === 'final' ? final.turn.stopReason : null).toBe('max_tokens');
   });
 
+  it('calls a finished reply with badly written arguments invalid, not cut off', async () => {
+    const args = '{"path":"a.ts","search":"say "hi"","replace":"x"}';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        sseResponse([
+          frame({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_1', function: { name: 'edit_file', arguments: args } }] } }] }),
+          frame({ choices: [{ delta: {}, finish_reason: 'tool_calls' }] }),
+          'data: [DONE]\n\n',
+        ]),
+      ),
+    );
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    const final = events.find((event) => event.type === 'final');
+    const turn = final && final.type === 'final' ? final.turn : null;
+    expect(turn?.stopReason).toBe('tool_use');
+    expect(turn?.toolCalls[0]?.invalidArguments).toContain('JSON');
+  });
+
   it('still reports tool_use when the arguments are complete JSON', async () => {
     vi.stubGlobal(
       'fetch',

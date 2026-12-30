@@ -1837,6 +1837,10 @@ export class CodeAgentLoop {
         }
         // A file write cut off at the output limit keeps the complete lines that arrived (cutOffWrite.ts).
         const salvage = truncated ? salvageCutOffWrite(rawCall) : null;
+        if (rawCall.invalidArguments) {
+          toolResults.push({ toolCallId: rawCall.id, content: `Not run: the arguments for ${rawCall.name} were not valid JSON, so nothing was done. ${rawCall.invalidArguments}. Send the call again with every double quote and backslash inside a string escaped.`, isError: true });
+          continue;
+        }
         // A write sent under a name that is not ours and without any text is refused, never run as an empty file.
         const writeRefusal = foreignWriteRefusal(rawCall.name, (salvage ? salvage.input : rawCall.input) ?? {});
         if (writeRefusal) {

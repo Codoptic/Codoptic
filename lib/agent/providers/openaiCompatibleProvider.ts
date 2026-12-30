@@ -18,7 +18,7 @@ import {
   mapFinishReason,
   parseOpenAIToolResponse,
   safeParseJson,
-  hasBrokenToolArguments,
+  hasBrokenToolArguments, jsonProblem,
 } from './openaiCompat';
 import { makeRetryError } from './retry';
 import { getKeyPool, isRotatableFailure, KeyPool, retryAfterOf, withKeyRotation, type KeyLease, type PoolId } from './keyPool';
@@ -640,6 +640,11 @@ export abstract class OpenAICompatibleProvider implements Provider {
       }
     }
 
+    // Arguments that do not parse are either cut off or badly written. A reply the provider finished, whose arguments end
+    // with their closing brace, was written that way (an unescaped quote, say): calling it cut off told the model to make
+    // smaller calls, and it sent the same broken quote again.
+    const finished = sawFinish && stopReason !== 'max_tokens';
+    const written = (call: { argumentsText: string }) => finished && call.argumentsText.trimEnd().endsWith('}');
     const toolCalls = Array.from(toolParts.entries())
       .sort((a, b) => a[0] - b[0])
       .filter(([, call]) => call.name)
@@ -647,12 +652,14 @@ export abstract class OpenAICompatibleProvider implements Provider {
         id: call.id,
         name: call.name,
         input: safeParseJson(call.argumentsText),
-        ...(hasBrokenToolArguments([call]) ? { partialArguments: call.argumentsText } : {}),
+        ...(hasBrokenToolArguments([call])
+          ? written(call) ? { invalidArguments: jsonProblem(call.argumentsText) } : { partialArguments: call.argumentsText }
+          : {}),
       }));
     // A turn cut off at the output limit stays max_tokens even with (partial) tool calls, so the
     // loop never executes half-written arguments.
     // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.
-    if (hasBrokenToolArguments(toolParts.values())) stopReason = 'max_tokens';
+    if (hasBrokenToolArguments(Array.from(toolParts.values()).filter((call) => !written(call)))) stopReason = 'max_tokens';
     // A connection that closed before a finish_reason or [DONE] cut the reply off: its words may be a fragment, so it is
     // reported as truncated, not as a finished turn. Providers that send finish_reason without [DONE] are unaffected.
     if (!sawFinish && !sawDone) stopReason = 'max_tokens';

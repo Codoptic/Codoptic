@@ -76,6 +76,18 @@ export function parseToolArguments(raw: string): unknown {
   }
 }
 
+/** Where argument text stops being JSON, with the words around that point. */
+export function jsonProblem(raw: string): string {
+  try {
+    JSON.parse(raw);
+    return '';
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const at = Number(/position (\d+)/.exec(message)?.[1] ?? NaN);
+    return Number.isFinite(at) ? `${message} (near: ${raw.slice(Math.max(0, at - 40), at + 20)})` : `${message} (JSON)`;
+  }
+}
+
 export function mapFinishReason(reason: string | undefined): ToolStopReason {
   switch (reason) {
     case 'tool_calls':
