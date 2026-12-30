@@ -33,6 +33,10 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme): void {
   const header = ws.getRow(1);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex(theme.colors.accent) } };
+  // A header over a figure column sits right, like the figures under it.
+  sheet.columns.forEach((c, i) => {
+    if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
+  });
   sheet.rows.forEach((row) => {
     const r = ws.addRow(
       row.map((cell) => (typeof cell === 'object' ? { formula: cell.formula.replace(/^=/, '') } : cell)),
