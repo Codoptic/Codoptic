@@ -53,7 +53,7 @@ function printBars(c: BuildCtx, name: string, height?: number): DesignElement | 
   const values = data.values.map((v) => `${v}${data.unit ? ` ${data.unit}` : ''}`);
   const chart = el('chart', 'div', {
     display: 'flex', 'flex-direction': 'column', gap: px(G), width: '100%', 'box-sizing': 'border-box',
-    ...(height ? { height: px(height), flex: '0 0 auto' } : { flex: '1 1 0', 'min-height': '0' }),
+    ...(height ? { height: px(height), flex: '0 0 auto' } : { flex: '1 1 0', 'min-height': px(240) }),
   }, [
     bank('chart-values', 'lead', values, 'ink', 600),
     el('chart-bars', 'svg', { width: '100%', flex: '1 1 0', 'min-height': '0', display: 'block' }, bars, { viewBox: '0 0 100 100', preserveAspectRatio: 'none' }),
@@ -95,7 +95,7 @@ export const PRINT_LAYOUTS = [
     build(c) {
       const m = c.size.margin;
       const onField = (e: DesignElement | undefined) => (e ? withStyle(e, { color: colour('on-accent') }) : undefined);
-      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * m, [160, 144, 128, 112, 96, 80, 64, 56], 4);
+      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * m, [160, 144, 128, 112, 96, 80, 64, 56], 5);
       // The panel is the full page: the title is the first thing under the top margin and the date waits at the foot.
       const field = el('field', 'div', {
         background: colour('accent'), width: '100%', height: px(c.size.h), 'box-sizing': 'border-box', padding: px(m),
@@ -103,7 +103,7 @@ export const PRINT_LAYOUTS = [
       }, [
         onField(c.text('kicker', 'label', { colour: colour('on-accent') })),
         onField(c.text('title', 'hero', { colour: colour('on-accent'), extra: { 'font-size': px(titleSize) } })),
-        onField(c.text('subtitle', 'lead', { colour: colour('on-accent') })),
+        onField(c.text('subtitle', 'lead', { colour: colour('on-accent'), extra: { 'font-size': px(fitSize(String(c.content.subtitle ?? ''), c.size.w - 2 * m, [40, 36, 32, 28, 24, 20, 18], 5)) } })),
         onField(c.text('meta', 'small', { colour: colour('on-accent'), extra: { 'margin-top': 'auto' } })),
       ].filter((k): k is DesignElement => Boolean(k)));
       return root(c, [field], { pad: 0, justify: 'flex-start', gap: 0 });
@@ -119,7 +119,7 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'title', required: true, hint: 'The report title, up to 60 characters.', max: 60, role: 'title' },
       { kind: 'text', name: 'lead', required: false, hint: 'One sentence that says what the report found, up to 180 characters.', max: 180, role: 'lead' },
       { kind: 'figure', name: 'figures', numeric: true, required: true, hint: 'Two or three key figures: value up to 8 characters, label up to 36.', max: 8, labelMax: 36, items: [2, 3] },
-      { kind: 'chart', name: 'chart', required: true, hint: 'One chart of 2 to 6 points: labels up to 18 characters and numbers.', points: [2, 6] },
+      { kind: 'chart', name: 'chart', required: true, hint: 'One chart of 3 to 6 points: labels up to 18 characters and numbers.', points: [3, 6] },
       { kind: 'text', name: 'commentary', required: true, hint: 'Two or three sentences of commentary, up to 260 characters.', max: 260, role: 'body' },
       ...RUNNING_SLOTS,
     ],
@@ -154,7 +154,7 @@ export const PRINT_LAYOUTS = [
     build(c) {
       const wide = ((c.content.paragraphs as string[] | undefined)?.length ?? 0) <= 2;
       const paraCount = (c.content.paragraphs as string[] | undefined)?.length ?? 0;
-      const paras = c.list('paragraphs', paraCount > 3 ? 'body' : 'lead', { colour: colour('ink') });
+      const paras = c.list('paragraphs', paraCount > 3 ? 'body' : 'lead', paraCount > 3 ? { colour: colour('ink') } : { colour: colour('ink'), extra: { 'font-size': px(20), 'line-height': '1.5' } });
       const half = Math.ceil(paras.length / 2);
       const pullSize = fitSize(String(c.content.pull ?? ''), c.size.w - 2 * c.size.margin - G * 3, [96, 88, 80, 72, 64, 56, 48, 40, 36, 32, 28, 24]);
       const pull = c.text('pull', 'quote', { colour: colour('accent'), extra: { 'font-size': px(pullSize) } });
@@ -182,7 +182,7 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'kicker', required: false, hint: 'The report series, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'title', required: true, hint: 'The finding in one sentence, up to 90 characters. It is the page title.', max: 90, role: 'title' },
       { kind: 'text', name: 'lead', required: false, hint: 'What the chart shows, up to 180 characters.', max: 180, role: 'lead' },
-      { kind: 'chart', name: 'chart', required: true, hint: 'One chart of 2 to 6 points: labels up to 18 characters and numbers.', points: [2, 6] },
+      { kind: 'chart', name: 'chart', required: true, hint: 'One chart of 3 to 6 points: labels up to 18 characters and numbers.', points: [3, 6] },
       { kind: 'table', name: 'table', required: false, hint: 'A table of 2 to 4 columns and 2 to 6 rows, each cell up to 18 characters.', columns: [2, 4], rows: [2, 6], max: 18 },
       { kind: 'text', name: 'note', required: false, hint: 'How the figures were made, up to 240 characters.', max: 240, role: 'small' },
       ...RUNNING_SLOTS,
@@ -241,10 +241,10 @@ export const PRINT_LAYOUTS = [
       const big = (data?.rows.length ?? 0) <= 3;
       const rows = (data?.rows ?? []).map((r, i) => group(`step-${i}`, {
         display: 'flex', 'flex-direction': 'row', 'align-items': 'baseline', gap: px(G * 4), 'flex': '0 0 auto',
-        'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding': `${px(big ? G * 4 : G * 2)} 0`, 'box-sizing': 'border-box',
+        'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding': `${px(big ? G * 5 : G * 2)} 0`, 'box-sizing': 'border-box',
       }, [
         words(`step-${i}-date`, 'heading', r[0] ?? '', c.theme, c.scale, 0, { colour: colour('accent'), extra: { width: px(G * 22), 'flex-shrink': '0' } }),
-        words(`step-${i}-action`, 'heading', r[1] ?? '', c.theme, c.scale, 0, { colour: colour('ink'), extra: { flex: '1 1 0', 'min-width': '0', 'font-size': px(big ? 22 : 18) } }),
+        words(`step-${i}-action`, 'heading', r[1] ?? '', c.theme, c.scale, 0, { colour: colour('ink'), extra: { flex: '1 1 0', 'min-width': '0', 'font-size': px(big ? 24 : 18) } }),
         words(`step-${i}-owner`, 'small', r[2] ?? '', c.theme, c.scale, 0, { colour: colour('muted'), align: 'right', extra: { width: px(G * 24), 'flex-shrink': '0' } }),
       ]));
       const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, DISPLAY_TITLE, 2);
@@ -273,7 +273,7 @@ export const PRINT_LAYOUTS = [
     ],
     build(c) {
       const many = ((c.content.points as string[] | undefined)?.length ?? 0) > 3;
-      const points = c.list('points', 'lead', { colour: colour('ink') }).map((p) => withStyle(p, {
+      const points = c.list('points', many ? 'lead' : 'heading', { colour: colour('ink') }).map((p) => withStyle(p, {
         'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding': `${px(many ? G * 2 : G * 3)} 0`, 'box-sizing': 'border-box',
       }) ?? p);
       const subject = fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, [112, 104, 96, 88, 80, 72, 64, 56, 48, 44, 40, 36, 32, 28], 2);
@@ -313,7 +313,7 @@ export const PRINT_LAYOUTS = [
       const per = Math.ceil(n / columns);
       // Few rows are set larger with more air, so four rows still fill their share of the page.
       const size = n <= 4 ? 26 : n <= 8 ? 20 : n <= 16 ? 16 : 14;
-      const pad = n <= 4 ? G * 5 : n <= 8 ? G * 3 : G * 1.5;
+      const pad = n <= 4 ? G * 6 : n <= 8 ? G * 3 : G * 1.5;
       const priceRow = (id: string, r: string[]) => group(id, {
         display: 'flex', 'flex-direction': 'row', 'justify-content': 'space-between', 'align-items': 'baseline', gap: px(G * 2),
         flex: '0 0 auto', 'padding': `${px(pad)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'box-sizing': 'border-box',
@@ -352,7 +352,7 @@ export const PRINT_LAYOUTS = [
       const counts = [c.content.left_rows, c.content.right_rows].map((v) => (Array.isArray(v) ? v.length : 0));
       const n = Math.max(...counts, 1);
       const size = n <= 3 ? 30 : n <= 5 ? 20 : 16;
-      const pad = n <= 3 ? G * 5 : n <= 5 ? G * 3 : G * 2;
+      const pad = n <= 3 ? G * 6 : n <= 5 ? G * 3 : G * 2;
       const section = (prefix: 'left' | 'right') => {
         const items = (c.content[`${prefix}_rows`] as Array<{ value: string; label: string }> | undefined) ?? [];
         const rows = items.map((f, i) => group(`${prefix}-row-${i}`, {
@@ -402,7 +402,7 @@ export const PRINT_LAYOUTS = [
         display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'box-sizing': 'border-box', 'flex-shrink': '0',
       }, [el('seal-core', 'div', { width: px(54), height: px(54), 'border-radius': '50%', background: colour('accent') })]);
       return root(c, [
-        group('frame', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'align-items': 'center', padding: px(c.size.margin * 0.7), ...frame, 'text-align': 'center', gap: px(G * 7), 'box-sizing': 'border-box' }, [
+        group('frame', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'align-items': 'center', padding: px(c.size.margin * 0.7), ...frame, 'text-align': 'center', gap: px(c.size.w > c.size.h ? G * 6 : G * 8), 'box-sizing': 'border-box' }, [
           c.text('school', 'label', { colour: colour('accent'), align: 'center' }),
           seal,
           c.text('title', 'title', { align: 'center', extra: { 'font-size': px(titleSize) } }),
