@@ -416,9 +416,18 @@ const MIDDLE = [
 /** Short whole phrases. Used when a slot is too small for its sample. */
 const SHORT = ['Yes.', 'Join us.', 'Read more', 'Open today', 'Thank you.', 'Ready now', 'Next step', 'Sold out', 'Coming soon', 'Free entry', 'Most popular', 'This week', 'Last month', 'Plain words', 'Fresh today', 'See the plan', 'Book now', 'On time', 'All clear', 'Good news'];
 
-function candidatesFor(name: string, pool: Pool): string[] {
+/** Short headlines in each world, for titles that must fit a small slot. Whole phrases, never cut. */
+const SHORT_BY: Record<Scenario, string[]> = {
+  farm: ['Sensors on every block', 'Water where it is dry', 'Trial results', 'A plan for spring', 'Fewer dry days'],
+  bakery: ['Fresh every morning', 'Sourdough, seeded and rye', 'This weekend only', 'Baked before seven', 'Pre-order for Saturday'],
+  festival: ['Three nights, one river', 'Free entry all weekend', 'Lanterns on the water', 'Four stages, one wharf', 'Family day is free'],
+  savings: ['Savings that keep pace', 'Deposits up this year', 'Plans you can change', 'Three years of growth', 'Arrears fell again'],
+  bike: ['Unlock a bike in seconds', 'Park at any dock', 'Your first ride is free', 'The harbour loop', 'Ride, then park it'],
+};
+
+function candidatesFor(name: string, pool: Pool, scenario: Scenario): string[] {
   const typical = pool[name] ?? FARM[name] ?? `Invented ${name.replace(/_/g, ' ')} for the sample.`;
-  return [typical, ...SHORT];
+  return [typical, ...SHORT_BY[scenario], ...SHORT];
 }
 
 /** The longest whole candidate that fits `target`. Falls back to the shortest candidate when none fits. */
@@ -457,7 +466,7 @@ function pick(cands: string[], target: number): string {
 /** One text slot's sample: whole phrases only, fitted to the variant's target length. Names stay names. */
 export function sampleText(name: string, max: number, variant: Variant, scenario: Scenario = 'farm'): string {
   const pool = BY_SCENARIO[scenario];
-  const cands = candidatesFor(name, pool);
+  const cands = candidatesFor(name, pool, scenario);
   const target = targetFor(max, variant);
   if (variant === 'short') return pick(cands, target);
   if (variant === 'typical') return pick(cands, max);
