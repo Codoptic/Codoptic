@@ -94,10 +94,6 @@ describe('every font a Codesign theme can put into a file', () => {
 });
 
 const ONE_PIXEL_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
-async function zipNames(file: Buffer): Promise<string[]> {
-  const zip = await unzipper.Open.buffer(file);
-  return zip.files.map((f) => f.path);
-}
 
 describe('speaker notes and pictures on Codesign pages', () => {
   it('keeps each page\'s speaker notes in the file', async () => {
@@ -133,7 +129,7 @@ function wordsGiven(doc: DocumentModel): string[] {
     if (b.type === 'bullets') return b.items;
     if (b.type === 'quote') return [b.text, b.by ?? ''];
     if (b.type === 'stat') return [b.value, b.label];
-    if (b.type === 'table') return [...b.header, ...b.rows.flat()];
+    if (b.type === 'table') return [...b.header, ...b.rows.flat().map(String)];
     return [];
   })])].filter(Boolean);
 }
@@ -184,7 +180,7 @@ describe('hard content in a deck', () => {
 
 describe('neighbouring slides differ', () => {
   it('moves a candidate that repeats the slide before it to the back of the list', () => {
-    const plans = [{ layout: 'slide-section', content: {} }, { layout: 'slide-colour-edge', content: {} }] as never[];
+    const plans = [{ layout: 'slide-section', content: {} }, { layout: 'slide-colour-edge', content: {} }];
     expect(avoidRepeat(plans, 'slide-section').map((p) => p.layout)).toEqual(['slide-colour-edge', 'slide-section']);
     expect(avoidRepeat(plans, undefined).map((p) => p.layout)).toEqual(['slide-section', 'slide-colour-edge']);
   });
