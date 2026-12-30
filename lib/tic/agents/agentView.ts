@@ -26,6 +26,8 @@ export interface AgentCard {
   paused: boolean;
   /** The saved how-tos it may follow, and whether each is installed. */
   skills: AgentSkillView[];
+  /** Servers the agent may use, by name. */
+  servers: string[];
   /** Why it stopped by itself, such as three failures in a row. Empty when paused by the person. */
   pausedReason?: string;
   summary: PlainSummary;
@@ -92,6 +94,7 @@ export async function agentCardsOf(tics: TicProfile[], connected: readonly strin
       summary: describeAgent(agent, connected),
       when: agent.starts.filter((start) => start !== 'asked').map(startWords).join('; ') || 'Only when you ask',
       skills: (await resolveAgentSkills(tic.id, agent)).views,
+      servers: [...agent.servers],
       routineIds: owned.map((item) => item.id),
       nextRunAt: nextAt,
       runs,

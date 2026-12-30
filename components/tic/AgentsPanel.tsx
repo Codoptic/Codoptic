@@ -9,6 +9,8 @@ import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
 import { ConnectionsSection } from './ConnectionsSection';
 import { AgentGallery } from './AgentGallery';
+import { ChooseRecipients } from './ChooseRecipients';
+import { AgentServers } from './AgentServers';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
 
 export interface AgentsPanelProps {
@@ -51,7 +53,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
   const [importing, setImporting] = useState(false);
   const open = agents.find((agent) => agent.ticId === openId);
   if (importing) return <ImportAgent ticId={ticId} act={act} live={live} onDone={() => setImporting(false)} />;
-  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} />;
+  if (open) return <AgentPage agent={open} live={live} act={act} onWrite={onWrite} onBack={() => setOpenId(null)} connections={connections} />;
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -91,7 +93,7 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
   );
 }
 
-function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void }) {
+function AgentPage({ agent, live, act, onWrite, onBack, connections }: { agent: AgentCard; live: boolean; act: Act; onWrite: (text: string) => void; onBack: () => void; connections: ConnectionView[] }) {
   const [message, setMessage] = useState('');
   const run = async (action: Parameters<Act>[0], done: string) => {
     const reply = await act(action);
@@ -138,6 +140,7 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         </section>
       )}
       <section aria-labelledby="agent-sends" className="space-y-2">
+        <AgentServers ticId={agent.ticId} current={agent.servers} connections={connections} live={live} act={act} />
         <h4 id="agent-sends" className="text-[13px] font-semibold uppercase tracking-wide text-ink-300">Who it may email</h4>
         {agent.agreement ? (
           <p className="text-[14px] leading-6 text-ink-200">
@@ -145,8 +148,8 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
           </p>
         ) : (
           <div className="space-y-2">
-            <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Agree who it may email in chat.</p>
-            <Button filled tone="go" className="min-h-11" disabled={!live} title="Puts an agreement request for this agent in the message box. Add the names, then send." onClick={() => onWrite(`Agree that ${agent.name} may email `)}>Agree who it may email</Button>
+            <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Choose who it may email, then send the request in chat.</p>
+            <ChooseRecipients agentName={agent.name} live={live} onWrite={onWrite} />
           </div>
         )}
       </section>

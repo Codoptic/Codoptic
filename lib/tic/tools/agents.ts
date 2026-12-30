@@ -144,7 +144,7 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       await putAgent(tic.id, { ...stripped(draft.agent), paused: true });
       const questions = draft.questions.length ? `\n\nTo make it right: ${draft.questions.join(' ')}` : '';
       const note = draft.source === 'template' ? '\n\nThe draft is a plain one, because the answer could not be checked. Say “change …” to refine it.' : '';
-      return { text: `${summaryLines(saved, deps.connected())}${questions}${note}\n\nSaved and paused. Say “try it”, “change …” or “agree” next.`, private: context.private === true };
+      return { text: `${summaryLines(saved, deps.connected())}${questions}${note}\n\nSaved and paused. Pick what to do next.`, private: context.private === true, choices: draftChoices(saved) };
     },
   };
 
@@ -226,3 +226,9 @@ function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {
   return spec;
 }
 
+
+/** The tap-to-pick next steps under a drafted agent: agreeing to send is offered only when it can send. */
+export function draftChoices(agent: AgentFile): { options: string[]; multi: boolean } {
+  const sends = agent.limits.sendsPerDay > 0 || agent.sendsTo.length > 0;
+  return { options: ['Try it', 'Change something', ...(sends ? ['Agree who it may email'] : []), 'Resume'], multi: false };
+}

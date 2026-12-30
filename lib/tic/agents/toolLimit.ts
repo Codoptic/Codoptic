@@ -18,5 +18,7 @@ export async function agentToolLimit(ticId: string, via: Via): Promise<(name: st
   // Only the agent’s own runs are limited. Another routine of the same Tic keeps every tool it had.
   if (!isAgentRun(ticId, tic.agent)) return () => true;
   const listed = new Set([...tic.agent.tools, ...AGENT_BASIC_TOOLS]);
-  return (name) => listed.has(name);
+  // A server the agent names offers its own tools (named mcp__<server>__<tool>). Each still meets its own approval rule.
+  const servers = tic.agent.servers.map((name) => `mcp__${name}__`);
+  return (name) => listed.has(name) || servers.some((prefix) => name.startsWith(prefix));
 }

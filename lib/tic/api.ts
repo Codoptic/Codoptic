@@ -1,9 +1,9 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
-import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
+import { importAgentFile, restoreAgentVersion, setAgentPaused, setAgentServers, takeBackAgreement, dropAgent } from './agents/agentActions';
 import { saveConnectionToken } from './connectors/remoteServer';
-import { removeConnection, testConnection } from './connectors/connections';
+import { listConnections, removeConnection, testConnection } from './connectors/connections';
 import { startSignIn } from './connectors/signIn';
 import { startExample } from './agents/gallery';
 import { defaultConnectDeps } from './tools/connectServer';
@@ -79,6 +79,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('connection.test'), tic: id, name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('connection.signin'), tic: id, name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('agent.example'), tic: id, id: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('agent.servers'), tic: id, servers: z.array(z.string().min(1).max(40)).max(10) }).strict(),
   z.object({ do: z.literal('connection.remove'), tic: id, name: z.string().min(1).max(40) }).strict(),
   z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
@@ -165,6 +166,12 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         const deps = defaultConnectDeps();
         const saved = await saveConnectionToken(deps.file, action.name, action.token, defaultTokenStore(), { approve: (name, fingerprint) => deps.approve(deps.root, name, fingerprint), check: (spec) => deps.check(spec, deps.root) });
         return saved.ok ? { ok: true, text: `It can use: ${(saved.tools ?? []).join(', ')}.` } : { ok: false, error: saved.reason };
+      }
+      case 'agent.servers': {
+        // Only servers already on the person's list, and turned on, can be named.
+        const known = (await listConnections()).map((item) => item.name);
+        const set = await setAgentServers(action.tic, action.servers, known);
+        return set.ok ? { ok: true, text: 'Saved. Any agreement for this agent asks again.' } : { ok: false, error: set.reason };
       }
       case 'agent.example': {
         // Saved paused: starting an example turns nothing on and sends nothing.

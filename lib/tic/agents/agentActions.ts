@@ -60,3 +60,19 @@ export async function importAgentFile(text: string, acknowledged: boolean): Prom
 }
 
 export { dropAgent };
+
+/** Sets which servers an agent may use. Only servers already on the list can be named. A change asks again for any agreement. */
+export async function setAgentServers(ticId: string, servers: string[], known: readonly string[]): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const tic = (await listTics()).find((item) => item.id === ticId);
+  if (!tic?.agent) return { ok: false, reason: 'That Tic has no agent.' };
+  const unknown = servers.filter((name) => !known.includes(name));
+  if (unknown.length) return { ok: false, reason: `No server called ${unknown[0]} is on your list.` };
+  const spec: Partial<NonNullable<typeof tic.agent>> = { ...tic.agent };
+  const paused = tic.agent.paused === true;
+  delete spec.paused;
+  delete spec.routineIds;
+  delete spec.routineId;
+  delete spec.pausedReason;
+  await putAgent(ticId, { ...(spec as Omit<NonNullable<typeof tic.agent>, 'paused' | 'routineId'>), servers: [...new Set(servers)], paused });
+  return { ok: true };
+}
