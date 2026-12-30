@@ -78,3 +78,17 @@ describe('sheetView', () => {
     expect(view.zoom * board.h).toBeGreaterThan(200);
   });
 });
+
+describe('sheetView focus', () => {
+  it('fits the selected element, not the whole board, so it reads at a usable size above the sheet', () => {
+    const board = { x: 0, y: 0, w: 390, h: 844 };
+    const space = { w: 390, h: 260 };
+    const focus = { x: 24, y: 120, w: 342, h: 40 };
+    const view = sheetView(board, space, focus);
+    const top = (focus.y - view.y) * view.zoom;
+    const bottom = (focus.y + focus.h - view.y) * view.zoom;
+    expect(top).toBeGreaterThanOrEqual(28);
+    expect(bottom).toBeLessThanOrEqual(space.h);
+    expect(view.zoom).toBeGreaterThan(0.6);
+  });
+});

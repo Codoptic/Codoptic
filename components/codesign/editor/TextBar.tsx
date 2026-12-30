@@ -73,13 +73,13 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
       aria-label="Text"
       data-text-bar
       onPointerDown={(e) => e.stopPropagation()}
-      className={`absolute z-30 flex items-center gap-1 overflow-x-auto rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg ${dock ? 'inset-x-2 bottom-14' : 'max-w-full'}`}
+      className={`absolute z-30 flex flex-wrap items-center gap-1 rounded-md border border-ink-800 bg-ink-900 p-1 shadow-lg ${dock ? 'inset-x-2 bottom-2 justify-center' : 'max-w-full'}`}
       style={dock ? undefined : { left, top }}
     >
-      <div className="w-36 shrink-0">
+      <div className="w-36 shrink-0 [&_label]:sr-only">
         <TextField id="text-bar-font" label="Font" value={fieldValue([element], 'font-family')} drawn={drawn('font-family')} placeholder="Font" tokens={tokensFor(tokens, 'font')} onChange={(css, merge) => onStyle({ 'font-family': css }, 'Changed the font', merge)} />
       </div>
-      <div className="w-24 shrink-0">
+      <div className="w-24 shrink-0 [&_label]:sr-only">
         <NumberField id="text-bar-size" label="Size" value={fieldValue([element], 'font-size')} drawn={drawn('font-size')} min={1} tokens={tokensFor(tokens, 'size')} onChange={(css, merge) => onStyle({ 'font-size': css }, 'Changed the font size', merge)} />
       </div>
       <IconButton size="sm" icon={Bold} label="Bold" pressed={bold} onClick={() => onStyle(boldSet(style), bold ? 'Made the text regular' : 'Made the text bold')} />
@@ -94,7 +94,7 @@ export function TextBar({ board, element, tokens, box, anchor, dock = false, roo
       {alignButton('left', 'Left', AlignLeft)}
       {alignButton('center', 'Centre', AlignCenter)}
       {alignButton('right', 'Right', AlignRight)}
-      <div className="w-24 shrink-0">
+      <div className="w-24 shrink-0 [&_label]:sr-only">
         <TextField id="text-bar-line" label="Line height" value={fieldValue([element], 'line-height')} drawn={drawn('line-height')} placeholder="1.4" onChange={(css, merge) => onStyle({ 'line-height': css }, 'Changed the line height', merge)} />
       </div>
       {list('bullet', 'Bulleted list', List)}

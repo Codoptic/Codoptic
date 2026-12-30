@@ -137,12 +137,19 @@ export function CodesignEditor({ id }: { id: string }) {
   });
   const selectedBoardId = chosen[0]?.id ?? null;
   // With nothing selected the first board on the page is the one that stays in view.
+  // The element boxes are read through a ref too: a change to the design must not move the view under the person.
+  const boxesNow = useRef<Boxes>({});
+  useEffect(() => {
+    boxesNow.current = boxes;
+  });
   useEffect(() => {
     if (!sheetOpen || size.w >= PHONE_WIDTH) return;
     const onPage = boardsNow.current.filter((b) => b.page === page);
     const board = onPage.find((x) => x.id === selectedBoardId) ?? onPage[0];
-    if (board) setView(sheetView(board, size));
-  }, [sheetOpen, selectedBoardId, page, size]);
+    if (!board) return;
+    const focus = elSel && elSel.board === board.id && elSel.ids.length === 1 ? boxesNow.current[board.id]?.[elSel.ids[0]!] : undefined;
+    setView(sheetView(board, size, focus));
+  }, [sheetOpen, selectedBoardId, page, size, elSel]);
 
   const copyBoards = (boards: Board[], label: string, offset: number) => {
     const ids: string[] = [];
@@ -726,7 +733,7 @@ export function CodesignEditor({ id }: { id: string }) {
             />
           </div>
         ) : null}
-        {size.w < PHONE_WIDTH && !sheetOpen && design.boards.some((b) => b.page === page) ? (() => {
+        {size.w < PHONE_WIDTH && !sheetOpen && !textTarget && design.boards.some((b) => b.page === page) ? (() => {
           const pageBoards = design.boards.filter((b) => b.page === page);
           const current = pageBoards.find((b) => b.id === (chosen[0]?.id ?? pageBoards[0]?.id)) ?? pageBoards[0]!;
           const at = pageBoards.indexOf(current);

@@ -39,7 +39,15 @@ export function openingView(args: { boards: Box[]; viewport: { w: number; h: num
   return { x: first.x - PAD / zoom, y: first.y + first.h / 2 - (viewport.h + LABEL_ROOM) / 2 / zoom, zoom };
 }
 
-/** The view of one board in the space left above an open sheet on a phone: the whole board, with its name, inside that space. */
-export function sheetView(board: Box, space: { w: number; h: number }): View {
-  return fitRect(board, space, PAD, { topRoom: LABEL_ROOM });
+/**
+ * The view in the space left above an open sheet on a phone. With a focus (the selected element, in board coordinates) that
+ * element is fitted, so it reads at a usable size; otherwise the whole board is fitted. Either way it stays above the sheet.
+ */
+export function sheetView(board: Box, space: { w: number; h: number }, focus?: Box): View {
+  if (!focus) return fitRect(board, space, PAD, { topRoom: LABEL_ROOM });
+  const rect = { x: board.x + focus.x, y: board.y + focus.y, w: focus.w, h: focus.h };
+  const v = fitRect(rect, space, PAD, { topRoom: LABEL_ROOM, enlarge: true });
+  const zoom = Math.min(1, v.zoom);
+  // Keep the focus at the top of the space, under the name room, and centred across the width.
+  return { x: rect.x + rect.w / 2 - space.w / 2 / zoom, y: rect.y - (PAD + LABEL_ROOM) / zoom, zoom };
 }
