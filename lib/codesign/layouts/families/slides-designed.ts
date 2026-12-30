@@ -48,7 +48,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       ].filter((k): k is DesignElement => Boolean(k));
       const field = el('field', 'div', { flex: '0 0 40%', background: colour('accent'), display: fieldWords.length ? 'flex' : 'block', 'flex-direction': 'column', 'justify-content': 'space-between', padding: px(M), 'box-sizing': 'border-box' }, fieldWords);
       const text = region('text', { flex: '1 1 0', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-width': '0', padding: px(M), 'box-sizing': 'border-box', gap: px(28) }, [
-        c.text('title', 'title', { extra: { 'margin-left': `-${px(W * 0.14)}`, background: colour('paper'), 'align-self': 'flex-start', padding: '0 0.2em' } }),
+        // The title sits wholly in the text column beside the block, never over its edge.
+        c.text('title', 'title', { extra: { 'align-self': 'flex-start' } }),
         c.text('lead', 'lead', { colour: colour('muted') }),
       ]);
       return root(c, [region('split', { display: 'flex', 'flex-direction': 'row', flex: '1 1 auto', 'min-height': '0' }, [field, text])], { pad: 0, gap: 0, justify: 'flex-start' });
@@ -243,7 +244,8 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const badge = region('badge', { width: px(176), height: px(176), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [
-        c.text('initials', 'title', { colour: colour('on-accent'), align: 'center' }),
+        // The initials span the whole badge, so the box in the file is the badge's width and the two letters never overlap.
+        c.text('initials', 'title', { colour: colour('on-accent'), align: 'center', extra: { width: '100%', 'letter-spacing': '0' } }),
       ]);
       return root(c, [
         region('quote-block', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', flex: '1 1 auto', 'min-height': '0' }, [c.text('quote', 'quote')]),
