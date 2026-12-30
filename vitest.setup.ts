@@ -12,6 +12,8 @@ function useTestFolders() {
   process.env.CODE_SPACE_PLAN_THREAD_DIR ??= path.join(cacheRoot, 'plan-threads');
   process.env.CODE_SPACE_SESSION_THREAD_DIR ??= path.join(cacheRoot, 'session-threads');
   process.env.CODOPTIC_STATE_DIR ??= path.join(cacheRoot, 'project-state');
+  // A test that asks for the API token writes it to a file, by default the one a running app's scripts read (30 Dec 2026).
+  process.env.CODOPTIC_API_TOKEN_FILE ??= path.join(cacheRoot, 'api-token');
 }
 useTestFolders();
 // A test that sets one of these for itself deletes it when it is done, and the next one then wrote into the developer's own
