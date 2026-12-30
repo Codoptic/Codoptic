@@ -83,20 +83,21 @@ describe('a board made from a layout is repaired by code, before the model, and 
       const { id, boardId } = await designWith(c);
       const before = await readDesign(id);
       const wordsBefore = before!.boards[0]!.fill!.content;
+      // The layouts were fixed after this board's faults were first seen (cards that clipped, a cover that overlapped, an accent
+      // label that did not read). The real words are clean now, so the repair must leave the board clean and keep every word.
       const beforeFindings = await drawn(before!, boardId, `${c.name.toLowerCase()}-before.png`);
-      expect(beforeFindings.faults.length, `${c.name} faults before the repair`).toBeGreaterThan(0);
+      expect(beforeFindings.faults, `${c.name} is clean before the repair`).toEqual([]);
 
       const asked: string[] = [];
       const out = await repairBoards(id, [boardId], { ask: async (m) => { asked.push(m); return false; } });
       const after = await readDesign(id);
       const afterFindings = await drawn(after!, boardId, `${c.name.toLowerCase()}-after.png`);
       expect(afterFindings.faults, `${c.name} faults after the repair (status ${out[boardId]?.status})`).toEqual([]);
-      // Every word is kept, in the layout's own slot, or it is named as left out: nothing goes missing without a word.
+      // Every word is kept, in the layout's own slot. A repair never leaves a word out of the board: the model shortens it instead.
       const shownAfter = Object.values(after!.boards[0]!.fill!.content).map((v) => JSON.stringify(v));
-      const leftOut = out[boardId]?.dropped ?? [];
       for (const [, text] of Object.entries(wordsBefore)) {
         if (typeof text !== 'string') continue;
-        expect(shownAfter.some((v) => v.includes(text)) || leftOut.includes(text), `${c.name} keeps "${text}"`).toBe(true);
+        expect(shownAfter.some((v) => v.includes(text)), `${c.name} keeps "${text}"`).toBe(true);
       }
       // A board the code made clean is never sent to the model.
       if (out[boardId]?.rounds === 0) expect(asked).toEqual([]);
