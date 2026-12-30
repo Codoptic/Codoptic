@@ -130,7 +130,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const usable = c.size.w - 2 * c.size.margin;
       const lines = Math.min(3, Math.max(1, Math.ceil((titleText.length * 0.55 * titleStyle.size) / usable)));
       const titleBox = c.text('title', 'title', { extra: { 'min-height': px(lines * titleStyle.size * titleStyle.line) } });
-      // Up to eight rows read at 14 pt (18.67 px); nine or more at 12 pt (16 px), so ten rows fit beneath a one-line title.
+      // Up to six rows read at 16 to 18 pt, seven or eight at 14 pt, nine or more at 12 pt, so ten rows fit beneath a one-line title.
       const rowCount = (c.content.table as { rows?: unknown[] } | undefined)?.rows?.length ?? 0;
       // A few rows read larger (18 pt for up to four rows), so a short table does not look lost on the slide.
       const few = rowCount <= 4;
@@ -141,7 +141,9 @@ export const SLIDE_LAYOUTS: Layout[] = [
       // The table asks for a row pitch, and no more than the room under the title and above the bottom margin, so the rows spread to fill the slide.
       const room = c.size.h - 2 * c.size.margin - lines * titleStyle.size * titleStyle.line - above - 40;
       const height = Math.max(0, Math.min(rowCount * pitch + 48, room));
-      const table = c.table('table', { id: 'table', dense: true, bodySize: few ? 24 : dense ? 16 : 18.67, rowPad: few ? 14 : dense ? 6 : 9, extra: { 'max-width': '100%', 'font-size': 'inherit', height: px(height) } });
+      // Type steps by rows, in px (0.75 pt per px): up to 4 rows 18 pt, 5 to 6 rows 16 pt, 7 to 8 rows 14 pt, 9 or more 12 pt.
+      const bodySize = rowCount <= 4 ? 24 : rowCount <= 6 ? 21.33 : rowCount <= 8 ? 18.67 : 16;
+      const table = c.table('table', { id: 'table', dense: true, bodySize, rowPad: few ? 14 : dense ? 6 : 9, extra: { 'max-width': '100%', 'font-size': 'inherit', height: px(height) } });
       // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
       const title = String(c.content.title ?? '').trim().toLowerCase();
       const source = String(c.content.source ?? '').trim().toLowerCase();
