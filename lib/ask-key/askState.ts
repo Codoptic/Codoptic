@@ -23,7 +23,7 @@ export type AskEvent =
   | { type: 'folder'; folder: AskFolder | null }
   | { type: 'send' }
   | { type: 'sent'; link: string }
-  | { type: 'failed'; reason: 'offline' | 'refused' };
+  | { type: 'failed'; reason: 'offline' | 'refused'; message?: string };
 
 export const initialState = (): AskState => ({ phase: 'idle', mode: 'tic', folder: null, draft: '', error: null, sent: null });
 
@@ -43,7 +43,7 @@ export function reduce(state: AskState, event: AskEvent): AskState {
     case 'sent': return { ...state, phase: 'sent', draft: '', error: null, sent: { link: event.link } };
     case 'failed': return event.reason === 'offline'
       ? { ...state, phase: 'offline', error: OFFLINE_WORDS }
-      : { ...state, phase: 'error', error: REFUSED_WORDS };
+      : { ...state, phase: 'error', error: event.message ?? REFUSED_WORDS };
   }
 }
 

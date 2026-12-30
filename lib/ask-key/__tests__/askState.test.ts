@@ -20,6 +20,10 @@ describe('the ask page states', () => {
     expect(s.draft).toBe('Check the invoice');
   });
 
+  it('shows the reason Codoptic gave when it refuses a send', () => {
+    expect(reduce({ ...initialState(), draft: 'x', phase: 'sending' }, { type: 'failed', reason: 'refused', message: 'Sign in again.' }).error).toBe('Sign in again.');
+  });
+
   it('shows Sent with a link once a send is accepted, and clears the draft', () => {
     const s = reduce({ ...initialState(), phase: 'sending', draft: 'hi' }, { type: 'sent', link: '/tic' });
     expect(s).toMatchObject({ phase: 'sent', draft: '', sent: { link: '/tic' } });
