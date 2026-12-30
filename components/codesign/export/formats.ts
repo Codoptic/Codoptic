@@ -76,3 +76,31 @@ export function exportNotes(report: ExportReportLike): string[] {
   }
   return notes;
 }
+
+export interface SizedBoard {
+  id: string;
+  w: number;
+  h: number;
+}
+
+/** The chosen boards grouped by size, in the order each size first appears. Boards of one size share a PDF page or a slide size. */
+export function sizeGroups(boards: readonly SizedBoard[], ids: readonly string[]): string[][] {
+  const byId = new Map(boards.map((b) => [b.id, b]));
+  const groups = new Map<string, string[]>();
+  for (const id of ids) {
+    const b = byId.get(id);
+    if (!b) continue;
+    const key = `${b.w}x${b.h}`;
+    groups.set(key, [...(groups.get(key) ?? []), id]);
+  }
+  return [...groups.values()];
+}
+
+/** The words shown before an export when the boards need one file per size. Null when one file is enough. */
+export function sizeSplitNote(format: ExportFormatId, sizes: number): string | null {
+  if (sizes <= 1) return null;
+  const count = `${countWord(sizes)} ${sizes === 1 ? 'size' : 'sizes'}`;
+  if (format === 'pdf') return `These boards are in ${count}. Each size is a separate PDF inside one ZIP file.`;
+  if (format === 'pptx') return `These boards are in ${count}. PowerPoint keeps one slide size per file, so each size is a separate PowerPoint file inside one ZIP file.`;
+  return null;
+}

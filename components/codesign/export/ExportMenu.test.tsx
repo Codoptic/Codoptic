@@ -15,7 +15,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function mount(boards = [{ id: 'b1', name: 'Home' }, { id: 'b2', name: 'Login' }]) {
+async function mount(boards = [{ id: 'b1', name: 'Home', w: 1440, h: 900 }, { id: 'b2', name: 'Login', w: 1440, h: 900 }]) {
   const root = createRoot(host);
   await act(async () => root.render(<ExportMenu designId="abc" boards={boards} />));
   return root;

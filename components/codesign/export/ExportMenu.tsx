@@ -2,12 +2,14 @@
 
 import { Download, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { EXPORT_FORMATS, countWord, type ExportFormatId } from './formats';
+import { EXPORT_FORMATS, countWord, sizeGroups, sizeSplitNote, type ExportFormatId } from './formats';
 import { requestExport } from './exportClient';
 
 export interface ExportBoard {
   id: string;
   name: string;
+  w: number;
+  h: number;
 }
 
 type Status = { kind: 'idle' } | { kind: 'working' } | { kind: 'done'; filename: string; notes: string[] } | { kind: 'error'; message: string };
@@ -107,6 +109,8 @@ export function ExportMenu({ designId, boards, open: openProp, onOpenChange }: E
   };
 
   const label = EXPORT_FORMATS.find((f) => f.id === format)?.label ?? 'file';
+  // Said before the export, so a person is not surprised by a ZIP: PDF and PowerPoint need one file per size.
+  const splitNote = sizeSplitNote(format, sizeGroups(boards, selectedIds).length);
   const countText = `${countWord(selectedIds.length)} ${selectedIds.length === 1 ? 'board' : 'boards'}`;
 
   return (
@@ -197,6 +201,7 @@ export function ExportMenu({ designId, boards, open: openProp, onOpenChange }: E
                   ) : null}
                 </fieldset>
 
+                {splitNote ? <p role="note" className="text-sm text-ink-300">{splitNote}</p> : null}
                 {status.kind === 'error' ? <p role="alert" className="text-sm text-red-300">{status.message}</p> : null}
                 <div className="flex justify-end gap-2">
                   <button type="button" onClick={close} className="h-11 rounded-md px-4 text-sm text-ink-300 hover:bg-ink-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">Cancel</button>
