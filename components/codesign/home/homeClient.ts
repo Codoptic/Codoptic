@@ -1,7 +1,7 @@
 /** The calls the Design home makes. Each one is a plain request to a Codesign route; nothing here calls a model. */
 import type { Design, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
-import { BLANK_SIZES, blankBoard, kindChoice, titleFromPrompt, type BlankSize } from './homeModel';
+import { BLANK_SIZES, blankBoard, kindChoice, kindOps, resolveKind, titleFromPrompt, type BlankSize } from './homeModel';
 
 export const OFFER_KEY = (id: string) => `codesign.offer.${id}`;
 
@@ -24,16 +24,20 @@ export function copyTokensOps(source: Design): DesignOp[] {
 export async function createFromBox(input: { prompt: string; kind: string; files: File[]; systemFrom?: string }): Promise<Outcome<{ id: string; skipped: string[] }>> {
   const prompt = input.prompt.trim();
   if (!prompt) return { ok: false, error: 'Write what you would like to design first.' };
-  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: kindChoice(input.kind).board, title: titleFromPrompt(prompt) }) });
+  const kind = resolveKind(input.kind, prompt);
+  const made = await call<{ design: Design }>('', { method: 'POST', body: JSON.stringify({ kind: kindChoice(kind).board, title: titleFromPrompt(prompt) }) });
   if (made.status !== 201 || !made.body.design) return failure(made.body.error, 'The design could not be made. Check that Codoptic is running, then try again.');
   const design = made.body.design;
   const skipped: string[] = [];
 
+  // One change makes the board the chosen kind (web page or app screens) and copies the design system, if one was chosen.
+  let ops: DesignOp[] = kindOps(kind, design.boards[0]?.id ?? 'board-1');
   if (input.systemFrom) {
     const source = await call<{ design: Design }>(`/${input.systemFrom}`);
-    if (source.status === 200 && source.body.design) {
-      await call(`/${design.id}/change`, { method: 'POST', body: JSON.stringify({ base: design.revision, by: 'person', ops: copyTokensOps(source.body.design), requestId: newRequestId() }) });
-    }
+    if (source.status === 200 && source.body.design) ops = [...ops, ...copyTokensOps(source.body.design)];
+  }
+  if (ops.length > 0) {
+    await call(`/${design.id}/change`, { method: 'POST', body: JSON.stringify({ base: design.revision, by: 'person', ops, requestId: newRequestId() }) });
   }
   for (const file of input.files) {
     const res = await fetch(`/api/codesign/${design.id}/assets`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', 'x-file-name': file.name.replace(/[^\x20-\x7e]/g, '_').slice(0, 120) }, body: file });
