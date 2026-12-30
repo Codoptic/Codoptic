@@ -18,6 +18,7 @@ import { pickDriver } from '@/lib/browser-bridge/session';
 import { proxy } from '../../../../../../proxy';
 import { APPROVAL_COOKIE, getApprovalNonce } from '@/lib/security/approvalAuthority';
 import { API_TOKEN_HEADER, getApiToken } from '@/lib/security/apiToken';
+import { rememberPreview, forgetPreview } from '@/lib/code-space/pointing/preview';
 import { POST } from '../route';
 
 const PINNED = 'pinned-point-route-token';
@@ -50,6 +51,7 @@ beforeEach(() => {
     call: async (method: string, params: Record<string, unknown> = {}) => {
       calls.push([method, params]);
       if (method === 'tabs') return [TAB];
+      if (method === 'open') return { tabId: 21, url: String(params.url), title: 'App' };
       return { ok: true };
     },
     onTab: (_tabId: number, fn: (message: Record<string, unknown>) => void) => { listener = fn; return () => undefined; },
@@ -102,6 +104,17 @@ describe('/api/code-space/point handlers', () => {
     expect(await (await POST(post({ do: 'stop' }))).json()).toEqual({ ok: true });
     expect(calls).toContainEqual(['point', { tabId: 7, on: false }]);
     expect(await (await POST(post({ do: 'take', cursor: 0 }))).json()).toMatchObject({ picks: [], active: false });
+  });
+
+  it('says where the app is, and opens it in a tab Codoptic may use', async () => {
+    forgetPreview();
+    expect(await (await POST(post({ do: 'preview' }))).json()).toEqual({ origin: null });
+    expect(await (await POST(post({ do: 'open' }))).json()).toEqual({ error: expect.stringMatching(/does not know the app/) });
+    rememberPreview('http://localhost:4321');
+    expect(await (await POST(post({ do: 'preview' }))).json()).toEqual({ origin: 'http://localhost:4321' });
+    expect(await (await POST(post({ do: 'open' }))).json()).toEqual({ ok: true, tabId: 21, host: 'localhost:4321' });
+    expect(calls).toContainEqual(['open', { url: 'http://localhost:4321' }]);
+    forgetPreview();
   });
 
   it('refuses a tab that is not shared, and a body it does not know', async () => {

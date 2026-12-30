@@ -6,6 +6,8 @@
 import type { ToolImage } from '@/lib/agent/providers/types';
 
 export const POINT_NOTE_MAX = 300;
+/** Said when Codoptic has never seen the app's address: one line, the way out. */
+export const NO_ADDRESS_MESSAGE = 'Codoptic does not know the app\'s address yet. Run a check on a page so the project starts its server, or open the app in your browser and share that tab.';
 export const POINT_CHIPS_MAX = 8;
 /** The first extension that can point. An older one is asked to be reloaded. */
 export const POINTING_EXTENSION = '1.6.0';

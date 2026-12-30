@@ -7,7 +7,10 @@ import { linkStatus } from '@/lib/browser-bridge/bridge';
 import { pickDriver } from '@/lib/browser-bridge/session';
 import { BrowserError, type BrowserDriver, type TabBrief } from '@/lib/browser-bridge/types';
 import { processShared } from '@/lib/processShared';
-import { POINTING_EXTENSION, cleanPointed, type Pointed } from './format';
+import { NO_ADDRESS_MESSAGE, POINTING_EXTENSION, cleanPointed, type Pointed } from './format';
+
+export { NO_ADDRESS_MESSAGE };
+import { knownPreview } from './preview';
 
 export const NO_TAB_MESSAGE = 'Share the preview tab first. In your browser, open the tab, click the Codoptic button and choose Let Codoptic use this tab.';
 const KEEP = 50;
@@ -45,6 +48,26 @@ export async function pointedTabs(): Promise<PointedTabs> {
     .sort((a, b) => Number(b.local) - Number(a.local));
   if (!tabs.length) return { status: 'noTab', message: NO_TAB_MESSAGE };
   return { status: 'ok', tabs };
+}
+
+/** Opens the address the project's server last printed, in a tab of the Codoptic group, so it can be pointed at. */
+export async function openPreview(): Promise<{ ok: true; tabId: number; host: string } | { error: string }> {
+  const known = knownPreview();
+  if (!known) return { error: NO_ADDRESS_MESSAGE };
+  let driver: BrowserDriver;
+  try {
+    driver = pickDriver();
+  } catch (error) {
+    return { error: error instanceof BrowserError ? error.message : 'No browser is connected to Codoptic.' };
+  }
+  if (!driver.onTab || driver.browser === 'safari') return { error: 'Safari cannot point at a page. Use Chrome, Edge or Brave.' };
+  if (!atLeast(linkStatus(driver.browser).extension, POINTING_EXTENSION)) return { error: 'The Codoptic extension in your browser is older than this Codoptic. Open the browser\'s extensions page, find Codoptic and press its reload button, then try again.' };
+  try {
+    const tab = await driver.call<TabBrief>('open', { url: known.origin });
+    return { ok: true, tabId: tab.tabId, host: hostOf(tab.url || known.origin) };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'The browser did not open the preview.' };
+  }
 }
 
 interface Session {
