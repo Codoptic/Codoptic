@@ -1,35 +1,43 @@
 """
 Codoptic's local picture runner for Z-Image Turbo, through mflux (MIT, https://github.com/filipstrand/mflux).
 
-It listens on a loopback address only, answers GET /health, and answers POST /v1/images/generations with
-OpenAI-shaped `data[].b64_json` PNG pictures. The model loads on the first picture, at 8-bit quantisation
-(mflux's documented `quantize=8`), and one picture is made at a time. Codoptic starts it when a picture is asked for
-and stops it when idle or on Stop (lib/media/localRunner.ts). Nothing here downloads a model: mflux fetches the weights
-the set up step already fetched.
+It listens on a loopback address only and answers GET /health and POST /v1/images/generations with OpenAI-shaped
+`data[].b64_json` PNG pictures and the `seeds` used. Every request must carry the run's token (header x-codoptic-token,
+from the CODOPTIC_RUNNER_TOKEN environment variable, never from the arguments), and a request with an Origin header
+(a web page) is refused. The model loads once, from the folder the set-up step fetched (--model-path); the model is a
+community conversion, quantised in its weights, so no quantize flag is passed. Pictures are made one at a time.
+The program exits when its stdin closes, so a Codoptic that stops or crashes does not leave the model in memory.
+Nothing here downloads: HF_HUB_OFFLINE is set by Codoptic.
 """
 import argparse
 import base64
+import hmac
 import json
 import os
+import random
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MODEL_STEPS = 9
 MAX_BODY = 64 * 1024
+MAX_SEED = 2**31 - 1
 LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 
-_lock = threading.Lock()  # one picture at a time
+_lock = threading.Lock()  # one picture at a time, and one model load
 _model = None
+_model_path = None
+_token = ""
 
 
 def load_model():
-    """Loads mflux's Z-Image Turbo once, at 8-bit quantisation, the first time a picture is asked for."""
+    """Loads mflux's Z-Image Turbo once. The caller must hold _lock."""
     global _model
     if _model is None:
         from mflux.models.z_image import ZImageTurbo  # documented import in mflux's README
 
-        _model = ZImageTurbo(quantize=8)
+        _model = ZImageTurbo(model_path=_model_path)
     return _model
 
 
@@ -44,15 +52,18 @@ def size_of(text):
     return 1024, 1024
 
 
-def make_pictures(prompt, count, size):
+def make_pictures(prompt, count, size, seed=None):
+    """Returns (pictures as base64 PNG, the seeds used). With no seed, a random one, so Try again changes the picture."""
     width, height = size_of(size)
-    model = load_model()
+    base = seed if seed is not None else random.randrange(1, MAX_SEED - count)
+    seeds = [base + index for index in range(count)]
     out = []
     with _lock:
-        for index in range(count):
+        model = load_model()
+        for used in seeds:
             image = model.generate_image(
                 prompt=prompt,
-                seed=index + 1,
+                seed=used,
                 num_inference_steps=MODEL_STEPS,
                 width=width,
                 height=height,
@@ -62,7 +73,7 @@ def make_pictures(prompt, count, size):
                 image.save(path)
                 with open(path, "rb") as handle:
                     out.append(base64.b64encode(handle.read()).decode("ascii"))
-    return out
+    return out, seeds
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -76,12 +87,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _refused(self):
+        """A web page sends an Origin header; a page is never allowed to use the program. Then the token must match."""
+        if self.headers.get("Origin") is not None:
+            self._send(403, {"error": {"message": "Requests from a web page are refused."}})
+            return True
+        if not hmac.compare_digest(self.headers.get("x-codoptic-token", "") or "", _token):
+            self._send(401, {"error": {"message": "The request is not from Codoptic."}})
+            return True
+        return False
+
     def do_GET(self):
+        if self._refused():
+            return
         if self.path == "/health":
             return self._send(200, {"ok": True})
         return self._send(404, {"error": {"message": "Not here."}})
 
     def do_POST(self):
+        if self._refused():
+            return
         if self.path != "/v1/images/generations":
             return self._send(404, {"error": {"message": "Not here."}})
         length = int(self.headers.get("content-length", "0") or 0)
@@ -96,23 +121,42 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": {"message": "The prompt is missing or too long."}})
         count = body.get("n", 1)
         count = count if isinstance(count, int) and 1 <= count <= 4 else 1
+        seed = body.get("seed")
+        seed = seed if isinstance(seed, int) and 0 <= seed <= MAX_SEED - 8 else None
         try:
-            pictures = make_pictures(prompt, count, body.get("size"))
+            pictures, seeds = make_pictures(prompt, count, body.get("size"), seed)
         except Exception as error:  # the message is shown to the person; no traceback is sent
             return self._send(500, {"error": {"message": f"The picture could not be made: {type(error).__name__}."}})
-        return self._send(200, {"data": [{"b64_json": picture} for picture in pictures]})
+        return self._send(200, {"data": [{"b64_json": picture} for picture in pictures], "seeds": seeds})
 
     def log_message(self, fmt, *args):
         return  # no request log: prompts are the person's words
 
 
+def watch_parent():
+    """Reads stdin until it closes, which happens when Codoptic stops or crashes; then this program ends."""
+    try:
+        sys.stdin.buffer.read()
+    finally:
+        os._exit(0)
+
+
 def main():
+    global _token, _model_path
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--model-path", required=True)
     args = parser.parse_args()
     if args.host not in LOOPBACK:
         raise SystemExit("The picture program only listens on this Mac (127.0.0.1).")
+    _token = os.environ.get("CODOPTIC_RUNNER_TOKEN", "")
+    if len(_token) < 32:
+        raise SystemExit("The picture program needs its run token from Codoptic.")
+    if not os.path.isdir(args.model_path):
+        raise SystemExit("The picture model is not in the folder Codoptic gave.")
+    _model_path = args.model_path
+    threading.Thread(target=watch_parent, daemon=True).start()
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     try:
         server.serve_forever()
