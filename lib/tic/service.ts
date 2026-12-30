@@ -10,6 +10,7 @@ import { factsOf, segment } from './context';
 import { scheduleLearning } from './learn';
 import { currentUndo, offerUndo } from './memoryUndo';
 import { handoffTools, MAX_HANDS } from './tools/handoff';
+import { imageTools } from './tools/image';
 import { cloudSession, inBackground, localSession, NoLocalModel, ticModel } from './model';
 import { answerApproval, lapseApprovals, runTic, type TicDeps } from './loop';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
@@ -59,7 +60,7 @@ function serverTools(): Promise<TicTool[]> {
 
 /** Every tool name a person may write a rule for. Built the same way as the tools Tic is given, without the tool servers. */
 export function knownToolNames(): string[] {
-  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...browserTools(), ...computerTools(true), ...watchTools()];
+  const all = [...coreTools(), ...routineTools(), ...appleTools(true), ...googleTools(true), ...workTools(), ...browserTools(), ...computerTools(true), ...watchTools(), ...imageTools()];
   return [...new Set(all.map((tool) => tool.spec.name))].sort();
 }
 
@@ -114,7 +115,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   return {
     tokensToday: ticTokensToday,
     tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...handoffTools(), ...tidyTools(), ...(await serverTools())],
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...(await serverTools())],
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),
