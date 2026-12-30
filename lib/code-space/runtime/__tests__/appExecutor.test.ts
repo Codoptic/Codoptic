@@ -27,6 +27,7 @@ function fakeMcp(startFailures: Array<{ server: string; reason: string; code: st
         { name: 'mcp__docs__search', description: 'Searches the docs', inputSchema: { type: 'object', properties: {} } },
       ],
       startFailures: () => startFailures,
+      unavailableNotices: () => [],
       invoke,
     },
   };
@@ -148,5 +149,33 @@ describe('a helper never gets a wider rule than its own autonomy', () => {
     const writeRule: AppToolRule = { ...allowRule, tool: 'drop_project', answer: { permission: 'allow', alwaysAsks: false, kind: 'write', known: true } };
     const result = await new ToolExecutor().execute(call(DELETE), ctxWith({ autonomy: 'suggest_only', rules: [writeRule] }));
     expect(result.isError).toBe(true);
+  });
+});
+
+describe('tool_search finds the tool a plain request means, and never lists a blocked one', () => {
+  it('finds the slow-query tool for "slow queries in neon"', async () => {
+    const { mcp } = fakeMcp();
+    const result = await new ToolExecutor().execute(call('tool_search', { query: 'slow queries in neon' }), ctxWith({ rules: [allowRule], mcp }));
+    expect(result.content).toContain(NAME);
+    expect(result.content).not.toContain('mcp__docs__search');
+  });
+
+  it('does not list a tool the Plugins page blocks', async () => {
+    const { mcp } = fakeMcp();
+    const result = await new ToolExecutor().execute(call('tool_search', { query: 'drop project' }), ctxWith({ rules: [blockRule], mcp }));
+    expect(result.content).not.toContain(DELETE);
+  });
+});
+
+describe('suggest_app asks for a Connect card and connects nothing', () => {
+  it('returns the reply, emits one card with a button to the Plugins page, and runs nothing', async () => {
+    const events: AgentSSEEvent[] = [];
+    const { invoke, mcp } = fakeMcp();
+    const result = await new ToolExecutor().execute(call('suggest_app', { need: 'slow queries in postgres' }), ctxWith({ rules: [allowRule], mcp, events }));
+    expect(result.content).toContain('/plugins?app=');
+    expect(result.content).toContain('goes on without it');
+    const cards = events.filter((event) => event.type === 'agent_status');
+    expect(cards.length).toBeGreaterThan(0);
+    expect(invoke).not.toHaveBeenCalled();
   });
 });
