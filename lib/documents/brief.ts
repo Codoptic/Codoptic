@@ -62,17 +62,19 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
   if (page?.title) top.push(para(page.title, theme, { size: theme.scale.caption, color: theme.colors.muted, after: 200 }));
   if (parts.lead) top.push(new Paragraph({ spacing: { after: 360 }, children: [new TextRun({ text: parts.lead, font: theme.fonts.heading, size: (theme.scale.heading + 9) * 2, color: hex(theme.colors.accent) })] }));
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
-  // The two columns fill the page down to the foot band, so the page is used from top to bottom.
+  // Without a contact box the two columns fill the page down to the foot, so the page is used from top to bottom. With a
+  // contact box the rows take the height their words need, and the box follows the content with no fixed height, so no
+  // empty space is held above it.
   const usable = 11.69 - 2 * theme.margin;
   const notes = page?.notes?.trim();
   const topHeight = 3.6;
-  const bandHeight = notes ? 1.1 : 0;
-  // The columns take their height; a full-width row holds any table, and it fills what is left above the band.
+  const bodyHeight = usable - topHeight - 0.2;
+  // The columns take their height; a full-width row holds any table, and it fills what is left.
   // Without a table or chart the columns take all the height left; with one, they share it with the wide row.
-  const bodyHeight = usable - topHeight - bandHeight - 0.2;
   const columnsHeight = Math.max(2.4, parts.wide.length ? bodyHeight * 0.45 : bodyHeight);
   const wideHeight = Math.max(1.5, bodyHeight - columnsHeight);
   const rows: TableRow[] = [];
+  const fill = !notes;
   if (parts.facts.length) {
     rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
   }
@@ -91,18 +93,18 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
     rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: [new Paragraph({ spacing: { after: 120 }, children: [] })] })] }));
   }
   rows.push(new TableRow({
-    height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST },
+    ...(fill ? { height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST } } : {}),
     children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: (parts.left.length ? parts.left.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.left[i + 1])) : [new Paragraph({ children: [] })]) as (Paragraph | Table)[] })],
   }));
   if (parts.wide.length) {
     const wideBlocks = parts.wide.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.wide[i + 1]));
     rows.push(new TableRow({
-      height: { value: Math.round(wideHeight * TWIPS), rule: HeightRule.ATLEAST },
+      ...(fill ? { height: { value: Math.round(wideHeight * TWIPS), rule: HeightRule.ATLEAST } } : {}),
       children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: wideBlocks as (Paragraph | Table)[] })],
     }));
   }
   if (notes) {
-    rows.push(new TableRow({ height: { value: Math.round(bandHeight * TWIPS), rule: HeightRule.ATLEAST }, children: [new TableCell({
+    rows.push(new TableRow({ children: [new TableCell({
       columnSpan: 2,
       width: { size: 100, type: WidthType.PERCENTAGE },
       shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },

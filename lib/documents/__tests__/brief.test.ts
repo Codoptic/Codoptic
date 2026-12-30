@@ -73,15 +73,20 @@ describe('one-page brief', () => {
     expect(minimums.reduce((sum, h) => sum + h, 0)).toBeGreaterThanOrEqual(usable * 0.6);
   }, 120_000);
 
-  it('fills the page: the columns have a minimum height and the notes sit in a band at the foot', async () => {
+  it('sets the contact box at the height its words need, directly under the content, with no fixed minimum', async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), 'brief-'));
     const withNotes = { ...brief, pages: [{ ...brief.pages![0]!, notes: 'Invented note for the foot band.' }] };
     const r = await createDocument(withNotes, dir, 'brief-notes');
     expect(r.ok).toBe(true);
     const zip = await unzipper.Open.buffer(await readFile(r.path!));
     const xml = (await zip.files.find((f) => f.path === 'word/document.xml')!.buffer()).toString('utf8');
-    expect(xml).toContain('Invented note for the foot band.');
-    expect(xml).toMatch(/<w:trHeight [^>]*w:hRule="atLeast"/);
+    const at = xml.indexOf('Invented note for the foot band.');
+    expect(at).toBeGreaterThan(0);
+    // The row that holds the contact has no fixed height: it takes the two lines it needs.
+    const rowStart = Math.max(xml.lastIndexOf('<w:tr>', at), xml.lastIndexOf('<w:tr ', at));
+    expect(xml.slice(rowStart, at)).not.toMatch(/<w:trHeight/);
+    // Nothing on the page reserves a minimum height, so the empty space is not held above the contact box.
+    expect(xml).not.toMatch(/w:hRule="atLeast"/);
     expect(xml).toMatch(/<w:gridSpan w:val="2"\/>/);
   }, 120_000);
 });
