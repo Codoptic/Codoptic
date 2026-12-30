@@ -48,7 +48,7 @@ describe('Needs you on the phone', () => {
 
   it('groups waiting items with who asks, what, and how long', async () => {
     await mount({}, view([item({ id: 'approval:t1', what: 'Run npm test' })]));
-    expect(host!.textContent).toContain('Waiting for an answer');
+    expect(host!.textContent).toContain('Waiting for you');
     expect(host!.textContent).toContain('Run npm test');
     expect(host!.textContent).toContain('Waiting 12 min');
   });

@@ -67,6 +67,7 @@ import { drainSteerQueue, formatSteerInjection, hasPendingSteer, onSteerArrival 
 import { noteShownText } from './streamedText';
 import { MAX_STOP_BLOCKS, matcherCovers, runConfigChangeHooks, runFileChangedHooks, runPostCompactHooks, runPostToolBatchHooks, runPostToolUseHooks, runPreToolUseHooks, runPromptHooks, runStopHooks, runTaskCompletedHooks } from './userHooks';
 import { journalDigest, loopHoldNote } from './loopJournal/journal';
+import { isWithdrawn } from './loopJournal/withdrawal';
 import { changeJournal, loadJournal } from './loopJournal/store';
 import { carryPersonMessages } from './personMessageLog';
 import { reloadNestedRules } from './instructionLoader';
@@ -75,6 +76,7 @@ import { unifiedDiff } from '@/lib/code-space/lineDiff';
 import { goOnPastBudget, holdForBudget, isPastBudget, overBudget } from '@/lib/analytics/budgets';
 import { formatTokens } from '@/lib/analytics/format';
 import { cacheBreakOf, promptSnapshot, type PromptSnapshot } from './cacheBreak';
+import { newProgressTracker, observeProgress, progressFingerprint, readKey } from './helperProgress';
 
 export interface CodeAgentLoopResult {
   /** attempt_completion was called (the model declared the task done). */
@@ -83,7 +85,7 @@ export interface CodeAgentLoopResult {
   success: boolean;
   /** Final summary text the model produced (or a forced-stop reason). */
   summary: string;
-  stopReason: 'completed' | 'stuck' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
+  stopReason: 'completed' | 'stuck' | 'stalled' | 'provider_end' | 'turns_exhausted' | 'aborted' | 'spend_exhausted' | 'budget_used' | 'awaiting_user' | 'plan_ready' | 'user_message' | 'user_finish' | 'asleep';
   /** Up to three suggested next messages the finished reply named. Only text for the person to edit. */
   followUps?: string[];
 }
@@ -633,6 +635,13 @@ export class CodeAgentLoop {
   private sentPrompt?: PromptSnapshot;
   private lastPrompt?: PromptSnapshot;
   private lastTurnStats: { ms: number; firstOutputMs?: number; reasoningChars: number; textChars: number; provider?: string; model?: string } = { ms: 0, reasoningChars: 0, textChars: 0 };
+  /** The model that answered each turn, in order, without repeats: what a helper's result reports as the models it ran on. */
+  private servedModelList: string[] = [];
+
+  /** The models that answered this run's turns, in the order they first answered. */
+  servedModels(): string[] {
+    return [...new Set(this.servedModelList)];
+  }
   /** Existing test files the model has been reminded about, so the reminder comes once per file. */
   private testEditsNoted = new Set<string>();
   /** Calls the run asked for and was refused (blocked, rejected, unanswered). The final summary is checked against it (QA pass 3 QA-06). */
@@ -748,6 +757,8 @@ export class CodeAgentLoop {
   /** Opens a helper's own journal once it has worked as long as a run that becomes a mission. */
   private async openHelperJournal(ctx: CodeAgentContext, turnsUsed: number): Promise<void> {
     if (!(ctx.isSubagent && ctx.journalId && turnsUsed >= LONG_WORK_TURNS)) return;
+    // A helper without the journal tool (a workflow step, whose check is its proof) is not given a journal it cannot write.
+    if (ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) return;
     // Execute, Test and Revalidate need a command this helper ran. A helper that cannot run one would be held forever.
     if (ctx.allowedToolNames && !ctx.allowedToolNames.has('run_command')) return;
     let opened = false;
@@ -767,6 +778,8 @@ export class CodeAgentLoop {
   private async journalHold(ctx: CodeAgentContext, turnsUsed = 0): Promise<string | null> {
     const journalKey = ctx.journalId ?? ctx.sessionId;
     if (!journalKey) return null;
+    // A helper that cannot use the journal, or has had it withdrawn, is not held by it.
+    if (ctx.isSubagent && ((ctx.allowedToolNames && !ctx.allowedToolNames.has('loop_journal')) || isWithdrawn(journalKey))) return null;
     this.personSpokeAt ??= ctx.goesOnByItself ? 0 : ctx.runStartedAt ?? 0;
     await this.openHelperJournal(ctx, turnsUsed);
     const journal = await loadJournal(journalKey);
@@ -781,6 +794,10 @@ export class CodeAgentLoop {
 
   /** Turns taken since the person asked the run to stop after its step (finishRequest.ts). */
   private finishTurns = 0;
+  /** Whether the helper's files and reads are still moving (helperProgress.ts). */
+  private progress = newProgressTracker();
+  /** Distinct reads (a file and a part of it) that returned content: reading another part is progress. */
+  private okReads = new Set<string>();
   /** A successful completion with open task-list items was sent back once this run. */
   private openTodosQuestioned = false;
   private reaskTurnedBack = false;
@@ -1878,6 +1895,8 @@ export class CodeAgentLoop {
     }
     if (!finalTurn) throw new Error('Provider stream ended without a final assistant turn.');
     this.lastAttemptMs = Date.now() - attemptStartedAt;
+    const answeredBy = answered?.servedBy ?? answered?.model;
+    if (answeredBy) this.servedModelList.push(answeredBy);
     this.lastTurnStats = {
       ms: Date.now() - startedAt,
       firstOutputMs: firstOutputAt === undefined ? undefined : firstOutputAt - startedAt,
@@ -2234,6 +2253,27 @@ export class CodeAgentLoop {
 
     if (!completion && !paused) completion = this.refusedAgain(turn.toolCalls, toolResults, truncated);
     this.messages.push({ role: 'tool', content: '', toolResults });
+    // A helper whose files and reads have not changed for many turns is going round in place: told once to finish, then ended with the reason.
+    if (!completion && !paused && ctx.isSubagent) {
+      for (const call of turn.toolCalls) {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        if (call.name === 'read_file' && result && !result.isError) this.okReads.add(readKey(call.input));
+      }
+      const outcomes = turn.toolCalls.map((call) => {
+        const result = toolResults.find((item) => item.toolCallId === call.id);
+        return { name: call.name, input: call.input, output: result?.content ?? '', isError: result?.isError === true };
+      });
+      const verdict = observeProgress(this.progress, progressFingerprint({ ledger: ctx.ledger, readCount: this.okReads.size }), outcomes);
+      if (verdict === 'tell') {
+        this.messages.push({ role: 'user', harness: 'note', content: 'Your files and reads have not changed for several turns, so the work is not moving. Finish now: call attempt_completion with what you have, the checks you ran and their results, and say what is not verified.' });
+      } else if (verdict === 'end') {
+        // An edit it made stays in its copy: that is finished work with evidence, not a stuck helper. A helper with no edits is stuck, and the reason says so.
+        const edited = Array.from(ctx.ledger.keys());
+        completion = edited.length
+          ? { completed: true, success: false, summary: `Stopped early: it edited ${edited.slice(0, 5).join(', ')}. It went quiet after being asked to finish, so it was stopped. Its edits are kept on its branch and were not checked by the helper.`, stopReason: 'stalled' as const }
+          : { completed: true, success: false, summary: 'Stopped: nothing changed in the files or in what was read for many turns after the helper was told to finish, so it was ended. The files and checks are as they were.', stopReason: 'stuck' };
+      }
+    }
     const failing = !completion && !paused ? this.failureNote(toolResults) : null;
     if (failing) this.messages.push({ role: 'user', harness: 'note', content: failing });
     if (turn.toolCalls.length && ctx.userHooks?.hooks?.PostToolBatch?.length) {

@@ -12,6 +12,8 @@ export type AgentEventType =
   /** The person's Good or Bad mark on a finished reply. Kept with the run, so the phone and an export see the same mark. */
   | 'reply.feedback'
   | 'run.failed'
+  /** A short note for the person about the run (for example a model that is not available, said once). */
+  | 'run.notice'
   | 'run.persistence.failed'
   /** Something only the page shows, kept so a page that joins later shows it too (pageEvents.ts). */
   | 'page.event'

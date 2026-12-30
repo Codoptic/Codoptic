@@ -43,7 +43,18 @@ describe('merging the branches of a run', () => {
       { node: 'edit-a', branch: 'wf-a', changedFiles: ['a.txt'] },
       { node: 'edit-b', branch: 'wf-b', changedFiles: ['b.txt'] },
     ], { checks: passing });
-    expect(result).toEqual({ merged: ['edit-a', 'edit-b'], held: [], files: ['a.txt', 'b.txt'] });
+    const head = git(repo, ['rev-parse', 'HEAD']);
+    const firstMerge = git(repo, ['rev-parse', 'HEAD^1']);
+    expect(result).toEqual({
+      merged: ['edit-a', 'edit-b'],
+      held: [],
+      files: ['a.txt', 'b.txt'],
+      // Each merged branch keeps the merge commit it made, so undo can revert exactly that commit.
+      commits: [
+        { node: 'edit-a', branch: 'wf-a', sha: firstMerge },
+        { node: 'edit-b', branch: 'wf-b', sha: head },
+      ],
+    });
     expect(git(repo, ['show', 'HEAD:a.txt'])).toBe('a');
     expect(git(repo, ['show', 'HEAD:b.txt'])).toBe('b');
   });
@@ -93,6 +104,28 @@ describe('merging the branches of a run', () => {
     expect(git(repo, ['show', 'HEAD:person.txt'])).toBe('mine');
     expect(git(repo, ['log', '--format=%s', '-1', 'HEAD'])).toBe('person work');
     expect(git(repo, ['show', 'HEAD:bad.txt'])).toBe('bad');
+  });
+
+  it('holds the later branches, with the reason, after a failed merge was left in the project', async () => {
+    await branch('wf-bad', 'bad.txt', 'bad\n');
+    await branch('wf-next', 'next.txt', 'next\n');
+    const checks = async (dir: string, changed: string[]) => {
+      if (changed.includes('bad.txt')) {
+        await writeFile(path.join(dir, 'person.txt'), 'mine\n');
+        git(dir, ['add', '.']);
+        git(dir, ['commit', '-q', '-m', 'person work']);
+        return { ok: false, output: 'test failed: bad.txt' };
+      }
+      return { ok: true, output: 'ok' };
+    };
+    const result = await mergeWorkBranches(repo, [
+      { node: 'bad', branch: 'wf-bad', changedFiles: ['bad.txt'] },
+      { node: 'next', branch: 'wf-next', changedFiles: ['next.txt'] },
+    ], { checks });
+    expect(result.merged).toEqual([]);
+    expect(result.held.map((h) => h.node)).toEqual(['bad', 'next']);
+    expect(result.held[1]!.reason).toContain('an earlier merge was left in the project');
+    expect(() => git(repo, ['show', 'HEAD:next.txt'])).toThrow();
   });
 
   it('merges nothing and holds every branch while the person has uncommitted changes', async () => {

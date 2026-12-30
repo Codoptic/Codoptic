@@ -20,6 +20,16 @@ export interface WorkflowStepView {
   /** The failure reason, cut to one sentence. Set only when the step failed. */
   reason?: string;
   startedAt?: number;
+  /** What the step made, in one sentence, when the run recorded it. */
+  made?: string;
+  /** The model the step ran on, when the run recorded it. Shown only when present. */
+  model?: string;
+  /** A command waiting for the person's OK: the command as shown, and the step to name in Approve. */
+  waitingCommand?: string;
+  /** Set while a repair runs after a failed check: the check's reason, in one sentence. */
+  retrying?: string;
+  /** A failed check's last lines of output, so the person sees what it printed. */
+  checkOutput?: string[];
 }
 
 export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
@@ -36,7 +46,8 @@ export interface WorkflowRunView {
   startedAt: number;
   endedAt?: number;
   /** A model limit wait: how long, and why, in one sentence. */
-  waiting?: { ms: number; detail: string };
+  /** A model limit wait, with the reason in plain words. `kind` is set for a model no key can call just now. */
+  waiting?: { ms: number; detail: string; kind?: 'model_missing'; model?: string; long?: boolean };
   /** The first failed step, named with its reason, for the card's one-line failure note. */
   failure?: { step: string; reason: string };
   merged: string[];
@@ -47,6 +58,12 @@ export interface WorkflowRunView {
 }
 
 const WORKFLOW_TYPES = new Set(['workflow.started', 'workflow.step', 'workflow.waiting', 'workflow.finished']);
+
+/** The first line of a model no key can call just now: which model, and whether it has been missing for six hours. */
+function missingModelLine(model: string | undefined, long: boolean): string {
+  const name = model ? `The model ${model}` : 'The model';
+  return long ? `${name} has not been available for six hours.` : `${name} is not available just now.`;
+}
 
 function firstSentence(text: string): string {
   const clean = text.replace(/\s+/g, ' ').trim();
@@ -94,13 +111,19 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
     list.sort((a, b) => a.createdAt - b.createdAt);
     const started = list.find((item) => item.type === 'workflow.started');
     const declared = Array.isArray(started?.payload.steps) ? (started!.payload.steps as Array<{ id: string }>).map((step) => step.id) : [];
-    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number }>>();
+    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number; model?: string; command?: string; lines?: string[] }>>();
     const order: string[] = [...declared];
     let waiting: WorkflowRunView['waiting'];
     let finished: Parsed | undefined;
     for (const item of list) {
       if (item.type === 'workflow.waiting') {
-        waiting = { ms: Number(item.payload.ms ?? 0), detail: firstSentence(String(item.payload.detail ?? 'Waiting for a model limit to reset.')) };
+        const missing = item.payload.kind === 'model_missing';
+        waiting = {
+          ms: Number(item.payload.ms ?? 0),
+          detail: missing ? missingModelLine(typeof item.payload.model === 'string' ? item.payload.model : undefined, item.payload.long === true) : firstSentence(String(item.payload.detail ?? 'Waiting for a model limit to reset.')),
+          ...(missing ? { kind: 'model_missing' as const, long: item.payload.long === true } : {}),
+          ...(typeof item.payload.model === 'string' ? { model: item.payload.model } : {}),
+        };
       } else if (item.type === 'workflow.finished') {
         finished = item;
         waiting = undefined;
@@ -109,7 +132,7 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         const step = stepOfNode(node);
         if (!order.includes(step)) order.push(step);
         const map = nodeStates.get(step) ?? new Map();
-        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt) });
+        map.set(node, { ...(Array.isArray(item.payload.lines) ? { lines: item.payload.lines.map(String) } : {}), state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt), model: typeof item.payload.model === 'string' ? item.payload.model : undefined, command: typeof item.payload.command === 'string' ? item.payload.command : undefined });
         nodeStates.set(step, map);
         waiting = undefined;
       }
@@ -128,18 +151,25 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
       else if (states.length && states.every((value) => value === 'done' || value === 'reused')) state = 'done';
       else if (states.some((value) => value === 'skipped')) state = 'skipped';
       const startedAt = nodes.reduce<number | undefined>((best, [, value]) => (value.at !== undefined && (best === undefined || value.at < best) ? value.at : best), undefined);
+      const doneDetail = nodes.map(([, value]) => value.detail).find((detail) => typeof detail === 'string' && detail.length > 0 && state === 'done');
+      const model = nodes.map(([, value]) => value.model).find((item) => typeof item === 'string' && item.length > 0);
+      const waitingCommand = nodes.map(([, value]) => value.command).find((item) => typeof item === 'string' && item.length > 0);
+      const retryingNode = nodes.find(([, value]) => value.state === 'retrying');
       return {
         id,
         state,
         ...(total > 0 ? { items: { done: doneItems, total } } : {}),
         ...(failedNode ? { reason: firstSentence(failedNode[1].detail ?? 'This step failed.') } : {}),
         ...(startedAt !== undefined ? { startedAt } : {}),
+        ...(doneDetail ? { made: firstSentence(doneDetail) } : {}),
+        ...(model ? { model } : {}),
+        ...(state === 'stopped' && waitingCommand ? { waitingCommand } : {}),
+        // A check failed and a repair is running: the step says so, and why, until the repair reports.
+        ...(failedNode && failedNode[1].lines?.length ? { checkOutput: failedNode[1].lines.slice(-4) } : {}),
+        ...(state === 'running' && retryingNode ? { retrying: firstSentence(retryingNode[1].detail ?? 'The check failed, so it is trying again.') } : {}),
       };
     });
 
-    const current = steps.find((step) => step.state === 'running')?.id;
-    const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
-    const failure = steps.find((step) => step.state === 'failed');
     const endPayload = finished?.payload ?? {};
     const status: WorkflowRunStatus = finished
       ? (String(endPayload.status) as WorkflowRunStatus)
@@ -148,7 +178,14 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
         : waiting
           ? 'waiting'
           : 'running';
-    const helpersDone = list.filter((item) => item.type === 'workflow.step' && item.payload.state === 'done').length;
+    // A run that is no longer live cannot have a step running: the step that was going when it stopped is stopped.
+    const live = status === 'running' || status === 'waiting';
+    if (!live) for (const step of steps) if (step.state === 'running') step.state = 'stopped';
+    const current = steps.find((step) => step.state === 'running')?.id;
+    const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
+    const failure = steps.find((step) => step.state === 'failed');
+    // A step reused from an earlier try is finished too: the card says so, and the run can be saved from it.
+    const helpersDone = steps.filter((step) => step.state === 'done').length;
     runs.push({
       runId,
       workflow: started?.workflow ?? list[0]!.workflow,
@@ -168,3 +205,15 @@ export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: b
   }
   return runs;
 }
+
+/**
+ * What the person reads when a run was cut off by a restart. A workflow run is resumed from its card, so the banner says so;
+ * an ordinary run is started again by sending the task.
+ */
+export function interruptedMessage(events: WorkflowEventLike[]): string {
+  const isWorkflow = events.some((item) => item.type.startsWith('workflow.'));
+  return isWorkflow
+    ? 'The workflow was interrupted (the server restarted before it finished). Resume to carry on from the first step that is not finished.'
+    : 'The run ended unexpectedly (the server restarted before it finished). Send the task again to continue.';
+}
+

@@ -166,6 +166,42 @@ Change two.
     expect(apartFake.calls[0]!.request.ownedFiles).toEqual(['src/a.ts']);
     expect(apartFake.calls[0]!.request.role).toBe('implementer');
   });
+
+  it('starts a writing step from the branch of the writing step it needs', async () => {
+    const chain = workflowOf(`${HEAD}
+## edit-one
+- mode: write
+- files: src/a.ts
+Change one.
+
+## edit-two
+- mode: write
+- files: src/a.ts
+- needs: edit-one
+Change two, on top of change one.
+
+## look
+- needs: edit-two
+- check: review: a.ts is right
+Read a.ts and say whether it is right.
+`);
+    const chainFake = fakeRunner(async (step) => {
+      if (step === 'edit-one') return { success: true, summary: 'Changed a.ts.', branch: 'codoptic/helper-one' };
+      if (step === '?') return { success: true, summary: 'PASS: a.ts is right.' };
+      return { success: true, summary: 'Changed a.ts again.', branch: 'codoptic/helper-two' };
+    });
+    await runWorkflow({ workflow: chain, inputs: { target: 'x' }, runner: chainFake.runner, runsDir, maxParallel: 4 });
+    const second = chainFake.calls.find((call) => call.step === 'edit-two')!;
+    expect(second.request.baseBranch).toBe('codoptic/helper-one');
+    expect(chainFake.calls.find((call) => call.step === 'edit-one')!.request.baseBranch).toBeUndefined();
+    // A read-only step that needs a writer reads a copy with that writer's work, not the project folder before the merge.
+    const look = chainFake.calls.find((call) => call.step === 'look')!;
+    expect(look.request.isolation).toBe('worktree');
+    expect(look.request.baseBranch).toBe('codoptic/helper-two');
+    // The review of that step reads the same copy: the check must see the same work the step did.
+    const verdict = chainFake.calls.find((call) => call.request.role === 'critic')!;
+    expect(verdict.request.baseBranch).toBe('codoptic/helper-two');
+  });
 });
 
 describe('per-item steps', () => {
@@ -456,6 +492,58 @@ Do it.
     expect(waits).toEqual([4_000]);
   });
 
+  it('a model no key can call waits five minutes and resumes by itself; steps already done are not run again', async () => {
+    const wf = workflowOf(`${HEAD}
+## first
+Do the first part.
+
+## second
+- needs: first
+Do the second part.
+`);
+    const fake = fakeRunner((step, _request, attempt) => {
+      if (step !== 'second') return {};
+      return attempt <= 2 ? { success: false, summary: 'Failed: no key can call it', failure: { kind: 'model_missing', message: '404' } } : {};
+    });
+    const waits: number[] = [];
+    const told: Array<{ kind: string }> = [];
+    const outcome = await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async (ms) => { waits.push(ms); }, onWait: (_ms, info) => { if (info) told.push(info); } });
+    expect(outcome.status).toBe('done');
+    expect(waits).toEqual([300_000]);
+    expect(told).toEqual([expect.objectContaining({ kind: 'model_missing' })]);
+    expect(fake.callsFor('first')).toBe(1);
+    expect(fake.callsFor('second')).toBe(3);
+  });
+
+  it('names the model in the first pause, when the helper reports which model could not be called', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner((_step, _request, attempt) => (attempt <= 2 ? { success: false, summary: 'Failed: no key can call fr-code', failure: { kind: 'model_missing', message: '404', model: 'fr-code' } } : {}));
+    const infos: Array<{ model?: string }> = [];
+    await runWorkflowToEnd({ workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir }, { sleep: async () => {}, onWait: (_ms, info) => { if (info) infos.push(info); } });
+    expect(infos[0]?.model).toBe('fr-code');
+  });
+
+  it('a model missing for six hours is told once, and the run then tries hourly', async () => {
+    const wf = workflowOf(`${HEAD}
+## only
+Do it.
+`);
+    const fake = fakeRunner((_step, _request, attempt) => (attempt <= 150 ? { success: false, summary: 'Failed: no key can call it', failure: { kind: 'model_missing', message: '404' } } : {}));
+    const waits: number[] = [];
+    let told = 0;
+    const outcome = await runWorkflowToEnd(
+      { workflow: wf, inputs: { target: 'x' }, runner: fake.runner, runsDir },
+      { sleep: async (ms) => { waits.push(ms); }, onWait: () => undefined, onLongOutage: () => { told += 1; } },
+    );
+    expect(outcome.status).toBe('done');
+    expect(told).toBe(1);
+    expect(waits.slice(0, 72).every((ms) => ms === 300_000)).toBe(true);
+    expect(waits.slice(72)).toEqual([3_600_000, 3_600_000, 3_600_000]);
+  });
+
   it('does not match words when a typed failure exists: an outage that mentions a quota is retried once and fails, not paused', async () => {
     const wf = workflowOf(`${HEAD}
 ## only
@@ -478,5 +566,54 @@ Do it.
     expect(outcome.status).toBe('paused_limit');
     expect(outcome.resumeInMs).toBeUndefined();
     expect(waits).toEqual([]);
+  });
+});
+
+describe('a writing step that went quiet after its edit', () => {
+  const quiet = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+Change a.ts.
+`;
+  const stalled = (summary: string) => ({ success: false, stalled: true, branch: 'codoptic/helper-quiet', changedFiles: ['src/a.ts'], summary });
+
+  it('fails with its branch kept when it has no check', async () => {
+    const fake = fakeRunner(async () => stalled('Stopped early: it edited src/a.ts.'));
+    const ran = await runWorkflow({ workflow: workflowOf(quiet), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    expect(ran.nodes.find((node) => node.node === 'edit')!.state).toBe('failed');
+    expect(ran.nodes.find((node) => node.node === 'edit')!.detail).toMatch(/Stopped early/);
+  });
+
+  it('is done, and says it ended early, when its review check passes on the kept branch', async () => {
+    const reviewed = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+- check: review: a.ts is right
+Change a.ts.
+`;
+    const fake = fakeRunner(async (step) => (step === '?' ? { success: true, summary: 'PASS: a.ts is right.' } : stalled('Stopped early: it edited src/a.ts.')));
+    const ran = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    const node = ran.nodes.find((n) => n.node === 'edit')!;
+    expect(node.state).toBe('done');
+    expect(node.detail).toMatch(/ended early, check passed/);
+    const verdict = fake.calls.find((call) => call.request.role === 'critic')!;
+    expect(verdict.request.baseBranch).toBe('codoptic/helper-quiet');
+  });
+
+  it('fails, with its branch named, when its review check fails', async () => {
+    const reviewed = `${HEAD}
+## edit
+- mode: write
+- files: src/a.ts
+- check: review: a.ts is right
+Change a.ts.
+`;
+    const fake = fakeRunner(async (step) => (step === '?' ? { success: true, summary: 'FAIL: a.ts is still wrong.' } : stalled('Stopped early: it edited src/a.ts.')));
+    const ran = await runWorkflow({ workflow: workflowOf(reviewed), inputs: { target: 'x' }, runner: fake.runner, runsDir, maxParallel: 4 });
+    const node = ran.nodes.find((n) => n.node === 'edit')!;
+    expect(node.state).toBe('failed');
+    expect(node.detail).toMatch(/check did not pass/);
   });
 });

@@ -99,6 +99,19 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
     setProblem(COULD_NOT_SEND);
   };
 
+  // Approve or Resume a saved workflow run in place. The server names the run's step and key from its own record.
+  const resumeRun = async (item: NeedItem) => {
+    if (!item.resume || !item.runId) return;
+    const res = await fetch('/api/code-space/workflow-runs/resume', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ runId: item.runId, ...(item.resume.approve ? { approve: item.resume.approve } : {}) }),
+    }).catch(() => null);
+    if (res?.ok) return leave(item, 'Carrying on the workflow run.');
+    // Say why not, then read the list again: a run that has gone on by itself leaves the list.
+    const body = res ? ((await res.json().catch(() => null)) as { reason?: string } | null) : null;
+    setProblem(body?.reason ?? COULD_NOT_SEND);
+    await load();
+  };
+
   const dismissItem = async (item: NeedItem) => {
     const res = await fetch('/api/needs-you/dismiss', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: item.id }) }).catch(() => null);
     if (res?.ok) return leave(item, 'Dismissed.');
@@ -137,6 +150,11 @@ export function NeedsYouPanel({ onClose }: { onClose: () => void }) {
                         {choice === 'review' ? 'Open for review' : choice === 'draft' ? 'Open as draft' : 'Start a fix'}
                       </Button>
                     ))}
+                    {item.resume && (
+                      <Button aria-label={item.resume.approve ? 'Approve and run' : 'Resume'} tone="go" filled onClick={() => void resumeRun(item)}>
+                        {item.resume.approve ? 'Approve and run' : 'Resume'}
+                      </Button>
+                    )}
                     {item.decide && <>
                       <IconButton icon={Check} label="Approve once" tip="Approve once" tone="go" filled onClick={() => void answer(item, 'approve')} />
                       <IconButton icon={X} label="Decline" tip="Decline" onClick={() => void answer(item, 'decline')} />
