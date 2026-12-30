@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { addUserLine, applyEvent, isProblem, parseLines, type Line } from './transcript';
-import type { ChatPanelProps, ChatScope } from './props';
+import type { ChatPanelProps } from './props';
 
 export type { ChatPanelProps, ChatScope } from './props';
 
