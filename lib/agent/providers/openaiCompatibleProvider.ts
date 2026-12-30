@@ -536,6 +536,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     let stopReason: ToolStopReason = 'end_turn';
     let usage: AssistantTurn['usage'];
     let reasoningChars = 0;
+    // A reply ends with a finish_reason or [DONE]. A connection that closes before either was cut off, not finished.
+    let sawFinish = false;
+    let sawDone = false;
     const toolParts = new Map<number, { id: string; name: string; argumentsText: string }>();
     let flowingMs = 0;
     let flowingChars = 0;
@@ -559,7 +562,15 @@ export abstract class OpenAICompatibleProvider implements Provider {
       if (rate < trickle.charsPerSecond) throw Object.assign(new Error(`${this.id} was sending only ${Math.round(rate)} characters a second`), { status: 504, timedOut: true, trickled: true });
     };
 
-    for await (const data of readSseData(res.body, { idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS, keepalivesCountOnceStarted: this.options.keepalivesCountOnceStarted, keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs })) {
+    const sse = readSseData(res.body, {
+      idleTimeoutMs: this.options.streamIdleTimeoutMs ?? DEFAULT_STREAM_IDLE_MS,
+      keepalivesCountOnceStarted: this.options.keepalivesCountOnceStarted,
+      keepaliveTimeoutMs: this.options.streamKeepaliveTimeoutMs,
+      onDone: () => {
+        sawDone = true;
+      },
+    });
+    for await (const data of sse) {
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       let chunk: StreamChunk;
       try {
@@ -612,7 +623,10 @@ export abstract class OpenAICompatibleProvider implements Provider {
           inputDelta: call.function?.arguments,
         };
       }
-      if (choice.finish_reason) stopReason = mapFinishReason(choice.finish_reason);
+      if (choice.finish_reason) {
+        stopReason = mapFinishReason(choice.finish_reason);
+        sawFinish = true;
+      }
     }
 
     const toolCalls = Array.from(toolParts.entries())
@@ -628,6 +642,9 @@ export abstract class OpenAICompatibleProvider implements Provider {
     // loop never executes half-written arguments.
     // A dropped connection leaves half-written JSON arguments: treat the turn as truncated too.
     if (hasBrokenToolArguments(toolParts.values())) stopReason = 'max_tokens';
+    // A connection that closed before a finish_reason or [DONE] cut the reply off: its words may be a fragment, so it is
+    // reported as truncated, not as a finished turn. Providers that send finish_reason without [DONE] are unaffected.
+    if (!sawFinish && !sawDone) stopReason = 'max_tokens';
     if (toolCalls.length && stopReason !== 'max_tokens') stopReason = 'tool_use';
     if (!text && !toolCalls.length && stopReason === 'max_tokens' && reasoningChars > 0) {
       yield { type: 'status', message: 'The model used its whole output budget on reasoning; raise max tokens.' };

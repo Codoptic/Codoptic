@@ -2,7 +2,7 @@
  * Server-Sent Events reader for OpenAI-style streaming responses.
  *
  * Yields each `data:` payload (joined across multi-line events). `[DONE]` ends the
- * stream. An idle timer aborts when no `data:` event arrives in time.
+ * stream and is reported through `onDone`; a stream that simply closes is not marked done, so the caller can tell the two apart. An idle timer aborts when no `data:` event arrives in time.
  *
  * Heartbeat comments alone never keep a stream alive for ever: FreeRouter sends ": freerouter keepalive" every 10 s
  * while the upstream produces nothing, which once kept a byte-based timer alive indefinitely. But FreeRouter also
@@ -17,7 +17,7 @@
  */
 export async function* readSseData(
   body: ReadableStream<Uint8Array>,
-  opts: { idleTimeoutMs?: number; keepaliveTimeoutMs?: number; keepalivesCountOnceStarted?: boolean; onIdle?: () => void } = {},
+  opts: { idleTimeoutMs?: number; keepaliveTimeoutMs?: number; keepalivesCountOnceStarted?: boolean; onIdle?: () => void; onDone?: () => void } = {},
 ): AsyncGenerator<string> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -44,7 +44,10 @@ export async function* readSseData(
           if (dataLines.length) {
             const data = dataLines.join('\n');
             dataLines = [];
-            if (data === '[DONE]') return;
+            if (data === '[DONE]') {
+              opts.onDone?.();
+              return;
+            }
             yield data;
           }
           continue;
@@ -64,7 +67,8 @@ export async function* readSseData(
     if (buffer.startsWith('data:')) dataLines.push(buffer.slice(5).trim());
     if (dataLines.length) {
       const data = dataLines.join('\n');
-      if (data !== '[DONE]') yield data;
+      if (data === '[DONE]') opts.onDone?.();
+      else yield data;
     }
   } finally {
     try {

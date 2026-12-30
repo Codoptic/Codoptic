@@ -145,13 +145,12 @@ function tableWindow(lower: string): number {
  * null when the message names none. Numbers outside 4k..4M are ignored as unrelated.
  */
 export function learnContextWindow(model: string, err: unknown): number | null {
-  if (isPayloadTooLarge(err)) {
-    // The request body was over the gateway's limit, which names no token count: take a quarter off the window.
-    const smaller = Math.max(4_096, Math.floor(contextWindowForModel(model) * 0.75));
-    learnedWindows.set(model.toLowerCase(), smaller);
-    return smaller;
-  }
+  // A 413 names no token count, and a body over the gateway's limit says nothing about the model's window. It is handled
+  // for this request by the overflow steps (isReduciblePromptError), so it never lowers the window kept for the model.
+  if (isPayloadTooLarge(err)) return null;
   const message = err instanceof Error ? err.message : String(err ?? '');
+  // Only a context-length message teaches a window: a rate limit ("limit of 6000 tokens per minute") names tokens too.
+  if (!CONTEXT_LENGTH_WORDS_RE.test(message) || RATE_LIMIT_WORDS_RE.test(message)) return null;
   const match =
     /(?:maximum|max|limit(?:ed)?)\s+(?:context\s+)?(?:length|window|size)?[^0-9]{0,40}?(\d[\d,]{3,8})\s*tokens?/i.exec(message) ??
     /context\s+(?:length|window|size)[^0-9]{0,40}?(\d[\d,]{3,8})/i.exec(message);
@@ -160,6 +159,24 @@ export function learnContextWindow(model: string, err: unknown): number | null {
   if (!Number.isFinite(value) || value < 4_096 || value > 4_000_000) return null;
   learnedWindows.set(model.toLowerCase(), value);
   return value;
+}
+
+const CONTEXT_LENGTH_WORDS_RE = /(?:context|prompt)\s+(?:length|window|size)/i;
+const RATE_LIMIT_WORDS_RE = /per\s+(?:minute|hour|day|second)|rate[\s-]?limit|quota|\bTPM\b|\bRPM\b/i;
+
+/** True when a window was learned from the provider for this model and has not been raised since. */
+export function hasLearnedContextWindow(model: string): boolean {
+  return learnedWindows.has(model.toLowerCase());
+}
+
+/**
+ * A reply that succeeded with a prompt of `tokens` proves the window is at least that big. A learned window smaller than
+ * that was wrong (an old error, or a limit that has since grown), so it is raised to what worked.
+ */
+export function noteContextFit(model: string, tokens: number): void {
+  const key = model.toLowerCase();
+  const learned = learnedWindows.get(key);
+  if (learned !== undefined && Number.isFinite(tokens) && tokens > learned) learnedWindows.set(key, Math.floor(tokens));
 }
 
 /** A window the server itself reported, or was asked for (local models). */

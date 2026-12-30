@@ -7,7 +7,8 @@ import { chatTurnWithToolsStream, type ProviderSession } from '@/lib/agent/provi
 import { resolveProviderApiKey } from '@/lib/agent/providers/credentials';
 import { getProviderDefaultModel, getProviderFastModel } from '@/lib/agent/utils/provider-models';
 import { detectServers } from '@/lib/local-models/probe';
-import type { AssistantTurn } from '@/lib/agent/providers/types';
+import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
+import { defaultIsRetryable } from '@/lib/agent/providers/retry';
 import type { TicModel } from './loop';
 import { TIC_USAGE_PROJECT } from './types';
 
@@ -52,19 +53,39 @@ export interface ModelChoice {
   cloud: (background: boolean) => ProviderSession;
   /** Words as they are written, for the screen. */
   onDelta?: (delta: string) => void;
+  /** Called before a failed reply is asked again, so the words of the failed attempt come off the screen. */
+  onRetry?: () => void;
 }
 
-export function ticModel({ local, cloud, onDelta }: ModelChoice): TicModel {
+/** Tries a reply again this many times at most after a transient failure, waiting a little longer each time. */
+export const MAX_REPLY_RETRIES = 2;
+const RETRY_WAIT_MS = 1_500;
+
+export function ticModel({ local, cloud, onDelta, onRetry }: ModelChoice): TicModel {
   return async (messages, tools, facts, signal): Promise<AssistantTurn> => {
     const session = facts.private ? await local() : cloud(backgroundTurn.getStore() === true);
     // Checked here too, not only where the session is found: private words never leave this Mac.
     if (!session || (facts.private && !LOOPBACK.test(session.endpoint ?? ''))) throw new NoLocalModel();
-    let turn: AssistantTurn | null = null;
-    for await (const event of chatTurnWithToolsStream(session, messages, tools, { signal, usage: { kind: 'chat', agent: 'codoptic', project: TIC_USAGE_PROJECT } })) {
-      if (event.type === 'text_delta') onDelta?.(event.delta);
-      if (event.type === 'final') turn = event.turn;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await streamReply(session, messages, tools, signal, onDelta);
+      } catch (err) {
+        // A reply that broke off after its first words is asked again; the words it had written are taken off the screen.
+        if (signal?.aborted || attempt >= MAX_REPLY_RETRIES || !defaultIsRetryable(err)) throw err;
+        onRetry?.();
+        await new Promise((resolve) => setTimeout(resolve, RETRY_WAIT_MS * (attempt + 1)));
+        if (signal?.aborted) throw err;
+      }
     }
-    if (!turn) throw new Error('The model sent no reply.');
-    return turn;
   };
+}
+
+async function streamReply(session: ProviderSession, messages: ChatMessage[], tools: ToolSpec[], signal: AbortSignal | undefined, onDelta: ((delta: string) => void) | undefined): Promise<AssistantTurn> {
+  let turn: AssistantTurn | null = null;
+  for await (const event of chatTurnWithToolsStream(session, messages, tools, { signal, usage: { kind: 'chat', agent: 'codoptic', project: TIC_USAGE_PROJECT } })) {
+    if (event.type === 'text_delta') onDelta?.(event.delta);
+    if (event.type === 'final') turn = event.turn;
+  }
+  if (!turn) throw new Error('The model sent no reply.');
+  return turn;
 }
