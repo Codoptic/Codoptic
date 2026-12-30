@@ -67,4 +67,25 @@ describe('FindPanel', () => {
     const [, label] = apply.mock.calls[0] as unknown as [DesignOp[], string];
     expect(label).toContain(`in ${boxes.length - 1} place`);
   });
+
+  it('shows the found word marked, with no replacement and no struck-out text, until something is typed', () => {
+    const d = buildSample(SAMPLES[1]!).design;
+    mount(d);
+    act(() => type(host.querySelector<HTMLInputElement>('#find-query')!, 'bakery'));
+    expect(host.querySelector('ul[aria-label="Matches"] mark')?.textContent?.toLowerCase()).toBe('bakery');
+    expect(host.querySelector('.line-through')).toBeNull();
+    expect([...host.querySelectorAll('button')].some((b) => b.textContent?.startsWith('Replace in'))).toBe(false);
+  });
+
+  it('removes the found words only from a separate action with a clear name', () => {
+    const d = buildSample(SAMPLES[1]!).design;
+    const { apply } = mount(d);
+    act(() => type(host.querySelector<HTMLInputElement>('#find-query')!, 'bakery'));
+    const remove = [...host.querySelectorAll('button')].find((b) => b.textContent?.startsWith('Remove from'))!;
+    expect(remove).toBeDefined();
+    act(() => remove.click());
+    expect(apply).toHaveBeenCalledTimes(1);
+    const [, label] = apply.mock.calls[0] as unknown as [DesignOp[], string];
+    expect(label).toMatch(/^Removed “bakery” from \d+ places?$/);
+  });
 });

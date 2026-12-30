@@ -40,6 +40,33 @@ function pattern(query: string, matchCase: boolean): RegExp | null {
   return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), matchCase ? 'g' : 'gi');
 }
 
+/**
+ * The words round the first match, for a list row: the found word in its own case, with up to `radius` characters either
+ * side, moved out to whole words so nothing is cut mid-word. Null when the words are not there.
+ */
+export function excerpt(text: string, query: string, matchCase: boolean, radius = 24): { pre: string; hit: string; post: string } | null {
+  const re = pattern(query, matchCase);
+  const m = re ? re.exec(text) : null;
+  if (!m) return null;
+  const start = m.index;
+  const end = start + m[0].length;
+  let from = Math.max(0, start - radius);
+  if (from > 0) {
+    const space = text.lastIndexOf(' ', from);
+    from = space === -1 ? 0 : space + 1;
+  }
+  let to = Math.min(text.length, end + radius);
+  if (to < text.length) {
+    const space = text.indexOf(' ', to);
+    to = space === -1 ? text.length : space;
+  }
+  return {
+    pre: (from > 0 ? '…' : '') + text.slice(from, start),
+    hit: text.slice(start, end),
+    post: text.slice(end, to) + (to < text.length ? '…' : ''),
+  };
+}
+
 function walk(el: DesignElement, visit: (el: DesignElement) => void) {
   visit(el);
   for (const child of el.children) if ('tag' in child) walk(child, visit);

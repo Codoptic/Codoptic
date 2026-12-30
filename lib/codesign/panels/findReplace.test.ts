@@ -3,7 +3,7 @@ import { applyOps } from '@/lib/codesign/ops';
 import { buildSample } from '@/lib/codesign/samples/build';
 import { SAMPLES } from '@/lib/codesign/samples';
 import type { Design, DesignElement } from '@/lib/codesign/types';
-import { findMatches, replaceOps } from './findReplace';
+import { excerpt, findMatches, replaceOps } from './findReplace';
 
 function design(): Design {
   return buildSample(SAMPLES[1]!).design;
@@ -99,5 +99,24 @@ describe('replaceOps', () => {
     const r = replaceOps(d, hits);
     expect(r.ops.length).toBeGreaterThan(0);
     expect(applyOps(d, r.ops).ok).toBe(true);
+  });
+});
+
+describe('excerpt', () => {
+  it('shows the words round the match, starting and ending on whole words, and only the found word is marked', () => {
+    const ex = excerpt('The first bakery I have used that tells me the time it was baked.', 'time', false, 24);
+    expect(ex).not.toBeNull();
+    expect(ex!.hit).toBe('time');
+    expect(ex!.pre).toBe('…used that tells me the ');
+    expect(ex!.post).toBe(' it was baked.');
+  });
+
+  it('keeps the found word in its own case, and adds no ellipsis when the match is at the start', () => {
+    const ex = excerpt('Bakery Lane, 14 Harbour Lane', 'bakery', false);
+    expect(ex).toEqual({ pre: '', hit: 'Bakery', post: ' Lane, 14 Harbour Lane' });
+  });
+
+  it('returns nothing when the words are not there', () => {
+    expect(excerpt('Tidewater', 'bakery', false)).toBeNull();
   });
 });
