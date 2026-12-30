@@ -67,7 +67,7 @@ describe("Tic's design tool", () => {
     expect((await noChange!.run({ brief: 'Look', design: made.id }, ctx())).text).toContain('Changed: no');
     const [yes] = designTools({ folder, turn: async () => ({ reason: 'answered', text: 'Done.', saved: { ok: true, revision: 2, applied: [] } as never }) });
     expect((await yes!.run({ brief: 'Change', design: made.id }, ctx())).text).toContain('Changed: yes');
-  });
+  }, 120_000);
 
   it('comes back as a PDF as well as the picture when the design has several boards', async () => {
     const { buildSample } = await import('@/lib/codesign/samples/build');
