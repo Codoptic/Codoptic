@@ -122,10 +122,11 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
+  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
+      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
-    tools: [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames }), ...connectServerTools(), ...(await serverTools())],
+    tools,
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),
       onRetry: () => settleText(ticId),

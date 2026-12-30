@@ -9,9 +9,10 @@ import { keepVersion } from '../agents/agentStore';
 import { putAgent } from '../agents/agentRoutine';
 import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
-import { rehearse, type RehearsalRunner } from '../agents/rehearsal';
+import { rehearse, type Judge, type RehearsalRunner, type RehearsalTool } from '../agents/rehearsal';
+import type { ActionKind } from '../policy';
 import { listTics, newId, saveTic } from '../store';
-import { object, text, type TicTool, type ToolOutcome } from '../tool';
+import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
 import type { TicProfile } from '../types';
 
 export interface AgentToolDeps {
@@ -19,6 +20,8 @@ export interface AgentToolDeps {
   ask: (prompt: string, context: { private: boolean }) => Promise<string>;
   /** Names of the tools Tic has right now. A tool that is not here is "not connected yet". */
   connected: () => string[];
+  /** The tools Tic has right now, so a try can run the agent's real read tools. Nothing else is run in a try. */
+  allTools?: () => TicTool[];
 }
 
 const DAY = 86_400_000;
@@ -52,6 +55,39 @@ function summaryLines(agent: AgentFile, connected: readonly string[]): string {
   ].join('\n');
 }
 
+/**
+ * The agent's own read tools, run for real in a try. Anything else the agent lists is recorded as "would do" by the
+ * rehearsal. A tool counts as a read only when its own description says so, and only for a try, which is incognito.
+ */
+function rehearsalReads(agent: AgentFile, all: readonly TicTool[], context: ToolContext): RehearsalTool[] {
+  const listed = all.filter((tool) => agent.tools.includes(tool.spec.name));
+  return listed.map((tool) => {
+    let kind: ActionKind = 'never';
+    try { kind = tool.describe({}).kind; } catch { kind = 'never'; }
+    return {
+      name: tool.spec.name,
+      kind,
+      run: async (input) => {
+        const outcome = await tool.run(input, { ticId: context.ticId, via: context.via, private: context.private, untrusted: context.untrusted, incognito: true });
+        return outcome.text;
+      },
+    };
+  });
+}
+
+/** The model checks a result against the expected one, and says why in one sentence. A reply it cannot read is not a pass. */
+function modelJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): Judge {
+  return async (expected, output) => {
+    const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false, "why": "one short sentence"}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch(() => '');
+    const match = /\{[\s\S]*\}/.exec(reply);
+    try {
+      const parsed = JSON.parse(match?.[0] ?? '') as { passed?: unknown; why?: unknown };
+      if (typeof parsed.passed === 'boolean') return { passed: parsed.passed, why: typeof parsed.why === 'string' ? parsed.why.slice(0, 300) : parsed.passed ? 'Met.' : 'Not met.' };
+    } catch { /* fall through */ }
+    return { passed: false, why: 'The check gave no clear answer. Read the result and judge it yourself.' };
+  };
+}
+
 export function agentTools(deps: AgentToolDeps): TicTool[] {
   const make: TicTool = {
     spec: { name: 'make_agent', description: 'Make an agent from a sentence about what it should do. It is saved paused and sends nothing until agreed.', inputSchema: object({ sentence: { type: 'string', maxLength: 2000 } }, ['sentence']) },
@@ -80,8 +116,13 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const found = await findAgent(agentNameOf(input));
       if (!found) return fail('No agent has that name.');
       if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to check it against.');
-      const runner: RehearsalRunner = (example) => deps.ask(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}`, { private: context.private === true });
-      const report = await rehearse(found.agent, [], runner);
+      // The model sees what the agent's listed tools return: reads run for real, writes are only recorded as would do.
+      const runner: RehearsalRunner = async (example, call) => {
+        const returned: string[] = [];
+        for (const name of found.agent.tools) returned.push(`${name}: ${await call(name, {})}`);
+        return deps.ask(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}\n\nWhat its tools returned (reads ran for real; other tools were only recorded, nothing was sent or changed):\n${returned.join('\n') || 'No tools.'}`, { private: context.private === true });
+      };
+      const report = await rehearse(found.agent, rehearsalReads(found.agent, deps.allTools?.() ?? [], context), runner, modelJudge(deps.ask, context.private === true));
       const lines = report.results.map((result) => `${result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`);
       const suggestion = report.suggestion ? `\n\n${report.suggestion}` : '';
       return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };

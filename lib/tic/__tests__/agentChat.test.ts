@@ -28,6 +28,7 @@ const ask = async (prompt: string) => {
   if (prompt.includes('Draft an agent')) return JSON.stringify(DRAFT);
   if (prompt.includes('Change the agent')) return JSON.stringify({ ...DRAFT, starts: ['weekly 10:00'] });
   if (prompt.includes('Follow these instructions')) return 'Numbers sent to Sam and Ali.';
+  if (prompt.includes('Does the result meet')) return '{"passed": true, "why": "The result says the numbers went to Sam and Ali."}';
   return 'unknown';
 };
 

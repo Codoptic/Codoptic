@@ -50,21 +50,18 @@ const READ_ONLY: ReadonlySet<ActionKind> = new Set(['read']);
 /** Words of more than three letters that the expected result names. */
 const keywords = (text: string): string[] => [...new Set(text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? [])];
 
-/** Default judge: at least half of the words the expected result names appear in the output. Injectable. */
-export function defaultJudge(expected: string, output: string): { passed: boolean; why: string } {
-  const words = keywords(expected);
-  if (!words.length) return { passed: output.trim().length > 0, why: 'The expected result names no words, so any reply counts.' };
-  const found = words.filter((word) => output.toLowerCase().includes(word)).length;
-  const passed = found / words.length >= 0.5;
-  return { passed, why: `${found} of ${words.length} expected words appear in the result.` };
-}
+export type Judge = (expected: string, output: string) => Promise<{ passed: boolean; why: string }> | { passed: boolean; why: string };
 
-export async function rehearse(
-  agent: AgentFile,
-  tools: readonly RehearsalTool[],
-  runner: RehearsalRunner,
-  judge: (expected: string, output: string) => { passed: boolean; why: string } = defaultJudge,
-): Promise<RehearsalReport> {
+/**
+ * The default when no judge is given: it judges nothing and says so. A keyword match is not a judgement, so a rehearsal
+ * without a judge never passes an example.
+ */
+export const noJudge: Judge = () => ({ passed: false, why: 'No check was run on this result. Read it and judge it yourself.' });
+
+/** Keeps the words of an expected result that the output must carry. Used by tests as a fixed check, never by the app. */
+export const keywordsOf = keywords;
+
+export async function rehearse(agent: AgentFile, tools: readonly RehearsalTool[], runner: RehearsalRunner, judge: Judge = noJudge): Promise<RehearsalReport> {
   const known = new Map(tools.filter((tool) => agent.tools.includes(tool.name)).map((tool) => [tool.name, tool]));
   const results: ExampleResult[] = [];
   for (const example of agent.examples) {
@@ -88,7 +85,7 @@ export async function rehearse(
     let verdict: { passed: boolean; why: string };
     try {
       output = await runner(example, call);
-      verdict = judge(example.expected, output);
+      verdict = await judge(example.expected, output);
     } catch (error) {
       verdict = { passed: false, why: `The run stopped: ${error instanceof Error ? error.message : 'an error'}.` };
     }
