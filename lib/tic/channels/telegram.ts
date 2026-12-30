@@ -87,7 +87,7 @@ interface TelegramMessage {
   voice?: FileRef;
   sticker?: unknown;
 }
-interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number } }
+interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number; text?: string } }
 interface Update { update_id: number; message?: TelegramMessage; callback_query?: CallbackQuery }
 
 type ApiResult<T> = { ok: true; result: T } | { ok: false; code: number; description: string; retryAfter?: number };
@@ -458,6 +458,18 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   }
 }
 
+/**
+ * Takes the buttons off a message once it is answered, and says the outcome under its words. Telegram cannot add a line
+ * without the words it already has, so a message without them only loses its buttons. A failed edit changes nothing else.
+ */
+async function settleMessage(deps: TelegramDeps, token: string, chatId: number, message: { message_id: number; text?: string } | undefined, outcome: string): Promise<void> {
+  if (!message) return;
+  const words = message.text ? `${message.text}\n\n${outcome}` : undefined;
+  const edited = words && words.length <= 4096 ? await callApi(deps, token, 'editMessageText', { chat_id: chatId, message_id: message.message_id, text: words, reply_markup: { inline_keyboard: [] } }).catch(() => null) : null;
+  if (edited?.ok) return;
+  await callApi(deps, token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => null);
+}
+
 async function handleCallback(ticId: string, token: string, query: CallbackQuery, deps: TelegramDeps): Promise<void> {
   const settings = await readSettings(ticId);
   const owner = settings.telegram?.chatId;
@@ -478,6 +490,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: done.ok ? (learnedMatch[2] === 'k' ? 'Kept' : 'Forgotten') : done.why.slice(0, 180),
     }).catch(() => null);
+    await settleMessage(deps, token, owner, query.message, done.ok ? (learnedMatch[2] === 'k' ? 'Kept.' : 'Forgotten.') : done.why);
     // The app offers Undo for a forgotten fact; Telegram has buttons, so the same Undo is sent under the words.
     const taken = removed as Awaited<ReturnType<typeof forgetLearned>>;
     if (done.ok && taken) {
@@ -496,6 +509,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: result.ok ? 'Put back' : result.why.slice(0, 180),
     }).catch(() => null);
+    await settleMessage(deps, token, owner, query.message, result.ok ? 'Put back.' : result.why);
     return;
   }
   const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(query.data ?? '');
@@ -505,6 +519,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
     callback_query_id: query.id,
     text: result.ok ? (match[2] === 'y' ? 'Approved. Tic is doing it now.' : 'Declined. Tic will not do it.') : (result.why ?? 'That was already answered.').slice(0, 180),
   }).catch(() => null);
+  await settleMessage(deps, token, owner, query.message, result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That was already answered.'));
 }
 
 /**

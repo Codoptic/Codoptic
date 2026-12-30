@@ -274,6 +274,41 @@ describe('learned facts on Telegram', () => {
   });
 });
 
+describe('buttons after an answer on Telegram', () => {
+  const pressOn = (text: string, data: string) => ({ update_id: 90, callback_query: { id: 'cbx', from: { id: OWNER }, data, message: { message_id: 555, text, chat: { id: OWNER, type: 'private' } } } });
+  const approvalText = 'Waiting for your yes:\n\nsend 10 files';
+
+  it('takes the buttons off an answered approval and says the outcome under its words', async () => {
+    const { telegram } = await runBatches([[pressOn(approvalText, 'ap:apr_abc123:y')]]);
+    await until(() => telegram.of('editMessageText').length === 1);
+    const edit = telegram.of('editMessageText')[0]!.body;
+    expect(edit).toMatchObject({ chat_id: OWNER, message_id: 555, reply_markup: { inline_keyboard: [] } });
+    expect(edit.text).toBe(`${approvalText}\n\nApproved.`);
+  });
+
+  it('still gives the answer when the message cannot be edited', async () => {
+    const telegram = servingBatches([[pressOn(approvalText, 'ap:apr_abc123:y')]], (method) => (method.startsWith('edit') ? fail(400, 'Bad Request: message can\'t be edited') : undefined));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('editMessageReplyMarkup').length === 1);
+    expect(d.answers).toEqual([[TIC, 'apr_abc123', true, false, 'telegram']]);
+    expect(telegram.of('answerCallbackQuery')).toHaveLength(1);
+  });
+
+  it('says in words that an approval was already answered, and removes its buttons', async () => {
+    const telegram = servingBatches([[pressOn(approvalText, 'ap:apr_abc123:n')]], (method) => (method === 'editMessageText' ? fail(400, 'message is not modified') : undefined));
+    const d = deps({ telegram, answer: async () => ({ ok: false, why: 'That was already answered.' }) });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('editMessageReplyMarkup').length === 1);
+    expect(telegram.of('editMessageReplyMarkup')[0]!.body).toMatchObject({ message_id: 555, reply_markup: { inline_keyboard: [] } });
+    expect(telegram.of('answerCallbackQuery')[0]!.body.text).toBe('That was already answered.');
+  });
+});
+
 describe('token and status', () => {
   it('rejects a malformed token without calling Telegram', async () => {
     const telegram = fakeTelegram();
