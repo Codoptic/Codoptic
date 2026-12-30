@@ -70,7 +70,7 @@ export function fakeOpen(apps: Record<string, FakeApp>, opened: string[] = []): 
         if (fake.startError) throw fake.startError;
       },
       listTools: async () => ({ tools: fake.tools, rejected: [] }),
-      callTool: async (name, args) => {
+      callTool: async (name: string, args: Record<string, unknown>) => {
         if (fake.callError) throw fake.callError;
         return fake.call ? fake.call(name, args) : { text: `ran ${name}`, isError: false, truncated: false, originalBytes: 0 };
       },
