@@ -1,10 +1,11 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import type { Board, CanvasNote, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { boardSrcdoc } from '../canvas/boardSrcdoc';
 import { assetDataUrls } from '../present/presentAssets';
+import { bundledFacesFor } from '@/lib/codesign/fonts';
 import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
@@ -217,7 +218,8 @@ export function Canvas(props: Props) {
   // Rebuilt only when the design changes, not during a drag, so a frame is reloaded only when its board really changed.
   // The pictures of the design as data addresses, read once per set of pictures, so a board shows them.
   const [pictures, setPictures] = useState<Record<string, string>>({});
-  const pictureSet = Object.keys(design.assets).sort().join(',');
+  // The bundled fonts the design uses are part of the set, so a change of family or weight reads the fonts it now needs.
+  const pictureSet = useMemo(() => [...Object.keys(design.assets).sort(), ...bundledFacesFor(design).map((face) => face.id)].join(','), [design]);
   useEffect(() => {
     let live = true;
     if (!pictureSet) return;

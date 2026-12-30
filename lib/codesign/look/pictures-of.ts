@@ -7,12 +7,13 @@ import path from 'node:path';
 import type { Design } from '../types';
 import { assetIdsOf } from '../preview';
 import { DESIGN_ID, designsRoot } from '../store';
+import { bundledFontUrls } from '../fonts-read';
 
 const PICTURE_MIME = /^image\/(png|jpeg|gif|webp)$/;
 const FILE_NAME = /^[a-f0-9]{12}\.[a-z0-9]{2,4}$/;
 
 export interface DesignPictures {
-  /** Asset id to a data address, for every picture that was read. */
+  /** Asset id (or bundled font id) to a data address, for every picture and font that was read. */
   urls: Record<string, string>;
   /** Picture ids whose bytes could not be read. */
   failed: string[];
@@ -35,6 +36,8 @@ export async function loadDesignPictures(design: Design): Promise<DesignPictures
       failed.push(assetId);
     }
   }
+  // The bundled fonts the design needs are read too, so every caller that draws or exports gets them the same way.
+  Object.assign(urls, await bundledFontUrls(design));
   return { urls, failed };
 }
 

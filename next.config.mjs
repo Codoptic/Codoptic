@@ -13,6 +13,12 @@ const nextConfig = {
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },
+  // The bundled fonts (Inter, Source Serif 4, JetBrains Mono) are read by path from node_modules when a design is drawn, exported or
+  // shown, so the build must ship those files with the routes that read them.
+  outputFileTracingIncludes: {
+    '/api/codesign/**': ['./node_modules/@fontsource/inter/files/*.woff2', './node_modules/@fontsource-variable/source-serif-4/files/*.woff2', './node_modules/@fontsource-variable/jetbrains-mono/files/*.woff2'],
+    '/api/tic/**': ['./node_modules/@fontsource/inter/files/*.woff2', './node_modules/@fontsource-variable/source-serif-4/files/*.woff2', './node_modules/@fontsource-variable/jetbrains-mono/files/*.woff2'],
+  },
   // No other site may show Codoptic inside its own page: approvals are given here, and a hidden frame could catch a click.
   async headers() {
     return [{ source: '/:path*', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }, { key: 'X-Frame-Options', value: 'SAMEORIGIN' }] }];

@@ -13,6 +13,7 @@
 import { createHash } from 'node:crypto';
 import { ASSET_MIME_SET, assetIdsIn, CSS_NAME_RE, CSS_PROPS, cssValueProblem, ID_RE, MAX_ASSET_BYTES } from './allow';
 import { BRIDGE_SOURCE } from './bridge';
+import { bundledFacesFor, faceCss } from './fonts';
 import { writeHtml } from './html';
 import type { Design, DesignElement, Interaction } from './types';
 
@@ -118,13 +119,20 @@ export function previewDocument(design: Design, boardId: string, options: Previe
   }
 
   // An export has no host to send its fonts, so they are written into the page.
-  const faces = Object.entries(fonts).flatMap(([id, font]) => {
+  const uploaded = Object.entries(fonts).flatMap(([id, font]) => {
     const url = exported[id];
     if (!url || !DATA_FONT_RE.test(url)) return [];
     const weight = font.weight && WEIGHT_RE.test(font.weight) ? font.weight : 'normal';
     const style = font.style && STYLE_RE.test(font.style) ? font.style : 'normal';
     return [`@font-face { font-family: "${font.family}"; src: url("${url}") format("woff2"); font-weight: ${weight}; font-style: ${style}; }`];
   });
+
+  // The bundled faces the design uses, when their bytes came as data addresses (the editor and the exports give them so).
+  const bundled = bundledFacesFor(design).flatMap((face) => {
+    const url = exported[face.id];
+    return url && DATA_FONT_RE.test(url) ? [faceCss(face, url)] : [];
+  });
+  const faces = [...bundled, ...uploaded];
 
   const data = { board: board.id, revision: design.revision, states: design.states, elements: play, fonts };
   return [

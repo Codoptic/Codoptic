@@ -4,6 +4,7 @@
  */
 import { boardIdsInOrder } from '../order';
 import { readAsset, readDesign } from '../store';
+import { bundledFontUrls } from '../fonts-read';
 import { designHtml, tokenCss } from '../export/html';
 import type { Design } from '../types';
 
@@ -34,7 +35,8 @@ export async function buildPack(designId: string, boardIds: string[] | undefined
   if (chosen.length === 0) return { error: 'The design has no boards to hand off.' };
 
   const pictures = await pictureFiles(design);
-  const assets = Object.fromEntries(pictures.map((p) => [p.assetId, p.dataUrl]));
+  // The bundled fonts the design uses go in too, so the offline boards draw in the same type.
+  const assets = { ...Object.fromEntries(pictures.map((p) => [p.assetId, p.dataUrl])), ...(await bundledFontUrls(design)) };
   const files: PackFile[] = [];
   for (const id of chosen) {
     const board = design.boards.find((b) => b.id === id)!;
