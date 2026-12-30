@@ -26,7 +26,7 @@ describe('iconElement', () => {
   it('is an icon in the design accent colour, placed absolutely at the point given', () => {
     const el = iconElement('ic1', 'star', { x: 12, y: 8 });
     expect(el).toMatchObject({ id: 'ic1', tag: 'svg', attrs: { viewBox: '0 0 24 24' } });
-    expect(el.style).toMatchObject({ position: 'absolute', left: '12px', top: '8px', width: '48px', height: '48px' });
+    expect(el.style).toMatchObject({ position: 'absolute', left: '12px', top: '8px', width: '64px', height: '64px' });
     expect(el.children.length).toBeGreaterThan(0);
     expect(el.children[0]).toMatchObject({ style: { stroke: 'var(--colour-accent)' } });
   });

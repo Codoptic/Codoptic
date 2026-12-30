@@ -9,7 +9,7 @@ import { textOf } from '../editor/elements';
 export const MAX_CELL = 200;
 
 const TABLE_STYLE = { 'border-collapse': 'collapse', 'font-family': 'var(--font-sans)', 'font-size': '16px', color: 'var(--colour-ink)' };
-const CELL_STYLE = { padding: '8px 12px', border: '1px solid var(--colour-line)', 'text-align': 'left' };
+const CELL_STYLE = { padding: '8px 12px', border: '1px solid var(--colour-line, var(--colour-muted))', 'text-align': 'left' };
 const HEAD_STYLE = { ...CELL_STYLE, 'font-weight': '600', 'background-color': 'var(--colour-surface)' };
 
 function cell(id: string, tag: 'th' | 'td', value: string): DesignElement {

@@ -103,7 +103,7 @@ export function useInserts(ctx: InsertContext) {
   /** Puts an icon at the middle of the view. */
   const placeIcon = useCallback((name: string) => {
     setIconsOpen(false);
-    placeAtView(`the ${name} icon`, { w: 48, h: 48 }, (id, at) => iconElement(id, name, at));
+    placeAtView(`the ${name} icon`, { w: 64, h: 64 }, (id, at) => iconElement(id, name, at));
   }, [placeAtView]);
 
   /** Puts a table of three by three at the middle of the view: a heading row and two blank rows. */

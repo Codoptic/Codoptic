@@ -13,21 +13,21 @@ export const INSERT_SIZE: Record<InsertKind, { w: number; h: number }> = {
   rectangle: { w: 160, h: 100 },
   circle: { w: 120, h: 120 },
   line: { w: 160, h: 2 },
-  arrow: { w: 160, h: 12 },
+  arrow: { w: 200, h: 16 },
 };
 
 /**
- * An arrow: a bar and a head. The head is a fixed twelve-pixel shape at the right end, so stretching the arrow from either end
+ * An arrow: a bar and a head. The head is a fixed fourteen-pixel shape at the right end, so stretching the arrow from either end
  * lengthens the bar and never bends the head.
  */
 export function arrowElement(id: string, at: { x: number; y: number }, w: number): DesignElement {
   const place = { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px` };
-  const bar: DesignElement = { id: `${id}-bar`, tag: 'div', style: { position: 'absolute', left: '0', right: '6px', top: '5px', height: '2px', 'background-color': 'var(--colour-ink)' }, children: [] };
+  const bar: DesignElement = { id: `${id}-bar`, tag: 'div', style: { position: 'absolute', left: '0', right: '8px', top: '6.5px', height: '3px', 'background-color': 'var(--colour-ink)' }, children: [] };
   const head: DesignElement = {
-    id: `${id}-head`, tag: 'svg', style: { position: 'absolute', right: '0px', top: '0px', width: '12px', height: '12px', display: 'block' },
-    attrs: { viewBox: '0 0 12 12' }, children: [{ id: `${id}-tip`, tag: 'polygon', style: { fill: 'var(--colour-ink)' }, attrs: { points: '0,0 12,6 0,12' }, children: [] }],
+    id: `${id}-head`, tag: 'svg', style: { position: 'absolute', right: '0px', top: '1px', width: '14px', height: '14px', display: 'block' },
+    attrs: { viewBox: '0 0 14 14' }, children: [{ id: `${id}-tip`, tag: 'polygon', style: { fill: 'var(--colour-ink)' }, attrs: { points: '0,0 14,7 0,14' }, children: [] }],
   };
-  return { id, tag: 'div', style: { ...place, width: `${w}px`, height: '12px' }, children: [bar, head] };
+  return { id, tag: 'div', style: { ...place, width: `${w}px`, height: '16px' }, children: [bar, head] };
 }
 
 /** A new element, placed absolutely at `at` on its board so it does not push the rest of the layout. */

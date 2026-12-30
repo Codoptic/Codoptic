@@ -39,7 +39,7 @@ export function pictureElement(id: string, assetId: string, alt: string, size: {
   return {
     id,
     tag: 'img',
-    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, width: `${size.w}px`, height: `${size.h}px` },
+    style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, width: `${size.w}px`, height: `${size.h}px`, 'border-radius': 'var(--radius-md, 8px)' },
     attrs: { src: `asset:${assetId}`, alt },
     children: [],
   };
