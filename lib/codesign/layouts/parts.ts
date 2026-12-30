@@ -26,6 +26,7 @@ export const ICONS: Record<string, Shape[]> = {
   pin: [{ t: 'path', d: 'M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z' }, { t: 'circle', cx: 12, cy: 9.5, r: 2.5 }],
   calendar: [{ t: 'rect', x: 3, y: 5, w: 18, h: 16, rx: 2 }, { t: 'path', d: 'M3 10h18' }, { t: 'path', d: 'M8 3v4M16 3v4' }],
   clock: [{ t: 'circle', cx: 12, cy: 12, r: 9 }, { t: 'path', d: 'M12 7v5l3 2' }],
+  wallet: [{ t: 'rect', x: 3, y: 7, w: 18, h: 13, rx: 2 }, { t: 'path', d: 'M3 11h18M16 15h2' }],
   mail: [{ t: 'rect', x: 3, y: 5, w: 18, h: 14, rx: 2 }, { t: 'path', d: 'M3 7l9 6 9-6' }],
   users: [
     { t: 'circle', cx: 9, cy: 8, r: 3.5 },

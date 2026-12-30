@@ -11,7 +11,6 @@ import { bar, body, defineLayout, root } from './common';
 import type { DesignElement } from '../../types';
 
 const sizes = ['slide'] as const;
-const W = 1280;
 const M = 64;
 
 /** A container that closes up when all of its children are missing. */
@@ -32,23 +31,24 @@ function inColour(e: DesignElement | undefined, colourValue: string): DesignElem
 export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
   defineLayout({
     id: 'slide-colour-edge', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'open', ground: 'split',
-    purpose: 'Opening or section slide: a block of colour covers the left two fifths and the title runs across its edge.',
+    purpose: 'Opening or section slide: a block of colour covers the left two fifths, with the title beside it.',
     avoidWhen: 'The title is longer than 32 characters, or the slide has a table or chart to show.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the colour, such as the event or team.', max: 32 },
-      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 32 characters. It runs across the colour edge.', max: 32 },
+      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 32 characters. It sits beside the colour block.', max: 32 },
       { kind: 'text', name: 'lead', required: false, hint: 'One line under the title, up to 120 characters.', max: 120 },
       { kind: 'text', name: 'meta', required: false, hint: 'Date, presenter or place, in a few words.', max: 60 },
     ],
     build(c) {
-      // The colour block is always drawn, even with no words on it, because the title edge depends on it.
+      // The colour block is always drawn, even with no words on it. The title sits beside it, never across its edge, so no
+      // paper patch can cover the panel.
       const fieldWords = [
         c.text('kicker', 'label', { colour: colour('on-accent') }),
         c.text('meta', 'small', { colour: colour('on-accent') }),
       ].filter((k): k is DesignElement => Boolean(k));
       const field = el('field', 'div', { flex: '0 0 40%', background: colour('accent'), display: fieldWords.length ? 'flex' : 'block', 'flex-direction': 'column', 'justify-content': 'space-between', padding: px(M), 'box-sizing': 'border-box' }, fieldWords);
       const text = region('text', { flex: '1 1 0', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-width': '0', padding: px(M), 'box-sizing': 'border-box', gap: px(28) }, [
-        c.text('title', 'title', { extra: { 'margin-left': `-${px(W * 0.14)}`, background: colour('paper'), 'align-self': 'flex-start', padding: '0 0.2em' } }),
+        c.text('title', 'title', { extra: { 'align-self': 'flex-start' } }),
         c.text('lead', 'lead', { colour: colour('muted') }),
       ]);
       return root(c, [region('split', { display: 'flex', 'flex-direction': 'row', flex: '1 1 auto', 'min-height': '0' }, [field, text])], { pad: 0, gap: 0, justify: 'flex-start' });

@@ -45,3 +45,22 @@ describe('repeated spaces in a slot are collapsed', () => {
     expect(texts(r.root).join(' | ')).not.toMatch(/ {2}/);
   });
 });
+
+describe('the space that ties a headline’s last two words', () => {
+  const cover = (theme: string) => {
+    const l = findLayout('slide-cover-centre')!;
+    const content = Object.fromEntries(l.slots.filter((s) => s.required).map((s) => [s.name, 'Water when it matters']));
+    const r = fillLayout(l.id, { theme, size: l.defaultSize, content });
+    if (!r.ok) throw new Error(r.errors.join('|'));
+    return texts(r.root).join(' | ');
+  };
+
+  it('is a normal space where the headline may be drawn in Charter, whose non-breaking space is double width', () => {
+    expect(cover('paper-serif')).toContain('it matters');
+    expect(cover('paper-serif')).not.toContain('\u00a0');
+  });
+
+  it('is kept in the other faces', () => {
+    expect(cover('plain-corporate')).toContain('it\u00a0matters');
+  });
+});

@@ -319,11 +319,18 @@ export const PRINT_LAYOUTS = [
         group('frame', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-between', flex: '1 1 auto', 'align-items': 'center', padding: px(c.size.margin * 0.7), ...frame, 'text-align': 'center', gap: px(G * 3) }, [
           c.text('school', 'label', { colour: colour('accent'), align: 'center' }),
           c.text('title', 'title', { align: 'center' }),
-          body('award', [bar('seal', '96px', c.theme.weight.heavy), c.text('name', 'hero', { align: 'center' }), c.text('achievement', 'lead', { colour: colour('muted'), align: 'center' })], { gap: px(G * 3), 'align-items': 'center' }),
-          line('signs', [
+          // The name is set large, with a rule under it, so the middle of the certificate is held by the name rather than by air.
+          body('award', [
+            bar('seal', '96px', c.theme.weight.heavy),
+            c.text('name', 'hero', { align: 'center', extra: { 'font-size': px(c.size.w > c.size.h ? 112 : 88), 'line-height': '1.05' } }),
+            bar('name-rule', '220px', c.theme.weight.rule, 'accent'),
+            c.text('achievement', 'lead', { colour: colour('muted'), align: 'center' }),
+          ], { gap: px(G * 4), 'align-items': 'center' }),
+          // With no date and no signer the signature line is left out, so the award takes the room and no blank strip is left at the foot.
+          c.text('date', 'body') || c.text('signatory', 'body') ? line('signs', [
             sign('date-sign', c.text('date', 'body', { align: 'center' }), undefined),
             sign('signer-sign', c.text('signatory', 'body', { align: 'center' }), c.text('signatory_role', 'small', { colour: colour('muted'), align: 'center' })),
-          ], c.size.gutter * 4, { 'align-items': 'flex-start', width: '100%' }),
+          ], c.size.gutter * 4, { 'align-items': 'flex-start', width: '100%' }) : undefined,
         ]),
       ], { pad: 0, justify: 'flex-start', align: 'stretch', gap: 0 });
     },
