@@ -12,6 +12,7 @@ export interface StorePorts {
   apply(req: ChangeRequest): ChangeResult;
   measure?: (design: Design, boardId: string) => BoardBoxes | undefined | Promise<BoardBoxes | undefined>;
   makePicture?: ToolPort['makePicture'];
+  handoff?: ToolPort['handoff'];
 }
 
 export function createToolPort(store: StorePorts): ToolPort {
@@ -40,6 +41,7 @@ export function createToolPort(store: StorePorts): ToolPort {
     measure: (d, boardId) => store.measure?.(d, boardId),
     newId: nextId,
     makePicture: store.makePicture,
+    handoff: store.handoff,
   };
 }
 

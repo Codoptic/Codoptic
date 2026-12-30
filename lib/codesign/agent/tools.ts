@@ -22,6 +22,8 @@ export interface ToolPort {
   newId(): string;
   /** Makes a picture through image_gen when it is installed; otherwise absent. */
   makePicture?(prompt: string): Promise<{ assetId: string } | { error: string }>;
+  /** Stages a hand-off package for Code from the design as it is now. Starts nothing and writes into no project. */
+  handoff?(boardIds: string[] | undefined): Promise<{ stamp: string; files: string[] } | { error: string }>;
 }
 
 /** What the HTML reader kept, and what it left out (scripts, event handlers and the like), so the reply can say so. */
@@ -94,6 +96,7 @@ export const TOOL_SPECS: ToolSpec[] = [
     input: { type: 'object', properties: { board: { type: 'string' }, id: { type: 'string' }, asset: { type: 'string' }, prompt: { type: 'string' }, alt: { type: 'string' } }, required: ['board', 'id'] },
   },
   { name: 'check_board', description: 'Check one board for faults (cut-off words, overlaps, low contrast, small type, dead links) and advice.', input: { type: 'object', properties: { board: { type: 'string' } }, required: ['board'] } },
+  { name: 'hand_off_to_code', description: 'Stage a hand-off for the coding agent: the boards as HTML, tokens.css, pictures and a brief. It starts no run and writes into no project; the person sends it from the Hand off button.', input: { type: 'object', properties: { boards: { type: 'array', items: { type: 'string' } } } } },
 ];
 
 /** Runs one tool by name. Unknown names and bad arguments come back as readable errors, never exceptions. */
@@ -107,6 +110,7 @@ export async function runTool(name: string, input: Record<string, unknown>, port
       case 'set_tokens': return setTokens(input, port);
       case 'place_picture': return placePicture(input, port);
       case 'check_board': return checkBoard(input, port);
+      case 'hand_off_to_code': return handOff(input, port);
       default: return { text: `There is no tool called ${name}. The tools are: ${TOOL_SPECS.map((t) => t.name).join(', ')}.`, isError: true };
     }
   } catch (err) {
@@ -354,4 +358,12 @@ function request(d: Design, ops: DesignOp[], label: string, port: ToolPort): Cha
 function refused(res: Exclude<ChangeResult, { ok: true }>, boardId: string, lead: string): ToolOutput {
   if (res.why === 'stale') return { text: `${lead}: the design changed since you read it. Read the board again and redo the change.`, isError: true };
   return { text: `${lead}: ${res.why === 'gone' ? 'something it names is gone' : res.why === 'locked' ? 'something it names is locked' : res.detail || 'the change is not valid'}${boardId ? ` on ${boardId}` : ''}. Read the board again and try once more.`, isError: true };
+}
+
+async function handOff(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
+  if (!port.handoff) return { text: 'Handing off to Code is not available right now. Say so in your reply.', isError: true };
+  const boards = Array.isArray(input.boards) ? input.boards.filter((b): b is string => typeof b === 'string').slice(0, 50) : undefined;
+  const made = await port.handoff(boards);
+  if ('error' in made) return { text: `The hand-off was not made: ${made.error}`, isError: true };
+  return { text: `Staged the hand-off ${made.stamp} with ${made.files.length} files: ${made.files.join(', ')}. Nothing was sent to a project; the person sends it from the Hand off button.` };
 }

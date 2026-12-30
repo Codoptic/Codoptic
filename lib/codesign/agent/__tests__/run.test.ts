@@ -94,6 +94,40 @@ describe('a design conversation turn', () => {
     expect(system).toContain('Open board:');
   });
 
+  it('a save refused as stale sends the present state back, and the model redoes its change', async () => {
+    const design = await savedDesign();
+    const board = design.boards[0]!;
+    const target = firstTextElement(board);
+    let calls = 0;
+    let redoMessages: ChatMessage[] = [];
+    const stream: TurnStream = async function* (messages) {
+      calls++;
+      if (calls === 1) {
+        // The person edits the same words while the agent is still working.
+        const hand = await applyChange(design.id, { base: design.revision, by: 'person', ops: [{ op: 'text', board: board.id, id: target.id, text: 'Hand written' }], label: 'Reword', requestId: `hand-${design.id}` });
+        if (!hand.ok) throw new Error('setup failed');
+        yield { type: 'final', turn: { text: '', toolCalls: [call('c1', 'change_elements', { board: board.id, changes: [{ id: target.id, text: 'Agent words' }] })], stopReason: 'tool_use' } } as ChatWithToolsStreamEvent;
+        return;
+      }
+      if (calls === 2) {
+        yield { type: 'final', turn: { text: 'Changed it.', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent;
+        return;
+      }
+      if (calls === 3) {
+        redoMessages = messages.map((m) => ({ ...m }));
+        yield { type: 'final', turn: { text: '', toolCalls: [call('c2', 'change_elements', { board: board.id, changes: [{ id: target.id, text: 'Agent words, redone' }] })], stopReason: 'tool_use' } } as ChatWithToolsStreamEvent;
+        return;
+      }
+      yield { type: 'final', turn: { text: 'Redone on the present words.', toolCalls: [], stopReason: 'end_turn' } } as ChatWithToolsStreamEvent;
+    };
+    const outcome = await runAgentTurn(design.id, { message: 'Reword the title' }, () => undefined, undefined, stream);
+    expect(outcome.saved?.ok).toBe(true);
+    const redo = redoMessages.filter((m) => m.role === 'user').at(-1)?.content ?? '';
+    expect(redo).toContain('was not saved');
+    expect(redo).toContain('Their present state');
+    expect(redo).toContain('Hand written');
+  });
+
   it('stops at once and saves nothing when the person presses Stop', async () => {
     const design = await savedDesign();
     const controller = new AbortController();

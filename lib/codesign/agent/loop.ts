@@ -3,7 +3,7 @@
  * Research use, so keys, fallback and retries are the same. Every tool call goes through runTool, so a bad call returns a
  * readable error to the model instead of ending the turn. Stop aborts the stream and the loop returns at once.
  */
-import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolSpec as ProviderToolSpec } from '@/lib/agent/providers/types';
+import type { AssistantTurn, ChatMessage, ChatWithToolsStreamEvent, ToolImage, ToolSpec as ProviderToolSpec } from '@/lib/agent/providers/types';
 import { runTool, TOOL_SPECS, type ToolPort } from './tools';
 
 /** Ends a turn after this many model steps, so a model that keeps calling tools cannot run on. */
@@ -20,6 +20,8 @@ export interface TurnArgs {
   system: string;
   /** The person's words for this turn, after any context the route adds. */
   user: string;
+  /** Pictures the person attached to this turn, which the model can see. */
+  images?: ToolImage[];
   /** Earlier turns of this conversation, as the model saw them. */
   history?: ChatMessage[];
   port: ToolPort;
@@ -45,7 +47,7 @@ export function providerTools(): ProviderToolSpec[] {
 export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
   const emit = args.emit ?? (() => undefined);
   const maxSteps = args.maxSteps ?? MAX_DESIGN_STEPS;
-  const added: ChatMessage[] = [{ role: 'user', content: args.user }];
+  const added: ChatMessage[] = [{ role: 'user', content: args.user, ...(args.images?.length ? { images: args.images } : {}) }];
   const messages: ChatMessage[] = [{ role: 'system', content: args.system }, ...(args.history ?? []), ...added];
   let said = '';
 
