@@ -21,6 +21,7 @@ import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, r
 import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
+import { answerJobWords, jobWords } from './jobWords';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
@@ -505,6 +506,9 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  */
 export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
+  const asked = jobWords(message);
+  if (asked) return { text: await answerJobWords(ticId, asked) };
   if (!busy(ticId) || (await readSettings(ticId)).paused) {
     opening.set(ticId, { text: words, at: Date.now() });
     return { reply: askNow(ticId, message, via, facts, options) };

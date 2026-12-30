@@ -5,6 +5,7 @@ import { ticView } from '../api';
 import { busy, endTurn, startTurn, stepStart } from '../live';
 import { channelMessage, resumeQueue, say } from '../service';
 import { registerChannelSender } from '../channelReplies';
+import { startJob, waitForJobs } from '../jobs';
 import { firstTic, readState, readThread, updateState } from '../store';
 import { turn, useStateDir } from './adversary-harness';
 
@@ -182,6 +183,26 @@ describe('what a stop says', () => {
       expect(outcome.text).toBe("Stopped. I was in the middle of browser open, and hadn't finished anything yet.");
       expect(outcome.text).not.toMatch(/No actions were logged/);
     } finally {
+      endTurn(tic.id, running, 'stopped');
+    }
+  });
+});
+
+describe('asking about jobs from a chat', () => {
+  it('answers what is running, and the turn keeps going', async () => {
+    const tic = await firstTic();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => { finish = resolve; });
+    await startJob(tic.id, { name: 'EV battery recycling', kind: 'research', run: async () => { await gate; return { state: 'done', summary: 'Done.' }; } });
+    const running = startTurn(tic.id, 'telegram');
+    try {
+      const outcome = await channelMessage(tic.id, 'What are you working on?', 'telegram', {});
+      expect(outcome.text).toContain('- EV battery recycling: Starting.');
+      expect(busy(tic.id)).toBe(true);
+      expect(outcome.reply).toBeUndefined();
+    } finally {
+      finish();
+      await waitForJobs(tic.id);
       endTurn(tic.id, running, 'stopped');
     }
   });
