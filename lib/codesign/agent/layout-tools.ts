@@ -104,7 +104,9 @@ function nextX(d: Design): number {
 
 function findBoard(d: Design, ref: string): Board | undefined {
   const key = ref.replace(/^#/, '').trim().toLowerCase();
-  return d.boards.find((b) => b.id.toLowerCase() === key) ?? d.boards.find((b) => b.name.toLowerCase() === key);
+  return d.boards.find((b) => b.id.toLowerCase() === key) ?? d.boards.find((b) => b.name.toLowerCase() === key)
+    // "id · name", as the outline prints it.
+    ?? d.boards.find((b) => key.startsWith(`${b.id.toLowerCase()} `));
 }
 
 /**

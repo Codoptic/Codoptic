@@ -139,6 +139,9 @@ export async function runDesignTurn(args: TurnArgs): Promise<TurnResult> {
     const owed = (args.remaining?.() ?? 0) > 0;
     const idleLimit = owed ? MAX_IDLE_STEPS * OWED_IDLE_FACTOR : MAX_IDLE_STEPS;
     if (idle >= idleLimit || (idle >= 2 && sig === lastSig)) {
+      // Boards are saved and none is owed: a model that only looks at its work again is finished, not out of steps.
+      // A last step that was refused is unfinished work, so that turn still says where it stopped.
+      if (!owed && results.every((r) => !r.isError) && (args.progress?.() ?? 0) > 0) return finish('answered', said, added, emit);
       return finish('steps', said, added, emit, 'The last steps changed nothing, so the turn stopped here.');
     }
     lastSig = sig;
