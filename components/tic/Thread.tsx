@@ -10,6 +10,7 @@ import { clockOf, dayOf, VIA_WORDS } from './labels';
 import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
+import { FileCards } from './FileCards';
 import type { LearnedFact } from '@/lib/tic/types';
 
 export interface ThreadActions {
@@ -41,7 +42,8 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
   // The last thing the person sent. Its file contents are not shown or sent again, so Try again is not offered for it.
   const sent = entries.filter((entry) => entry.role === 'you' || (entry.role === 'note' && splitAttachedText(entry.text).attached)).at(-1);
   const lastYou = sent && !splitAttachedText(sent.text).attached ? sent.text : null;
-  const shown = entries.filter((entry) => entry.role !== 'tool');
+  // A tool's words stay out of the chat; the files it made are shown as cards.
+  const shown = entries.filter((entry) => entry.role !== 'tool' || (entry.files?.length ?? 0) > 0);
   // Once a chat has read outside words, every later reply carries the mark. Saying so once, where it starts, is enough.
   const marked = shown.find((entry) => entry.role === 'tic' && entry.untrusted && entry.text)?.id;
   return (
@@ -54,14 +56,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            <Bubble
+            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} /> : <Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
-            />
+            />}
           </li>
         );
       })}
