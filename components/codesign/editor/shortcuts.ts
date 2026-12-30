@@ -81,3 +81,9 @@ export function boardJumpFor(e: KeyInput): 'next' | 'prev' | null {
 export function helpFor(e: KeyInput): boolean {
   return e.key === '?' && !e.inField && !e.metaKey && !e.ctrlKey && !e.altKey;
 }
+
+/** The letter I opens the Insert menu. Not while typing, and not with a modifier. */
+export function insertMenuFor(e: KeyInput): boolean {
+  if (e.inField || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return false;
+  return e.key.toLowerCase() === 'i';
+}

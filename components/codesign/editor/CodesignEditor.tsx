@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconButton } from '@/components/ui/Button';
-import { Code2, Download, Play, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, Circle as CircleIcon, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, Slash, Square, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
+import { Code2, Download, Play, PanelRight, AlignCenterHorizontal, AlignCenterVertical, AlignEndHorizontal, AlignEndVertical, AlignHorizontalDistributeCenter, AlignStartHorizontal, AlignStartVertical, AlignVerticalDistributeCenter, ArrowLeft, ChevronLeft, ChevronRight, CircleQuestionMark, ClipboardPaste, Copy, Frame, Lock, LayoutGrid, Maximize2, Minus, Plus, Redo2, StickyNote, Trash2, Type, Undo2, Unlock } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Tooltip } from '@/components/ui';
 import type { Board, DesignElement, DesignOp } from '@/lib/codesign/types';
@@ -23,7 +23,9 @@ import type { HeaderItem } from './headerItems';
 import type { BoxReport } from '@/lib/codesign/preview';
 import { findElement, moveStyle, parentOf } from './elements';
 import { levelUp } from '../canvas/selection';
-import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
+import { InsertMenu } from '../insert/InsertMenu';
+import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
 import { boardView, openingView } from '../canvas/openingView';
@@ -442,6 +444,11 @@ export function CodesignEditor({ id }: { id: string }) {
         setRenaming(chosen[0]!.id);
         return;
       }
+      if (insertMenuFor(keyInput) && !panHeld) {
+        e.preventDefault();
+        document.querySelector<HTMLButtonElement>('[data-insert-trigger]')?.click();
+        return;
+      }
       const insert = insertFor(keyInput);
       if (insert && !panHeld) {
         e.preventDefault();
@@ -561,9 +568,6 @@ export function CodesignEditor({ id }: { id: string }) {
     { id: 'redo', label: 'Put back', shortcut: '⇧⌘Z', icon: Redo2, run: redo },
     { id: 'note', label: 'Add a sticky note', icon: StickyNote, text: 'Note', desktopOnly: true, run: addNote },
     { id: 'add-text', label: 'Add text', shortcut: 'T', icon: Type, run: () => insertKind('text'), desktopOnly: true },
-    { id: 'add-rectangle', label: 'Add a rectangle', shortcut: 'R', icon: Square, run: () => insertKind('rectangle'), desktopOnly: true },
-    { id: 'add-circle', label: 'Add a circle', shortcut: 'O', icon: CircleIcon, run: () => insertKind('circle'), desktopOnly: true },
-    { id: 'add-line', label: 'Add a line', shortcut: 'L', icon: Slash, run: () => insertKind('line'), desktopOnly: true },
     { id: 'add-board', label: 'Add a board', icon: Frame, run: addBoard, desktopOnly: true },
     ...(design.boards.filter((b) => b.page === page).length > 4 ? [{ id: 'wrap', label: 'Arrange the boards in rows', icon: LayoutGrid, run: wrapBoards, desktopOnly: true }] : []),
     { id: 'keys', label: 'Keys', shortcut: '?', icon: CircleQuestionMark, desktopOnly: true, run: () => setHelp(true) },
@@ -596,6 +600,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => undefined, picture: () => undefined, icon: () => undefined, chart: () => undefined, table: () => undefined })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
