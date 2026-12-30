@@ -53,6 +53,10 @@ export interface JobRun {
   /** This job's id, so the run can save its own state. */
   id: string;
   signal: AbortSignal;
+  /** The job waits for the person, with the question it waits on. Stop still ends it. */
+  waiting(question: string): Promise<void>;
+  /** The job carries on after a wait. */
+  resumed(): Promise<void>;
   progress(line: string): Promise<void>;
   trail(step: Omit<TrailStep, 'at'>): Promise<void>;
   record(recordId: string): Promise<void>;
@@ -237,6 +241,8 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
     const result = await spec.run({
       id: jobId,
       signal: controller.signal,
+      waiting: (question) => patch(ticId, jobId, { state: 'waiting', progress: `Waiting for you: ${question.slice(0, 160)}` }),
+      resumed: () => patch(ticId, jobId, { state: 'running', progress: 'Working.' }),
       progress: async (line) => {
         await patch(ticId, jobId, { progress: line.slice(0, 200) });
         if (spec.channel) await showProgress(ticId, jobId, progressWords(spec.name, line.slice(0, 200)));
@@ -324,7 +330,8 @@ export async function recoverJobs(ticId: string, outcome?: (job: Job) => Promise
           job.state = 'lost';
           job.progress = lostWords(job);
         }
-        if (job.channel) job.pendingNotice = true;
+        // A goal is carried on by the restart itself (service.ts), so it does not also tell its chat to continue it.
+        if (job.channel && job.kind !== 'goal') job.pendingNotice = true;
         job.updatedAt = Date.now();
         changed.push({ ...job });
       }

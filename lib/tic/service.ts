@@ -23,10 +23,10 @@ import { RULE_KINDS } from './policy';
 import { busy, changed, currentTurn, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, setWaiting, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
-import { jobViews, recoverJobs, registerRestart, startJob, shortName, saveGoal, type Job, type TicJobView } from './jobs';
-import { goalSession, parseDecision, runGoal, type GoalState } from './goal';
+import { jobViews, listJobs, recoverJobs, registerRestart, startJob, shortName, saveGoal, type Job, type TicJobView } from './jobs';
+import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
-import { setGoalStarter } from './jobWords';
+import { setGoalExtender, setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
 import { sendToChannel, settleReply, waitForReply } from './channelReplies';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
@@ -196,8 +196,13 @@ async function stoppedNote(ticId: string, since: number, redirected: boolean): P
 }
 
 /** One turn: the live state, the stop button and the error note. Only ever run inside inSlot. */
-async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>, report?: { outcome?: RunOutcome }): Promise<T | null> {
+async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => Promise<T>, report?: { outcome?: RunOutcome }, external?: AbortSignal): Promise<T | null> {
   const live: LiveTurn = startTurn(ticId, via);
+  // A job that owns this turn (a goal, say) can stop it: the turn's own stop does the rest.
+  if (external) {
+    if (external.aborted) live.controller.abort();
+    else external.addEventListener('abort', () => live.controller.abort(), { once: true });
+  }
   let outcome: RunOutcome = 'done';
   try {
     // A turn is a chat turn unless the work it belongs to (a brief, check-in, routine or watch) already named itself.
@@ -384,6 +389,8 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // A goal waiting for the person's answer takes this message as the answer, unless it is a stop.
+  if (typed && !isStopWords(typed) && answerGoal(ticId, typed)) return { queued: false };
   const words = typed || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
@@ -438,12 +445,12 @@ export async function unqueue(ticId: string, id: string): Promise<void> {
 }
 
 /** A message answered before this returns: what channels send back. */
-export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean; report?: { outcome?: RunOutcome } } = {}): Promise<Entry | null> {
+export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean; report?: { outcome?: RunOutcome }; signal?: AbortSignal } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
   standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     const report = options.report ?? {};
-    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report);
+    const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report, options.signal);
     afterTurn(ticId);
     await learnLater(ticId).catch(() => undefined);
     // Telegram and mail have no buttons, so the options are written out there.
@@ -513,6 +520,8 @@ const opening = shared('service.opening', () => new Map<string, { text: string; 
  */
 export async function channelMessage(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { sayFailure?: boolean; replyTo?: ReplyTo; openKey?: string } = {}, askNow: typeof ask = ask): Promise<{ text?: string; reply?: Promise<Entry | null> }> {
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS);
+  // A goal waiting for the person's answer takes this message as the answer, unless it is a stop.
+  if (!isStopWords(message) && answerGoal(ticId, words)) return { text: 'Thanks. Carrying on with the same goal.' };
   // Questions about jobs and stopping one by name are answered here, from the list, with no model turn.
   const asked = jobWords(message);
   if (asked) {
@@ -825,14 +834,14 @@ async function finishCheckin(ticId: string, routine: Routine, reply: Entry, star
  * and the failed attempt changed nothing and sent nothing out, it gets one more try after a short wait. Anything it
  * already did is not repeated.
  */
-async function backgroundTurn(ticId: string, routine: Pick<Routine, 'id' | 'kind' | 'instruction'> & { private?: boolean }, facts: BriefFacts | null, report: { outcome?: RunOutcome }): Promise<Entry | null> {
+async function backgroundTurn(ticId: string, routine: Pick<Routine, 'id' | 'kind' | 'instruction'> & { private?: boolean }, facts: BriefFacts | null, report: { outcome?: RunOutcome }, signal?: AbortSignal): Promise<Entry | null> {
   const started = Date.now();
   const words = facts ? `${routine.instruction}\n\n${facts.text}` : routine.kind === 'checkin' ? `${routine.instruction}\n\n${CHECKIN_ENDING}` : routine.instruction;
   // A brief gets the person's preferences from its own list for this run only: they are not written into the thread.
   const preferences = routine.kind === 'brief' ? await briefPreferences(ticId) : [];
   const flags = { private: routine.private || facts?.private || preferences.some((item) => item.private), ...(facts?.untrusted ? { untrusted: true } : {}) };
   const tag = routine.kind === 'brief' ? USAGE_TAG.brief : routine.kind === 'checkin' ? USAGE_TAG.checkin : routineTag(routine.id);
-  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text), report })));
+  const once = () => inBackground(() => asUsageRun(tag, () => ask(ticId, words, routine.kind === 'checkin' ? 'checkin' : 'routine', flags, { preferences: preferences.map((item) => item.text), report, signal })));
   const reply = await once();
   if (reply) return reply;
   const modelFailed = (await readThread(ticId)).some((entry) => entry.at >= started && entry.role === 'note' && entry.failed === true);
@@ -865,58 +874,66 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
 }
 
 /**
- * "Keep working until ...": Tic's own turns towards the person's finish line (goal.ts), each one saved as it ends, with the
- * goal judge checking progress. Private words are checked on the local model only; with none ready the goal does not start.
+ * "Keep working until ...": Tic's own turns towards the person's finish line (goal.ts), each one saved before and after. The
+ * conversation's own facts decide whether it is private: then the local model checks it, and with none ready it does not start.
+ * A goal that was cut off by a restart resumes from its last finished turn by itself.
  */
-export async function startGoal(ticId: string, condition: string, isPrivate: boolean): Promise<{ started: Job } | { refused: string }> {
+export async function startGoal(ticId: string, condition: string, options: { resume?: GoalState; channel?: ReplyTo; thread?: string } = {}): Promise<{ started: Job } | { refused: string }> {
+  const isPrivate = factsOf(segment(await readThread(ticId))).private === true;
   const choice = await goalSession({ private: isPrivate, local: () => localSession(), cloud: async () => cloudSession(true) });
   if ('refused' in choice) return choice;
   const session = choice.session;
+  const budgets = goalBudgetsOf(condition);
   const started = await startJob(ticId, {
     name: shortName(condition),
     kind: 'goal',
     request: condition,
     safe: false,
     local: isPrivate,
+    ...(options.channel ? { channel: options.channel } : {}),
+    ...(options.thread ? { thread: options.thread } : {}),
     run: async (run) => {
       let turnNo = 0;
-      const state = await runGoal({ condition, turns: 0, startedAt: Date.now() }, {
+      const first: GoalState = options.resume ? resumeGoalState(options.resume) : { condition, turns: 0, startedAt: Date.now(), ...budgets };
+      const state = await runGoal(first, {
         now: () => Date.now(),
         sleep: (ms, signal) => new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, ms);
           signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
         }),
-        turn: async (prompt) => {
+        turn: async (prompt, signal) => {
           turnNo += 1;
           await run.progress(`Turn ${turnNo}: working towards “${shortName(condition)}”.`);
           const since = Date.now();
-          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: isPrivate }, null, {});
+          const reply = await backgroundTurn(ticId, { id: `goal_${run.id}`, kind: 'routine', instruction: prompt, private: isPrivate }, null, {}, signal);
           if (!reply) return null;
           // What the tools returned this turn is the evidence the check needs; a bare claim is not enough to say met.
           const evidence = (await readThread(ticId)).filter((entry) => entry.at >= since && entry.toolName).map((entry) => entry.text).join('\n');
           return { text: reply.text, evidence, ask: parseDecision(reply.text) };
         },
         judge: (input, signal) => judgeGoal(session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal),
+        waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
+        waiting: (question) => run.waiting(question),
+        resumed: () => run.resumed(),
         save: async (goal: GoalState) => {
           await saveGoal(ticId, run.id, goal);
           if (goal.waitingUntil) await run.progress(`Waiting for the model to be free. Tic tries again at ${new Date(goal.waitingUntil).toLocaleTimeString('en-AU', { hour: '2-digit', minute: '2-digit' })}.`);
         },
-        maxTurns: 40,
-        maxMs: 6 * 60 * 60_000,
+        maxTurns: DEFAULT_GOAL_TURNS,
+        maxMs: DEFAULT_GOAL_HOURS * 60 * 60_000,
       }, run.signal);
-      return goalOutcome(state);
+      return { state: state.ended === 'met' ? 'done' : 'failed', summary: goalOutcomeWords(state) };
     },
   });
   return { started };
 }
 
-/** The line a chat is told when a goal ends: met, asks, ran out of turns or time, stopped, or failed. */
-function goalOutcome(state: GoalState): { state: 'done' | 'failed'; summary: string } {
-  if (state.ended === 'met') return { state: 'done', summary: `Met: ${state.lastSummary ?? 'the goal is met.'}` };
-  if (state.ended === 'asked') return { state: 'done', summary: `Needs you: ${state.question ?? 'a decision is needed.'} Reply, and say “keep working until …” again to carry on.` };
-  if (state.ended === 'stopped') return { state: 'failed', summary: 'Stopped by you.' };
-  if (state.ended === 'out_of_time') return { state: 'failed', summary: `Stopped at its limit after ${state.turns} turns. ${state.lastReason ?? ''}`.trim() };
-  return { state: 'failed', summary: `Could not finish: ${state.failure ?? 'Tic could not finish.'}` };
+/** "extend": a goal that stopped at its limit carries on from where it stopped, with the budget grown. */
+async function extendLatestGoal(ticId: string): Promise<string | null> {
+  const job = (await listJobs(ticId)).filter((item) => item.kind === 'goal' && item.goal?.ended === 'out_of_time' && item.request).at(-1);
+  if (!job?.goal) return null;
+  const result = await startGoal(ticId, job.request!, { resume: extendGoal(job.goal), ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) });
+  return 'refused' in result ? result.refused : `Carrying on with “${job.request}”, with the limit extended.`;
 }
 
 export const runRoutine: RunRoutine = async (ticId, routine) => {
@@ -1055,8 +1072,15 @@ export async function startTic(): Promise<void> {
   // A private job restarts on the local model only: a restart never sends its question to a cloud model.
   registerRestart('research', (ticId, job) => startResearchJob(ticId, job.request ?? job.name, researchPort, { ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}), ...(job.local ? { local: true } : {}) }));
   // "Keep working until ..." from a chat is a private-words goal: it is checked on the local model only, so it never goes to a cloud model.
-  setGoalStarter((ticId, condition) => startGoal(ticId, condition, true));
+  setGoalStarter((ticId, condition) => startGoal(ticId, condition));
+  setGoalExtender((ticId) => extendLatestGoal(ticId));
   await Promise.all((await listTics()).map((item) => recoverJobs(item.id, researchOutcome(researchPort)).catch(() => undefined)));
+  // A goal cut off by the restart carries on by itself, from its last finished turn (goal.ts); it is not asked to be started again.
+  for (const item of await listTics()) {
+    for (const job of (await listJobs(item.id)).filter((candidate) => candidate.kind === 'goal' && candidate.state === 'lost' && candidate.goal && !candidate.goal.ended && candidate.request)) {
+      void startGoal(item.id, job.request!, { resume: job.goal!, ...(job.channel ? { channel: job.channel } : {}), ...(job.thread ? { thread: job.thread } : {}) }).catch(() => undefined);
+    }
+  }
   await syncBuiltInRoutines(tic.id);
   await startTicScheduler(runRoutine);
   startWatchScheduler(liveWatchDeps(wakeWatch));

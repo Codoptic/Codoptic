@@ -1,25 +1,43 @@
 /**
- * "Keep working until ...": Tic runs its own turns towards the person's quoted finish line. The state is saved after each turn,
- * the goal judge (goalJudge.ts, shared with code) checks progress, a rate limit is waited out without spending a turn, and Tic
- * stops to ask when only the person can decide. A private conversation is checked on the local model only.
+ * "Keep working until ...": Tic runs its own turns towards the person's quoted finish line. The state is saved before and after
+ * each turn, so a restart resumes from the last finished one and says what may have been cut off. The goal judge
+ * (goalJudge.ts, shared with code) checks progress. A rate limit is waited out without spending a turn. When only the person
+ * can decide, the goal waits with its question until the person answers in the chat. A private conversation is checked on the
+ * local model only.
  */
 import { isOutage, type GoalVerdict } from '@/lib/code-space/runtime/goalJudge';
 import type { ProviderSession } from '@/lib/agent/providers';
+import { shared } from './shared';
 
 export type GoalEnd = 'met' | 'stopped' | 'out_of_time' | 'asked' | 'failed';
+
+/** A goal without a limit of its own gets these; they are reported when reached and extended with one word. */
+export const DEFAULT_GOAL_TURNS = 200;
+export const DEFAULT_GOAL_HOURS = 12;
 
 export interface GoalState {
   /** The person's finish line, quoted word for word from what they wrote. */
   condition: string;
-  /** Turns Tic has taken, not counting waits. */
+  /** Turns Tic has finished, not counting waits. */
   turns: number;
   startedAt: number;
+  /** The turn budget and time budget, set from the person's own limit or the defaults. */
+  turnBudget?: number;
+  timeBudgetMs?: number;
   checklist?: string[];
   lastSummary?: string;
   lastReason?: string;
+  /** How many checks in a row gave the same reason. */
+  repeats?: number;
+  /** Set after three checks gave the same reason: the approach is changed, and the next repeat asks. */
+  changedApproach?: boolean;
+  /** What each turn tried since the approach was last looked at, newest last. */
+  tried?: string[];
+  /** Set while a turn is running: what it was for. A restart that finds it set knows that turn may have been cut off. */
+  inTurn?: string;
   /** Set while waiting out a rate limit, so the page can say when Tic tries again. */
   waitingUntil?: number;
-  /** The one question only the person can answer, when the goal stopped to ask. */
+  /** The one question only the person can answer. The goal waits with it until the answer comes. */
   question?: string;
   ended?: GoalEnd;
   failure?: string;
@@ -38,7 +56,12 @@ export interface GoalDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   turn(prompt: string, signal: AbortSignal): Promise<TurnResult | null>;
   judge(input: { condition: string; summary: string; evidence: string; checklist?: string[] }, signal: AbortSignal): Promise<GoalVerdict | null>;
+  /** The person's next message in the chat, or null when the goal is stopped first. */
+  waitForAnswer(signal: AbortSignal): Promise<string | null>;
+  waiting?(question: string): void | Promise<void>;
+  resumed?(): void | Promise<void>;
   save(state: GoalState): Promise<void>;
+  /** The defaults, used when the goal has no budget of its own. */
   maxTurns: number;
   maxMs: number;
 }
@@ -46,16 +69,19 @@ export interface GoalDeps {
 const BACKOFF_START_MS = 30_000;
 const BACKOFF_MAX_MS = 15 * 60_000;
 const NOT_SHOWN = 'Nothing has been shown yet that proves it.';
+const SAME_REASON_LIMIT = 3;
 
 function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message.slice(0, 200) : 'Tic could not finish.';
 }
 
-/** What Tic is asked each turn: the finish line quoted, the last check's reason, and how to stop to ask. */
+/** What Tic is asked each turn: the finish line quoted, what a restart cut off, the last check, and how to stop to ask. */
 export function goalPrompt(state: GoalState): string {
   return [
     `Keep working until: “${state.condition}”.`,
+    state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
     state.lastReason ? `The last check said: ${state.lastReason}` : '',
+    state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried.' : '',
     'Work only towards that. Show what you checked: quote the result that proves it. If only the person can decide something, end with one line starting “DECISION:” and the question, and stop.',
   ].filter(Boolean).join('\n');
 }
@@ -66,17 +92,25 @@ export function parseDecision(text: string): string | undefined {
   return line?.[1]?.trim().slice(0, 500) || undefined;
 }
 
+/** A goal state read back after a restart. Its last turn is still in `inTurn`, so the model is told it may have been cut off. */
+export function resumeGoalState(saved: GoalState): GoalState {
+  return { ...saved, ended: undefined, failure: undefined };
+}
+
 /**
- * Runs the goal until it is met, asks, runs out of time or turns, is stopped, or fails. Every turn and check is saved, so a
- * restart has what was done. Met needs the check to pass AND something shown this turn: a bare "done" is not enough.
+ * Runs the goal until it is met, runs out of time or turns, is stopped, fails, or waits for the person's answer. Every turn and
+ * check is saved, so a restart has what was done. Met needs the check to pass AND something shown this turn.
  */
 export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSignal): Promise<GoalState> {
   const state: GoalState = { ...start, ended: undefined };
+  const turnBudget = () => state.turnBudget ?? deps.maxTurns;
+  const timeBudget = () => state.timeBudgetMs ?? deps.maxMs;
   let waits = 0;
   const end = async (ended: GoalEnd, failure?: string): Promise<GoalState> => {
     state.ended = ended;
     if (failure) state.failure = failure;
     state.waitingUntil = undefined;
+    state.inTurn = undefined;
     await deps.save({ ...state });
     return state;
   };
@@ -88,27 +122,49 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     await deps.sleep(ms, signal);
     state.waitingUntil = undefined;
   };
+  /** Waits with the question until the person answers. False when the goal was stopped while it waited. */
+  const askAndWait = async (question: string): Promise<boolean> => {
+    state.question = question;
+    await deps.save({ ...state });
+    await deps.waiting?.(question);
+    const answer = await deps.waitForAnswer(signal);
+    if (signal.aborted || answer === null) return false;
+    state.question = undefined;
+    state.lastReason = `The person answered: “${answer.slice(0, 500)}”.`;
+    state.repeats = 0;
+    await deps.resumed?.();
+    return true;
+  };
+
+  // A goal that was waiting for an answer when Tic stopped still waits for it first.
+  if (state.question) {
+    if (!(await askAndWait(state.question))) return end('stopped');
+  }
   for (;;) {
     if (signal.aborted) return end('stopped');
-    if (deps.now() - state.startedAt >= deps.maxMs) return end('out_of_time');
-    if (state.turns >= deps.maxTurns) return end('out_of_time');
+    if (deps.now() - state.startedAt >= timeBudget()) return end('out_of_time');
+    if (state.turns >= turnBudget()) return end('out_of_time');
 
+    const prompt = goalPrompt(state);
+    state.inTurn = `turn ${state.turns + 1}, working towards the finish line`;
+    await deps.save({ ...state });
     let result: TurnResult | null;
     try {
-      result = await deps.turn(goalPrompt(state), signal);
+      result = await deps.turn(prompt, signal);
     } catch (error) {
       if (signal.aborted) return end('stopped');
-      if (isOutage(error)) { await waitOut(); continue; }
+      if (isOutage(error)) { state.inTurn = undefined; await waitOut(); continue; }
       return end('failed', reasonOf(error));
     }
+    state.inTurn = undefined;
     if (signal.aborted) return end('stopped');
     if (!result) return end('failed', 'Tic did not finish the turn.');
     waits = 0;
     state.turns += 1;
     state.lastSummary = result.text;
     if (result.ask) {
-      state.question = result.ask;
-      return end('asked');
+      if (!(await askAndWait(result.ask))) return end('stopped');
+      continue;
     }
 
     // A rate limit on the check waits and asks again; the turn just taken is not spent twice.
@@ -124,11 +180,68 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
       }
     }
     if (verdict?.checklist) state.checklist = verdict.checklist;
-    state.lastReason = verdict?.reason ?? 'The check could not decide yet.';
+    const reason = verdict?.reason ?? 'The check could not decide yet.';
+    state.repeats = state.lastReason === reason ? (state.repeats ?? 0) + 1 : 0;
+    state.lastReason = reason;
+    state.tried = [...(state.tried ?? []), result.text.slice(0, 120)].slice(-20);
     if (verdict?.met && result.evidence.trim()) return end('met');
     if (verdict?.met) state.lastReason = NOT_SHOWN;
+
+    if ((state.repeats ?? 0) >= SAME_REASON_LIMIT) {
+      if (!state.changedApproach) {
+        // The same reason three times: try a different approach before anything else.
+        state.changedApproach = true;
+        state.repeats = 0;
+      } else {
+        // Still the same after the changed approach: stop and ask, with what was tried.
+        const tried = state.tried.slice(-SAME_REASON_LIMIT).join('; ');
+        if (!(await askAndWait(`I have tried ${tried}, and the check still says: ${reason} What should I do?`))) return end('stopped');
+        state.changedApproach = false;
+        state.repeats = 0;
+      }
+    }
     await deps.save({ ...state });
   }
+}
+
+/** The person's limit from "... for 2 hours" or "... for 15 turns", or nothing when they gave none. */
+export function goalLimitOf(text: string): { hours?: number; turns?: number } {
+  const match = /\bfor (\d+(?:\.\d+)?) (hours?|hrs?|minutes?|mins?|turns?)\s*$/iu.exec(text);
+  if (!match) return {};
+  const amount = Number(match[1]);
+  if (!(amount > 0)) return {};
+  const unit = match[2]!.toLowerCase();
+  if (unit.startsWith('turn')) return { turns: Math.floor(amount) };
+  if (unit.startsWith('min')) return { hours: amount / 60 };
+  return { hours: amount };
+}
+
+/** A goal's budgets from the person's own limit, or the long defaults. */
+export function goalBudgetsOf(text: string): { turnBudget: number; timeBudgetMs: number } {
+  const limit = goalLimitOf(text);
+  return {
+    turnBudget: limit.turns ?? DEFAULT_GOAL_TURNS,
+    timeBudgetMs: (limit.hours ?? DEFAULT_GOAL_HOURS) * 60 * 60_000,
+  };
+}
+
+/** Carries on after the limit was reached: the budgets grow by the defaults, and the goal is not ended. */
+export function extendGoal(state: GoalState, defaultTurns = DEFAULT_GOAL_TURNS): GoalState {
+  return {
+    ...state,
+    ended: undefined,
+    turnBudget: (state.turnBudget ?? defaultTurns) + defaultTurns,
+    timeBudgetMs: (state.timeBudgetMs ?? DEFAULT_GOAL_HOURS * 3_600_000) + DEFAULT_GOAL_HOURS * 3_600_000,
+  };
+}
+
+/** The line a chat is told when a goal ends or waits. */
+export function goalOutcomeWords(state: GoalState): string {
+  if (state.ended === 'met') return `Met: ${state.lastSummary ?? 'the goal is met.'}`;
+  if (state.ended === 'stopped') return 'Stopped by you.';
+  if (state.ended === 'out_of_time') return `Stopped at its limit after ${state.turns} turns. ${state.lastReason ?? ''} Say “extend” to carry on for another ${DEFAULT_GOAL_TURNS} turns.`.replace(/\s+/g, ' ');
+  if (state.ended === 'asked' && state.question) return `Needs you: ${state.question} Reply here and the same goal carries on.`;
+  return `Could not finish: ${state.failure ?? 'Tic could not finish.'}`;
 }
 
 /** The finish line from "Keep working until ...", or null when the words do not say one. */
@@ -136,6 +249,25 @@ export function goalFromWords(text: string): string | null {
   const match = /^\s*keep working until\s+(.+?)\s*$/iu.exec(text);
   const condition = match?.[1]?.trim();
   return condition && condition.length >= 3 ? condition.slice(0, 500) : null;
+}
+
+const answerWaiters = shared('goal.answerWaiters', () => new Map<string, (text: string | null) => void>());
+
+/** Waits for the person's next chat message while a goal needs an answer. Resolves null when the signal stops it. */
+export function waitForGoalAnswer(ticId: string, signal: AbortSignal): Promise<string | null> {
+  return new Promise((resolve) => {
+    const done = (text: string | null) => { if (answerWaiters.get(ticId) === done) answerWaiters.delete(ticId); resolve(text); };
+    answerWaiters.set(ticId, done);
+    signal.addEventListener('abort', () => done(null), { once: true });
+  });
+}
+
+/** Hands the person's chat message to the goal waiting for it. False when no goal is waiting in this chat. */
+export function answerGoal(ticId: string, text: string): boolean {
+  const done = answerWaiters.get(ticId);
+  if (!done) return false;
+  done(text);
+  return true;
 }
 
 /**

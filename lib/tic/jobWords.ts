@@ -13,11 +13,18 @@ export type JobWords =
   | { kind: 'progress' }
   | { kind: 'stop'; name: string; word: string }
   | { kind: 'continue'; name: string }
-  | { kind: 'goal'; condition: string };
+  | { kind: 'goal'; condition: string }
+  | { kind: 'extend' };
 
 /** Starts a goal from a chat's words, given the finish line. Set by the service at start-up. */
 type GoalStarter = (ticId: string, condition: string) => Promise<{ started: Job } | { refused: string }>;
 const goalStarter = shared('jobWords.goalStarter', () => ({ start: null as GoalStarter | null }));
+/** Carries on a goal that stopped at its limit. Returns the words to say, or null when there is no such goal. */
+const goalExtender = shared('jobWords.goalExtender', () => ({ extend: null as ((ticId: string) => Promise<string | null>) | null }));
+
+export function setGoalExtender(extend: ((ticId: string) => Promise<string | null>) | null): void {
+  goalExtender.extend = extend;
+}
 
 export function setGoalStarter(start: GoalStarter | null): void {
   goalStarter.start = start;
@@ -35,6 +42,7 @@ export function jobWords(text: string): JobWords | null {
   if (goal) return { kind: 'goal', condition: goal };
   const words = text.trim().toLowerCase().replace(/[’‘]/gu, "'").replace(/[.!?…]+$/u, '').replace(/\s+/g, ' ');
   if (LIST.test(words)) return { kind: 'list' };
+  if (/^extend( (it|the goal|that))?$/.test(words)) return { kind: 'extend' };
   if (PROGRESS.test(words)) return { kind: 'progress' };
   const stop = STOP.exec(words);
   if (stop) return { kind: 'stop', name: stop[3]!, word: stop[4]! };
@@ -79,6 +87,10 @@ export async function answerJobWords(ticId: string, asked: JobWords): Promise<st
     // Only a named job with nothing matching is said plainly, and only when a job is running; a to-do or subscription goes on to the model.
     if (asked.word === 'job' && active.length) return `I cannot see a job called “${asked.name}”. Ask what I am working on to see the list.`;
     return null;
+  }
+  if (asked.kind === 'extend') {
+    if (!goalExtender.extend) return null;
+    return goalExtender.extend(ticId);
   }
   if (asked.kind === 'goal') {
     // Without a goal starter (no model set up), the words go to the model like any other message.

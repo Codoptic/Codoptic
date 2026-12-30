@@ -4,7 +4,7 @@
  * is checked by the goal judge, waits through rate limits, and stops to ask when only the person can decide.
  */
 import { describe, expect, it } from 'vitest';
-import { goalFromWords, parseDecision, runGoal, goalSession, type GoalDeps, type GoalState } from '../goal';
+import { goalFromWords, goalLimitOf, goalOutcomeWords, extendGoal, parseDecision, resumeGoalState, runGoal, goalSession, type GoalDeps, type GoalState } from '../goal';
 
 const LINE = 'Book the office leases for the Sydney team.';
 
@@ -16,6 +16,7 @@ function fresh(overrides: Partial<GoalState> = {}): GoalState {
 function deps(script: {
   turns: Array<{ text: string; evidence?: string; ask?: string } | Error>;
   verdicts?: Array<{ met: boolean; reason: string } | Error>;
+  answers?: string[];
   maxTurns?: number;
   maxMs?: number;
 }) {
@@ -23,12 +24,16 @@ function deps(script: {
   const saves: GoalState[] = [];
   const judged: string[] = [];
   const sleeps: number[] = [];
+  const waiting: string[] = [];
   let clock = 0;
   const verdicts = [...(script.verdicts ?? [])];
   const turns = [...script.turns];
+  const answers = [...(script.answers ?? [])];
   const d: GoalDeps = {
     now: () => clock,
     sleep: async (ms) => { sleeps.push(ms); clock += ms; },
+    waitForAnswer: async () => answers.shift() ?? null,
+    waiting: (question) => { waiting.push(question); },
     turn: async (prompt) => {
       prompts.push(prompt);
       const next = turns.shift() ?? { text: 'nothing new', evidence: '' };
@@ -45,7 +50,7 @@ function deps(script: {
     maxTurns: script.maxTurns ?? 10,
     maxMs: script.maxMs ?? 60 * 60_000,
   };
-  return { d, prompts, saves, judged, sleeps };
+  return { d, prompts, saves, judged, sleeps, waiting };
 }
 
 describe('keep working until', () => {
@@ -58,7 +63,8 @@ describe('keep working until', () => {
     expect(state.ended).toBe('met');
     expect(state.turns).toBe(2);
     expect(prompts.every((prompt) => prompt.includes(`“${LINE}”`))).toBe(true);
-    expect(saves.map((item) => item.turns)).toEqual([1, 2]);
+    // Each turn is saved before it starts (so a restart knows what was in progress) and again when it ends.
+    expect(saves.filter((item) => !item.inTurn).map((item) => item.turns)).toEqual([1, 2]);
   });
 
   it('does not say met when the check passes but nothing was shown', async () => {
@@ -85,11 +91,10 @@ describe('keep working until', () => {
     expect(state.turns).toBe(1);
   });
 
-  it('stops to ask when only the person can decide, and saves the question', async () => {
-    const { d, judged } = deps({ turns: [{ text: 'Two sites fit.', ask: 'Which site: Ultimo or Chatswood?' }] });
-    const state = await runGoal(fresh(), d, new AbortController().signal);
-    expect(state.ended).toBe('asked');
-    expect(state.question).toBe('Which site: Ultimo or Chatswood?');
+  it('waits with the question when only the person can decide, and does not judge the turn', async () => {
+    const { d, judged, waiting } = deps({ turns: [{ text: 'Two sites fit.', ask: 'Which site: Ultimo or Chatswood?' }] });
+    await runGoal(fresh(), d, new AbortController().signal);
+    expect(waiting).toEqual(['Which site: Ultimo or Chatswood?']);
     expect(judged).toHaveLength(0);
   });
 
@@ -146,5 +151,101 @@ describe('the parts of a turn', () => {
   it('reads a "DECISION:" line as the question only the person can answer', () => {
     expect(parseDecision('Two sites fit.\nDECISION: Which site, Ultimo or Chatswood?')).toBe('Which site, Ultimo or Chatswood?');
     expect(parseDecision('Booked, ref 42.')).toBeUndefined();
+  });
+});
+
+describe('stop, resume and waiting', () => {
+  it('a stop during a turn ends that turn at once, without waiting for the model to finish', async () => {
+    const controller = new AbortController();
+    const { d } = deps({ turns: [] });
+    d.turn = (_prompt, signal) => new Promise((resolve) => { signal.addEventListener('abort', () => resolve(null)); });
+    setTimeout(() => controller.abort(), 10);
+    const state = await runGoal(fresh(), d, controller.signal);
+    expect(state.ended).toBe('stopped');
+    expect(state.turns).toBe(0);
+  });
+
+  it('a goal cut off by a restart starts from its last finished turn, and tells the model what may have been cut off', async () => {
+    const { d, prompts } = deps({ turns: [{ text: 'Done.', evidence: 'Sent: ref 9.' }], verdicts: [{ met: true, reason: 'sent' }] });
+    const resumed = resumeGoalState({ condition: LINE, turns: 3, startedAt: 0, inTurn: 'sending the offer letter' });
+    const state = await runGoal(resumed, d, new AbortController().signal);
+    expect(state.turns).toBe(4);
+    expect(state.ended).toBe('met');
+    expect(prompts[0]).toContain('may have been cut off');
+    expect(prompts[0]).toContain('sending the offer letter');
+    expect(prompts[0]).toContain('Do not repeat');
+  });
+
+  it('needs you: it waits with its question, and the answer carries on the same goal', async () => {
+    const { d, prompts, waiting } = deps({
+      turns: [{ text: 'Two sites fit.', ask: 'Which site: Ultimo or Chatswood?' }, { text: 'Booked Ultimo.', evidence: 'Ref 42.' }],
+      verdicts: [{ met: true, reason: 'booked' }],
+      answers: ['Ultimo'],
+    });
+    const state = await runGoal(fresh(), d, new AbortController().signal);
+    expect(waiting).toEqual(['Which site: Ultimo or Chatswood?']);
+    expect(prompts[1]).toContain('Ultimo');
+    expect(state.ended).toBe('met');
+  });
+
+  it('a stop while it waits for an answer ends the goal', async () => {
+    const controller = new AbortController();
+    const { d } = deps({ turns: [{ text: 'Two sites fit.', ask: 'Which site?' }] });
+    d.waitForAnswer = (signal) => new Promise((resolve) => signal.addEventListener('abort', () => resolve(null)));
+    setTimeout(() => controller.abort(), 10);
+    const state = await runGoal(fresh(), d, controller.signal);
+    expect(state.ended).toBe('stopped');
+  });
+
+  it('a long default limit is reported when reached, with a way to extend it; the person’s own limit is used when given', async () => {
+    expect(goalLimitOf('Keep working until the leases are booked for 2 hours')).toEqual({ hours: 2 });
+    expect(goalLimitOf('Keep working until the leases are booked for 15 turns')).toEqual({ turns: 15 });
+    expect(goalLimitOf('Keep working until the leases are booked.')).toEqual({});
+    const { d } = deps({ turns: [{ text: 'a' }, { text: 'b' }, { text: 'c' }], maxTurns: 200 });
+    const state = await runGoal({ ...fresh(), turnBudget: 2 }, d, new AbortController().signal);
+    expect(state.ended).toBe('out_of_time');
+    expect(state.turns).toBe(2);
+    expect(goalOutcomeWords(state)).toContain('Say “extend”');
+    const more = extendGoal(state, 200);
+    expect(more.turnBudget).toBe(202);
+    expect(more.ended).toBeUndefined();
+  });
+
+  it('the same reason three times changes the approach; after three more it asks, and says what it tried', async () => {
+    const same = { met: false, reason: 'the lease is not booked yet' };
+    const { d, prompts, waiting } = deps({
+      turns: Array.from({ length: 10 }, (_, index) => ({ text: `try ${index + 1}` })),
+      verdicts: Array.from({ length: 10 }, () => same),
+    });
+    const state = await runGoal(fresh(), d, new AbortController().signal);
+    expect(prompts[4]).toContain('Change your approach');
+    // After three more of the same, it stops to ask, and the question says what it tried.
+    expect(state.turns).toBe(7);
+    expect(waiting).toHaveLength(1);
+    expect(waiting[0]).toContain('tried');
+    expect(waiting[0]).toContain('try 5');
+  });
+});
+
+describe('answers from the chat', () => {
+  it('an answer to a waiting goal goes to it once; with none waiting, a message is not taken for an answer', async () => {
+    const { waitForGoalAnswer, answerGoal } = await import('../goal');
+    expect(answerGoal('tic_answer', 'Ultimo')).toBe(false);
+    const waiting = waitForGoalAnswer('tic_answer', new AbortController().signal);
+    expect(answerGoal('tic_answer', 'Ultimo')).toBe(true);
+    expect(await waiting).toBe('Ultimo');
+    expect(answerGoal('tic_answer', 'again')).toBe(false);
+  });
+});
+
+describe('extend', () => {
+  it('"extend" carries on a goal that stopped at its limit, and is not taken as a message to the model otherwise', async () => {
+    const { jobWords, answerJobWords, setGoalExtender } = await import('../jobWords');
+    expect(jobWords('extend')).toEqual({ kind: 'extend' });
+    expect(jobWords('Extend the goal')).toEqual({ kind: 'extend' });
+    setGoalExtender(async (ticId) => `extended ${ticId}`);
+    expect(await answerJobWords('tic_extend', { kind: 'extend' })).toBe('extended tic_extend');
+    setGoalExtender(null);
+    expect(await answerJobWords('tic_extend', { kind: 'extend' })).toBeNull();
   });
 });
