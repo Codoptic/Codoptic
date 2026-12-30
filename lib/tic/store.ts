@@ -66,6 +66,21 @@ export function firstTic(): Promise<TicProfile> {
   });
 }
 
+/** Sets or clears the agent on a Tic. Clearing is explicit: saveTic keeps an agent it is not given. */
+export function setTicAgent(id: string, agent: TicProfile['agent'] | null): Promise<TicProfile> {
+  return inTurn(profilesFile(), async () => {
+    const tics = await listTics();
+    const found = tics.find((other) => other.id === id);
+    if (!found) throw new Error('Unknown Tic.');
+    const saved: TicProfile = { ...found };
+    delete saved.agent;
+    if (agent) saved.agent = agent;
+    await writeJson(profilesFile(), tics.map((other) => (other.id === id ? saved : other)));
+    changed();
+    return saved;
+  });
+}
+
 export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: string }): Promise<TicProfile> {
   return inTurn(profilesFile(), async () => {
     const tics = await listTics();
