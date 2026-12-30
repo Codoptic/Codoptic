@@ -6,7 +6,7 @@
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle } from 'docx';
 import type { DocumentModel, Block } from './model';
 import { themeFor, type Theme } from './themes';
-import { blockParagraphs, hex, pageFooter } from './docx';
+import { blockParagraphs, hex, pageFooter, para } from './docx';
 import { wordTheme } from './wordType';
 import type { PictureInfo } from './image';
 
@@ -51,7 +51,11 @@ function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
   const subject = d.subject ?? doc.pages?.[0]?.title ?? doc.title;
   out.push(new Paragraph({ spacing: { after: 240 }, children: [new TextRun({ text: subject, bold: true, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
   if (d.greeting) out.push(line(d.greeting, theme, { after: 200 }));
-  out.push(...bodyOf(doc, theme, pictures));
+  // The last paragraph keeps with the closing, so a sign-off never stands alone at the top of a page.
+  const bodyBlocks: Block[] = (doc.pages ?? []).flatMap((p) => p.blocks);
+  const lastBody = bodyBlocks[bodyBlocks.length - 1];
+  if (lastBody?.type === 'text') out.push(...bodyOf({ ...doc, pages: [{ blocks: bodyBlocks.slice(0, -1) }] }, theme, pictures), para(lastBody.text, theme, { keepNext: true, after: 140 }));
+  else out.push(...bodyOf(doc, theme, pictures));
   if (d.signOff) out.push(new Paragraph({ keepNext: true, spacing: { before: 240, after: 600 }, children: [new TextRun({ text: d.signOff, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
   if (d.signer) out.push(line(d.signer, theme, { bold: true, after: d.signerRole ? 0 : 0 }));
   if (d.signerRole && !roleAtTop) out.push(line(d.signerRole, theme));

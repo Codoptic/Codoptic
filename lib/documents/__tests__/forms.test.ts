@@ -57,6 +57,15 @@ describe('letter and meeting minutes', () => {
     expect(xml.slice(runStart, xml.indexOf('Decision:'))).toMatch(/<w:b\/>/);
   }, 120_000);
 
+  it('keeps the last body paragraph with the closing, so the sign-off never stands alone on a page', async () => {
+    const xml = await wordText({ kind: 'report', form: 'letter', title: 'Invented letter', theme: 'plain',
+      letter: { from: ['Invented Sender'], date: '4 March 2027', greeting: 'Dear Invented Officer', signOff: 'Kind regards', signer: 'Invented Sender' },
+      pages: [{ title: 'Grant support', blocks: [{ type: 'text', text: 'Earlier paragraph text.' }, { type: 'text', text: 'Last body paragraph text.' }] }] }, 'letter-keep');
+    const at = xml.indexOf('Last body paragraph text.');
+    const paraStart = xml.lastIndexOf('<w:p>', at) >= 0 ? xml.lastIndexOf('<w:p>', at) : xml.lastIndexOf('<w:p ', at);
+    expect(xml.slice(paraStart, at)).toMatch(/<w:keepNext\/>/);
+  }, 120_000);
+
   it('writes minutes with the meeting details, the attendees, the agenda and an actions table', async () => {
     const xml = await wordText({ kind: 'report', form: 'minutes', title: 'Working group minutes', theme: 'plain',
       minutes: { meeting: 'Garden working group', date: '12 March 2027', place: 'Shed 2', attendees: ['Invented Chair', 'Invented Secretary'] },
