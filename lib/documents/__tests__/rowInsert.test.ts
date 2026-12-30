@@ -53,7 +53,9 @@ describe('a row can be inserted in a workbook with formulas and a real Excel cha
     const drawing = opened.entries.get('xl/drawings/drawing1.xml')!.toString('utf8');
     const print = opened.entries.get('xl/workbook.xml')!.toString('utf8');
     expect(print).toContain("'Budget'!$A1:$D8");
-    expect(drawing).toContain('<xdr:row>1</xdr:row>');
+    // The chart sat at rows 9 and 25 (counting from 1), below the insert at row 4, so it moves down one row with it.
+    expect(drawing).toContain('<xdr:row>9</xdr:row>');
+    expect(drawing).toContain('<xdr:row>25</xdr:row>');
   }, 180_000);
 
   it('a change to a cell leaves the chart and its drawing as they were', async () => {

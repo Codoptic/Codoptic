@@ -26,7 +26,9 @@ function run(argv) {
     const texts = [];
     for (let i = 0; i < count; i++) {
       const s = doc.pageAtIndex(i).string;
-      texts.push(s ? ObjC.unwrap(s) : '');
+      // A page with no text answers null (NSNull) here; an empty text is what it means.
+      const text = s ? ObjC.unwrap(s) : null;
+      texts.push(typeof text === 'string' ? text : '');
     }
     return JSON.stringify(texts);
   }

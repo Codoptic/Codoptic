@@ -135,8 +135,9 @@ async function pdfText(bytes: Buffer): Promise<string> {
   const texts = await pdfPageTexts(bytes);
   if (!texts || texts.length === 0) throw new Error('its text cannot be read on this Mac');
   const last = Math.min(texts.length, PDF_PAGES);
-  if (!texts.slice(0, last).some((text) => text.trim())) throw new Error('it has no text layer, so it may be a scan');
-  const pages = texts.slice(0, last).map((text, index) => `## Page ${index + 1}\n${text.trim() || '(no text on this page)'}`);
+  const clean = texts.map((text) => (typeof text === 'string' ? text : ''));
+  if (!clean.slice(0, last).some((text) => text.trim())) throw new Error('it has no text layer, so it may be a scan');
+  const pages = clean.slice(0, last).map((text, index) => `## Page ${index + 1}\n${text.trim() || '(no text on this page)'}`);
   return `${pages.join('\n\n')}${texts.length > last ? `\n[Only the first ${last} of ${texts.length} pages are read.]` : ''}`;
 }
 
