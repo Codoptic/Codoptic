@@ -8,6 +8,7 @@ import type { AgentCard } from '@/lib/tic/agents/agentView';
 import { neverSentence } from '@/lib/tic/agents/words';
 import { EmptyNote, Heading, type Act } from './shared';
 import { ConnectionsSection } from './ConnectionsSection';
+import { AgentGallery } from './AgentGallery';
 import type { ConnectionView } from '@/lib/tic/connectors/connections';
 
 export interface AgentsPanelProps {
@@ -38,7 +39,7 @@ const timeOf = (value: number) => new Date(value).toLocaleTimeString('en-AU', { 
 const RUN_WORDS: Record<string, string> = { ran: 'ran', held: 'held by quiet hours', skipped: 'skipped', missed: 'missed (the Mac was off or asleep)', failed: 'failed' };
 /** The next run in plain words, with the hold when quiet hours keep it: "Next: 7:00 am, held by quiet hours". */
 export function nextWords(agent: Pick<AgentCard, 'paused' | 'nextRunAt' | 'nextHeld'>): string {
-  if (agent.paused) return 'Paused: no run is due.';
+  if (agent.paused) return 'Paused. It will not run until you resume.';
   if (agent.nextHeld) return `Next: ${agent.nextHeld}, held by quiet hours`;
   if (agent.nextRunAt === null) return 'No run is scheduled. It runs when you ask.';
   return `Next: ${dateOf(agent.nextRunAt)}, ${timeOf(agent.nextRunAt)}`;
@@ -61,7 +62,10 @@ export function AgentsPanel({ ticId, agents, live, act, onWrite, connections = [
         </div>
       </div>
       {agents.length === 0 ? (
-        <EmptyNote>No agents yet. Try: “Make me an agent that sends the weekly numbers to these two people.”</EmptyNote>
+        <>
+          <EmptyNote>No agents yet. Try: “Make me an agent that sends the weekly numbers to these two people.”</EmptyNote>
+          <AgentGallery ticId={ticId} live={live} act={act} />
+        </>
       ) : (
         <ul aria-labelledby="agents-list" className="space-y-3">
           {agents.map((agent) => (
@@ -142,7 +146,7 @@ function AgentPage({ agent, live, act, onWrite, onBack }: { agent: AgentCard; li
         ) : (
           <div className="space-y-2">
             <p className="text-[14px] leading-6 text-ink-300">Nobody yet. Agree who it may email in chat.</p>
-            <Button filled tone="go" className="min-h-11" disabled={!live} title="Puts “agree” in the message box for you to send" onClick={() => onWrite('agree')}>Say “agree” in chat</Button>
+            <Button filled tone="go" className="min-h-11" disabled={!live} title="Puts an agreement request for this agent in the message box. Add the names, then send." onClick={() => onWrite(`Agree that ${agent.name} may email `)}>Agree who it may email</Button>
           </div>
         )}
       </section>
