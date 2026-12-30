@@ -44,5 +44,7 @@ describe('insertPoint', () => {
     expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0, w: 50, h: 50 }], size)).toEqual({ x: 100, y: 100 });
     expect(freeSpot({ x: 100, y: 100 }, [{ x: 90, y: 90, w: 50, h: 50 }], size)).toEqual({ x: 148, y: 148 });
     expect(freeSpot({ x: 100, y: 100 }, [{ x: 90, y: 90, w: 50, h: 50 }, { x: 148, y: 148, w: 10, h: 10 }], size)).toEqual({ x: 172, y: 172 });
+    // Nowhere clear on the board: the spot it was given, not some far corner of it.
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0, w: 5000, h: 5000 }], size)).toEqual({ x: 100, y: 100 });
   });
 });
