@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  codeIn, saveSlackTokens, sendSlackToOwner, slackStatus, startSlack, startSlackPairing, testSlack, type SlackDeps, type SocketLike,
+  codeIn, saveSlackTokens, sendFileToOwnerSlack, sendSlackToOwner, slackStatus, startSlack, startSlackPairing, testSlack, type SlackDeps, type SocketLike,
 } from '../channels/slack';
 import { settleOpen } from '../openMessages';
 import { endTurn, startTurn } from '../live';
@@ -114,6 +114,8 @@ class FakeSlack {
   uploads: Array<{ id: string; bytes: Buffer }> = [];
   /** When set, the next upload address answers with this HTTP status instead of accepting the bytes. */
   uploadStatus = 200;
+  /** Where each uploaded file was posted: the channel and the message ts. */
+  shares = new Map<string, { channel: string; ts: string }>();
 
   private async api(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if ((req.url ?? '').startsWith('/upload/')) {
@@ -156,7 +158,15 @@ class FakeSlack {
       const id = `F${this.uploads.length + 1}${this.calls.length}`;
       return reply({ ok: true, upload_url: `${this.url}/upload/${id}`, file_id: id });
     }
-    if (method === 'files.completeUploadExternal') return reply({ ok: true, files: body.files });
+    if (method === 'files.completeUploadExternal') {
+      // Slack posts the file into the channel as a message: its shares say which channel and message ts it is in.
+      for (const item of body.files ?? []) this.shares.set(item.id, { channel: body.channel_id, ts: `${this.clock++}.000200` });
+      return reply({ ok: true, files: body.files });
+    }
+    if (method === 'files.info') {
+      const share = this.shares.get(body.file);
+      return reply({ ok: true, file: { id: body.file, shares: share ? { public: { [share.channel]: [{ ts: share.ts }] } } : {} } });
+    }
     if (method === 'chat.delete') {
       this.messages = this.messages.filter((item) => !(item.ts === body.ts && item.channel === body.channel));
       return reply({ ok: true, channel: body.channel, ts: body.ts });
@@ -935,5 +945,33 @@ describe('stop and change of direction on Slack', () => {
     } finally {
       endTurn(TIC, running, 'stopped');
     }
+  });
+});
+
+describe('pictures on Slack', () => {
+  const picture = { file: { name: 'fox.png', path: 'images/fox.png' }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]), mime: 'image/png' };
+
+  it('a reply in the thread of a picture Tic sent reaches Tic with the picture named', async () => {
+    const { deps, asked } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    expect(await sendFileToOwnerSlack(TIC, picture, deps)).toBe(true);
+    const ts = [...server.shares.values()][0]!.ts;
+    server.send(messageEvent({ text: 'make it darker', thread_ts: ts }));
+    await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 4000 });
+    expect(asked[0]!.text).toContain('images/fox.png');
+    expect(asked[0]!.text).toMatch(/make it darker$/);
+  });
+
+  it('a direct message with no thread is about the last picture sent there, within a day', async () => {
+    const { deps, asked } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    await sendFileToOwnerSlack(TIC, picture, deps);
+    server.send(messageEvent({ text: 'again, but brighter' }));
+    await vi.waitFor(() => expect(asked).toHaveLength(1), { timeout: 4000 });
+    expect(asked[0]!.text).toContain('images/fox.png');
   });
 });
