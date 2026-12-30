@@ -84,6 +84,21 @@ function drawn(id: string, spec: ChartSpec): DesignElement {
   return trendChart(id, data, THEME, SIZE, { width: W, height: H });
 }
 
+/**
+ * A design that has no chart colours (a new one, say) still shows the chart: each colour the drawing uses falls back to a token
+ * the design does have. The design's own values win wherever it sets them.
+ */
+function withFallbacks(value: string): string {
+  return value
+    .replace(/var\(--colour-chart-(\d+)\)/g, 'var(--colour-chart-$1, var(--colour-accent))')
+    .replace(/var\(--colour-muted\)/g, 'var(--colour-muted, var(--colour-ink))')
+    .replace(/var\(--colour-line\)/g, 'var(--colour-line, var(--colour-muted))');
+}
+function fallbacks(el: DesignElement): DesignElement {
+  const style = Object.fromEntries(Object.entries(el.style).map(([k, v]) => [k, withFallbacks(v)]));
+  return { ...el, style, children: el.children.map((c) => ('tag' in c ? fallbacks(c) : c)) };
+}
+
 /** A chart element at `at`: its drawing, with its numbers kept on it. */
 export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: number }): DesignElement {
   return {
@@ -91,6 +106,6 @@ export function chartElement(id: string, spec: ChartSpec, at: { x: number; y: nu
     tag: 'div',
     style: { position: 'absolute', left: `${Math.round(at.x)}px`, top: `${Math.round(at.y)}px`, 'max-width': '100%' },
     attrs: { [ATTR]: JSON.stringify(spec) },
-    children: [drawn(`${id}-c`, spec)],
+    children: [fallbacks(drawn(`${id}-c`, spec))],
   };
 }

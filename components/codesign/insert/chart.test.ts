@@ -52,4 +52,10 @@ describe('chartElement and chartSpecOf', () => {
     const short = { id: 'z', tag: 'div' as const, style: {}, attrs: { 'data-chart': JSON.stringify({ kind: 'bars', labels: ['a', 'b'], values: [1] }) }, children: [] };
     expect(chartSpecOf(short)).toBeNull();
   });
+
+  it('colours its bars from the design chart colour, and falls back to the accent when the design has none', () => {
+    const json = JSON.stringify(chartElement('ch3', bars, { x: 0, y: 0 }));
+    expect(json).toContain('var(--colour-chart-1, var(--colour-accent))');
+    expect(json).not.toMatch(/var\(--colour-chart-1\)(?!,)/);
+  });
 });
