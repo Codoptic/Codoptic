@@ -41,6 +41,11 @@ async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => realDelay(resolve, 10));
 }
 
+/** For what is checked next: a busy machine takes longer over a write than any fixed wait. Gives up quietly, so the assertion says what is missing. */
+async function until(done: () => boolean | Promise<boolean>): Promise<void> {
+  for (let i = 0; i < 500 && !(await done()); i += 1) await new Promise((resolve) => realDelay(resolve, 10));
+}
+
 const wakeAt = (dueAt: number): Wake => ({ version: 1, sessionId: 's-w', runId: 'run-w', projectRoot: root, projectName: 'p', reason: 'the build', armedAt: Date.now(), dueAt, count: 1, quiet: 0 });
 
 describe('a wake the conversation cannot take', () => {
@@ -53,6 +58,7 @@ describe('a wake the conversation cannot take', () => {
       await armWake(wakeAt(Date.now() + 1_000), value);
       await vi.advanceTimersByTimeAsync(1_000);
       await settle();
+      await until(async () => wake.mock.calls.length === 1 && (await loadWake('s-w')) !== null);
       expect(wake).toHaveBeenCalledTimes(1);
       expect(await loadWake('s-w')).not.toBeNull();
       expect(tellLost).not.toHaveBeenCalled();
@@ -61,12 +67,14 @@ describe('a wake the conversation cannot take', () => {
         await vi.advanceTimersByTimeAsync(60_000);
         await settle();
       }
+      await until(async () => tellLost.mock.calls.length === 1 && (await loadWake('s-w')) !== null);
       expect(wake.mock.calls.length).toBeGreaterThanOrEqual(5);
       expect(tellLost).toHaveBeenCalledTimes(1);
       expect(await loadWake('s-w')).not.toBeNull();
     } finally {
-      await cancelWake('s-w');
+      // Real timers first: a file lock still held by a retry waits with setTimeout, and a faked one is never advanced here.
       vi.useRealTimers();
+      await cancelWake('s-w');
     }
   });
 });
