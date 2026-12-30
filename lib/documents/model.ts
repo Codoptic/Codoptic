@@ -11,7 +11,7 @@ export type Block =
   | { type: 'heading'; text: string; level?: 1 | 2 | 3 }
   | { type: 'text'; text: string }
   | { type: 'bullets'; items: string[] }
-  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string }
+  | { type: 'table'; header: string[]; rows: (string | number)[][]; caption?: string; plain?: boolean; summaryRows?: number }
   | { type: 'chart'; kind: 'bar' | 'line' | 'pie'; title?: string; categories: string[]; series: { name: string; values: number[] }[] }
   | { type: 'image'; path: string; alt: string; width?: number }
   | { type: 'quote'; text: string; by?: string }
@@ -97,6 +97,8 @@ export interface MinutesDetails {
   date?: string;
   place?: string;
   attendees?: string[];
+  /** Shown in the details at the top, beside the date and place. */
+  nextMeeting?: string;
 }
 
 export interface DocumentModel {
@@ -104,6 +106,8 @@ export interface DocumentModel {
   title: string;
   theme: ThemeName;
   author?: string;
+  /** A quiet line under the title, such as the owner of a plan or the audience of a report. */
+  subtitle?: string;
   poster?: PosterFormat;
   /** For a report: set to write a letter or meeting minutes in their own layouts. */
   form?: FormKind;
@@ -153,6 +157,7 @@ function checkBlock(block: unknown, where: string, errors: string[]): void {
     case 'table': {
       if (!Array.isArray(block.header) || !block.header.every(str)) errors.push(`${where}: a table needs a header list`);
       if (!Array.isArray(block.rows)) errors.push(`${where}: a table needs rows`);
+      else if ((block as { summaryRows?: unknown }).summaryRows !== undefined && (!Number.isInteger((block as { summaryRows?: unknown }).summaryRows) || Number((block as { summaryRows?: unknown }).summaryRows) < 0)) errors.push(`${where}: summaryRows must be a whole number`);
       else if (block.rows.some((r) => !Array.isArray(r) || r.length !== (block.header as unknown[])?.length)) errors.push(`${where}: every table row must match the header width`);
       return;
     }

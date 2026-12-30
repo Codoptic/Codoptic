@@ -6,7 +6,8 @@
 import { Document, Packer, Paragraph, TextRun, HeadingLevel, Table, TableRow, TableCell, WidthType, BorderStyle } from 'docx';
 import type { DocumentModel, Block } from './model';
 import { themeFor, type Theme } from './themes';
-import { blockParagraphs, hex } from './docx';
+import { blockParagraphs, hex, pageFooter } from './docx';
+import { wordTheme } from './wordType';
 import type { PictureInfo } from './image';
 
 const TWIPS = 1440;
@@ -39,7 +40,10 @@ function bodyOf(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
 function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureInfo>): (Paragraph | Table)[] {
   const d = doc.letter ?? {};
   const out: (Paragraph | Table)[] = [];
-  const sender = d.from?.length ? d.from : doc.author ? [doc.author] : [];
+  // The signer's name prints once, under the closing. The sender block keeps the role and address, and the role is not
+  // repeated under the signature when it is already at the top.
+  const sender = (d.from?.length ? d.from : doc.author ? [doc.author] : []).filter((l) => l !== d.signer);
+  const roleAtTop = !!d.signerRole && sender.includes(d.signerRole);
   sender.forEach((l, i) => out.push(line(l, theme, { bold: i === 0, after: i === sender.length - 1 ? 280 : 0 })));
   if (d.date) out.push(line(d.date, theme, { after: 280 }));
   for (const t of d.to ?? []) out.push(line(t, theme));
@@ -50,7 +54,7 @@ function letter(doc: DocumentModel, theme: Theme, pictures: Map<string, PictureI
   out.push(...bodyOf(doc, theme, pictures));
   if (d.signOff) out.push(new Paragraph({ keepNext: true, spacing: { before: 240, after: 600 }, children: [new TextRun({ text: d.signOff, font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) })] }));
   if (d.signer) out.push(line(d.signer, theme, { bold: true, after: d.signerRole ? 0 : 0 }));
-  if (d.signerRole) out.push(line(d.signerRole, theme));
+  if (d.signerRole && !roleAtTop) out.push(line(d.signerRole, theme));
   if (d.enclosed) out.push(new Paragraph({ spacing: { before: 360 }, children: [new TextRun({ text: /^enclosed/i.test(d.enclosed) ? d.enclosed : `Enclosed: ${d.enclosed}`, font: theme.fonts.body, size: theme.scale.caption * 2, color: hex(theme.colors.muted) })] }));
   return out;
 }
@@ -59,7 +63,7 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
   const m = doc.minutes ?? {};
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   const rule = { style: BorderStyle.SINGLE, size: 4, color: hex(theme.colors.rule) };
-  const meta = [['Meeting', m.meeting], ['Date', m.date], ['Place', m.place]].filter((r): r is [string, string] => Boolean(r[1]));
+  const meta = [['Meeting', m.meeting], ['Date', m.date], ['Place', m.place], ['Next meeting', m.nextMeeting]].filter((r): r is [string, string] => Boolean(r[1]));
   const out: (Paragraph | Table)[] = [new Paragraph({ heading: HeadingLevel.TITLE, children: [new TextRun({ text: doc.title })] })];
   if (meta.length) {
     out.push(new Table({
@@ -87,14 +91,14 @@ function minutes(doc: DocumentModel, theme: Theme, pictures: Map<string, Picture
 }
 
 export async function writeForm(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
-  const theme = themeFor(doc.theme);
+  const theme = wordTheme(themeFor(doc.theme));
   const margin = Math.round(theme.margin * TWIPS);
   const children = doc.form === 'minutes' ? minutes(doc, theme, pictures) : letter(doc, theme, pictures);
   const document = new Document({
     creator: doc.author ?? 'Codoptic',
     title: doc.title,
     styles: { default: { document: { run: { font: theme.fonts.body, size: theme.scale.body * 2, color: hex(theme.colors.ink) } } } },
-    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } }, children }],
+    sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: margin, bottom: margin, left: margin, right: margin } } }, footers: { default: pageFooter(theme), first: pageFooter(theme) }, children }],
   });
   return Buffer.from(await Packer.toBuffer(document));
 }
