@@ -95,7 +95,7 @@ afterEach(async () => {
 describe('Connections on the Mac', () => {
   it('shows Apple apps, Telegram, email, Google and the model', async () => {
     await render();
-    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Slack', 'Email', 'Google', 'The model on this Mac']);
+    expect(headings()).toEqual(['Apple apps', 'Telegram', 'Slack', 'WhatsApp', 'Email', 'Google', 'The model on this Mac']);
     expect(textOf()).toContain('macOS asks your permission for each app');
     expect(textOf()).toContain('System Settings, Privacy & Security, then Automation');
   });

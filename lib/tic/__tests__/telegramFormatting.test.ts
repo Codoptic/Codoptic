@@ -88,14 +88,15 @@ describe('what Tic sends on Telegram', () => {
     // A slow-down is tried again as the same formatted words (never a plain copy), then the owner is told it did not arrive.
     const limited = setup(() => fail(429, 'Too Many Requests'), { sleep: async () => undefined });
     expect(await sendToOwner(TIC, '**x**', limited.deps)).toBe(false);
-    expect(limited.sent).toHaveLength(3);
-    expect(limited.sent.every((body) => body.entities?.length === 1)).toBe(true);
+    expect(limited.sent).toHaveLength(4);
+    expect(limited.sent.slice(0, 3).every((body) => body.entities?.length === 1)).toBe(true);
+    expect(limited.sent[3]!.text).toBe('Tic could not send its reply. Ask again in a moment.');
     const refused = setup(() => fail(400, 'Bad Request: chat not found'));
     expect(await sendToOwner(TIC, '**x**', refused.deps)).toBe(false);
-    expect(refused.sent).toHaveLength(2);
+    expect(refused.sent).toHaveLength(3);
     const plain = setup(() => fail(400, 'Bad Request: chat not found'));
     expect(await sendToOwner(TIC, 'x', plain.deps)).toBe(false);
-    expect(plain.sent).toHaveLength(1);
+    expect(plain.sent).toHaveLength(2);
   });
 
   it('answers the owner with formatting, and shows what waits for a yes exactly, with the buttons last', async () => {
