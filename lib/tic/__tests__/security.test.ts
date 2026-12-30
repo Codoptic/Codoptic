@@ -22,7 +22,7 @@ import { workTools } from '../tools/work';
 import { kindOfTool } from '../connectors/mcp';
 import type { TicAction } from '../api';
 import type { Approval } from '../types';
-import type { ToolContext } from '../tool';
+import type { TicTool, ToolContext } from '../tool';
 import { call, clock, makeTool, Run, scripted, standardTools, turn, useStateDir } from './adversary-harness';
 
 useStateDir();
