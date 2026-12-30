@@ -48,6 +48,7 @@ import { contextWindowForModel } from './contextWindowManager';
 import { readOutputCap, rankedRepositoryMap } from './tools/readTools';
 import { allocateContextBudget, ContextOverflowError, isContextLimitError, learnContextWindow, formatEvidenceBody, hasLearnedContextWindow, isReduciblePromptError, noteContextFit, skeletonizeFileContent, estimateTokens } from './contextWindowManager';
 import { formatMemoryContext, isMemoryBlock, type MemoryContext } from './memoryManager';
+import { EVIDENCE_END } from './contextAssembler';
 import { formatDelegationReport, type DelegationReport } from './delegationPlanner';
 import { formatSkillCatalog, listSkillCatalog, type DiskSkill } from './skills';
 import { refreshRunSkills } from './skillLoader';
@@ -857,7 +858,7 @@ export class CodeAgentLoop {
     const seed = this.messages.find((m) => m.role === 'user');
     if (!seed) return;
     seed.content = seed.content.replace(
-      /--- FILE ([^\s]+) \([^)]+\) ---\n([\s\S]*?)(?=\n--- FILE |\nRepository file index|$)/g,
+      new RegExp(`--- FILE ([^\\s]+) \\([^)]+\\) ---\\n([\\s\\S]*?)(?=\\n--- FILE |\\nRepository file index|\\n${EVIDENCE_END}|$)`, 'g'),
       (_match, filePath: string, body: string) => {
         const skeletonized = skeletonizeFileContent(filePath, body);
         return `--- FILE ${filePath} (skeletonized) ---\n${skeletonized}`;
@@ -877,7 +878,7 @@ export class CodeAgentLoop {
     // Code-mode strip changed nothing (audit H5).
     seed.content = seed.content
       .replace(
-        /--- FILE ([^\s]+) \([^)]+\) ---\n[\s\S]*?(?=\n--- FILE |\nRepository file index|$)/g,
+        new RegExp(`--- FILE ([^\\s]+) \\([^)]+\\) ---\\n[\\s\\S]*?(?=\\n--- FILE |\\nRepository file index|\\n${EVIDENCE_END}|$)`, 'g'),
         (_match, filePath: string) => `--- FILE ${filePath} (stripped due to provider content limit; use read_file to load it) ---\n`,
       )
       .replace(
