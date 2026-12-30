@@ -21,3 +21,13 @@ describe('diagram pictures', () => {
     expect(words).toContain('classDiagram');
   });
 });
+
+describe('email and an undrawn diagram', () => {
+  it('says in one plain line, in the text and the page, that the diagram can be seen in Codoptic', async () => {
+    const { markdownMail } = await import('../email');
+    const mail = markdownMail('Look:\n\n```mermaid\nclassDiagram\nA <|-- B\n```');
+    expect(mail.text).toContain('can be seen in Codoptic');
+    expect(mail.html).toContain('can be seen in Codoptic');
+    expect(mail.text).toContain('classDiagram');
+  });
+});

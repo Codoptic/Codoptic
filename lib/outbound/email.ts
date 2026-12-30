@@ -5,7 +5,7 @@
  */
 import type { PhrasingContent, RootContent } from 'mdast';
 import { imageWords, linkAddress, linkWords, MERMAID_LABEL, parseMarkdown, plainInline, plainText } from './markdown';
-import { diagramPictures, mermaidSpans } from './diagramImage';
+import { diagramPictures, mermaidSpans, UNDRAWN_NOTE } from './diagramImage';
 
 export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
 const lines = (text: string) => escapeHtml(text).replace(/\n/g, '<br>');
@@ -95,7 +95,14 @@ const withPictures = <T>(cids: ReadonlyMap<string, string>, draw: () => T): T =>
 export const markdownHtml = (source: string, cids: ReadonlyMap<string, string> = new Map()): string => withPictures(cids, () => blocks(parseMarkdown(source).children));
 
 /** Both parts of a message that is nothing but its words. */
-export function markdownMail(source: string, cids: ReadonlyMap<string, string> = new Map()): { text: string; html: string } {
+export function markdownMail(words: string, cids: ReadonlyMap<string, string> = new Map()): { text: string; html: string } {
+  // A diagram with no picture gets one plain line before its source, saying it can be seen in Codoptic.
+  let source = words;
+  // Text nested too deep to walk has no diagram this could find, so it goes out as written.
+  const spans = (() => { try { return mermaidSpans(words); } catch { return []; } })();
+  for (const span of [...spans].reverse()) {
+    if (!cids.has(span.source)) source = `${source.slice(0, span.start)}${UNDRAWN_NOTE}\n\n${source.slice(span.start)}`;
+  }
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"></head><body style="margin:0;padding:16px"><div style="font-family:-apple-system,'Segoe UI',Roboto,Arial,sans-serif;font-size:15px;line-height:22px;word-wrap:break-word">${markdownHtml(source, cids)}</div></body></html>`;
   return { text: plainText(source), html };
 }
