@@ -26,6 +26,8 @@ export interface MergeEnd {
   held: HeldBranch[];
   /** Every file the merged branches changed, once each, for the run's Changes list. */
   files: string[];
+  /** The merge commit each merged branch made, so undo reverts those exact commits. */
+  commits: Array<{ node: string; branch: string; sha: string }>;
 }
 
 export interface MergeDeps {
@@ -55,6 +57,7 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
   const merged: string[] = [];
   const held: HeldBranch[] = [];
   const files = new Set<string>();
+  const commits: MergeEnd['commits'] = [];
   // Set when a failed merge stayed in the project: later branches would be merged on top of a change that failed its checks.
   let leftIn: string | undefined;
   for (const work of works) {
@@ -79,6 +82,7 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
     const verdict = await d.checks(root, changed);
     if (verdict.ok) {
       merged.push(work.node);
+      if (outcome.status === 'merged') commits.push({ node: work.node, branch: work.branch, sha: madeHead });
       for (const file of changed) files.add(file);
       continue;
     }
@@ -88,5 +92,5 @@ export async function mergeWorkBranches(root: string, works: WorkBranch[], deps:
     held.push({ node: work.node, branch: work.branch, reason });
     if (!undone) leftIn = work.node;
   }
-  return { merged, held, files: [...files] };
+  return { merged, held, files: [...files], commits };
 }

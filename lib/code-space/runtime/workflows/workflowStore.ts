@@ -45,6 +45,8 @@ export interface NodeRecord {
   list?: unknown[];
   branch?: string;
   changedFiles?: string[];
+  /** The merge commit that brought this node's branch into the project, once merged. Undo reverts it. */
+  mergeCommit?: string;
   detail?: string;
   finishedAt: number;
 }

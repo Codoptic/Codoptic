@@ -43,7 +43,18 @@ describe('merging the branches of a run', () => {
       { node: 'edit-a', branch: 'wf-a', changedFiles: ['a.txt'] },
       { node: 'edit-b', branch: 'wf-b', changedFiles: ['b.txt'] },
     ], { checks: passing });
-    expect(result).toEqual({ merged: ['edit-a', 'edit-b'], held: [], files: ['a.txt', 'b.txt'] });
+    const head = git(repo, ['rev-parse', 'HEAD']);
+    const firstMerge = git(repo, ['rev-parse', 'HEAD^1']);
+    expect(result).toEqual({
+      merged: ['edit-a', 'edit-b'],
+      held: [],
+      files: ['a.txt', 'b.txt'],
+      // Each merged branch keeps the merge commit it made, so undo can revert exactly that commit.
+      commits: [
+        { node: 'edit-a', branch: 'wf-a', sha: firstMerge },
+        { node: 'edit-b', branch: 'wf-b', sha: head },
+      ],
+    });
     expect(git(repo, ['show', 'HEAD:a.txt'])).toBe('a');
     expect(git(repo, ['show', 'HEAD:b.txt'])).toBe('b');
   });

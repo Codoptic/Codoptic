@@ -497,6 +497,11 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
   let merge: MergeEnd | undefined;
   if (options.projectRoot && works.length && (status === 'done' || status === 'failed')) {
     merge = await mergeWorkBranches(options.projectRoot, works, options.mergeDeps);
+    // Each merged node keeps its merge commit on its record, so undo reverts those exact commits after a restart.
+    for (const item of merge.commits) {
+      const stored = loadRun(runsDir, runId)?.nodes.get(item.node);
+      if (stored) saveNode(runsDir, runId, { ...stored, mergeCommit: item.sha });
+    }
     for (const held of merge.held) {
       onEvent?.({ runId, node: held.node, state: 'failed', detail: `held, not merged (${held.branch}): ${held.reason}` });
     }
