@@ -83,6 +83,8 @@ export interface Entry {
   addresses?: string[];
   /** Tap-to-pick options offered under this reply, from the offer_choices tool. */
   choices?: Choices;
+  /** Small cards under this reply: a button that opens a page, such as connecting an app or signing in again. */
+  cards?: TicCard[];
   /** The id the screen gave the message it sent, so the screen can tell it has reached the server. */
   clientId?: string;
   /** The person's rating of this reply. Kept on this Mac with the thread, never sent anywhere else. */
@@ -117,6 +119,14 @@ export interface Feedback {
 export const FEEDBACK_REASON_MAX = 200;
 /** Most reasons from bad replies that go into the prompt, newest first. */
 export const FEEDBACK_FACTS_MAX = 10;
+
+/** A small card in the chat with one button that opens a page in Codoptic. The words are the app's or Tic's own, plain text. */
+export interface TicCard {
+  title: string;
+  text: string;
+  button: string;
+  href: string;
+}
 
 export interface Choices {
   options: string[];

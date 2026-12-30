@@ -1,7 +1,7 @@
 /** What a tool of Tic's is: what it does (so the rules can judge it) and how to run it. */
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
-import type { Choices, TicFile, Via } from './types';
+import type { Choices, TicCard, TicFile, Via } from './types';
 
 export type { TicFile };
 
@@ -33,6 +33,8 @@ export interface ToolOutcome {
   files?: TicFile[];
   /** Options to show under the reply this step belongs to. */
   choices?: Choices;
+  /** Cards to show under the reply: see TicCard. */
+  cards?: TicCard[];
 }
 
 /** A task this Tic may hand on to another of the person's Tics. The flags come from the conversation, never from the model. */
@@ -60,6 +62,8 @@ export interface ToolContext {
 
 export interface TicTool {
   spec: ToolSpec;
+  /** An app's tool that is offered only after find_app_tools has loaded it for this conversation. */
+  deferred?: boolean;
   describe(input: Record<string, unknown>): ToolAction;
   /** Used instead of describe when the tool has to look first, as a click does: what it would do depends on the page. */
   /** `facts.private` says whether the conversation holds private data. Left out, a tool must take the careful reading. */
