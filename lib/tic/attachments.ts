@@ -164,7 +164,7 @@ async function scanWords(bytes: Buffer, describe: Describe): Promise<string> {
     const pageCount = (await pdfPageTexts(bytes))?.length ?? 0;
     const file = path.join(work, 'scan.pdf');
     await fs.writeFile(file, bytes);
-    const drawn = await drawPages(file, path.join(work, 'pages'), pageCount, 110);
+    const drawn = await drawPages(file, path.join(work, 'pages'), pageCount, 110, Array.from({ length: Math.min(pageCount, SCAN_PAGES) }, (_, i) => i + 1));
     if (!drawn.ok || !drawn.pictures.length) return `Not read: its pages could not be drawn as pictures (${drawn.partial ?? 'unknown reason'}).`;
     const lines: string[] = [];
     for (const [index, picture] of drawn.pictures.slice(0, SCAN_PAGES).entries()) {

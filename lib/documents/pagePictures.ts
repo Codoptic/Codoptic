@@ -42,9 +42,21 @@ async function quickLook(file: string, outDir: string): Promise<string | undefin
   }
 }
 
-/** Draws the pages of one file into `outDir` as page-01.png, page-02.png and so on. */
-export async function drawPages(file: string, outDir: string, expectedPages: number, dpi = 110): Promise<PagePictures> {
+/**
+ * Draws the pages of one file into `outDir` as page-01.png, page-02.png and so on. `only` (pages counting from 1) draws just
+ * those pages. A PDF is drawn as it is, without a LibreOffice render first, so a long scan costs only the pages asked for.
+ */
+export async function drawPages(file: string, outDir: string, expectedPages: number, dpi = 110, only?: number[]): Promise<PagePictures> {
   await mkdir(outDir, { recursive: true });
+  const isPdf = (await readFile(file).then((b) => b.subarray(0, 5).toString('latin1')).catch(() => '')) === '%PDF-';
+  if (isPdf) {
+    try {
+      const pictures = await drawPdfPages(file, outDir, dpi, only);
+      return { ok: true, pictures, partial: only ? undefined : pageCoverage(expectedPages, pictures.length) };
+    } catch (error) {
+      return { ok: false, pictures: [], partial: `The pages could not be drawn: ${error instanceof Error ? error.message.slice(0, 200) : 'PDFKit failed'}` };
+    }
+  }
   if (!(await findSoffice())) {
     const err = await quickLook(file, outDir);
     if (err) return { ok: false, pictures: [], partial: err };
@@ -56,9 +68,9 @@ export async function drawPages(file: string, outDir: string, expectedPages: num
   await writeFile(pdfPath, rendered.pdf);
   let pictures: string[];
   try {
-    pictures = await drawPdfPages(pdfPath, outDir, dpi);
+    pictures = await drawPdfPages(pdfPath, outDir, dpi, only);
   } catch (error) {
     return { ok: false, pictures: [], partial: `The pages could not be drawn: ${error instanceof Error ? error.message.slice(0, 200) : 'PDFKit failed'}` };
   }
-  return { ok: true, pictures, partial: pageCoverage(expectedPages, pictures.length) };
+  return { ok: true, pictures, partial: only ? undefined : pageCoverage(expectedPages, pictures.length) };
 }

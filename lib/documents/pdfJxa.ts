@@ -11,7 +11,7 @@ import { promisify } from 'node:util';
 
 const run = promisify(execFile);
 
-/** One script, two jobs. argv: mode ('text' or 'draw'), the PDF path, the output folder, and the dots per inch. */
+/** One script, two jobs. argv: mode ('text' or 'draw'), the PDF path, the output folder, the dots per inch, and for draw an optional list of page numbers (counting from 1) to draw. */
 export const PDF_PAGES_JXA = `
 ObjC.import('Foundation');
 ObjC.import('AppKit');
@@ -34,7 +34,9 @@ function run(argv) {
   const dpi = Number(argv[3]);
   const scale = dpi / 72;
   const MEDIA_BOX = 0;
-  for (let i = 0; i < count; i++) {
+  const wanted = argv[4] ? argv[4].split(',').map(Number).filter((n) => n >= 1 && n <= count) : null;
+  const indexes = wanted ? wanted.map((n) => n - 1) : Array.from({ length: count }, (_, i) => i);
+  for (const i of indexes) {
     const page = doc.pageAtIndex(i);
     const box = page.boundsForBox(MEDIA_BOX);
     const w = Math.round(box.size.width * scale);
@@ -56,12 +58,13 @@ function run(argv) {
 }
 `;
 
-async function osascript(mode: string, pdf: string, outDir: string, dpi: number): Promise<string> {
+async function osascript(mode: string, pdf: string, outDir: string, dpi: number, pages?: number[]): Promise<string> {
   const work = await mkdtemp(path.join(os.tmpdir(), 'pdf-jxa-'));
   try {
     const script = path.join(work, 'pdf-pages.js');
     await writeFile(script, PDF_PAGES_JXA);
-    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, mode, pdf, outDir, String(dpi)], { timeout: 120_000 });
+    const extra = pages ? [pages.join(',')] : [];
+    const { stdout } = await run('/usr/bin/osascript', ['-l', 'JavaScript', script, mode, pdf, outDir, String(dpi), ...extra], { timeout: 120_000 });
     return stdout.trim();
   } finally {
     await rm(work, { recursive: true, force: true }).catch(() => undefined);
@@ -83,8 +86,13 @@ export async function pdfPageTexts(pdf: Buffer): Promise<string[] | undefined> {
   }
 }
 
-/** Draws each page of a PDF to page-01.png, page-02.png and so on in outDir. Returns the paths, in page order. */
-export async function drawPdfPages(pdfPath: string, outDir: string, dpi = 110): Promise<string[]> {
-  const count = Number(await osascript('draw', pdfPath, outDir, dpi));
-  return Array.from({ length: Number.isFinite(count) ? count : 0 }, (_, i) => path.join(outDir, `page-${String(i + 1).padStart(2, '0')}.png`));
+/**
+ * Draws pages of a PDF to page-01.png, page-02.png and so on in outDir, and returns their paths in page order. With `pages`
+ * (counting from 1) only those pages are drawn, so a long PDF costs no more than the pages asked for.
+ */
+export async function drawPdfPages(pdfPath: string, outDir: string, dpi = 110, pages?: number[]): Promise<string[]> {
+  const count = Number(await osascript('draw', pdfPath, outDir, dpi, pages));
+  const total = Number.isFinite(count) ? count : 0;
+  const numbers = pages ? pages.filter((n) => n >= 1 && n <= total) : Array.from({ length: total }, (_, i) => i + 1);
+  return numbers.map((n) => path.join(outDir, `page-${String(n).padStart(2, '0')}.png`));
 }
