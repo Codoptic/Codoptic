@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import type { DesignElement, DesignNode } from '../../types';
 import { findLayout } from '../catalogue';
 import { fillLayout } from '../fill';
+import { fitSize } from '../families/print';
 import type { FillOk, Layout } from '../types';
 import { sampleContent } from './samples';
 
@@ -107,5 +108,12 @@ describe('print: certificates sit together and are set large', () => {
 
   it.each([['certificate-classic', 'page-landscape'], ['certificate-classic', 'page']])('%s at %s sets its name large', (id, size) => {
     expect(sizeOf(byId(leastTree(id, size), 'name'))).toBeGreaterThanOrEqual(64);
+  });
+});
+
+describe('print: a title is sized so that no word runs past the edge', () => {
+  it('steps down when the longest word is wider than the line, even if the characters fit in three lines', () => {
+    // One unbroken word of 14 characters at 160 px is about 1232 px: it cannot sit on a 682 px line whatever the line count.
+    expect(fitSize('Supercalifragil', 682, [160, 96, 64, 48])).toBeLessThan(160);
   });
 });

@@ -18,7 +18,8 @@ const round = (n: number): number => Math.round(n * 100) / 100;
 
 /** The largest size from the list at which the words fit the width in at most three lines. The last size is the floor. */
 export function fitSize(text: string, width: number, sizes: number[], lines = 3): number {
-  return sizes.find((s) => Math.ceil((text.length * GLYPH_EM * s) / width) <= lines) ?? sizes[sizes.length - 1]!;
+  const longest = Math.max(0, ...text.split(/\s+/).map((w) => w.length));
+  return sizes.find((s) => Math.ceil((text.length * GLYPH_EM * s) / width) <= lines && longest * GLYPH_EM * s <= width) ?? sizes[sizes.length - 1]!;
 }
 
 /** Title sizes for the pages that carry little text: a short title is set large, a long one steps down to fit three lines. */
