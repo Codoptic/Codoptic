@@ -8,6 +8,7 @@
 import { isOutage, type GoalVerdict } from '@/lib/code-space/runtime/goalJudge';
 import type { ProviderSession } from '@/lib/agent/providers';
 import { shared } from './shared';
+import { explainFailure } from './plainWords';
 
 export type GoalEnd = 'met' | 'stopped' | 'out_of_time' | 'asked' | 'failed';
 
@@ -76,7 +77,7 @@ const NOT_SHOWN = 'Nothing has been shown yet that proves it.';
 const SAME_REASON_LIMIT = 3;
 
 function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message.slice(0, 200) : 'Tic could not finish.';
+  return explainFailure(error, 'Tic could not finish.').slice(0, 200);
 }
 
 /** The model on this Mac is needed for private words and is not running. The goal waits for it; it does not fail. */

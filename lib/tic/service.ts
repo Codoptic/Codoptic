@@ -49,7 +49,7 @@ import { shared } from './shared';
 import { draftSkill, listSkills, skillRef, withSaveMarks } from './skills';
 import { draftFromRecording, recordingOf, type RecordingView } from './skillRecording';
 import type { Skill, ViewEntry } from './skillFacts';
-import { plainWords } from './plainWords';
+import { explainFailure } from './plainWords';
 
 export { busy };
 export type { LiveSnapshot };
@@ -215,7 +215,7 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
       else if (!live.merged) await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
     } else {
       outcome = 'failed';
-      const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
+      const why = error instanceof NoLocalModel ? error.message : explainFailure(error, "I couldn't finish that. Try again in a moment.");
       await appendEntry(ticId, { role: 'note', text: why, failed: true });
       // A job that owns the turn (a goal) gets the real error, so it can wait out a rate limit or the model on this Mac.
       if (external && !external.aborted) throw error;
