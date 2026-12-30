@@ -6,12 +6,37 @@
 type Loose = Record<string, unknown>;
 const isObject = (v: unknown): v is Loose => !!v && typeof v === 'object' && !Array.isArray(v);
 
-/** A document may arrive as its JSON text. Parsed here; anything that is not JSON is returned as it was. */
+/** The closers a JSON text is missing, read from its brackets outside strings. Empty when the brackets already balance. */
+function missingClosers(text: string): string {
+  const stack: string[] = [];
+  let inString = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (ch === '\\') i++;
+      else if (ch === '"') inString = false;
+    } else if (ch === '"') inString = true;
+    else if (ch === '{') stack.push('}');
+    else if (ch === '[') stack.push(']');
+    else if (ch === '}' || ch === ']') stack.pop();
+  }
+  return inString ? '' : stack.reverse().join('');
+}
+
+/** A document may arrive as its JSON text, sometimes missing its last closing brackets. Anything else is returned as it was. */
 function unwrapText(value: unknown): unknown {
   if (typeof value !== 'string') return value;
   try {
     return JSON.parse(value) as unknown;
   } catch {
+    const closers = missingClosers(value);
+    if (closers) {
+      try {
+        return JSON.parse(value + closers) as unknown;
+      } catch {
+        return value;
+      }
+    }
     return value;
   }
 }
@@ -37,9 +62,10 @@ function forgiveCell(cell: unknown): unknown {
   return cell;
 }
 
-function forgiveSheet(sheet: unknown): unknown {
+function forgiveSheet(sheet: unknown, index = 0): unknown {
   if (!isObject(sheet)) return sheet;
   const out: Loose = { ...sheet };
+  if (typeof sheet.name !== 'string' || !sheet.name.trim()) out.name = `Sheet${index + 1}`;
   if (Array.isArray(sheet.columns)) out.columns = sheet.columns.map((c) => (typeof c === 'string' ? { header: c } : c));
   if (Array.isArray(sheet.rows)) out.rows = sheet.rows.map((row) => (Array.isArray(row) ? row.map(forgiveCell) : row));
   return out;
@@ -51,7 +77,15 @@ export function forgiveDocument(input: unknown): unknown {
   if (!isObject(doc)) return doc;
   const out: Loose = { ...doc };
   if (Array.isArray(doc.pages)) out.pages = doc.pages.map(forgivePage);
-  if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map(forgiveSheet);
+  if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
+  // A sheet document sent with its columns and rows at the top level: they become its one sheet.
+  else if (doc.kind === 'sheet' && (Array.isArray(doc.columns) || Array.isArray(doc.rows))) {
+    const { columns, rows } = doc;
+    const title = typeof doc.title === 'string' && doc.title.trim() ? doc.title.trim().slice(0, 31) : 'Sheet1';
+    out.sheets = [forgiveSheet({ name: title, columns, rows }) as Loose];
+    delete out.columns;
+    delete out.rows;
+  }
   return out;
 }
 

@@ -45,4 +45,19 @@ describe('make_document takes what a small model sends, read as the names it mea
     expect(out.failed).toBe(true);
     expect(out.text).toMatch(/columns and rows/);
   });
+
+  it('reads a JSON document that is missing its last closing brackets', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'fgv-'));
+    const text = JSON.stringify(plan).replace(/\}$/, '');
+    const out = await runMakeDocument({ action: 'create', name: 'Closed', document: text }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+  });
+
+  it('wraps a sheet whose columns and rows sit at the top level, and names a sheet that has no name', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'fgv-'));
+    const flat = { kind: 'sheet', title: 'Garden budget', theme: 'plain', columns: ['Item', 'Cost'], rows: [['Beds', 600], ['Total', { formula: '=SUM(B2:B2)' }]] };
+    const out = await runMakeDocument({ action: 'create', name: 'Flat', document: flat }, folder, nothingDrawn);
+    expect(out.failed, out.text).toBeFalsy();
+    expect(out.files?.[0]?.name).toBe('Flat.xlsx');
+  });
 });
