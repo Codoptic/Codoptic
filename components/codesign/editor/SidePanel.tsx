@@ -96,7 +96,7 @@ export function SidePanel(props: Props) {
         </div>
       ) : null}
       <div className="flex items-center gap-1 border-b border-ink-800 px-2 py-1">
-        <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 items-center gap-1">
+        <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-1 items-center">
           {primary.map((t, index) => {
             const Icon = t.icon;
             const open = current.id === t.id;

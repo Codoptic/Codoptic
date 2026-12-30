@@ -31,6 +31,13 @@ async function open(theme) {
   page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
   return { page, context };
 }
+/** Opens a panel by its name: the tab when it is in the row, otherwise from the More menu. */
+async function openTab(pg, name) {
+  const tab = pg.getByRole('tab', { name });
+  if (await tab.count()) return tab.click();
+  await pg.getByRole('button', { name: 'More panels' }).click();
+  await pg.getByRole('menuitem', { name }).click();
+}
 const getDesign = (page) => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, id);
 const findEl = (root, pred) => {
   let hit = null;
@@ -57,14 +64,14 @@ const boardBox = await frame.locator(`[data-cid="${heading.id}"]`).boundingBox()
 await page.mouse.click(boardBox.x + 8, boardBox.y + boardBox.height / 2);
 // A click picks the outermost element, so the heading is chosen from its Layers row, which selects exactly that element.
 await page.getByRole('button', { name: 'Show the panel' }).click();
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
 await page.waitForTimeout(600);
 const outlineBox = await page.locator('[data-element]').first().boundingBox();
 const headingBox = await frame.locator('h1').first().boundingBox();
 const onHeading = [outlineBox?.x - headingBox?.x, outlineBox?.y - headingBox?.y, outlineBox?.width - headingBox?.width].every((d) => Math.abs(d) < 2);
 check('outline: the selection outline sits on the heading with the panel open', onHeading, JSON.stringify({ outlineBox, headingBox }));
-await page.getByRole('tab', { name: 'Properties' }).click();
+await openTab(page, 'Properties');
 await page.waitForSelector('section[aria-label="Properties"] h2', { timeout: 60000 });
 check('select: the Properties tab shows the selected heading', (await page.locator('section[aria-label="Properties"] h2').textContent())?.length > 0);
 check('fields: a heading shows position and size and text, and More holds the rest', (await page.locator('section[aria-label="Position and size"]').count()) === 1 && (await page.locator('section[aria-label="Text"]').count()) === 1 && (await page.locator('section[aria-label="Properties"] details summary').textContent()) === 'More' && (await page.locator('section[aria-label="Properties"]').getByText('Custom value').count()) === 0);
@@ -130,7 +137,7 @@ await page.screenshot({ path: join(shots, 'properties-1440-dark-tokens.png') });
 
 
 // Layers: names, follow the canvas, hide, lock, rename, keyboard moves, drag, and the picture.
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 const tree = page.getByRole('tree', { name: /^Layers of/ });
 await tree.waitFor({ timeout: 60000 });
 const layerRows = tree.getByRole('treeitem');
@@ -199,7 +206,7 @@ check('multi-select: Command-click adds a row to the selection', selectedRows ==
 await page.screenshot({ path: join(shots, 'layers-1440-dark.png') });
 
 // History: looking changes nothing; naming a point; going back is one new step.
-await page.getByRole('tab', { name: 'History' }).click();
+await openTab(page, 'History');
 const steps = page.getByRole('list', { name: 'Steps' }).getByRole('listitem');
 await steps.first().waitFor({ timeout: 60000 });
 const stepCount = await steps.count();
@@ -228,15 +235,15 @@ await page.getByRole('button', { name: 'Compare', exact: true }).click();
 // Going back to the font-size point is one new step; one Take back returns to where it was.
 // First make the size differ from that point (60px), so going back is a real change.
 // Select the heading again: earlier checks left another element selected.
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
-await page.getByRole('tab', { name: 'Properties' }).click();
+await openTab(page, 'Properties');
 await page.getByLabel('Size', { exact: true }).click();
 await page.getByLabel('Size', { exact: true }).fill('60');
 await page.getByLabel('Size', { exact: true }).press('Enter');
 await page.waitForTimeout(2500);
 const headingBefore = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
-await page.getByRole('tab', { name: 'History' }).click();
+await openTab(page, 'History');
 await page.getByRole('button', { name: 'Look at the design after Changed font size' }).last().click();
 await page.getByRole('button', { name: 'Go back to this point' }).click();
 await page.waitForTimeout(2500);
@@ -252,12 +259,12 @@ check('history: that step can be taken back', headingUndone === headingBefore, `
 await page.screenshot({ path: join(shots, 'history-1440-dark.png') });
 
 // Picture and link: the groups appear for them, and changing the alt text or the address is one change each.
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 // The picture is the last row; the list only draws the rows in view, so scroll it to the bottom first.
 await page.getByRole('tree', { name: /^Layers of/ }).evaluate((el) => { el.scrollTop = el.scrollHeight; });
 await page.waitForTimeout(400);
 await page.getByRole('treeitem', { name: /^Loaf photo/ }).first().click();
-await page.getByRole('tab', { name: 'Properties' }).click();
+await openTab(page, 'Properties');
 const pictureGroup = page.locator('section[aria-label="Picture"]');
 check('picture: the Picture group shows for an image', (await pictureGroup.count()) === 1);
 await page.locator('#prop-alt').fill('Sourdough loaf on a board');
@@ -265,11 +272,11 @@ await page.locator('#prop-alt').press('Enter');
 await page.waitForTimeout(2000);
 const pic = findEl((await getDesign(page)).boards[0].root, (n) => n.id === 'ld-pic');
 check('picture: the alt text is saved on the image', pic?.attrs?.alt === 'Sourdough loaf on a board', pic?.attrs?.alt ?? 'none');
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 await page.getByRole('tree', { name: /^Layers of/ }).evaluate((el) => { el.scrollTop = 0; });
 await page.waitForTimeout(400);
 await page.getByRole('treeitem', { name: /^Menu/ }).first().click();
-await page.getByRole('tab', { name: 'Properties' }).click();
+await openTab(page, 'Properties');
 check('link: the Link group shows for a link, and not the Picture group', (await page.locator('section[aria-label="Link"]').count()) === 1 && (await page.locator('section[aria-label="Picture"]').count()) === 0);
 await page.locator('#prop-link').fill('https://example.com/menu');
 await page.locator('#prop-link').press('Enter');
@@ -283,7 +290,7 @@ const hrefs = []; const walkA = (n) => { if (n.tag === 'a') hrefs.push(n.name ??
 check('link: an address inside the design is saved on the link', menu?.attrs?.href === '#menu-page', `${menu?.attrs?.href ?? 'none'} | ${hrefs.join(' ; ').slice(0, 300)}`);
 
 // Find across fonts: the font token is found and replaced on every board, then one Take back restores it.
-await page.getByRole('tab', { name: 'Find' }).click();
+await openTab(page, 'Find');
 await page.locator('#find-kind').selectOption('font');
 await page.locator('#find-query').fill('Courier');
 await page.locator('#find-replacement').fill('Georgia');
@@ -303,9 +310,9 @@ await page.locator('#find-query').fill('');
 await page.locator('#find-replacement').fill('');
 
 // Comments: add, reply, resolve, reopen, and send to the chat as a draft (words to read first, not a change).
-await page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(page, 'Layers');
 await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
-await page.getByRole('tab', { name: 'Comments' }).click();
+await openTab(page, 'Comments');
 await page.getByLabel('New comment').fill('Check this line height on phones');
 await page.getByRole('button', { name: 'Add comment', exact: true }).click();
 await page.waitForTimeout(2000);
@@ -328,17 +335,17 @@ await resolvedItem.getByRole('button', { name: 'Reopen', exact: true }).click();
 await page.waitForTimeout(2000);
 await page.getByRole('list', { name: 'Comments on this board' }).getByRole('listitem').first().getByRole('button', { name: 'Send to chat', exact: true }).click();
 await page.waitForTimeout(800);
-await page.getByRole('tab', { name: 'Comments' }).click();
+await openTab(page, 'Comments');
 await page.waitForTimeout(800);
 await page.screenshot({ path: join(shots, 'comments-1440-dark.png') });
-await page.getByRole('tab', { name: 'Chat' }).click();
+await openTab(page, 'Chat');
 await page.waitForTimeout(800);
 const chatDraft = await page.locator('#codesign-chat-input').inputValue();
 check('comments: sending to the chat puts the words in the message box, quoted', chatDraft.includes('"Check this line height on phones"'), chatDraft.slice(0, 80));
 await page.screenshot({ path: join(shots, 'comments-1440-dark-chat.png') });
 
 // Find and replace: every match on every board, one History step, and one Take back puts it back.
-await page.getByRole('tab', { name: 'Find' }).click();
+await openTab(page, 'Find');
 await page.locator('#find-query').fill('Harbour');
 await page.getByLabel('Replace with').fill('Harbor');
 await page.waitForTimeout(1000);
@@ -349,7 +356,7 @@ await page.getByRole('button', { name: /^Replace in \d+ places?$/ }).click();
 await page.waitForTimeout(2500);
 const harbour = JSON.stringify((await getDesign(page)).boards.map((b) => b.root));
 check('find: the replacement reaches the board', !harbour.includes('Harbour') && harbour.includes('Harbor'));
-await page.getByRole('tab', { name: 'History' }).click();
+await openTab(page, 'History');
 const topStep = await page.getByRole('list', { name: 'Steps' }).getByRole('listitem').first().textContent();
 check('find: the replacement is one History step with a plain label', /Replaced “Harbour” with “Harbor” in \d+ places?/.test(topStep ?? ''), topStep?.slice(0, 80));
 await page.getByRole('button', { name: 'Take back' }).click();
@@ -358,7 +365,7 @@ const harbourBack = JSON.stringify((await getDesign(page)).boards.map((b) => b.r
 check('find: one Take back restores every match', harbourBack.includes('Harbour'));
 
 // Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
-await page.getByRole('tab', { name: 'Tokens' }).click();
+await openTab(page, 'Tokens');
 const accentInput = page.getByLabel('Value of colour-accent');
 await accentInput.waitFor({ timeout: 60000 });
 const accentBefore = (await getDesign(page)).tokens.find((t) => t.name === 'colour-accent').value;
@@ -395,26 +402,26 @@ await light.page.waitForTimeout(1200);
 const lbox = await light.page.frameLocator('iframe[title="Home"]').locator(`[data-cid="${heading.id}"]`).boundingBox();
 await light.page.mouse.click(lbox.x + 8, lbox.y + lbox.height / 2);
 await light.page.getByRole('button', { name: 'Show the panel' }).click();
-await light.page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(light.page, 'Layers');
 await light.page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
 await light.page.waitForTimeout(600);
-await light.page.getByRole('tab', { name: 'Properties' }).click();
+await openTab(light.page, 'Properties');
 await light.page.waitForSelector('section[aria-label="Properties"] h2', { timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'properties-1440-light.png') });
-await light.page.getByRole('tab', { name: 'Tokens' }).click();
+await openTab(light.page, 'Tokens');
 await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'tokens-1440-light.png') });
-await light.page.getByRole('tab', { name: 'Layers' }).click();
+await openTab(light.page, 'Layers');
 await light.page.getByRole('tree', { name: /^Layers of/ }).waitFor({ timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'layers-1440-light.png') });
-await light.page.getByRole('tab', { name: 'History' }).click();
+await openTab(light.page, 'History');
 await light.page.getByRole('list', { name: 'Steps' }).waitFor({ timeout: 60000 });
 await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'history-1440-light.png') });
-await light.page.getByRole('tab', { name: 'Comments' }).click();
+await openTab(light.page, 'Comments');
 await light.page.getByRole('list', { name: 'Comments on this board' }).waitFor({ timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'comments-1440-light.png') });
-await light.page.getByRole('tab', { name: 'Find' }).click();
+await openTab(light.page, 'Find');
 await light.page.locator('#find-query').fill('Bakery');
 await light.page.waitForTimeout(800);
 await light.page.screenshot({ path: join(shots, 'find-1440-light.png') });
