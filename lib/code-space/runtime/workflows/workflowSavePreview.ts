@@ -119,6 +119,8 @@ export function workflowTextFromPreview(input: { name: string; description: stri
     if (seen.has(step.id)) problems.push(`the step name "${step.id}" is used twice`);
     seen.add(step.id);
     if (!step.does.trim()) problems.push(`the step "${step.id}" has no words to follow`);
+    if (step.does.split('\n').some((line) => /^(#|- |---)/.test(line.trim()))) problems.push(`the words of step "${step.id}" start a heading or a setting line; take those lines out`);
+    for (const file of step.files) if (/[,\r\n]/.test(file) || file !== file.trim()) problems.push(`the file "${file.slice(0, 60).replace(/\s+/g, ' ')}" in step "${step.id}" must be one name, with no comma or line break`);
   }
   const lines = ['---', `name: ${input.name}`, `description: ${input.description.replace(/\s+/g, ' ').trim()}`, ...(inputNames.size ? [`inputs: ${[...inputNames].join(', ')}`] : []), '---', ''];
   steps.forEach((step, index) => {

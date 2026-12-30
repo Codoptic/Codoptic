@@ -53,8 +53,8 @@ export async function resumeWaitingRun(input: { runId: string; approve?: string 
   const waiting = run.approvals ?? [];
   let prompt = `/${run.workflow} run=${runId}`;
   if (waiting.length) {
-    if (!approve && waiting.length > 1) return fail(400, 'Several commands wait for your OK. Approve each one by its step.');
-    const chosen = approve ? waiting.find((item) => item.node === approve) : waiting[0];
+    if (!approve) return fail(400, waiting.length > 1 ? 'Several commands wait for your OK. Approve each one by its step.' : 'A command waits for your OK. Approve it by its step.');
+    const chosen = waiting.find((item) => item.node === approve);
     if (!chosen) return fail(409, `There is no command waiting for your OK in this run for ${approve}.`);
     prompt += ` approve=${chosen.node}`;
   } else if (approve) {

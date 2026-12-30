@@ -98,6 +98,14 @@ describe('resuming a waiting run from Needs you', () => {
     expect(calls[0]!.prompt).toBe('/tidy run=wf-resume-several approve=write-b');
   });
 
+  it('a waiting command must be named: a press with no step is refused and nothing starts', async () => {
+    saveRun(workflowRunsDir(project), record('wf-resume-unnamed'));
+    const { start, calls } = starter();
+    const result = await resumeWaitingRun({ runId: 'wf-resume-unnamed' }, deps(start));
+    expect(result.ok).toBe(false);
+    expect(calls).toEqual([]);
+  });
+
   it('a run with no conversation on record is refused, and a busy conversation says so', async () => {
     saveRun(workflowRunsDir(project), record('wf-resume-orphan', { sessionId: undefined }));
     const { start, calls } = starter();
