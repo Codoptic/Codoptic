@@ -22,6 +22,12 @@ describe('word table columns', () => {
     expect(widths[0]!).toBeGreaterThan(widths[3]! * 3);
   });
 
+  it('gives a figure column room for its value plus its own right margin, so the report cost table never breaks "$7,200"', () => {
+    // The report's cost table: the body is 10 pt, so the figures are set at 9.5 pt with 220 + 140 twips of cell margin.
+    const { widths } = columnTwips(['Item', 'Cost'], [['Raised beds', '$7,200'], ['Irrigation', '$3,400']], 9000, 9.5);
+    expect(widths[1]!).toBeGreaterThanOrEqual(6 * 11.5 * 9.5 + 360);
+  });
+
   it('keeps dates on one line as well as money', () => {
     const { widths, fixed } = columnTwips(['Task', 'Due'], [['Pay the invoice', '19 January 2027'], ['Sign', '5 February 2027']], 6000, 10);
     expect(fixed).toEqual([false, true]);

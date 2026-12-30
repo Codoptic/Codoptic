@@ -20,8 +20,9 @@ const noWrap = (text: string): boolean => isFigure(text) || isDate(text);
 
 /** Twips for one character at one point size: an average Arial glyph is about 0.56 of a point size, with a little room. */
 const charTwips = (pt: number): number => pt * 11.5;
-/** Left and right cell padding together, in twips. */
+/** Left and right cell padding together, in twips: a text column has 140 + 140, a figure column 140 + 220. */
 const PAD = 280;
+const FIGURE_PAD = 360;
 
 /**
  * The width of each column in twips, adding up to `total`. A figure or date column is as wide as its longest entry or
@@ -39,8 +40,9 @@ export function columnTwips(header: string[], rows: (string | number)[][], total
     fixed.push(isFixed);
     const longest = Math.max(String(h).length * 1.08, ...values.map((v) => v.length));
     const longestWord = Math.max(...[String(h), ...values].flatMap((v) => v.split(/\s+/)).map((w) => w.length), 1);
-    natural.push(Math.ceil(longest * per + PAD));
-    minimum.push(Math.ceil(longestWord * per + PAD));
+    const pad = isFixed ? FIGURE_PAD : PAD;
+    natural.push(Math.ceil(longest * per + pad));
+    minimum.push(Math.ceil(longestWord * per + pad));
     weight.push(Math.min(longest, 70));
   });
   const widths = natural.map((n, i) => (fixed[i] ? n : minimum[i]!));
@@ -82,7 +84,12 @@ export function wordTable(block: TableBlock, theme: Theme, totalTwips: number): 
   const rule = { style: BorderStyle.SINGLE, size: 4, color: hexOf(theme.colors.rule) };
   const none = { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' };
   const strong = { style: BorderStyle.SINGLE, size: 8, color: hexOf(theme.colors.ink) };
-  const alignFor = (i: number, text: string, header: boolean) => (fixed[i] && (header || isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT);
+  // A heading sits right only over a column of figures, so a date column keeps its heading and values on the left.
+  const figureColumn = block.header.map((_, i) => {
+    const values = block.rows.map((r) => String(r[i] ?? '')).filter((v) => v.trim() !== '');
+    return fixed[i] === true && values.length > 0 && values.every(isFigure);
+  });
+  const alignFor = (i: number, text: string, header: boolean) => (fixed[i] && (header ? figureColumn[i] : isFigure(text)) ? AlignmentType.RIGHT : AlignmentType.LEFT);
   const cell = (text: string, column: number, opts: { header?: boolean; quiet?: boolean; total?: boolean }) => {
     const header = opts.header === true;
     return new TableCell({
