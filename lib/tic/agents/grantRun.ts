@@ -11,6 +11,10 @@ import { type AgentFile } from './agentFile';
 import { checkGrant, fingerprintAgent, loadGrants, reserveSend, settleSend, type Grant, type GrantCheck } from './grants';
 import { grantableSend } from './sendScope';
 import { toRecipients } from '../connectors/recipients';
+import { currentOccurrence } from './occurrence';
+import { claimSend, sendKeyOf, settleClaim } from './sendLedger';
+import { UnreadableRecord } from './atomicJson';
+import { setAgentPausedWith } from './failurePause';
 
 /** The channel every agreed send uses. A grant names it, and a send by another channel asks. */
 export const GRANT_CHANNEL = 'email';
@@ -69,6 +73,20 @@ export async function runCountingSend(ticId: string, action: SendAction, input: 
   if (!decided.grant) return { text: `Not sent: ${decided.check.covers ? 'no grant' : decided.check.why}`, failed: true };
   const grant = decided.grant;
   const ref = typeof input.subject === 'string' ? input.subject.slice(0, 80) : action.tool;
+  // A send belongs to the scheduled occurrence it was made in. Same send, same occurrence: never twice. Next occurrence: allowed.
+  const occurrence = currentOccurrence();
+  if (occurrence === undefined) return { text: 'Not sent: it is not part of a scheduled run.', failed: true };
+  const recipientsNow = toRecipients(input) ?? [];
+  const key = sendKeyOf(occurrence, recipientsNow, typeof input.subject === 'string' ? input.subject : '', typeof input.body === 'string' ? input.body : '');
+  let claim: Awaited<ReturnType<typeof claimSend>>;
+  try {
+    claim = await claimSend(ticId, occurrence, key);
+  } catch (error) {
+    if (error instanceof UnreadableRecord) await setAgentPausedWith(ticId, 'Paused: the record of sends cannot be read, so nothing was sent. Check the agent’s files, then resume it.');
+    return { text: 'Not sent: the record of sends cannot be read.', failed: true };
+  }
+  // Not a failure: the same send already went out (or may have) in this run, so the run carries on without it.
+  if (!claim.ok) return { text: `Not sent: ${claim.why}.` };
   const reserved = await reserveSend(ticId, grant.id, {
     agentId: ticId,
     // The current agent, not the grant's stored copy: a change since the agreement must be seen here.
@@ -82,14 +100,20 @@ export async function runCountingSend(ticId: string, action: SendAction, input: 
     paused: found.tic.agent?.paused === true,
     ref,
   });
-  if (!reserved.ok) return { text: `Not sent: ${reserved.why}`, failed: true };
+  if (!reserved.ok) {
+    await settleClaim(ticId, occurrence, key, 'not sent');
+    return { text: `Not sent: ${reserved.why}`, failed: true };
+  }
   try {
     const outcome = await run();
     // Only a send that certainly did not leave gives its count back. A failure that is unclear keeps it.
-    await settleSend(ticId, grant.id, reserved.reservation, outcome.notSent ? 'not sent' : outcome.failed ? 'unknown' : 'sent');
+    const status = outcome.notSent ? 'not sent' : outcome.failed ? 'unknown' : 'sent';
+    await settleSend(ticId, grant.id, reserved.reservation, status);
+    await settleClaim(ticId, occurrence, key, status);
     return outcome;
   } catch (error) {
     await settleSend(ticId, grant.id, reserved.reservation, 'unknown');
+    await settleClaim(ticId, occurrence, key, 'unknown');
     throw error;
   }
 }

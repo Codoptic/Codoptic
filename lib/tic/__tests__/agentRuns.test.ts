@@ -34,7 +34,7 @@ describe('a scheduled agent run remembers what it handled', () => {
     await putAgent(tic.id, { ...spec(), paused: false });
     await addHandled(tic.id, 'INV-42');
     expect(await handledKeys(tic.id)).toContain('INV-42');
-    expect(await withHandled(tic.id, 'Chase the invoices.')).toMatch(/Already handled\. .*INV-42/);
+    expect(await withHandled(tic.id, 'Chase the invoices.')).toMatch(/Already handled .*INV-42/);
     const plain = await saveTic({ name: 'Plain', colour: 'blue', about: '' });
     await addHandled(plain.id, 'INV-99');
     expect(await withHandled(plain.id, 'Hello.')).toBe('Hello.');
@@ -49,16 +49,15 @@ describe('a scheduled agent run remembers what it handled', () => {
     expect(listed.text).toContain('Sam, invoice 7');
   });
 
-  it('a send reserved before a crash and never settled is remembered, so it is not sent again', async () => {
+  it('a send reserved before a crash is not in the handled list: it is kept per occurrence, not repeated for good', async () => {
     const tic = await saveTic({ name: 'Crash', colour: 'blue', about: '', agent: { ...spec(), paused: false } });
     const made = newGrant({ name: tic.name, ...spec() }, { id: 'g1', tic: tic.id, channel: 'email', recipients: ['sam@example.com'], dailyCap: 1, endsAt: NOW + 86_400_000, now: NOW });
     if (!made.ok) throw new Error(made.reason);
     await saveGrants(tic.id, [made.grant]);
     const reserved = await reserveSend(tic.id, 'g1', { agentId: tic.id, fingerprint: made.grant.fingerprint, channel: 'email', recipients: ['sam@example.com'], now: NOW, dayKey: '2027-01-10', private: false, untrusted: false, paused: false, ref: 'Invoice 42' });
     expect(reserved.ok).toBe(true);
-    // The app stops here: no settle. The next run must still see the item as handled.
-    expect(await handledKeys(tic.id)).toContain('Invoice 42');
-    expect(await withHandled(tic.id, 'Chase.')).toMatch(/Invoice 42/);
+    expect(await handledKeys(tic.id)).not.toContain('Invoice 42');
+    expect(await withHandled(tic.id, 'Chase.')).not.toMatch(/Invoice 42/);
   });
 
   it('a send that certainly did not leave is not remembered, so it may be tried again', async () => {

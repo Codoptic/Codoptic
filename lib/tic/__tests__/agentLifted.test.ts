@@ -5,7 +5,12 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decide } from '../policy';
 import { blankAgent, type AgentSpec } from '../agents/agentFile';
 import { loadGrants, newGrant, saveGrants, type Grant } from '../agents/grants';
-import { dayKeyOf, runCountingSend } from '../agents/grantRun';
+import { dayKeyOf, runCountingSend as runSendInRun } from '../agents/grantRun';
+import { inOccurrence } from '../agents/occurrence';
+
+// Each call is its own scheduled occurrence, as each day's run is.
+let occurrenceSeq = 0;
+const runCountingSend = (...args: Parameters<typeof runSendInRun>) => inOccurrence(2_000_000 + ++occurrenceSeq, () => runSendInRun(...args));
 import { saveTic } from '../store';
 
 const NOW = Date.now();

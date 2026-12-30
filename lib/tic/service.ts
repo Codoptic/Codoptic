@@ -17,6 +17,7 @@ import { agentTools } from './tools/agents';
 import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
+import { inOccurrence } from './agents/occurrence';
 import { connectServerTools } from './tools/connectServer';
 import { briefFacts, type BriefFacts, briefPreferences, listRoutines, readRoutineHistory, RETRY_WAIT, routineTools, setBriefPreference, setStreakAlert, startTicScheduler, syncBuiltInRoutines, FAILURE_LIMIT, type RunRoutine } from './routines';
 import { runResearch } from './research';
@@ -869,7 +870,10 @@ async function runResearchDigest(ticId: string, routine: Routine): Promise<{ out
   return { outcome: 'ran', ...(note ? { note } : {}) };
 }
 
-export const runRoutine: RunRoutine = async (ticId, routine) => {
+/** Every run is one occurrence: its due time (or the start time, for a run started by hand). Sends are kept per occurrence. */
+export const runRoutine: RunRoutine = (ticId, routine) => inOccurrence(routine.occurrence ?? Date.now(), () => runRoutineBody(ticId, routine));
+
+async function runRoutineBody(ticId: string, routine: Routine): Promise<{ outcome: RoutineRun['outcome']; note?: string }> {
   if ((await readSettings(ticId)).paused) return { outcome: 'skipped', note: 'Paused by you.' };
   if (routine.kind === 'research') return runResearchDigest(ticId, routine);
   if (routine.kind === 'reminder') {

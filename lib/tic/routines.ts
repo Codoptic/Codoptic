@@ -543,7 +543,7 @@ async function claimDue(ticId: string, now: number, paused: boolean, settings: T
         continue;
       }
       advance();
-      launch.push(publicOf(record));
+      launch.push({ ...publicOf(record), occurrence: due });
     }
     if (changed) await writeRecords(ticId, records);
     for (const row of rows) await appendRun(ticId, row);

@@ -11,3 +11,10 @@ export async function pauseAgentForFailures(ticId: string, routineId: string, re
   await setTicAgent(ticId, { ...tic.agent, paused: true, pausedReason: `Paused after 3 failures in a row. Last reason: ${reason}` });
   return true;
 }
+
+/** Pauses an agent with a plain reason the card shows, such as an unreadable record. Nothing starts until it is resumed. */
+export async function setAgentPausedWith(ticId: string, reason: string): Promise<void> {
+  const tic = (await listTics()).find((item) => item.id === ticId);
+  if (!tic?.agent) return;
+  await setTicAgent(ticId, { ...tic.agent, paused: true, pausedReason: reason });
+}

@@ -335,6 +335,8 @@ export interface Routine {
   nextAt: number | null;
   /** Failures in a row. */
   failures: number;
+  /** The slot this run was due for, set when the scheduler starts it. Keys what an agent sends in this run. */
+  occurrence?: number;
   /** Written while the conversation held private data, so running it uses the model on this Mac. */
   private?: boolean;
   /** Where the result goes; unset means every channel set up. */
