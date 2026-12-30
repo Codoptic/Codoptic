@@ -7,6 +7,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
 import { sendToChannel } from './channelReplies';
+import { finishProgress, progressWords, showProgress, startProgress } from './jobProgress';
 import { shared } from './shared';
 import { newId, ticFolder } from './store';
 import type { ReplyTo } from './types';
@@ -141,8 +142,12 @@ export async function startJob(ticId: string, spec: JobSpec): Promise<Job> {
   };
   await updateJobs(ticId, (jobs) => { jobs.push(job); });
   if (spec.channel) {
-    const note = holder ? job.progress : 'I will message you when it is done.';
-    await sendToChannel(ticId, spec.channel, `Started ${spec.name}. ${note} Ask “how far is it?” any time.`).catch(() => false);
+    // A chat that can edit shows the job in one message from here on; any other chat is told it started.
+    const shownAtStart = await startProgress(ticId, job.id, spec.channel, spec.thread, progressWords(spec.name, job.progress)).catch(() => false);
+    if (!shownAtStart) {
+      const note = holder ? job.progress : 'I will message you when it is done.';
+      await sendToChannel(ticId, spec.channel, `Started ${spec.name}. ${note} Ask “how far is it?” any time.`).catch(() => false);
+    }
   }
   const start = () => {
     const work = execute(ticId, job.id, spec);
@@ -167,7 +172,10 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
   try {
     const result = await spec.run({
       signal: controller.signal,
-      progress: (line) => patch(ticId, jobId, { progress: line.slice(0, 200) }),
+      progress: async (line) => {
+        await patch(ticId, jobId, { progress: line.slice(0, 200) });
+        if (spec.channel) await showProgress(ticId, jobId, progressWords(spec.name, line.slice(0, 200)));
+      },
       trail: (step) => appendTrail(ticId, jobId, step),
       record: (recordId) => patch(ticId, jobId, { recordId }),
     });
@@ -185,7 +193,10 @@ async function execute(ticId: string, jobId: string, spec: JobSpec): Promise<voi
     const next = (queues.get(key) ?? []).shift();
     if (next) next.start();
   }
-  if (spec.channel) await sendToChannel(ticId, spec.channel, outcome.summary).catch(() => false);
+  if (spec.channel) {
+    const shownAtEnd = await finishProgress(ticId, jobId, outcome.summary).catch(() => false);
+    if (!shownAtEnd) await sendToChannel(ticId, spec.channel, outcome.summary).catch(() => false);
+  }
 }
 
 /** Stops a job. A running one is asked to stop and is marked stopped now; a waiting one is taken out of its queue. */
