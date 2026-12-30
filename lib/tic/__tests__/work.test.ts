@@ -147,11 +147,19 @@ describe('Tic folder: paths stay inside it', () => {
 });
 
 describe('Tic folder: writes, versions and deletes', () => {
-  it('reads what it wrote, and marks the read private and untrusted', async () => {
+  it('reads what it wrote; a file written in a private conversation reads back private and untrusted', async () => {
     const t = tools();
-    expect((await run(t.file_write!, { path: 'notes/today.md', content: 'hello' })).failed).toBeUndefined();
+    const written = await t.file_write!.run({ path: 'notes/today.md', content: 'hello' }, { ...ctx, private: true });
+    expect(written.failed).toBeUndefined();
     const read = await run(t.file_read!, { path: 'notes/today.md' });
     expect(read).toMatchObject({ text: 'hello', private: true, untrusted: true });
+  });
+
+  it('a file written in a conversation that was not private reads back without making it private', async () => {
+    const t = tools();
+    await t.file_write!.run({ path: 'notes/plain.md', content: 'hello' }, { ...ctx, private: false });
+    const read = await run(t.file_read!, { path: 'notes/plain.md' });
+    expect(read).toMatchObject({ text: 'hello', private: false, untrusted: true });
   });
 
   it('keeps the old copy under .versions when it overwrites a file', async () => {
