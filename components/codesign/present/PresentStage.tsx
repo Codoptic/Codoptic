@@ -77,7 +77,8 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const pad = framed ? BEZEL * 2 : 0;
   // A web page fits the width and scrolls inside the frame; slides and screens fit the whole board.
   const scale = mode === 'web' ? Math.min(1, Math.max(1, box.w) / shownW) : fitScale(shownW + pad, (current?.h ?? 1) + pad, Math.max(1, box.w), Math.max(1, box.h));
-  const shownH = mode === 'web' ? Math.max(current?.h ?? 1, Math.max(1, box.h) / scale) : current?.h ?? 1;
+  // A web page is as tall as the stage shows; the page scrolls inside the frame, so nothing runs under the bars.
+  const shownH = mode === 'web' ? Math.max(1, box.h) / scale : current?.h ?? 1;
 
   // The frame's document changes only when the board does. A named state is sent to the frame, so the view keeps its place.
   const boardKey = current?.id ?? '';
@@ -229,7 +230,7 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
       className="fixed inset-0 z-50 overflow-hidden bg-[#0b0b0d] text-[#eceef2]"
     >
       {/* The board sits between the two bars, with a gap under each bar, so the bars never cover the design or its own tab bar. */}
-      <div ref={stage} className="absolute inset-x-0 flex items-center justify-center" style={{ top: BAR_ZONE, bottom: BAR_ZONE }}>
+      <div ref={stage} className={`absolute inset-x-0 flex justify-center overflow-hidden ${mode === 'web' ? 'items-start' : 'items-center'}`} style={{ top: BAR_ZONE, bottom: BAR_ZONE }}>
         {current ? (
           <div
             className={framed ? 'rounded-[44px] border border-[#3a3d46] bg-[#2a2c33] shadow-2xl' : 'shadow-2xl'}

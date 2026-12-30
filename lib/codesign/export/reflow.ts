@@ -14,7 +14,7 @@ export function reflowCss(scope: string): string {
     `${scope} > :first-child{width:100%!important;max-width:100%!important}`,
     `@media (max-width: ${PHONE_MAX_W}px){`,
     `${scope}{width:100%!important;max-width:100%!important;overflow-x:hidden}`,
-    `${scope} *{box-sizing:border-box;max-width:100%!important}`,
+    `${scope} *{box-sizing:border-box;max-width:100%!important;overflow-wrap:break-word}`,
     `${scope} [style*="display:flex"]{flex-direction:column!important;align-items:stretch!important}`,
     `${scope} [style*="display:grid"]{grid-template-columns:minmax(0,1fr)!important}`,
     `${scope} img,${scope} svg{width:100%!important;height:auto!important}`,
