@@ -641,6 +641,29 @@ describe('replies and events that go wrong', () => {
   });
 });
 
+describe('a job in the owner’s direct message', () => {
+  it('is one message that is changed to its result, not a new message for each step', async () => {
+    const { startJob, waitForJobs } = await import('../jobs');
+    const { deps } = makeDeps();
+    await pairOwner();
+    connect(deps);
+    await until(() => server.connected);
+    await startJob(TIC, {
+      name: 'Office leases',
+      kind: 'research',
+      channel: { channel: 'slack', target: DM },
+      run: async (run) => {
+        await run.progress('Reading sources.');
+        return { state: 'done', summary: 'Office leases is ready.' };
+      },
+    });
+    await waitForJobs(TIC);
+    await until(() => posted(DM).some((item) => item.text === 'Office leases is ready.'));
+    const shown = posted(DM).filter((item) => item.text.startsWith('Office leases'));
+    expect(shown).toHaveLength(1);
+  });
+});
+
 describe('approval buttons', () => {
   async function waitingCard(deps: SlackDeps, replyFor: { current: Entry | null }, approvalId = 'ap_9') {
     await pairOwner();

@@ -17,6 +17,7 @@ import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { escapeSlack, slackBlocks, slackText, SLACK_PIECE_LIMIT, splitSlack } from '@/lib/outbound/slack';
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
+import { registerProgressPort } from '../jobProgress';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
@@ -936,6 +937,12 @@ async function socketLoop(ticId: string, deps: SlackDeps, signal: AbortSignal): 
     }
     const opened = deps.now();
     await reportCutOffOnce(ticId, bot, deps);
+    // A job's progress is one message in the chat, changed in place as it goes (jobProgress.ts). Slack keeps changes about three seconds apart.
+    registerProgressPort('slack', ticId, {
+      gapMs: 3_000,
+      send: (target, text, thread) => post(deps, bot, ticId, target, text, thread ? { thread_ts: thread } : {}),
+      edit: (target, ref, text) => update(deps, bot, ticId, target, ref, text),
+    });
     await runConnection(ticId, socket, bot, deps, signal);
     if (signal.aborted) return;
     if (deps.now() - opened > 60_000) backoff = BACKOFF_START_MS;
