@@ -6,15 +6,17 @@ import { changedStateHash, type ChangeLedger } from './checkCache';
 
 /** Files larger than this are told apart by size and time rather than read. */
 const MAX_HASHED_BYTES = 1_000_000;
+/** With more changed files than this, all of them are told apart by size and time. */
+const MAX_HASHED_FILES = 1_000;
 
 const sha256 = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 
-function fileState(topLevel: string, file: string): string {
+function fileState(topLevel: string, file: string, read: boolean): string {
   try {
     const full = path.join(topLevel, file);
     const stat = statSync(full);
     if (stat.isDirectory()) return 'directory';
-    if (stat.size > MAX_HASHED_BYTES) return `large:${stat.size}:${stat.mtimeMs}`;
+    if (!read || stat.size > MAX_HASHED_BYTES) return `large:${stat.size}:${stat.mtimeMs}`;
     return sha256(readFileSync(full));
   } catch {
     return 'missing';
@@ -36,10 +38,12 @@ function git(args: string[], cwd: string): Promise<string | null> {
 export async function workingTreeStamp(root: string): Promise<string> {
   const topLevel = (await git(['rev-parse', '--show-toplevel'], root))?.trim();
   if (!topLevel) return 'no-git';
-  const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=normal'], topLevel);
+  const status = await git(['status', '--porcelain=v1', '-z', '--untracked-files=all'], topLevel);
   if (status === null) return 'no-git';
   // Porcelain paths are relative to the repository top, whatever folder the command runs in.
-  const lines = status.split('\0').filter(Boolean).map((entry) => `${entry}\0${fileState(topLevel, entry.slice(3))}`);
+  // Untracked folders are listed file by file: an edit inside a new folder is an edit like any other.
+  const entries = status.split('\0').filter(Boolean);
+  const lines = entries.map((entry) => `${entry}\0${fileState(topLevel, entry.slice(3), entries.length <= MAX_HASHED_FILES)}`);
   return sha256(lines.join('\n'));
 }
 

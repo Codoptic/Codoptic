@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -41,6 +41,14 @@ describe('a passing check is not reused after an edit made outside the run', () 
   it('changes the key when a new file appears outside the run', async () => {
     const before = await runStateKey(emptyLedger, root);
     writeFileSync(path.join(root, 'b.ts'), 'export const b = 1;\n');
+    expect(await runStateKey(emptyLedger, root)).not.toBe(before);
+  });
+
+  it('changes the key when a file inside a new folder is edited outside the run', async () => {
+    mkdirSync(path.join(root, 'src'));
+    writeFileSync(path.join(root, 'src', 'c.ts'), 'export const c = 1;\n');
+    const before = await runStateKey(emptyLedger, root);
+    writeFileSync(path.join(root, 'src', 'c.ts'), 'export const c = 2;\n');
     expect(await runStateKey(emptyLedger, root)).not.toBe(before);
   });
 });

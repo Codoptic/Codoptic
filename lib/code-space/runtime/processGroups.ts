@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { processShared } from '@/lib/processShared';
 
 /**
@@ -7,8 +7,13 @@ import { processShared } from '@/lib/processShared';
  */
 interface TrackedGroup {
   pid: number;
-  started: string;
+  /** Unknown for the moment ps takes to answer. */
+  started?: string;
+  since: number;
 }
+
+/** A group just started is still ours before ps has answered: a pid is not reused within this time. */
+const JUST_STARTED_MS = 5_000;
 
 const tracked = processShared('processGroups.tracked', () => new Set<TrackedGroup>());
 const PS_OPTIONS = { env: { ...process.env, LC_ALL: 'C' }, timeout: 2_000 };
@@ -25,14 +30,20 @@ export function processStarted(pid: number): string | null {
 /** Keeps a group until the returned function is called. Recorded at once, so a shutdown that comes next still knows it. */
 export function trackProcessGroup(pid: number): () => void {
   if (process.platform === 'win32') return () => {};
-  const started = processStarted(pid);
-  if (!started) return () => {};
-  return trackAs(pid, started);
+  const entry: TrackedGroup = { pid, since: Date.now() };
+  tracked.add(entry);
+  // Asked in the background: every command goes through here, and the server must not wait for ps each time.
+  execFile('ps', ['-o', 'lstart=', '-p', String(pid)], PS_OPTIONS, (error, stdout) => {
+    if (!error) entry.started = stdout.trim() || undefined;
+  });
+  return () => {
+    tracked.delete(entry);
+  };
 }
 
 /** Keeps a group under a start time that is already known. */
 export function trackAs(pid: number, started: string): () => void {
-  const entry: TrackedGroup = { pid, started };
+  const entry: TrackedGroup = { pid, started, since: Date.now() };
   tracked.add(entry);
   return () => {
     tracked.delete(entry);
@@ -43,7 +54,8 @@ export function trackAs(pid: number, started: string): () => void {
 export function signalTrackedGroups(signal: NodeJS.Signals): number {
   let signalled = 0;
   for (const entry of [...tracked]) {
-    if (processStarted(entry.pid) !== entry.started) {
+    const ours = entry.started ? processStarted(entry.pid) === entry.started : Date.now() - entry.since < JUST_STARTED_MS;
+    if (!ours) {
       tracked.delete(entry);
       continue;
     }
