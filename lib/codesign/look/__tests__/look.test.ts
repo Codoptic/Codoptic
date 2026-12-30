@@ -88,7 +88,7 @@ describe('lookAndFix', () => {
       askAgent: async ({ faults }) => {
         asks++;
         expect(faults.length).toBeGreaterThan(0);
-        current = design(el('b1-root', 'div', [el('wide', 'h1', [txt('Short')], { style: { color: '#111111', 'font-size': '28px', margin: '14px 24px' } })], { style: { background: '#ffffff' } }), 'screen', 390, 60);
+        current = design(el('b1-root', 'div', [el('wide', 'h1', [txt('Short')], { style: { color: '#111111', 'font-size': '28px', margin: '0', padding: '14px 24px' } })], { style: { background: '#ffffff' } }), 'screen', 390, 60);
         return { changed: true };
       },
     }, 'b1');
