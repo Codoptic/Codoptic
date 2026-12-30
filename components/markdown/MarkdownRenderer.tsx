@@ -72,7 +72,8 @@ function MarkdownCodeBlock({ children, theme }: { children?: ReactNode; theme?: 
   );
 }
 
-function renderHeading(level: 1 | 2 | 3 | 4 | 5 | 6, children: ReactNode) {
+/** A heading. A class from the Markdown (remark's sr-only on the Footnotes label) is kept, so it stays hidden where it should. */
+function renderHeading(level: 1 | 2 | 3 | 4 | 5 | 6, children: ReactNode, extra?: string) {
   const text = flattenText(children);
   const id = slugifyMarkdownHeading(text);
   const spacing =
@@ -83,7 +84,7 @@ function renderHeading(level: 1 | 2 | 3 | 4 | 5 | 6, children: ReactNode) {
         : level === 3
           ? 'mb-2 mt-5'
           : 'mb-2 mt-4';
-  const base = `${spacing} font-semibold text-ink-100`;
+  const base = `${spacing} font-semibold text-ink-100${extra ? ` ${extra}` : ''}`;
   if (level === 1) return <h1 id={id} className={`${base} text-2xl tracking-tight`}>{children}</h1>;
   if (level === 2) return <h2 id={id} className={`${base} border-b border-ink-700 pb-2 text-lg`}>{children}</h2>;
   if (level === 3) return <h3 id={id} className={`${base} text-base`}>{children}</h3>;
@@ -123,12 +124,12 @@ export function MarkdownRenderer({
 }: MarkdownRendererProps) {
   const components = useMemo<Components>(() => {
     return {
-      h1: ({ children }) => renderHeading(1, children),
-      h2: ({ children }) => renderHeading(2, children),
-      h3: ({ children }) => renderHeading(3, children),
-      h4: ({ children }) => renderHeading(4, children),
-      h5: ({ children }) => renderHeading(5, children),
-      h6: ({ children }) => renderHeading(6, children),
+      h1: ({ children, className }) => renderHeading(1, children, typeof className === 'string' ? className : undefined),
+      h2: ({ children, className }) => renderHeading(2, children, typeof className === 'string' ? className : undefined),
+      h3: ({ children, className }) => renderHeading(3, children, typeof className === 'string' ? className : undefined),
+      h4: ({ children, className }) => renderHeading(4, children, typeof className === 'string' ? className : undefined),
+      h5: ({ children, className }) => renderHeading(5, children, typeof className === 'string' ? className : undefined),
+      h6: ({ children, className }) => renderHeading(6, children, typeof className === 'string' ? className : undefined),
       p: ({ children }) => <p className="my-3 leading-7 text-ink-200">{children}</p>,
       a: ({ children, href = '' }) => {
         // A javascript: link (react-markdown empties its address) is not a link: its words stay, without a clickable element that does nothing.

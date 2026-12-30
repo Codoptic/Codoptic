@@ -17,6 +17,10 @@ describe('Mermaid as a picture', () => {
     expect(await mermaidPng('flowchart TD\n  A --> ')).toBeNull();
   }, 30_000);
 
+  it('gives null for a diagram with a statement it cannot read, so no words are left out of the picture', async () => {
+    expect(await mermaidPng('graph TD\n  A[Start] --> B\n  B --> C ]')).toBeNull();
+  }, 30_000);
+
   it('gives null when the layout takes longer than the limit', async () => {
     expect(await mermaidPng('flowchart TD\n  A --> B', 1)).toBeNull();
     expect(DIAGRAM_TIME_LIMIT_MS).toBeGreaterThan(1000);
