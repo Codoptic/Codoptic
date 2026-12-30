@@ -26,6 +26,7 @@ import { levelUp } from '../canvas/selection';
 import { actionFor, boardJumpFor, editActionFor, helpFor, insertFor, insertMenuFor, nudgeFor, selectAllFor, type InsertKind } from './shortcuts';
 import { InsertMenu } from '../insert/InsertMenu';
 import { useInserts } from '../insert/useInserts';
+import { IconPicker } from '../insert/IconPicker';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
@@ -333,7 +334,7 @@ export function CodesignEditor({ id }: { id: string }) {
   };
 
   // Pictures from a file, the clipboard or a drop; the hook places them and says what it did.
-  const inserts = useInserts({ design: design ?? null, page, view, size, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); } });
+  const inserts = useInserts({ design: design ?? null, page, view, size, announce: setSaid, select: (board, id) => { setSelected([]); setElSel({ board, ids: [id] }); }, act: (ops, label) => act(ops, label) });
 
   const addNote = () => {
     if (!design || !page) return;
@@ -604,7 +605,7 @@ export function CodesignEditor({ id }: { id: string }) {
         </nav>
         <div className="ml-auto flex shrink-0 flex-nowrap items-center justify-end gap-1">
           <PhoneMoreMenu designId={design.id} title={design.title} onExport={() => setExporting(true)} onHandToCode={() => setHanding(true)} />
-          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: () => undefined, chart: () => undefined, table: () => undefined })} /></span>
+          <span className="hidden lg:inline-flex"><InsertMenu items={insertMenuItems({ text: () => insertKind('text'), rectangle: () => insertKind('rectangle'), circle: () => insertKind('circle'), line: () => insertKind('line'), arrow: () => insertKind('arrow'), picture: inserts.choosePicture, icon: inserts.openIcons, chart: () => undefined, table: () => undefined })} /></span>
           {headerItems.map((item) =>
             item.readout ? (
               <span key={item.id} className={`w-12 text-center text-xs tabular-nums text-ink-300 ${item.desktopOnly ? 'hidden lg:inline' : ''}`}>{item.text}</span>
@@ -669,6 +670,7 @@ export function CodesignEditor({ id }: { id: string }) {
           <button type="button" onClick={clearNotice} className="text-ink-400 hover:text-ink-100">Dismiss</button>
         </div>
       ) : null}
+      {inserts.iconsOpen ? <IconPicker onPick={inserts.placeIcon} onClose={inserts.closeIcons} /> : null}
       {inserts.note ? (
         <div role="alert" className="flex items-center justify-between gap-3 border-b border-ink-800 bg-ink-900 px-3 py-2 text-sm text-ink-100">
           <span>{inserts.note}</span>

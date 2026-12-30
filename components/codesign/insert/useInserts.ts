@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import type { Design, DesignElement } from '@/lib/codesign/types';
+import type { Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
 import { insertPoint } from '../editor/insertElement';
+import { iconElement } from './icons';
 import { altFromName, checkPictureFile, pictureElement, pictureSize, targetBoard } from './picture';
 import { naturalSize, newAssetId, sendPicture } from './pictureUpload';
 import { screenToWorld, type View } from '../canvas/viewport';
@@ -17,6 +18,8 @@ export interface InsertContext {
   announce: (text: string) => void;
   /** Selects the element just placed, on its board. */
   select: (board: string, id: string) => void;
+  /** Applies a change to the design, as one History step. */
+  act: (ops: DesignOp[], label: string) => void;
 }
 
 /**
@@ -25,6 +28,7 @@ export interface InsertContext {
  */
 export function useInserts(ctx: InsertContext) {
   const [note, setNote] = useState<string | null>(null);
+  const [iconsOpen, setIconsOpen] = useState(false);
   const latest = useRef(ctx);
   useEffect(() => {
     latest.current = ctx;
@@ -63,6 +67,27 @@ export function useInserts(ctx: InsertContext) {
     setNote(null);
     c.select(board.id, id);
     c.announce('Added a picture');
+  }, []);
+
+  /** Puts an icon at the middle of the view, on the board there. */
+  const placeIcon = useCallback((name: string) => {
+    setIconsOpen(false);
+    const c = latest.current;
+    if (!c.design || !c.page) return;
+    const boards = c.design.boards.filter((b) => b.page === c.page);
+    const centre = screenToWorld(c.view, { x: c.size.w / 2, y: c.size.h / 2 });
+    const board = targetBoard(boards, centre, centre);
+    if (!board) {
+      const words = 'Move the view over a board first, then add the icon.';
+      setNote(words);
+      c.announce(words);
+      return;
+    }
+    const at = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, { w: 48, h: 48 });
+    const id = newRequestId().slice(0, 12);
+    c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: iconElement(id, name, at) }], `Added the ${name} icon`);
+    c.select(board.id, id);
+    setNote(null);
   }, []);
 
   /** The Picture item: opens the file chooser for one picture. */
@@ -106,5 +131,5 @@ export function useInserts(ctx: InsertContext) {
     },
   };
 
-  return { note, clearNote: () => setNote(null), choosePicture, dropProps };
+  return { note, clearNote: () => setNote(null), choosePicture, openIcons: () => setIconsOpen(true), iconsOpen, closeIcons: () => setIconsOpen(false), placeIcon, dropProps };
 }
