@@ -19,6 +19,8 @@ export interface PlayerProps {
   onFormat: (f: Format) => void;
   /** The shot the player is on. The storyboard selects the same shot. */
   selectedIndex: number;
+  /** The time in the film, a few times a second, for the timeline's playhead. */
+  onTime?: (t: number) => void;
   onSelectIndex: (i: number) => void;
   phone: boolean;
 }
@@ -32,7 +34,7 @@ function seconds(t: number): string {
  * The draft film, drawn in the browser from the stills, camera moves, titles, captions and sound, so Play works before any file
  * is made. Two picture layers, one clock: the frame is worked out from the time, and a cut or a crossfade switches layers.
  */
-export function Player({ project, format, onFormat, selectedIndex, onSelectIndex, phone }: PlayerProps) {
+export function Player({ project, format, onFormat, selectedIndex, onSelectIndex, onTime, phone }: PlayerProps) {
   const placed = useMemo(() => placeShots(project.shots, project.voice.rate), [project.shots, project.voice.rate]);
   const total = filmSeconds(placed);
   const placedRef = useRef(placed);
@@ -79,7 +81,7 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
         window.speechSynthesis.cancel();
         window.speechSynthesis.speak(new SpeechSynthesisUtterance(shot.line));
       }
-      if (playingRef.current) selectedRef.current !== index && onSelectIndex(index);
+      if (playingRef.current && selectedRef.current !== index) onSelectIndex(index);
     }
     const top = layers.current[front.current];
     if (top) {
@@ -135,6 +137,8 @@ export function Player({ project, format, onFormat, selectedIndex, onSelectIndex
   useEffect(() => {
     playingRef.current = playing;
   }, [playing]);
+
+  useEffect(() => onTime?.(shown.t), [shown.t, onTime]);
 
   // The storyboard selects a shot: the film moves to its start.
   useEffect(() => {

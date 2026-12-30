@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { Job } from '@/lib/costudio/types';
+import type { Format, Job } from '@/lib/costudio/types';
 import { Export } from './Export';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,7 +12,7 @@ beforeEach(() => {
 });
 afterEach(() => box.remove());
 
-const base = { formats: ['16:9', '9:16'] as const, title: 'Rain', onClose: vi.fn(), onStart: vi.fn(), jobs: [] as Job[], ffmpeg: true, ffmpegCommand: 'brew install ffmpeg', finder: true, onShowFinder: vi.fn() };
+const base = { formats: ['16:9', '9:16'] as Format[], title: 'Rain', onClose: vi.fn(), onStart: vi.fn(), jobs: [] as Job[], ffmpeg: true, ffmpegCommand: 'brew install ffmpeg', finder: true, onShowFinder: vi.fn(), onSave: vi.fn() };
 
 it('says the one command to run when ffmpeg is not on this Mac, and does not start', async () => {
   const root = createRoot(box);

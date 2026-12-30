@@ -27,7 +27,7 @@ export interface FilmView {
   redo: () => void;
   clearNotice: () => void;
   reload: () => Promise<void>;
-  setJobs: (jobs: Job[]) => void;
+  setJobs: (update: Job[] | ((prev: Job[]) => Job[])) => void;
 }
 
 const STALE = 'Another window changed this film first. The latest version is shown, and your last change was not kept.';

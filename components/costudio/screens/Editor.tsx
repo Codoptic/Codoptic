@@ -1,0 +1,296 @@
+'use client';
+
+import Link from 'next/link';
+import { ArrowLeft, ChevronDown, Download, Info, Redo2, Undo2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Format, Job, Op, Shot, Take } from '@/lib/costudio/types';
+import { IconButton } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui';
+import { assetUrl, environment, exportFilm, makePicture, uploadAsset } from '../api';
+import { useFilm, type Sync } from '../client/useFilm';
+import { Player } from '../player/Player';
+import { shortcutFor } from '../model/shortcuts';
+import { CommitText } from './Commit';
+import { Chat } from './Chat';
+import { Export } from './Export';
+import { FilmSettings } from './FilmSettings';
+import { ShotDetails } from './ShotDetails';
+import { Storyboard } from './Storyboard';
+import { Timeline } from './Timeline';
+
+const SYNC_LINE: Record<Sync, string> = {
+  loading: 'Loading…',
+  ready: 'Saved',
+  saving: 'Saving…',
+  offline: 'Offline. Changes wait here and are sent when the connection returns.',
+  missing: 'This film is gone',
+};
+
+/** Phone width: one shot at a time, the player on top, details as a sheet, chat and film settings as tabs. */
+function usePhone(): boolean {
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia('(max-width: 767px)');
+    const update = () => setPhone(q.matches);
+    update();
+    q.addEventListener('change', update);
+    return () => q.removeEventListener('change', update);
+  }, []);
+  return phone;
+}
+
+/** The film editor: chat on the left, the storyboard and player in the middle with the timeline under them, the selected shot and film settings on the right. */
+export function Editor({ id }: { id: string }) {
+  const film = useFilm(id);
+  const { project } = film;
+  const phone = usePhone();
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [format, setFormat] = useState<Format | null>(null);
+  const [panel, setPanel] = useState<'shot' | 'film'>('shot');
+  const [phoneTab, setPhoneTab] = useState<'shots' | 'film' | 'chat'>('shots');
+  const [sheet, setSheet] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportIds, setExportIds] = useState<string[]>([]);
+  const [ffmpeg, setFfmpeg] = useState<{ ok: boolean; command: string; finder: boolean }>({ ok: true, command: 'brew install ffmpeg', finder: true });
+  const [playhead, setPlayhead] = useState(0);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [note, setNote] = useState<string | null>(null);
+
+  useEffect(() => {
+    document.title = `${project?.title ?? 'Film'} · Costudio · Codoptic`;
+  }, [project?.title]);
+
+  useEffect(() => {
+    void environment().then((e) => setFfmpeg({ ok: e.ffmpeg, command: e.ffmpegCommand, finder: e.finder })).catch(() => {});
+  }, []);
+
+  const shots = useMemo(() => project?.shots ?? [], [project?.shots]);
+  const shotIndex = shots.findIndex((s) => s.id === selectedId);
+  const selected: Shot | null = shotIndex >= 0 ? shots[shotIndex]! : null;
+  const currentFormat: Format = format ?? project?.formats[0] ?? '16:9';
+  const wordsPerMinute = project?.voice.rate ?? 160;
+
+  useEffect(() => {
+    if (selectedId === null && shots.length > 0) setSelectedId(shots[0]!.id);
+    if (selectedId !== null && shotIndex < 0) setSelectedId(shots[0]?.id ?? null);
+  }, [shots, selectedId, shotIndex]);
+
+  useEffect(() => {
+    setSelectedIndex(Math.max(0, shotIndex));
+  }, [shotIndex]);
+
+  const onSelectIndex = useCallback((i: number) => {
+    const shot = shots[i];
+    if (shot) setSelectedId(shot.id);
+  }, [shots]);
+
+  // Take back and put back are the same keys everywhere on the screen, even while a box has the focus.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const action = shortcutFor({ key: e.key, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, targetTag: (e.target as HTMLElement | null)?.tagName ?? '' });
+      if (action === 'undo') {
+        e.preventDefault();
+        film.undo();
+      } else if (action === 'redo') {
+        e.preventDefault();
+        film.redo();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [film]);
+
+  const setShot = (fields: Partial<Shot>, label = 'Change shot') => {
+    if (!selected) return;
+    film.act([{ op: 'set_shot', id: selected.id, fields }], label);
+  };
+
+  const pictureFor = async (shotId: string) => {
+    const r = await makePicture(id, shotId, `picture-${Date.now().toString(36)}`);
+    if (!r.ok) setNote(r.detail ?? 'Could not start the picture.');
+  };
+
+  const uploadPicture = async (file: File) => {
+    if (!selected) return;
+    const { asset } = await uploadAsset(id, file);
+    const take: Take = { id: `u${Date.now().toString(36)}`, kind: 'still', asset, mime: file.type || 'image/png', width: 1920, height: 1080, by: 'upload', prompt: selected.picture, costCents: 0, at: Date.now() };
+    film.act([{ op: 'add_take', shot: selected.id, take, use: true }], 'Upload a picture');
+  };
+
+  const startExport = async (choice: { formats: Format[]; draft: boolean }) => {
+    const requestId = `export-${Date.now().toString(36)}`;
+    const r = await exportFilm(id, { ...choice, requestId });
+    setExportIds(r.jobs.map((j) => j.id));
+    film.setJobs((prev: Job[]) => [...prev.filter((j) => !r.jobs.some((n) => n.id === j.id)), ...r.jobs]);
+  };
+
+  const exportJobs = film.jobs.filter((j) => j.kind === 'film' && exportIds.includes(j.id));
+  const planning = !!project && project.shots.length === 0;
+
+  if (film.sync === 'missing') {
+    return (
+      <main className="grid flex-1 place-items-center gap-3 p-8 text-center">
+        <p className="text-sm text-ink-300">This film is gone. It may have been moved to the trash.</p>
+        <Link href="/costudio" className="inline-flex min-h-11 items-center rounded-lg border border-ink-600 px-4 text-sm text-ink-100">Back to your films</Link>
+      </main>
+    );
+  }
+  if (!project) {
+    return <main className="grid flex-1 place-items-center p-8"><p role="status" className="text-sm text-ink-400">Loading the film…</p></main>;
+  }
+
+  const header = (
+    <header className="flex min-w-0 items-center gap-2 border-b border-ink-800 px-3 py-2">
+      <Link href="/costudio" aria-label="All films" title="All films" className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-ink-300 hover:bg-ink-800 md:h-8 md:w-8">
+        <ArrowLeft size={18} strokeWidth={1.8} aria-hidden />
+      </Link>
+      <div className="min-w-0 flex-1">
+        <CommitText label="Film title" value={project.title} onCommit={(title) => film.act([{ op: 'set', fields: { title } }], 'Rename the film')} className="text-sm font-semibold" />
+      </div>
+      <span role="status" aria-live="polite" className={`hidden shrink-0 text-xs sm:inline ${film.sync === 'offline' ? 'text-accent-warm' : 'text-ink-400'}`}>
+        {SYNC_LINE[film.sync]}
+      </span>
+      <IconButton icon={Undo2} label="Take back" tip="Take back (⌘Z)" size="sm" disabled={!film.canUndo} onClick={film.undo} />
+      <IconButton icon={Redo2} label="Put back" tip="Put back (⇧⌘Z)" size="sm" disabled={!film.canRedo} onClick={film.redo} />
+      <button type="button" onClick={() => setExporting(true)} disabled={shots.length === 0} className="inline-flex min-h-11 shrink-0 items-center gap-2 rounded-lg bg-accent px-3 text-sm font-medium text-ink-950 disabled:opacity-40 md:min-h-8">
+        <Download size={16} strokeWidth={1.8} aria-hidden />Export
+      </button>
+    </header>
+  );
+
+  const banner = (
+    <>
+      {film.sync === 'offline' ? <p role="status" className="border-b border-ink-800 bg-ink-900 px-3 py-1.5 text-xs text-accent-warm sm:hidden">{SYNC_LINE.offline}</p> : null}
+      {film.notice ? (
+        <p role="status" className="flex items-start gap-2 border-b border-ink-800 bg-ink-900 px-3 py-1.5 text-xs text-ink-200">
+          <Info size={14} aria-hidden className="mt-0.5 shrink-0" />
+          <span className="min-w-0 flex-1">{film.notice}</span>
+          <button type="button" onClick={film.clearNotice} className="min-h-11 shrink-0 px-2 text-ink-400 hover:text-ink-100 md:min-h-6">Dismiss</button>
+        </p>
+      ) : null}
+      {note ? <p role="status" className="border-b border-ink-800 bg-ink-900 px-3 py-1.5 text-xs text-ink-200">{note}</p> : null}
+      {planning ? <p role="status" className="border-b border-ink-800 bg-ink-900 px-3 py-1.5 text-xs text-ink-300">Planning the shots. They appear here one by one.</p> : null}
+    </>
+  );
+
+  const details = selected ? (
+    <ShotDetails
+      shot={selected}
+      number={shotIndex + 1}
+      wordsPerMinute={wordsPerMinute}
+      jobs={film.jobs}
+      onSet={(fields) => setShot(fields)}
+      onMakePicture={() => void pictureFor(selected.id)}
+      onUseTake={(take, kind) => film.act([{ op: 'use_take', shot: selected.id, take, kind }], 'Use a picture')}
+      onUpload={(file) => void uploadPicture(file)}
+    />
+  ) : (
+    <p className="text-sm text-ink-400">Choose a shot to see its words, picture and camera.</p>
+  );
+
+  const storyboard = (
+    <Storyboard
+      shots={shots}
+      jobs={film.jobs}
+      selectedId={selectedId}
+      phone={phone}
+      onSelect={setSelectedId}
+      onMove={(shotId, to) => film.act([{ op: 'move_shot', id: shotId, to }], 'Move a shot')}
+      onMakePicture={(shotId) => void pictureFor(shotId)}
+      onRemove={(shotId) => film.act([{ op: 'remove_shot', id: shotId }], 'Remove a shot')}
+      onDuplicate={(shotId) => film.act([{ op: 'duplicate_shot', id: shotId }], 'Duplicate a shot')}
+      onAdd={() => film.act([{ op: 'add_shot', shot: {} } as Op], 'Add a shot')}
+    />
+  );
+
+  const player = (
+    <Player project={project} format={currentFormat} onFormat={setFormat} selectedIndex={selectedIndex} onSelectIndex={onSelectIndex} onTime={setPlayhead} phone={phone} />
+  );
+
+  const timeline = (
+    <Timeline shots={shots} selectedId={selectedId} music={project.music.asset ? project.music.title || 'Music' : null} voiceOn={project.voice.on} playhead={playhead} onSelect={setSelectedId} onSeconds={(shotId, seconds) => film.act([{ op: 'set_shot', id: shotId, fields: { seconds } }], 'Change a length')} />
+  );
+
+  const settings = <FilmSettings project={project} onAct={(ops, label) => film.act(ops, label)} onUpload={async (f) => (await uploadAsset(id, f)).asset} />;
+
+  const dialogs = (
+    <>
+      {exporting ? (
+        <Export
+          formats={project.formats}
+          title={project.title}
+          jobs={exportJobs}
+          ffmpeg={ffmpeg.ok}
+          ffmpegCommand={ffmpeg.command}
+          finder={ffmpeg.finder}
+          onClose={() => setExporting(false)}
+          onStart={(c) => void startExport(c)}
+          onShowFinder={() => setNote('Show in Finder opens the folder of the real export. This preview makes no file.')}
+          onSave={() => setNote('Save copies the real export. This preview makes no file.')}
+        />
+      ) : null}
+      {sheet && selected && phone ? (
+        <Dialog title={`Shot ${shotIndex + 1}: ${selected.name}`} onClose={() => setSheet(false)} width={480}>{details}</Dialog>
+      ) : null}
+    </>
+  );
+
+  if (phone) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        {header}
+        {banner}
+        <div className="sticky top-0 z-10 bg-ink-950 px-3 pt-2">{player}</div>
+        <div role="tablist" aria-label="Film sections" className="flex border-b border-ink-800 px-2">
+          {(['shots', 'film', 'chat'] as const).map((t) => (
+            <button key={t} role="tab" aria-selected={phoneTab === t} type="button" onClick={() => setPhoneTab(t)} className={`min-h-11 flex-1 text-sm ${phoneTab === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400'}`}>
+              {t === 'shots' ? 'Shots' : t === 'film' ? 'Film' : 'Chat'}
+            </button>
+          ))}
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3">
+          {phoneTab === 'shots' ? (
+            <>
+              {storyboard}
+              {selected ? <button type="button" onClick={() => setSheet(true)} className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-ink-600 text-sm text-ink-100"><ChevronDown size={16} aria-hidden />Details for shot {shotIndex + 1}</button> : null}
+              {timeline}
+            </>
+          ) : null}
+          {phoneTab === 'film' ? settings : null}
+          {phoneTab === 'chat' ? <div className="flex min-h-[50vh] flex-1"><Chat filmId={id} /></div> : null}
+        </div>
+        {dialogs}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {header}
+      {banner}
+      <div className="grid min-h-0 flex-1 grid-cols-[280px_minmax(0,1fr)_340px] gap-0">
+        <aside aria-label="Chat" className="flex min-h-0 flex-col gap-3 overflow-hidden border-r border-ink-800 p-3">
+          <Chat filmId={id} />
+        </aside>
+        <section aria-label="Storyboard and player" className="flex min-h-0 flex-col gap-3 overflow-hidden p-3">
+          {player}
+          <div className="min-h-0 flex-1 overflow-y-auto">{storyboard}</div>
+          {timeline}
+        </section>
+        <aside aria-label="Details and film settings" className="flex min-h-0 flex-col overflow-hidden border-l border-ink-800">
+          <div role="tablist" aria-label="Details or film" className="flex border-b border-ink-800 px-2">
+            {(['shot', 'film'] as const).map((t) => (
+              <button key={t} role="tab" aria-selected={panel === t} type="button" onClick={() => setPanel(t)} className={`min-h-11 px-3 text-sm md:min-h-9 ${panel === t ? 'border-b-2 border-accent text-ink-100' : 'text-ink-400'}`}>
+                {t === 'shot' ? 'Shot' : 'Film'}
+              </button>
+            ))}
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto p-4">{panel === 'shot' ? details : settings}</div>
+        </aside>
+      </div>
+      {dialogs}
+    </div>
+  );
+}
+
