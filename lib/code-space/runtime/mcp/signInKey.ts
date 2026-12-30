@@ -13,6 +13,12 @@ export function personSignInKey(serverName: string): string {
   return tokenKey(EVERY_PROJECT, serverName);
 }
 
+/** The keys a folder sign-in of this server name has: a folder's token key is a 16-character hash, a colon, then the name. Secrets never match. */
+function folderKeyPattern(serverName: string): RegExp {
+  const escaped = serverName.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&');
+  return new RegExp(`^[0-9a-f]{16}:${escaped}$`);
+}
+
 /** The sign-in key a remote server reads and writes for this folder. */
 export async function signInKeyFor(store: TokenStore, root: string, spec: McpServerSpec): Promise<string> {
   if (spec.scope !== 'user' || spec.transport !== 'http') return tokenKey(root, spec.name);
@@ -34,14 +40,31 @@ export async function signInKeysFor(store: TokenStore, root: string, servers: Mc
 }
 
 /**
+ * The key the Plugins page reads a person-list server's sign-in from: the person-wide one, or a folder sign-in still valid for this address.
+ * Without a sign-in anywhere it is the person-wide key, which holds nothing.
+ */
+export async function signInKeyOf(store: TokenStore, spec: McpServerSpec): Promise<string> {
+  const person = personSignInKey(spec.name);
+  if (spec.transport !== 'http') return person;
+  if ((await store.read(person)).tokens) return person;
+  const pattern = folderKeyPattern(spec.name);
+  for (const key of await store.keys()) {
+    if (!pattern.test(key)) continue;
+    const entry = await store.read(key);
+    if (entry.tokens && (entry.serverUrl === undefined || entry.serverUrl === spec.url)) return key;
+  }
+  return person;
+}
+
+/**
  * Once a person-list server has signed in under the person-wide key, the folder sign-ins for the same name and address are removed, so
  * the sign-in lives in one place. Only a token key of this form is considered; a stored secret is never matched.
  */
-export async function moveFolderSignInsAway(store: TokenStore, serverName: string, url: string): Promise<void> {
+export async function moveFolderSignInsAway(store: TokenStore, serverName: string, url: string | undefined): Promise<void> {
   const person = personSignInKey(serverName);
-  const folderKey = new RegExp(`^[0-9a-f]{16}:${serverName.replace(/[.*+?^${}()|[\]\\-]/g, '\\$&')}$`);
+  const pattern = folderKeyPattern(serverName);
   for (const key of await store.keys()) {
-    if (key === person || !folderKey.test(key)) continue;
+    if (key === person || !pattern.test(key)) continue;
     const entry = await store.read(key);
     if (entry.serverUrl !== undefined && entry.serverUrl !== url) continue;
     await store.clear(key);

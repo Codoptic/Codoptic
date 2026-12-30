@@ -125,6 +125,15 @@ export async function setUserServerDisabled(file: string, name: string, disabled
   await writeRaw(file, raw);
 }
 
+/** Sets the client id an app gives its apps (oauth.clientId), for an app whose own page gives the person one. */
+export async function setUserServerClientId(file: string, name: string, clientId: string): Promise<void> {
+  const raw = await readRaw(file);
+  const entry = raw.mcpServers[name];
+  if (!entry) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
+  entry.oauth = { ...(entry.oauth && typeof entry.oauth === 'object' ? (entry.oauth as Record<string, unknown>) : {}), clientId };
+  await writeRaw(file, raw);
+}
+
 export async function removeUserServer(file: string, name: string): Promise<void> {
   const raw = await readRaw(file);
   if (raw.mcpServers[name] === undefined) throw new McpError('mcp_server_missing', `no server called ${name} is in the list`);
