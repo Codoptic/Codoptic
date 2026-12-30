@@ -1,0 +1,116 @@
+/**
+ * The plan a person's brief becomes before any board is drawn: the kind, a title, and for each board its name, its purpose and
+ * its layout. Checked in code, so a bad layout id or a repeated slide comes back as one line that names the field to change.
+ * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
+ */
+import { choose, findLayout, layoutsOf, themeById, THEMES } from '../layouts';
+import type { BriefFacts } from '../layouts';
+import type { Family, Mood, SizeKey } from '../layouts';
+
+export const PLAN_KINDS = ['deck', 'report', 'poster', 'social', 'phone', 'web', 'dashboard', 'price', 'certificate'] as const;
+export type PlanKind = (typeof PLAN_KINDS)[number];
+export const PLAN_MOODS: Mood[] = ['serious', 'playful', 'calm', 'bold', 'technical'];
+/** The most boards one plan may hold. A deck can run to twenty slides. */
+export const MAX_PLAN_BOARDS = 20;
+
+const FAMILY_OF: Record<PlanKind, Family> = {
+  deck: 'slide', report: 'report', poster: 'poster', social: 'social', phone: 'phone', web: 'web', dashboard: 'dashboard', price: 'price', certificate: 'certificate',
+};
+
+export interface PlanBoard {
+  name: string;
+  purpose: string;
+  layout: string;
+  size: SizeKey;
+}
+
+export interface DesignPlan {
+  kind: PlanKind;
+  title: string;
+  audience?: string;
+  mood?: Mood;
+  theme: string;
+  boards: PlanBoard[];
+}
+
+export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: false; errors: string[] };
+
+const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
+
+/** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
+export function checkPlan(input: Record<string, unknown>): PlanCheck {
+  const errors: string[] = [];
+  const notes: string[] = [];
+  const kind = text(input.kind) as PlanKind;
+  if (!PLAN_KINDS.includes(kind)) errors.push(`The kind "${text(input.kind)}" is not one of ${PLAN_KINDS.join(', ')}. Change kind.`);
+  const title = text(input.title);
+  if (!title) errors.push('The title is missing. Give the design a short title in the words of the brief.');
+  if (title.length > 120) errors.push(`The title is ${title.length} characters. Cut it to 120 or fewer.`);
+
+  const mood = text(input.mood) as Mood;
+  if (mood && !PLAN_MOODS.includes(mood)) errors.push(`The mood "${mood}" is not one of ${PLAN_MOODS.join(', ')}. Change mood, or leave it out.`);
+
+  const rawBoards = Array.isArray(input.boards) ? (input.boards as Array<Record<string, unknown>>) : undefined;
+  if (!rawBoards || rawBoards.length === 0) errors.push('The plan needs at least one board in boards.');
+  if (rawBoards && rawBoards.length > MAX_PLAN_BOARDS) errors.push(`A plan holds at most ${MAX_PLAN_BOARDS} boards; this one has ${rawBoards.length}. Merge boards or split the design.`);
+  if (errors.length > 0 || !rawBoards || !PLAN_KINDS.includes(kind)) return { ok: false, errors };
+
+  const count = rawBoards.length;
+  const facts: BriefFacts = { kind, slides: count, title, mood: mood || undefined };
+  const suggested = choose(facts);
+  const family = FAMILY_OF[kind];
+
+  let theme = text(input.theme);
+  if (theme) {
+    if (!themeById(theme)) errors.push(`There is no theme "${theme}". Use one of: ${THEMES.map((t) => t.id).join(', ')}, or leave theme out.`);
+  } else {
+    theme = suggested.theme;
+  }
+
+  const boards: PlanBoard[] = [];
+  rawBoards.forEach((raw, i) => {
+    const n = i + 1;
+    const name = text(raw.name);
+    const purpose = text(raw.purpose);
+    if (!name) errors.push(`Board ${n} needs a name. Give it a short name in the words of the brief.`);
+    if (!purpose) errors.push(`Board ${n} needs a purpose: one line on the one thing it says.`);
+
+    let layoutId = text(raw.layout);
+    if (!layoutId) {
+      const step = kind === 'deck' ? suggested.steps[i] : suggested.steps[0];
+      layoutId = step?.layout ?? '';
+      notes.push(`Board ${n} has no layout, so the library chose ${layoutId}.`);
+    }
+    const layout = findLayout(layoutId);
+    if (!layout) {
+      errors.push(`Board ${n} has the layout "${layoutId}", which is not in the library. Use one of: ${layoutsOf(family).map((l) => l.id).join(', ')}.`);
+      return;
+    }
+    if (layout.family !== family) {
+      errors.push(`Board ${n} uses ${layout.id}, which is a ${layout.family} layout; a ${kind} board needs a ${family} layout: ${layoutsOf(family).map((l) => l.id).join(', ')}.`);
+      return;
+    }
+    const size = (text(raw.size) || layout.defaultSize) as SizeKey;
+    if (!layout.sizes.includes(size)) {
+      errors.push(`Board ${n}: ${layout.id} comes in ${layout.sizes.join(', ')}, not "${size}". Change size.`);
+      return;
+    }
+    boards.push({ name: name || `Board ${n}`, purpose, layout: layout.id, size });
+  });
+
+  if (kind === 'deck') {
+    boards.forEach((b, i) => {
+      const prev = boards[i - 1];
+      if (prev && prev.layout === b.layout) {
+        const other = layoutsOf('slide').find((l) => l.id !== b.layout && l.id !== prev.layout && l.density !== findLayout(prev.layout)?.density);
+        errors.push(`Board ${i + 1} uses the same layout as board ${i}, ${b.layout}. Change the layout of board ${i + 1}${other ? `, for example to ${other.id}` : ''}.`);
+      }
+    });
+  }
+  if (errors.length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    notes,
+    plan: { kind, title, audience: text(input.audience) || undefined, mood: mood || undefined, theme, boards },
+  };
+}
