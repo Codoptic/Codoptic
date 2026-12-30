@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Browser } from 'playwright';
 import type { Board, Design, DesignElement, DesignNode, Finding } from '../../types';
 import { closeBrowser, drawBoard, openBrowser } from '../draw';
-import { lookAndFix, MAX_LOOK_ROUNDS } from '../fix';
+import { lookAndFix } from '../fix';
 import { checkDesign } from '../../checks';
 
 const el = (id: string, tag: DesignElement['tag'], children: DesignNode[] = [], extra: Partial<DesignElement> = {}): DesignElement => ({ id, tag, style: {}, children, ...extra });
