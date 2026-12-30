@@ -91,7 +91,7 @@ describe('a step that goes wrong is recorded, and the run ends', () => {
     });
     expect((await readFile(path.join(src, 'Screenshot 2026-01-01 at 10.00.00.png'), 'utf8'))).toBe('a screenshot');
     expect(report.skipped.some((item) => item.name === folderMove!.from)).toBe(true);
-    expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/macOS would not let Tic move it \(EEXIST\)|with that name is now in the folder/);
+    expect(report.skipped.map((item) => item.why).join(' ')).toMatch(/with that name is now in the folder/);
   });
 
   it('a name blocked by a file ends as a skip with its reason, and the run is not left applying', async () => {
