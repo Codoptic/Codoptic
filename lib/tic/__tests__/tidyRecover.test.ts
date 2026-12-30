@@ -60,7 +60,7 @@ describe('a file that macOS will not let go of', () => {
     expect(report.moved).toBe(1);
     expect(report.skipped).toHaveLength(1);
     expect(report.skipped[0]!.name).toBe('invoice-a-locked.pdf');
-    expect(report.skipped[0]!.why).toMatch(/^It is locked or protected by macOS\. So /);
+    expect(report.skipped[0]!.why).toMatch(/^It is locked or protected by macOS, so /);
     expect(await readFile(locked1, 'utf8')).toBe('invoice A');
     expect(await readdir(path.join(root, 'Invoices and receipts'))).toEqual(['invoice-b.pdf']);
   });

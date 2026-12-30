@@ -60,14 +60,14 @@ const codeOf = (error: unknown): string => (error as NodeJS.ErrnoException).code
 
 /**
  * What a failure means, in plain words for the person. The code itself stays in the journal, not in the message.
- * Each sentence says what happened and whether it stays where it is.
+ * A phrase with no full stop: the caller adds what became of the file, so the whole reads as one sentence.
  */
 export function plainCause(code: string): string {
-  if (code === 'EPERM' || code === 'EACCES') return 'It is locked or protected by macOS.';
-  if (code === 'EBUSY') return 'It is open in another app.';
-  if (code === 'EROFS' || code === 'ENOSPC') return 'The disk or folder would not take the change.';
-  if (code === 'ENOENT') return 'It has gone from the folder.';
-  return 'Something went wrong while moving it.';
+  if (code === 'EPERM' || code === 'EACCES') return 'It is locked or protected by macOS';
+  if (code === 'EBUSY') return 'It is open in another app';
+  if (code === 'EROFS' || code === 'ENOSPC') return 'The disk or folder would not take the change';
+  if (code === 'ENOENT') return 'It has gone from the folder';
+  return 'Something went wrong while moving it';
 }
 const sameAs = (info: Stamp, size: number, mtimeMs: number) => info.size === size && info.mtimeMs === mtimeMs;
 const stampOf = (info: { size: number; mtimeMs: number }): Stamp => ({ size: info.size, mtimeMs: info.mtimeMs });
@@ -328,7 +328,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
           await write(runId, { t: 'skip', i: index, name: move.from, why: 'A file with that name is now in the folder, so it stays where it is.' });
         } else {
           await dropFolders(plan.root, made);
-          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(attempt.code)} So it stays where it is.`, code: attempt.code });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(attempt.code)}, so it stays where it is.`, code: attempt.code });
         }
         continue;
       }
@@ -367,7 +367,7 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         } catch (error) {
           const undone = own ? await removeOwnKeeping(dst, own, src) : false;
           await dropFolders(plan.root, made);
-          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(codeOf(error))} So ${undone ? 'the copy was taken back and the file stays where it is' : 'the file is in two places: check the new copy and delete it if it is not wanted'}.`, code: codeOf(error) });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(codeOf(error))}, so ${undone ? 'the copy was taken back and the file stays where it is' : 'the file is in two places: check the new copy and delete it if it is not wanted'}.`, code: codeOf(error) });
           continue;
         }
       }
@@ -389,23 +389,23 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
             moved += 1;
             continue;
           } catch (again) {
-            await write(runId, { t: 'skip', i: index, name: move.from, why: `The file is in its new place, but its record could not be saved, so undo may not put it back. ${plainCause(codeOf(again))} Check the new place before you delete anything.`, code: codeOf(again) }).catch(() => undefined);
+            await write(runId, { t: 'skip', i: index, name: move.from, why: `The file is in its new place, but its record could not be saved, so undo may not put it back. ${plainCause(codeOf(again))}. Check the new place before you delete anything.`, code: codeOf(again) }).catch(() => undefined);
             continue;
           }
         }
         if (srcNow && dstNow?.isFile()) {
-          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(code)} So it may be in two places: check both before you delete anything.`, code });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(code)}, so it may be in two places: check both before you delete anything.`, code });
           continue;
         }
         if (srcNow) {
-          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(code)} So it stays where it is.`, code });
+          await write(runId, { t: 'skip', i: index, name: move.from, why: `${plainCause(code)}, so it stays where it is.`, code });
           continue;
         }
       }
       // Once the new name was written, the file may be in two places: the reason says so, and nothing is removed.
       const why = intentWritten
-        ? `${plainCause(code)} So it may be in two places: check both before you delete anything.`
-        : `${plainCause(code)} So it stays where it is.`;
+        ? `${plainCause(code)}, so it may be in two places: check both before you delete anything.`
+        : `${plainCause(code)}, so it stays where it is.`;
       await write(runId, { t: 'skip', i: index, name: move.from, why, code });
     }
   }
@@ -487,7 +487,7 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
       else if (srcInfo && !dstInfo && (await walkSubtree(src)).digest === entry.digest) {
         const moved = await tryName(src, dst, true, false, '');
         if (moved.ok) await write(runId, { t: 'done', i: entry.i });
-        else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(moved.code)} So it stays where it is.`, code: moved.code });
+        else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(moved.code)}, so it stays where it is.`, code: moved.code });
       } else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'Changed or gone during an interrupted run, so left as it is.' });
       finished += 1;
       continue;
@@ -513,7 +513,7 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
           // The original could not go, so both names hold the file: recorded as it is, and nothing more is removed.
           else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: 'The file is in two places: the copy is made, but the original could not be removed. Check the new copy and delete it if it is not wanted.' });
         }
-      } else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(made.code)} So it stays where it is.`, code: made.code });
+      } else await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(made.code)}, so it stays where it is.`, code: made.code });
     } else if (srcMatches && dstMatches) {
       // Both names hold the same file: the copy is complete, so the old name goes.
       if (!(await unchanged(src, srcInfo ? seenOf(srcInfo) : undefined))) {
@@ -526,7 +526,7 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
     finished += 1;
     } catch (error) {
       // An entry that cannot be read or finished is recorded with its reason; the others are still finished.
-      await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(codeOf(error))} So it stays where it is.`, code: codeOf(error) });
+      await write(runId, { t: 'skip', i: entry.i, name: steps[entry.i]?.from ?? entry.from, why: `${plainCause(codeOf(error))}, so it stays where it is.`, code: codeOf(error) });
     }
   }
   return finished;
@@ -671,7 +671,7 @@ export async function undoRun(runId: string | undefined, hooks: { now?: number }
       // Our own new copy is taken back, so nothing is left in two places; the original stays where it is.
       if (copyOwned) await removeOwnKeeping(src, copyOwned, dst);
       // A file changed in the last check is named as changed, whichever step raised it: it is not a lock or a failure.
-      const why = err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : err.cleanup ? `${plainCause(err.code ?? 'error')} So the file stays where it is.` : `${plainCause(err.code ?? 'error')} So it stays where it is.`;
+      const why = err.code === 'CHANGED' ? 'Changed since Tic moved it, so left where it is.' : err.cleanup ? `${plainCause(err.code ?? 'error')}, so the file stays where it is.` : `${plainCause(err.code ?? 'error')}, so it stays where it is.`;
       kept.push({ name: entry.from, why });
     }
   }

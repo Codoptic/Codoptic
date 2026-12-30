@@ -20,7 +20,7 @@ export function tidyCardText(input: { folder: string; moved: number; left: Skipp
     if (input.left.length > SHOWN) lines.push(`- and ${input.left.length - SHOWN} more`);
   }
   if (input.left.length) lines.push('');
-  lines.push(`Changed files stay where they are. Reply **${PUT_BACK}** to undo this for ${UNDO_DAYS} days; a file changed since it moved is left where it is.`);
+  lines.push(`Reply **${PUT_BACK}** to undo this for ${UNDO_DAYS} days; a file changed since it moved is left where it is.`);
   return lines.join('\n');
 }
 
