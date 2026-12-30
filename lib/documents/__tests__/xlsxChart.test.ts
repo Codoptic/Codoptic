@@ -79,4 +79,18 @@ describe('sheet look: chart clear of the table, axis in the column format, a pri
     expect(ws).toMatch(/orientation="landscape"/);
     expect(ws).toMatch(/fitToWidth="1"/);
   });
+
+  it('prints the chart with its table: the print area reaches the chart bottom and right edge', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'xchart-'));
+    const r = await createDocument(budget, dir, 'budget-print');
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const drawing = (await zip.files.find((f) => f.path === 'xl/drawings/drawing1.xml')!.buffer()).toString('utf8');
+    const to = /<xdr:to><xdr:col>(\d+)<\/xdr:col>[\s\S]*?<xdr:row>(\d+)<\/xdr:row>/.exec(drawing);
+    const workbook = (await zip.files.find((f) => f.path === 'xl/workbook.xml')!.buffer()).toString('utf8');
+    const area = /Print_Area[^>]*>[^<]*!\$A\$?1:\$([A-Z]+)\$?(\d+)</.exec(workbook);
+    expect(to && area).toBeTruthy();
+    const colNumber = (letters: string) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+    expect(Number(area![2])).toBeGreaterThanOrEqual(Number(to![2]));
+    expect(colNumber(area![1]!)).toBeGreaterThanOrEqual(Number(to![1]));
+  });
 });

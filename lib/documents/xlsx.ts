@@ -93,7 +93,10 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
   const contentIn = Math.max(tableIn, sheet.chart ? 5.5 : 0);
   const landscape = contentIn > 6.9;
   const available = landscape ? 10.3 : 6.9;
-  const printArea = `A1:${columnLetter(cols)}${Math.max(1, sheet.rows.length + 1 + offset)}`;
+  // A chart sits below the table (addSheetCharts): one clear row, then 16 rows, from column A to F. The print area must
+  // reach its bottom row and right column, or the chart prints on a page of its own.
+  const chartRows = sheet.chart ? 1 + 16 : 0;
+  const printArea = `A1:${columnLetter(sheet.chart ? Math.max(cols, 6) : cols)}${Math.max(1, sheet.rows.length + 1 + offset + chartRows)}`;
   if (contentIn <= available) {
     ws.pageSetup = { ...ws.pageSetup, printArea, orientation: landscape ? 'landscape' : 'portrait', scale: Math.min(160, Math.floor((available / contentIn) * 100)), fitToPage: false };
   } else {
