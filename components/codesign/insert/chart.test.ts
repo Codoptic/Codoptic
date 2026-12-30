@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { ATTR_SET } from '@/lib/codesign/allow';
+import type { DesignNode } from '@/lib/codesign/types';
 import { chartElement, chartSpecOf, parseValue, sampleChart, type ChartSpec } from './chart';
+
+/** Every attribute name used under a node, so a chart is never one the server would refuse. */
+function attrNames(node: DesignNode): string[] {
+  if (!('tag' in node)) return [];
+  return [...Object.keys(node.attrs ?? {}), ...node.children.flatMap(attrNames)];
+}
 
 const bars: ChartSpec = { kind: 'bars', labels: ['Jan', 'Feb', 'Mar'], values: [12, 18, 9] };
 
@@ -57,5 +65,12 @@ describe('chartElement and chartSpecOf', () => {
     const json = JSON.stringify(chartElement('ch3', bars, { x: 0, y: 0 }));
     expect(json).toContain('var(--colour-chart-1, var(--colour-accent))');
     expect(json).not.toMatch(/var\(--colour-chart-1\)(?!,)/);
+  });
+
+  it('uses only attributes the design is allowed to hold, so the server takes the chart', () => {
+    for (const kind of ['bars', 'line', 'donut'] as const) {
+      const names = attrNames(chartElement('ch4', sampleChart(kind), { x: 0, y: 0 }));
+      expect(names.filter((n) => n !== 'data-chart').filter((n) => !ATTR_SET.has(n))).toEqual([]);
+    }
   });
 });

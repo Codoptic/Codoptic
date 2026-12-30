@@ -56,22 +56,28 @@ const SIZE = SIZES.web;
 const W = 360;
 const H = 200;
 
-/** A donut: one arc per value, in the chart colours in turn. Its labels and values sit beside it. */
+/** A donut: one arc per value, in the chart colours in turn, drawn as arc paths. Its labels and values sit beside it. */
 function donut(id: string, spec: ChartSpec): DesignElement {
   const scale = SCALES[SIZE.scale];
   const total = spec.values.reduce((sum, v) => sum + Math.max(0, v), 0);
   const r = 70;
-  const circ = 2 * Math.PI * r;
-  let offset = 0;
-  const arcs = spec.values.map((v, i) => {
-    const len = total > 0 ? (Math.max(0, v) / total) * circ : 0;
-    const arc = el(`${id}-arc-${i}`, 'circle', { fill: 'none', stroke: colour(`chart-${(i % 6) + 1}`), 'stroke-width': '28' }, [], {
-      cx: '100', cy: '100', r: String(r), 'stroke-dasharray': `${len.toFixed(2)} ${circ.toFixed(2)}`, 'stroke-dashoffset': (-offset).toFixed(2),
-    });
-    offset += len;
-    return arc;
+  const point = (deg: number) => ({ x: 100 + r * Math.sin((deg * Math.PI) / 180), y: 100 - r * Math.cos((deg * Math.PI) / 180) });
+  let start = 0;
+  const arcs: DesignElement[] = [];
+  spec.values.forEach((v, i) => {
+    const span = total > 0 ? (Math.max(0, v) / total) * 360 : 0;
+    if (span <= 0) return;
+    const stroke = { fill: 'none', stroke: colour(`chart-${(i % 6) + 1}`), 'stroke-width': '28' };
+    if (span >= 359.99) {
+      arcs.push(el(`${id}-arc-${i}`, 'circle', stroke, [], { cx: '100', cy: '100', r: String(r) }));
+    } else {
+      const a = point(start);
+      const b = point(start + span);
+      arcs.push(el(`${id}-arc-${i}`, 'path', stroke, [], { d: `M ${a.x.toFixed(2)} ${a.y.toFixed(2)} A ${r} ${r} 0 ${span > 180 ? 1 : 0} 1 ${b.x.toFixed(2)} ${b.y.toFixed(2)}` }));
+    }
+    start += span;
   });
-  const ring = el(`${id}-ring`, 'svg', { width: px(200), height: px(200), 'flex-shrink': '0' }, [el(`${id}-turn`, 'g', { transform: 'rotate(-90 100 100)' }, arcs)], { viewBox: '0 0 200 200' });
+  const ring = el(`${id}-ring`, 'svg', { width: px(200), height: px(200), 'flex-shrink': '0' }, arcs, { viewBox: '0 0 200 200' });
   const legend = group(`${id}-legend`, { display: 'flex', 'flex-direction': 'column', gap: px(6) },
     spec.labels.map((label, i) => words(`${id}-key-${i}`, 'small', `${label}: ${spec.values[i]}`, THEME, scale, 0, { colour: colour('ink') })));
   return group(`${id}-body`, { display: 'flex', 'flex-direction': 'row', gap: px(20), 'align-items': 'center' }, [ring, legend])!;
