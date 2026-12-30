@@ -23,16 +23,36 @@ export interface CheckReport {
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
 export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title'];
 
-const RISE = /\b(rise|rises|rising|grew|grow|grows|growth|increase|increases|up)\b/i;
-const FALL = /\b(fall|falls|falling|fell|drop|drops|dropped|decline|declines|decrease|decreases|down)\b/i;
+const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
+const FALL = /\b(falls?|falling|fell|drops?|dropped|declines?|declining|decreases?|decreasing)\b/i;
+const HIGHEST = /\b(highest|peaks?|peaking|most|top)\b/i;
+const LOWEST = /\b(lowest|least|bottom|lows?)\b/i;
+const DOUBLE = /\b(doubles?|doubled|doubling)\b/i;
+const HALF = /\b(halves?|halved|halving)\b/i;
 
-/** A title that says rise or fall must match the first and last value of its single series. */
-export function titleClaim(title: string, values: number[]): string | undefined {
+/**
+ * A title that claims a rise, a fall, a highest or lowest category, a double or a half is tested against the data of
+ * its one series. Returns the problem, or undefined when the claim holds or there is no claim to test.
+ */
+export function titleClaim(title: string, values: number[], categories: string[] = []): string | undefined {
   if (values.length < 2) return undefined;
   const first = values[0] ?? 0;
   const last = values[values.length - 1] ?? 0;
   if (RISE.test(title) && last < first) return `the title says it rises, but the last value (${last}) is below the first (${first})`;
   if (FALL.test(title) && last > first) return `the title says it falls, but the last value (${last}) is above the first (${first})`;
+  // A highest or lowest claim is tested only where the title names the category it is about.
+  const named = categories.findIndex((c) => c.length > 0 && new RegExp(`\\b${c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(title));
+  if (named >= 0) {
+    const max = values.indexOf(Math.max(...values));
+    const min = values.indexOf(Math.min(...values));
+    if (HIGHEST.test(title) && max !== named) return `the title names ${categories[named]} as the highest, but the highest is ${categories[max]}`;
+    if (LOWEST.test(title) && min !== named) return `the title names ${categories[named]} as the lowest, but the lowest is ${categories[min]}`;
+  }
+  if (first !== 0) {
+    const ratio = last / first;
+    if (DOUBLE.test(title) && (ratio < 1.8 || ratio > 2.2)) return `the title says double, but the last value is ${ratio.toFixed(2)} times the first`;
+    if (HALF.test(title) && (ratio < 0.4 || ratio > 0.6)) return `the title says half, but the last value is ${ratio.toFixed(2)} times the first`;
+  }
   return undefined;
 }
 
@@ -130,7 +150,7 @@ export function checkDocument(doc: DocumentModel): CheckReport {
     if (doc.title && page.title === doc.title && !(doc.kind === 'deck' && i === 0)) findings.push({ check: 'repeated-title', where, detail: 'the title repeats the document title' });
     const chart = page.blocks.find((b) => b.type === 'chart');
     if (chart && chart.type === 'chart' && chart.series.length === 1 && page.title) {
-      const claim = titleClaim(page.title, chart.series[0]!.values);
+      const claim = titleClaim(page.title, chart.series[0]!.values, chart.categories);
       if (claim) findings.push({ check: 'title-claim', where, detail: claim });
     }
     if (doc.kind === 'poster' && doc.poster) {
