@@ -150,7 +150,7 @@ function StepRow({ step, current, canRerun, disabled, onRerun }: { step: Workflo
       {step.startedAt !== undefined && <span className="text-ink-500">{clock(step.startedAt)}</span>}
       {step.reason && <span className="basis-full pl-6 text-danger">{step.reason}</span>}
       {canRerun && step.state !== 'failed' && (
-        <button type="button" aria-expanded={menuOpen} aria-label={`Actions for ${step.id}`} onClick={() => setMenuOpen((open) => !open)} className={`${SMALL} ml-auto`}>
+        <button type="button" aria-expanded={menuOpen} aria-label={`Actions for ${step.id}`} onClick={() => setMenuOpen((open) => !open)} className="ml-auto inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-2 text-[16px] text-ink-300 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent">
           ⋯
         </button>
       )}
