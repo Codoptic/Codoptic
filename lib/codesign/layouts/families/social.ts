@@ -1,34 +1,61 @@
 /**
  * Social boards: square 1080, upright 1080 by 1350, story 1080 by 1920 and wide 1200 by 630. Seven layouts, each laid out
- * anew for every size, not scaled. Story keeps all words clear of the top and bottom 250 px, where the app's own buttons sit.
+ * anew for every size, not scaled. A story keeps all words clear of the top 14% and bottom 20%, where the app's own buttons sit.
  */
 import { colour, group, px, row, stack, words } from '../build';
 import type { BuildCtx, Layout } from '../types';
 import type { DesignElement } from '../../types';
 import { disc, placeholder } from '../parts';
 import { fitSize, posterIcon } from '../parts-posters';
-import { body, col, defineLayout, root } from './common';
+import { bar, body, col, defineLayout, root, withStyle, type RootOpts } from './common';
 
 const SOCIAL = ['square', 'upright', 'story', 'wide'] as const;
-const SAFE = 250;
+/** A story's words stay clear of the top 14% and bottom 20%, where the app puts its own bars. */
+const STORY_TOP = Math.ceil(1920 * 0.14);
+const STORY_BOTTOM = Math.ceil(1920 * 0.2);
 
-/** Padding for a social board: story keeps its words clear of the app's buttons, the others use the size's margin. */
-function padFor(c: BuildCtx): number | [number, number] {
-  if (c.size.key === 'story') return [SAFE, c.size.margin];
-  return c.size.margin;
+/** A social board frame. A story also keeps its bottom 20% clear, so every layout on it respects the app's bars. */
+function sroot(c: BuildCtx, children: Array<DesignElement | undefined | false | null>, o: RootOpts = {}): DesignElement {
+  const story = c.size.key === 'story';
+  const r = root(c, children, story ? { ...o, pad: [STORY_TOP, c.size.margin] } : o);
+  return story ? withStyle(r, { 'padding-bottom': px(STORY_BOTTOM) }) ?? r : r;
 }
 
-/** A pill of one line of words in the accent colour. */
-function pill(c: BuildCtx, id: string, text: DesignElement | undefined): DesignElement | undefined {
+/**
+ * The largest size from cap down at which the text sets in at most `lines` lines inside maxH, with no word broken.
+ * A short line takes the largest step the width allows; a long one steps down rather than running to a fourth line.
+ * A display role carries 0.16 em of padding above and below its lines, so that is counted in the height too.
+ */
+export function fitLines(text: string, w: number, maxH: number, cap: number, lines: number, lineHeight = 1.1): number {
+  const words_ = text.split(/\s+/).filter(Boolean);
+  for (let size = Math.floor(cap); size >= 24; size -= 2) {
+    const perLine = Math.max(1, Math.floor(w / (size * 0.6)));
+    if (words_.some((word) => word.length > perLine)) continue;
+    let n = 1;
+    let cur = 0;
+    for (const word of words_) {
+      const need = cur === 0 ? word.length : cur + 1 + word.length;
+      if (need > perLine && cur > 0) {
+        n += 1;
+        cur = word.length;
+      } else cur = need;
+    }
+    if (n <= lines && n * size * lineHeight + 0.32 * size <= maxH) return size;
+  }
+  return 24;
+}
+
+/** A pill of one line of words. On a colour ground the pill takes the paper colour, so it still reads. */
+function pill(c: BuildCtx, id: string, text: DesignElement | undefined, bg = 'accent', fg = 'on-accent'): DesignElement | undefined {
   if (!text) return undefined;
   return group(id, {
     display: 'inline-flex',
-    background: colour('accent'),
+    background: colour(bg),
     'border-radius': px(c.theme.radius.pill),
     padding: `${px(c.size.gutter * 0.6)} ${px(c.size.gutter * 1.4)}`,
     'align-self': 'flex-start',
     'align-items': 'center',
-  }, [{ ...text, style: { ...text.style, color: colour('on-accent') } }]);
+  }, [{ ...text, style: { ...text.style, color: colour(fg) } }]);
 }
 
 /** A row of three small discs for a carousel: the step in the series is filled, the others are a track. */
@@ -57,34 +84,45 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     build(c) {
       const k = c.size.key;
       const picture = c.picture('picture', { id: 'picture' });
-      // The title is sized to the room it has, so a long one steps down instead of pushing the words off the board.
-      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - c.size.margin * 2, c.size.h * 0.26, c.scale.title.size, 1.1);
-      const words_ = [
-        c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', k === 'wide' ? 'heading' : 'title', k === 'wide' ? {} : { extra: { 'font-size': px(titleSize), 'line-height': '1.1' } }),
-        c.text('lead', 'lead', { colour: colour('muted') }),
-        pill(c, 'cta-button', c.text('cta', 'heading', { colour: colour('on-accent') })),
-      ];
+      // Without a picture the board is a full colour ground: the title is set as large as the width allows, in at most three lines.
+      const solid = !picture;
+      const title = String(c.content.title ?? '');
+      const textW = k === 'wide' && !solid ? c.size.w * 0.6 - c.size.margin * 1.6 : c.size.w - c.size.margin * 2;
+      const maxH = k === 'wide' ? c.size.h - c.size.margin * 2 : c.size.h * (solid ? 0.5 : 0.26);
+      const titleSize = fitLines(title, k === 'wide' && solid ? textW * 0.94 : textW, maxH, k === 'wide' || (k === 'story' && solid) ? (k === 'story' ? 200 : 150) : c.scale.hero.size, 3, 1.05);
+      const onSolid = solid ? { colour: colour('on-accent') } : {};
+      const kicker = c.text('kicker', 'label', { colour: colour(solid ? 'on-accent' : 'accent') });
+      const titleEl = c.text('title', 'title', { ...onSolid, extra: { 'font-size': px(titleSize), 'line-height': '1.1' } });
+      const lead = c.text('lead', 'lead', { colour: colour(solid ? 'on-accent' : 'muted') });
+      const cta = pill(c, 'cta-button', c.text('cta', 'heading', { colour: colour(solid ? 'ink' : 'on-accent') }), solid ? 'paper' : 'accent', solid ? 'ink' : 'on-accent');
+      const words_ = [kicker, titleEl, lead, cta];
+      if (solid && k !== 'wide') {
+        // A colour ground: the kicker sits at the top and the title group at the optical centre. A short rule under the title
+        // is the group's anchor, and a story's call to action sits at the foot of its safe area.
+        const rule = bar('title-rule', px(c.size.gutter * 3.5), c.theme.weight.heavy * 2, 'on-accent');
+        if (k === 'story') return sroot(c, [kicker, body('words', [rule, titleEl, lead], { 'justify-content': 'center', gap: px(32) }), cta], { paper: 'accent', ink: 'on-accent', justify: 'space-between', gap: c.size.gutter });
+        return sroot(c, [kicker, body('words', [rule, titleEl, lead, cta], { 'justify-content': 'center', gap: px(32) })], { paper: 'accent', ink: 'on-accent', justify: 'space-between', gap: c.size.gutter });
+      }
       if (k === 'wide') {
-        return root(c, [
+        return sroot(c, [
           col('words', words_, 18, { flex: '1 1 0', 'justify-content': 'center', 'min-width': '0', padding: `0 ${px(c.size.margin * 0.6)} 0 ${px(c.size.margin)}` }),
           picture ? group('visual', { flex: '0 0 40%', display: 'flex', 'min-height': '0' }, [picture]) : undefined,
-        ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: [0, 0] });
+        ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: [0, 0], ...(solid ? { paper: 'accent', ink: 'on-accent' } : {}) });
       }
       if (k === 'upright') {
-        return root(c, [
+        return sroot(c, [
           picture ? group('visual', { height: px(c.size.h * 0.34), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
           body('words', words_, { 'justify-content': 'flex-end', gap: px(24) }),
         ], { justify: 'flex-start', gap: c.size.gutter });
       }
       if (k === 'story') {
-        return root(c, [
-          picture ? group('visual', { height: px(c.size.h * 0.32), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
+        return sroot(c, [
+          picture ? group('visual', { height: px(c.size.h * 0.28), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
           body('words', words_, { 'justify-content': 'center', gap: px(24) }),
-        ], { pad: [SAFE, c.size.margin], justify: 'flex-start', gap: c.size.gutter });
+        ], { justify: 'flex-start', gap: c.size.gutter });
       }
       // The square's picture bleeds off the top and sides, so the words keep the room they need below it.
-      return root(c, [
+      return sroot(c, [
         picture ? group('visual', { height: px(Math.round(c.size.h * 0.34)), display: 'flex', 'flex-shrink': '0', margin: `0 ${px(-c.size.margin)}` }, [picture]) : undefined,
         body('words', words_, { 'justify-content': 'center', gap: px(24), padding: `0 0 ${px(c.size.margin)}` }),
       ], { pad: [0, c.size.margin], justify: 'flex-start', gap: 0 });
@@ -104,19 +142,31 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const k = c.size.key;
       const by = col('by', [c.text('attribution', 'heading', { colour: colour('accent') }), c.text('role', 'lead', { colour: colour('muted') })], 8);
       if (k === 'wide') {
-        return root(c, [
-          col('words', [c.text('quote', 'title', { extra: { 'font-size': px(fitSize(String(c.content.quote ?? ''), c.size.w * 0.6, c.size.h - 2 * c.size.margin, 96, 1.25)), 'line-height': '1.1' } })], 0, { flex: '1 1 0', 'min-width': '0' }),
+        return sroot(c, [
+          col('words', [c.text('quote', 'title', { extra: { 'font-size': px(fitSize(String(c.content.quote ?? ''), c.size.w * 0.6, c.size.h - 2 * c.size.margin, 120, 1.42)), 'line-height': '1.1' } })], 0, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'center' }),
           col('by-col', [by], 0, { flex: '0 0 300px', 'padding-left': px(40), 'justify-content': 'flex-end', 'border-left': `${c.theme.weight.rule}px solid ${colour('accent')}` }),
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: 56 });
       }
       const q = String(c.content.quote ?? '');
       const inner = c.size.w - c.size.margin * 2;
-      const vert = k === 'story' ? c.size.h - 2 * SAFE : c.size.h - 2 * c.size.margin;
-      const qsize = fitSize(q, inner, vert * 0.62, k === 'story' ? 200 : 160, 1.1);
-      return root(c, [
-        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } })], { 'justify-content': 'flex-start' }),
-        by,
-      ], { pad: padFor(c), justify: 'space-between' });
+      const vert = k === 'story' ? c.size.h - STORY_TOP - STORY_BOTTOM : c.size.h - 2 * c.size.margin;
+      // The quote takes most of the height it has, so a short one is set large rather than left small at the top.
+      const qsize = fitSize(q, inner, vert * 0.72, k === 'story' ? 200 : 160, 1.3);
+      // The quote and its speaker sit as one group at the optical centre: a little above the middle, so the eye lands on it.
+      // A story is tall: a large quotation mark at its top gives the space above the quote a mark that means something.
+      const mark = k === 'story' ? words('quote-mark', 'hero', '\u201c', c.theme, c.scale, 0, { colour: colour('accent'), extra: { 'font-size': px(c.size.w * 0.42), 'line-height': '0.9' } }) : undefined;
+      if (mark) {
+        return sroot(c, [
+          mark,
+          // The quote is lifted by the mark's height, so the quote itself stays at the optical centre.
+          body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], { 'justify-content': 'center', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(c.size.h * 0.12) }),
+        ], { justify: 'flex-start' });
+      }
+      return sroot(c, [
+        body('words', [c.text('quote', 'quote', { extra: { 'font-size': px(qsize), 'line-height': '1.1' } }), by], {
+          'justify-content': 'center', gap: px(c.size.gutter * 1.5), 'padding-bottom': px(c.size.h * 0.06),
+        }),
+      ], { justify: 'flex-start' });
     },
   }),
 
@@ -134,22 +184,26 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       const fig = (c.content.figure ?? { value: '', label: '' }) as { value: string; label: string };
       const inner = c.size.w - c.size.margin * 2;
       const onBlock = k === 'wide';
-      const vSize = fitSize(fig.value, inner, c.size.h * (k === 'wide' ? 0.7 : 0.4), c.scale.figure.size * 1.5, 1.25);
+      const vSize = fitSize(fig.value, inner, c.size.h * (k === 'wide' ? 0.7 : 0.45), c.scale.figure.size * (k === 'story' || k === 'upright' ? 2 : 1.5), 1.25);
+      // The figure is the picture: it is set as large as the width allows, with its label on the same left edge.
       const figure = [
         words('figure-value', 'figure', fig.value, c.theme, c.scale, 0, { colour: colour(onBlock ? 'on-accent' : 'accent'), extra: { 'font-size': px(vSize), 'line-height': '1.15' } }),
         words('figure-label', 'heading', fig.label, c.theme, c.scale, 0, { colour: colour(onBlock ? 'on-accent' : 'ink') }),
       ];
       const note = col('note', [c.text('takeaway', 'lead', { colour: colour('ink') }), c.text('source', 'lead', { colour: colour('muted') })], 14);
+      if (k === 'wide' && !c.has('takeaway') && !c.has('source')) {
+        return sroot(c, [col('figure-col', figure, 6, { flex: '1 1 0', background: colour('accent'), color: colour('on-accent'), padding: px(c.size.margin), 'justify-content': 'center', 'min-height': '0' })], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
+      }
       if (k === 'wide') {
-        return root(c, [
+        return sroot(c, [
           col('figure-col', figure, 6, { flex: '0 0 50%', background: colour('accent'), color: colour('on-accent'), padding: px(c.size.margin), 'justify-content': 'center', 'min-height': '0' }),
           col('note-col', [note], 0, { flex: '1 1 0', 'min-width': '0', padding: px(c.size.margin), 'justify-content': 'center' }),
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }
-      return root(c, [
-        body('figure-block', figure, { gap: px(12), 'justify-content': 'flex-start' }),
+      return sroot(c, [
+        body('figure-block', figure, { gap: px(12), 'justify-content': 'center' }),
         col('note-block', [note], 0),
-      ], { pad: padFor(c), justify: 'center', gap: c.size.gutter * 1.5 });
+      ], { justify: 'center', gap: c.size.gutter * 1.5 });
     },
   }),
 
@@ -184,9 +238,9 @@ export const SOCIAL_LAYOUTS: Layout[] = [
       ], 18);
       const terms = c.text('terms', 'lead', { colour: colour('muted') });
       if (k === 'wide') {
-        return root(c, [priceBlock, col('right', [details, terms], 16, { flex: '1 1 0', 'min-width': '0', padding: `0 ${px(c.size.margin)} 0 ${px(c.size.gutter)}`, 'justify-content': 'center' })], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
+        return sroot(c, [priceBlock, col('right', [details, terms], 16, { flex: '1 1 0', 'min-width': '0', padding: `0 ${px(c.size.margin)} 0 ${px(c.size.gutter)}`, 'justify-content': 'center' })], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }
-      return root(c, [priceBlock, details, terms], { pad: padFor(c), justify: 'space-between', gap: c.size.gutter });
+      return sroot(c, [priceBlock, details, terms], { justify: 'space-between', gap: c.size.gutter });
     },
   }),
 
@@ -223,9 +277,9 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         detail('hourglass', 'time', c.text('time', 'lead', { colour: colour('muted') })),
       ], 18, { 'justify-content': k === 'wide' || k === 'square' ? 'center' : 'flex-start', flex: k === 'story' ? '0 0 auto' : '1 1 0', 'min-width': '0', 'min-height': '0', ...(k === 'wide' ? { padding: `0 ${px(c.size.margin)}` } : {}) });
       if (k === 'wide' || k === 'square') {
-        return root(c, [dateBlock, info], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: k === 'wide' ? 0 : padFor(c) });
+        return sroot(c, [dateBlock, info], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 40, pad: k === 'wide' ? 0 : undefined });
       }
-      return root(c, [dateBlock, info], { pad: padFor(c), justify: 'flex-start', gap: c.size.gutter * 1.5 });
+      return sroot(c, [dateBlock, info], { justify: 'flex-start', gap: c.size.gutter * 1.5 });
     },
   }),
 
@@ -250,7 +304,7 @@ export const SOCIAL_LAYOUTS: Layout[] = [
         ], { direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0, pad: 0 });
       }
       const picH = Math.round(c.size.h * (k === 'story' ? 0.6 : k === 'upright' ? 0.66 : 0.6));
-      const bandPad = k === 'story' ? `${px(c.size.margin)} ${px(c.size.margin)} ${px(SAFE)}` : px(c.size.margin);
+      const bandPad = k === 'story' ? `${px(c.size.margin)} ${px(c.size.margin)} ${px(STORY_BOTTOM)}` : px(c.size.margin);
       return root(c, [
         group('visual', { height: px(picH), display: 'flex', 'flex-shrink': '0', overflow: 'hidden' }, [pic ?? placeholder('picture-fallback', c.size.w, picH)]),
         group('band', stack(20, { background: colour('surface'), padding: bandPad, flex: '1 1 auto', 'justify-content': 'center' }), bandWords),
@@ -270,26 +324,34 @@ export const SOCIAL_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const k = c.size.key;
+      const tip = String(c.content.tip ?? '');
       if (k === 'wide') {
         // Two columns: the tip large at the left, with the series and step above it; the progress and note at the right.
-        const tipSize = fitSize(String(c.content.tip ?? ''), c.size.w * 0.55 - c.size.margin * 2, c.size.h - c.size.margin * 2, c.scale.title.size, 1.08);
+        const tipSize = fitLines(tip, c.size.w * 0.55 - c.size.margin * 2, c.size.h - c.size.margin * 2, 150, 3, 1.08);
         const left = col('tip-col', [
           c.text('series', 'heading', { colour: colour('accent') }),
           c.text('tip', 'title', { extra: { 'font-size': px(tipSize), 'line-height': '1.08' } }),
           c.text('step', 'heading', { colour: colour('muted') }),
         ], 22, { flex: '0 0 55%', 'justify-content': 'space-between', padding: `0 ${px(c.size.gutter)} 0 ${px(c.size.margin)}`, 'min-width': '0' });
-        const right = col('side-col', [progress(c), c.text('note', 'lead', { colour: colour('ink') })], 28, { flex: '1 1 0', 'justify-content': 'space-between', padding: `0 ${px(c.size.margin)} 0 0`, 'min-width': '0' });
-        return root(c, [left, right], { pad: [c.size.margin, 0], direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
+        const right = col('side-col', [progress(c), c.text('note', 'lead', { colour: colour('ink') })], 28, { flex: '1 1 0', 'justify-content': 'flex-end', padding: `0 ${px(c.size.margin)} 0 0`, 'min-width': '0' });
+        return sroot(c, [left, right], { pad: [c.size.margin, 0], direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
       }
+      // The step number is the graphic: a large numeral in the accent colour, with the tip under it set as large as fits.
+      // The step number sits in a large accent disc: a single digit alone reads as a stray stroke at thumb size.
+      const num = /(\d+)/.exec(String(c.content.step ?? ''));
+      const disc_ = Math.round(Math.min(c.size.h * 0.3, 400));
+      const digit = num ? words('numeral', 'hero', num[1]!, c.theme, c.scale, 0, { colour: colour('on-accent'), extra: { 'font-size': px(Math.round(disc_ * 0.62)), 'line-height': '1' } }) : undefined;
+      const numeral = digit ? group('numeral-disc', { width: px(disc_), height: px(disc_), 'border-radius': '50%', background: colour('accent'), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0' }, [digit]) : undefined;
+      // With the numeral the tip has three lines at most, so the board keeps its header, numeral and note clear of the tip.
+      const tipSize = fitLines(tip, c.size.w - c.size.margin * 2, c.size.h * (numeral ? 0.4 : 0.5), c.scale.hero.size, numeral ? 3 : 4, 1.08);
       const header = row(c.size.gutter, { 'justify-content': 'space-between', 'align-items': 'baseline' });
       const top = group('header', header, [
         c.text('series', 'label', { colour: colour('accent') }),
         c.text('step', 'label', { colour: colour('muted') }),
       ]);
-      const tip = body('tip', [c.text('tip', 'title')], { 'justify-content': 'center' });
+      const tipBlock = body('tip-block', [numeral, c.text('tip', 'title', { extra: { 'font-size': px(tipSize), 'line-height': '1.08' } })], { 'justify-content': 'center', gap: px(24), 'padding-top': px(c.size.gutter) });
       const foot = col('foot', [progress(c), c.text('note', 'lead', { colour: colour('muted') })], 24);
-      return root(c, [top, tip, foot], { pad: padFor(c), justify: 'space-between', gap: c.size.gutter });
+      return sroot(c, [top, tipBlock, foot], { justify: 'space-between', gap: c.size.gutter });
     },
   }),
 ];
-
