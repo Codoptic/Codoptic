@@ -42,3 +42,26 @@ describe('boardView', () => {
     expect(view.x).toBeCloseTo(1128 - 16 / view.zoom, 3);
   });
 });
+
+describe('room for the board name', () => {
+  // The name sits 24 px above its board, so the top of the board must start below that, under the header.
+  const boardTopOnScreen = (board: { y: number }, view: View) => (board.y - view.y) * view.zoom;
+
+  it('leaves the first board\'s name in view when the whole page opens', () => {
+    const boards = row(1, 2000, 1500);
+    const view = openingView({ boards, viewport: { w: 1200, h: 700 }, saved: null, phone: false });
+    expect(boardTopOnScreen(boards[0]!, view)).toBeGreaterThanOrEqual(28);
+  });
+
+  it('leaves the first board\'s name in view when the first board opens large', () => {
+    const boards = row(5);
+    const view = openingView({ boards, viewport: { w: 1200, h: 700 }, saved: null, phone: false });
+    expect(boardTopOnScreen(boards[0]!, view)).toBeGreaterThanOrEqual(28);
+  });
+
+  it('leaves the name in view on a phone', () => {
+    const boards = row(5, 1080, 1350);
+    const view = openingView({ boards, viewport: { w: 390, h: 844 }, saved: null, phone: true });
+    expect(boardTopOnScreen(boards[0]!, view)).toBeGreaterThanOrEqual(28);
+  });
+});

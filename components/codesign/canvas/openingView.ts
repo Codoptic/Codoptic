@@ -7,6 +7,8 @@ import { fitRect, type View } from './viewport';
 /** Below this zoom the boards are too small to read, so the page is not shown whole on open. */
 export const READABLE_ZOOM = 0.35;
 const PAD = 16;
+/** Room above the first board for its name, which sits 24 px above it. */
+export const LABEL_ROOM = 32;
 
 interface Box { id?: string; x: number; y: number; w: number; h: number }
 
@@ -14,9 +16,9 @@ interface Box { id?: string; x: number; y: number; w: number; h: number }
 export function boardView(board: Box, viewport: { w: number; h: number }, phone: boolean): View {
   if (phone) {
     const zoom = Math.min(1, (viewport.w - 2 * PAD) / Math.max(1, board.w));
-    return { x: board.x - PAD / zoom, y: board.y - PAD / zoom, zoom };
+    return { x: board.x - PAD / zoom, y: board.y - (PAD + LABEL_ROOM) / zoom, zoom };
   }
-  return fitRect(board, viewport, PAD);
+  return fitRect(board, viewport, PAD, { topRoom: LABEL_ROOM });
 }
 
 /** The view the canvas opens at: the saved one, else the page, else the first board with the next one at the edge. */
@@ -30,9 +32,9 @@ export function openingView(args: { boards: Box[]; viewport: { w: number; h: num
   const top = Math.min(...boards.map((b) => b.y));
   const right = Math.max(...boards.map((b) => b.x + b.w));
   const bottom = Math.max(...boards.map((b) => b.y + b.h));
-  const whole = fitRect({ x: left, y: top, w: right - left, h: bottom - top }, viewport, PAD);
+  const whole = fitRect({ x: left, y: top, w: right - left, h: bottom - top }, viewport, PAD, { topRoom: LABEL_ROOM });
   if (whole.zoom >= READABLE_ZOOM || boards.length === 1) return whole;
   // Make the first board the size of most of the window, leaving the next one at the right edge.
-  const zoom = Math.min(1, (viewport.h - 2 * PAD) / Math.max(1, first.h), (viewport.w - 2 * PAD) / (first.w * 1.25));
-  return { x: first.x - PAD / zoom, y: first.y + first.h / 2 - viewport.h / 2 / zoom, zoom };
+  const zoom = Math.min(1, (viewport.h - 2 * PAD - LABEL_ROOM) / Math.max(1, first.h), (viewport.w - 2 * PAD) / (first.w * 1.25));
+  return { x: first.x - PAD / zoom, y: first.y + first.h / 2 - (viewport.h + LABEL_ROOM) / 2 / zoom, zoom };
 }
