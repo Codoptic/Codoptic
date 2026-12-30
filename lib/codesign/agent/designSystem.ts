@@ -31,10 +31,19 @@ export function kindOf(name: string, value: string): Token['kind'] {
 function take(name: string, value: string, into: ImportedTokens): void {
   const clean = name.trim().replace(/^--/, '').replace(/^color-/, 'colour-').replace(/^spacing-/, 'space-').toLowerCase();
   const v = value.trim().replace(/\s*!important$/i, '');
-  if (!NAME_RE.test(clean)) return into.refused.push({ name, reason: 'The name is not a plain word with dashes.' });
-  if (!v) return into.refused.push({ name, reason: 'The value is empty.' });
+  if (!NAME_RE.test(clean)) {
+    into.refused.push({ name, reason: 'The name is not a plain word with dashes.' });
+    return;
+  }
+  if (!v) {
+    into.refused.push({ name, reason: 'The value is empty.' });
+    return;
+  }
   const problem = cssValueProblem(v, clean);
-  if (problem) return into.refused.push({ name, reason: problem });
+  if (problem) {
+    into.refused.push({ name, reason: problem });
+    return;
+  }
   if (into.tokens.some((t) => t.name === clean)) return;
   into.tokens.push({ name: clean, value: v, kind: kindOf(clean, v) });
 }
