@@ -273,6 +273,26 @@ const chatDraft = await page.locator('#codesign-chat-input').inputValue();
 check('comments: sending to the chat puts the words in the message box, quoted', chatDraft.includes('"Check this line height on phones"'), chatDraft.slice(0, 80));
 await page.screenshot({ path: join(shots, 'comments-1440-dark-chat.png') });
 
+// Find and replace: every match on every board, one History step, and one Take back puts it back.
+await page.getByRole('tab', { name: 'Find' }).click();
+await page.getByLabel('Find', { exact: true }).fill('Harbour');
+await page.getByLabel('Replace with').fill('Harbor');
+await page.waitForTimeout(1000);
+const findStatus = await page.locator('section[aria-label="Find and replace"] [role="status"]').textContent();
+check('find: the matches are listed with a count', /^\d+ match/.test(findStatus ?? ''), findStatus);
+await page.screenshot({ path: join(shots, 'find-1440-dark.png') });
+await page.getByRole('button', { name: /^Replace in \d+ places?$/ }).click();
+await page.waitForTimeout(2500);
+const harbour = JSON.stringify((await getDesign(page)).boards.map((b) => b.root));
+check('find: the replacement reaches the board', !harbour.includes('Harbour') && harbour.includes('Harbor'));
+await page.getByRole('tab', { name: 'History' }).click();
+const topStep = await page.getByRole('list', { name: 'Steps' }).getByRole('listitem').first().textContent();
+check('find: the replacement is one History step with a plain label', /Replaced “Harbour” with “Harbor” in \d+ places?/.test(topStep ?? ''), topStep?.slice(0, 80));
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+const harbourBack = JSON.stringify((await getDesign(page)).boards.map((b) => b.root));
+check('find: one Take back restores every match', harbourBack.includes('Harbour'));
+
 // Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
 await page.getByRole('tab', { name: 'Tokens' }).click();
 const accentInput = page.getByLabel('Value of colour-accent');
