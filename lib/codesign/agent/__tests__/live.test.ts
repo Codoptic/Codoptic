@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Live runs: the real agent on free models only (FreeRouter and NVIDIA NIM), ten briefs each. Skipped unless CODESIGN_LIVE is set.
  * Keys are read by the app's own provider code on the server path; this file never reads or prints one.
@@ -92,7 +93,7 @@ async function runBrief(model: (typeof MODELS)[number], brief: LiveBrief, dir: s
     brief: brief.slug,
     seconds,
     reason: result?.turn.reason ?? 'error',
-    error: error ?? result?.turn.message,
+    error: error ?? result?.turn.message ?? (result?.turn.reason === 'error' ? (log.map((l) => l.event).findLast((e) => e.type === 'done' && e.reason === 'error') as { message?: string } | undefined)?.message : undefined),
     changedDesign: result?.turn.saved?.ok === true,
     boards: design.boards.map((b) => ({ id: b.id, name: b.name, kind: b.kind, w: b.w, h: b.h })),
     toolCalls: tools.length,
