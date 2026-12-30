@@ -61,16 +61,16 @@ check('select: a click on the card selects that element', (await page.locator('[
 c = await box('card');
 const start = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
 // Alt held: the card moves freely. Without Alt, an element in a row or column is reordered instead.
-await page.keyboard.down('Alt');
+await page.keyboard.down('Meta');
 await page.mouse.move(start.x, start.y);
 await page.mouse.down();
 await page.mouse.move(start.x + 40, start.y + 20, { steps: 6 });
 await page.mouse.move(start.x + 90, start.y + 40, { steps: 6 });
 await page.mouse.up();
-await page.keyboard.up('Alt');
+await page.keyboard.up('Meta');
 await page.waitForTimeout(3000);
 let moved = el(await design(), 'card');
-check('drag: Alt-drag saves one move of the card', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
+check('drag: Cmd-drag saves one move of the card', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
 await page.screenshot({ path: join(shots, 'drag-1440-dark.png') });
 // The outline must sit exactly on the element after a move: compare it with the element's box in the frame.
 {
@@ -135,7 +135,7 @@ const outside = (text, cid) => page.evaluate(async ({ d, text, cid }) => {
 const readText = async (cid) => el(await design(), cid)?.children?.[0]?.text;
 
 // Drag: an outside change lands mid-drag; the drag still saves and the outside words are kept.
-await page.keyboard.down('Alt');
+await page.keyboard.down('Meta');
 c = await box('card');
 const dragFrom = { x: c.x + c.width / 2, y: c.y + c.height / 2 };
 await page.mouse.move(dragFrom.x, dragFrom.y);
@@ -144,7 +144,7 @@ await page.mouse.move(dragFrom.x + 30, dragFrom.y + 10, { steps: 4 });
 await outside('Outside while dragging', 'body');
 await page.mouse.move(dragFrom.x + 60, dragFrom.y + 20, { steps: 4 });
 await page.mouse.up();
-await page.keyboard.up('Alt');
+await page.keyboard.up('Meta');
 await page.waitForTimeout(3000);
 const afterDrag = el(await design(), 'card');
 check('hold: a drag saves its move when another window changed the design', /translate\(/.test(afterDrag?.style?.transform ?? ''), afterDrag?.style?.transform ?? 'none');
@@ -424,6 +424,113 @@ await page.waitForTimeout(1200);
   check('resize: a selection resizes as one group', boxW2 > boxW && circW2 > circW, `box ${boxW} to ${boxW2}, circle ${circW} to ${circW2}`);
 }
 await page.screenshot({ path: join(shots, 'resize-1440-dark.png') });
+
+// Moving: rows, a drop into another row, Option to copy, Cmd for free placement, and snapping to the board centre (Ctrl turns it off).
+const moved2 = await page.evaluate(async () => {
+  const made = await (await fetch('/api/codesign', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'screen', title: 'E2E move' }) })).json();
+  const d = made.design;
+  const b = d.boards[0].id;
+  const ins = (element, at = { parent: 'root' }) => ({ op: 'insert', board: b, at, element });
+  const ops = [
+    ins({ id: 'rowA', tag: 'div', style: { display: 'flex', 'flex-direction': 'row', gap: '12px' }, children: [] }),
+    ins({ id: 'a1', tag: 'div', style: { width: '60px', height: '40px', 'background-color': 'rgb(200, 255, 200)' }, children: [] }, { parent: 'rowA' }),
+    ins({ id: 'a2', tag: 'div', style: { width: '60px', height: '40px', 'background-color': 'rgb(200, 220, 255)' }, children: [] }, { parent: 'rowA' }),
+    ins({ id: 'rowB', tag: 'div', style: { display: 'flex', 'flex-direction': 'row', gap: '12px' }, children: [] }),
+    ins({ id: 'b1', tag: 'div', style: { width: '60px', height: '40px', 'background-color': 'rgb(255, 230, 180)' }, children: [] }, { parent: 'rowB' }),
+    ins({ id: 'snapper', tag: 'div', style: { width: '80px', height: '40px', 'background-color': 'rgb(240, 200, 240)' }, children: [] }),
+  ];
+  const r = await fetch(`/api/codesign/${d.id}/change`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base: d.revision, by: 'person', ops, requestId: 'mv-seed' }) });
+  return r.ok ? d.id : null;
+});
+const readMoved = () => page.evaluate(async (d) => (await (await fetch(`/api/codesign/${d}`)).json()).design, moved2);
+const childIds = (design, cid) => {
+  const walk = (n) => { if (!n || !n.tag) return null; if (n.id === cid) return n; for (const c of n.children ?? []) { const f = walk(c); if (f) return f; } return null; };
+  return (walk(design.boards[0].root)?.children ?? []).filter((c) => c.tag).map((c) => c.id);
+};
+await page.goto(`${base}/codesign/${moved2}`, { waitUntil: 'domcontentloaded', timeout: 300000 });
+await page.waitForSelector('[data-board]', { timeout: 300000 });
+const mframe = () => page.frameLocator('iframe[title="Screen 1"]');
+const mbox = async (cid) => (await mframe().locator(`[data-cid="${cid}"]`).boundingBox());
+await mframe().locator('[data-cid="snapper"]').waitFor({ timeout: 120000 });
+await page.waitForTimeout(1200);
+{
+  // Drop b1 (in the second row) into the first row, between a1 and a2. A double-click first takes b1, one level in.
+  const b1pre = await mbox('b1');
+  await page.mouse.dblclick(b1pre.x + b1pre.width / 2, b1pre.y + b1pre.height / 2);
+  await page.waitForTimeout(900);
+  const b1 = await mbox('b1');
+  const a2 = await mbox('a2');
+  await page.mouse.move(b1.x + b1.width / 2, b1.y + b1.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b1.x + 10, b1.y, { steps: 3 });
+  await page.mouse.move(a2.x - 6, a2.y + a2.height / 2, { steps: 8 });
+  const line = await page.locator('[data-insertion]').count();
+  await page.mouse.up();
+  await page.waitForTimeout(2600);
+  const d1 = await readMoved();
+  check('move: a drop into another row lands between two siblings, with a line while dragging', JSON.stringify(childIds(d1, 'rowA')) === '["a1","b1","a2"]' && childIds(d1, 'rowB').length === 0 && line === 1, JSON.stringify(childIds(d1, 'rowA')));
+}
+{
+  // Option-drag a2 onto the front of the row: a copy lands there and the original stays.
+  const a2pre = await mbox('a2');
+  await page.mouse.dblclick(a2pre.x + a2pre.width / 2, a2pre.y + a2pre.height / 2);
+  await page.waitForTimeout(900);
+  const a2 = await mbox('a2');
+  const a1 = await mbox('a1');
+  await page.keyboard.down('Alt');
+  await page.mouse.move(a2.x + a2.width / 2, a2.y + a2.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(a1.x + 4, a1.y + a1.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await page.waitForTimeout(2600);
+  const d2 = await readMoved();
+  const kids = childIds(d2, 'rowA');
+  check('move: Option-drag leaves the original and places a copy where it lands', kids.length === 4 && kids.includes('a2') && kids.filter((k) => k !== 'a2').length === 3, JSON.stringify(kids));
+}
+{
+  // Cmd-drag: the element moves freely inside the column, and the order stays.
+  const before = childIds(await readMoved(), 'root');
+  const sn = await mbox('snapper');
+  await page.mouse.click(sn.x + sn.width / 2, sn.y + sn.height / 2);
+  await page.waitForTimeout(900);
+  await page.keyboard.down('Meta');
+  await page.mouse.move(sn.x + sn.width / 2, sn.y + sn.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(sn.x + sn.width / 2 + 50, sn.y + sn.height / 2 + 30, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up('Meta');
+  await page.waitForTimeout(2600);
+  const d3 = await readMoved();
+  const sEl = childIds(d3, 'root');
+  check('move: Cmd-drag moves the element freely and keeps the order', /translate/.test(JSON.stringify(d3.boards[0].root.children.find((c) => c.id === 'snapper')?.style ?? {})) && JSON.stringify(sEl) === JSON.stringify(before), JSON.stringify(sEl));
+}
+// Snapping: drop the element so its centre is 2 px from the board's centre; it snaps onto it. With Ctrl held it does not.
+const centreGap = async () => {
+  const f = await page.locator('iframe[title="Screen 1"]').boundingBox();
+  const s = await mbox('snapper');
+  return { gap: s.x + s.width / 2 - (f.x + f.width / 2), zoom: f.width / 390 };
+};
+for (const [label, keys, want] of [['snap: an element snaps to the board centre', [], true], ['snap: Ctrl held turns snapping off', ['Control'], false]]) {
+  const sn = await mbox('snapper');
+  const f = await page.locator('iframe[title="Screen 1"]').boundingBox();
+  const here = { x: sn.x + sn.width / 2, y: sn.y + sn.height / 2 };
+  const target = { x: f.x + f.width / 2 + 2, y: here.y };
+  await page.keyboard.down('Meta');
+  for (const k of keys) await page.keyboard.down(k);
+  await page.mouse.move(here.x, here.y);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 6 });
+  const guides = await page.locator('[data-guide]').count();
+  await page.mouse.up();
+  for (const k of keys.slice().reverse()) await page.keyboard.up(k);
+  await page.keyboard.up('Meta');
+  await page.waitForTimeout(2600);
+  const g = await centreGap();
+  const onCentre = Math.abs(g.gap) <= 0.6;
+  check(label, want ? onCentre && guides >= 1 : !onCentre && Math.abs(g.gap) > 1, `gap ${g.gap.toFixed(2)}px, guides ${guides}`);
+}
+await page.screenshot({ path: join(shots, 'move-1440-dark.png') });
 
 // Pictures at three widths, both themes.
 for (const [w, h] of [[1440, 900], [1024, 768], [390, 844]]) {

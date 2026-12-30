@@ -8,14 +8,18 @@ import { boardScreenRect, pageBounds, visibleBoards } from '../canvas/visible';
 import { gapsTo, snapMove, type Gap, type Guide } from '../canvas/snap';
 import { panBy, worldToScreen, wheelToView, type View } from '../canvas/viewport';
 import { insertionLine, type InsertLine } from '../canvas/insertion';
+import { dropTarget, type Container, type Drop } from '../canvas/drop';
 import { openFrameLink, type FrameLink } from './framePort';
-import { findElement, isTextual, moveStyle, parentOf, reorderIndex, resizeStyle, textOf } from './elements';
-import { levelDown, marqueeHits, outermostOf, outermostOfEach, toggleSelection } from '../canvas/selection';
+import { cloneElement, findElement, isTextual, moveStyle, parentOf, resizeStyle, textOf } from './elements';
+import { newRequestId } from '../client/planChange';
+import { ancestorsOf, levelDown, marqueeHits, outermostOf, outermostOfEach, toggleSelection } from '../canvas/selection';
 import { screenToWorld } from '../canvas/viewport';
 import { handleCursor, keepsRatioByDefault, resizeRect, scaleInGroup, type Handle, type Rect } from '../canvas/resize';
 import { TextEditor } from './TextEditor';
 
 const MARGIN = 240;
+/** The margin a board keeps from its edge, as a snap line. */
+const BOARD_MARGIN = 24;
 
 /** The eight handles, by where they sit on the box (0 left or top, 0.5 middle, 1 right or bottom). */
 const HANDLES: Array<{ handle: Handle; x: number; y: number; label: string }> = [
@@ -67,7 +71,7 @@ interface Props {
 type Drag =
   | { kind: 'pan'; x: number; y: number; view: View }
   | { kind: 'boards'; x: number; y: number; zoom: number; ids: string[] }
-  | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean }
+  | { kind: 'elements'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; layout: boolean; copy: boolean }
   | { kind: 'resize'; x: number; y: number; zoom: number; board: string; ids: string[]; start: Record<string, BoxReport>; group: Rect; handle: Handle; ratioDefault: boolean; styles: Record<string, DesignElement['style']>; free: Record<string, boolean> }
   /** A drag from empty canvas: the rectangle is in canvas pixels, from where it started to where it is now. */
   | { kind: 'marquee'; x0: number; y0: number; x1: number; y1: number };
@@ -86,16 +90,32 @@ function unionOf(list: Rect[]): Rect {
   return { x: left, y: top, w: right - left, h: bottom - top };
 }
 
-/** Where a dragged element would land among its siblings in a row or column, with the line to draw there. */
-function reorderTarget(root: DesignElement, id: string, boxes: Record<string, BoxReport>, drop: { x: number; y: number }) {
-  const parent = parentOf(root, id);
-  if (!parent) return null;
-  const horizontal = !/column/.test(parent.style['flex-direction'] ?? '');
-  const siblings = parent.children.filter((c): c is DesignElement => 'tag' in c && c.id !== id);
-  const slots = siblings.map((x) => boxes[x.id]).filter((b): b is BoxReport => Boolean(b));
-  const centres = slots.map((r) => (horizontal ? r.x + r.w / 2 : r.y + r.h / 2));
-  const index = reorderIndex(centres, horizontal ? drop.x : drop.y);
-  return { parentId: parent.id, index, horizontal, line: insertionLine(slots, index, horizontal) };
+/**
+ * Where a dragged element lands when its pointer is over any row, column or grid of the board (not the element itself or what
+ * it holds). The innermost container under the pointer wins; the line shows the place among its children.
+ */
+function dropFor(root: DesignElement, dragged: string, boxes: Record<string, BoxReport>, pointer: { x: number; y: number }): Drop | null {
+  const excluded = new Set<string>();
+  const mark = (el: DesignElement) => {
+    excluded.add(el.id);
+    for (const c of el.children) if ('tag' in c) mark(c);
+  };
+  const self = findElement(root, dragged);
+  if (self) mark(self);
+  const containers: Container[] = [];
+  const walk = (el: DesignElement) => {
+    if (excluded.has(el.id)) return;
+    const b = boxes[el.id];
+    if (b && /flex|grid/.test(el.style.display ?? '')) {
+      const children = el.children
+        .filter((c): c is DesignElement => 'tag' in c && !excluded.has(c.id) && Boolean(boxes[c.id]))
+        .map((c) => ({ id: c.id, x: boxes[c.id]!.x, y: boxes[c.id]!.y, w: boxes[c.id]!.w, h: boxes[c.id]!.h }));
+      containers.push({ id: el.id, x: b.x, y: b.y, w: b.w, h: b.h, horizontal: !/column/.test(el.style['flex-direction'] ?? ''), children });
+    }
+    for (const c of el.children) if ('tag' in c) walk(c);
+  };
+  walk(root);
+  return dropTarget(pointer, containers);
 }
 
 /**
@@ -120,6 +140,10 @@ export function Canvas(props: Props) {
   const releases = useRef(0);
   /** The last press on a board, so a second press close to it in time and place is read as a double-click. */
   const lastPress = useRef<{ at: number; x: number; y: number; id: string } | null>(null);
+  /** The selection as the last press answered it. A double-click reads this, since the frame may still be answering the first press. */
+  const picked = useRef<{ board: string; ids: string[] } | null>(null);
+  /** The deepest element each press reported, even a press that a newer one has overtaken: a double-click starts from it. */
+  const lastHit = useRef<{ board: string; hit: string | null } | null>(null);
   const onBoxesRef = useRef(onBoxes);
   useEffect(() => {
     onBoxesRef.current = onBoxes;
@@ -226,6 +250,7 @@ export function Canvas(props: Props) {
     }
     if (e.button !== 0) return;
     if (!e.shiftKey) {
+      picked.current = null;
       onBoardSel([], false);
       onElSel(null);
     }
@@ -286,27 +311,34 @@ export function Canvas(props: Props) {
           if (b) start[id] = b;
         }
         const parent = parentOf(board.root, elSel.ids[0]!);
-        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !altKey;
-        drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
+        const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+        drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
         setActive(drag.current);
         return;
       }
     }
     void links.current.get(board.id)?.hitTest(px, py).then((hit) => {
+      const prevHit = lastHit.current;
+      lastHit.current = { board: board.id, hit };
       if (pressed.current !== token) return;
       const stillDown = releases.current === releasesAtPress;
       const deepest = hit && hit !== board.root.id ? hit : null;
       // A click takes the outermost element; Cmd-click the deepest; a double-click one level in from the selection.
-      const single = elSel?.board === board.id && elSel.ids.length === 1 ? elSel.ids[0]! : null;
-      const picked = deepest === null ? null : metaKey ? deepest : double ? levelDown(board.root, single, deepest) : outermostOf(board.root, deepest);
-      const element = picked ? findElement(board.root, picked) : null;
+      // The base for a double-click: the selection when it is on the way to the hit, else the outermost element of the previous press.
+      const path = prevHit?.board === board.id && prevHit.hit ? ancestorsOf(board.root, prevHit.hit) : null;
+      const pickedId = picked.current?.board === board.id && picked.current.ids.length === 1 ? picked.current.ids[0]! : null;
+      const base = pickedId && path?.includes(pickedId) ? pickedId : path && path.length >= 2 ? path[1]! : null;
+      const target = deepest === null ? null : metaKey ? deepest : double ? levelDown(board.root, base, deepest) : outermostOf(board.root, deepest);
+      const element = target ? findElement(board.root, target) : null;
       if (element && double && element.id === deepest && isTextual(element)) {
+        picked.current = { board: board.id, ids: [element.id] };
         onElSel({ board: board.id, ids: [element.id] });
         onBoardSel([], false);
         onEditing({ board: board.id, id: element.id });
         return;
       }
       if (!element) {
+        picked.current = null;
         if (!shiftKey) onElSel(null);
         onBoardSel(shiftKey ? [...new Set([...boardSel, board.id])] : [board.id], shiftKey);
         if (board.locked || !stillDown) return;
@@ -324,6 +356,7 @@ export function Canvas(props: Props) {
         ids = [element.id];
       }
       if (!ids.length) return onElSel(null);
+      picked.current = { board: board.id, ids };
       onElSel({ board: board.id, ids });
       const movable = ids.filter((id) => !findElement(board.root, id)?.locked);
       if (!movable.length || !stillDown) return;
@@ -333,8 +366,8 @@ export function Canvas(props: Props) {
         if (b) start[id] = b;
       }
       const parent = parentOf(board.root, element.id);
-      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !altKey;
-      drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout };
+      const layout = Boolean(parent && /flex|grid/.test(parent.style.display ?? '')) && !metaKey;
+      drag.current = { kind: 'elements', x: x0, y: y0, zoom, board: board.id, ids: movable, start, layout, copy: altKey };
       setActive(drag.current);
     });
   };
@@ -426,7 +459,9 @@ export function Canvas(props: Props) {
     const bottom = Math.max(...starts.map((s) => s.y + s.h));
     const group = { x: left + dx, y: top + dy, w: right - left, h: bottom - top };
     const others = Object.entries(boxes[d.board] ?? {}).filter(([id]) => !d.ids.includes(id) && id !== boardObj.root.id).map(([, b]) => b);
-    const snapped = d.layout ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, others, SNAP_PX / d.zoom);
+    // The board's edges, its margin and centre are snap lines too. Ctrl (held) turns snapping off.
+    const frame: Rect[] = [{ x: 0, y: 0, w: boardObj.w, h: boardObj.h }, { x: BOARD_MARGIN, y: BOARD_MARGIN, w: boardObj.w - 2 * BOARD_MARGIN, h: boardObj.h - 2 * BOARD_MARGIN }];
+    const snapped = d.layout || e.ctrlKey ? { dx: 0, dy: 0, guides: [] as Guide[] } : snapMove(group, [...others, ...frame], SNAP_PX / d.zoom);
     const ox = dx + snapped.dx;
     const oy = dy + snapped.dy;
     // In a row or column (without Alt) the element reorders: the outline follows the pointer and a line shows the landing place.
@@ -435,11 +470,11 @@ export function Canvas(props: Props) {
       const id = d.ids[0]!;
       const start = d.start[id];
       if (start) {
-        const target = reorderTarget(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + ox, y: start.y + start.h / 2 + oy });
+        const target = dropFor(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + ox, y: start.y + start.h / 2 + oy });
         insert = target?.line ?? null;
       }
     }
-    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, others), insert };
+    const next: Live = { dx: ox, dy: oy, dw: 0, dh: 0, guides: snapped.guides, gaps: gapsTo({ ...group, x: group.x + snapped.dx, y: group.y + snapped.dy }, [...others, ...frame]), insert };
     liveRef.current = next;
     setLive(next);
     if (!d.layout) {
@@ -491,11 +526,32 @@ export function Canvas(props: Props) {
       return;
     }
     const ops: DesignOp[] = [];
+    // Option (copy) leaves the original where it was and places a copy where the drop lands.
+    if (d.copy) {
+      const copies: DesignOp[] = [];
+      for (const id of d.ids) {
+        const el = findElement(boardObj.root, id);
+        if (!el) continue;
+        const copy = cloneElement(el, () => newRequestId().slice(0, 12));
+        if (d.layout && d.ids.length === 1) {
+          const start = d.start[id];
+          const target = start ? dropFor(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + l.dx, y: start.y + start.h / 2 + l.dy }) : null;
+          if (target) copies.push({ op: 'insert', board: d.board, at: { parent: target.parentId, index: target.index }, element: copy });
+        } else {
+          const parent = parentOf(boardObj.root, id);
+          if (!parent) continue;
+          copy.style = { ...copy.style, ...moveStyle(el.style, Math.round(l.dx), Math.round(l.dy)) };
+          copies.push({ op: 'insert', board: d.board, at: { parent: parent.id, index: parent.children.indexOf(el) + 1 }, element: copy });
+        }
+      }
+      if (copies.length) onAct(copies, copies.length === 1 ? 'Duplicated an element' : `Duplicated ${copies.length} elements`);
+      return;
+    }
     if (d.layout && d.ids.length === 1) {
       const id = d.ids[0]!;
       const start = d.start[id];
       if (start) {
-        const target = reorderTarget(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + l.dx, y: start.y + start.h / 2 + l.dy });
+        const target = dropFor(boardObj.root, id, boxes[d.board] ?? {}, { x: start.x + start.w / 2 + l.dx, y: start.y + start.h / 2 + l.dy });
         if (target) ops.push({ op: 'move', board: d.board, id, at: { parent: target.parentId, index: target.index } });
       }
     } else {
@@ -638,11 +694,11 @@ function GuideLine({ guide, view }: { guide: Guide; view: View }) {
   if (guide.axis === 'x') {
     const at = worldToScreen(view, { x: guide.at, y: guide.from });
     const end = worldToScreen(view, { x: guide.at, y: guide.to });
-    return <div aria-hidden className="pointer-events-none absolute w-px bg-accent" style={{ left: at.x, top: at.y, height: end.y - at.y }} />;
+    return <div aria-hidden data-guide className="pointer-events-none absolute w-px bg-accent" style={{ left: at.x, top: at.y, height: end.y - at.y }} />;
   }
   const at = worldToScreen(view, { x: guide.from, y: guide.at });
   const end = worldToScreen(view, { x: guide.to, y: guide.at });
-  return <div aria-hidden className="pointer-events-none absolute h-px bg-accent" style={{ left: at.x, top: at.y, width: end.x - at.x }} />;
+  return <div aria-hidden data-guide className="pointer-events-none absolute h-px bg-accent" style={{ left: at.x, top: at.y, width: end.x - at.x }} />;
 }
 
 function GapLabel({ gap }: { gap: Gap }) {
