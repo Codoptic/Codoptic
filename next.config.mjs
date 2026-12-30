@@ -8,8 +8,8 @@ const nextConfig = {
   devIndicators: false,
   transpilePackages: ['@xterm/xterm', '@xterm/addon-fit'],
   // node-pty is a native addon, and the tree-sitter package ships WASM files it reads by path: load both from
-  // node_modules at runtime instead of bundling them.
-  serverExternalPackages: ['@resvg/resvg-js', '@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify', 'nodemailer', 'imapflow', 'ws', 'baileys'],
+  // node_modules at runtime instead of bundling them. unzipper names an optional AWS package that is not installed, which stops a bundler.
+  serverExternalPackages: ['@resvg/resvg-js', '@lydell/node-pty', '@vscode/tree-sitter-wasm', 'unpdf', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-asyncify', 'nodemailer', 'imapflow', 'ws', 'baileys', 'exceljs', 'unzipper'],
   experimental: {
     serverActions: { bodySizeLimit: '32mb' },
   },
