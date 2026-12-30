@@ -115,7 +115,7 @@ describe('PropertiesPanel', () => {
     expect(gap.value).toBe('');
     typeInto(gap, '12px');
     leave(gap);
-    const ops = (apply.mock.calls[0] as [DesignOp[]])[0];
+    const ops = (apply.mock.calls[0] as unknown as [DesignOp[]])[0];
     expect(ops.map((o) => (o as { id: string }).id).sort()).toEqual([a.id, b.id].sort());
   });
 

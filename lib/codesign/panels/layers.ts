@@ -21,7 +21,7 @@ export interface LayerRow {
 }
 
 const BOX_NAMES: Partial<Record<DesignElement['tag'], string>> = {
-  img: 'Picture', video: 'Video', svg: 'Icon', picture: 'Picture',
+  img: 'Picture', video: 'Video', svg: 'Icon',
   h1: 'Heading', h2: 'Heading', h3: 'Heading', h4: 'Heading', h5: 'Heading', h6: 'Heading',
   p: 'Text', span: 'Text', a: 'Link', button: 'Button', input: 'Field', textarea: 'Field', select: 'Field',
   section: 'Section', header: 'Header', footer: 'Footer', nav: 'Navigation', main: 'Main', article: 'Article', aside: 'Aside',
@@ -104,7 +104,7 @@ export function moveOps(design: Design, boardId: string, ids: string[], target: 
     if (id === board.root.id) return { ok: false, detail: 'The board frame cannot be moved. Move the board instead.' };
     const current = working.boards.find((b) => b.id === boardId)!;
     if (isInside(current.root, id, target.id)) return { ok: false, detail: 'An element cannot go inside itself.' };
-    const op: DesignOp = target.mode === 'inside'
+    const op: DesignOp | null = target.mode === 'inside'
       ? { op: 'move', board: boardId, id, at: { parent: target.id } }
       : (() => {
           const hit = findNode(current.root, target.id);

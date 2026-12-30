@@ -347,6 +347,10 @@ await light.page.screenshot({ path: join(shots, 'history-1440-light.png') });
 await light.page.getByRole('tab', { name: 'Comments' }).click();
 await light.page.getByRole('list', { name: 'Comments on this board' }).waitFor({ timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'comments-1440-light.png') });
+await light.page.getByRole('tab', { name: 'Find' }).click();
+await light.page.getByLabel('Find', { exact: true }).fill('Bakery');
+await light.page.waitForTimeout(800);
+await light.page.screenshot({ path: join(shots, 'find-1440-light.png') });
 await light.context.close();
 
 await browser.close();
