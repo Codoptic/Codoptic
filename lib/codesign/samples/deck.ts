@@ -4,8 +4,8 @@ import type { SampleDesign } from './types';
 const SLIDE_CSS = `
 .root{width:1280px;height:720px;background:var(--colour-paper);color:var(--colour-ink);font-family:var(--font-body);position:relative;overflow:hidden;box-sizing:border-box}
 .kicker{font-size:18px;letter-spacing:2px;text-transform:uppercase;color:var(--colour-accent);margin:0;position:absolute;left:80px;top:72px}
-.title{font-family:var(--font-display);font-size:104px;line-height:98px;font-weight:400;margin:0;position:absolute;left:80px;top:124px;width:860px;height:220px}
-.sub{font-size:26px;line-height:36px;color:var(--colour-muted);margin:0;position:absolute;left:80px;top:372px;width:620px}
+.title{font-family:var(--font-display);font-size:116px;line-height:110px;font-weight:400;margin:0;position:absolute;left:80px;top:130px;width:1000px;height:240px}
+.sub{font-size:30px;line-height:40px;color:var(--colour-muted);margin:0;position:absolute;left:80px;top:430px;width:720px}
 .dot{position:absolute;right:80px;top:72px;width:160px;height:160px;border-radius:80px;background:var(--colour-accent)}
 .foot{position:absolute;left:80px;right:80px;bottom:40px;border-top:2px solid var(--colour-ink);padding-top:16px;font-size:18px;line-height:24px;color:var(--colour-muted);display:flex;justify-content:space-between}
 .big{font-family:var(--font-display);font-size:240px;line-height:256px;height:280px;color:var(--colour-accent);margin:0;position:absolute;left:80px;top:120px;width:700px}
@@ -14,12 +14,12 @@ const SLIDE_CSS = `
 .stat{flex:1;border-top:2px solid var(--colour-ink);padding-top:16px}
 .num{font-family:var(--font-display);font-size:56px;line-height:60px;margin:0}
 .lab{font-size:20px;line-height:28px;color:var(--colour-muted);margin:6px 0 0}
-.h2{font-family:var(--font-display);font-size:64px;line-height:70px;font-weight:400;margin:0;position:absolute;left:80px;top:96px;width:1000px;height:150px}
-.col{position:absolute;top:300px;width:520px}
+.h2{font-family:var(--font-display);font-size:64px;line-height:70px;font-weight:400;margin:0;position:absolute;left:80px;top:112px;width:1000px;height:150px}
+.col{position:absolute;top:330px;width:520px}
 .colhead{font-size:20px;line-height:28px;text-transform:uppercase;letter-spacing:2px;color:var(--colour-accent);margin:0 0 16px;border-top:2px solid var(--colour-ink);padding-top:14px}
-.item{font-size:26px;line-height:36px;margin:0 0 18px}
-.tbl{position:absolute;left:80px;top:200px;width:1120px}
-.tr{display:flex;border-bottom:1px solid var(--colour-muted);padding:18px 0}
+.item{font-size:30px;line-height:40px;margin:0 0 22px}
+.tbl{position:absolute;left:80px;top:140px;width:1120px}
+.tr{display:flex;border-bottom:1px solid var(--colour-muted);padding:24px 0}
 .hrow{display:flex;padding:14px 0 16px;border-bottom:2px solid var(--colour-ink);font-size:18px;line-height:24px;text-transform:uppercase;letter-spacing:2px;color:var(--colour-muted)}
 .c1{width:520px;font-size:26px;line-height:34px}
 .c2{width:300px;font-size:26px;line-height:34px}
@@ -47,7 +47,7 @@ export const deck: SampleDesign = {
   <h1 data-cid="s1-title" class="title">Tidewater Studio: the 2027 plan</h1>
   <p data-cid="s1-sub" class="sub">Fewer projects, longer contracts and a bakery in the old tram shed. Five slides, one decision.</p>
   <div data-cid="s1-dot" class="dot"></div>
-  <div data-cid="s1-foot" class="foot"><span data-cid="s1-f1">Harbour Lane Studio</span><span data-cid="s1-f2">1 / 5</span></div>
+  <div data-cid="s1-foot" class="foot"><span data-cid="s1-f1">Tidewater Studio</span><span data-cid="s1-f2">1 / 5</span></div>
 </div>`,
     },
     {
@@ -65,7 +65,7 @@ export const deck: SampleDesign = {
     <div data-cid="s2-b" class="stat"><p data-cid="s2-b-n" class="num">6.8</p><p data-cid="s2-b-l" class="lab">days of stock on the shelf</p></div>
     <div data-cid="s2-c" class="stat"><p data-cid="s2-c-n" class="num" style="font-size:40px">[PLACEHOLDER]</p><p data-cid="s2-c-l" class="lab">gross margin, confirmed by finance</p></div>
   </div>
-  <div data-cid="s2-foot" class="foot"><span data-cid="s2-f1">Harbour Lane Studio</span><span data-cid="s2-f2">2 / 5</span></div>
+  <div data-cid="s2-foot" class="foot"><span data-cid="s2-f1">Tidewater Studio</span><span data-cid="s2-f2">2 / 5</span></div>
 </div>`,
     },
     {
@@ -88,7 +88,7 @@ export const deck: SampleDesign = {
     <p data-cid="s3-i4" class="item">Wholesale contracts of twelve months</p>
     <p data-cid="s3-i5" class="item">One production kitchen for all shops</p>
   </div>
-  <div data-cid="s3-foot" class="foot"><span data-cid="s3-f1">Harbour Lane Studio</span><span data-cid="s3-f2">3 / 5</span></div>
+  <div data-cid="s3-foot" class="foot"><span data-cid="s3-f1">Tidewater Studio</span><span data-cid="s3-f2">3 / 5</span></div>
 </div>`,
     },
     {
@@ -106,7 +106,7 @@ export const deck: SampleDesign = {
     <div data-cid="s4-r3" class="tr"><span data-cid="s4-r3a" class="c1">Q3 2027</span><span data-cid="s4-r3b" class="c2">58</span><span data-cid="s4-r3c" class="c3">731</span></div>
     <div data-cid="s4-r4" class="tr"><span data-cid="s4-r4a" class="c1">Q4 2027</span><span data-cid="s4-r4b" class="c2">64</span><span data-cid="s4-r4c" class="c3">804</span></div>
   </div>
-  <div data-cid="s4-foot" class="foot"><span data-cid="s4-f1">Harbour Lane Studio</span><span data-cid="s4-f2">4 / 5</span></div>
+  <div data-cid="s4-foot" class="foot"><span data-cid="s4-f1">Tidewater Studio</span><span data-cid="s4-f2">4 / 5</span></div>
 </div>`,
     },
     {
@@ -124,7 +124,7 @@ export const deck: SampleDesign = {
     <p data-cid="s5-st2" class="step"><span data-cid="s5-n2" class="n">2</span><span data-cid="s5-t2">Move production into the tram shed by June</span></p>
     <p data-cid="s5-st3" class="step"><span data-cid="s5-n3" class="n">3</span><span data-cid="s5-t3">Report margin to the board each quarter</span></p>
   </div>
-  <div data-cid="s5-foot" class="foot" style="color:var(--colour-paper);border-top:2px solid var(--colour-paper)"><span data-cid="s5-f1">Harbour Lane Studio</span><span data-cid="s5-f2">5 / 5</span></div>
+  <div data-cid="s5-foot" class="foot" style="color:var(--colour-paper);border-top:2px solid var(--colour-paper)"><span data-cid="s5-f1">Tidewater Studio</span><span data-cid="s5-f2">5 / 5</span></div>
 </div>`,
     },
   ],

@@ -26,12 +26,14 @@ describe('hand-written samples', () => {
       const dir = path.join(OUT, sample.id);
       await mkdir(dir, { recursive: true });
       const measured = [];
+      const covers: Record<string, Record<string, string[]>> = {};
       for (const board of design.boards) {
-        const { boxes, png } = await drawBoard(design, board.id, { browser, picture: true });
+        const { boxes, png, covers: drawnCovers } = await drawBoard(design, board.id, { browser, picture: true });
         measured.push(boxes);
+        covers[board.id] = drawnCovers;
         if (png) await writeFile(path.join(dir, `${board.id}-${board.name.toLowerCase().replace(/\W+/g, '-')}.png`), png);
       }
-      const findings = checkDesign({ design, measured });
+      const findings = checkDesign({ design, measured, covers });
       await writeFile(path.join(dir, 'findings.json'), JSON.stringify(findings, null, 2));
       console.log(`${sample.id}: ${findings.filter((f) => f.level === 'fault').length} faults, ${findings.filter((f) => f.level === 'advice').length} advice`);
       for (const f of findings) console.log(`  ${f.level} ${f.rule} ${f.board}/${f.element ?? '-'}: ${f.text}`);
