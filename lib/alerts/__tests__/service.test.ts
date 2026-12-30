@@ -167,20 +167,21 @@ describe('what is worth an alert', () => {
     expect(alertFor({ run: run({ state: 'done', endedAt: 999_000, comparisonId: 'x' }), before: 'working' }, settings)).toBeNull();
   });
 
-  it('shows what would run without secrets, and gives the phone a link to open, never an answer', async () => {
+  it('shows what would run without secrets, and offers answers only with a code', async () => {
     const call = { toolCallId: 'c1', runId: 'r1', name: 'run_command', input: { command: 'curl -H "Authorization: Bearer sk-abcdefghijklmnopqrstuvwxyz123456" https://x.test' }, createdAt: 0 };
     const { message, target } = await composeAlert({ event: 'needsYou', run: run({ state: 'waiting' }), call });
     expect(target).toMatchObject({ kind: 'run', toolCallId: 'c1' });
     const mail = mailMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', address: 'box@example.com' });
     expect(mail.subject).toBe('May the agent do this? (demo) [Codoptic AAAA-BBBB-CCCC-DDDD]');
-    const phone = ntfyMessage({ ...message, open: 'https://codoptic.example.test/phone?run=r1' });
+    const phone = ntfyMessage(message, { code: 'AAAA-BBBB-CCCC-DDDD', url: 'https://ntfy.test/r' });
     for (const text of [mail.text, mail.html, phone.message]) {
       expect(text).toContain('https://x.test');
       expect(text).not.toContain('sk-abcdef');
     }
-    expect(phone.actions).toEqual([{ action: 'view', label: 'Open to answer', url: 'https://codoptic.example.test/phone?run=r1', clear: true }]);
-    expect(JSON.stringify(phone)).not.toContain('AAAA-BBBB-CCCC-DDDD');
+    expect(phone.actions?.map((action) => ('body' in action ? action.body : null))).toEqual(['AAAA-BBBB-CCCC-DDDD APPROVE', 'AAAA-BBBB-CCCC-DDDD DECLINE', 'AAAA-BBBB-CCCC-DDDD STOP']);
     expect(ntfyMessage(message).actions).toBeUndefined();
+    // Answers from ntfy are off, and the phone can open Codoptic: one link there, and nothing that posts an answer.
+    expect(ntfyMessage({ ...message, open: 'https://mac.test/phone?run=r1' }).actions).toEqual([{ action: 'view', label: 'Open to answer', url: 'https://mac.test/phone?run=r1', clear: true }]);
     expect(mailMessage(message).html).not.toContain('mailto:');
   });
 
@@ -205,7 +206,7 @@ describe('sending', () => {
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60));
   const on = AlertSettingsSchema.parse({ delaySeconds: 0, email: { enabled: true, to: 'me@example.com' }, ntfy: { enabled: true, topic: 'a-topic-of-at-least-24-letters' } });
 
-  it('sends a request by email, and to the phone with no code in it', async () => {
+  it('sends a request by email and to the phone with one code, so the first answer counts', async () => {
     await saveAlertSettings(on);
     startAlerts();
     park();
@@ -214,9 +215,9 @@ describe('sending', () => {
     const [code] = openReplyCodes();
     expect(openReplyCodes()).toHaveLength(1);
     expect(sent.mail[0]!.subject).toContain(code);
-    // The phone never holds the code: an ntfy message can be read by anyone who knows its topic.
-    expect(JSON.stringify(sent.ntfy[0])).not.toContain(code);
-    expect(sent.ntfy[0]!.actions?.some((action) => 'body' in action)).toBeFalsy();
+    expect(sent.ntfy[0]!.actions![0]).toMatchObject({ label: 'Approve', body: `${code} APPROVE` });
+    expect(sent.ntfy[0]!.actions!.map((action) => action.label)).toEqual(['Approve', 'Decline', 'Stop']);
+    expect(sent.ntfy[0]!.message).toContain('For Other, tap this message and write.');
     expect((sent.mail[0] as unknown as { html: string }).html).toMatch(/Approve<[\s\S]*Decline<[\s\S]*Stop<[\s\S]*>Other</);
     expect(sent.ntfy[0]!.message).toContain('rm -rf build');
     expect(sent.mac).toEqual(['Codoptic needs you']);

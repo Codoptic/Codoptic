@@ -47,6 +47,7 @@ const NTFY_BYTES = 3_800;
 const NTFY_DETAIL_CHARS = 1_200;
 const EMAIL_DETAIL_CHARS = 6_000;
 /** ntfy shows at most three buttons. */
+const NTFY_BUTTONS = 3;
 
 const titleOf = ({ headline, project }: Pick<AlertMessage, 'headline' | 'project'>) => (/[?!.]$/.test(headline) ? `${headline} (${project})` : `${headline}: ${project}`);
 
@@ -75,16 +76,12 @@ export interface NtfyMessage {
   priority: number;
   tags: string[];
   click?: string;
-  /** Only links that open Codoptic. A button that posts an answer would hand the answer to the ntfy server, so none is sent. */
-  actions?: Array<{ action: 'view'; label: string; url: string; clear: true }>;
+  actions?: Array<{ action: 'http'; label: string; url: string; method: 'POST'; body: string; clear: true } | { action: 'view'; label: string; url: string; clear: true }>;
 }
 
-/**
- * The phone notification. It never carries an answer: an ntfy message passes through the ntfy server, and anyone who knows
- * the topic can read it. A question gets one link to open it in Codoptic, where the phone's own sign-in applies, and only
- * when Codoptic can be reached from the phone.
- */
-export function ntfyMessage(message: AlertMessage): NtfyMessage {
+/** The phone notification. `replyTo` is where its buttons post; without a code it only tells. */
+export function ntfyMessage(message: AlertMessage, reply?: { code: string; url: string }): NtfyMessage {
+  const buttons = message.choices.slice(0, NTFY_BUTTONS);
   // Numbered when the buttons cannot say it all: a cut label, a description, or more answers than buttons.
   const list = message.choices.some((choice) => /^\d+$/.test(choice.say)) ? message.choices.map((choice) => `${choice.say}. ${choice.label}${choice.suggested ? ' (suggested)' : ''}${choice.description ? `: ${choice.description}` : ''}`) : [];
   // A diagram has no place on a phone notification: its words say where to see it.
@@ -94,9 +91,9 @@ export function ntfyMessage(message: AlertMessage): NtfyMessage {
     body ?? phoneText(message.task),
     message.detail && clip(message.detail, NTFY_DETAIL_CHARS),
     list.join('\n'),
-    message.ownWords && message.open && `${message.ownWords} Open it in Codoptic to write your own answer.`,
+    reply && message.ownWords && `${message.ownWords} For Other, tap this message and write.`,
     message.otherwise,
-    message.urgent && !message.open && 'Answer in Codoptic on your Mac.',
+    !reply && message.urgent && 'Answer in Codoptic on your Mac.',
   ].filter(Boolean).join('\n\n');
   return {
     title: redactSecretText(titleOf(message)).slice(0, 120),
@@ -104,13 +101,19 @@ export function ntfyMessage(message: AlertMessage): NtfyMessage {
     message: clipBytes(redactSecretText([text, message.body ? `About: ${brief(phoneText(message.task))}` : ''].filter(Boolean).join('\n\n')), NTFY_BYTES),
     priority: message.urgent ? 4 : 3,
     tags: [message.urgent ? 'raised_hand' : 'white_check_mark'],
-    // The run itself when a phone is paired, with the whole story in view. A question gets the one link that says what to do.
-    ...(message.open
+    ...(reply
       ? {
-          click: message.open,
-          ...(message.choices.length ? { actions: [{ action: 'view' as const, label: 'Open to answer', url: message.open, clear: true as const }] } : {}),
+          // The run itself when a phone is paired: words can be written there too, with the whole story in view.
+          click: message.open ?? reply.url,
+          actions: buttons.map((choice) => ({ action: 'http' as const, label: redactSecretText(choice.label).slice(0, 40), url: reply.url, method: 'POST' as const, body: `${reply.code} ${choice.say}`, clear: true as const })),
         }
-      : {}),
+      : message.open
+        ? {
+            click: message.open,
+            // Answers from ntfy are off: one link opens the question where the phone's own sign-in applies.
+            ...(message.choices.length ? { actions: [{ action: 'view' as const, label: 'Open to answer', url: message.open, clear: true as const }] } : {}),
+          }
+        : {}),
   };
 }
 
