@@ -1,0 +1,80 @@
+/** Rules about where things are drawn: words cut off, things outside the frame, and boxes that cover each other. */
+import type { Finding } from '../types';
+import { MEDIA_TAGS, TEXT_TAGS, fault, label, measuredVisits, round, textOf, type Ctx, type Visit, type Box } from './context';
+
+const TOLERANCE = 1;
+
+/** Text whose words need more room than its box: the box is smaller than its scrolling content. */
+export function overflow(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      if (!textOf(visit.el)) continue;
+      if (box.scrollW > box.w + TOLERANCE) {
+        out.push(fault(board, 'overflow', `${label(visit.el)} is cut off sideways: its words need ${round(box.scrollW)} px and the box is ${round(box.w)} px wide.`, visit.el.id));
+      } else if (!board.fluid && box.scrollH > box.h + TOLERANCE) {
+        out.push(fault(board, 'overflow', `${label(visit.el)} is cut off at the bottom: its words need ${round(box.scrollH)} px and the box is ${round(box.h)} px high.`, visit.el.id));
+      }
+    }
+  }
+  return out;
+}
+
+/** Anything drawn past the edge of its board. A fluid board may grow downwards, so only its sides count. */
+export function outside(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  for (const board of ctx.boards) {
+    for (const { visit, box } of measuredVisits(ctx, board)) {
+      if (visit.el === board.root) continue;
+      const problem = edgeProblem(box, board.w, board.fluid ? undefined : board.h);
+      if (problem) out.push(fault(board, 'outside', `${label(visit.el)} sits outside ${board.name}: ${problem}.`, visit.el.id));
+    }
+  }
+  return out;
+}
+
+function edgeProblem(box: Box, boardW: number, boardH: number | undefined): string | undefined {
+  if (box.x < -TOLERANCE) return `its left edge is at ${round(box.x)} px`;
+  if (box.y < -TOLERANCE) return `its top edge is at ${round(box.y)} px`;
+  if (box.x + box.w > boardW + TOLERANCE) return `its right edge is at ${round(box.x + box.w)} px on a ${round(boardW)} px board`;
+  if (boardH !== undefined && box.y + box.h > boardH + TOLERANCE) return `its bottom edge is at ${round(box.y + box.h)} px on a ${round(boardH)} px board`;
+  return undefined;
+}
+
+/** Two words, or a word and a picture, that cover each other by more than a sliver. Nested elements and declared layers are left out. */
+export function overlap(ctx: Ctx): Finding[] {
+  const out: Finding[] = [];
+  const minShare = 0.15;
+  for (const board of ctx.boards) {
+    const candidates = measuredVisits(ctx, board).filter(({ visit, box }) => isOverlapCandidate(visit) && !box.behind);
+    candidates.forEach((a, i) => {
+      for (const b of candidates.slice(i + 1)) {
+        if (related(a.visit, b.visit)) continue;
+        const share = overlapShare(a.box, b.box);
+        if (share >= minShare) {
+          out.push(fault(board, 'overlap', `${label(a.visit.el)} and ${label(b.visit.el)} overlap by ${Math.round(share * 100)}% of the smaller one.`, a.visit.el.id));
+        }
+      }
+    });
+  }
+  return out;
+}
+
+function isOverlapCandidate(visit: Visit): boolean {
+  const el = visit.el;
+  if (MEDIA_TAGS.has(el.tag)) return true;
+  return TEXT_TAGS.has(el.tag) && textOf(el).length > 0;
+}
+
+function related(a: Visit, b: Visit): boolean {
+  return a.ancestors.includes(b.el) || b.ancestors.includes(a.el);
+}
+
+/** Share of the smaller box that the two boxes have in common, 0 to 1. */
+export function overlapShare(a: Box, b: Box): number {
+  const ix = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const iy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (ix <= 0 || iy <= 0) return 0;
+  const smaller = Math.min(a.w * a.h, b.w * b.h);
+  return smaller > 0 ? (ix * iy) / smaller : 0;
+}
