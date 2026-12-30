@@ -3,7 +3,7 @@
  * entry and the rest as one JSON file written atomically. Writes to one Tic happen in turn.
  */
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
@@ -146,6 +146,36 @@ export function addToEntry(id: string, entryId: string, words: string): Promise<
     await writeFileAtomic(file, entries.map((entry) => `${JSON.stringify(entry)}\n`).join(''), 0o600);
     changed(id);
   });
+}
+
+/** The most made files the record keeps; an older one is forgotten and reads back as the person's own. */
+const MADE_FILES_MAX = 500;
+
+async function digestOf(file: string): Promise<string | null> {
+  try {
+    return createHash('sha256').update(await readFile(file)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/** Records that Tic wrote this file in a conversation: the file keeps that conversation's mark, with a hash of what was written. */
+export async function markMadeFile(id: string, file: string, mark: { private: boolean }): Promise<void> {
+  const hash = await digestOf(file);
+  if (!hash) return;
+  await updateState(id, (state) => {
+    const kept = new Map(Object.entries(state.madeFiles ?? {}));
+    kept.delete(file);
+    kept.set(file, { private: mark.private === true, hash });
+    state.madeFiles = Object.fromEntries([...kept].slice(-MADE_FILES_MAX));
+  });
+}
+
+/** The mark of a file Tic wrote, or null when Tic did not write it, or the person has changed it since. */
+export async function madeFileMark(id: string, file: string): Promise<{ private: boolean } | null> {
+  const kept = (await readState(id)).madeFiles?.[file];
+  if (!kept) return null;
+  return (await digestOf(file)) === kept.hash ? { private: kept.private } : null;
 }
 
 export function setEntryDigest(id: string, entryId: string, digest: NonNullable<Entry['digest']>): Promise<void> {

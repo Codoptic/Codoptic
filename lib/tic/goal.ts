@@ -281,15 +281,19 @@ export function goalOutcomeWords(state: GoalState): string {
   return `Could not finish: ${state.failure ?? 'Tic could not finish.'}`;
 }
 
+const NUMBER_WORDS = new Set('one two three four five six seven eight nine ten eleven twelve twenty thirty forty fifty hundred thousand many some several few'.split(' '));
+
 const NAME_SKIP = new Set(('a an the and or of in on for to with that which each its it back read grow grows you your yours have has had been be is are was were '
   + 'make making made makes called named file folder numbered different every all do does write written writes lists lines line one its then so as at by from into '
   + 'please keep working until say says').split(' '));
 
 /** A short name for a goal from the words of its finish line: the first three words that carry the subject, with the first capital. */
 export function goalName(condition: string): string {
-  const words = condition.replace(/^keep working until\s+/iu, '').split(/[\s,;:()"“”]+/u).map((word) => word.replace(/[.?!]+$/u, ''))
-    .filter((word) => word && !NAME_SKIP.has(word.toLowerCase()) && !/^\d+$/u.test(word));
-  const picked = words.slice(0, 3).join(' ');
+  const all = condition.replace(/^keep working until\s+/iu, '').split(/[\s,;:()"“”]+/u).map((word) => word.replace(/[.?!]+$/u, ''))
+    .filter((word) => word && !NAME_SKIP.has(word.toLowerCase()) && !NUMBER_WORDS.has(word.toLowerCase()) && !/^\d+$/u.test(word));
+  // A file name is the subject only when the sentence has no other words for it.
+  const subject = all.filter((word) => !/[./\\]/u.test(word));
+  const picked = (subject.length ? subject : all).slice(0, 3).join(' ');
   return picked ? picked[0]!.toUpperCase() + picked.slice(1) : 'Goal';
 }
 

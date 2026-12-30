@@ -237,6 +237,8 @@ export interface HandOut {
 }
 
 export interface TicState {
+  /** Files Tic wrote, by path: the mark of the conversation it was written in, and a hash of the file as written. */
+  madeFiles?: Record<string, { private: boolean; hash: string }>;
   memory: MemoryItem[];
   tasks: Task[];
   rules: StandingRule[];
