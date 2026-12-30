@@ -403,9 +403,22 @@ async function pace(deps: SlackDeps, ticId: string, channel: string): Promise<bo
 /** What became of one post: its timestamp, refused by Slack, or not sent at all because Slack was switched off in the meantime. */
 type Posted = { kind: 'sent'; ts?: string } | { kind: 'failed' } | { kind: 'gated' };
 
+/** Errors that a plain resend would not fix: a slow-down (paced, not retried here) and a token that is missing or refused. */
+const NO_PLAIN_RESEND = new Set(['ratelimited', 'not_authed', 'invalid_auth', 'token_revoked', 'token_expired', 'account_inactive', 'missing_token']);
+
+/**
+ * A message with blocks that Slack does not take (for any reason but a slow-down or a missing token) is sent once more with the
+ * same text and no blocks, so its words still arrive. The text is the plain form, so nothing is lost.
+ */
+async function withPlainFallback(attempt: (withBlocks: boolean) => Promise<ApiReply | null>, hasBlocks: boolean): Promise<ApiReply | null> {
+  const first = await attempt(hasBlocks);
+  if (!hasBlocks || first?.ok || (first && NO_PLAIN_RESEND.has(first.error))) return first;
+  return attempt(false);
+}
+
 async function postOutcome(deps: SlackDeps, token: string, ticId: string, channel: string, text: string, extra: { thread_ts?: string; blocks?: unknown[] } = {}): Promise<Posted> {
   if (!(await pace(deps, ticId, channel))) return { kind: 'gated' };
-  const reply = await callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null);
+  const reply = await withPlainFallback((withBlocks) => callWithRetry(deps, token, 'chat.postMessage', { channel, text, ...(extra.thread_ts ? { thread_ts: extra.thread_ts } : {}), ...(withBlocks && extra.blocks ? { blocks: extra.blocks } : {}), unfurl_links: false, unfurl_media: false }).catch(() => null), !!extra.blocks);
   return reply?.ok ? { kind: 'sent', ts: asText(reply.data.ts) } : { kind: 'failed' };
 }
 
@@ -416,7 +429,7 @@ async function post(deps: SlackDeps, token: string, ticId: string, channel: stri
 
 async function update(deps: SlackDeps, token: string, ticId: string, channel: string, ts: string, text: string, blocks?: unknown[]): Promise<boolean> {
   if (!(await pace(deps, ticId, channel))) return false;
-  const reply = await callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(blocks ? { blocks } : {}) }).catch(() => null);
+  const reply = await withPlainFallback((withBlocks) => callWithRetry(deps, token, 'chat.update', { channel, ts, text, ...(withBlocks && blocks ? { blocks } : {}) }).catch(() => null), !!blocks);
   return !!reply?.ok;
 }
 

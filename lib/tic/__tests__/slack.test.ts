@@ -57,6 +57,8 @@ class FakeSlack {
   rateLimits = new Map<string, number>();
   /** A message whose text holds one of these words is refused with the error given, every time. */
   refuseText = new Map<string, string>();
+  /** When set, any post or update that carries blocks is refused with this error, whatever its words. */
+  refuseBlocks: string | null = null;
   messages: Array<{ channel: string; ts: string; text: string; thread_ts?: string; blocks?: unknown[] }> = [];
   private http!: Server;
   private socket: Duplex | null = null;
@@ -156,6 +158,7 @@ class FakeSlack {
     if (method === 'chat.postMessage') {
       const refused = [...this.refuseText].find(([words]) => String(body.text).includes(words));
       if (refused) return reply({ ok: false, error: refused[1] });
+      if (this.refuseBlocks && body.blocks) return reply({ ok: false, error: this.refuseBlocks });
       const ts = `${this.clock++}.000100`;
       this.messages.push({ channel: body.channel, ts, text: body.text, thread_ts: body.thread_ts, blocks: body.blocks });
       return reply({ ok: true, channel: body.channel, ts });
@@ -163,6 +166,7 @@ class FakeSlack {
     if (method === 'chat.update') {
       const found = this.messages.find((item) => item.ts === body.ts && item.channel === body.channel);
       if (!found) return reply({ ok: false, error: 'message_not_found' });
+      if (this.refuseBlocks && body.blocks) return reply({ ok: false, error: this.refuseBlocks });
       found.text = body.text;
       if (body.blocks) found.blocks = body.blocks;
       return reply({ ok: true, channel: body.channel, ts: body.ts });
@@ -572,6 +576,25 @@ describe('tables in Slack replies', () => {
       { type: 'table', rows: [[{ type: 'raw_text', text: 'Item' }, { type: 'raw_text', text: 'Qty' }], [{ type: 'raw_text', text: 'Pens' }, { type: 'raw_text', text: '3' }]] },
     ]);
     expect(String(sent.body.text)).toContain('Pens');
+  });
+});
+
+describe('a table block that Slack refuses', () => {
+  it('sends the same text once more without blocks, so the words are not lost', async () => {
+    const { deps, replyFor } = makeDeps();
+    await pairOwner();
+    server.refuseBlocks = 'invalid_blocks';
+    replyFor.current = { id: 'e1', at: 1, role: 'tic', text: 'Here are the orders.\n\n| Item | Qty |\n|---|---|\n| Pens | 3 |' };
+    connect(deps);
+    await until(() => server.connected);
+    server.send(messageEvent({ text: 'orders please' }));
+    await until(() => posted(DM).some((item) => item.text.includes('Pens')));
+    const sent = posted(DM).find((item) => item.text.includes('Pens'))!;
+    expect(sent.blocks).toBeUndefined();
+    expect(sent.text).toContain('Here are the orders.');
+    // The first try carried the blocks, and Slack refused them: the reply is the plain resend.
+    expect([...server.ofMethod('chat.postMessage'), ...server.ofMethod('chat.update')].some((call) => Array.isArray(call.body.blocks))).toBe(true);
+    server.refuseBlocks = null;
   });
 });
 
