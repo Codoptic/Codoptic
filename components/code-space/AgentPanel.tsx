@@ -99,6 +99,7 @@ import { useRegisterPaletteCommands } from '@/components/command-palette/Command
 import { BranchBanner } from './BranchBanner';
 import { getProviderDefaultModel } from '@/lib/agent/utils/provider-models';
 import { PictureProgress } from '@/components/media/PictureProgress';
+import type { JobView } from '@/lib/media/jobView';
 
 /** Built in, so it is offered in every project. The server reads it from the message (goalStore.ts). */
 const GOAL_COMMAND: SlashCommand = { name: 'goal', description: 'Keep working until a separate check says this is true', argumentHint: '<finish condition>', origin: 'app' };
@@ -420,11 +421,15 @@ export function ToolGroup({
   onOpenFile,
   onUndo,
   rootPath,
+  onPictureChange,
+  onPictureUse,
 }: {
   item: Extract<AgentTimelineItem, { kind: 'tool_group' }>;
   rootPath?: string;
   onOpenFile?: (filePath: string) => void;
   onUndo?: (token: string) => Promise<string | null>;
+  onPictureChange?: (job: JobView, file: File) => void;
+  onPictureUse?: (job: JobView, file: File) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [openCall, setOpenCall] = useState<string | null>(null);
@@ -500,7 +505,7 @@ export function ToolGroup({
                     </button>
                   ) : null}
                 </div>
-                {call.jobId ? <div className="mt-1"><PictureProgress jobId={call.jobId} /></div> : null}
+                {call.jobId ? <div className="mt-1"><PictureProgress jobId={call.jobId} onChangeIt={onPictureChange} onUse={onPictureUse} /></div> : null}
                 {call.picturePath && rootPath ? (
                   <figure className="mt-1 overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
                     {/* The picture is read from the project through the assets route; the file is never run. */}
@@ -679,6 +684,15 @@ export function AgentPanel({
   /** Dropped or pasted files: pictures are shrunk and previewed, the rest go as they are. */
   const pictureDraft = usePictureDraft();
   const pictures = pictureDraft;
+  /** Change it: the words go back into the message box, with the picture attached. What was typed stays. */
+  const changeWithPicture = (job: JobView, file: File) => {
+    messageBox.current?.insertText(job.prompt);
+    void pictures.add([file]);
+  };
+  /** Use it: the picture is attached to the message box. */
+  const usePicture = (_job: JobView, file: File) => {
+    void pictures.add([file]);
+  };
   const attach = (files: File[]) => {
     const images = files.filter(isPictureFile);
     const others = files.filter((file) => !isPictureFile(file));
@@ -1340,7 +1354,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'tool_group') {
-      return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} />;
+      return <ToolGroup key={item.id} item={item} rootPath={projectRootPath} onOpenFile={onOpenDiffFile} onUndo={(token) => undoProjectMemoryChange(projectRootPath ?? '', token)} onPictureChange={changeWithPicture} onPictureUse={usePicture} />;
     }
 
     if (item.kind === 'run_details') {
