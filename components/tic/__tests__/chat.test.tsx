@@ -178,7 +178,7 @@ describe('sending', () => {
     await render();
     await act(async () => { typeInBox(box(), 'Also check the bus'); });
     await submit();
-    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Also check the bus' });
+    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Also check the bus', clientId: expect.stringMatching(/^pending-/) });
     expect(wordsIn(box())).toBe('');
   });
 
@@ -219,7 +219,7 @@ describe('sending', () => {
     ] });
     await render();
     await act(async () => { button('Try again')!.click(); });
-    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'What is due?' });
+    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'What is due?', clientId: expect.stringMatching(/^pending-/) });
   });
 
   it('keeps an unsent draft for each Tic', async () => {
@@ -257,7 +257,7 @@ describe('the thread', () => {
     expect(button('Monday')).toBeTruthy();
     expect(button('or type your own')).toBeTruthy();
     await act(async () => { button('Friday')!.click(); });
-    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Friday' });
+    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Friday', clientId: expect.stringMatching(/^pending-/) });
   });
 
   it('sends several ticked choices together', async () => {
@@ -267,7 +267,7 @@ describe('the thread', () => {
     await act(async () => { button('Bread')!.click(); });
     await act(async () => { button('Eggs')!.click(); });
     await act(async () => { button('Send choices')!.click(); });
-    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Bread, Eggs' });
+    expect(posts()[0]?.body).toEqual({ do: 'say', tic: 'tic_1', text: 'Bread, Eggs', clientId: expect.stringMatching(/^pending-/) });
   });
 
   it('gets rid of choices once the person has answered', async () => {

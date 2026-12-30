@@ -211,8 +211,8 @@ describe('conversations', () => {
     expect(view.entries.map((entry) => entry.text)).toEqual(['Started a new conversation.', 'What is on today?', 'Nothing much.']);
     expect(view.conversations).toEqual([{ id: first.id, title: 'Plan my trip to Perth in March, with a budget of two thousand dollars and a list of places to see'.slice(0, 60), at: expect.any(Number), count: 2 }]);
     const past = await ticConversation(tic.id, first.id);
-    expect(past.entries.map((entry) => entry.text)).toEqual(['Plan my trip to Perth in March, with a budget of two thousand dollars and a list of places to see', 'Here is a start.']);
-    expect(await ticConversation(tic.id, 'nope')).toEqual({ entries: [] });
+    expect('entries' in past ? past.entries.map((entry) => entry.text) : []).toEqual(['Plan my trip to Perth in March, with a budget of two thousand dollars and a list of places to see', 'Here is a start.']);
+    expect(await ticConversation(tic.id, 'nope')).toEqual({ gone: true });
   });
 });
 

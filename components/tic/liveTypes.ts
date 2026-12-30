@@ -28,6 +28,8 @@ export interface Queued {
   text: string;
   at: number;
   via: Via;
+  /** The screen's id for the message it sent. */
+  clientId?: string;
   /** Sent by Change direction: it runs next. */
   redirect?: boolean;
 }

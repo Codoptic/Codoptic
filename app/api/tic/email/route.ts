@@ -4,6 +4,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { SecretKeychain } from '@/lib/code-space/runtime/mcp/keychain';
 import { EmailSetupSchema, emailStatus, OwnersSchema, removeEmail, saveEmail, saveOwners, startEmail } from '@/lib/tic/channels/email';
 import { firstTic } from '@/lib/tic/store';
+import { plainWords } from '@/lib/tic/plainWords';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +40,6 @@ export async function POST(req: Request) {
     await removeEmail(ticId);
     return Response.json({ ok: true });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : 'Tic’s mailbox could not be set up.' }, { status: 409 });
+    return Response.json({ error: plainWords(error instanceof Error ? error.message : undefined, 'Tic’s mailbox could not be set up. Try again.') }, { status: 409 });
   }
 }

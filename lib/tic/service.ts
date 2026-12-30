@@ -39,6 +39,7 @@ import { shared } from './shared';
 import { draftSkill, listSkills, skillRef, withSaveMarks } from './skills';
 import { draftFromRecording, recordingOf, type RecordingView } from './skillRecording';
 import type { Skill, ViewEntry } from './skillFacts';
+import { plainWords } from './plainWords';
 
 export { busy };
 export type { LiveSnapshot };
@@ -189,7 +190,7 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
       await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
     } else {
       outcome = 'failed';
-      const why = error instanceof NoLocalModel ? error.message : `I couldn't finish that: ${error instanceof Error ? error.message : 'something went wrong'}`;
+      const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
       await appendEntry(ticId, { role: 'note', text: why, failed: true });
     }
     return null;
@@ -339,7 +340,7 @@ async function drain(ticId: string): Promise<void> {
     }
     const prepared = await deps(ticId);
     // A queued message with files keeps their flags: it was written with them, and the queue does not hold them.
-    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}) }, prepared, signal));
+    await turn(ticId, next.via, (signal) => runTic(ticId, { text: next.text, via: next.via, ...attachedFacts(next.text), ...(next.skill ? { skill: next.skill } : {}), ...(next.interrupted ? { interrupted: next.interrupted } : {}), ...(next.clientId ? { clientId: next.clientId } : {}) }, prepared, signal));
     await learnLater(ticId);
   }
 }
@@ -350,7 +351,7 @@ function afterTurn(ticId: string): void {
 }
 
 /** Takes a message. Sent while Tic is busy, it waits in the queue and runs when the turn ends. */
-export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string): Promise<{ queued: boolean }> {
+export async function say(ticId: string, message: string, via: Via, skillId?: string, interrupted?: string, clientId?: string): Promise<{ queued: boolean }> {
   // A chosen how-to is read now, so a message waiting in the queue carries the steps it was sent with.
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const typed = message.trim().slice(0, TIC_MESSAGE_CHARS);
@@ -361,14 +362,14 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
     await updateState(ticId, (state) => {
       const queue = state.queue ?? [];
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}) }];
+      state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }];
     });
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);
     return { queued: true };
   }
   void inSlot(ticId, async () => {
-    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}) }, await deps(ticId), signal));
+    await turn(ticId, via, async (signal) => runTic(ticId, { text: words, via, ...attachedFacts(words), ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }, await deps(ticId), signal));
     afterTurn(ticId);
     await learnLater(ticId);
   }).catch(() => undefined);
@@ -379,16 +380,16 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
  * Change direction: stops the run that is going and makes this message the next to run, ahead of anything queued. Stop
  * stays as it was. With nothing running, the message simply runs now.
  */
-export async function redirect(ticId: string, message: string, via: Via, skillId?: string): Promise<{ queued: boolean }> {
+export async function redirect(ticId: string, message: string, via: Via, skillId?: string, clientId?: string): Promise<{ queued: boolean }> {
   const chosen = skillId ? await skillRef(ticId, skillId) : undefined;
   const words = message.trim().slice(0, TIC_MESSAGE_CHARS) || (chosen ? `Use “${chosen.name}”.` : '');
   if (!words) throw new Error('Say something first.');
   if ((await readSettings(ticId)).paused) throw new Error(PAUSED_ANSWER);
-  if (!busy(ticId)) return say(ticId, words, via, skillId);
+  if (!busy(ticId)) return say(ticId, words, via, skillId, undefined, clientId);
   await updateState(ticId, (state) => {
     const queue = state.queue ?? [];
     if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
-    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}) }, ...queue];
+    state.queue = [{ id: newId('q'), text: words, at: Date.now(), via, redirect: true, ...(chosen ? { skill: chosen } : {}), ...(clientId ? { clientId } : {}) }, ...queue];
   });
   stopTurn(ticId, { redirect: true });
   // The turn may have ended while this was being saved, with nothing left to run it.
@@ -423,13 +424,13 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
   });
 }
 
-export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via): Promise<{ ok: boolean; why?: string }> {
+export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via, only?: string[]): Promise<{ ok: boolean; why?: string }> {
   if ((await readSettings(ticId)).paused) return { ok: false, why: PAUSED_ANSWER };
   return inSlot(ticId, async () => {
     // An approved hand-off keeps the chain it was asked in: its loop and hop limits still hold.
     const chain = (await readState(ticId)).approvals.find((item) => item.id === approvalId)?.chain;
     const base = await deps(ticId);
-    const result = await turn(ticId, via, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via }, chain ? { ...base, handoff: handoffFor(ticId, chain) } : base, signal));
+    const result = await turn(ticId, via, async (signal) => answerApproval(ticId, approvalId, yes, { remember, via, ...(only ? { only } : {}) }, chain ? { ...base, handoff: handoffFor(ticId, chain) } : base, signal));
     afterTurn(ticId);
     if (!result) return { ok: false, why: 'It could not be done.' };
     return result.ok ? { ok: true } : { ok: false, why: result.why };
@@ -621,12 +622,15 @@ export const draftHowTo = async (ticId: string, entryId: string, signal?: AbortS
 /** The steps the person checked, drafted into a how-to; the model is the one this Tic's settings choose. */
 export const draftRecordedHowTo = async (ticId: string, lines: unknown, signal?: AbortSignal) => draftFromRecording(ticId, lines, modelFor(await readSettings(ticId)), signal);
 
-/** One earlier conversation, read only, by the id the list gave. Empty when there is no such conversation. */
-export async function ticConversation(wanted: string | undefined, conversationId: string): Promise<{ entries: Entry[] }> {
+/**
+ * One earlier conversation, read only, by the id the list gave. `gone` when this Tic has no such conversation: it was
+ * removed, it belongs to another Tic, or it is a private chat, which can not be opened from history.
+ */
+export async function ticConversation(wanted: string | undefined, conversationId: string): Promise<{ entries: Entry[] } | { gone: true }> {
   const first = await firstTic();
   const tic = (await listTics()).find((item) => item.id === wanted) ?? first;
   const entries = conversationEntries(await readThread(tic.id), conversationId);
-  return { entries: entries ?? [] };
+  return entries ? { entries } : { gone: true };
 }
 
 export async function changeSettings(ticId: string, change: TicSettingsChange): Promise<TicSettings> {

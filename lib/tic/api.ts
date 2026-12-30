@@ -16,6 +16,7 @@ import { forgetLearned, keepLearned } from './learn';
 import { offerUndo, undoMemory } from './memoryUndo';
 import { dropHandsTo } from './service';
 import type { SkillWordsShape } from './skillFacts';
+import { plainWords } from './plainWords';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
@@ -23,14 +24,16 @@ const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
 export const TicActionSchema = z.discriminatedUnion('do', [
   // Words may be empty when files come with them: the message is then only the files.
   // A saved how-to may be chosen for the message; with it, the words may be empty.
-  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), heard: z.string().trim().max(20_000).optional() }).strict(),
+  // clientId: the screen's own id for the message, shown until the server's data holds it.
+  z.object({ do: z.literal('say'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), heard: z.string().trim().max(20_000).optional(), clientId: id.optional() }).strict(),
   // Change direction: stops the run and makes these words the next to run, ahead of anything queued.
-  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional() }).strict(),
+  z.object({ do: z.literal('redirect'), tic: id, text: z.string().trim().max(20_000), attachments: z.array(AttachmentRefSchema).max(TIC_FILES_MAX).optional(), skill: id.optional(), clientId: id.optional() }).strict(),
   z.object({ do: z.literal('stop'), tic: id }).strict(),
   z.object({ do: z.literal('unqueue'), tic: id, id }).strict(),
   // A private chat: nothing learned or remembered from it, and it is left out of history and search.
   z.object({ do: z.literal('fresh'), tic: id, private: z.boolean().optional() }).strict(),
-  z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional() }).strict(),
+  // Several recipients: the ones still ticked. Only people shown in the request may be picked; the server checks.
+  z.object({ do: z.literal('answer'), tic: id, approval: id, yes: z.boolean(), remember: z.boolean().optional(), only: z.array(z.string().trim().max(320)).max(50).optional() }).strict(),
   // A good or bad mark on one of Tic's replies (null clears it). The reason is the person's own words, for bad only.
   z.object({ do: z.literal('feedback'), tic: id, entry: id, rating: z.enum(['good', 'bad']).nullable(), reason: z.string().max(FEEDBACK_REASON_MAX).optional() }).strict(),
   // Who Tic talks to on Telegram or by mail, and the Google sign-in, are set only by their own pages on the Mac.
@@ -93,7 +96,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
         // Asked by the person to be watched: Tic offers the Start card and starts nothing itself.
         if (action.do === 'say' && asksToWatch(action.text)) { await offerRecording(action.tic, action.text, via); return { ok: true, queued: false }; }
         const composed = await composeMessage(action.tic, action.text, action.attachments ?? [], { via });
-        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill) : await say(action.tic, composed.text, via, action.skill, action.heard);
+        const sent = action.do === 'redirect' ? await redirect(action.tic, composed.text, via, action.skill, action.clientId) : await say(action.tic, composed.text, via, action.skill, action.heard, action.clientId);
         // The uploads are removed only once the message has gone in, so a refused send can be tried again.
         await discardStaged(action.tic, composed.used);
         return { ok: true, queued: sent.queued };
@@ -102,7 +105,7 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'unqueue': await unqueue(action.tic, action.id); return { ok: true };
       case 'fresh': await startFresh(action.tic, action.private === true); return { ok: true };
       case 'answer': {
-        const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via);
+        const done = await answer(action.tic, action.approval, action.yes, action.remember === true, via, action.only);
         return done.ok ? { ok: true } : { ok: false, error: done.why ?? 'It could not be done.' };
       }
       case 'feedback': return rateTic(action.tic, action.entry, action.rating, action.reason);
@@ -151,8 +154,8 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       }
     }
   } catch (error) {
-    if (error instanceof RecordingError) return { ok: false, error: error.message, code: error.code, ...(error.tabs ? { tabs: error.tabs } : {}) };
-    return { ok: false, error: error instanceof Error ? error.message : 'It could not be done.' };
+    if (error instanceof RecordingError) return { ok: false, error: plainWords(error.message, 'The tab could not be watched. Try again.'), code: error.code, ...(error.tabs ? { tabs: error.tabs } : {}) };
+    return { ok: false, error: plainWords(error instanceof Error ? error.message : undefined, 'That could not be done. Try again.') };
   }
 }
 

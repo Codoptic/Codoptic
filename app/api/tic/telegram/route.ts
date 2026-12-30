@@ -4,6 +4,7 @@ import { BODY_LIMITS, readJsonBody } from '@/lib/security/bodyLimit';
 import { removeTelegram, saveTelegramToken, startPairing, startTelegram, telegramStatus } from '@/lib/tic/channels/telegram';
 import { saveSettings } from '@/lib/tic/settings';
 import { firstTic } from '@/lib/tic/store';
+import { plainWords } from '@/lib/tic/plainWords';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -39,6 +40,6 @@ export async function POST(req: Request) {
     await removeTelegram(ticId);
     return Response.json({ ok: true });
   } catch (error) {
-    return Response.json({ error: error instanceof Error ? error.message : 'Telegram could not be set up.' }, { status: 409 });
+    return Response.json({ error: plainWords(error instanceof Error ? error.message : undefined, 'Telegram could not be set up. Try again.') }, { status: 409 });
   }
 }

@@ -35,7 +35,8 @@ export interface ConversationProps {
   now: number;
   greeting: string;
   face: { state: FaceState; colour: string; look: FaceLook };
-  onAnswer: (approval: Approval, yes: boolean, remember: boolean) => void;
+  /** `only` is set for a request with several recipients: the ones still ticked. */
+  onAnswer: (approval: Approval, yes: boolean, remember: boolean, only?: string[]) => void;
   onSuggest: (text: string) => void;
   onChoose: (text: string) => void;
   onOwnAnswer: () => void;
@@ -206,6 +207,12 @@ export function Conversation(props: ConversationProps) {
 function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approval; busy: boolean; disabled: boolean; onAnswer: ConversationProps['onAnswer'] }) {
   const lock = busy || disabled;
   const previewId = useId();
+  // A request to several people starts with all of them ticked. Only the ticked ones are sent to the server, which checks them.
+  const picks = approval.picks;
+  const [ticked, setTicked] = useState<string[]>(() => picks ?? []);
+  const chosen = picks?.filter((address) => ticked.includes(address));
+  const everyone = !chosen || chosen.length === picks!.length;
+  const toggle = (address: string) => setTicked((now) => (now.includes(address) ? now.filter((item) => item !== address) : [...now, address]));
   return (
     <section role="group" aria-labelledby={previewId} className="rounded-2xl border border-warn/60 bg-warn/10 p-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -214,11 +221,26 @@ function ApprovalCard({ approval, busy, disabled, onAnswer }: { approval: Approv
       </div>
       <p id={previewId} className="mt-2 whitespace-pre-wrap break-words text-[16px] leading-6 text-ink-100">{approval.preview}</p>
       <p className="mt-2 text-[15px] leading-6 text-ink-300"><span className="font-medium text-ink-200">Why: </span>{approval.why}</p>
+      {picks && (
+        <fieldset className="mt-3">
+          <legend className="text-[13px] font-medium leading-5 text-ink-300">Send to. Untick anyone to leave them out.</legend>
+          <ul className="mt-1 space-y-1">
+            {picks.map((address) => (
+              <li key={address}>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 text-[15px] leading-6 text-ink-100">
+                  <input type="checkbox" className="h-5 w-5 shrink-0 accent-accent" checked={ticked.includes(address)} disabled={lock} onChange={() => toggle(address)} />
+                  <span className="min-w-0 break-all">{address}</span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled} onClick={() => onAnswer(approval, true, false)}>{APPROVE_WORDS[approval.kind]}</Button>
+        <Button tone="good" filled icon={Check} className="min-h-11 flex-1 justify-center" busy={busy} disabled={disabled || chosen?.length === 0} onClick={() => onAnswer(approval, true, false, chosen)}>{APPROVE_WORDS[approval.kind]}</Button>
         <Button tone="stop" icon={X} className="min-h-11 flex-1 justify-center" disabled={lock} onClick={() => onAnswer(approval, false, false)}>Decline</Button>
         {approval.canRemember && (
-          <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock} onClick={() => onAnswer(approval, true, true)}>
+          <Button tone="go" className="min-h-11 w-full justify-center" disabled={lock || !everyone} onClick={() => onAnswer(approval, true, true, chosen)}>
             <span className="min-w-0 truncate">{approval.target ? `Always for ${approval.target}` : 'Always for this'}</span>
           </Button>
         )}

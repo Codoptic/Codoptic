@@ -46,6 +46,8 @@ export interface Incoming {
   skill?: SkillRef;
   /** What Tic had read aloud before the person spoke over it. The model is told how much was heard; the person sees nothing. */
   interrupted?: string;
+  /** The screen's id for this message, kept on the saved message. */
+  clientId?: string;
 }
 
 /** The note that says how much of Tic's last reply the person heard before they spoke over it. */
@@ -79,12 +81,15 @@ async function request(ticId: string, tool: TicTool, call: ToolCall, action: Too
   const now = deps.now?.() ?? Date.now();
   const digest = actionDigest(tool.spec.name, call.input);
   const away = via === 'routine' || via === 'checkin';
+  const to = call.input.to;
+  const recipients = Array.isArray(to) && to.length > 1 && to.every((item) => typeof item === 'string') ? (to as string[]) : undefined;
   const detail = await tool.detail?.(call.input).catch(() => undefined);
   const shown = detail ?? action.preview ?? `${tool.spec.name} ${JSON.stringify(call.input).slice(0, 600)}`;
   // Whatever a tool's own words leave out, every address in the request is shown.
   const unshown = addressesIn(call.input).filter((address) => !shown.toLowerCase().includes(address));
   const approval: Approval = {
     id: newId('a'), tool: tool.spec.name, kind: action.kind, input: call.input, target: action.target, digest, why: action.why ?? why, canRemember, seen: action.seen,
+    ...(recipients ? { picks: recipients } : {}),
     ...(deps.handoff ? { chain: deps.handoff.chain } : {}),
     preview: unshown.length ? `${shown}\nThe request also names: ${unshown.join(', ')}` : shown,
     createdAt: now, expiresAt: now + (away ? ROUTINE_APPROVAL_LASTS_MS : APPROVAL_LASTS_MS), status: 'waiting',
@@ -246,6 +251,7 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
     }
     await appendEntry(ticId, {
       role: incoming.untrusted ? 'note' : 'you', text: incoming.text, via: incoming.via,
+      ...(incoming.clientId ? { clientId: incoming.clientId } : {}),
       ...(incoming.untrusted ? { untrusted: true } : {}), ...(incoming.private ? { private: true } : {}),
     });
     if (incoming.skill) {
@@ -265,18 +271,40 @@ export function runTic(ticId: string, incoming: Incoming, deps: TicDeps, signal?
 export type Answer = { ok: true; reply: Entry | null } | { ok: false; why: string };
 
 /** The person's answer to one waiting request. Only the exact thing they were shown runs. */
-export function answerApproval(ticId: string, approvalId: string, yes: boolean, opts: { remember?: boolean; via: Via }, deps: TicDeps, signal?: AbortSignal): Promise<Answer> {
+export function answerApproval(ticId: string, approvalId: string, yes: boolean, opts: { remember?: boolean; via: Via; only?: string[] }, deps: TicDeps, signal?: AbortSignal): Promise<Answer> {
   return inTurn(`run:${ticId}`, async () => {
     const now = deps.now?.() ?? Date.now();
     await lapseApprovals(ticId, now);
     const claimed = await updateState(ticId, (state) => {
       const found = state.approvals.find((item) => item.id === approvalId);
       if (!found || found.status !== 'waiting') return found ? { gone: found.status } : null;
+      // Some recipients were unticked: only people shown may run, and the stored request is rewritten to exactly those.
+      let narrowed = false;
+      if (yes && opts.only) {
+        const shown = found.picks ?? [];
+        const wanted = [...new Set(opts.only)];
+        if (wanted.length === 0) return { refused: 'Pick at least one person.' };
+        if (!shown.length || !wanted.every((address) => shown.includes(address))) return { refused: 'Only the people shown can be picked. Ask Tic again.' };
+        narrowed = wanted.length < shown.length;
+        const tool = deps.tools.find((item) => item.spec.name === found.tool);
+        if (narrowed) {
+          if (!tool) return { refused: 'That request can no longer run.' };
+          const input = { ...found.input, to: wanted };
+          const described = tool.describe(input);
+          found.input = input;
+          found.digest = actionDigest(found.tool, input);
+          found.preview = described.preview ?? found.preview;
+          found.target = described.target ?? found.target;
+          found.picks = wanted;
+        }
+      }
       found.status = yes ? 'approved' : 'declined';
-      if (yes && opts.remember && found.canRemember && found.target) state.rules.push({ tool: found.tool, target: found.target, createdAt: now });
+      // A standing rule is never made for part of a list: it would reach the people left out.
+      if (yes && opts.remember && !narrowed && found.canRemember && found.target) state.rules.push({ tool: found.tool, target: found.target, createdAt: now });
       return { approval: { ...found } };
     });
     if (!claimed) return { ok: false, why: 'That request no longer exists.' };
+    if (claimed.refused) return { ok: false, why: claimed.refused };
     if (!claimed.approval) return { ok: false, why: claimed.gone === 'lapsed' ? 'That request lapsed. Ask Tic again.' : 'That request was already answered.' };
     const approval = claimed.approval;
     if (!yes) {
