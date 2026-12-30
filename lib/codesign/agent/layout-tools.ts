@@ -127,9 +127,9 @@ function withoutMissingPictures(d: Design, content: Record<string, unknown>): { 
 /** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
 export async function fillBoardTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
   // A picture layout with no picture in the design and none that can be made is drawn as its stand-in.
-  const stood = layoutWithoutPicture(text(input.layout), pictureAvailable(d.assets, !!port.makePicture));
+  let stood = layoutWithoutPicture(text(input.layout), pictureAvailable(d.assets, !!port.makePicture));
   const layoutId = stood.id;
-  const layout = findLayout(layoutId);
+  let layout = findLayout(layoutId);
   if (!layout) return err(`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`);
   // A board the design already has is changed with change_elements or switch_layout, never added again.
   const wanted = text(input.name) || layout.id;
@@ -141,7 +141,18 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   // A slot name the layout does not have is mapped to its one free slot, or left out with a note. Never refused for its name.
   const names = mapSlotNames(layout, input.content as Record<string, unknown>);
   const picked = withoutMissingPictures(d, names.content);
-  const content = picked.content;
+  let content = picked.content;
+  // A picture could be made, but none was: the board is drawn as its stand-in, never as an empty field where the picture goes.
+  const bare = layoutWithoutPicture(layout.id, layout.slots.some((slot) => slot.kind === 'picture' && content[slot.name] !== undefined));
+  const plain = bare.from ? findLayout(bare.id) : undefined;
+  if (plain) {
+    const moved = remapContent(content, layout, plain);
+    if (!moved.left.length) {
+      stood = bare;
+      content = moved.content;
+      layout = plain;
+    }
+  }
   const theme = themeFor(text(input.theme), d, layout.family);
   // A size named in the words ("LinkedIn banner") decides the size when the call gives none, if the layout comes in it.
   const named = text(input.size) || sizeFromWords(wanted);

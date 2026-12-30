@@ -6,7 +6,7 @@
  */
 import { el, colour, group, px, stack, token, words as roleWords } from '../build';
 import type { ChartData, Layout } from '../types';
-import { icon, placeholder, sparkline } from '../parts';
+import { icon, sparkline } from '../parts';
 import { fitSize } from '../parts-posters';
 import { bar, body, defineLayout, root } from './common';
 import type { DesignElement } from '../../types';
@@ -88,13 +88,24 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
     purpose: 'A full picture across the whole slide with the words on a calm band along the foot.',
     avoidWhen: 'There is no picture to show, or the words run past two lines.',
     slots: [
-      { kind: 'picture', name: 'picture', required: false, hint: 'The full-width picture. Give it alt text. Without one, a quiet pattern holds the place.' },
+      { kind: 'picture', name: 'picture', required: false, hint: 'The full-width picture. Give it alt text. Without one, the title sits on a field of colour.' },
       { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the band.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'The title on the band, up to 60 characters.', max: 60 },
       { kind: 'text', name: 'lead', required: false, hint: 'One line on the band, up to 120 characters.', max: 120 },
     ],
     build(c) {
-      const picture = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', c.size.w, Math.round(c.size.h * 0.6));
+      const picture = c.picture('picture', { id: 'picture', position: 'center 40%' });
+      if (!picture) {
+        // With no picture the title takes its place on a field of colour, so the top of the slide is never an empty pattern.
+        const on = colour('on-accent');
+        return root(c, [
+          region('field', { flex: '1 1 0', 'min-height': '0', background: colour('accent'), padding: px(M), 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', 'justify-content': c.has('kicker') ? 'space-between' : 'center', gap: px(28) }, [
+            c.text('kicker', 'label', { colour: on }),
+            c.text('title', 'title', { colour: on }),
+          ]),
+          c.has('lead') && region('band', { background: colour('surface'), padding: `${px(M * 0.6)} ${px(M)}`, 'box-sizing': 'border-box' }, [c.text('lead', 'lead')]),
+        ], { pad: 0, gap: 0, justify: 'flex-start' });
+      }
       const band = region('band', { background: colour('surface'), padding: `${px(M * 0.6)} ${px(M)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(12) }, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         c.text('title', 'heading'),
