@@ -423,7 +423,8 @@ export function Canvas(props: Props) {
               if (!b) return null;
               const offset = moving && sel.ids.includes(id) ? { x: moving.dx, y: moving.dy } : { x: 0, y: 0 };
               const grow = moving === null && active?.kind === 'resize' && active.id === id ? { w: live?.dw ?? 0, h: live?.dh ?? 0 } : { w: 0, h: 0 };
-              const at = worldToScreen(view, { x: shownBoard.x + b.x + offset.x, y: shownBoard.y + b.y + offset.y });
+              // The outline lives inside the board's own box, so it is placed from the board's corner, not from the page.
+              const at = { x: (b.x + offset.x) * view.zoom, y: (b.y + offset.y) * view.zoom };
               const handle = singleEl === id && !findElement(board.root, id)?.locked;
               return (
                 <div key={id} data-element={id} className="pointer-events-none absolute outline outline-1 outline-accent" style={{ left: at.x, top: at.y, width: (b.w + grow.w) * view.zoom, height: (b.h + grow.h) * view.zoom }}>

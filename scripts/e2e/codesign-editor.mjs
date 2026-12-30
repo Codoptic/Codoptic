@@ -72,6 +72,13 @@ await page.waitForTimeout(3000);
 let moved = el(await design(), 'card');
 check('drag: Alt-drag saves one move of the card', /translate\(/.test(moved?.style?.transform ?? ''), moved?.style?.transform ?? '');
 await page.screenshot({ path: join(shots, 'drag-1440-dark.png') });
+// The outline must sit exactly on the element after a move: compare it with the element's box in the frame.
+{
+  const outline = await page.locator('[data-element="card"]').boundingBox();
+  const real = await frame().locator('[data-cid="card"]').boundingBox();
+  const off = outline && real ? Math.max(Math.abs(outline.x - real.x), Math.abs(outline.y - real.y), Math.abs(outline.width - real.width), Math.abs(outline.height - real.height)) : 999;
+  check('outline: sits on the card after a move (within 2px)', off <= 2, `off by ${off.toFixed(1)}px`);
+}
 if (/translate\(/.test(moved?.style?.transform ?? '')) {
   await page.keyboard.press('Control+z');
   await page.waitForTimeout(4000);
