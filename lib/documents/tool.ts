@@ -33,7 +33,7 @@ export interface MakeDocumentOutcome {
 }
 
 export const MAKE_DOCUMENT_DESCRIPTION =
-  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
+  'Make or change a PowerPoint deck, Word report, Excel sheet or poster. action "create" writes a new file from `document`; "change" replaces one page (`page` number, `replacement`) of a file made earlier, by its name (with or without .docx); "check" tests `document` and writes nothing. action "read", "edit" and "convert" work on files the person has: read gives a Word, PowerPoint, Excel or PDF file’s text (`path`); edit applies `ops` and saves a copy; convert makes Word from .md, Excel from .csv, or PDF from Office files. A document has kind (deck, report, poster or sheet), title, theme (plain, editorial, night, field or signal), and either pages (each with title and blocks) or sheets. A report page shares the page before it unless the page sets newPage true, so set it on each page that should start a new page. Costs, dates, comparisons and lists of three or more facts go in a table block, not in a sentence, for example {"type": "table", "header": ["Item", "Cost"], "rows": [["Raised beds", "$7,200"]]}. Words go in a block\'s `text`. Block types: heading (text), text (text), bullets (items), table (header, rows), chart (kind bar, line or pie; categories; series with values), image (path to a PNG or JPEG, alt), quote (text, by), stat (value, label). A sheet has columns (a list of headers) and rows (lists of cells); a formula is written like SUM(B2:B4), without an equals sign. After create or change the pages are looked at: if the reply names a page, fix that page with action "change". Do not make the file again to fix a page.';
 
 export const MAKE_DOCUMENT_SPEC = {
   name: 'make_document',
@@ -179,10 +179,10 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     const valid = validateDocument(forgiveDocument(documentFromCall(input)));
     if (!valid.ok) return fail(`The document needs fixing: ${valid.errors.join('; ')}`);
     const report = checkDocument(valid.document);
-    const notes = report.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title').map((f) => `${f.where}: ${f.detail}`);
+    const notes = report.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text').map((f) => `${f.where}: ${f.detail}`);
     const advice = notes.length ? ` Also check: ${notes.join('; ')}.` : '';
     if (report.ok) return { text: `Checks passed for ${valid.document.kind} "${valid.document.title}" (${report.numbers.pages || 'no'} pages, ${report.numbers.formulas} formulas, ${report.numbers.charts} charts). Nothing was saved.${advice}` };
-    return fail(`Checks found: ${report.findings.filter((f) => !['title-claim', 'repeated-title'].includes(f.check)).map((f) => `${f.where}: ${f.detail}`).join('; ')}`);
+    return fail(`Checks found: ${report.findings.filter((f) => !['title-claim', 'repeated-title', 'figures-in-text'].includes(f.check)).map((f) => `${f.where}: ${f.detail}`).join('; ')}`);
   }
 
   if (action === 'create') {
@@ -196,7 +196,7 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     }
     const pages = result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((documentFromCall(input) as { kind?: unknown }).kind), pages, folder, look, result.path, 0);
-    const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title') ?? [];
+    const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
     const formulas = result.kind === 'xlsx' ? formulaSentence(await workOutFormulas(result.path)) : '';
     return { text: `Made ${path.basename(result.path)} with ${pages} pages. Checks passed.${formulas}${advice} ${seen.text}`, files: [outcomeFile(result.path, result.kind)], pictures: seen.files };

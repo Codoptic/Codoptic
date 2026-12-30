@@ -8,7 +8,7 @@ import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout'
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text';
   where: string;
   detail: string;
 }
@@ -21,7 +21,7 @@ export interface CheckReport {
 }
 
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
-export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap'];
+export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap', 'figures-in-text'];
 
 const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
 const FALL = /\b(falls?|falling|fell|drops?|dropped|declines?|declining|decreases?|decreasing)\b/i;
@@ -171,6 +171,9 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       if (b.type === 'chart') numbers.charts++;
       for (const s of blockStrings(b)) {
         if (PLACEHOLDER.test(s)) findings.push({ check: 'placeholder', where, detail: `sample or placeholder words: "${s.slice(0, 40)}"` });
+        // Figures read best in a table, a number row or a chart; a paragraph with four or more is hard to check.
+        const figures = (s.match(/\$?\d[\d,.]*%?/g) ?? []).length;
+        if (figures >= 4) findings.push({ check: 'figures-in-text', where, detail: `this paragraph holds ${figures} figures: put them in a table, a number row or a chart` });
       }
     });
     // A deck's cover may carry the deck title; any other page that repeats it is reported.
