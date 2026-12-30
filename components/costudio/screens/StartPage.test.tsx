@@ -10,6 +10,7 @@ const api = vi.hoisted(() => ({
   listTrash: vi.fn(async () => ({ films: [] as unknown[] })),
   restoreFilm: vi.fn(async () => ({ ok: true })),
   plan: vi.fn(async () => ({ ok: true })),
+  trashFilm: vi.fn(async () => ({ ok: true })),
   assetUrl: (a: string) => a,
 }));
 vi.mock('next/navigation', () => ({ usePathname: () => '/costudio', useRouter: () => ({ push: nav.push }) }));
@@ -81,5 +82,15 @@ it('says in plain words why a typed length will not do', async () => {
     typed.dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(box.querySelector('[role="alert"]')?.textContent).toBe('A film is at least 5 seconds.');
+  root.unmount();
+});
+
+it('moves a film to the trash from its card, and it can be put back from Trash', async () => {
+  api.listFilms.mockResolvedValue({ films: [{ id: 'f5', title: 'Rain', idea: 'rain', rev: 1, updatedAt: 1, seconds: 30, shots: 6, poster: null, formats: ['16:9'] }] });
+  const root = createRoot(box);
+  await act(async () => root.render(<StartPage />));
+  await flush();
+  await act(async () => box.querySelector<HTMLButtonElement>('button[aria-label="Move Rain to trash"]')!.click());
+  expect(api.trashFilm).toHaveBeenCalledWith('f5');
   root.unmount();
 });

@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Clapperboard, Plus, Send, Trash2, RotateCcw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { FORMATS, type Format } from '@/lib/costudio/types';
-import { createFilm, listFilms, listTrash, plan, restoreFilm, assetUrl, type FilmSummary } from '../api';
+import { createFilm, listFilms, listTrash, plan, restoreFilm, trashFilm, assetUrl, type FilmSummary } from '../api';
 import { DEFAULT_LENGTH, LENGTH_PRESETS, formatLabel, parseSeconds } from '../model/format';
 import { markServerWork } from '../client/ownRequests';
 
@@ -61,6 +61,12 @@ export function StartPage() {
     setMessage('Film restored.');
     setTrash((t) => (t ?? []).filter((f) => f.id !== id));
     setFilms((await listFilms()).films);
+  };
+
+  const moveToTrash = async (f: FilmSummary) => {
+    await trashFilm(f.id);
+    setFilms((list) => (list ?? []).filter((x) => x.id !== f.id));
+    setMessage(`${f.title} is in the trash. You can put it back from Trash.`);
   };
 
   const toggleShape = (f: Format) => setShapes((s) => (s.includes(f) ? s.filter((x) => x !== f) : [...s, f]));
@@ -180,6 +186,11 @@ export function StartPage() {
                     <span className="text-xs text-ink-400">{f.shots} shots · {f.seconds} s · {f.formats.join(', ')}</span>
                   </span>
                 </Link>
+                <div className="mt-1 flex justify-end">
+                  <button type="button" aria-label={`Move ${f.title} to trash`} title="Move to trash" onClick={() => void moveToTrash(f)} className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-xs text-ink-400 hover:bg-ink-800 hover:text-ink-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent md:min-h-8">
+                    <Trash2 size={14} strokeWidth={1.8} aria-hidden />Trash
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
