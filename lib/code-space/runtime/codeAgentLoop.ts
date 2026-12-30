@@ -858,8 +858,6 @@ export class CodeAgentLoop {
   }
 
   private async continueUntilQuiescent(ctx: CodeAgentContext, opts: CodeAgentLoopOptions): Promise<CodeAgentLoopResult> {
-    const tools = this.resolveTools(ctx, opts);
-
     while (true) {
       if (opts.signal?.aborted) return { completed: false, success: false, summary: 'Run aborted.', stopReason: 'aborted' };
       if (opts.spend?.exhausted()) {
@@ -1143,7 +1141,8 @@ export class CodeAgentLoop {
           fitThreadToBudget(this.messages, Math.floor(hardContextLimitTokens(opts.session.model) * step));
           opts.budget.recordTurn();
           await this.openHelperJournal(ctx, opts.budget.turnsUsed);
-          attemptTools = ctx.longWrite || lastWord ? [] : tools;
+          // Keep the turn's filters (writeBy, finalTool, finishing): a retry must not reopen the full list.
+          attemptTools = ctx.longWrite || lastWord ? [] : attemptTools;
         }
       }
       stopListening();
