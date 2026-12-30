@@ -3,6 +3,7 @@
  * its layout. Checked in code, so a bad layout id or a repeated slide comes back as one line that names the field to change.
  * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
  */
+import { layoutWithoutPicture, standInNote } from '../layouts/pictureless';
 import { choose, findLayout, layoutsOf, sizeFromWords, themeById, THEMES } from '../layouts';
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
@@ -38,7 +39,7 @@ export type PlanCheck = { ok: true; plan: DesignPlan; notes: string[] } | { ok: 
 const text = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 
 /** Checks a plan from the model. Errors are returned all together, each naming the board and the field. */
-export function checkPlan(input: Record<string, unknown>): PlanCheck {
+export function checkPlan(input: Record<string, unknown>, opts: { hasPicture?: boolean } = {}): PlanCheck {
   const errors: string[] = [];
   const notes: string[] = [];
   const kind = text(input.kind) as PlanKind;
@@ -80,6 +81,12 @@ export function checkPlan(input: Record<string, unknown>): PlanCheck {
       const step = kind === 'deck' ? suggested.steps[i] : suggested.steps[0];
       layoutId = step?.layout ?? '';
       notes.push(`Board ${n} has no layout, so the library chose ${layoutId}.`);
+    }
+    // With no picture in the design and none that can be made, a picture layout is replaced by one that needs no picture.
+    const stood = layoutWithoutPicture(layoutId, opts.hasPicture !== false);
+    if (stood.from) {
+      notes.push(`Board ${n}: ${standInNote(stood)}`);
+      layoutId = stood.id;
     }
     const layout = findLayout(layoutId);
     if (!layout) {

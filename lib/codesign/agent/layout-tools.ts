@@ -4,6 +4,7 @@
  * change, and only that board is sent again.
  */
 import { choose, findLayout, layoutIds, sizeFromWords, toolLines } from '../layouts';
+import { layoutWithoutPicture, pictureAvailable, standInNote } from '../layouts/pictureless';
 import type { BriefFacts, FillOk, Family, SizeKey } from '../layouts';
 import type { Board, ChangeRequest, Design, DesignOp, Token } from '../types';
 import { boardFromFill, contentOfBoard, fillBoardContent, remapContent } from './fill';
@@ -123,7 +124,9 @@ function withoutMissingPictures(d: Design, content: Record<string, unknown>): { 
 
 /** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
 export async function fillBoardTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
-  const layoutId = text(input.layout);
+  // A picture layout with no picture in the design and none that can be made is drawn as its stand-in.
+  const stood = layoutWithoutPicture(text(input.layout), pictureAvailable(d.assets, !!port.makePicture));
+  const layoutId = stood.id;
   const layout = findLayout(layoutId);
   if (!layout) return err(`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`);
   // A board the design already has is changed with change_elements or switch_layout, never added again.
@@ -154,7 +157,8 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   const left = filled.omitted.length ? ` Left out: ${filled.omitted.join(', ')}.` : '';
   const pictureNote = picked.left.length ? ` Left out the picture: ${picked.left.join('; ')}.` : '';
   const sampleNote = samples?.length ? ` Sample words in: ${samples.join(', ')}.` : '';
-  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${left}${pictureNote}${sampleNote}` };
+  const standNote = stood.from ? ` ${standInNote(stood)}` : '';
+  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${standNote}${left}${pictureNote}${sampleNote}` };
 }
 
 export async function switchLayoutTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read()): Promise<ToolOutput> {
@@ -185,7 +189,7 @@ export async function switchLayoutTool(input: Record<string, unknown>, port: Too
 }
 
 export async function planDesignTool(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
-  const checked = checkPlan(input);
+  const checked = checkPlan(input, { hasPicture: pictureAvailable(port.read().assets, !!port.makePicture) });
   if (!checked.ok) return err(`${checked.errors.join('\n')}\nSend the whole plan again with those fields changed.`);
   if (!port.buildPlan) return err('Building a plan is not available right now. Say so in your reply.');
   const summary = await port.buildPlan(checked.plan);
