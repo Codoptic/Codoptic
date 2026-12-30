@@ -160,4 +160,20 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
     expect(tokenValue(await readDesign(id), 'colour-accent')).toBe('#345678');
     expect((outcome.refusals ?? []).join(' ')).toMatch(/could not see the attached picture/);
   });
+
+  it("a board written with the page's own style keeps that look on its root", async () => {
+    const id = await savedApp();
+    const before = (await readDesign(id))!;
+    const page = '<style>body{background:#0b1d2a;padding:24px;margin:0}</style><h1>Night</h1>';
+    const stream = playing([
+      { calls: [call('c1', 'write_board', { name: 'Dark', kind: 'slide', width: 960, height: 540, html: page })] },
+      { text: 'Done.' },
+    ]);
+    await runAgentTurn(id, { message: 'a dark slide' }, () => {}, undefined, stream);
+    const after = (await readDesign(id))!;
+    const added = after.boards.find((b) => !before.boards.some((o) => o.id === b.id));
+    expect(added).toBeDefined();
+    expect(added!.root.style['background-color']).toBe('rgb(11, 29, 42)');
+    expect(added!.root.style['padding-left']).toBe('24px');
+  }, 60_000);
 });

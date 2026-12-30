@@ -19,6 +19,8 @@ export interface ToolPort {
   /** One element as compact HTML, or undefined when it is not on the board. */
   elementHtml(design: Design, boardId: string, elementId: string): string | undefined;
   parseBoardHtml(html: string): ParsedHtml;
+  /** Keeps a model page's own look by resolving its styles at the board's size. Optional: a port without it keeps the markup as it is. */
+  resolvePage?(html: string, size: { w: number; h: number }): Promise<{ html: string; notes: string[] }>;
   parseFragment(html: string): { ok: true; element: DesignElement; dropped?: Dropped[] } | { ok: false; error: string };
   /** The measured boxes of a board, when a preview has drawn it. */
   measure(design: Design, boardId: string): BoardBoxes | undefined | Promise<BoardBoxes | undefined>;
@@ -139,7 +141,7 @@ function readBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput {
 
 // --- writing ------------------------------------------------------------
 
-function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput {
+async function writeBoard(input: Record<string, unknown>, port: ToolPort): Promise<ToolOutput> {
   const d = port.read();
   const name = text(input.name).trim() || 'Untitled';
   const kind = text(input.kind) as BoardKind;
@@ -147,16 +149,19 @@ function writeBoard(input: Record<string, unknown>, port: ToolPort): ToolOutput 
   const w = Number(input.width);
   const h = Number(input.height);
   if (!(w > 0 && h > 0 && w <= 10000 && h <= 10000)) return { text: 'The width and height must be numbers between 1 and 10000. Write the board again with real sizes.', isError: true };
-  const marker = markerIn(text(input.html));
+  const raw = text(input.html);
+  const marker = markerIn(raw);
   if (marker) return { text: `The board has "${marker}" in it. Boards never carry brackets, template tags or placeholder words. Leave out the element that needs that fact, or write plain sample words and set data-sample on the element. Write the board again.`, isError: true };
-  const parsed = port.parseBoardHtml(text(input.html));
+  // The page's own look is kept: its styles are resolved at the board's size before the board is read.
+  const resolved = port.resolvePage ? await port.resolvePage(raw, { w, h }) : { html: raw, notes: [] as string[] };
+  const parsed = port.parseBoardHtml(resolved.html);
   if (!parsed.ok) return { text: `The HTML could not be read: ${parsed.error}. Write the board again as plain HTML with elements, and no scripts.`, isError: true };
   const pictureNotes = [...fixPictures(parsed.root, d.assets), ...applyDefaults(parsed.root, d.tokens)];
   const x = d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0) + (d.boards.length ? 80 : 0);
   const board: Board = { id: port.newId(), name, page: d.pages[0]?.id ?? 'p1', kind, x, y: 0, w, h, root: parsed.root };
   const res = port.apply(request(d, [{ op: 'board.add', board }], `Added ${name}`, port));
   if (!res.ok) return refused(res, board.id, 'The board was not added');
-  const notes = pictureNotes.map((n) => ` ${n}`).join('');
+  const notes = [...resolved.notes.slice(0, 3), ...pictureNotes].map((n) => ` ${n}`).join('');
   return { text: `Added ${board.id} "${name}" as ${kind} ${w}×${h}.${leftOut(parsed.dropped)}${notes} Check it with check_board before you finish.` };
 }
 
