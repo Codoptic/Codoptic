@@ -83,7 +83,8 @@ export function oneWordLastLine(title: string, widthIn: number, sizePt: number, 
   return lines.length > 1 && lines[lines.length - 1]!.length === 1;
 }
 
-const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b/i;
+// Words, bracketed or angled placeholders, and a date or number left as XX: none may reach a person.
+const PLACEHOLDER = /\b(lorem ipsum|click to add|add text here|xxx+|todo|tbd|placeholder)\b|\[(?:[^\]]{0,40})\]|<(?:your|insert|name|company)[^>]*>|\bXX\b/i;
 
 function channel(c: number): number {
   const v = c / 255;
