@@ -1454,6 +1454,7 @@ export class CodeAgentLoop {
       this.longTalks = 0;
       // A tool call cut off at the output limit is not run (executeToolCalls says so); the retry gets more room.
       if (turn.stopReason === 'max_tokens' && this.escalateOutput(opts)) await ctx.emitRuntime('model.output_escalated', { maxTokens: this.escalatedOutput });
+      if (ctx.changeJudge && this.stillFirstMessage(ctx)) ctx.changeJudge.begin();
       const completion = await this.executeToolCalls(turn, ctx, opts);
       if (completion) return completion;
       if (!ctx.isSubagent) await ctx.checkAhead?.look();

@@ -43,7 +43,7 @@ async function run(message: string, judge: Partial<ChangeJudge> | undefined, scr
     emit: () => {}, emitRuntime: async () => {},
     ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(['calc.js']), artifacts: new Map(), checkpoints: [],
     registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), todoBoard: new TodoBoard('run-asked'),
-    ...(judge ? { changeJudge: { wanted: async () => true, answered: async () => false, ...judge } } : {}), ...extra,
+    ...(judge ? { changeJudge: { begin: () => {}, wanted: async () => true, answered: async () => false, ...judge } } : {}), ...extra,
   } as unknown as CodeAgentContext;
   const loop = new CodeAgentLoop();
   loop.seed('System contract.', `Task: ${message}`);
