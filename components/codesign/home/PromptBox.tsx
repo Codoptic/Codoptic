@@ -76,7 +76,7 @@ export function PromptBox({
       />
 
       <fieldset className="grid gap-1">
-        <legend className="mb-1 text-xs text-ink-400">Kind: Auto works it out from your words</legend>
+        <legend className="mb-1 text-xs text-ink-400">{kind === 'auto' ? 'Kind: Auto works it out from your words' : `Kind: ${kindChoice(kind).label}`}</legend>
         <div className="flex flex-wrap gap-2">
           {KIND_CHOICES.map((k) => (
             <label key={k.id} title={k.hint} className={`inline-flex min-h-11 cursor-pointer items-center rounded-full border px-4 text-sm focus-within:outline focus-within:outline-2 focus-within:outline-accent ${kind === k.id ? 'border-accent bg-accent/15 text-ink-100' : 'border-ink-700 text-ink-300 hover:border-ink-500'}`}>
@@ -85,7 +85,7 @@ export function PromptBox({
             </label>
           ))}
         </div>
-        <p className="text-xs text-ink-400">{kindChoice(kind).hint}</p>
+        {kind !== 'auto' ? <p className="text-xs text-ink-400">{kindChoice(kind).hint}</p> : null}
       </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
