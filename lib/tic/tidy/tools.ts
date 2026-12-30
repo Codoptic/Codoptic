@@ -88,7 +88,7 @@ export function tidyTools(deps: TidyDeps = {}): TicTool[] {
       try {
         const report = await applyPlan(id, { now: now() });
         const trashed = [...found.duplicates].filter((move) => move.toAbsolute).length;
-        const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped, trashed });
+        const text = tidyCardText({ folder: path.basename(found.root), moved: report.moved, left: report.skipped, trashed: trashed - report.trashFellBack, trashFellBack: report.trashFellBack });
         return { text, choices: { ...PUT_BACK_CHOICES, options: [...PUT_BACK_CHOICES.options] }, private: true };
       } catch (error) {
         return problem(error);

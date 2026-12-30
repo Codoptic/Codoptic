@@ -9,9 +9,10 @@ import { UNDO_DAYS } from './apply';
 export const PUT_BACK = 'Put it back';
 const SHOWN = 8;
 
-export function tidyCardText(input: { folder: string; moved: number; left: Skipped[]; trashed?: number }): string {
+export function tidyCardText(input: { folder: string; moved: number; left: Skipped[]; trashed?: number; trashFellBack?: number }): string {
   const count = `${input.moved} ${input.moved === 1 ? 'file' : 'files'}`;
   const lines = [`**Tidied ${count} in ${input.folder}.**`];
+  if (input.trashFellBack) lines.push(`The Mac’s Trash refused Tic, so ${input.trashFellBack} ${input.trashFellBack === 1 ? 'duplicate' : 'duplicates'} went to _Duplicates instead. Allow Tic in Privacy & Security to use the Trash.`);
   if (input.trashed) lines.push(`${input.trashed} ${input.trashed === 1 ? 'duplicate' : 'duplicates'} went to the Trash. ${PUT_BACK} brings ${input.trashed === 1 ? 'it' : 'them'} back; the Trash is not emptied.`);
   if (input.left.length) {
     lines.push(`Left as they were, not moved: ${input.left.length}.`);

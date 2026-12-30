@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { applyPlan, undoRun } from '../tidy/apply';
 import { savePlan } from '../tidy/journal';
+import { tidyCardText } from '../tidy/card';
 import { planFolder } from '../tidy/planFolder';
 
 const run = promisify(execFile);
@@ -173,6 +174,7 @@ describe('a Trash that macOS refuses', () => {
     await chmod(trash, 0o500);
     const report = await applyPlan(plan.id);
     expect(report.trashFellBack).toBe(1);
+    expect(tidyCardText({ folder: 'Downloads', moved: 1, left: [], trashFellBack: 1 })).toMatch(/refused Tic, so 1 duplicate went to _Duplicates instead/);
     expect(await readdir(path.join(root, '_Duplicates'))).toEqual(['e (1).pdf']);
     expect(await readFile(path.join(root, '_Duplicates', 'e (1).pdf'), 'utf8')).toBe('dup bytes');
     await chmod(trash, 0o755);
