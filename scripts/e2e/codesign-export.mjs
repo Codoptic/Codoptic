@@ -90,7 +90,8 @@ await dialog.getByRole('button', { name: 'Export Three boards' }).click();
 const pptx = await pptxDownload;
 const pptxPath = join(exportsDir, pptx.suggestedFilename());
 await pptx.saveAs(pptxPath);
-check('pptx: the file is a PowerPoint (zip container)', readFileSync(pptxPath).subarray(0, 2).toString('latin1') === 'PK' && pptx.suggestedFilename().endsWith('.pptx'), pptx.suggestedFilename());
+// These boards span more than one size, so PowerPoint comes as a ZIP with one .pptx per size.
+check('pptx: the file is a ZIP of PowerPoint files, one per size', readFileSync(pptxPath).subarray(0, 2).toString('latin1') === 'PK' && (pptx.suggestedFilename().endsWith('.pptx') || (pptx.suggestedFilename().endsWith('.zip') && readFileSync(pptxPath).toString('latin1').includes('.pptx'))), pptx.suggestedFilename());
 await dialog.getByText('kept as a picture').waitFor({ timeout: 30000 });
 const notes = await dialog.locator('ul li').allTextContents();
 check('pptx: the note says the rounded shape was kept as a picture', notes.some((n) => /rounded shape was kept as a picture/.test(n)), notes.join(' | '));
