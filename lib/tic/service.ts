@@ -987,7 +987,7 @@ export async function startGoal(ticId: string, condition: string, options: { res
           return judgeGoal(choice.session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal);
         },
         // The files the finish line names are read by code at each check: a claim they contradict is never met.
-        facts: () => checkFacts(condition, ticFilesFolder()),
+        facts: () => checkFacts(condition, ticFilesFolder(), async () => (await readThread(ticId)).flatMap((entry) => (entry.toolName && !entry.failed ? [{ tool: entry.toolName, text: entry.text }] : []))),
         waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
         waitForCard: (id, signal, restarted) => cardSettled(ticId, id, signal, restarted),
         waiting: (question) => run.waiting(question),

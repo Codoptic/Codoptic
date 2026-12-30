@@ -7,6 +7,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { countOf } from './goalCount';
 import { groupProblem } from './goalGroups';
+import { quoteProblem, type ReadPage } from './goalQuotes';
 
 export interface FactCheck {
   /** True when every fact the finish line asks for holds. */
@@ -97,20 +98,30 @@ function totalOf(body: string): number | null {
 /** Things that are one file each. Rows, ideas and points are inside a file, so a folder's files say nothing about them. */
 const ONE_FILE_EACH = /^(ledgers?|invoices?|files?|notes?|reports?|documents?)$/u;
 
+/** Whether a name is one of a numbered set in a folder: "source-01.md" beside "source-02.md". */
+const oneOfASet = (name: string, folder: readonly string[]) => {
+  const shape = (word: string) => word.toLowerCase().replace(/\d+/gu, '#');
+  return /\d/u.test(name) && folder.some((other) => other.toLowerCase() !== name.toLowerCase() && shape(other) === shape(name));
+};
+
+/** The folder a finish line names, or undefined. */
+const folderIn = (condition: string) => [...condition.matchAll(FOLDER)].map((match) => match[1]!).find((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+
 /** How many files are in the folder a finish line names, against the count it asks for. Null when there is no count or folder. */
 export async function progressOf(condition: string, folder: string): Promise<Progress | null> {
   const count = countOf(condition);
-  const dirs = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
-  const dir = dirs[0];
+  const dir = folderIn(condition);
   if (!count || !dir || !ONE_FILE_EACH.test(count.noun)) return null;
   const full = inside(folder, dir);
   if (!full) return null;
   const entries = await readdir(full, { withFileTypes: true }).catch(() => null);
   if (!entries) return null;
-  // A file the finish line names under another word (the summary beside the invoices) is not one of the things counted.
+  const there = entries.filter((entry) => entry.isFile() && !entry.name.startsWith('.')).map((entry) => entry.name);
+  // A file the finish line names under another word (the summary beside the invoices) is not one of the things counted. The ends
+  // of a range are: "15 notes, source-01.md to source-15.md" was counted as 13 on 31 Dec 2026, and finished work was sent back.
   const one = count.noun.replace(/s$/u, '');
-  const named = new Set(fileNamesIn(condition).map((file) => path.basename(file).toLowerCase()).filter((name) => !name.includes(one)));
-  const done = entries.filter((entry) => entry.isFile() && !entry.name.startsWith('.') && !named.has(entry.name.toLowerCase())).length;
+  const named = new Set(fileNamesIn(condition).map((file) => path.basename(file).toLowerCase()).filter((name) => !name.includes(one) && !oneOfASet(name, there)));
+  const done = there.filter((name) => !named.has(name.toLowerCase())).length;
   return { done, total: count.total, noun: count.noun };
 }
 
@@ -193,7 +204,8 @@ export function followCount(read: () => Promise<Progress | null>, tell: (now: Pr
   };
 }
 
-export async function checkFacts(condition: string, folder: string): Promise<FactCheck> {
+/** `pages` gives what the tools returned in this conversation, for a finish line that asks for exact quotes. */
+export async function checkFacts(condition: string, folder: string, pages?: () => Promise<ReadPage[]>): Promise<FactCheck> {
   const problems: string[] = [];
   const quotes: string[] = [];
   const checked: string[] = [];
@@ -219,7 +231,9 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
   // says about a report's rows, last line or dates is never asked of it. On 31 Dec 2026 a finished goal was refused eight times
   // because ledger-001.txt "had no row for January", and correct work was rewritten to satisfy it.
   const thing = countOf(condition)?.noun.replace(/s$/u, '');
-  const isReport = (file: string) => !thing || !ONE_FILE_EACH.test(thing) || !path.basename(file).toLowerCase().includes(thing);
+  const countedDir = thing && ONE_FILE_EACH.test(thing) ? folderIn(condition) : undefined;
+  const inCounted = countedDir ? await readdir(inside(folder, countedDir) ?? folder).catch(() => [] as string[]) : [];
+  const isReport = (file: string) => !thing || !ONE_FILE_EACH.test(thing) || !(path.basename(file).toLowerCase().includes(thing) || oneOfASet(path.basename(file), inCounted));
   const reports = new Map([...bodies].filter(([file]) => isReport(file)));
   /** A rule the goal states once is met when one of its files meets it: with several files, code cannot tell which one was meant. */
   const oneOf = (found: Array<string | null>) => { if (found.length && !found.includes(null)) problems.push(found[0]!); };
@@ -233,11 +247,14 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     quotes.push(`${progress.done} ${progress.noun} are in the folder`);
     if (progress.done < progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
     else checked.push(`${progress.total} ${progress.noun}`);
-    const dir = [...condition.matchAll(FOLDER)].map((match) => match[1]!).find((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+    const dir = folderIn(condition);
     if (dir) quotes.push(...await sharedShape(folder, dir));
     // Asked once all of them are there: before that, the count is what is short.
     const uneven = dir && progress.done >= progress.total ? await groupProblem(condition, folder, dir) : null;
     if (uneven) problems.push(uneven);
+    const full = dir ? inside(folder, dir) : null;
+    const misquoted = full && pages && progress.done >= progress.total ? await quoteProblem(condition, full, await pages()) : null;
+    if (misquoted) problems.push(misquoted);
   }
   if (count && reports.size) {
     const wanted = Number(count[1]);

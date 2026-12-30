@@ -128,7 +128,7 @@ export function goalPrompt(state: GoalState): string {
     state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
     state.lastReason && state.lastReason !== state.filesSay ? `The last check said: ${state.lastReason}` : '',
     state.lastReason === NOT_SHOWN ? 'Your words alone do not count: open the file or look up the result with a tool in this turn.' : '',
-    state.filesSay ? `Codoptic read your files and worked out: ${state.filesSay} Fix each of these first, by writing those files again with these amounts and names. Do not read everything back or add it all up again before that. If one of them is not part of the finish line, say so and leave it.` : '',
+    state.filesSay ? `Codoptic read your files and worked out: ${state.filesSay} Fix each of these first, by writing those files again with what is said here. Do not read everything back or add it all up again before that. If one of them is not part of the finish line, say so and leave it.` : '',
     state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried. Leave work that is already right as it is.' : '',
     ...(state.decided?.length ? [`Already decided, do not ask again: ${state.decided.slice(-10).map((item) => `${item.question} ${item.answer}`).join(' ')}`] : []),
     'Work only towards that. Show what you checked: quote the result that proves it. If only the person can decide something, end with one line starting “DECISION:” and the question, and stop.',
@@ -344,14 +344,20 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
         state.repeats = 0;
       } else {
         // Still the same after the changed approach: stop and ask, with what was tried.
-        const tried = state.tried.slice(-SAME_REASON_LIMIT).join('; ');
-        if (!(await askAndWait(`I have tried ${tried}, and the check still says: ${reason} What should I do?`))) return end('stopped');
+        const tried = [...new Set(state.tried.slice(-SAME_REASON_LIMIT).map(firstWords))].map((words) => `“${words}”`).join(', ');
+        if (!(await askAndWait(`My check still says: ${reason} I have tried this: ${tried}. What should I do?`))) return end('stopped');
         state.changedApproach = false;
         state.repeats = 0;
       }
     }
     await deps.save({ ...state });
   }
+}
+
+/** The start of what a turn said, on one line and without Markdown marks, cut between words. */
+function firstWords(text: string): string {
+  const line = text.replace(/[`*#]/gu, '').replace(/\s+/gu, ' ').trim();
+  return line.length <= 70 ? line.replace(/[.:;,]+$/u, '') : `${line.slice(0, 70).replace(/\s+\S*$/u, '')}…`;
 }
 
 /** The person's limit from "... for 2 hours" or "... for 15 turns", or nothing when they gave none. */
