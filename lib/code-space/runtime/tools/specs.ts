@@ -987,6 +987,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
       type: 'object',
       properties: {
         id: { type: 'string', description: 'R1, or several: "R1, R2, R3".' },
+        ids: { type: 'array', items: { type: 'string' }, description: 'Several ids the same evidence proves, as a list: ["R1", "R2"]. Use this or id.' },
         status: { type: 'string', enum: ['met', 'unchecked', 'not_applicable'] },
         reason: { type: 'string' },
         evidence: {
@@ -998,7 +999,7 @@ export const CODE_MODE_TOOL_SPECS: ToolSpec[] = [
         },
         files: { type: 'array', items: { type: 'string' } },
       },
-      required: ['id', 'status'],
+      required: ['status'],
     },
   },
   {

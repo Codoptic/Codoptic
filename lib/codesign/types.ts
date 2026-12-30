@@ -138,7 +138,8 @@ export interface Design {
   components: Array<{ id: string; name: string; root: DesignElement }>;
   comments: Comment[];
   /** Files in the design's own folder, by id. Nothing is loaded from anywhere else. */
-  assets: Record<string, { file: string; mime: string; name: string; w?: number; h?: number }>;
+  /** `family`, `weight` and `style` apply to a font (woff2): the face the design names in font-family. */
+  assets: Record<string, { file: string; mime: string; name: string; w?: number; h?: number; family?: string; weight?: string; style?: string }>;
   createdAt: number;
   updatedAt: number;
 }
@@ -166,20 +167,22 @@ export type DesignOp =
   | { op: 'board.set'; board: string; set: Partial<Omit<Board, 'id' | 'root'>> }
   | { op: 'board.order'; order: string[] }
   | { op: 'board.remove'; board: string }
-  | { op: 'note.put'; note: CanvasNote }
+  | { op: 'note.put'; note: CanvasNote; index?: number }
   | { op: 'note.remove'; id: string }
   | { op: 'page.put'; page: { id: string; name: string }; index?: number }
   | { op: 'page.remove'; id: string }
-  | { op: 'token.put'; token: Token }
+  | { op: 'token.put'; token: Token; index?: number }
   | { op: 'token.remove'; name: string }
-  | { op: 'tweak.put'; tweak: Tweak }
+  | { op: 'tweak.put'; tweak: Tweak; index?: number }
   | { op: 'tweak.remove'; id: string }
   | { op: 'state.put'; name: string; value: string }
-  | { op: 'component.put'; component: Design['components'][number] }
+  | { op: 'state.remove'; name: string }
+  | { op: 'component.put'; component: Design['components'][number]; index?: number }
   | { op: 'component.remove'; id: string }
-  | { op: 'comment.put'; comment: Comment }
+  | { op: 'comment.put'; comment: Comment; index?: number }
   | { op: 'comment.remove'; id: string }
   | { op: 'asset.put'; id: string; asset: Design['assets'][string] }
+  | { op: 'asset.remove'; id: string }
   | { op: 'title'; title: string };
 
 export interface ChangeRequest {
@@ -213,6 +216,10 @@ export interface HistoryEntry {
   requestId: string;
   /** Set when this entry takes back another. */
   undoes?: number;
+  /** Set when this entry plays back an undone one. */
+  redoes?: number;
+  /** Every element, board or other item the change read or changed, with what sits under the ones it removed or moved. Conflicts are checked on this. */
+  touched?: string[];
 }
 
 /** A place in History the person or the agent gave a name. */

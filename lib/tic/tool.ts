@@ -1,7 +1,9 @@
 /** What a tool of Tic's is: what it does (so the rules can judge it) and how to run it. */
 import type { ToolSpec } from '@/lib/agent/providers/types';
 import type { ActionKind } from './policy';
-import type { Choices, Via } from './types';
+import type { Choices, TicFile, Via } from './types';
+
+export type { TicFile };
 
 export interface ToolAction {
   kind: ActionKind;
@@ -25,7 +27,8 @@ export interface ToolOutcome {
   private?: boolean;
   untrusted?: boolean;
   addresses?: string[];
-  files?: { path: string; mime: string; name: string }[];
+  /** Files to show and send with this result: pictures, documents. Only files in Tic's folder are sent. */
+  files?: TicFile[];
   /** Options to show under the reply this step belongs to. */
   choices?: Choices;
 }

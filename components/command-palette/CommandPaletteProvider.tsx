@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { matchesShortcut } from '@/lib/code-space/client/shortcuts';
 import { CommandPaletteDialog } from './CommandPaletteDialog';
 import { PaletteContext, type PaletteCommand, type PaletteRegistry, type PaletteSource } from './paletteContext';
 
@@ -24,7 +25,7 @@ export function readRecentCommands(): string[] {
  * kill-to-end-of-line), so those keys go to them. The top-bar button still opens the palette from there.
  */
 export function isPaletteShortcut(event: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): boolean {
-  return (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'k';
+  return matchesShortcut('palette', event) && !event.shiftKey;
 }
 
 export function isInsideEditorOrTerminal(target: EventTarget | null): boolean {

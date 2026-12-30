@@ -817,6 +817,18 @@ export function createDefaultToolRegistry(): ToolRegistry {
       }),
     );
   }
+  for (const name of ['image_gen', 'generate_image']) {
+    registry.register(
+      baseTool({
+        name,
+        description: 'Make a picture (PNG, JPEG or WebP) from words or from reference pictures and save it in the workspace. generate_image is the old name.',
+        inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, size: { type: 'string' }, count: { type: 'number' }, reference_paths: { type: 'array' } }, ['prompt', 'path']),
+        riskLevel: 'medium',
+        permission: 'approval_required',
+        timeoutMs: 180_000,
+      }),
+    );
+  }
   registry.register(
     baseTool({
       name: 'generate_image',

@@ -715,6 +715,26 @@ describe('requirement ledger and bug-fix gate in the loop', () => {
     expect(toolTexts().join('\n')).toMatch(/Held once: this is a bug fix[\s\S]*Run `npm test -- crash` and let it fail/);
   });
 
+  // declare_work and the first edit sent in one reply: the calls run in order, so the declaration is in place for the edit.
+  it('lets declare_work and the first edit share one reply, with no hold', async () => {
+    await writeFile(path.join(tmpDir, 'app.ts'), 'const a = 1;\n');
+    const work = await WorkTracker.open(null, 'sess-same-reply', createImplementationContract('Rename a to b'));
+    mockedTurn
+      .mockResolvedValueOnce(turn({ toolCalls: [
+        { id: 'd', name: 'declare_work', input: { kind: 'feature', requirements: ['a is renamed to b'] } },
+        { id: 'e', name: 'edit_file', input: { edits: [{ path: 'app.ts', search: 'const a', replace: 'const b' }] } },
+      ] }))
+      .mockResolvedValueOnce(turn({ toolCalls: [{ id: 'm', name: 'mark_requirement', input: { id: 'R1', status: 'met', evidence: [{ file: 'app.ts' }] } }] }))
+      .mockResolvedValue(turn({ stopReason: 'end_turn', toolCalls: [{ id: 'z', name: 'attempt_completion', input: { success: true, summary: 'done', completedOriginalRequest: true } }] }));
+    const loop = new CodeAgentLoop();
+    loop.seed('system', 'Go');
+    await loop.run({ ...makeContext([]), work }, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(40, 80) });
+    expect(toolTexts().join('\n')).not.toMatch(/Held once|declare the work first/);
+    expect(await readFile(path.join(tmpDir, 'app.ts'), 'utf8')).toContain('const b = 1');
+    // Three replies: the edit with its declaration, the mark, the finish.
+    expect(mockedTurn.mock.calls.length).toBe(3);
+  });
+
   it('holds a successful completion while a plan requirement is still open', async () => {
     const work = await WorkTracker.open(null, 'sess-req-gate', createImplementationContract('Add it', '## Acceptance\n- It works.'));
     mockedTurn.mockResolvedValue(finish());

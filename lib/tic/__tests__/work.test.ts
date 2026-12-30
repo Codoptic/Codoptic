@@ -7,6 +7,13 @@ import type { RunIndexRecord } from '@/lib/code-space/runtime/runIndex';
 import { decide, type Action } from '../policy';
 import type { TicTool, ToolOutcome } from '../tool';
 import { workTools, type CodePort, type ResearchPort, type ProjectRef } from '../tools/work';
+import { listJobs, waitForJobs } from '../jobs';
+import { useStateDir } from './adversary-harness';
+
+// Jobs are written to a temporary state folder, never the Mac's own.
+useStateDir();
+// A job goes on after its tool has answered. Its last write must land before this test's folder is taken away.
+afterEach(() => waitForJobs(ctx.ticId));
 
 const ctx = { ticId: 'tic_test', via: 'phone' as const };
 
@@ -261,6 +268,13 @@ describe('deep_research', () => {
     expect(result.failed).toBeUndefined();
     expect(result.text).toContain('abcdef012345');
     expect(research.started).toEqual(['Solar rebates in NSW']);
+  });
+
+  it('makes the report a job, so it runs beside the chat and the list shows it', async () => {
+    const research = fakeResearch();
+    await run(tools(research.port).deep_research!, { question: 'Solar rebates in NSW' });
+    const jobs = await listJobs(ctx.ticId);
+    expect(jobs.map((job) => [job.kind, job.name])).toEqual([['research', 'Solar rebates in NSW']]);
   });
 
   it('refuses an empty question', async () => {
