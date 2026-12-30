@@ -9,6 +9,7 @@ import { applyChange, createDesign, readDesign, readHistory } from '../../store'
 import type { Design, DesignElement, DesignOp } from '../../types';
 import { runAgentTurn } from '../run';
 import type { TurnStream } from '../loop';
+import type { AgentEvent } from '../loop';
 
 let root: string;
 beforeAll(async () => {
@@ -106,5 +107,23 @@ describe('saves are made as the turn goes (j) and re-read before each save (l)',
     expect(agent[1]!.merge).toBe(agent[0]!.merge);
     expect(agent[1]!.revision).toBe(agent[0]!.revision + 1);
     expect(agent.every((h) => h.label === 'two colours')).toBe(true);
+  });
+
+  it('saves a new board once, under the id the model was given', async () => {
+    const id = await savedApp();
+    const before = (await readDesign(id))!;
+    const stream = playing([
+      { calls: [call('c1', 'write_board', { name: 'Poster', kind: 'poster', width: 600, height: 800, html: '<div><h1>Jazz night</h1></div>' })] },
+      { calls: [call('c2', 'set_tokens', { tokens: { 'colour-accent': '#222222' } })] },
+      { text: 'Done.' },
+    ]);
+    const events: AgentEvent[] = [];
+    await runAgentTurn(id, { message: 'a poster' }, (e) => events.push(e), undefined, stream);
+    const after = (await readDesign(id))!;
+    const added = after.boards.filter((b) => !before.boards.some((o) => o.id === b.id));
+    expect(added).toHaveLength(1);
+    expect(added[0]!.id).not.toMatch(/-\d+$/);
+    const said = events.find((e) => e.type === 'tool' && e.name === 'write_board');
+    expect(said && 'summary' in said ? said.summary : '').toContain(added[0]!.id);
   });
 });

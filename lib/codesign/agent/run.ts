@@ -165,6 +165,8 @@ interface RunOnce {
 async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResult['reason']; message?: string }> {
   const { saver } = args;
   let working: Design = structuredClone(args.base);
+  /** The design as last saved (or as read). Pending ops are replayed on this, never on `working`, which already has them. */
+  let baseline: Design = structuredClone(args.base);
   let pending: DesignOp[] = [];
   let problem: string | undefined;
 
@@ -178,7 +180,7 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
     const ops = pending;
     const ids = [...new Set(ops.flatMap((op) => ('id' in op && typeof op.id === 'string' ? [op.id] : [])))];
     pending = [];
-    let base = working;
+    let base = baseline;
     for (let attempt = 1; attempt <= MAX_SAVE_ATTEMPTS; attempt++) {
       const out = applyOps(base, ops);
       if (!out.ok) {
@@ -189,17 +191,17 @@ async function runOnce(args: RunOnce): Promise<{ text: string; reason: TurnResul
       if (saved.ok) {
         saver.saves.push(saved);
         saver.setLast(saved);
-        working = (await readDesign(saver.designId)) ?? working;
+        baseline = working = (await readDesign(saver.designId)) ?? working;
         return undefined;
       }
       if (saved.why !== 'stale') return `The change was not saved (${saved.why}${'detail' in saved && saved.detail ? `: ${saved.detail}` : ''}). Read the board again and redo it.`;
       const touched = new Set(saved.touched.filter((t) => t.startsWith('el:')).map((t) => t.slice(3)));
       if (ids.some((id) => touched.has(id))) {
-        working = saved.design;
+        baseline = working = saved.design;
         return `The person changed these elements while you worked, so your change was not saved. Their present state:\n${presentState(saved.design, ids)}\nRedo your change on this present state, with the same intent. Do not reuse the old values.`;
       }
       base = saved.design;
-      working = saved.design;
+      baseline = working = saved.design;
     }
     return 'The change was not saved after two tries. Read the board again and redo it.';
   };
