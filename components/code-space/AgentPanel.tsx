@@ -1447,7 +1447,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'workflow_run') {
-      return <WorkflowRunCard key={item.id} run={item.run} projectRoot={projectRootPath} disabled={isRunning} onStop={askStop} onSend={(text, shownAs) => onSubmitPrompt(text, [], shownAs ? { shownAs } : undefined)} />;
+      return <WorkflowRunCard key={item.id} run={item.run} projectRoot={projectRootPath} refreshKey={agentTimeline.length} disabled={isRunning} onStop={askStop} onSend={(text, shownAs) => onSubmitPrompt(text, [], shownAs ? { shownAs } : undefined)} />;
     }
 
     return (

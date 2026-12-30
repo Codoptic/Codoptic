@@ -68,8 +68,11 @@ export function WorkflowRunCard({
   onStop,
   onSend,
   projectRoot,
+  refreshKey,
 }: {
   run: WorkflowRunView;
+  /** Changes when the conversation gets its next message, so an undo or redo sent from this card is read back as soon as its answer arrives. */
+  refreshKey?: number;
   /** The project folder the run belongs to, so Undone is read from its history. Without it the card shows no undo state. */
   projectRoot?: string;
   /** Another run is going in this conversation, so Resume waits for it. */
@@ -83,7 +86,6 @@ export function WorkflowRunCard({
   const canSave = run.status === 'done' && run.finishedHelpers >= 2;
   // Whether the run is undone is read from the project's history, after a reload too, and again after an undo or redo is sent.
   const [undoState, setUndoState] = useState<'undone' | 'active' | null>(null);
-  const [checkTick, setCheckTick] = useState(0);
   useEffect(() => {
     if (!projectRoot || run.status !== 'done' || run.merged.length === 0) return;
     let cancelled = false;
@@ -96,7 +98,7 @@ export function WorkflowRunCard({
     return () => {
       cancelled = true;
     };
-  }, [projectRoot, run.status, run.merged.length, run.runId, checkTick]);
+  }, [projectRoot, run.status, run.merged.length, run.runId, refreshKey]);
   const undone = undoState === 'undone';
   const canUndo = run.status === 'done' && run.merged.length > 0 && !undone;
   const canRedo = undone && run.status === 'done';
@@ -179,12 +181,12 @@ export function WorkflowRunCard({
           </button>
         )}
         {canUndo && (
-          <button type="button" disabled={disabled} onClick={() => { onSend(`/undo-workflow ${run.runId}`, `Undid ${run.workflow}`); window.setTimeout(() => setCheckTick((tick) => tick + 1), 1500); }} className={BUTTON}>
+          <button type="button" disabled={disabled} onClick={() => onSend(`/undo-workflow ${run.runId}`, `Undid ${run.workflow}`)} className={BUTTON}>
             Undo
           </button>
         )}
         {canRedo && (
-          <button type="button" disabled={disabled} onClick={() => { onSend(`/redo-workflow ${run.runId}`, `Put back ${run.workflow}`); window.setTimeout(() => setCheckTick((tick) => tick + 1), 1500); }} className={BUTTON}>
+          <button type="button" disabled={disabled} onClick={() => onSend(`/redo-workflow ${run.runId}`, `Put back ${run.workflow}`)} className={BUTTON}>
             Redo
           </button>
         )}
