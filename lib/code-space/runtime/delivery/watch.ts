@@ -1,10 +1,11 @@
-import { updateLedger, type LedgerEntry } from './ledger';
+import { claimStart, updateLedger, type LedgerEntry } from './ledger';
 import { diagnoseMain, chooseRepair, WATCH_MS, type MainRun } from './watchMain';
-import type { DeliveryDeps } from './runIssue';
+import { launchRun, repairPrompt, type DeliveryDeps } from './runIssue';
 
 /**
  * Follows a Codoptic pull request to its merge, then watches main for a while. Nothing here merges, reverts or deploys.
- * A broken main starts a fix or a revert in its own copy and puts one item in Needs you with the reason.
+ * A break is recorded once per check and first bad commit, and that record is on disk, so a restart does not repeat it.
+ * A break from this Codoptic merge starts a fix or revert by itself. A break from anyone else's commit waits for the person.
  */
 export interface PullState {
   state: 'OPEN' | 'MERGED' | 'CLOSED';
@@ -20,6 +21,10 @@ export interface MainDeps extends DeliveryDeps {
 
 const set = (projectRoot: string, key: string, deps: Pick<MainDeps, 'now'>, change: Partial<LedgerEntry>) =>
   updateLedger(projectRoot, key, (current) => ({ ...(current as LedgerEntry), ...change, updatedAt: deps.now() }));
+
+/** The record of one break's fix (a repair run) and the record of one break that waits for the person. */
+export const repairKeyOf = (check: string, firstBad: string): string => `repair#${check}@${firstBad}`;
+export const breakKeyOf = (check: string, firstBad: string): string => `break#${check}@${firstBad}`;
 
 /** One look at a pull request in pr_open: merged, closed, or still open. */
 export async function lookAtPullRequest(projectRoot: string, entry: LedgerEntry, deps: MainDeps, watchMain: boolean): Promise<LedgerEntry> {
@@ -38,39 +43,69 @@ export async function lookAtPullRequest(projectRoot: string, entry: LedgerEntry,
   });
 }
 
-/** One look at main for a merged entry: healthy once the watch ends clean, or a fix or revert and one item for the person when it broke. */
+/** Starts the fix or revert for a break, once: the record is claimed before the copy is made. Null when it already exists. */
+export function startRepair(projectRoot: string, projectName: string, input: { check: string; lastGood: string; firstBad: string; issue: number; url: string; kind: 'fix' | 'revert'; culpritOurs: boolean }, deps: DeliveryDeps) {
+  return launchRun(
+    projectRoot,
+    projectName,
+    {
+      key: repairKeyOf(input.check, input.firstBad),
+      issue: input.issue,
+      title: `Repair main: ${input.check}`,
+      url: input.url,
+      kind: 'repair',
+      sameIssueCheck: false,
+      extra: { brokenCheck: input.check, brokenLastGood: input.lastGood, brokenFirstBad: input.firstBad, culpritOurs: input.culpritOurs },
+      prompt: () => repairPrompt({ check: input.check, lastGood: input.lastGood, firstBad: input.firstBad, kind: input.kind }),
+    },
+    deps,
+  );
+}
+
+/** One look at main for a merged entry: healthy once the watch ends clean, or a break recorded once and acted on as it is owned. */
 export async function watchMainOnce(projectRoot: string, projectName: string, entry: LedgerEntry, deps: MainDeps): Promise<LedgerEntry> {
-  if (entry.state !== 'merged' && entry.state !== 'broken') return entry;
+  if (entry.state !== 'merged' || entry.watchUntil === undefined) return entry;
   const now = deps.now();
-  if (entry.watchUntil === undefined && entry.state === 'merged') return entry;
   const view = await deps.mainView(projectRoot);
   if (!view.ok) return entry;
   const findings = diagnoseMain(view.runs, view.commits, entry.parentSha);
   const broken = findings.find((finding) => finding.state === 'broken');
-  const head = view.commits[0];
   if (broken && broken.state === 'broken') {
-    if (entry.alertedSha === head) return entry;
-    const ours = Boolean(entry.mergedSha && broken.candidates.includes(entry.mergedSha));
-    const files = ours && entry.mergedSha ? await deps.filesIn(projectRoot, entry.mergedSha) : 0;
-    const kind = chooseRepair({ culpritIsOurMerge: ours, changedFiles: files });
-    const copy = deps.copy(projectRoot, entry.issue);
-    let repairRunId: string | undefined;
-    if (copy.ok) {
-      const prompt = [
-        `Main is failing: the check "${broken.check}" passed at ${broken.lastGoodSha} and fails now. It broke at ${broken.firstBadSha}.`,
-        kind === 'revert' ? 'Prepare a revert of the commit that broke it, on this copy\'s branch, and run the checks.' : 'Prepare the smallest safe fix on this copy\'s branch, and run the checks.',
-        'Do not push, do not merge, do not deploy. Say what you changed and what you checked.',
-      ].join('\n\n');
-      const started = await deps.startAgent({ projectRoot: copy.path, projectName, prompt, sessionId: `repair-${entry.issue}-${now}`, title: `Repair main: ${broken.check}`.slice(0, 200) });
-      if (started.ok) repairRunId = started.runId;
+    const culpritOurs = Boolean(entry.mergedSha && broken.candidates.includes(entry.mergedSha));
+    const base = { check: broken.check, lastGood: broken.lastGoodSha, firstBad: broken.firstBadSha, issue: entry.issue, url: entry.url, culpritOurs };
+    const where = broken.firstBadSha.slice(0, 7);
+    if (culpritOurs && entry.mergedSha) {
+      const kind = chooseRepair({ culpritIsOurMerge: true, changedFiles: await deps.filesIn(projectRoot, entry.mergedSha) });
+      const started = await startRepair(projectRoot, projectName, { ...base, kind }, deps);
+      if (started && entry.runId) await deps.tell(entry.runId, `Main broke: "${broken.check}" fails since ${where}, from this merge. Codoptic started a ${kind} in its own copy. Nothing is merged or deployed.`);
+    } else {
+      // Someone else's commit: nothing starts. The person is told once and may start a fix from the page.
+      const claimed = await claimStart(
+        projectRoot,
+        {
+          key: breakKeyOf(broken.check, broken.firstBadSha),
+          issue: entry.issue,
+          title: `Main broke: ${broken.check}`,
+          url: entry.url,
+          state: 'broken',
+          kind: 'break',
+          reason: `"${broken.check}" fails since ${where}, not from this merge. Nothing has started; start a fix when you are ready.`,
+          brokenCheck: broken.check,
+          brokenLastGood: broken.lastGoodSha,
+          brokenFirstBad: broken.firstBadSha,
+          culpritOurs: false,
+          ...(entry.runId ? { runId: entry.runId } : {}),
+          startedAt: now,
+          updatedAt: now,
+        },
+        { sameIssueCheck: false },
+      );
+      if (claimed.ok && entry.runId) await deps.tell(entry.runId, `Main broke: "${broken.check}" fails since ${where}, from a commit that is not this merge. Nothing has started. Start a fix from the Issues page when you are ready.`);
     }
-    const reason = `Main broke: "${broken.check}" fails since ${broken.firstBadSha.slice(0, 7)}. Codoptic prepared a ${kind} in its own copy${repairRunId ? '' : ' (the copy could not start)'}. Nothing is merged or deployed.`;
-    if (entry.runId) await deps.tell(entry.runId, reason);
-    return set(projectRoot, entry.key, deps, { state: 'broken', reason, alertedSha: head, repairRunId });
+    return entry;
   }
   // Not this merge's doing, or a re-run that passed: noted on the item, and the watch goes on.
   const noted = findings.find((finding) => finding.state === 'flaky' || finding.state === 'pre_existing')?.note.slice(0, 300);
-  if (entry.state === 'broken') return set(projectRoot, entry.key, deps, { state: 'merged', reason: 'Main is passing again.' });
   if (entry.watchUntil !== undefined && now >= entry.watchUntil) return set(projectRoot, entry.key, deps, { state: 'healthy', reason: noted ?? 'Main has stayed healthy for the whole watch.' });
   return noted && noted !== entry.reason ? set(projectRoot, entry.key, deps, { reason: noted }) : entry;
 }

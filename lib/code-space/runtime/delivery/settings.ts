@@ -25,6 +25,8 @@ export const DeliverySettingsSchema = z
     openAs: z.enum(['wait', 'draft']).default('wait'),
     /** After a Codoptic pull request merges, watch the checks and deployments on main for a while. */
     watchMain: z.boolean().default(true),
+    /** Off by default. On a public repository, pictures of screens are pushed and shown only when this is on. */
+    showScreenshotsOnPublic: z.boolean().default(false),
   })
   .strict();
 export type DeliverySettings = z.infer<typeof DeliverySettingsSchema>;
@@ -50,8 +52,8 @@ export async function readDeliveryFile(projectRoot: string): Promise<DeliveryFil
 
 /** Saves a change to the settings. Only the fields sent change; the rest keep their value. */
 export async function patchDeliverySettings(projectRoot: string, projectName: string, patch: unknown): Promise<{ ok: true; file: DeliveryFile } | { ok: false; error: string }> {
-  const partial = z.object({ enabled: z.boolean(), label: z.string(), openAs: z.enum(['wait', 'draft']), watchMain: z.boolean() }).partial().strict().safeParse(patch);
-  if (!partial.success) return { ok: false, error: 'Only enabled, label, openAs and watchMain can be changed.' };
+  const partial = z.object({ enabled: z.boolean(), label: z.string(), openAs: z.enum(['wait', 'draft']), watchMain: z.boolean(), showScreenshotsOnPublic: z.boolean() }).partial().strict().safeParse(patch);
+  if (!partial.success) return { ok: false, error: 'Only enabled, label, openAs, watchMain and showScreenshotsOnPublic can be changed.' };
   const file = deliverySettingsFile(projectRoot);
   return withFileLock(file, async () => {
     const current = (await readDeliveryFile(projectRoot)) ?? defaultDeliveryFile(projectRoot, projectName);

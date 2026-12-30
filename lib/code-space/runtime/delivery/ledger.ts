@@ -30,8 +30,14 @@ export const LedgerEntrySchema = z.object({
   baseSha: z.string().optional(),
   /** The conversation the run was started in; the pull request watch wakes it. */
   sessionId: z.string().optional(),
-  /** A fix or revert run started after main broke. */
-  repairRunId: z.string().optional(),
+  /** issue: a run for an issue. repair: a fix or revert of main. break: main broke from someone else's commit, waiting for a person. */
+  kind: z.enum(['issue', 'repair', 'break']).optional(),
+  /** For a break or repair: the check, the last commit where it passed, and the first where it failed. */
+  brokenCheck: z.string().optional(),
+  brokenLastGood: z.string().optional(),
+  brokenFirstBad: z.string().optional(),
+  /** Whether the breaking commit is this Codoptic merge. Only then is a repair started by itself. */
+  culpritOurs: z.boolean().optional(),
   prUrl: z.string().optional(),
   prNumber: z.number().optional(),
   mergedSha: z.string().optional(),
@@ -41,8 +47,6 @@ export const LedgerEntrySchema = z.object({
   updatedAt: z.number(),
   /** The main-branch watch ends here (it is set at the merge). */
   watchUntil: z.number().optional(),
-  /** Set once the person has been told about a broken main, so it is told once per commit. */
-  alertedSha: z.string().optional(),
 });
 export type LedgerEntry = z.infer<typeof LedgerEntrySchema>;
 
@@ -79,11 +83,12 @@ export async function updateLedger(projectRoot: string, key: string, change: (cu
  * Adds a start only if no start for this key exists. Returns false when one does, so two looks at once cannot start two runs.
  * Also refuses while a run for the same issue is still going.
  */
-export async function claimStart(projectRoot: string, entry: LedgerEntry): Promise<{ ok: true } | { ok: false; why: string }> {
+export async function claimStart(projectRoot: string, entry: LedgerEntry, options: { sameIssueCheck?: boolean } = {}): Promise<{ ok: true } | { ok: false; why: string }> {
   return withFileLock(ledgerFile(projectRoot), async () => {
     const entries = await readAll(projectRoot);
     if (entries.some((existing) => existing.key === entry.key)) return { ok: false as const, why: 'already started' };
-    if (entries.some((existing) => existing.issue === entry.issue && RUN_LIVE.has(existing.state))) return { ok: false as const, why: 'an earlier run for this issue is still going' };
+    // A repair of main may come while an earlier run for the same issue is still going: each break has its own record.
+    if (options.sameIssueCheck !== false && entries.some((existing) => existing.issue === entry.issue && RUN_LIVE.has(existing.state))) return { ok: false as const, why: 'an earlier run for this issue is still going' };
     entries.push(entry);
     await fs.mkdir(projectStatePath(projectRoot), { recursive: true, mode: 0o700 });
     await writeFileAtomic(ledgerFile(projectRoot), JSON.stringify({ version: 1, entries }), 0o600);

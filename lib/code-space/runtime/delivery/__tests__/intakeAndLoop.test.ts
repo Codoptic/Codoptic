@@ -195,7 +195,7 @@ describe('restarts, rate limits and gh', () => {
 
 describe('settings', () => {
   it('is off by default, waits for a yes, and watches main', () => {
-    expect(DeliverySettingsSchema.parse({})).toEqual({ enabled: false, label: 'codoptic', openAs: 'wait', watchMain: true });
+    expect(DeliverySettingsSchema.parse({})).toEqual({ enabled: false, label: 'codoptic', openAs: 'wait', watchMain: true, showScreenshotsOnPublic: false });
   });
 
   it('refuses a secret or an unknown field, and a label with a comma', async () => {
@@ -206,7 +206,7 @@ describe('settings', () => {
   it('keeps the fields it was not sent', async () => {
     await patchDeliverySettings(projectRoot, 'app', { enabled: true });
     const saved = await patchDeliverySettings(projectRoot, 'app', { openAs: 'draft' });
-    expect(saved.ok && saved.file.settings).toEqual({ enabled: true, label: 'codoptic', openAs: 'draft', watchMain: true });
+    expect(saved.ok && saved.file.settings).toEqual({ enabled: true, label: 'codoptic', openAs: 'draft', watchMain: true, showScreenshotsOnPublic: false });
     expect((await readDeliveryFile(projectRoot))?.settings.openAs).toBe('draft');
   });
 });
@@ -233,11 +233,13 @@ async function enabledFile() {
 function fakeRunDeps(now: { t: number }): DeliveryDeps {
   return {
     now: () => now.t,
-    copy: () => ({ ok: true, path: projectRoot, branch: 'codoptic/run-x', base: 'base' }),
+    copy: async () => ({ ok: true, path: projectRoot, branch: 'codoptic/run-x', base: 'base' }),
     startAgent: async () => ({ ok: true, runId: 'run-1' }),
     runStatus: async () => null,
     evidence: async () => ({ checks: [], screenshots: [], visibility: 'PRIVATE' }),
     publish: async () => ({ ok: true, url: 'https://github.com/acme/app/pull/9' }),
+    pushPictures: async () => ({ ok: false, why: 'not used' }),
+    editBody: async () => ({ ok: true }),
     watchPullRequest: async () => undefined,
     tell: async () => undefined,
     changedFiles: async () => [],

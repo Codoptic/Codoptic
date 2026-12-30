@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
+import { projectStatePath } from '@/lib/code-space/projectStateDir';
 import { HARDENED_GIT_ENV, hardenGitArgs } from '@/lib/security/gitSafety';
 import { scrubbedChildEnv } from '@/lib/security/secrets';
 import { clampAutonomy } from '../autonomyCeiling';
@@ -12,36 +13,29 @@ import { getEventStore } from '../eventStore';
 import { gh } from '../pullRequests/gh';
 import { openPullRequestRecord } from '../pullRequests/watcher';
 import { parsePullRequestUrl, pullRequestUrlFrom } from '../pullRequests/github';
-import { makeRunCopy, keepRunCopy } from '../runCopies';
 import { getRunAbortSignal } from '../runAbortRegistry';
 import { isPaused } from '../pauseSwitch';
-import { folderOfRun, hasEnded, readRunRecord } from '../runIndex';
+import { hasEnded, readRunRecord } from '../runIndex';
 import { AgentRuntimeRequestSchema } from '../run/schemas';
+import { isMutatingTool } from '../toolBudget';
 import { commitWorktree } from '../worktreeManager';
-import { openIssuesWithLabel, issueEvents, permissionOf, visibilityOf, type Read } from './github';
+import { issueEvents, openIssuesWithLabel, permissionOf, visibilityOf, type Read } from './github';
 import type { CheckEvidence } from './proof';
-import type { DeliveryDeps, PublishInput } from './runIssue';
+import type { CopyResult, DeliveryDeps, PublishInput } from './runIssue';
 import type { PullState } from './watch';
 import type { MainRun } from './watchMain';
 import type { LoopDeps } from './loop';
 import { listDeliveryProjects } from './projects';
 import { alertPersonAbout } from './tell';
+import { copyFromDefault, defaultBranchOf } from './gitCopy';
+import { pushPictureFiles } from './pictures';
 
-/** The real effects: run copies, the agent runtime, git and gh. Everything here runs only from the server, never from tests. */
-const ok = <T,>(value: T) => ({ ok: true as const, value });
-
+/** The real effects: run copies, the agent runtime, git and gh. Only the server uses these; tests inject fakes or use local remotes. */
 function git(cwd: string, args: string[]) {
   return spawnSync('git', hardenGitArgs(['-C', cwd, ...args]), { encoding: 'utf8', env: scrubbedChildEnv(process.env, HARDENED_GIT_ENV) });
 }
 
-export const realCopy: DeliveryDeps['copy'] = (projectRoot, issueNumber) => {
-  const made = makeRunCopy(projectRoot);
-  if (!made.ok) return { ok: false, why: made.why };
-  const base = git(made.copy.path, ['rev-parse', 'HEAD']).stdout.trim();
-  if (!base) return { ok: false, why: 'The copy has no commit to start from.' };
-  keepRunCopy(made.copy, `Issue #${issueNumber}`);
-  return { ok: true, path: made.copy.path, branch: made.copy.branch, base };
-};
+export const realCopy: DeliveryDeps['copy'] = async (projectRoot, id): Promise<CopyResult> => copyFromDefault(projectRoot, id);
 
 export async function startRealAgent(input: { projectRoot: string; projectName: string; prompt: string; sessionId: string; title: string }): Promise<{ ok: true; runId: string } | { ok: false; error: string }> {
   const [{ AgentRuntime }, { trackRun, untrackRun }] = await Promise.all([import('../agentRuntime'), import('../runClients')]);
@@ -71,7 +65,7 @@ export async function startRealAgent(input: { projectRoot: string; projectName: 
       .catch((error: unknown) => resolve({ ok: false, error: error instanceof Error ? error.message : 'The run stopped with an error.' }))
       .finally(() => {
         if (runId) untrackRun(runId);
-        if (!runId) resolve({ ok: false, error: 'The run did not start.' });
+        resolve({ ok: false, error: 'The run did not start.' });
       });
   });
 }
@@ -82,19 +76,45 @@ export const realRunStatus: DeliveryDeps['runStatus'] = async (runId) => {
   return { ended: hasEnded(record.state), state: record.state, note: record.note, filesChanged: record.filesChanged, needsLook: record.needsLook };
 };
 
+/**
+ * What the run's own recorded tool results say about each check, read in order. A command's latest result is what counts. A
+ * result that came before the last change to a file is "ran before the last change", never a pass. Failure is the writer's
+ * own signal: a validation command's failure is recorded as tool.completed with `error` set (codeAgentLoop.ts, the emitRuntime
+ * call after the tool result), so a failed run is shown as failed.
+ */
+export function checksFromEvents(events: ReadonlyArray<{ type: string; payload?: unknown }>): CheckEvidence[] {
+  let lastChange = -1;
+  const latest = new Map<string, { index: number; failed: boolean }>();
+  events.forEach((event, index) => {
+    if (event.type !== 'tool.completed' && event.type !== 'tool.failed') return;
+    const payload = (event.payload ?? {}) as { tool?: unknown; command?: unknown; error?: unknown };
+    if (typeof payload.tool === 'string' && payload.tool !== 'run_command' && isMutatingTool(payload.tool)) lastChange = index;
+    if (typeof payload.command !== 'string' || !isValidationCommand(payload.command)) return;
+    latest.set(payload.command, { index, failed: event.type === 'tool.failed' || payload.error !== undefined });
+  });
+  return [...latest.entries()].map(([command, last]) => ({
+    command,
+    result: last.failed ? 'failed' : last.index < lastChange ? 'ran_before_last_change' : 'passed',
+  }));
+}
+
+/** Pictures the run took: the browser screenshots saved under the run's own folder. */
+async function screenshotsOf(projectRoot: string, runId: string): Promise<string[]> {
+  const dir = projectStatePath(projectRoot, 'runs', runId.replace(/[^a-zA-Z0-9_.-]+/g, '-'), 'browser');
+  const names = await fs.readdir(dir).catch(() => [] as string[]);
+  return names.filter((name) => /\.png$/i.test(name)).sort().slice(0, 10).map((name) => path.join(dir, name));
+}
+
 export const realEvidence: DeliveryDeps['evidence'] = async (runId) => {
   const events = await getEventStore().list(runId);
-  const checks = new Map<string, CheckEvidence>();
-  for (const event of events) {
-    const payload = event.payload as { command?: unknown } | undefined;
-    if ((event.type !== 'tool.completed' && event.type !== 'tool.failed') || typeof payload?.command !== 'string') continue;
-    if (!isValidationCommand(payload.command)) continue;
-    // Each command keeps its latest result; a failure is never hidden by a later pass of a different command.
-    checks.set(payload.command, { command: payload.command, exitCode: event.type === 'tool.completed' ? 0 : 1 });
-  }
   const record = await readRunRecord(runId, () => false);
-  const visibility = record ? await visibilityOf(folderOfRun(record)) : { ok: true as const, value: 'PUBLIC' as const };
-  return { checks: [...checks.values()], screenshots: [], visibility: visibility.ok ? visibility.value : 'PUBLIC' };
+  const folder = record?.projectRoot ?? '';
+  const visibility = folder ? await visibilityOf(folder) : { ok: true as const, value: 'PUBLIC' as const };
+  return {
+    checks: checksFromEvents(events),
+    screenshots: folder ? await screenshotsOf(folder, runId) : [],
+    visibility: visibility.ok ? visibility.value : 'PUBLIC',
+  };
 };
 
 export const realPublish: DeliveryDeps['publish'] = async (input: PublishInput) => {
@@ -102,16 +122,36 @@ export const realPublish: DeliveryDeps['publish'] = async (input: PublishInput) 
   if (committed.problem) return { ok: false, why: committed.problem.slice(0, 300) };
   const pushed = git(input.copyPath, ['push', '-u', 'origin', input.branch]);
   if (pushed.status !== 0) return { ok: false, why: `The branch could not be pushed: ${(pushed.stderr || '').split('\n')[0]}`.slice(0, 300) };
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
   const bodyFile = path.join(dir, `${randomUUID()}.md`);
   try {
-    await writeFile(bodyFile, input.body, { mode: 0o600 });
+    await fs.writeFile(bodyFile, input.body, { mode: 0o600 });
     const made = await gh(['pr', 'create', ...(input.draft ? ['--draft'] : []), '--head', input.branch, '--title', input.title, '--body-file', bodyFile], input.copyPath);
     if (!made.ok) return { ok: false, why: made.message };
     const url = pullRequestUrlFrom(made.stdout);
     return url ? { ok: true, url } : { ok: false, why: 'gh did not print the pull request address.' };
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+};
+
+export const realPushPictures: DeliveryDeps['pushPictures'] = async ({ copyPath, prNumber, screenshots }) => {
+  const viewed = await gh(['pr', 'view', String(prNumber), '--json', 'url'], copyPath);
+  if (!viewed.ok) return { ok: false, why: viewed.message };
+  const where = parsePullRequestUrl(JSON.parse(viewed.stdout).url as string);
+  if (!where) return { ok: false, why: 'the pull request address is not known' };
+  return pushPictureFiles({ copyPath, prNumber, owner: where.owner, repo: where.repo, screenshots });
+};
+
+export const realEditBody: DeliveryDeps['editBody'] = async (copyPath, prUrl, body) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'codoptic-pr-'));
+  const bodyFile = path.join(dir, `${randomUUID()}.md`);
+  try {
+    await fs.writeFile(bodyFile, body, { mode: 0o600 });
+    const edited = await gh(['pr', 'edit', prUrl, '--body-file', bodyFile], copyPath);
+    return edited.ok ? { ok: true } : { ok: false, why: edited.message };
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
   }
 };
 
@@ -129,15 +169,18 @@ export const realPullState = async (projectRoot: string, url: string): Promise<{
   const data = JSON.parse(viewed.stdout) as { state?: string; mergeCommit?: { oid?: string } | null };
   const state = (data.state ?? 'OPEN').toUpperCase() as PullState['state'];
   const mergedSha = data.mergeCommit?.oid ?? undefined;
-  if (state !== 'MERGED' || !mergedSha) return ok({ state });
+  if (state !== 'MERGED' || !mergedSha) return { ok: true, value: { state } };
   const commit = await gh(['api', `repos/${where.owner}/${where.repo}/commits/${mergedSha}`, '--jq', '.parents[0].sha'], projectRoot);
-  return ok({ state, mergedSha, parentSha: commit.ok ? commit.stdout.trim() || undefined : undefined });
+  return { ok: true, value: { state, mergedSha, parentSha: commit.ok ? commit.stdout.trim() || undefined : undefined } };
 };
 
+/** The runs and commits on the repository's default branch (read from the remote, not assumed to be main). */
 export const realMainView = async (projectRoot: string): Promise<{ ok: true; runs: MainRun[]; commits: string[] } | { ok: false; why: string }> => {
-  const runsRaw = await gh(['run', 'list', '--branch', 'main', '--limit', '100', '--json', 'databaseId,headSha,conclusion,status,name,createdAt'], projectRoot);
+  const named = defaultBranchOf(projectRoot);
+  if (!named.ok) return named;
+  const runsRaw = await gh(['run', 'list', '--branch', named.branch, '--limit', '100', '--json', 'databaseId,headSha,conclusion,status,name,createdAt'], projectRoot);
   if (!runsRaw.ok) return { ok: false, why: runsRaw.message };
-  const commitsRaw = await gh(['api', 'repos/:owner/:repo/commits?sha=main&per_page=50', '--jq', '.[].sha'], projectRoot);
+  const commitsRaw = await gh(['api', `repos/:owner/:repo/commits?sha=${encodeURIComponent(named.branch)}&per_page=50`, '--jq', '.[].sha'], projectRoot);
   if (!commitsRaw.ok) return { ok: false, why: commitsRaw.message };
   const items = JSON.parse(runsRaw.stdout) as Array<{ databaseId: number; headSha: string; conclusion: string; status: string; name: string; createdAt: string }>;
   const runs: MainRun[] = items.map((item) => ({ runId: String(item.databaseId), name: item.name, sha: item.headSha, conclusion: item.status === 'completed' ? item.conclusion.toLowerCase() : '', createdAt: Date.parse(item.createdAt) || 0 }));
@@ -158,6 +201,8 @@ export function realLoopDeps(): LoopDeps {
     runStatus: realRunStatus,
     evidence: realEvidence,
     publish: realPublish,
+    pushPictures: realPushPictures,
+    editBody: realEditBody,
     watchPullRequest: async ({ url, copyPath, branch, title, projectName, sessionId, runId }) => {
       const where = parsePullRequestUrl(url);
       if (!where) return;

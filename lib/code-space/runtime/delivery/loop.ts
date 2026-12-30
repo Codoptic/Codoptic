@@ -84,12 +84,13 @@ export async function lookAtProject(file: DeliveryFile, deps: LoopDeps): Promise
     state.gaps.set(root, { ...gap, nextIssueAt: now + ISSUE_POLL_MS, backoffMs: ISSUE_POLL_MS });
   }
   for (const entry of await listLedger(root)) {
-    if (entry.state === 'working') await advanceIssueRun(root, file.projectName, entry, file.settings.openAs === 'draft', deps);
+    // Interrupted runs are followed too: a run that finishes after a restart moves on as any other run does.
+    if ((entry.state === 'working' || entry.state === 'interrupted') && entry.runId) await advanceIssueRun(root, file.projectName, entry, file.settings.openAs === 'draft', deps, file.settings.showScreenshotsOnPublic);
   }
   if (now >= gap.nextWatchAt) {
     for (const entry of await listLedger(root)) {
       if (entry.state === 'pr_open') await lookAtPullRequest(root, entry, deps, file.settings.watchMain);
-      if (file.settings.watchMain && (entry.state === 'merged' || entry.state === 'broken')) await watchMainOnce(root, file.projectName, entry, deps);
+      if (file.settings.watchMain && entry.state === 'merged') await watchMainOnce(root, file.projectName, entry, deps);
     }
     state.gaps.set(root, { ...(state.gaps.get(root) ?? gap), nextWatchAt: now + WATCH_POLL_MS });
   }
