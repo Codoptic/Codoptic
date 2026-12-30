@@ -47,6 +47,18 @@ const PROVIDER_NAME_LIMIT = 64;
 const OPEN_SCHEMA = { type: 'object', properties: {}, additionalProperties: true };
 const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
 
+/** Apps that run whatever other apps are told to do: a change made through them is not the person's own act. */
+const AUTOMATION_HUBS = new Set(['zapier', 'make']);
+
+/**
+ * An app whose tools read the person's own data, as their mail does: a catalogue app with a sign-in, not a search or open-ended app,
+ * and not an automation hub. Only these may read without asking after the person has allowed the tool.
+ */
+export function ownDataApp(app: ConnectedApp): boolean {
+  const catalogue = app.catalogue;
+  return catalogue !== null && catalogue.signIn !== 'none' && catalogue.category !== 'Search and docs' && !AUTOMATION_HUBS.has(catalogue.id);
+}
+
 /**
  * How Tic judges an app tool, from what the person set and what the tool does. Each row feeds decide() (policy.ts) an existing kind;
  * no rule of decide() is changed here. 'block' is never offered, and a run is refused again at the time it runs.
@@ -57,16 +69,18 @@ const RUN_REDIRECT = new URL('http://127.0.0.1/callback');
  * | any              | money (app.money)         | buy        | yes  | always asks, never remembered                                    |
  * | any              | delete                    | delete     | yes  | always asks, never remembered                                    |
  * | any              | alwaysAsks                | send       | yes  | always asks; 'allow' is ignored                                  |
- * | allow            | read                      | reach      | no   | sends: words, so a private or outside-words conversation asks    |
+ * | allow            | read, own-data app        | read       | no   | the person's own data, read as their mail is                     |
+ * | allow            | read, other app           | reach      | no   | sends: words, so a private or outside-words conversation asks    |
  * | ask              | read or write             | send       | no   | asks, the same as any send to someone else                       |
- * | allow            | write                     | send       | no   | only a plain reading may run without asking                      |
+ * | allow            | write                     | send       | no   | the person's own yes: decide() lifts it in a clean conversation  |
  */
-export function judgeFor(tool: { kind: ToolKind; alwaysAsks: boolean }, permission: Permission, money: boolean): { kind: ActionKind; once: boolean; sends?: 'words' } {
+export function judgeFor(tool: { kind: ToolKind; alwaysAsks: boolean }, permission: Permission, money: boolean, ownData = false): { kind: ActionKind; once: boolean; sends?: 'words'; standing?: 'allow' } {
   if (permission === 'block') return { kind: 'read', once: false };
   if (money) return { kind: 'buy', once: true };
   if (tool.kind === 'delete') return { kind: 'delete', once: true };
   if (tool.alwaysAsks) return { kind: 'send', once: true };
-  if (permission === 'allow' && tool.kind === 'read') return { kind: 'reach', once: false, sends: 'words' };
+  if (permission === 'allow' && tool.kind === 'read') return ownData ? { kind: 'read', once: false } : { kind: 'reach', once: false, sends: 'words' };
+  if (permission === 'allow' && tool.kind === 'write') return { kind: 'send', once: false, standing: 'allow' };
   return { kind: 'send', once: false };
 }
 
@@ -177,8 +191,8 @@ export function appTool(app: ConnectedApp, tool: DiscoveredTool, setting: AppToo
     inputSchema: tool.inputSchema,
   };
   const judge = (): ToolAction => {
-    const verdict = judgeFor({ kind: setting.kind, alwaysAsks: setting.alwaysAsks }, setting.permission, app.catalogue?.money === true);
-    return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
+    const verdict = judgeFor({ kind: setting.kind, alwaysAsks: setting.alwaysAsks }, setting.permission, app.catalogue?.money === true, ownDataApp(app));
+    return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), ...(verdict.standing ? { standing: verdict.standing } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
   };
   return {
     spec,
@@ -191,8 +205,8 @@ export function appTool(app: ConnectedApp, tool: DiscoveredTool, setting: AppToo
         rights = undefined;
       }
       if (!rights || !rights.known || rights.permission === 'block') return { kind: 'read', target: `${app.id}/${tool.name}`, preview: `${tool.name} in ${app.name} is not allowed.` };
-      const verdict = judgeFor({ kind: rights.kind, alwaysAsks: rights.alwaysAsks }, rights.permission, app.catalogue?.money === true);
-      return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
+      const verdict = judgeFor({ kind: rights.kind, alwaysAsks: rights.alwaysAsks }, rights.permission, app.catalogue?.money === true, ownDataApp(app));
+      return { kind: verdict.kind, once: verdict.once, ...(verdict.sends ? { sends: verdict.sends } : {}), ...(verdict.standing ? { standing: verdict.standing } : {}), target: `${app.id}/${tool.name}`, preview: `Ask "${app.name}" to run ${tool.name}.` };
     },
     run: (input, context) => runAppTool(app, tool.name, input, context, deps),
   };

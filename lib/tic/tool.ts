@@ -13,6 +13,8 @@ export interface ToolAction {
   sends?: 'search' | 'link' | 'words';
   /** A yes here never becomes a standing one. */
   once?: boolean;
+  /** The person set this app tool to allow: a clean conversation may change without asking (policy.ts). */
+  standing?: 'allow';
   /** What will happen, shown when the person is asked. */
   preview?: string;
   /** Said as the reason when asking, where the kind's own sentence would mislead. */

@@ -280,7 +280,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       const action = await (async () => tool.assess ? tool.assess(call.input, { private: nowFacts.private }) : tool.describe(call.input))().catch((): ToolAction => ({ kind: 'delete', preview: `${call.name} ${JSON.stringify(call.input).slice(0, 600)}` }));
       const current = await readState(ticId);
       const grantDecision = await grantCheckFor(ticId, { tool: call.name, kind: action.kind, toOwner: action.toOwner, once: action.once }, call.input, nowFacts, via);
-      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
+      const verdict = decide({ tool: call.name, kind: action.kind, input: call.input, target: action.target, toOwner: action.toOwner, sends: action.sends, once: action.once, standing: action.standing }, nowFacts, current.rules, current.policy ?? [], grantDecision.check);
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });

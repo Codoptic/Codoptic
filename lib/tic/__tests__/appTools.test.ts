@@ -1,11 +1,12 @@
 /** Apps as Tic's tools: the permission mapping, the many-tools finder, sign-in that ended, and the suggestion card. */
 import { describe, expect, it } from 'vitest';
-import { appToolsFor, judgeFor, runAppTool, appToolName } from '../connectors/apps';
+import { appToolsFor, judgeFor, ownDataApp, runAppTool, appToolName } from '../connectors/apps';
 import { LOADED_CAP, LOADED_LINE, loadedAppNames, matchTools } from '../connectors/appFind';
 import { suggestAppTools } from '../tools/suggestApp';
 import { McpError } from '@/lib/code-space/runtime/mcp/errors';
 import type { Entry } from '../types';
 import type { TicTool, ToolContext } from '../tool';
+import type { CatalogueApp, ConnectedApp } from '@/lib/plugins/types';
 import { appTool, connectedApp, fakeOpen, fakePort, listed, type FakeApp } from './appFakes';
 
 const ctx: ToolContext = { ticId: 't', via: 'phone' };
@@ -19,12 +20,31 @@ describe('judgeFor: what each setting means to decide()', () => {
   it('maps every row of the table', () => {
     expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'allow', false)).toEqual({ kind: 'reach', once: false, sends: 'words' });
     expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'ask', false)).toEqual({ kind: 'send', once: false });
-    expect(judgeFor({ kind: 'write', alwaysAsks: false }, 'allow', false)).toEqual({ kind: 'send', once: false });
+    expect(judgeFor({ kind: 'write', alwaysAsks: false }, 'allow', false)).toEqual({ kind: 'send', once: false, standing: 'allow' });
     expect(judgeFor({ kind: 'write', alwaysAsks: false }, 'ask', false)).toEqual({ kind: 'send', once: false });
     expect(judgeFor({ kind: 'delete', alwaysAsks: false }, 'allow', false)).toEqual({ kind: 'delete', once: true });
     expect(judgeFor({ kind: 'read', alwaysAsks: true }, 'allow', false)).toEqual({ kind: 'send', once: true });
     expect(judgeFor({ kind: 'write', alwaysAsks: false }, 'ask', true)).toEqual({ kind: 'buy', once: true });
     expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'block', false)).toEqual({ kind: 'read', once: false });
+  });
+});
+
+describe('own-data apps: a reading of the person\'s own data runs without asking', () => {
+  const catalogued = (over: Partial<CatalogueApp>): ConnectedApp['catalogue'] => ({ id: 'neon', name: 'Neon', purpose: 'Run SQL.', category: 'Data', signIn: 'browser', tries: [], ...over }) as CatalogueApp;
+
+  it('reads a catalogue app with a sign-in as its own data', () => {
+    expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'allow', false, true)).toEqual({ kind: 'read', once: false });
+    expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'ask', false, true)).toEqual({ kind: 'send', once: false });
+  });
+
+  it('keeps search, open-ended, hub and outside apps as reach that sends words', () => {
+    expect(judgeFor({ kind: 'read', alwaysAsks: false }, 'allow', false)).toEqual({ kind: 'reach', once: false, sends: 'words' });
+    expect(ownDataApp(connectedApp('neon', [], { catalogue: catalogued({}) }))).toBe(true);
+    expect(ownDataApp(connectedApp('context7', [], { catalogue: catalogued({ id: 'context7', category: 'Search and docs', signIn: 'none' }) }))).toBe(false);
+    expect(ownDataApp(connectedApp('deepwiki', [], { catalogue: catalogued({ id: 'deepwiki', category: 'Search and docs' }) }))).toBe(false);
+    expect(ownDataApp(connectedApp('zapier', [], { catalogue: catalogued({ id: 'zapier', category: 'Sales and marketing' }) }))).toBe(false);
+    expect(ownDataApp(connectedApp('make', [], { catalogue: catalogued({ id: 'make', category: 'Sales and marketing' }) }))).toBe(false);
+    expect(ownDataApp(connectedApp('mine', [], { catalogue: null }))).toBe(false);
   });
 });
 
