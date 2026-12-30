@@ -19,3 +19,27 @@ describe('playback clock', () => {
     expect(frameAt([], 3)).toEqual({ index: -1, local: 0 });
   });
 });
+
+describe('camera and captions', () => {
+  it('moves the picture a little over the shot, and holds it still when the move is off', async () => {
+    const { cameraTransform } = await import('./cameraTransform');
+    expect(cameraTransform('hold', 0.5, false)).toBe('none');
+    expect(cameraTransform('push_in', 0, false)).toBe('scale(1)');
+    expect(cameraTransform('push_in', 1, false)).toBe('scale(1.12)');
+    expect(cameraTransform('pull_out', 1, false)).toBe('scale(1)');
+    expect(cameraTransform('pan_left', 1, false)).toBe('translate3d(-4%, 0, 0)');
+    expect(cameraTransform('pan_right', 1, false)).toBe('translate3d(4%, 0, 0)');
+    expect(cameraTransform('tilt_up', 1, false)).toBe('translate3d(0, -4%, 0)');
+    expect(cameraTransform('tilt_down', 1, false)).toBe('translate3d(0, 4%, 0)');
+    expect(cameraTransform('push_in', 1, true)).toBe('none');
+  });
+
+  it('finds the word being said at a time, and none before or after the line', async () => {
+    const { wordIndexAt } = await import('./playback');
+    const words = [{ text: 'one', start: 0, end: 1 }, { text: 'two', start: 1, end: 2 }];
+    expect(wordIndexAt(words, 0.5)).toBe(0);
+    expect(wordIndexAt(words, 1.5)).toBe(1);
+    expect(wordIndexAt(words, 2.5)).toBe(-1);
+    expect(wordIndexAt([], 0)).toBe(-1);
+  });
+});

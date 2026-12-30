@@ -15,3 +15,8 @@ export function frameAt(placed: Placed[], t: number): { index: number; local: nu
   }
   return { index: 0, local: 0 };
 }
+
+/** The word being said at a time in a line, or -1 when none is (before, between or after the words). */
+export function wordIndexAt(words: { start: number; end: number }[], local: number): number {
+  return words.findIndex((w) => local >= w.start && local < w.end);
+}
