@@ -75,6 +75,29 @@ describe('HistoryPanel', () => {
     expect(d0).toBeDefined();
   });
 
+  it('shows a take-back on the row it took back, so the two read as one item', async () => {
+    const { d1, entry } = withHistory();
+    const takeBack: HistoryEntry = { revision: d1.revision + 1, at: 1700000002000, by: 'person', label: '', ops: [], undo: [], requestId: 'u1', undoes: entry.revision };
+    globalThis.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/history') ? { entries: [entry, takeBack] } : { versions: [] }))) as unknown as typeof fetch;
+    await act(async () => root.render(<HistoryPanel design={d1} boardId={d1.boards[0]!.id} apply={vi.fn()} />));
+    await act(async () => {});
+    const rows = host.querySelectorAll('ol[aria-label="Steps"] li');
+    expect(rows.length).toBe(1);
+    expect(rows[0]!.textContent).toContain('Changed gap');
+    expect(rows[0]!.textContent).toContain('taken back');
+    expect(host.textContent).not.toContain('Took back');
+  });
+
+  it('gives the words the full width, on up to two lines, never cut with an ellipsis', async () => {
+    const { d1, entry } = withHistory();
+    globalThis.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/history') ? { entries: [entry] } : { versions: [] }))) as unknown as typeof fetch;
+    await act(async () => root.render(<HistoryPanel design={d1} boardId={d1.boards[0]!.id} apply={vi.fn()} />));
+    await act(async () => {});
+    const label = host.querySelector<HTMLParagraphElement>('ol[aria-label="Steps"] li p')!;
+    expect(label.className).toContain('line-clamp-2');
+    expect(label.className).not.toContain('truncate');
+  });
+
   it('says plainly when nothing has changed yet', async () => {
     const { d0 } = withHistory();
     globalThis.fetch = vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith('/history') ? { entries: [] } : { versions: [] }))) as unknown as typeof fetch;

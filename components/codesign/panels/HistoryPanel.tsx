@@ -58,6 +58,8 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
   }, [design.id, design.revision]);
 
   const steps = useMemo(() => (entries ? groupHistory(entries) : []), [entries]);
+  // A take-back is shown on the row it took back ("taken back"), not as a row of its own.
+  const rows = useMemo(() => steps.filter((s) => !(s.reverts !== undefined && steps.some((t) => t !== s && t.revisions.includes(s.reverts!)))), [steps]);
   const board: Board | undefined = design.boards.find((b) => b.id === boardId) ?? design.boards[0];
 
   /** Goes back to a step in one click: the same change as Go back to this point in a look, made without opening it. */
@@ -102,7 +104,7 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
 
   return (
     <section aria-label="History" className="space-y-4 p-3 text-sm text-ink-100">
-      <div role="status" aria-live="polite" className="text-xs text-ink-400">{message ?? (steps.length ? `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}` : 'No changes yet.')}</div>
+      <div role="status" aria-live="polite" className="text-xs text-ink-400">{message ?? (rows.length ? `${rows.length} ${rows.length === 1 ? 'step' : 'steps'}` : 'No changes yet.')}</div>
 
       {look !== null && past && past.ok && board ? (
         <div ref={lookRef} className="space-y-2 rounded-md border border-accent p-2">
@@ -143,22 +145,23 @@ export function HistoryPanel({ design, boardId, apply }: HistoryPanelProps) {
         ) : null}
       </div>
 
-      <ol className="space-y-1" aria-label="Steps">
-        {steps.map((s) => (
-          <li key={s.id} className={`group flex items-center gap-2 rounded-md px-2 py-1 ${look === s.id ? 'bg-ink-800' : ''}`}>
-            {board && entries ? <StepThumb design={design} entries={entries} revision={s.id} board={board} /> : null}
-            <div className="min-w-0 flex-1">
-              <p className={`truncate ${s.undone ? 'text-ink-500 line-through' : 'text-ink-100'}`} title={s.label}>{s.label}</p>
-              <p className="text-xs text-ink-400">
-                {s.who} · {agoText(s.at, now || s.at)}
-                {s.count > 1 ? ` · ${s.count} changes` : ''}
-                {s.undone ? ' · taken back' : ''}
-              </p>
+      <ol className="space-y-2" aria-label="Steps">
+        {rows.map((s) => (
+          <li key={s.id} className={`rounded-md px-2 py-2 ${look === s.id ? 'bg-ink-800' : ''}`}>
+            <div className="flex gap-2">
+              {board && entries ? <StepThumb design={design} entries={entries} revision={s.id} board={board} /> : null}
+              <div className="min-w-0 flex-1">
+                <p className={`line-clamp-2 break-words text-sm leading-snug ${s.undone ? 'text-ink-500 line-through' : 'text-ink-100'}`} title={s.label}>{s.label}</p>
+                <p className="text-xs text-ink-400">
+                  {s.who} · {agoText(s.at, now || s.at)}
+                  {s.count > 1 ? ` · ${s.count} changes` : ''}
+                  {s.undone ? ' · taken back' : ''}
+                </p>
+              </div>
             </div>
-            <div className="flex shrink-0 items-center">
-              <button type="button" onClick={() => lookAt(s.id)} aria-label={`Look at the design after ${s.label}`} className="min-h-9 rounded-md px-2 text-accent hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7">Look</button>
-              {/* Shown on hover or keyboard focus on a mouse; always shown on a touch screen. */}
-              <button type="button" onClick={() => goBackTo(s.id, s.label)} aria-label={`Go back to this: ${s.label}`} className="min-h-9 rounded-md px-2 text-accent opacity-100 hover:bg-ink-800 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7 md:opacity-0 md:transition-opacity md:group-hover:opacity-100">Go back to this</button>
+            <div className="mt-1 flex gap-3 pl-[60px] text-xs">
+              <button type="button" onClick={() => lookAt(s.id)} aria-label={`Look at the design after ${s.label}`} className="min-h-9 rounded-md px-1 text-accent hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7">Look</button>
+              <button type="button" onClick={() => goBackTo(s.id, s.label)} aria-label={`Go back to this: ${s.label}`} className="min-h-9 rounded-md px-1 text-accent hover:bg-ink-800 focus-visible:outline-2 focus-visible:outline-accent md:min-h-7">Go back to this</button>
             </div>
           </li>
         ))}

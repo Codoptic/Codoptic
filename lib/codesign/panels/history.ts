@@ -18,6 +18,10 @@ export interface HistoryStep {
   at: number;
   /** True when a later change took this step back. */
   undone: boolean;
+  /** For a take-back: the revision it took back, so the panel can show both as one row. */
+  reverts?: number;
+  /** When the take-back happened, if a later change took this step back. */
+  undoneAt?: number;
 }
 
 /** Changes this close together, on the same thing, are one step. */
@@ -48,10 +52,10 @@ export function groupHistory(entries: HistoryEntry[]): HistoryStep[] {
   for (const e of entries) {
     if (e.undoes !== undefined || e.redoes !== undefined) {
       const target = byRev.get((e.undoes ?? e.redoes)!);
-      const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: `${e.undoes !== undefined ? 'Took back' : 'Put back'}: ${target?.label ?? 'a change'}`, count: 1, at: e.at, undone: false, touched: [] as string[] };
+      const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: `${e.undoes !== undefined ? 'Took back' : 'Put back'}: ${target?.label ?? 'a change'}`, count: 1, at: e.at, undone: false, touched: [] as string[], ...(e.undoes !== undefined ? { reverts: e.undoes } : {}) };
       steps.push(step);
       const hit = stepOf.get((e.undoes ?? e.redoes)!);
-      if (hit) hit.undone = e.undoes !== undefined;
+      if (hit) { hit.undone = e.undoes !== undefined; hit.undoneAt = e.undoes !== undefined ? e.at : undefined; }
       continue;
     }
     const top = steps[steps.length - 1];
@@ -69,7 +73,7 @@ export function groupHistory(entries: HistoryEntry[]): HistoryStep[] {
       stepOf.set(e.revision, top);
       continue;
     }
-    const step = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: e.label || 'Changed the design', count: 1, at: e.at, undone: false, key: e.merge, touched: [...(e.touched ?? [])] };
+    const step: (typeof steps)[number] = { id: e.revision, revisions: [e.revision], by: e.by, who: whoOf(e.by), label: e.label || 'Changed the design', count: 1, at: e.at, undone: false, key: e.merge, touched: [...(e.touched ?? [])] };
     steps.push(step);
     stepOf.set(e.revision, step);
   }
