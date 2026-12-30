@@ -2,6 +2,8 @@
 import { Copy, Download, ExternalLink, FileText, Maximize2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Dialog } from '@/components/ui/Dialog';
+import { PictureProgress } from '@/components/media/PictureProgress';
+import type { JobView } from '@/lib/media/jobView';
 import { kindOf, sizeOf, splitPages } from '@/lib/tic/fileShow';
 import type { TicFile } from '@/lib/tic/types';
 
@@ -18,17 +20,30 @@ const GONE = 'This file is no longer in your Tic folder.';
 const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 export const isPicture = (file: Pick<TicFile, 'mime'>): boolean => PICTURE_TYPES.has(file.mime);
 
-/** One card per file a tool returned. A document's first-page picture is shown on its card, not as a file of its own. */
-export function FileCards({ files, onUse }: { files: TicFile[]; onUse?: (file: TicFile) => void }) {
+/**
+ * One card per file a tool returned. A document's first-page picture is shown on its card, not as a file of its own. A picture
+ * made by a job has its line under its card. A try again adds the next version to the same message: until its card arrives, its
+ * own line sits under the others.
+ */
+export function FileCards({ files, onUse, onPictureChange, onPictureUse }: { files: TicFile[]; onUse?: (file: TicFile) => void; onPictureChange?: (job: JobView, file: File) => void; onPictureUse?: (job: JobView, file: File) => void }) {
   const { cards, pageOf } = splitPages(files);
+  const [pending, setPending] = useState<string[]>([]);
+  const waiting = pending.filter((id) => !files.some((file) => file.job === id));
   return (
     <div className="mt-2 flex w-full max-w-[86%] flex-col gap-2">
-      {cards.map((file) => (isPicture(file) ? <PictureCard key={file.path} file={file} onUse={onUse} /> : <DocumentCard key={file.path} file={file} page={pageOf.get(file.name)} onUse={onUse} />))}
+      {cards.map((file) => (isPicture(file)
+        ? <PictureCard key={file.path} file={file} onUse={onUse} onAgain={(id) => setPending((list) => [...list, id])} onPictureChange={onPictureChange} onPictureUse={onPictureUse} />
+        : <DocumentCard key={file.path} file={file} page={pageOf.get(file.name)} onUse={onUse} />))}
+      {waiting.map((id) => (
+        <div key={id} className="rounded-lg border border-ink-700 bg-ink-900 px-3 py-2">
+          <PictureProgress jobId={id} quietWhenGone followsAgain={false} onChangeIt={onPictureChange} onUse={onPictureUse} />
+        </div>
+      ))}
     </div>
   );
 }
 
-function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) => void }) {
+function PictureCard({ file, onUse, onAgain, onPictureChange, onPictureUse }: { file: TicFile; onUse?: (file: TicFile) => void; onAgain?: (jobId: string) => void; onPictureChange?: (job: JobView, file: File) => void; onPictureUse?: (job: JobView, file: File) => void }) {
   const [big, setBig] = useState(false);
   const [gone, setGone] = useState(false);
   const [copied, setCopied] = useState<'idle' | 'done' | 'failed'>('idle');
@@ -62,6 +77,11 @@ function PictureCard({ file, onUse }: { file: TicFile; onUse?: (file: TicFile) =
         {onUse && <button type="button" onClick={() => onUse(file)} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised">Use in a message</button>}
         <button type="button" onClick={copy} className="inline-flex items-center gap-1 rounded px-2 py-1 hover:bg-raised"><Copy size={13} aria-hidden />{copied === 'done' ? 'Copied' : copied === 'failed' ? 'Could not copy' : 'Copy'}</button>
       </figcaption>
+      {file.job ? (
+        <div className="border-t border-ink-700 px-3 py-2">
+          <PictureProgress jobId={file.job} quietWhenGone followsAgain={false} onAgainStarted={(job) => onAgain?.(job.id)} onChangeIt={onPictureChange} onUse={onPictureUse} />
+        </div>
+      ) : null}
       {big && (
         <Dialog title={file.name} onClose={() => setBig(false)} width={1100}>
           {/* eslint-disable-next-line @next/next/no-img-element */}

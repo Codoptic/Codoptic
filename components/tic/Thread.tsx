@@ -11,6 +11,7 @@ import { splitAttachedText } from './attachFormat';
 import { Rating } from './Rating';
 import type { ChoiceEntry, Choices } from './liveTypes';
 import { FileCards } from './FileCards';
+import type { JobView } from '@/lib/media/jobView';
 import type { LearnedFact, TicFile } from '@/lib/tic/types';
 
 export interface ThreadActions {
@@ -36,6 +37,9 @@ export interface ThreadActions {
   onForgetFact?: (factId: string) => void;
   /** Stages a file a tool made into the message being written, with the same checks as a picked file. */
   onUseFile?: (file: TicFile) => void;
+  /** Change it and Use it on a picture's line: the words go back in and the picture is attached. */
+  onPictureChange?: (job: JobView, file: File) => void;
+  onPictureUse?: (job: JobView, file: File) => void;
 }
 
 /** The thread as list items, with a day break wherever the day changes. Wrap them in an ordered list. */
@@ -58,14 +62,14 @@ export function ThreadItems({ entries, ...actions }: ThreadActions & { entries: 
         return (
           <li key={entry.id} className="space-y-3">
             {newDay && <p className="pt-1 text-center text-[13px] font-medium leading-5 text-ink-400">{dayOf(entry.at, actions.now)}</p>}
-            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} /> : <><Bubble
+            {entry.role === 'tool' ? <FileCards files={entry.files ?? []} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : <><Bubble
               entry={entry}
               outsideFrom={entry.id === marked}
               {...actions}
               tryAgain={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.via !== 'checkin' && entry.via !== 'routine' && at === newestTic ? lastYou : null}
               saveable={!actions.readOnly && !actions.busy && entry.role === 'tic' && entry.canSave === true}
               choices={choices}
-            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} /> : null}</>}
+            />{entry.files?.length ? <FileCards files={entry.files} onUse={actions.onUseFile} onPictureChange={actions.onPictureChange} onPictureUse={actions.onPictureUse} /> : null}</>}
           </li>
         );
       })}
