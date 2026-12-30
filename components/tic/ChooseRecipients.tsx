@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Button } from '@/components/ui';
 import { field } from '@/components/ui/Field';
 import { localZone, MAX_AGREEMENT_DAYS } from '@/lib/tic/agents/agreementEnd';
-import { agreeWords, checkAgreementForm, defaultUntil, addressesOf } from '@/lib/tic/agents/agreementForm';
+import { agreeWords, checkAgreementForm, defaultUntil, addressesOf, NO_SENDING_WORDS } from '@/lib/tic/agents/agreementForm';
 
 /** The words the form puts in the message box, or '' while no address is given. Only the person sending them asks Tic. */
 export function agreeRequest(name: string, addresses: string, daily: number, until: string): string {
@@ -21,14 +21,21 @@ export function ChooseRecipients({ agentName, live, dailyMax, onWrite }: { agent
   const [addresses, setAddresses] = useState('');
   const [daily, setDaily] = useState(1);
   const [until, setUntil] = useState('');
+  // The clock is read once when the panel mounts; the default end date is 30 days after it until the person picks another.
+  const [opened] = useState(() => Date.now());
   const zone = localZone();
-  const check = checkAgreementForm({ name: agentName, addresses, daily, until, now: Date.now(), zone, dailyMax });
+  const shownUntil = until || defaultUntil(opened, zone);
+  const openForm = () => { setDaily(1); setOpen(true); };
+  const check = checkAgreementForm({ name: agentName, addresses, daily, until: shownUntil, now: opened, zone, dailyMax });
   if (!open) {
     const blocked = dailyMax < 1;
     return (
-      <Button filled tone="go" className="min-h-11" disabled={!live || blocked} title={blocked ? 'Its daily count is zero, so it cannot email anyone yet.' : 'Opens a form for the people it may email. Nothing is agreed until you send it in chat.'} onClick={() => { setUntil(defaultUntil(Date.now(), zone)); setDaily(1); setOpen(true); }}>
-        Choose who it may email
-      </Button>
+      <div className="space-y-2">
+        <Button filled tone="go" className="min-h-11" disabled={!live || blocked} title={blocked ? NO_SENDING_WORDS : 'Opens a form for the people it may email. Nothing is agreed until you send it in chat.'} onClick={openForm}>
+          Choose who it may email
+        </Button>
+        {blocked && <p className="text-[13px] leading-5 text-ink-300">{NO_SENDING_WORDS}</p>}
+      </div>
     );
   }
   return (
@@ -44,7 +51,7 @@ export function ChooseRecipients({ agentName, live, dailyMax, onWrite }: { agent
         </label>
         <label className="block space-y-1 text-[13px] text-ink-300">
           <span>Last day it may email</span>
-          <input type="date" name="until" min={check.earliest} max={check.latest} value={until} onChange={(event) => setUntil(event.target.value)} className={field} />
+          <input type="date" name="until" min={check.earliest} max={check.latest} value={shownUntil} onChange={(event) => setUntil(event.target.value)} className={field} />
         </label>
       </div>
       {check.problems.length > 0 && (

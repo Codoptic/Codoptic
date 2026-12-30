@@ -203,7 +203,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
-    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
+    const stepEntry = await appendEntry(ticId, { role: 'tic', text: turn.toolCalls.some((call) => call.name === 'offer_choices') ? withoutChoiceLabel(turn.text) : turn.text, ...(turn.toolCalls.length ? { toolCalls: turn.toolCalls } : {}), ...(facts.private ? { private: true } : {}), ...(facts.untrusted ? { untrusted: true } : {}) });
     // The words are saved now, so the live copy is cleared: the same words never show twice.
     settleText(ticId);
     last = stepEntry;
@@ -266,6 +266,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     if (waiting) { wordsOnly = true; askedYes = true; step = Math.max(step, MAX_STEPS - 2); }
   }
   return personStarted ? endWords(ticId, last, askedYes, signal) : last;
+}
+
+/** The buttons are the choices: a line the model wrote as a label for them ("Offering choices:") would show as text with nothing under it. */
+export function withoutChoiceLabel(text: string): string {
+  return text.replace(/\n*[ \t]*(?:offering|offers?|showing|choices|options)\s*(?:choices|options)?\s*:?\s*$/i, '').replace(/\s+$/, '');
 }
 
 /** The last reply's words, or one fixed sentence when even the words-only step said nothing. A question with its choices stays as it is. */

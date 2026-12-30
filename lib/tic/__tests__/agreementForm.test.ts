@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { agreementEnd, resolveAgreementEnd, labelOfEnd } from '../agents/agreementEnd';
-import { checkAgreementForm, defaultUntil, serversChanged, type FormInput } from '../agents/agreementForm';
+import { checkAgreementForm, defaultUntil, NO_SENDING_WORDS, serversChanged, type FormInput } from '../agents/agreementForm';
 
 const SYDNEY = 'Australia/Sydney';
 const NOW = Date.parse('2026-12-31T10:00:00+11:00');
@@ -39,6 +39,14 @@ describe('the agreement form', () => {
     expect(checkAgreementForm({ ...base, daily: 4 }).problems).toEqual(['The daily count must be from 1 to 3.']);
     expect(checkAgreementForm({ ...base, daily: 0 }).problems).toEqual(['The daily count must be from 1 to 3.']);
     expect(checkAgreementForm({ ...base, daily: 3 }).problems).toEqual([]);
+  });
+});
+
+describe('the words beside a blocked agreement', () => {
+  it('says what to do, in plain words, when the agent cannot email anyone yet', () => {
+    expect(NO_SENDING_WORDS).toMatch(/cannot email anyone yet/);
+    expect(NO_SENDING_WORDS).toMatch(/Ask Tic in chat/);
+    expect(NO_SENDING_WORDS).not.toMatch(/—/);
   });
 });
 

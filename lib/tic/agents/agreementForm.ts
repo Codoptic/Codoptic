@@ -64,6 +64,9 @@ export function checkAgreementForm(input: FormInput): FormCheck {
   return { people, problems, text, earliest, latest };
 }
 
+/** Said beside the agreement button when the agent has no daily count to agree: there is no one it could email yet. */
+export const NO_SENDING_WORDS = 'It cannot email anyone yet, so there is nothing to agree to. Ask Tic in chat to let it email someone.';
+
 /** The words the form puts in the message box. The last day is the ISO date the engine reads; the card names it in words. */
 export function agreeWords(name: string, people: readonly string[], daily: number, until: string): string {
   return `Agree that ${name} may email ${people.join(', ')}, up to ${daily} a day, until ${until}.`;
