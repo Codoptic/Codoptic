@@ -47,6 +47,29 @@ function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
 }
 
 describe('WorkflowRunCard', () => {
+  it('sends Resume once, then shows it is busy so a second press does nothing', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });
+    const resume = button(el, 'Resume')!;
+    act(() => resume.click());
+    act(() => resume.click());
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const busy = button(el, 'Resuming…');
+    expect(busy?.disabled).toBe(true);
+    expect(busy?.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('sends Approve once, then shows it is busy so a second press does nothing', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: 'check', steps: [{ id: 'check', state: 'stopped', waitingCommand: 'ssh -V' }] }), { onSend });
+    const approve = button(el, 'Approve check')!;
+    act(() => approve.click());
+    act(() => approve.click());
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const busy = el.querySelector<HTMLButtonElement>('button[aria-label="Approve check"]');
+    expect(busy?.textContent).toBe('Approving…');
+    expect(busy?.disabled).toBe(true);
+  });
   it('lists the steps in order, marks the running one, and offers Stop while it runs', () => {
     const onStop = vi.fn();
     const el = render(run({}), { onStop });

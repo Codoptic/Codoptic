@@ -103,6 +103,21 @@ export function WorkflowRunCard({
   const canUndo = run.status === 'done' && run.merged.length > 0 && !undone;
   const canRedo = undone && run.status === 'done';
   const [details, setDetails] = useState(false);
+  // A Resume or an Approve sent from here waits for the run to move on, so a second press does nothing in the meantime.
+  // The press counts as pending only until the run's status or steps change: a later change clears it without a reset.
+  const [sent, setSent] = useState<{ key: string; progress: string } | null>(null);
+  const progress = `${run.status}|${run.steps.map((step) => step.state).join(',')}`;
+  const pending = sent && sent.progress === progress ? sent.key : null;
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setTimeout(() => setSent(null), 20_000);
+    return () => window.clearTimeout(timer);
+  }, [pending]);
+  const send = (key: string, text: string, shownAs?: string) => {
+    if (pending) return;
+    setSent({ key, progress });
+    onSend(text, shownAs);
+  };
   // The clock ticks while the run is live; a finished run shows its own end.
   const [now, setNow] = useState<number | null>(null);
   useEffect(() => {
@@ -141,7 +156,9 @@ export function WorkflowRunCard({
             canRerun={!live && (step.state === 'done' || step.state === 'failed')}
             disabled={disabled}
             onRerun={() => onSend(`/${run.workflow} run=${run.runId} from=${step.id}`, `Ran ${run.workflow} again from ${step.id}`)}
-            onApprove={() => onSend(`/${run.workflow} run=${run.runId} approve=${step.id}`, `Approved ${step.id}`)}
+            approving={pending === `approve:${step.id}`}
+            anyPending={pending !== null}
+            onApprove={() => send(`approve:${step.id}`, `/${run.workflow} run=${run.runId} approve=${step.id}`, `Approved ${step.id}`)}
           />
         ))}
       </ol>
@@ -172,8 +189,8 @@ export function WorkflowRunCard({
           </button>
         )}
         {canResume && (
-          <button type="button" disabled={disabled} onClick={() => onSend(`/${run.workflow} run=${run.runId}`, `Resumed ${run.workflow}`)} className={BUTTON}>
-            Resume
+          <button type="button" disabled={disabled || pending !== null} aria-busy={pending === 'resume' || undefined} onClick={() => send('resume', `/${run.workflow} run=${run.runId}`, `Resumed ${run.workflow}`)} className={BUTTON}>
+            {pending === 'resume' ? 'Resuming…' : 'Resume'}
           </button>
         )}
         {canSave && (
@@ -199,7 +216,7 @@ export function WorkflowRunCard({
   );
 }
 
-function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, onRerun, onApprove }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; onRerun: () => void; onApprove: () => void }) {
+function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabled, approving, anyPending, onRerun, onApprove }: { step: WorkflowStepView; current: boolean; waitingForLimit: boolean; showDetails: boolean; canRerun: boolean; disabled: boolean; approving: boolean; anyPending: boolean; onRerun: () => void; onApprove: () => void }) {
   // A failed step offers the rerun directly. A finished step keeps it in its own menu, so the list stays quiet; the menu is a
   // button, so it works from the keyboard and by touch.
   const [menuOpen, setMenuOpen] = useState(false);
@@ -220,8 +237,8 @@ function StepRow({ step, current, waitingForLimit, showDetails, canRerun, disabl
       {step.waitingCommand && (
         <span className="flex basis-full flex-wrap items-center gap-2 pl-6">
           <span className="text-warning">Waiting for your OK to run {step.waitingCommand}.</span>
-          <button type="button" disabled={disabled} onClick={onApprove} aria-label={`Approve ${step.id}`} className={BUTTON}>
-            Approve
+          <button type="button" disabled={disabled || anyPending} aria-busy={approving || undefined} onClick={onApprove} aria-label={`Approve ${step.id}`} className={BUTTON}>
+            {approving ? 'Approving…' : 'Approve'}
           </button>
         </span>
       )}
