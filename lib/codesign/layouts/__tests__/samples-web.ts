@@ -142,9 +142,9 @@ export const LARK: Record<string, WebSampleValue> = {
 
 
 /** Phone screens for the same made-up bakery app: Riverside Bakery's order app. */
-const PHONE_APP: Record<string, WebSampleValue> = {
+export const PHONE_APP: Record<string, WebSampleValue> = {
   ph_home_greeting: 'Good morning, Ari',
-  ph_home_main: [{ value: '$180', label: 'Left in your weekly plan' }],
+  ph_home_main: { value: '$180', label: 'Left in your weekly plan' },
   ph_home_stack: ['Saturday loaves, two sourdough', 'Pre-order closes Thursday at six', 'Your pass covers pastry too'],
   ph_home_tabs: ['Home', 'Search', 'Messages', 'Account'],
   ph_list_title: 'Your orders',
@@ -157,7 +157,7 @@ const PHONE_APP: Record<string, WebSampleValue> = {
   ],
   ph_detail_picture: 'sample-picture',
   ph_detail_title: 'Sourdough, seeded and rye',
-  ph_detail_figure: [{ value: '$14', label: 'a week, Small plan' }],
+  ph_detail_figure: { value: '$14', label: 'a week, Small plan' },
   ph_detail_body: 'Mixed the night before and shaped by hand. Two loaves a week, with a seeded rye on Saturdays.',
   ph_detail_cta: 'Pre-order',
   ph_form_title: 'Your details',
@@ -169,7 +169,7 @@ const PHONE_APP: Record<string, WebSampleValue> = {
   ph_empty_cta: 'Browse the menu',
   ph_success_title: 'Order placed',
   ph_success_lead: 'Your loaves wait at the river door on Saturday from eight.',
-  ph_success_figure: [{ value: '#4821', label: 'Order number' }],
+  ph_success_figure: { value: '#4821', label: 'Order number' },
   ph_success_cta: 'View my order',
   ph_settings_title: 'Settings',
   ph_settings_items: ['Pick-up reminders', 'Weekly order texts', 'Offers and new bakes', 'Share my plan'],
@@ -208,7 +208,7 @@ const DASHBOARD: Record<string, WebSampleValue> = {
     rows: [['Sourdough', '$7', '80', '$560'], ['Seeded rye', '$9', '40', '$360'], ['Croissant', '$5', '60', '$300'], ['Pastry box', '$22', '12', '$264']],
   },
   metric_title: 'Loaves sold each week',
-  metric_now: [{ value: '1,240', label: 'this week, all shops' }],
+  metric_now: { value: '1,240', label: 'this week, all shops' },
   metric_trend: {
     kind: 'line', labels: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug'], unit: '',
     values: [980, 1020, 1010, 1100, 1160, 1140, 1210, 1240],

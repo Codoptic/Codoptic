@@ -254,7 +254,7 @@ export const WEB_LAYOUTS: Layout[] = [
           ...(isRaised && !isPhone(c) ? { transform: `translateY(${px(-28)})` } : {}),
         }, [
           words(`plan-${i}-name`, 'lead', name, c.theme, c.scale, 0, { colour: ink, weight: 700 }),
-          words(`plan-${i}-price`, 'title', plans.rows[0]?.[i] ?? '', c.theme, c.scale, 0, { colour: ink }),
+          words(`plan-${i}-price`, 'heading', plans.rows[0]?.[i] ?? '', c.theme, c.scale, 0, { colour: ink }),
           col(`plan-${i}-features`, feats, 14),
         ])!;
       });
