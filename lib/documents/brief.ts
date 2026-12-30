@@ -48,15 +48,6 @@ function factRow(facts: Block[], theme: Theme): Table {
   });
 }
 
-function column(blocks: Block[], theme: Theme, pictures: Map<string, PictureInfo>, widthPct: number): TableCell {
-  const children = blocks.flatMap((b, i) => blockParagraphs(b, theme, pictures, blocks[i + 1]));
-  return new TableCell({
-    width: { size: widthPct, type: WidthType.PERCENTAGE },
-    margins: { top: 0, bottom: 0, left: 0, right: 280 },
-    children: children.length ? (children as (Paragraph | Table)[]) : [new Paragraph({ children: [] })],
-  });
-}
-
 export async function writeBrief(doc: DocumentModel, pictures: Map<string, PictureInfo>): Promise<Buffer> {
   // A brief is read at a larger size than a report, so one page holds its words and figures at a readable size.
   // A brief is read at the top of the range, 11 pt, so one page holds its words and figures and fills down to the contact.
@@ -85,9 +76,23 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
   if (parts.facts.length) {
     rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
   }
+  // The ask sits in a band straight under the facts, so the page reads top to bottom with no empty middle. The words
+  // then run the full width, and any space left over falls above the contact band, not between the parts.
+  const aside = page?.aside ?? [];
+  if (aside.length) {
+    const askBlocks = aside.flatMap((b, i) => blockParagraphs(b, theme, pictures, aside[i + 1]));
+    rows.push(new TableRow({ children: [new TableCell({
+      columnSpan: 2,
+      width: { size: 100, type: WidthType.PERCENTAGE },
+      shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
+      margins: { top: 160, bottom: 160, left: 240, right: 240 },
+      children: askBlocks as (Paragraph | Table)[],
+    })] }));
+    rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: [new Paragraph({ spacing: { after: 120 }, children: [] })] })] }));
+  }
   rows.push(new TableRow({
     height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST },
-    children: [column(parts.left, theme, pictures, 56), column(page?.aside ?? [], theme, pictures, 44)],
+    children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 0, left: 0, right: 0 }, children: (parts.left.length ? parts.left.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.left[i + 1])) : [new Paragraph({ children: [] })]) as (Paragraph | Table)[] })],
   }));
   if (parts.wide.length) {
     const wideBlocks = parts.wide.flatMap((b, i) => blockParagraphs(b, theme, pictures, parts.wide[i + 1]));
