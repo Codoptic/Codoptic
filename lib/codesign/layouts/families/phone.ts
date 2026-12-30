@@ -31,21 +31,24 @@ function button(c: BuildCtx, name: string): DesignElement | undefined {
 }
 
 /** The icon over a tab's label, from the tab's own words. A tab whose words name no icon has none. */
-function tabGlyph(i: number, label: string, on: boolean): DesignElement[] {
+function tabGlyph(i: number, label: string, on: boolean, anyIcon: boolean): DesignElement[] {
   const name = iconFor(label);
-  return name ? [icon(`tab-icon-${i}`, name, { size: 26, colourName: on ? 'accent' : 'muted' })] : [];
+  if (name) return [icon(`tab-icon-${i}`, name, { size: 26, colourName: on ? 'accent' : 'muted' })];
+  // When some tabs have an icon, a tab without one keeps the same space, so every label sits on one line.
+  return anyIcon ? [group(`tab-icon-${i}`, { width: px(26), height: px(26), 'flex-shrink': '0' }, [])!] : [];
 }
 
 /** A tab bar: an icon over a label for each tab. The first tab is the current one. */
 function tabBar(c: BuildCtx, tabs: string[]): DesignElement | undefined {
   if (tabs.length === 0) return undefined;
+  const anyIcon = tabs.some((t) => iconFor(t) !== undefined);
   const items = tabs.map((t, i) => {
     const on = i === 0;
     const ink = on ? colour('accent') : colour('muted');
     return group(`tab-${i}`, {
       display: 'flex', 'flex-direction': 'column', 'align-items': 'center', gap: px(4), 'min-height': px(48), 'min-width': px(44), flex: '1 1 0',
     }, [
-      ...tabGlyph(i, t, on),
+      ...tabGlyph(i, t, on, anyIcon),
       words(`tab-label-${i}`, 'label', t, c.theme, c.scale, 0, { colour: ink, align: 'center' }),
     ])!;
   });

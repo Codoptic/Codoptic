@@ -13,6 +13,7 @@ const RULES: Array<[RegExp, string]> = [
   [/\b(coffee|cup|tea|drink|cafe|café|brew|roast|food|kitchen)\b/i, 'cup'],
   [/\b(book|learn|course|lesson|study|guide|read)\b/i, 'book'],
   [/\b(calendar|date|day|week|month|booking|appointment)\b/i, 'calendar'],
+  [/\b(wallet|wallets|money|bank|cash)\b/i, 'wallet'],
   [/\b(time|hour|hours|minute|minutes|clock|duration|wait|schedule)\b/i, 'clock'],
   [/\b(secure|safe|safety|lock|unlock|insured|insurance|protect|privacy|shield|trust)\b/i, 'shield'],
   [/\b(pet|pets|dog|dogs|care|heart|love|family)\b/i, 'heart'],
