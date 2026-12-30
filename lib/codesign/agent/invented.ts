@@ -4,7 +4,7 @@
  * named in the reply. Derived forms of a given fact are not samples: "+6%" from "up 6%", "Fri 12 June" from "Friday 12 June",
  * "$2.4m" from "2.4 million". Counts such as 01, 02 and page numbers are not facts. Pure.
  */
-import type { Design } from '../types';
+import type { Design, DesignElement } from '../types';
 import { directTextOf, walkVisible } from '../checks/context';
 
 export type FactKind = 'figure' | 'date' | 'time' | 'email' | 'web' | 'address' | 'quote' | 'name' | 'source';

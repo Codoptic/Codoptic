@@ -5,7 +5,7 @@
  * different things, so it stays apart. Pure.
  */
 import { capacityAt, MAX_STEPS } from '../layouts/scale';
-import type { Layout, SlotSpec } from '../layouts/types';
+import type { Layout, TextSlot } from '../layouts/types';
 import type { PlanBoard, SharedWords } from './plan';
 
 /** The share of words two purposes must have in common to be one thing. */
@@ -51,8 +51,8 @@ const HEADLINE = ['title', 'heading'];
 const BODY = ['subtitle', 'lead', 'body', 'description', 'text'];
 const BUTTON = ['action', 'button', 'cta'];
 
-function textSlot(layout: Layout, names: string[]): SlotSpec | undefined {
-  return layout.slots.find((s) => s.kind === 'text' && !s.choices && names.includes(s.name));
+function textSlot(layout: Layout, names: string[]): TextSlot | undefined {
+  return layout.slots.find((s): s is TextSlot => s.kind === 'text' && !s.choices && names.includes(s.name));
 }
 
 /** The shared words a board's content says: its headline, its body and its button, when the layout has them. */
