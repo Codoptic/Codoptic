@@ -9,6 +9,7 @@ const WORDS: Record<PhoneStepState, string> = {
   done: 'Done',
   failed: 'Failed',
   stopped: 'Stopped',
+  skipped: 'Skipped',
   waiting: 'Waiting for your OK',
   pending: 'Not started',
 };

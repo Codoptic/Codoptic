@@ -5,7 +5,7 @@ import type { NodeRecord, RunRecord, RunStatus } from '../code-space/runtime/wor
  * Read from the run's own record, so it is still right after a restart. Plain words only; the phone draws the labels.
  */
 
-export type PhoneStepState = 'done' | 'failed' | 'stopped' | 'waiting' | 'pending';
+export type PhoneStepState = 'done' | 'failed' | 'stopped' | 'skipped' | 'waiting' | 'pending';
 
 export interface PhoneWorkflowStep {
   id: string;
