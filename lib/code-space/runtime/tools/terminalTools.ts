@@ -52,7 +52,7 @@ import { MAX_TOOL_OUTPUT, clip, str } from './shared';
 import type { ToolHost } from './host';
 import { isInsideReal } from '../realPath';
 import { noteRunCommand } from '../loopJournal/evidence';
-import { foldTerminalInput } from '../terminalInput';
+import { foldTerminalInput, hasRelativePath, typesCd } from '../terminalInput';
 
 function tempDirOption(runId: string | undefined): { tempDir?: string } {
   const tempDir = ensureRunTempDir(runId);
@@ -903,11 +903,20 @@ export async function terminalWrite(
   const data = str(call.input.data);
   // Text written into a live shell runs as commands, so it gets the same judgement as run_command
   // (audit: terminal_write skipped the shell policy, the circuit breaker and the overwrite guard).
-  const cwd = ctx.shellCwd ?? ctx.root;
   const session = getPtySession(sessionId);
   if (!session) return { content: `Unknown terminal session: ${sessionId}`, isError: true, recoverable: true };
+  // The folder this terminal started in, not the run shell's: the two are different shells.
+  const cwd = session.rootPath;
+  let cdTyped = session.typed.cdTyped === true;
   // Each line is judged as the shell will read it: the text typed since the last command, with what completes it.
   for (const { text: line, known } of foldTerminalInput(session.typed, data).completed) {
+    const afterCd = cdTyped;
+    if (typesCd(line)) cdTyped = true;
+    // After a cd the folder is not known, so a relative path cannot be judged; the person decides.
+    if (afterCd && hasRelativePath(line) && ctx.autonomy !== 'full_access_local') {
+      const parked = await host.parkApproval(call, ctx, 'terminal_write', `${line.slice(0, 80)} uses a relative path after a cd typed into this terminal, so where it lands is not known`);
+      if (parked) return parked;
+    }
     // An empty line runs nothing; only an unknown one (keys whose effect is not modelled) needs the ask path.
     if (!line.trim()) {
       if (!known && ctx.autonomy !== 'full_access_local') {

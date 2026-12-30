@@ -13,6 +13,8 @@ export interface TypedInput {
   /** False once a key was typed whose effect on the line cannot be known here (history, completion, cursor moves). */
   known: boolean;
   heredoc?: { end: string; dash: boolean };
+  /** A cd, pushd or popd was typed into this session, so where a relative path lands is no longer known. */
+  cdTyped?: boolean;
 }
 
 export interface TypedLine {
@@ -110,9 +112,22 @@ function endPhysicalLine(st: TypedInput): TypedLine | null {
   if (shape.continues) {
     st.text = shape.dangling ? text : `${text}\n`;
   } else {
+    if (typesCd(text)) st.cdTyped = true;
     reset(st);
   }
   return emitted;
+}
+
+export function typesCd(line: string): boolean {
+  return /(?:^|[\s;&|(])(?:cd|pushd|popd)(?:\s|$)/.test(line);
+}
+
+/** A word that names a path relative to the folder the shell is in (not absolute, home, a variable or a flag). */
+export function hasRelativePath(line: string): boolean {
+  return line.split(/[\s;&|()<>]+/).some((raw) => {
+    const word = raw.replace(/^["']|["']$/g, '');
+    return word !== '' && !word.startsWith('-') && !/^[/~$`]/.test(word) && /[./]/.test(word);
+  });
 }
 
 /** Whether the shell would still be waiting for more input after this text, judged from its shape rather than by parsing it. */

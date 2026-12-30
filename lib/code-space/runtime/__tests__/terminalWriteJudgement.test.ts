@@ -105,3 +105,37 @@ describe('terminal_write judges the whole line the session is building', () => {
     expect(store.written).toEqual(['x = 1\n']);
   });
 });
+
+describe('terminal_write judges from the session\'s own folder', () => {
+  beforeEach(() => {
+    store.sessions.clear();
+    store.written.length = 0;
+    parked.length = 0;
+  });
+
+  it('judges a line from the folder the terminal started in, not the run shell\'s folder', async () => {
+    // The run shell is in the project; this terminal started outside it, so its lines run outside it too.
+    store.sessions.set('pty-out', { id: 'pty-out', rootPath: '/', typed: emptyTypedInput() });
+    const result = await write('ls\n', 'pty-out');
+    expect(result.isError).toBe(true);
+    expect(parked).toHaveLength(1);
+    expect(store.written).toEqual([]);
+  });
+
+  it('takes a relative path as unknown once a cd has been typed into the session', async () => {
+    store.sessions.set('pty-1', { id: 'pty-1', rootPath: root, typed: emptyTypedInput() });
+    expect((await write('cd lib\n')).isError).toBeFalsy();
+    const result = await write('echo x > out.txt\n');
+    expect(result.isError).toBe(true);
+    expect(parked).toHaveLength(1);
+    expect(store.written).toEqual(['cd lib\n']);
+  });
+
+  it('keeps an absolute path judged as it is after a cd', async () => {
+    store.sessions.set('pty-1', { id: 'pty-1', rootPath: root, typed: emptyTypedInput() });
+    await write('cd lib\n');
+    const result = await write('ls /\n');
+    expect(result.isError).toBeFalsy();
+    expect(parked).toEqual([]);
+  });
+});
