@@ -171,7 +171,8 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
     if (!name || !Number.isInteger(pageNumber)) return fail('Name the file and the page number to change.');
     const file = path.join(folder, name);
     const exists = await readFile(sidecarPath(file, 'model')).then(() => true, () => false);
-    if (!exists) return fail(`No document called ${name} was made in this folder.`);
+    // A change finds the file by its name and folder, so a renamed or moved file has no record: say what to do.
+    if (!exists) return fail(`No document called ${name} was made in this folder. If it was renamed or moved, a page cannot be changed; make it again with create from the model, then change the page.`);
     const result = await changePage(file, pageNumber, input.replacement);
     if (!result.ok || !result.path || !result.kind) return fail(`The page was not changed. ${(result.errors ?? []).join('; ')}`);
     const looks = await looksSoFar(file);

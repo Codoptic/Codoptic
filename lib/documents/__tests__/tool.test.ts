@@ -111,3 +111,17 @@ async function fixedLook(folder: string, rect: [number, number, number, number])
     return { pictures: [picture, picture] };
   };
 }
+
+describe('a renamed or moved document', () => {
+  it('says plainly what to do when the file was renamed before a page change', async () => {
+    const { rename } = await import('node:fs/promises');
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-rename-'));
+    const made = await runMakeDocument({ action: 'create', name: 'Brief', document: plan }, folder, nothingDrawn);
+    expect(made.failed).toBeFalsy();
+    await rename(path.join(folder, 'Brief.docx'), path.join(folder, 'Brief final.docx'));
+    const out = await runMakeDocument({ action: 'change', name: 'Brief final.docx', page: 2, replacement: { title: 'Two', blocks: [{ type: 'text', text: 'Again.' }] } }, folder, nothingDrawn);
+    expect(out.failed).toBe(true);
+    expect(out.text).toMatch(/renamed or moved/);
+    expect(out.text).toMatch(/make it again with create/);
+  });
+});
