@@ -240,7 +240,7 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
                 title={`${current.name}`}
                 srcDoc={srcDoc}
                 sandbox="allow-scripts"
-                className="block border-0 bg-white"
+                className={mode === 'web' ? 'block border-0' : 'block border-0 bg-white'}
                 style={{ width: shownW, height: shownH, transform: `scale(${scale})`, transformOrigin: 'top left' }}
               />
               {mode === 'slides' ? (
