@@ -71,7 +71,7 @@ export function useTic(endpoint: string, picked: string | null, onUnauthorised?:
       const body = (await response.json().catch(() => null)) as TicLiveView | null;
       // The phone gateway refuses a page that did not come from the phone link (403 wrong_origin): say where the link is, not that Tic is silent.
       if (response.status === 403 && (body as unknown as { error?: { code?: unknown } } | null)?.error?.code === 'wrong_origin') {
-        setError('This page opens from the link on your phone. Open Codoptic on your phone, then go to Settings, Phone to find it.');
+        setError("This page opens from your phone's own link. On your Mac, open Codoptic, then Settings, then Phone, and scan the code.");
         return null;
       }
       if (!response.ok || !body || !body.tic) { setError('Tic did not answer. Trying again.'); return null; }

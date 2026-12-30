@@ -33,7 +33,7 @@ describe('Tic on a page opened directly, not from the phone link', () => {
     });
     const text = container.textContent ?? '';
     expect(text).not.toContain('Tic did not answer');
-    expect(text).toContain('This page opens from the link on your phone.');
-    expect(text).toContain('Settings, Phone');
+    expect(text).toContain("This page opens from your phone's own link.");
+    expect(text).toContain('On your Mac, open Codoptic, then Settings, then Phone, and scan the code.');
   });
 });
