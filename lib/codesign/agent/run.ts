@@ -19,6 +19,7 @@ import { stagePack } from '../handoff/stage';
 import { checkAttachments, referencePictures, referenceText, refusals, type Attachment, type Checked } from './attachments';
 import { buildPlan, plannedPositions } from './build';
 import { inventedFacts, samplesLine, type Sample } from './invented';
+import { factRepairPrompt, missingBriefFacts, notHeldLine } from './brief-facts';
 import { turnChanges, turnReply } from './reply';
 import type { DesignPlan } from './plan';
 import { measureBoardBoxes, measureFilled } from './measure-filled';
@@ -116,7 +117,8 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   const samples = inventedFacts({ ...after, boards: mine }, givenWords(input));
   await markSamples(designId, after, samples, historyKey, (input.historyLabel ?? input.message).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Changed the design');
   const changes = turnChanges(before, after);
-  const invented = samplesLine(samples);
+  // Brief facts that no board holds after the repair pass are named, so the person can place them.
+  const invented = [samplesLine(samples), notHeldLine(missingBriefFacts(after, givenWords(input)))].filter(Boolean).join(' ');
   const picturesNotRead = out.refusals?.some((r) => r.startsWith('The model could not see the attached picture')) ?? false;
   const pictureNote = picturesNotRead ? 'The attached picture was not read, so no colours were taken from it.' : undefined;
   const broken = out.reason === 'stopped' || out.reason === 'error';
@@ -195,6 +197,12 @@ async function runTurn(designId: string, input: TurnInput, emit: (e: AgentEvent)
     if (run.reason === 'answered' && run.calls === 0 && saves.length === 0) {
       return { reason: 'answered', text: run.text, refusals: notes, message: 'The model did not design anything, so nothing was changed. Try again, or choose another model.' };
     }
+  }
+  // One repair pass when the brief gives facts that no board holds: the model is told which, once.
+  if (run.reason === 'answered' && saves.length > 0 && !signal?.aborted) {
+    const latest = (await readDesign(designId)) ?? original;
+    const held = missingBriefFacts(latest, givenWords(input));
+    if (held.length) run = await attempt(latest, factRepairPrompt(held), [], []);
   }
   const kept = saves.length > 0;
   const keptLine = kept ? `Kept the ${saves.length === 1 ? 'change' : 'changes'} already made.` : '';
