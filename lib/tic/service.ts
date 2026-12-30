@@ -51,6 +51,8 @@ import { learnedChannel } from './learnedRoute';
 import { ticFilesFolder, workTools } from './tools/work';
 import { tidyTools } from './tidy/tools';
 import { scriptTools } from './tools/script';
+import { downloadTools } from './tools/download';
+import { installTools } from './tools/install';
 import { withCalendarUndo } from './undo/calendar';
 import { withReminderUndo } from './undo/reminders';
 import { runOsascript } from './connectors/apple';
@@ -145,7 +147,7 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...scriptTools(), ...downloadTools(), ...installTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     tools,

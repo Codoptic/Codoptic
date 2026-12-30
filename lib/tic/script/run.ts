@@ -24,6 +24,8 @@ const SAFE_PATH = '/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bi
 export interface Interpreter {
   command: string;
   args: string[];
+  /** Extra environment for this interpreter only, such as where its installed packages are. */
+  env?: Record<string, string>;
 }
 
 export interface RunInput {
@@ -83,7 +85,7 @@ export async function runSandboxed(input: RunInput): Promise<RunResult> {
   try {
     const profile = buildScriptProfile({ folder: input.folder, tmp, interpreterPrefix: interpreterPrefixOf(input.interpreter.command, input.home ?? os.homedir()) });
     const { command, args } = sandboxedCommand(input.interpreter, profile, input.file);
-    const env: Record<string, string> = { PATH: SAFE_PATH, HOME: tmp, TMPDIR: tmp, LANG: 'en_AU.UTF-8', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1' };
+    const env: Record<string, string> = { PATH: SAFE_PATH, HOME: tmp, TMPDIR: tmp, LANG: 'en_AU.UTF-8', PYTHONDONTWRITEBYTECODE: '1', PYTHONNOUSERSITE: '1', ...(input.interpreter.env ?? {}) };
     return await new Promise<RunResult>((resolve) => {
       const child = spawn(command, args, { cwd: input.folder, env: env as NodeJS.ProcessEnv, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
       let stdout = '';

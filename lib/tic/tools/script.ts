@@ -12,7 +12,7 @@ import { seatbeltWorks } from '@/lib/code-space/runtime/sandboxRuntime';
 import { markMadeFile } from '../store';
 import { object, type TicTool, type ToolAction, type ToolContext, type ToolOutcome } from '../tool';
 import { ensureTicFolder, folderFlags, ticFilesFolder } from './work';
-import { DEFAULT_SECONDS, interpreterFor, MAX_SECONDS, MEMORY_BYTES, runSandboxed, type RunInput, type RunResult } from '../script/run';
+import { DEFAULT_SECONDS, interpreterFor, MAX_SECONDS, MEMORY_BYTES, runSandboxed, type Interpreter, type RunInput, type RunResult } from '../script/run';
 
 export interface ScriptDeps {
   folder?: string;
@@ -67,6 +67,20 @@ export function changedBetween(before: Map<string, string>, after: Map<string, s
   return [...after].filter(([file, mark]) => file !== own && before.get(file) !== mark && !file.includes(`${path.sep}.versions${path.sep}`)).map(([file]) => file);
 }
 
+/**
+ * The interpreter a script uses: Tic's own Python environment when packages were installed for it, and the npm folder for
+ * JavaScript. Without them, the Mac's own interpreter is used, with nothing added.
+ */
+export function withPackages(folder: string, language: 'python' | 'javascript', base: Interpreter | undefined, exists: (file: string) => boolean = existsSync): Interpreter | undefined {
+  if (!base) return base;
+  if (language === 'python') {
+    const venvPython = path.join(folder, 'packages', 'python', 'venv', 'bin', 'python');
+    return exists(venvPython) ? { ...base, command: venvPython } : base;
+  }
+  const modules = path.join(folder, 'packages', 'npm', 'node_modules');
+  return exists(modules) ? { ...base, env: { NODE_PATH: modules } } : base;
+}
+
 /** A file name a script may carry: letters, digits and dashes. */
 const slug = (value: unknown): string => (typeof value === 'string' ? value : '').toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 40);
 
@@ -97,7 +111,7 @@ export function scriptTools(deps: ScriptDeps = {}): TicTool[] {
       if (code.length > CODE_MAX_CHARS) return failed(`The script is longer than ${CODE_MAX_CHARS} characters. Split it into smaller scripts.`);
       const requested = Number(input.seconds);
       const seconds = Number.isFinite(requested) && requested > 0 ? Math.min(MAX_SECONDS, Math.max(1, Math.round(requested))) : DEFAULT_SECONDS;
-      const interpreter = interpreterFor(language, existsSync);
+      const interpreter = withPackages(folder, language, interpreterFor(language, existsSync));
       if (!interpreter) return failed(language === 'python' ? 'This Mac has no Python 3 for scripts.' : 'Tic has no JavaScript runner here.');
       try {
         const folderMarks = await folderFlags(context.ticId, folder);

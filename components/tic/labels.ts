@@ -94,6 +94,9 @@ const TOOL_WORDS: Record<string, string> = {
   remove_watch: 'Removed a watch',
   run_script: 'Ran a script in the Tic folder',
   file_restore: 'Put a file back from its copy',
+  get_file: 'Downloaded a file',
+  add_package: 'Installed packages for scripts',
+  install_software: 'Installed software with Homebrew',
 };
 
 /** A tool's name in plain words. An unknown tool gets its name tidied, never shown raw with its underscores. */

@@ -148,6 +148,10 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
   if (base.verdict === 'ask' && effect !== 'ask' && grantLifts(action, thread, grant)) return { verdict: 'allow', by: 'grant' };
   // A delete or move the person named in their own words, or a file Tic made in this goal, runs without a second question.
   if (base.verdict === 'ask' && effect !== 'ask' && lift && liftable(action, thread, lift)) return { verdict: 'allow', by: lift.by };
+  // An install never runs on Tic's own judgement: it runs only when the person named it and nothing outside is in view.
+  if (action.installs && base.verdict !== 'refuse' && effect !== 'ask') {
+    return lift && liftable(action, thread, lift) ? { verdict: 'allow', by: lift.by } : ask('This installs software from the internet, so it needs your yes.');
+  }
   return base;
 }
 
@@ -155,7 +159,8 @@ export function decide(action: Action, thread: ThreadFacts, rules: readonly Stan
 function liftable(action: Action, thread: ThreadFacts, lift: Lift): boolean {
   if (thread.handed) return false;
   if (lift.by === 'made') return action.kind === 'delete';
-  return action.kind === 'delete' || action.kind === 'move' || (action.kind === 'reach' && action.installs === true);
+  if (action.installs) return action.kind === 'reach' && lift.by === 'asked' && !thread.untrusted;
+  return action.kind === 'delete' || action.kind === 'move';
 }
 
 /** A grant covers one send that is not to the person, not once-only, not from a hand-over, and not in a conversation with private or outside words. */

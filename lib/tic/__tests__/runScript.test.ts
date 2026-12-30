@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { seatbeltWorks } from '@/lib/code-space/runtime/sandboxRuntime';
 import { buildScriptProfile, interpreterPrefixOf } from '../script/profile';
 import { runSandboxed, interpreterFor, type RunInput, type RunResult } from '../script/run';
-import { changedBetween, languageOf, lastLines, scriptTools } from '../tools/script';
+import { changedBetween, languageOf, lastLines, scriptTools, withPackages } from '../tools/script';
 import { madeFileMark } from '../store';
 import type { ToolContext } from '../tool';
 import { useStateDir } from './adversary-harness';
@@ -64,6 +64,15 @@ describe('run_script: the parts that need no sandbox', () => {
     expect(interpreterPrefixOf('/bin/sh', '/Users/someone')).toBe('/bin');
     expect(interpreterFor('python', () => false)).toBeUndefined();
     expect(interpreterFor('python', (file) => file === '/usr/bin/python3')).toEqual({ command: '/usr/bin/python3', args: ['-I', '-B'] });
+  });
+
+  it('uses the private Python environment and npm folder for a script when packages were installed for it', () => {
+    const base = { command: '/usr/bin/python3', args: ['-I', '-B'] };
+    const venv = path.join(folder, 'packages', 'python', 'venv', 'bin', 'python');
+    expect(withPackages(folder, 'python', base, (file) => file === venv)).toEqual({ ...base, command: venv });
+    expect(withPackages(folder, 'python', base, () => false)).toEqual(base);
+    const modules = path.join(folder, 'packages', 'npm', 'node_modules');
+    expect(withPackages(folder, 'javascript', { command: 'node', args: [] }, (file) => file === modules)).toEqual({ command: 'node', args: [], env: { NODE_PATH: modules } });
   });
 
   it('is not offered at all when the sandbox cannot run here', () => {
@@ -198,6 +207,18 @@ describe.skipIf(!SANDBOX)('run_script: the real Mac sandbox (sandbox-exec, this 
       if (before === undefined) delete process.env.TIC_TEST_SECRET_VALUE;
       else process.env.TIC_TEST_SECRET_VALUE = before;
     }
+  });
+
+  it('loads a package from Tic’s private npm folder, and nothing else from outside', async () => {
+    const modules = path.join(folder, 'packages', 'npm', 'node_modules', 'probe-pkg');
+    await mkdir(modules, { recursive: true });
+    await writeFile(path.join(modules, 'index.js'), 'module.exports = { value: 42 };');
+    const interpreter = { ...interpreterFor('javascript', existsSync)!, env: { NODE_PATH: path.join(folder, 'packages', 'npm', 'node_modules') } };
+    const file = path.join(folder, 'uses-package.js');
+    await writeFile(file, "console.log(require('probe-pkg').value);");
+    const result = await runSandboxed({ interpreter, folder, file, seconds: 20 });
+    expect(result.code).toBe(0);
+    expect(result.stdout.trim()).toBe('42');
   });
 
   it('stops a script that runs past its time', async () => {
