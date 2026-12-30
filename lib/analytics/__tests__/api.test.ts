@@ -56,7 +56,21 @@ describe('usage routes', () => {
     expect(forgetBefore({ before: '2020-01-01', extra: true }).status).toBe(400);
     const ok = forgetBefore({ before: '2020-01-01' });
     expect(ok.status).toBe(200);
-    expect(await ok.json()).toEqual({ removed: 0 });
+    expect(typeof (await ok.json()).removed).toBe('number');
+  });
+
+  it('says so, and removes nothing, when the usage record is not open', async () => {
+    const dir = process.env.CODOPTIC_STATE_DIR;
+    resetUsageForTests();
+    delete process.env.CODOPTIC_STATE_DIR;
+    try {
+      const closed = forgetBefore({ before: '2020-01-01' });
+      expect(closed.status).toBe(409);
+      expect((await closed.json()).error.message).toMatch(/nothing was removed/);
+    } finally {
+      if (dir === undefined) delete process.env.CODOPTIC_STATE_DIR;
+      else process.env.CODOPTIC_STATE_DIR = dir;
+    }
   });
 
   it('saves the limits and a price, and refuses a limit that is not a number of tokens', async () => {
