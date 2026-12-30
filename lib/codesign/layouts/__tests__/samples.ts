@@ -112,6 +112,7 @@ function textFor(slot: TextSlot | { name: string; max: number }, variant: Varian
 
 const NUMBERS: Record<string, Array<{ value: string; label: string }>> = {
   figure: [{ value: '14', label: 'paying farms' }],
+  features: [{ value: 'Live moisture', label: 'A reading every twenty minutes, on the phone.' }, { value: 'Clear alerts', label: 'A message when a field needs water, and why.' }, { value: 'Simple setup', label: 'One sensor per block, fitted in an hour.' }],
   kpis: [{ value: '1,240', label: 'sensors live' }, { value: '96%', label: 'readings on time' }, { value: '38', label: 'trial sites' }, { value: '4.6', label: 'average rating' }],
   rows: [{ value: '$12', label: 'Seedling tray' }, { value: '$18', label: 'Herb bundle' }, { value: '$24', label: 'Salad mix' }, { value: '$31', label: 'Family box' }, { value: '$9', label: 'Wild rice' }],
   left_rows: [{ value: '$6', label: 'Espresso' }, { value: '$7', label: 'Flat white' }, { value: '$8', label: 'Cocoa' }],

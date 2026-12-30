@@ -45,7 +45,7 @@ describe('choose: decks', () => {
       const choice = choose(facts);
       for (const s of choice.steps) {
         const result = fillLayout(s.layout, { theme: choice.theme, size: s.size, content: sampleContent(findLayout(s.layout)!, 'typical', true, true) });
-        expect(result.ok, `${s.layout}: ${result.ok ? '' : result.message}`).toBe(true);
+        expect(result.ok, `${s.layout}: ${result.ok ? '' : result.errors.join('; ')}`).toBe(true);
       }
     });
   }
@@ -88,7 +88,7 @@ describe('choose: single boards', () => {
       expect(layout.family === facts.kind || (facts.kind === 'web' && layout.family === 'web')).toBe(true);
       expect(layout.sizes).toContain(choice.steps[0]!.size);
       const result = fillLayout(layout.id, { theme: choice.theme, size: choice.steps[0]!.size, content: sampleContent(layout, 'typical', true, true) });
-      expect(result.ok, result.ok ? '' : result.message).toBe(true);
+      expect(result.ok, result.ok ? '' : result.errors.join('; ')).toBe(true);
     });
   }
 });
