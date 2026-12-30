@@ -117,11 +117,14 @@ export function Canvas(props: Props) {
     }
   });
 
+  // Development runs effects twice, so a cleanup must also forget the frames: otherwise the second run thinks they are still linked.
   useEffect(() => {
     const map = links.current;
+    const frames = frameEls.current;
     return () => {
       for (const link of map.values()) link.dispose();
       map.clear();
+      frames.clear();
     };
   }, []);
 
