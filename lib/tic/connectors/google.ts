@@ -13,6 +13,7 @@ import { SecretKeychain } from '../../code-space/runtime/mcp/keychain';
 import { markdownMail } from '../../outbound/email';
 import type { ActionKind } from '../policy';
 import { object, type TicTool, type ToolAction, type ToolOutcome } from '../tool';
+import { EMAIL, addressList } from './recipients';
 
 export const GOOGLE_SCOPES = [
   'https://www.googleapis.com/auth/gmail.readonly',
@@ -160,7 +161,6 @@ const apiJson = async (r: Resolved, session: Session, method: 'GET' | 'POST' | '
 
 // ---------- mail ----------
 
-const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+$/;
 const NO_BREAKS = /[\r\n\0]/;
 
 /** A header value encoded for an RFC 2047 word when it is not plain ASCII. Line breaks are refused, never folded. */
@@ -395,9 +395,8 @@ export async function disconnectGoogle(deps: GoogleDeps = {}): Promise<{ revoked
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,200}$/;
 const line = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/[\r\n]/.test(value), 'Keep this to one line.');
-const address = z.string().trim().max(254).refine((value) => EMAIL.test(value), 'Give an email address.');
-const addressList = z.array(address).min(1).max(20).transform((list) => [...new Set(list)]);
 const iso = z.string().trim().min(1).max(40).refine((value) => !Number.isNaN(Date.parse(value)), 'Give a date and time, such as 2026-12-28T09:00:00+10:00.');
+const address = z.string().trim().max(254).refine((value) => EMAIL.test(value), 'Give an email address.');
 const DAY_MS = 86_400_000;
 
 const schemas = {
@@ -458,16 +457,21 @@ function define<S extends z.ZodType>(def: Def<S>, env: Env): TicTool {
       : {}),
     async run(input) {
       const parsed = def.schema.safeParse(input);
-      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, private: true };
+      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, notSent: true, private: true };
       try {
         const outcome = await def.run(parsed.data as z.output<S>, env);
         return { ...outcome, text: outcome.text.slice(0, TEXT_OUT_LIMIT) };
       } catch (error) {
-        return failure(error);
+        // Only errors raised before any request leaves are certain: the count is then given back.
+        const outcome = failure(error);
+        return error instanceof GoogleError && CERTAIN_BEFORE_SEND.has(error.code) ? { ...outcome, notSent: true } : outcome;
       }
     },
   };
 }
+
+/** Google errors raised before any request is sent: a bad header, no sign-in, or a refused token refresh. */
+const CERTAIN_BEFORE_SEND: ReadonlySet<string> = new Set(['header', 'not_connected', 'not_configured', 'revoked', 'token']);
 
 const targetOf = (list: string[]) => [...list].sort().join(', ');
 const ISO = (description: string) => ({ type: 'string', description });

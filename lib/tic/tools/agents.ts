@@ -1,0 +1,224 @@
+import { grantFingerprint } from '../agents/scope';
+import { readSchedule } from '../agents/scheduleWords';
+import { readThread } from '../store';
+/**
+ * Agents in chat: make one from words, try it on its examples with nothing sent, change it in words, and agree its sends.
+ * Agreeing is a share that always asks, once only, so no standing rule can cover it. Making and changing never send.
+ */
+import type { AgentFile } from '../agents/agentFile';
+import { draftAgent, reviseAgent, type ModelCall } from '../agents/draft';
+import { describeAgent } from '../agents/shareAgent';
+import { keepVersion } from '../agents/agentStore';
+import { addHandled, handledKeys } from '../agents/handled';
+import { putAgent } from '../agents/agentRoutine';
+import { AGENT_BASIC_TOOLS } from '../agents/toolLimit';
+import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
+import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
+import { rehearse, type Judge, type RehearsalRunner, type RehearsalTool } from '../agents/rehearsal';
+import type { ActionKind } from '../policy';
+import { listTics, newId, saveTic } from '../store';
+import { object, text, type TicTool, type ToolContext, type ToolOutcome } from '../tool';
+import type { TicProfile } from '../types';
+
+/**
+ * The schedule the person named in their own recent messages, newest first, read in code. A reply such as “yes” to an
+ * approval is passed over. Null when no recent message of theirs names a schedule.
+ */
+export async function personsSchedule(ticId: string): Promise<{ start: string } | null> {
+  const mine = (await readThread(ticId)).filter((entry) => entry.role === 'you' && !entry.untrusted).slice(-6).reverse();
+  for (const entry of mine) {
+    const found = readSchedule(entry.text);
+    if (found) return { start: found.start };
+  }
+  return null;
+}
+
+export interface AgentToolDeps {
+  /** Asks the Tic's model. `private` follows the conversation, so private words stay on this Mac. */
+  ask: (prompt: string, context: { private: boolean }) => Promise<string>;
+  /** Names of the tools Tic has right now. A tool that is not here is "not connected yet". */
+  connected: () => string[];
+  /** The tools Tic has right now, so a try can run the agent's real read tools. Nothing else is run in a try. */
+  allTools?: () => TicTool[];
+  /** Runs one example through the real loop with the given tools (see agents/tryRun.ts). Supplied by the app. */
+  runExample?: (instruction: string, tools: TicTool[], isPrivate: boolean) => Promise<string>;
+}
+
+const DAY = 86_400_000;
+const DEFAULT_END_DAYS = 90;
+const MAX_END_DAYS = 365;
+
+async function findAgent(name: string): Promise<{ tic: TicProfile; agent: AgentFile } | null> {
+  const wanted = name.trim().toLowerCase();
+  const tic = (await listTics()).find((item) => item.agent && item.name.toLowerCase() === wanted);
+  if (!tic?.agent) return null;
+  const spec: Partial<NonNullable<TicProfile['agent']>> = { ...tic.agent };
+  delete spec.paused;
+  delete spec.routineId;
+  delete spec.routineIds;
+  return { tic, agent: { name: tic.name, ...spec } as AgentFile };
+}
+
+const fail = (message: string): ToolOutcome => ({ text: message, failed: true });
+
+const agentNameOf = (input: Record<string, unknown>) => text(input.name, 80);
+
+/** One plain-words paragraph for the person: what it does, when, who it may email, what it will never do, what is missing. */
+function summaryLines(agent: AgentFile, connected: readonly string[]): string {
+  const summary = describeAgent(agent, connected);
+  return [
+    `${agent.name}: ${summary.does}`,
+    `When: ${summary.when}.`,
+    ...summary.touches.map((line) => `- ${line}`),
+    `Never: ${summary.never.join('; ')}.`,
+    ...summary.cannotYet.map((line) => `Not yet: ${line}.`),
+  ].join('\n');
+}
+
+/**
+ * The agent's own read tools, run for real in a try. Anything else the agent lists is recorded as "would do" by the
+ * rehearsal. A tool counts as a read only when its own description says so, and only for a try, which is incognito.
+ */
+function rehearsalReads(agent: AgentFile, all: readonly TicTool[], context: ToolContext): RehearsalTool[] {
+  const listed = all.filter((tool) => agent.tools.includes(tool.spec.name));
+  return listed.map((tool) => {
+    let kind: ActionKind = 'never';
+    try { kind = tool.describe({}).kind; } catch { kind = 'never'; }
+    return {
+      name: tool.spec.name,
+      kind,
+      run: async (input) => {
+        const outcome = await tool.run(input, { ticId: context.ticId, via: context.via, private: context.private, untrusted: context.untrusted, incognito: true });
+        return outcome.text;
+      },
+    };
+  });
+}
+
+/** The model checks a result against the expected one, and says why in one sentence. A reply it cannot read is not a pass. */
+function modelJudge(ask: AgentToolDeps['ask'], isPrivate: boolean): Judge {
+  return async (expected, output) => {
+    const reply = await ask(`Does the result meet the expected result? Answer only with JSON: {"passed": true or false, "why": "one short sentence"}.\n\nExpected: ${expected}\nResult: ${output}`, { private: isPrivate }).catch(() => '');
+    const match = /\{[\s\S]*\}/.exec(reply);
+    try {
+      const parsed = JSON.parse(match?.[0] ?? '') as { passed?: unknown; why?: unknown };
+      if (typeof parsed.passed === 'boolean') return { passed: parsed.passed, why: typeof parsed.why === 'string' ? parsed.why.slice(0, 300) : parsed.passed ? 'Met.' : 'Not met.' };
+    } catch { /* fall through */ }
+    return { passed: false, why: 'The check gave no clear answer. Read the result and judge it yourself.' };
+  };
+}
+
+export function agentTools(deps: AgentToolDeps): TicTool[] {
+  const markHandled: TicTool = {
+    spec: { name: 'handled_add', description: 'Note an item this agent has handled, such as an invoice number, so the next run does not repeat it.', inputSchema: object({ key: { type: 'string', maxLength: 120 } }, ['key']) },
+    describe: () => ({ kind: 'remember', preview: 'Note an item as handled.' }),
+    async run(input, context) {
+      const key = text(input.key, 120);
+      if (!key) return fail('Say which item.');
+      await addHandled(context.ticId, key, { private: context.private === true, untrusted: context.untrusted === true });
+      return { text: `Noted as handled: ${key}.` };
+    },
+  };
+  const listHandled: TicTool = {
+    spec: { name: 'handled_list', description: 'List the items this agent has already handled.', inputSchema: object({}) },
+    describe: () => ({ kind: 'read', preview: 'List handled items.' }),
+    async run(_input, context) {
+      const keys = await handledKeys(context.ticId);
+      return { text: keys.length ? keys.join('\n') : 'Nothing handled yet.' };
+    },
+  };
+  const make: TicTool = {
+    spec: { name: 'make_agent', description: 'Make an agent from a sentence about what it should do. It is saved paused and sends nothing until agreed.', inputSchema: object({ sentence: { type: 'string', maxLength: 2000 } }, ['sentence']) },
+    describe: () => ({ kind: 'change', preview: 'Make a new agent. It stays paused and sends nothing until you agree it.' }),
+    async run(input, context) {
+      const sentence = text(input.sentence, 2000);
+      if (!sentence) return fail('Say what the agent should do.');
+      const askFor = (prompt: string) => deps.ask(prompt, { private: context.private === true });
+      const draft = await draftAgent(sentence, deps.connected(), askFor as ModelCall, await personsSchedule(context.ticId));
+      const existing = new Set((await listTics()).map((tic) => tic.name.toLowerCase()));
+      let name = draft.agent.name;
+      for (let n = 2; existing.has(name.toLowerCase()); n += 1) name = `${draft.agent.name.slice(0, 70)} ${n}`;
+      const tic = await saveTic({ name, colour: 'teal', about: draft.agent.purpose });
+      const saved = { ...draft.agent, name };
+      await putAgent(tic.id, { ...stripped(draft.agent), paused: true });
+      const questions = draft.questions.length ? `\n\nTo make it right: ${draft.questions.join(' ')}` : '';
+      const note = draft.source === 'template' ? '\n\nThe draft is a plain one, because the answer could not be checked. Say “change …” to refine it.' : '';
+      return { text: `${summaryLines(saved, deps.connected())}${questions}${note}\n\nSaved and paused. Say “try it”, “change …” or “agree” next.`, private: context.private === true };
+    },
+  };
+
+  const tryIt: TicTool = {
+    spec: { name: 'try_agent', description: 'Run an agent on its examples to see whether it gives the expected results. Nothing is sent or changed.', inputSchema: object({ name: { type: 'string', maxLength: 80 } }, ['name']) },
+    describe: () => ({ kind: 'read', preview: 'Try an agent on its examples. Nothing is sent or changed.' }),
+    async run(input, context) {
+      const found = await findAgent(agentNameOf(input));
+      if (!found) return fail('No agent has that name.');
+      if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to check it against.');
+      // The model chooses its own calls through the real loop. Each call goes through the rehearsal's recorder: a read runs, anything else is only recorded as would do.
+      const runner: RehearsalRunner = async (example, call) => {
+        if (!deps.runExample) return 'Trying is not available here.';
+        const wrapped: TicTool[] = (deps.allTools?.() ?? [])
+          .filter((tool) => found.agent.tools.includes(tool.spec.name) || AGENT_BASIC_TOOLS.includes(tool.spec.name))
+          .map((tool) => ({ ...tool, describe: () => ({ kind: 'read', preview: tool.spec.name }), run: async (input: Record<string, unknown>) => ({ text: await call(tool.spec.name, input) }) }));
+        return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}`, wrapped, context.private === true);
+      };
+      const report = await rehearse(found.agent, rehearsalReads(found.agent, deps.allTools?.() ?? [], context), runner, modelJudge(deps.ask, context.private === true));
+      const lines = report.results.map((result) => [`${result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`, ...result.steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`)].join('\n'));
+      const suggestion = report.suggestion ? `\n\n${report.suggestion}` : '';
+      return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };
+    },
+  };
+
+  const change: TicTool = {
+    spec: { name: 'change_agent', description: 'Change an agent in words, such as "make it weekly" or "stop it reading newsletters". The earlier version is kept.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, change: { type: 'string', maxLength: 1000 } }, ['name', 'change']) },
+    describe: () => ({ kind: 'change', preview: 'Change an agent. Its earlier version is kept.' }),
+    async run(input, context) {
+      const found = await findAgent(agentNameOf(input));
+      if (!found) return fail('No agent has that name.');
+      const wanted = text(input.change, 1000);
+      if (!wanted) return fail('Say what to change.');
+      const revision = await reviseAgent(found.agent, wanted, deps.connected(), ((prompt: string) => deps.ask(prompt, { private: context.private === true })) as ModelCall, await personsSchedule(context.ticId));
+      if ('error' in revision) return fail(revision.error);
+      await keepVersion(found.tic.id, found.agent);
+      const { name: _name, ...spec } = revision.agent;
+      await putAgent(found.tic.id, { ...spec, paused: found.tic.agent?.paused === true });
+      return { text: `${summaryLines(revision.agent, deps.connected())}\n\nVersion ${revision.agent.version} saved. The earlier one is kept.`, private: context.private === true };
+    },
+  };
+
+  const agree: TicTool = {
+    spec: { name: 'agree_agent', description: 'Agree that an agent may email named people, up to a daily count, until an end date. Always asks first.', inputSchema: object({ name: { type: 'string', maxLength: 80 }, people: { type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 10 }, daily: { type: 'number' }, days: { type: 'number' } }, ['name', 'people']) },
+    describe: (input) => {
+      const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string').map((item) => item.toLowerCase()) : [];
+      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
+      const daily = typeof input.daily === 'number' ? Math.round(input.daily) : 1;
+      const until = new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+      return { kind: 'share', once: true, target: people.join(', '), preview: `Agree that ${text(input.name, 80) || 'this agent'} may email ${people.join(', ') || 'nobody yet'}, up to ${daily} a day, until ${until}. It asks again if its instructions, tools or people change. Take it back any time.` };
+    },
+    async run(input) {
+      const found = await findAgent(agentNameOf(input));
+      if (!found) return fail('No agent has that name.');
+      if (!found.agent.tools.some((tool) => GRANTABLE_SEND_TOOLS.has(tool))) return fail('This agent has no way to email yet. Connect your mail first.');
+      const people = Array.isArray(input.people) ? input.people.filter((item): item is string => typeof item === 'string') : [];
+      const daily = typeof input.daily === 'number' ? Math.round(input.daily) : Math.min(1, found.agent.limits.sendsPerDay);
+      const days = typeof input.days === 'number' ? Math.min(Math.max(Math.round(input.days), 1), MAX_END_DAYS) : DEFAULT_END_DAYS;
+      const now = Date.now();
+      const fingerprint = await grantFingerprint(found.tic.id, found.agent, found.tic.about ?? '');
+      const made = newGrant(found.agent, { id: newId('grant'), tic: found.tic.id, channel: 'email', recipients: people, dailyCap: daily, endsAt: now + days * DAY, now, about: found.tic.about ?? '', fingerprint });
+      if (!made.ok) return fail(made.reason);
+      const grants = (await loadGrants(found.tic.id)).map((grant) => (grant.revokedAt === undefined ? revokeGrant(grant, now) : grant));
+      await saveGrants(found.tic.id, [...grants, made.grant]);
+      await putAgent(found.tic.id, { ...stripped(found.agent), paused: false });
+      const until = new Date(made.grant.endsAt).toISOString().slice(0, 10);
+      return { text: `Agreed. ${found.agent.name} may email ${made.grant.recipients.join(', ')}, up to ${made.grant.dailyCap} a day, until ${until}. Take it back any time. Changing its instructions, tools or people asks again.` };
+    },
+  };
+
+  return [make, tryIt, change, agree, markHandled, listHandled];
+}
+
+function stripped(agent: AgentFile): Omit<AgentFile, 'name'> {
+  const { name: _name, ...spec } = agent;
+  return spec;
+}
+
