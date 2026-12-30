@@ -186,6 +186,58 @@ const selectedRows = await tree.locator('[aria-selected="true"]').count();
 check('multi-select: Command-click adds a row to the selection', selectedRows === 2, `${selectedRows} selected`);
 await page.screenshot({ path: join(shots, 'layers-1440-dark.png') });
 
+// History: looking changes nothing; naming a point; going back is one new step.
+await page.getByRole('tab', { name: 'History' }).click();
+const steps = page.getByRole('list', { name: 'Steps' }).getByRole('listitem');
+await steps.first().waitFor({ timeout: 60000 });
+const stepCount = await steps.count();
+const stepText = await steps.first().textContent();
+check('history: each change is listed in plain words with who made it', stepCount >= 4 && /You/.test(stepText ?? ''), `${stepCount} steps, first: ${stepText?.slice(0, 60)}`);
+const revBefore = (await getDesign(page)).revision;
+await page.getByRole('button', { name: 'Look at the design after Changed font size' }).last().click();
+await page.waitForTimeout(1500);
+check('history: looking at an earlier point says nothing has changed', (await page.getByText('Nothing has changed.').count()) === 1);
+const revLook = (await getDesign(page)).revision;
+check('history: looking at an earlier point does not change the design', revLook === revBefore, `revision ${revBefore} -> ${revLook}`);
+await page.screenshot({ path: join(shots, 'history-1440-dark-look.png') });
+await page.getByRole('button', { name: 'Close', exact: true }).click();
+// Name a version, then see it in the list.
+await page.getByLabel('Name this point').fill('Before the rewrite');
+await page.getByRole('button', { name: 'Name', exact: true }).click();
+await page.waitForTimeout(1500);
+check('history: a point can be named as a version', (await page.getByRole('list', { name: 'Named versions' }).getByText('Before the rewrite').count()) === 1);
+// Compare the named version with now, side by side: two boards drawn.
+await page.getByRole('button', { name: 'Compare', exact: true }).click();
+await page.waitForTimeout(1500);
+const compareFrames = await page.getByRole('group', { name: 'Compare with a named version' }).count().catch(() => 0);
+const compareDrawn = await page.locator('iframe[title^="Named version of"], iframe[title^="Now of"]').count();
+check('history: a named version can be compared with now side by side', compareFrames + compareDrawn >= 2 || compareDrawn === 2, `${compareDrawn} boards drawn`);
+await page.getByRole('button', { name: 'Compare', exact: true }).click();
+// Going back to the font-size point is one new step; one Take back returns to where it was.
+// First make the size differ from that point (60px), so going back is a real change.
+// Select the heading again: earlier checks left another element selected.
+await page.getByRole('tab', { name: 'Layers' }).click();
+await page.getByRole('treeitem', { name: /^Bread that is ready/ }).first().click();
+await page.getByRole('tab', { name: 'Properties' }).click();
+await page.getByLabel('Size', { exact: true }).click();
+await page.getByLabel('Size', { exact: true }).fill('60');
+await page.getByLabel('Size', { exact: true }).press('Enter');
+await page.waitForTimeout(2500);
+const headingBefore = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
+await page.getByRole('tab', { name: 'History' }).click();
+await page.getByRole('button', { name: 'Look at the design after Changed font size' }).last().click();
+await page.getByRole('button', { name: 'Go back to this point' }).click();
+await page.waitForTimeout(2500);
+const headingBack = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
+check('history: going back puts the design at that point', headingBack === '52px' && headingBefore === '60px', `font size ${headingBefore} -> ${headingBack}`);
+const lastStep = await steps.first().textContent();
+check('history: going back is a new step in the list', /Went back to/.test(lastStep ?? ''), lastStep?.slice(0, 60));
+await page.getByRole('button', { name: 'Take back' }).click();
+await page.waitForTimeout(2500);
+const headingUndone = findEl((await getDesign(page)).boards[0].root, (n) => n.id === heading.id)?.style?.['font-size'];
+check('history: that step can be taken back', headingUndone === headingBefore, `${headingUndone}`);
+await page.screenshot({ path: join(shots, 'history-1440-dark.png') });
+
 // Tokens: changing a colour token changes the board on the canvas; one Take back puts it back.
 await page.getByRole('tab', { name: 'Tokens' }).click();
 const accentInput = page.getByLabel('Value of colour-accent');
@@ -227,6 +279,16 @@ await light.page.getByRole('button', { name: 'Show the panel' }).click();
 await light.page.getByRole('tab', { name: 'Properties' }).click();
 await light.page.waitForSelector('section[aria-label="Properties"] h2', { timeout: 60000 });
 await light.page.screenshot({ path: join(shots, 'properties-1440-light.png') });
+await light.page.getByRole('tab', { name: 'Tokens' }).click();
+await light.page.waitForTimeout(800);
+await light.page.screenshot({ path: join(shots, 'tokens-1440-light.png') });
+await light.page.getByRole('tab', { name: 'Layers' }).click();
+await light.page.getByRole('tree', { name: /^Layers of/ }).waitFor({ timeout: 60000 });
+await light.page.screenshot({ path: join(shots, 'layers-1440-light.png') });
+await light.page.getByRole('tab', { name: 'History' }).click();
+await light.page.getByRole('list', { name: 'Steps' }).waitFor({ timeout: 60000 });
+await light.page.waitForTimeout(800);
+await light.page.screenshot({ path: join(shots, 'history-1440-light.png') });
 await light.context.close();
 
 await browser.close();
