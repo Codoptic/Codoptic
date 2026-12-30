@@ -216,7 +216,9 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    const expected = result.report?.numbers.pages ?? 1;
+    // A recipe's sections flow on shared pages as the engine decides, so the model's section count is not a page count.
+    const isRecipe = typeof model.value === 'object' && model.value !== null && 'recipe' in model.value;
+    const expected = isRecipe ? 0 : result.report?.numbers.pages ?? 1;
     const seen = await lookAt(result.path, String((model.value as { kind?: unknown }).kind), expected, folder, look, result.path, 0);
     const warn = result.report?.findings.filter((f) => f.check === 'title-claim' || f.check === 'repeated-title' || f.check === 'figures-in-text') ?? [];
     const advice = warn.length ? ` Also check: ${warn.map((f) => `${f.where}: ${f.detail}`).join('; ')}.` : '';
