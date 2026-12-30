@@ -101,6 +101,49 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
   return plans;
 }
 
+interface Part { page: Page; i: number; continued: boolean }
+
+/** Table chunks of two to four rows: a table of n rows is cut into the fewest chunks that keep each at most four rows, evenly. */
+function chunkRows<T>(rows: T[]): T[][] {
+  const n = Math.ceil(rows.length / 4);
+  const size = Math.ceil(rows.length / n);
+  const out: T[][] = [];
+  for (let k = 0; k < rows.length; k += size) out.push(rows.slice(k, k + size));
+  return out;
+}
+
+/**
+ * Splits a page into the boards that can carry it. A picture goes on its own board with its words, the other blocks follow on a
+ * continued board. A table of more than four rows is cut into continued boards with its header repeated; a one-row table becomes
+ * a list of "column: value" items, since no table layout takes one row.
+ */
+function splitPage(page: Page, index: number): Part[] {
+  const hasPicture = page.blocks.some((b) => b.type === 'image');
+  const rest = page.blocks.filter((b) => b.type !== 'image' && b.type !== 'text' && b.type !== 'heading');
+  const pages: { page: Page; continued: boolean }[] = [];
+  if (hasPicture && rest.length) {
+    pages.push({ page: { ...page, blocks: page.blocks.filter((b) => b.type !== 'table' && b.type !== 'chart' && b.type !== 'bullets' && b.type !== 'stat' && b.type !== 'quote') }, continued: false });
+    pages.push({ page: { title: page.title, blocks: rest }, continued: true });
+  } else pages.push({ page, continued: false });
+  const out: Part[] = [];
+  for (const p of pages) {
+    const table = first(p.page.blocks, 'table');
+    const withoutTable = p.page.blocks.filter((b) => b !== table);
+    if (!table || (table.rows.length >= 2 && table.rows.length <= 4)) { out.push({ page: p.page, i: index, continued: p.continued }); continue; }
+    if (table.rows.length === 1) {
+      const row = table.rows[0]!;
+      const items = table.header.map((h, k) => `${h}: ${row[k] ?? ''}`);
+      out.push({ page: { ...p.page, blocks: [...withoutTable, { type: 'bullets', items }] }, i: index, continued: p.continued });
+      continue;
+    }
+    chunkRows(table.rows).forEach((chunk, k) => {
+      const blocks = k === 0 ? [...withoutTable, { ...table, rows: chunk }] : [{ ...table, rows: chunk }];
+      out.push({ page: { title: p.page.title, blocks }, i: index, continued: p.continued || k > 0 });
+    });
+  }
+  return out;
+}
+
 /** Candidate layouts for a flyer: a figure, a list, or a quote, whichever the words give. */
 function posterPlans(doc: DocumentModel, page: Page): Plan[] {
   const stat = first(page.blocks, 'stat');
@@ -169,19 +212,23 @@ export async function codesignSlides(doc: DocumentModel, pictures: Map<string, P
   const tokens = new Map<string, Token>();
   const notes: string[] = [];
   let x = 0;
-  for (const [i, page] of pages.entries()) {
+  // A page with a picture and other content becomes two boards: the picture with its words, then the rest, so the picture is shown.
+  const parts = poster ? pages.map((page, i) => ({ page, i, continued: false })) : pages.flatMap((page, i) => splitPage(page, i));
+  for (const [n, part] of parts.entries()) {
+    const { page, i, continued } = part;
     const picture = page.blocks.map((b) => (b.type === 'image' ? ids.get(b.path) : undefined)).find(Boolean);
-    const plans = poster ? posterPlans(doc, page) : slidePlans(page, i, doc.title, picture);
+    const plans = poster ? posterPlans(doc, page) : slidePlans(page, continued ? i + 1 : i, doc.title, picture);
     const filled = fillFirst(plans, theme, size);
     if (!('ok' in filled)) return { ok: false, errors: [`page ${i + 1} would not fit any layout. ${filled.errors.join(' ')}`] };
     const res = filled.ok;
     const content = filled.content;
     if (res.layout !== plans[0]!.layout) notes.push(`Page ${i + 1} is drawn as ${res.layout}: the first choice did not fit its words.`);
+    if (picture && !res.layout.startsWith('slide-picture') && !res.layout.startsWith('poster-picture')) notes.push(`Picture on page ${i + 1} is not on the page: the layout has no place for it.`);
     // Every line the person gave is on the page or named here: a line the layout cannot hold is left out in plain words.
     const left = leftOutLines(page, content);
     if (left.length) notes.push(`Left out of page ${i + 1}: ${left.map((line) => `"${line}"`).join(', ')}. The layout has no room for ${left.length === 1 ? 'it' : 'them'}; shorten ${left.length === 1 ? 'it' : 'them'} or move ${left.length === 1 ? 'it' : 'them'} to another page.`);
     for (const t of res.tokens) tokens.set(t.name, t);
-    boards.push({ id: `board-${i + 1}`, name: page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: page.notes });
+    boards.push({ id: `board-${n + 1}`, name: continued ? `${page.title || `Page ${i + 1}`} (continued)` : page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: page.notes });
     x += res.w + 80;
   }
   const now = Date.now();

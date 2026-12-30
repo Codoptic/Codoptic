@@ -109,16 +109,20 @@ describe('speaker notes and pictures on Codesign pages', () => {
     expect(notes.map((b) => b.toString('utf8')).join('\n')).toContain('Invented speaker note about the table.');
   }, 240_000);
 
-  it('shows a picture given for a page, even when the page also has a table', async () => {
+  it('shows a picture given for a page on that page, even when the page also has a table', async () => {
     const doc: DocumentModel = { kind: 'deck', title: 'Garden plan (invented)', theme: 'plain', pages: [
-      { title: 'Costs', blocks: [{ type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200']] }, { type: 'image', path: 'invented-site.png' } as never] },
+      { title: 'Garden plan (invented)', blocks: [{ type: 'text', text: 'An invented plan' }] },
+      { title: 'Invented site', blocks: [{ type: 'text', text: 'The plot as it stands' }, { type: 'image', path: 'invented-site.png' } as never, { type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200']] }] },
     ] };
     const pictures = new Map([['invented-site.png', { type: 'png' as const, width: 1, height: 1, data: ONE_PIXEL_PNG }]]);
     const r = await codesignSlides(doc, pictures);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    const media = (await zipNames(r.bytes)).filter((n) => n.startsWith('ppt/media/'));
-    expect(media.length).toBeGreaterThan(0);
+    const zip = await unzipper.Open.buffer(r.bytes);
+    const slides = await Promise.all(zip.files.filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f.path)).map(async (f) => (await f.buffer()).toString('utf8')));
+    const sitePage = slides.find((x) => x.includes('Invented site'));
+    expect(sitePage?.includes('<p:pic')).toBe(true);
+    expect(slides.some((x) => x.includes('Raised beds'))).toBe(true);
   }, 240_000);
 });
 
@@ -154,3 +158,26 @@ const flyerFull: DocumentModel = { kind: 'poster', title: 'Ellery Street garden 
     { type: 'bullets', items: ['Free entry', 'Tea and coffee', 'Plot sign-up on the day'] },
   ] },
 ] };
+
+describe('hard content in a deck', () => {
+  const eightByFive = { type: 'table' as const, header: ['Week', 'Crew', 'Task', 'Hours', 'Notes'], rows: Array.from({ length: 8 }, (_, i) => [`Week ${i + 1}`, `Crew ${i + 1}`, `Task ${i + 1}`, String(4 + i), `Invented note ${i + 1}`]) };
+  it('shows every row of an eight-row, five-column table', async () => {
+    const doc: DocumentModel = { kind: 'deck', title: 'Schedule (invented)', theme: 'plain', pages: [{ title: 'Schedule (invented)', blocks: [{ type: 'text', text: 'Invented schedule' }] }, { title: 'Eight weeks', blocks: [eightByFive] }] };
+    const r = await codesignSlides(doc, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    // The rows are drawn in the file, not named as left out.
+    for (let i = 1; i <= 8; i++) expect(xml.includes(`Invented note ${i}`), `row ${i}`).toBe(true);
+    expect(r.notes.join(' ')).not.toContain('Left out');
+  }, 240_000);
+  it('shows a one-row table as words, not as a layout that cannot hold it', async () => {
+    const doc: DocumentModel = { kind: 'deck', title: 'One cost (invented)', theme: 'plain', pages: [{ title: 'One cost (invented)', blocks: [{ type: 'text', text: 'Invented lead' }] }, { title: 'One cost', blocks: [{ type: 'table', header: ['Item', 'Cost'], rows: [['Raised beds', '$7,200']] }] }] };
+    const r = await codesignSlides(doc, new Map());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const xml = await slideXml(r.bytes);
+    expect(xml).toContain('$7,200');
+    expect(r.notes.join(' ')).not.toContain('Left out');
+  }, 240_000);
+});
