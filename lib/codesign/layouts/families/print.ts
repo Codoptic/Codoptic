@@ -1,5 +1,5 @@
 /** Print: one-page reports, price lists and certificates. Page sizes are A4 portrait (794 by 1123) and landscape (1123 by 794). */
-import { colour, group, px, stack } from '../build';
+import { colour, el, group, px, stack } from '../build';
 import type { DesignElement } from '../../types';
 import type { BuildCtx } from '../types';
 import { bar, body, col, defineLayout, footer, line, root, withStyle } from './common';
@@ -13,7 +13,7 @@ export const PRINT_LAYOUTS = [
     avoidWhen: 'There is no chart or no key figures (use report-memo), or the commentary runs past 300 characters.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'The report series or department, up to 32 characters.', max: 32 },
-      { kind: 'text', name: 'title', required: true, hint: 'The report title, up to 60 characters.', max: 60, role: 'heading' },
+      { kind: 'text', name: 'title', required: true, hint: 'The report title, up to 60 characters.', max: 60, role: 'title' },
       { kind: 'text', name: 'lead', required: false, hint: 'One sentence that says what the report found, up to 180 characters.', max: 180, role: 'lead' },
       { kind: 'figure', name: 'figures', required: true, hint: 'Two or three key figures: value up to 8 characters, label up to 36.', max: 8, labelMax: 36, items: [2, 3] },
       { kind: 'chart', name: 'chart', required: false, hint: 'One chart of 2 to 6 points: labels up to 18 characters and numbers.', points: [2, 6] },
@@ -26,9 +26,9 @@ export const PRINT_LAYOUTS = [
         ? group('figures', { display: 'grid', 'grid-template-columns': `repeat(${figures.length}, minmax(0, 1fr))`, gap: px(c.size.gutter), 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(18) }, figures)
         : undefined;
       return root(c, [
-        col('head', [label(c, 'kicker'), c.text('title', 'heading'), c.text('lead', 'lead', { colour: colour('muted') })], 14),
+        col('head', [label(c, 'kicker'), c.text('title', 'title'), c.text('lead', 'lead', { colour: colour('muted') })], 14),
         figureRow,
-        c.chart('chart', { id: 'chart', width: 682, height: 260, colours: [colour('chart-1')] }),
+        c.chart('chart', { id: 'chart', width: 682, height: 340, colours: [colour('chart-1')] }),
         body('commentary', [c.text('commentary', 'body')], { 'justify-content': 'flex-start' }),
         footer('foot', c.text('source', 'small', { colour: colour('muted') }), undefined),
       ], { justify: 'flex-start', gap: c.size.gutter });
@@ -48,7 +48,7 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'note', required: false, hint: 'How the figures were made, up to 240 characters.', max: 240, role: 'small' },
     ],
     build(c) {
-      const chart = c.chart('chart', { id: 'chart', width: 682, height: 250, colours: [colour('chart-1')] });
+      const chart = c.chart('chart', { id: 'chart', width: 682, height: 320, colours: [colour('chart-1')] });
       const table = c.table('table', { id: 'table' });
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'heading'), bar('rule', '48px', c.theme.weight.heavy), c.text('highlight', 'lead')], 12),
@@ -74,13 +74,15 @@ export const PRINT_LAYOUTS = [
     build(c) {
       const side = col('side', [label(c, 'kicker'), c.text('period', 'small', { colour: colour('muted') })], 10, { width: px(c.size.w * 0.22), 'flex-shrink': '0' });
       const points = c.list('points', 'body', { colour: colour('ink') });
-      const pointList = points.length ? group('points', stack(12, { 'border-top': `${c.theme.weight.rule}px solid ${colour('line')}`, 'padding-top': px(16) }), points) : undefined;
+      const pointList = points.length ? group('points', stack(12, { 'border-top': `${c.theme.weight.rule}px solid ${colour('line')}`, 'padding-top': px(16), 'margin-top': 'auto' }), points) : undefined;
       const main = col('main', [
-        c.text('title', 'heading'),
-        c.text('section', 'title', { colour: colour('accent') }),
-        c.text('commentary', 'body'),
+        col('memo-head', [
+          c.text('title', 'title'),
+          c.text('section', 'heading', { colour: colour('accent') }),
+          c.text('commentary', 'lead'),
+        ], 22),
         pointList,
-      ], 22, { flex: '1 1 0', 'min-width': '0' });
+      ], 22, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'space-between' });
       return root(c, [line('memo', [side, main], c.size.gutter * 2, { 'align-items': 'flex-start', flex: '1 1 auto' })], { justify: 'flex-start' });
     },
   }),
@@ -96,11 +98,11 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'price_note', required: false, hint: 'A note about the prices, up to 120 characters.', max: 120, role: 'small' },
     ],
     build(c) {
-      const rows = c.figures('rows', { role: 'heading', labelRole: 'body', colour: colour('ink'), labelColour: colour('ink') })
-        .map((r) => withStyle(r, { display: 'flex', 'flex-direction': 'row-reverse', 'justify-content': 'space-between', 'align-items': 'baseline', 'padding': `${px(14)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }));
+      const rows = c.figures('rows', { role: 'heading', labelRole: 'heading', colour: colour('ink'), labelColour: colour('ink') })
+        .map((r) => withStyle(r, { display: 'flex', 'flex-direction': 'row-reverse', 'justify-content': 'space-between', 'align-items': 'baseline', 'padding': `${px(22)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }));
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title')], 12),
-        rows.length ? group('rows', stack(0), rows) : undefined,
+        rows.length ? group('rows', { display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-start', flex: '1 1 auto' }, rows) : undefined,
         footer('foot', c.text('price_note', 'small', { colour: colour('muted') }), undefined),
       ], { justify: 'flex-start', gap: c.size.gutter * 1.5 });
     },
@@ -120,16 +122,16 @@ export const PRINT_LAYOUTS = [
     ],
     build(c) {
       const section = (prefix: 'left' | 'right') => {
-        const rows = c.figures(`${prefix}_rows`, { role: 'body', labelRole: 'body', colour: colour('ink'), labelColour: colour('ink') })
-          .map((r) => withStyle(r, { display: 'flex', 'flex-direction': 'row-reverse', 'justify-content': 'space-between', 'align-items': 'baseline', 'padding': `${px(10)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }));
+        const rows = c.figures(`${prefix}_rows`, { role: 'heading', labelRole: 'heading', colour: colour('ink'), labelColour: colour('ink') })
+          .map((r) => withStyle(r, { display: 'flex', 'flex-direction': 'row-reverse', 'justify-content': 'space-between', 'align-items': 'baseline', 'padding': `${px(16)} 0`, 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}` }));
         return col(prefix, [
-          c.text(`${prefix}_heading`, 'heading', { colour: colour('accent') }),
-          rows.length ? group(`${prefix}-rows`, stack(0), rows) : undefined,
-        ], 16, { flex: '1 1 0', 'min-width': '0' });
+          c.text(`${prefix}_heading`, 'title', { colour: colour('accent') }),
+          rows.length ? group(`${prefix}-rows`, { display: 'flex', 'flex-direction': 'column', 'justify-content': 'flex-start', flex: '1 1 auto' }, rows) : undefined,
+        ], 16, { flex: '1 1 0', 'min-width': '0', 'align-self': 'stretch' });
       };
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title')], 12),
-        line('sections', [section('left'), section('right')], c.size.gutter * 2, { 'align-items': 'flex-start', flex: '1 1 auto' }),
+        line('sections', [section('left'), section('right')], c.size.gutter * 2, { 'align-items': 'stretch', flex: '1 1 auto' }),
       ], { justify: 'flex-start', gap: c.size.gutter * 1.5 });
     },
   }),
@@ -148,7 +150,7 @@ export const PRINT_LAYOUTS = [
       { kind: 'text', name: 'signatory_role', required: false, hint: 'The signer role, up to 40 characters.', max: 40, role: 'small' },
     ],
     build(c) {
-      const frame = { border: `${c.theme.weight.rule}px solid ${colour('line')}`, outline: `${c.theme.weight.hairline}px solid ${colour('line')}`, 'outline-offset': px(10) };
+      const frame = { border: `${c.theme.weight.rule}px solid ${colour('accent')}`, outline: `${c.theme.weight.hairline}px solid ${colour('accent')}`, 'outline-offset': px(10) };
       const sign = (id: string, top: DesignElement | undefined, below: DesignElement | undefined) => col(id, [
         top ? bar(`${id}-line`, '100%', c.theme.weight.rule, 'ink') : undefined,
         top,
@@ -162,7 +164,7 @@ export const PRINT_LAYOUTS = [
           line('signs', [
             sign('date-sign', c.text('date', 'body', { align: 'center' }), undefined),
             sign('signer-sign', c.text('signatory', 'body', { align: 'center' }), c.text('signatory_role', 'small', { colour: colour('muted'), align: 'center' })),
-          ], c.size.gutter * 4, { 'align-items': 'flex-end', width: '100%' }),
+          ], c.size.gutter * 4, { 'align-items': 'flex-start', width: '100%' }),
         ]),
       ], { pad: 0, justify: 'flex-start', align: 'stretch', gap: 0 });
     },
@@ -187,7 +189,7 @@ export const PRINT_LAYOUTS = [
         col('sign-col', [c.text('signatory', 'body'), c.text('signatory_role', 'small', { colour: colour('muted') })], 4, { flex: '1 1 0' }),
       ], c.size.gutter * 3, { 'border-top': `${c.theme.weight.rule}px solid ${colour('ink')}`, 'padding-top': px(18) });
       return root(c, [
-        group('band', { height: px(18), background: colour('accent'), margin: `0 ${px(-c.size.margin)}`, 'flex-shrink': '0' }, []),
+        el('band', 'div', { height: px(18), background: colour('accent'), margin: `0 ${px(-c.size.margin)}`, 'flex-shrink': '0' }),
         body('award', [
           c.text('school', 'label', { colour: colour('accent') }),
           c.text('title', 'title'),

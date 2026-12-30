@@ -1,6 +1,6 @@
 /** Dashboards: 1440 by 900 screens with figures across the top and a chart and table below. */
 import { colour, grid, group, px, stack } from '../build';
-import { body, col, defineLayout, line, root, withStyle } from './common';
+import { col, defineLayout, line, root, withStyle } from './common';
 
 export const DASHBOARD_LAYOUTS = [
   defineLayout({
