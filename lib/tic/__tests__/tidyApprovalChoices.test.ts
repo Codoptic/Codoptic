@@ -16,7 +16,7 @@ describe('a result that needed a yes keeps its choices', () => {
     const runs: Run[] = [];
     const tools = [
       makeTool('tidy_apply_fake', 'move', runs, {
-        preview: () => 'Plan for Downloads: 2 to move.',
+        preview: () => 'Plan for Downloads: 2 to move.\n- Photos: 2\n\na.jpg \u2192 Photos/a.jpg\nb.jpg \u2192 Photos/b.jpg',
         outcome: () => ({ text: '**Tidied 2 files in Downloads.**', choices: { options: ['Put it back'], multi: false } }),
       }),
     ];
@@ -33,5 +33,9 @@ describe('a result that needed a yes keeps its choices', () => {
     // The choice is kept on the saved reply, so it is still there after the page is reloaded.
     const saved = (await readThread(id)).find((entry) => entry.id === (answered.ok ? answered.reply?.id : ''));
     expect(saved?.choices).toEqual({ options: ['Put it back'], multi: false });
+    // The conversation records the yes in one line; the whole plan ran together there as one paragraph. The model still reads all of it.
+    const record = (await readThread(id)).find((entry) => entry.approvalId === approval.id && entry.shown);
+    expect(record?.shown).toBe('Approved and done: Plan for Downloads: 2 to move.');
+    expect(record?.text).toContain('b.jpg \u2192 Photos/b.jpg');
   });
 });
