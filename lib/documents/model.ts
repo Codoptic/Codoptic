@@ -202,7 +202,10 @@ export function validateDocument(input: unknown): ValidResult {
     else
       input.sheets.forEach((s: unknown, i) => {
         if (!isObject(s) || !str(s.name) || !s.name.trim() || s.name.length > 31) return void errors.push(`sheet ${i + 1}: needs a name up to 31 characters`);
-        if (!Array.isArray(s.columns) || s.columns.length === 0) return void errors.push(`sheet "${s.name}": needs columns`);
+        if (!Array.isArray(s.columns) || s.columns.length === 0) {
+          const hint = 'cells' in s ? ' A sheet takes columns and rows, not cells: columns is a list of headers, rows is a list of rows.' : '';
+          return void errors.push(`sheet "${s.name}": needs columns, a list of headers.${hint}`);
+        }
         if (!Array.isArray(s.rows)) return void errors.push(`sheet "${s.name}": needs rows`);
         if (s.chart !== undefined) {
           const ch = s.chart as Record<string, unknown>;
