@@ -15,7 +15,9 @@ import { childEnv } from './childEnv';
 
 export interface RunnerChild {
   kill(signal?: NodeJS.Signals): boolean;
+  /** 'error' means the program could not be started at all (for example its Python is missing); 'exit' means it ended. */
   on(event: 'exit', cb: (code: number | null) => void): void;
+  on(event: 'error', cb: (error: Error) => void): void;
 }
 
 export interface RunnerDeps {
@@ -46,6 +48,7 @@ export interface Lease { url: string; token: string; done(): void }
 
 const START_TRIES = 120;
 const STOP_WAIT_MS = 5_000;
+export const MISSING_PROGRAM = 'The picture program is missing. Set it up again in Settings.';
 
 export class LocalRunner {
   private child: RunnerChild | null = null;
@@ -107,10 +110,16 @@ export class LocalRunner {
     this.child = child;
     this.url = url;
     this.token = token;
+    let couldNotStart = false;
+    child.on('error', () => {
+      couldNotStart = true;
+      if (this.child === child) this.forget();
+    });
     child.on('exit', () => {
       if (this.child === child) this.forget();
     });
     for (let attempt = 0; attempt < START_TRIES; attempt += 1) {
+      if (couldNotStart) throw new Error(MISSING_PROGRAM);
       if (this.child !== child) throw new Error('The picture program stopped while it was starting.');
       if (await this.deps.health(url, token)) {
         this.state = 'running';
@@ -148,7 +157,8 @@ export class LocalRunner {
     await Promise.race([gone, this.deps.sleep(STOP_WAIT_MS)]);
     if (!exited) {
       child.kill('SIGKILL');
-      await gone;
+      // A process that never reports its exit must not hold Stop forever: the app forgets it and says so.
+      await Promise.race([gone, this.deps.sleep(STOP_WAIT_MS)]);
     }
     this.forget();
   }
@@ -178,7 +188,9 @@ export function defaultRunnerDeps(python: string, script: string, modelPath: () 
       const child = nodeSpawn(command, args, { stdio: ['pipe', 'ignore', 'ignore'], detached: false, env: childEnv(extra) });
       return {
         kill: (signal) => child.kill(signal),
-        on: (event, cb) => child.on(event, (code: number | null) => cb(code)),
+        on: (event: 'exit' | 'error', cb: (arg: never) => void) => {
+          child.on(event, (arg: number | null | Error) => (cb as (value: unknown) => void)(arg));
+        },
       };
     },
     health: async (url, token) => {

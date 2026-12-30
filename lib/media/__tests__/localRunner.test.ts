@@ -9,13 +9,14 @@ class FakeChild implements RunnerChild {
   exited = false;
   kills: string[] = [];
   private cbs: Array<(code: number | null) => void> = [];
-  constructor(private readonly exitsOnTerm = true) {}
+  constructor(private readonly exitsOnTerm = true, private readonly deaf = false) {}
   kill(signal: NodeJS.Signals = 'SIGTERM'): boolean {
     this.kills.push(signal);
+    if (this.deaf) return true;
     if (signal === 'SIGKILL' || (signal === 'SIGTERM' && this.exitsOnTerm)) this.exit(signal === 'SIGKILL' ? null : 0);
     return true;
   }
-  on(_event: 'exit', cb: (code: number | null) => void): void { this.cbs.push(cb); }
+  on(_event: 'exit' | 'error', cb: (code: number | null) => void): void { this.cbs.push(cb); }
   exit(code: number | null): void {
     if (this.exited) return;
     this.exited = true;
@@ -23,7 +24,7 @@ class FakeChild implements RunnerChild {
   }
 }
 
-function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean; noModel?: boolean } = {}) {
+function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean; noModel?: boolean; deaf?: boolean } = {}) {
   let clock = 1_000_000;
   const children: FakeChild[] = [];
   const spawned: Array<{ command: string; args: string[]; extra: Record<string, string> }> = [];
@@ -39,7 +40,7 @@ function harness(opts: { healthAfter?: number; exitsOnTerm?: boolean; noModel?: 
     newToken: () => `token-${spawned.length + 1}`,
     spawn: (command, args, extra) => {
       spawned.push({ command, args, extra });
-      const child = new FakeChild(opts.exitsOnTerm ?? true);
+      const child = new FakeChild(opts.exitsOnTerm ?? true, opts.deaf ?? false);
       children.push(child);
       return child;
     },
@@ -151,8 +152,15 @@ describe('the local picture runner', () => {
     h.tick();
     expect(h.runner.status().state).toBe('stopped');
   });
-});
 
+  it('Stop ends even when the process never reports its exit, and says it has stopped', async () => {
+    const h = harness({ deaf: true, exitsOnTerm: false });
+    await h.runner.ensure();
+    await h.runner.stop();
+    expect(h.children[0]!.kills).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(h.runner.status().state).toBe('stopped');
+  });
+});
 describe('finding the runner script', () => {
   it('finds it from another folder, as a built copy started elsewhere would', () => {
     const root = mkdtempSync(path.join(os.tmpdir(), 'runner-script-'));
