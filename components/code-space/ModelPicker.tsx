@@ -4,7 +4,7 @@ import { ChevronDown, Cpu, KeyRound } from 'lucide-react';
 import { MODELS_BY_PROVIDER, PROVIDERS, modelInUse } from '@/components/settings/providerCatalog';
 import { useServerKeys } from '@/components/settings/useServerKeys';
 import { Menu, type MenuItem } from '@/components/ui';
-import { modelHint, shortModelName } from '@/lib/models/names';
+import { modelHintInGroup, shortModelName } from '@/lib/models/names';
 import { getApiKey } from './workspace/helpers';
 import { useDiagramStore } from '@/lib/state/store';
 
@@ -23,7 +23,7 @@ export function ModelPicker({ locked, onMore }: { locked: boolean; onMore: () =>
     return listed.map((model, index): MenuItem => ({
       id: `${item.id}:${model}`,
       label: shortModelName(model),
-      hint: modelHint(model, listed, item.label),
+      hint: modelHintInGroup(model, listed, item.label, index === 0),
       icon: Cpu,
       checked: current && model === now,
       separated: group > 0 && index === 0,

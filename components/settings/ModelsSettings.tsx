@@ -7,6 +7,7 @@ import { useServerKeys } from './useServerKeys';
 import { LocalModelSettings } from './LocalModelSettings';
 import { getProviderDefaultModel, providerUsesCustomModel } from '@/lib/agent/utils/provider-models';
 import { useDiagramStore } from '@/lib/state/store';
+import { displayModelId } from '@/lib/models/names';
 import {
   CUSTOM_ENDPOINT_PROVIDERS,
   MODELS_BY_PROVIDER,
@@ -147,7 +148,7 @@ export function ModelsSettings() {
               className={INPUT}
             >
               {(MODELS_BY_PROVIDER[id] ?? []).map((m) => (
-                <option key={m} value={m}>{m}</option>
+                <option key={m} value={m}>{displayModelId(m)}</option>
               ))}
             </select>
             <p className={HELP}>Most capable first. Pick a lower one if the top is not on your account.</p>
