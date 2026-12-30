@@ -1,0 +1,130 @@
+import { parsePullRequestUrl } from '../pullRequests/github';
+import type { CheckEvidence, PictureSpot } from './proof';
+import { proofSection, withProof } from './proof';
+import { claimStart, updateLedger, type LedgerEntry } from './ledger';
+import { issueRunPrompt, type StartDecision } from './intake';
+import { redactSecretText } from '@/lib/security/secrets';
+import type { IssueSnapshot } from './trust';
+
+/**
+ * Starts a run for an issue, follows it to its end, and opens its pull request (as a draft, or after the person's yes).
+ * Every outside effect is injected in DeliveryDeps, so tests use a fake and the server uses the real runtime and `gh`.
+ */
+export interface RunStatus {
+  ended: boolean;
+  /** done, failed, stopped, interrupted, ... as the run index has it. */
+  state: string;
+  note?: string;
+  filesChanged?: number;
+  needsLook?: boolean;
+}
+
+export interface PublishInput {
+  copyPath: string;
+  branch: string;
+  title: string;
+  body: string;
+  draft: boolean;
+}
+
+export interface DeliveryDeps {
+  now: () => number;
+  /** A run copy on its own branch for this project. */
+  copy: (projectRoot: string, issueNumber: number) => { ok: true; path: string; branch: string; base: string } | { ok: false; why: string };
+  startAgent: (input: { projectRoot: string; projectName: string; prompt: string; sessionId: string; title: string }) => Promise<{ ok: true; runId: string } | { ok: false; error: string }>;
+  runStatus: (runId: string) => Promise<RunStatus | null>;
+  evidence: (runId: string) => Promise<{ checks: CheckEvidence[]; screenshots: string[]; visibility: 'PUBLIC' | 'PRIVATE' | 'INTERNAL' }>;
+  /** Commits what the copy holds, pushes its branch and opens the pull request. */
+  publish: (input: PublishInput) => Promise<{ ok: true; url: string } | { ok: false; why: string }>;
+  /** Opens the watch on the new pull request, so comments and failing checks reach the same conversation. */
+  watchPullRequest: (input: { url: string; copyPath: string; branch: string; title: string; projectName: string; sessionId: string; runId: string }) => Promise<void>;
+  /** Tells the person one thing that needs them. */
+  tell: (runId: string, text: string) => Promise<void>;
+  changedFiles: (copyPath: string, baseSha: string) => Promise<string[]>;
+}
+
+const RECORD_GRACE_MS = 2 * 60_000;
+
+export const notChecked = (checks: CheckEvidence[], needsLook?: boolean): string[] => {
+  const out: string[] = [];
+  if (!checks.length) out.push('no check was recorded as run');
+  if (needsLook) out.push('the run reported that some of its own checks did not all pass');
+  return out;
+};
+
+const pictures = (screenshots: string[], visibility: 'PUBLIC' | 'PRIVATE' | 'INTERNAL'): PictureSpot =>
+  !screenshots.length ? { kind: 'none' } : visibility === 'PUBLIC' ? { kind: 'withheld', count: screenshots.length } : { kind: 'listed', paths: screenshots };
+
+/** Records the decision and starts the run. The record is written first, so a restart cannot start it again. */
+export async function startIssueRun(input: { projectRoot: string; projectName: string; label: string; issue: IssueSnapshot; decision: Extract<StartDecision, { start: true }> }, deps: DeliveryDeps): Promise<LedgerEntry | null> {
+  const { issue, decision } = input;
+  const claimed = await claimStart(input.projectRoot, {
+    key: decision.key,
+    issue: issue.number,
+    title: issue.title.slice(0, 300),
+    url: issue.url,
+    state: 'starting',
+    reason: 'Starting a run in its own copy.',
+    startedAt: deps.now(),
+    updatedAt: deps.now(),
+  });
+  if (!claimed.ok) return null;
+  const set = (change: Partial<LedgerEntry>) => updateLedger(input.projectRoot, decision.key, (current) => ({ ...(current as LedgerEntry), ...change, updatedAt: deps.now() }));
+  const copy = deps.copy(input.projectRoot, issue.number);
+  if (!copy.ok) return set({ state: 'failed', reason: copy.why });
+  const sessionId = `issue-${issue.number}-${deps.now()}`;
+  const started = await deps.startAgent({
+    projectRoot: copy.path,
+    projectName: input.projectName,
+    prompt: issueRunPrompt(issue, input.label, copy.branch),
+    sessionId,
+    title: `Issue #${issue.number}: ${issue.title}`.slice(0, 200),
+  });
+  if (!started.ok) return set({ state: 'failed', reason: started.error.slice(0, 300), copyPath: copy.path, branch: copy.branch });
+  return set({ state: 'working', runId: started.runId, sessionId, copyPath: copy.path, branch: copy.branch, baseSha: copy.base, reason: 'Working on the change in its own copy.' });
+}
+
+/** Opens the pull request for a run that has finished: as a draft, or only after the person's yes (state ready). */
+export async function openIssuePullRequest(projectRoot: string, projectName: string, entry: LedgerEntry, draft: boolean, deps: DeliveryDeps): Promise<LedgerEntry> {
+  const set = (change: Partial<LedgerEntry>) => updateLedger(projectRoot, entry.key, (current) => ({ ...(current as LedgerEntry), ...change, updatedAt: deps.now() }));
+  if (!entry.copyPath || !entry.branch || !entry.runId) return set({ state: 'failed', reason: 'The run copy is missing, so nothing can be opened.' });
+  const evidence = await deps.evidence(entry.runId);
+  const files = await deps.changedFiles(entry.copyPath, entry.baseSha ?? '');
+  const section = proofSection({
+    asked: entry.title,
+    changed: files,
+    checks: evidence.checks,
+    notChecked: notChecked(evidence.checks),
+    pictures: pictures(evidence.screenshots, evidence.visibility),
+  });
+  const body = withProof(`Closes #${entry.issue}`, section);
+  const published = await deps.publish({ copyPath: entry.copyPath, branch: entry.branch, title: redactSecretText(entry.title).slice(0, 240), body, draft });
+  if (!published.ok) return set({ state: entry.state === 'ready' ? 'ready' : 'failed', reason: published.why.slice(0, 300) });
+  const where = parsePullRequestUrl(published.url);
+  await deps.watchPullRequest({ url: published.url, copyPath: entry.copyPath, branch: entry.branch, title: entry.title, projectName, sessionId: entry.sessionId ?? `issue-${entry.issue}`, runId: entry.runId });
+  return set({
+    state: 'pr_open',
+    prUrl: published.url,
+    prNumber: where?.number,
+    reason: draft ? 'Open as a draft. Waiting for checks and review.' : 'Open for review. Waiting for checks and review.',
+  });
+}
+
+/** Follows a working run to its end and moves it on: to ready (waiting for a yes), to a draft pull request, or to failed. */
+export async function advanceIssueRun(projectRoot: string, projectName: string, entry: LedgerEntry, openAsDraft: boolean, deps: DeliveryDeps): Promise<LedgerEntry> {
+  const set = (change: Partial<LedgerEntry>) => updateLedger(projectRoot, entry.key, (current) => ({ ...(current as LedgerEntry), ...change, updatedAt: deps.now() }));
+  if (entry.state !== 'working' || !entry.runId) return entry;
+  const status = await deps.runStatus(entry.runId);
+  // A run's record appears a moment after it starts, so a missing one is only read as interrupted after a grace period.
+  if (!status) {
+    if (deps.now() - entry.updatedAt < RECORD_GRACE_MS) return entry;
+    return set({ state: 'interrupted', reason: 'The run stopped before it finished. Its conversation is saved; send a message to continue.' });
+  }
+  if (!status.ended) return entry;
+  if (status.state !== 'done') return set({ state: status.state === 'interrupted' ? 'interrupted' : 'failed', reason: (status.note || `The run ended as ${status.state}.`).slice(0, 300) });
+  if (!status.filesChanged) return set({ state: 'failed', reason: 'The run finished without changing any file, so there is no pull request to open.' });
+  if (openAsDraft) return openIssuePullRequest(projectRoot, projectName, await set({ reason: 'Opening as a draft.' }), true, deps);
+  const ready = await set({ state: 'ready', reason: 'Ready. Say yes to open the pull request.' });
+  await deps.tell(entry.runId, `Issue #${entry.issue} is ready for a pull request. Say yes in Needs you to open it for review, or open it as a draft.`);
+  return ready;
+}
