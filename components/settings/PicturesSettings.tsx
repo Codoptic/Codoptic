@@ -14,7 +14,8 @@ interface Route {
 }
 
 export interface LocalSetup {
-  model: { label: string; licence: string; runtimeLicence: string; repo: string; runtime: string };
+  model: { label: string; licence: string; runtimeLicence: string; upstream: string; runtime: string; community: string };
+  variant: { level: string; repo: string; revision: string };
   steps: Array<{ id: string; label: string }>;
   sizeBytes: number | null;
   freeBytes: number;
@@ -29,8 +30,9 @@ export interface LocalSetup {
   runner: { state: 'stopped' | 'starting' | 'running' | 'stopping'; url: string | null };
 }
 
-export const GIB = 1024 ** 3;
-export const gigabytes = (bytes: number): string => `${(bytes / GIB).toFixed(1)} GB`;
+/** Decimal gigabytes, as Finder and Hugging Face show them. */
+export const GIGABYTE = 1e9;
+export const gigabytes = (bytes: number): string => `${(bytes / GIGABYTE).toFixed(1)} GB`;
 
 interface View {
   now: { ready: boolean; text: string | null; firstStep: string | null };
@@ -93,12 +95,17 @@ export function PicturesSettings() {
 
   useEffect(() => {
     void readSetup().catch(() => setSetupNote('Could not read the set up.'));
-    // While it runs, the progress is read again every few seconds.
+  }, []);
+
+  // The progress is read again every few seconds only while the set up or the picture program is busy; otherwise the page stays quiet.
+  const busy = setup !== null && (setup.status === 'running' || setup.runner.state === 'starting' || setup.runner.state === 'stopping');
+  useEffect(() => {
+    if (!busy) return;
     const timer = setInterval(() => {
       void readSetup().catch(() => undefined);
     }, 4000);
     return () => clearInterval(timer);
-  }, []);
+  }, [busy]);
 
   const load = () =>
     fetchWithTimeout('/api/pictures/settings')
@@ -182,7 +189,7 @@ export function PicturesSettings() {
         )}
         {setup && !setup.setUp && (
           <div className="flex flex-col gap-2 text-sm">
-            <p>Z-Image Turbo ({setup.model.repo}, {setup.model.licence} licence) is made with mflux {setup.model.runtime.replace('mflux ', '')} ({setup.model.runtimeLicence} licence).</p>
+            <p>Z-Image Turbo is {setup.model.community}, {setup.model.upstream} ({setup.model.licence}). It is downloaded as {setup.variant.repo} at commit {setup.variant.revision.slice(0, 7)} ({setup.model.licence} licence), and runs with {setup.model.runtime} ({setup.model.runtimeLicence} licence).</p>
             <p>
               Download: {setup.sizeBytes === null ? 'size not known' : gigabytes(setup.sizeBytes)} from Hugging Face. Free on this Mac: {gigabytes(setup.freeBytes)}.
               {setup.downloadedBytes > 0 && setup.sizeBytes ? ` Already downloaded: ${gigabytes(Math.min(setup.downloadedBytes, setup.sizeBytes))}.` : ''}

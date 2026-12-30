@@ -5,9 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PicturesSettings } from '../PicturesSettings';
 
-const GB = 1024 ** 3;
+const GB = 1e9;
 const plan = (over: Record<string, unknown> = {}) => ({
-  model: { label: 'Z-Image Turbo on this Mac', licence: 'Apache-2.0', runtimeLicence: 'MIT', repo: 'Tongyi-MAI/Z-Image-Turbo', runtime: 'mflux 0.25.0' },
+  model: { label: 'Z-Image Turbo on this Mac', licence: 'Apache-2.0', runtimeLicence: 'MIT', upstream: 'Tongyi-MAI/Z-Image-Turbo', runtime: 'mflux 0.25.0', community: 'a community conversion for mflux (mflux-community)' },
+  variant: { level: 'q8', repo: 'mflux-community/z-image-turbo-mflux-q8', revision: '4ccff28917346aa9daae49cd3c477cf5260a242c' },
   steps: [{ id: 'install', label: 'Install mflux 0.25.0' }],
   sizeBytes: 12 * GB,
   freeBytes: 200 * GB,
@@ -74,5 +75,13 @@ describe('the Pictures set-up block', () => {
     expect(stop).toBeDefined();
     await act(async () => stop!.click());
     expect(posts.map((p) => p.url)).toContain('/api/pictures/setup/stop');
+  });
+});
+
+describe('the sizes shown', () => {
+  it('uses decimal gigabytes, as Finder and Hugging Face do', async () => {
+    const { gigabytes } = await import('../PicturesSettings');
+    expect(gigabytes(12e9)).toBe('12.0 GB');
+    expect(gigabytes(10.99e9)).toBe('11.0 GB');
   });
 });
