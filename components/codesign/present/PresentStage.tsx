@@ -71,10 +71,11 @@ export function PresentStage({ design, mode, assets, onExit }: { design: Design;
   const current: Board | undefined = mode === 'prototype' ? boards.find((b) => b.id === boardId) : boards[index];
   const width = PRESENT_WIDTHS.find((w) => w.id === widthId)?.w ?? 1440;
   const shownW = mode === 'web' ? width : current?.w ?? 1;
-  const shownH = current?.h ?? 1;
   const framed = mode === 'prototype' && shownW <= DEVICE_FRAME_MAX_W;
   const pad = framed ? BEZEL * 2 : 0;
-  const scale = fitScale(shownW + pad, shownH + pad, Math.max(1, box.w), Math.max(1, box.h));
+  // A web page fits the width and scrolls inside the frame; slides and screens fit the whole board.
+  const scale = mode === 'web' ? Math.min(1, Math.max(1, box.w) / shownW) : fitScale(shownW + pad, (current?.h ?? 1) + pad, Math.max(1, box.w), Math.max(1, box.h));
+  const shownH = mode === 'web' ? Math.max(current?.h ?? 1, Math.max(1, box.h) / scale) : current?.h ?? 1;
 
   // The frame's document changes only when the board does. A named state is sent to the frame, so the view keeps its place.
   const boardKey = current?.id ?? '';
