@@ -53,12 +53,21 @@ function openCodeHome(commands: string[]): Record<string, string> {
   return { XDG_CONFIG_HOME: path.join(home, 'config'), XDG_DATA_HOME: path.join(home, 'data'), BENCH_BASE_URL: localEnv('FREE_ROUTER_BASE_URL'), BENCH_API_KEY: localEnv('FREE_ROUTER_API_KEY') };
 }
 
-function invocation(agent: Agent, prompt: string, dir: string, commands: string[]): { command: string; args: string[]; env: Record<string, string> } {
+/** `once` keeps no session; `first` keeps one for a later message; `next` continues it. */
+type Turn = 'once' | 'first' | 'next';
+
+/** Codex's `resume` takes the folder from where it runs and the sandbox as a setting, and picks the folder's last session. */
+function codexArgs(prompt: string, dir: string, turn: Turn, options: string[]): string[] {
+  if (turn === 'next') return ['exec', 'resume', '--last', ...options, '-c', 'sandbox_mode="workspace-write"', '--skip-git-repo-check', '--json', prompt];
+  return ['exec', ...options, '--sandbox', 'workspace-write', '--skip-git-repo-check', ...(turn === 'once' ? ['--ephemeral'] : []), '--json', '-C', dir, prompt];
+}
+
+function invocation(agent: Agent, prompt: string, dir: string, commands: string[], turn: Turn = 'once'): { command: string; args: string[]; env: Record<string, string> } {
   if (agent === 'claude') {
     return {
       command: 'claude',
       args: [
-        '-p', prompt, '--model', 'claude-haiku-5-5', '--permission-mode', 'acceptEdits', '--setting-sources', '', '--strict-mcp-config',
+        '-p', prompt, ...(turn === 'next' ? ['--continue'] : []), '--model', 'claude-haiku-5-5', '--permission-mode', 'acceptEdits', '--setting-sources', '', '--strict-mcp-config',
         '--output-format', 'stream-json', '--verbose',
         '--allowedTools', ...commands.map((command) => `Bash(${command.replace(/ ?\*$/, ':*')})`),
         '--disallowedTools', 'WebFetch', 'WebSearch',
@@ -67,20 +76,20 @@ function invocation(agent: Agent, prompt: string, dir: string, commands: string[
     };
   }
   if (agent === 'codex') {
-    return { command: 'codex', args: ['exec', '-m', 'gpt-6-luna', '--sandbox', 'workspace-write', '--ignore-user-config', '--ephemeral', '--json', '-C', dir, prompt], env: cleanEnv() };
+    return { command: 'codex', args: codexArgs(prompt, dir, turn, ['-m', 'gpt-6-luna', '--ignore-user-config']), env: cleanEnv() };
   }
   if (agent === 'codex-free') {
     // The same free model as Codoptic and OpenCode, from its own settings folder, so the user's sign-in is not read.
     const home = path.join(os.tmpdir(), 'codoptic-bench-codex');
     mkdirSync(home, { recursive: true });
     const provider = ['model_provider="bench"', 'model_providers.bench.name="bench"', `model_providers.bench.base_url="${localEnv('FREE_ROUTER_BASE_URL')}"`, 'model_providers.bench.env_key="BENCH_API_KEY"', 'model_providers.bench.wire_api="responses"', 'shell_environment_policy.exclude=["BENCH_*"]', 'web_search="disabled"', 'features.image_generation=false'];
-    return { command: 'codex', args: ['exec', '-m', 'fr-code', ...provider.flatMap((entry) => ['-c', entry]), '--sandbox', 'workspace-write', '--skip-git-repo-check', '--ephemeral', '--json', '-C', dir, prompt], env: { ...cleanEnv(), CODEX_HOME: home, BENCH_API_KEY: localEnv('FREE_ROUTER_API_KEY') } };
+    return { command: 'codex', args: codexArgs(prompt, dir, turn, ['-m', 'fr-code', ...provider.flatMap((entry) => ['-c', entry])]), env: { ...cleanEnv(), CODEX_HOME: home, BENCH_API_KEY: localEnv('FREE_ROUTER_API_KEY') } };
   }
-  return { command: path.join(os.homedir(), '.npm-global/bin/opencode'), args: ['run', '--pure', '--format', 'json', '--dir', dir, prompt], env: { ...cleanEnv(), ...openCodeHome(commands) } };
+  return { command: path.join(os.homedir(), '.npm-global/bin/opencode'), args: ['run', '--pure', ...(turn === 'next' ? ['--continue'] : []), '--format', 'json', '--dir', dir, prompt], env: { ...cleanEnv(), ...openCodeHome(commands) } };
 }
 
-async function run(agent: Agent, prompt: string, dir: string, transcript: string, limitMs = LIMIT_MS, commands = TEST_COMMANDS): Promise<{ seconds: number; exit: string; readOriginal: boolean }> {
-  const { command, args, env } = invocation(agent, prompt, dir, commands);
+async function run(agent: Agent, prompt: string, dir: string, transcript: string, limitMs = LIMIT_MS, commands = TEST_COMMANDS, turn: Turn = 'once'): Promise<{ seconds: number; exit: string; readOriginal: boolean }> {
+  const { command, args, env } = invocation(agent, prompt, dir, commands, turn);
   const started = Date.now();
   const log = createWriteStream(transcript);
   const exit = await new Promise<string>((resolve) => {
@@ -136,9 +145,22 @@ async function bench(agent: Agent, label: string, only: string[]): Promise<void>
   for (const task of TASKS.filter((entry) => !only.length || only.includes(entry.id))) {
     const dir = path.join(base, task.id);
     createTaskFixture(task, dir);
-    const transcript = `${dir}.transcript.jsonl`;
-    const outcome = await run(agent, task.prompt, dir, transcript, BENCH_LIMIT_MS, BENCH_COMMANDS);
-    const { text, tools } = readTranscript(agent, readFileSync(transcript, 'utf8'));
+    // A plan-mode task is graded on Codoptic's own plan file, which no other agent is asked to write.
+    if (task.mode === 'plan') continue;
+    const prompts = [{ prompt: task.prompt, newSession: true }, ...(task.followUps ?? [])];
+    let outcome = { seconds: 0, exit: '', readOriginal: false };
+    let text = '';
+    const tools: string[] = [];
+    for (const [index, message] of prompts.entries()) {
+      const transcript = `${dir}${index ? `.${index + 1}` : ''}.transcript.jsonl`;
+      const turn: Turn = !task.followUps ? 'once' : index === 0 || message.newSession ? 'first' : 'next';
+      const words = typeof message.prompt === 'function' ? message.prompt(dir) : message.prompt;
+      const next = await run(agent, words, dir, transcript, BENCH_LIMIT_MS, BENCH_COMMANDS, turn);
+      outcome = { seconds: outcome.seconds + next.seconds, exit: next.exit, readOriginal: outcome.readOriginal || next.readOriginal };
+      const seenNow = readTranscript(agent, readFileSync(transcript, 'utf8'));
+      text = seenNow.text;
+      tools.push(...seenNow.tools);
+    }
     const seen: BenchRun = { text, tools, changedFiles: changedFiles(dir), askedUser: tools.some((tool) => /ask|question/i.test(tool)) };
     let grade: Grade;
     try {
