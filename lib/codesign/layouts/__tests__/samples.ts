@@ -6,6 +6,7 @@
  */
 import { capacityAt, MAX_STEPS } from '../scale';
 import type { Content, Layout, SlotSpec, TextSlot } from '../types';
+import { PAGES_ITEMS, PAGES_NUMBERS, PAGES_POOL, PAGES_TABLES } from './samples-pages';
 
 export type Variant = 'short' | 'typical' | 'limit' | 'over1' | 'over2';
 export type Scenario = 'farm' | 'bakery' | 'festival' | 'savings' | 'bike';
@@ -384,7 +385,7 @@ const BIKE: Pool = {
   product_line: 'Single rides and passes',
 };
 
-const BY_SCENARIO: Record<Scenario, Pool> = { farm: FARM, bakery: BAKERY, festival: FESTIVAL, savings: SAVINGS, bike: BIKE };
+const BY_SCENARIO: Record<Scenario, Pool> = { farm: { ...FARM, ...PAGES_POOL.farm }, bakery: { ...BAKERY, ...PAGES_POOL.bakery }, festival: { ...FESTIVAL, ...PAGES_POOL.festival }, savings: { ...SAVINGS, ...PAGES_POOL.savings }, bike: { ...BIKE, ...PAGES_POOL.bike } };
 
 /** Whole sentences that can be added to a text to lengthen it. Each is complete on its own. */
 const EXTRA = [
@@ -426,7 +427,10 @@ const SHORT_BY: Record<Scenario, string[]> = {
 };
 
 function candidatesFor(name: string, pool: Pool, scenario: Scenario): string[] {
-  const typical = pool[name] ?? FARM[name] ?? `Invented ${name.replace(/_/g, ' ')} for the sample.`;
+  // Initials are read from the name in the same world, so a badge never shows a word.
+  const named = pool.name ?? pool.attribution ?? FARM.name ?? '';
+  const derived = name === 'initials' ? named.split(/\s+/).map((w) => w.charAt(0)).slice(0, 2).join('').toUpperCase() : undefined;
+  const typical = derived || pool[name] || FARM[name] || `The ${name.replace(/_/g, ' ')} for this sample.`;
   return [typical, ...SHORT_BY[scenario], ...SHORT];
 }
 
@@ -502,6 +506,7 @@ const TABLE = {
 };
 
 const NUMBERS: Record<string, Array<{ value: string; label: string }>> = {
+  ...PAGES_NUMBERS,
   figure: [{ value: '14', label: 'paying farms' }],
   features: [{ value: 'Live moisture', label: 'A reading every twenty minutes, on the phone.' }, { value: 'Clear alerts', label: 'A message when a field needs water, and why.' }, { value: 'Simple setup', label: 'One sensor per block, fitted in an hour.' }],
   kpis: [{ value: '1,240', label: 'sensors live' }, { value: '96%', label: 'readings on time' }, { value: '38', label: 'trial sites' }, { value: '4.6', label: 'average rating' }],
@@ -536,14 +541,14 @@ const SCENARIO_ITEMS: Partial<Record<Scenario, Record<string, string[]>>> = {
 };
 
 function itemsFor(name: string, scenario: Scenario): string[] {
-  return SCENARIO_ITEMS[scenario]?.[name] ?? ITEMS[name] ?? [];
+  return SCENARIO_ITEMS[scenario]?.[name] ?? PAGES_ITEMS[scenario]?.[name] ?? ITEMS[name] ?? [];
 }
 
 function listFor(slot: { name: string; items: [number, number]; max: number }, variant: Variant, scenario: Scenario): string[] {
   const [lo, hi] = slot.items;
   const count = variant === 'short' ? lo : variant === 'limit' || variant === 'over1' || variant === 'over2' ? hi : Math.min(hi, Math.max(lo, 3));
   const source = itemsFor(slot.name, scenario);
-  const pool = source.length > 0 ? source : Array.from({ length: hi }, (_, i) => `Invented point ${i + 1} for the sample.`);
+  const pool = source.length > 0 ? source : Array.from({ length: hi }, (_, i) => `Point ${i + 1} for this sample.`);
   const base = Array.from({ length: count }, (_, i) => pool[i % pool.length]!);
   const target = targetFor(slot.max, variant);
   return base.map((s) => (s.length <= target ? s : longestFitting([s, ...SHORT], target)));
@@ -568,13 +573,14 @@ function chartFor(slot: { name: string; points: [number, number] }, variant: Var
 }
 
 function tableFor(slot: { name: string; columns: [number, number]; rows: [number, number]; max: number }, variant: Variant): unknown {
-  const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], TABLE.columns.length);
-  const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], TABLE.rows.length);
+  const data = PAGES_TABLES[slot.name] ?? TABLE;
+  const cols = variant === 'short' ? slot.columns[0] : Math.min(slot.columns[1], data.columns.length);
+  const rowsN = variant === 'short' ? slot.rows[0] : Math.min(slot.rows[1], data.rows.length);
   const target = targetFor(slot.max, variant);
   const cell = (s: string) => (s.length <= target ? s : longestFitting([s, ...SHORT], target));
   return {
-    columns: TABLE.columns.slice(0, cols),
-    rows: TABLE.rows.slice(0, rowsN).map((r) => r.slice(0, cols).map(cell)),
+    columns: data.columns.slice(0, cols),
+    rows: data.rows.slice(0, rowsN).map((r) => r.slice(0, cols).map(cell)),
   };
 }
 
