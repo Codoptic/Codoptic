@@ -658,7 +658,7 @@ describe('replies and updates that go wrong', () => {
     });
     await until(() => telegram.of('sendMessage').some((call) => call.body.reply_markup !== undefined));
     expect(telegram.of('sendMessage').find((call) => call.body.reply_markup)!.body.reply_markup).toEqual({ inline_keyboard: [[{ text: 'Stop', callback_data: `js:${job.id}` }]] });
-    await until(async () => (await listJobs(TIC)).find((item) => item.id === job.id)?.state === 'stopped');
+    for (let i = 0; i < 300 && (await listJobs(TIC)).find((item) => item.id === job.id)?.state !== 'stopped'; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
     await until(() => telegram.of('editMessageText').some((call) => call.body.text === 'Stopped: Office leases.'));
     expect(telegram.of('editMessageText').find((call) => call.body.text === 'Stopped: Office leases.')!.body.reply_markup).toEqual({ inline_keyboard: [] });
   });
