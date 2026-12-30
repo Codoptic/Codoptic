@@ -74,9 +74,12 @@ function writeSheet(wb: ExcelJS.Workbook, sheet: Sheet, theme: Theme, offsets: M
   const header = ws.getRow(1 + offset);
   header.font = { name: theme.fonts.body, bold: true, size: theme.scale.body - 2, color: { argb: 'FF' + hex(theme.colors.onAccent) } };
   header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + hex(theme.colors.accent) } };
+  // The header row stands a little taller, with its text centred and an indent, so it does not press on the title or the edges.
+  header.height = 24;
+  header.eachCell((cell) => { cell.alignment = { ...(cell.alignment ?? {}), vertical: 'middle', indent: 1 }; });
   // A header over a figure column sits right, like the figures under it.
   sheet.columns.forEach((c, i) => {
-    if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { horizontal: 'right' };
+    if (c.format && c.format !== 'text') header.getCell(i + 1).alignment = { ...header.getCell(i + 1).alignment, horizontal: 'right' };
   });
   // A total row is the one named Total: bold, with a line above it.
   const INPUT_FILL = 'FFFFF2CC';
