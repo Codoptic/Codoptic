@@ -1,10 +1,34 @@
 import { describe, expect, it } from 'vitest';
-import { FIT_PAD, fitViewport, keepCentre, unionBox, zoomAbout, type Box } from '../canvasView';
+import { FIT_PAD, READABLE_SCALE, fitViewport, keepCentre, openingViewport, unionBox, zoomAbout, type Box } from '../canvasView';
 
 /** Where a scene point lands on screen for a view: pixel = view + scale * point. */
 const toScreen = (view: { x: number; y: number; scale: number }, p: { x: number; y: number }) => ({
   x: view.x + view.scale * p.x,
   y: view.y + view.scale * p.y,
+});
+
+describe('opening a diagram', () => {
+  const picture: Box = { x: 0, y: 0, width: 4000, height: 3000 };
+  const size = { w: 1000, h: 700 };
+
+  it('opens on the first group at a readable size, not at the size that fits the whole picture', () => {
+    const firstGroup: Box = { x: 3000, y: 2000, width: 3000, height: 2000 };
+    const view = openingViewport(picture, size, firstGroup);
+    expect(view.scale).toBe(READABLE_SCALE);
+    const centre = toScreen(view, { x: firstGroup.x + firstGroup.width / 2, y: firstGroup.y + firstGroup.height / 2 });
+    expect(centre.x).toBeCloseTo(size.w / 2, 5);
+    expect(centre.y).toBeCloseTo(size.h / 2, 5);
+  });
+
+  it('fits a small two-group diagram as before, when the whole picture is already readable', () => {
+    const small: Box = { x: 0, y: 0, width: 600, height: 400 };
+    const groups: Box = { x: 0, y: 0, width: 250, height: 400 };
+    expect(openingViewport(small, size, groups)).toEqual(fitViewport(small, size));
+  });
+
+  it('still fits the whole picture when there is no group to open on', () => {
+    expect(openingViewport(picture, size, null)).toEqual(fitViewport(picture, size));
+  });
 });
 
 describe('canvas framing', () => {

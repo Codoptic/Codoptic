@@ -139,8 +139,8 @@ export class MemoryManager {
     return {
       entries: picked,
       recommendedFiles: RECOMMENDED_MEMORY_FILES.map((file) => `${PROJECT_MEMORY_DIR}/${file}`),
-      // Lessons are always offered: they are few, bounded and approved, and relevance ranking would drop them.
-      lessons: await approvedLessonLines(root),
+      // Lessons are always offered: they are few, bounded and approved. Those that share a word with the request come first.
+      lessons: await approvedLessonLines(root, prompt),
       budget: { usedChars, budgetChars: MEMORY_BUDGET_CHARS },
     };
   }
@@ -252,6 +252,14 @@ export function formatMemoryContext(context: MemoryContext): string {
 
 const OLD_MARK = '[OLD: not used for 30 days or more; check it still holds]';
 
+/** How the memory block of a thread begins: the first words of formatMemoryContext, in either form. */
+const MEMORY_BLOCK_STARTS = ['Project memories: ', 'Relevant project memories loaded from /memories'];
+
+/** True for the reload message that carries the project memory in a thread, so a newer copy can replace it. */
+export function isMemoryBlock(message: { harness?: string; content: string }): boolean {
+  return message.harness === 'reload' && MEMORY_BLOCK_STARTS.some((start) => message.content.startsWith(start));
+}
+
 /** The budget in one line, with a note when the memories are over it. */
 export function formatBudget(budget: { usedChars: number; budgetChars: number }): string {
   const over = budget.usedChars > budget.budgetChars ? ' Over budget: merge or trim memories.' : '';
@@ -291,7 +299,8 @@ function toMemoryEntry(memoryPath: string, rawContent: string, score: number, re
 
 function scoreMemory(entry: MemoryEntry, terms: string[]): MemoryEntry {
   const haystack = `${entry.path}\n${entry.title}\n${entry.content}`.toLowerCase();
-  let score = isRecommendedMemory(entry.path) ? 10 : 0;
+  // A recommended file ranks below any file that matches the request, so it only fills the places nothing else takes.
+  let score = isRecommendedMemory(entry.path) ? 1 : 0;
   const reasons = new Set(entry.reasons);
   for (const term of terms) {
     if (!haystack.includes(term)) continue;

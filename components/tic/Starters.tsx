@@ -22,6 +22,8 @@ export function Starters({ settings, onFill, onSend, onSettings }: StartersProps
           <li key={starter.id}>
             <button
               type="button"
+              // A starter is an example: it fills the box, and the person changes the words and sends.
+              title={starter.missing ? undefined : 'Puts this in the box for you to change. Nothing is sent.'}
               onClick={() => {
                 if (starter.missing) onSettings();
                 else if (starter.how === 'send') onSend(starter.text);

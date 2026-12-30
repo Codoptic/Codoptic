@@ -15,6 +15,8 @@ The run uses the same routes, runtime and permission rules as the server, so wha
   with code 3 and names what was declined in `permission_denials`.
 - **A question** gets one answer: the agent is told nobody is there and decides itself. A question it asks again
   stops the run with code 5.
+- **The change review** is confirmed by the run itself, and validation then runs. A headless run keeps its changes
+  without a person reviewing them, so check the result in the job output or the pull request before merging.
 - **`--on-approval wait`** and **`--base-url`** cannot be used with `--no-server`. The first needs a browser to answer;
   the second names a server that is not there.
 

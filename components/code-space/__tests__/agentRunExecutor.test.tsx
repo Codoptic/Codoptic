@@ -40,6 +40,18 @@ describe('handleAgentEvent text coalescing', () => {
   });
 });
 
+describe('the final summary', () => {
+  it('is not added a second time when it repeats the reply that was already shown', () => {
+    const env = makeEnv();
+    handleAgentEvent(text('Done. Two files changed.'), env.deps, env.state);
+    handleAgentEvent({ type: 'tool_start', toolCallId: 't1', tool: 'read_file', input: { path: 'x' } }, env.deps, env.state);
+    handleAgentEvent({ type: 'tool_result', toolCallId: 't1', output: 'ok' } as AgentSSEEvent, env.deps, env.state);
+    handleAgentEvent({ type: 'agent_done', summary: 'Done. Two files changed.', filesChanged: [] }, env.deps, env.state);
+    const replies = env.getSession().messages.filter((message) => message.role === 'assistant' && message.content === 'Done. Two files changed.');
+    expect(replies).toHaveLength(1);
+  });
+});
+
 describe('handleAgentEvent structured events', () => {
   it('marks run.completed terminal and maps verified status', () => {
     const env = makeEnv();

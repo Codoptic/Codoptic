@@ -25,7 +25,7 @@ const MAX_UNFINISHED_LINE = 4096;
  * A progress bar that rewrites its line with a carriage return shows its last frame; a \r\n line ending stays. Read line by
  * line, so the cost grows with the text and not with its square.
  */
-function collapseCarriageReturns(text: string): string {
+export function collapseCarriageReturns(text: string): string {
   return text
     .split('\n')
     .map((line) => {

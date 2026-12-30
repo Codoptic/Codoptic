@@ -87,7 +87,7 @@ interface TelegramMessage {
   voice?: FileRef;
   sticker?: unknown;
 }
-interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number } }
+interface CallbackQuery { id: string; from: TelegramUser; data?: string; message?: { chat: TelegramChat; message_id: number; text?: string } }
 interface Update { update_id: number; message?: TelegramMessage; callback_query?: CallbackQuery }
 
 type ApiResult<T> = { ok: true; result: T } | { ok: false; code: number; description: string; retryAfter?: number };
@@ -281,6 +281,17 @@ export async function sendToOwner(ticId: string, text: string, options: Partial<
   return sendText(deps, token, chatId, text);
 }
 
+/**
+ * Shows "typing" in the chat until the returned function is called. Telegram clears it after 5 seconds, so it is sent again
+ * every 4. A failed call is ignored: the typing sign is only a sign.
+ */
+function showTyping(deps: TelegramDeps, token: string, chatId: number): () => void {
+  const send = () => void callApi(deps, token, 'sendChatAction', { chat_id: chatId, action: 'typing' }).catch(() => null);
+  send();
+  const timer = setInterval(send, 4_000);
+  return () => clearInterval(timer);
+}
+
 /** A string is read as Markdown. Words that are not Markdown, such as a file name in a refusal, are given ready-made. */
 async function sendText(deps: TelegramDeps, token: string, chatId: number, message: string | Formatted, replyMarkup?: unknown): Promise<boolean> {
   // A diagram that can be drawn goes as a picture, in its place in the words; one that cannot stays as its source.
@@ -445,9 +456,14 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
   }
 
   const started = deps.now();
-  // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
-  const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
-  if (reply?.text) await sendText(deps, token, chatId, reply.text);
+  const typing = showTyping(deps, token, chatId);
+  try {
+    // Told in words when the model fails, so the owner is not left with nothing; a Stop they pressed stays silent.
+    const reply = await deps.ask(ticId, body, 'telegram', facts, { sayFailure: true });
+    if (reply?.text) await sendText(deps, token, chatId, reply.text);
+  } finally {
+    typing();
+  }
 
   // Approvals asked for by this reply, sent with buttons so the person can answer here.
   const state = await readState(ticId);
@@ -456,6 +472,27 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
     // Shown as written: read as Markdown, a command such as rm **/*.log would not be the one that runs.
     await sendText(deps, token, chatId, literalBlock('Waiting for your yes:', item.preview), approvalKeyboard(item.id));
   }
+}
+
+/**
+ * Takes the buttons off a message once it is answered, and says the outcome under its words. Telegram cannot add a line
+ * without the words it already has, so a message without them only loses its buttons. A failed edit changes nothing else.
+ */
+async function settleMessage(deps: TelegramDeps, token: string, chatId: number, message: { message_id: number; text?: string } | undefined, outcome: string): Promise<void> {
+  if (!message) return;
+  const words = message.text ? `${message.text}\n\n${outcome}` : undefined;
+  const edited = words && words.length <= 4096 ? await callApi(deps, token, 'editMessageText', { chat_id: chatId, message_id: message.message_id, text: words, reply_markup: { inline_keyboard: [] } }).catch(() => null) : null;
+  if (edited?.ok) return;
+  await callApi(deps, token, 'editMessageReplyMarkup', { chat_id: chatId, message_id: message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => null);
+}
+
+/**
+ * Whether an approval is settled, so its buttons may go: it was answered, it lapsed, or it is no longer there. One still
+ * waiting (a Tic that is paused, a failed answer) keeps its buttons, so the owner can press them again.
+ */
+async function approvalSettled(ticId: string, approvalId: string, now: number): Promise<boolean> {
+  const item = (await readState(ticId)).approvals.find((approval: Approval) => approval.id === approvalId);
+  return !item || item.status !== 'waiting' || item.expiresAt <= now;
 }
 
 async function handleCallback(ticId: string, token: string, query: CallbackQuery, deps: TelegramDeps): Promise<void> {
@@ -478,6 +515,8 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: done.ok ? (learnedMatch[2] === 'k' ? 'Kept' : 'Forgotten') : done.why.slice(0, 180),
     }).catch(() => null);
+    // Only a fact that was really kept or forgotten loses its buttons; a failed try keeps them.
+    if (done.ok) await settleMessage(deps, token, owner, query.message, learnedMatch[2] === 'k' ? 'Kept.' : 'Forgotten.');
     // The app offers Undo for a forgotten fact; Telegram has buttons, so the same Undo is sent under the words.
     const taken = removed as Awaited<ReturnType<typeof forgetLearned>>;
     if (done.ok && taken) {
@@ -496,6 +535,7 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
       callback_query_id: query.id,
       text: result.ok ? 'Put back' : result.why.slice(0, 180),
     }).catch(() => null);
+    if (result.ok) await settleMessage(deps, token, owner, query.message, 'Put back.');
     return;
   }
   const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(query.data ?? '');
@@ -505,6 +545,9 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
     callback_query_id: query.id,
     text: result.ok ? (match[2] === 'y' ? 'Approved. Tic is doing it now.' : 'Declined. Tic will not do it.') : (result.why ?? 'That was already answered.').slice(0, 180),
   }).catch(() => null);
+  // The buttons go only when the approval is settled. A paused or failed answer leaves it waiting, with its buttons.
+  if (!(await approvalSettled(ticId, match[1] ?? '', deps.now()))) return;
+  await settleMessage(deps, token, owner, query.message, result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That was already answered.'));
 }
 
 /**

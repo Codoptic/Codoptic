@@ -93,10 +93,8 @@ export function MergeQueuePanel({ projectRoot }: { projectRoot: string }) {
       <button type="button" className={TEXT} onClick={() => void act('list', { action: 'list' })}>Try again</button>
     </div>
   ) : null;
-  if (!queue || queue.items.length === 0) {
-    if (!readFailed) return null;
-    return <section aria-label="Merge queue" className="min-w-0 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5 text-[13px] leading-5 text-ink-200"><p className="font-medium text-ink-100">Merge queue</p>{retry}</section>;
-  }
+  // A conversation with no queue shows nothing, even when the read failed: there is nothing to retry.
+  if (!queue || queue.items.length === 0) return null;
   const items = queue.items.filter((item) => item.status !== 'merged');
   const merged = queue.items.filter((item) => item.status === 'merged');
   // A run started from another window or the phone counts too.

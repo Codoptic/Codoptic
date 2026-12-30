@@ -17,3 +17,13 @@ export function servedBy(model: string, all: readonly string[]): string {
 export function modelHint(model: string, all: readonly string[], provider: string): string {
   return [provider, servedBy(model, all)].filter(Boolean).join(', ');
 }
+
+/** The hint for one row of a provider's list: the provider on its first row only; the rest say only who serves them, where two share a name. */
+export function modelHintInGroup(model: string, all: readonly string[], provider: string, first: boolean): string {
+  return first ? modelHint(model, all, provider) : servedBy(model, all);
+}
+
+/** The id as the person reads it: a doubled provider prefix ("nvidia/nvidia/x") shows once. The id that is sent or stored is never changed. */
+export function displayModelId(model: string): string {
+  return model.replace(/^([^/]+)\/\1\//, '$1/');
+}

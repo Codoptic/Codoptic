@@ -274,6 +274,101 @@ describe('learned facts on Telegram', () => {
   });
 });
 
+describe('buttons after an answer on Telegram', () => {
+  const pressOn = (text: string, data: string) => ({ update_id: 90, callback_query: { id: 'cbx', from: { id: OWNER }, data, message: { message_id: 555, text, chat: { id: OWNER, type: 'private' } } } });
+  const approvalText = 'Waiting for your yes:\n\nsend 10 files';
+
+  it('takes the buttons off an answered approval and says the outcome under its words', async () => {
+    const { telegram } = await runBatches([[pressOn(approvalText, 'ap:apr_abc123:y')]]);
+    await until(() => telegram.of('editMessageText').length === 1);
+    const edit = telegram.of('editMessageText')[0]!.body;
+    expect(edit).toMatchObject({ chat_id: OWNER, message_id: 555, reply_markup: { inline_keyboard: [] } });
+    expect(edit.text).toBe(`${approvalText}\n\nApproved.`);
+  });
+
+  it('still gives the answer when the message cannot be edited', async () => {
+    const telegram = servingBatches([[pressOn(approvalText, 'ap:apr_abc123:y')]], (method) => (method.startsWith('edit') ? fail(400, 'Bad Request: message can\'t be edited') : undefined));
+    const d = deps({ telegram });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('editMessageReplyMarkup').length === 1);
+    expect(d.answers).toEqual([[TIC, 'apr_abc123', true, false, 'telegram']]);
+    expect(telegram.of('answerCallbackQuery')).toHaveLength(1);
+  });
+
+  it('says in words that an approval was already answered, and removes its buttons', async () => {
+    const telegram = servingBatches([[pressOn(approvalText, 'ap:apr_abc123:n')]], (method) => (method === 'editMessageText' ? fail(400, 'message is not modified') : undefined));
+    const d = deps({ telegram, answer: async () => ({ ok: false, why: 'That was already answered.' }) });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('editMessageReplyMarkup').length === 1);
+    expect(telegram.of('editMessageReplyMarkup')[0]!.body).toMatchObject({ message_id: 555, reply_markup: { inline_keyboard: [] } });
+    expect(telegram.of('answerCallbackQuery')[0]!.body.text).toBe('That was already answered.');
+  });
+});
+
+describe('approval buttons that were not settled', () => {
+  const approvalAt = (status: Approval['status']): Approval => ({ id: 'apr_abc123', tool: 'mail_send', kind: 'send', input: {}, digest: 'd', preview: 'Send to sam', why: 'sending', canRemember: false, createdAt: 1, expiresAt: Date.now() + 60_000, status });
+  const press = () => ({ update_id: 91, callback_query: { id: 'cbu', from: { id: OWNER }, data: 'ap:apr_abc123:y', message: { message_id: 556, text: 'Waiting for your yes:\n\nsend 10 files', chat: { id: OWNER, type: 'private' } } } });
+
+  async function pressedWith(status: Approval['status'], answer: { ok: boolean; why?: string }) {
+    const { updateState } = await import('../store');
+    await updateState(TIC, (state) => { state.approvals.push(approvalAt(status)); });
+    const telegram = servingBatches([[press()]]);
+    const d = deps({ telegram, answer: async () => answer });
+    await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+    await d.keychain.set('tic-telegram-bot-token', TOKEN);
+    stops.push(startTelegram(TIC, d));
+    await until(() => telegram.of('answerCallbackQuery').length === 1);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    return telegram;
+  }
+
+  it('keeps the buttons of an approval that is still waiting when the answer is refused, such as while Tic is paused', async () => {
+    const telegram = await pressedWith('waiting', { ok: false, why: 'Tic is paused. Unpause it to carry on.' });
+    expect(telegram.of('answerCallbackQuery')[0]!.body.text).toBe('Tic is paused. Unpause it to carry on.');
+    expect(telegram.of('editMessageText')).toHaveLength(0);
+    expect(telegram.of('editMessageReplyMarkup')).toHaveLength(0);
+  });
+
+  it('takes the buttons off an approval that was answered before', async () => {
+    const telegram = await pressedWith('approved', { ok: false, why: 'That was already answered.' });
+    expect(telegram.of('editMessageText')).toHaveLength(1);
+    expect(telegram.of('editMessageText')[0]!.body.text).toMatch(/That was already answered\.$/);
+  });
+});
+
+describe('typing on Telegram', () => {
+  it('shows typing when a message is taken, again every 4 seconds, and stops once the reply is sent', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      let taken = false;
+      const telegram = servingBatches([[privateMessage(1, OWNER, 'hello')]]);
+      const d = deps({ telegram, ask: async () => { taken = true; await gate; return { id: 'e2', at: 2, role: 'tic', text: 'Hi.' }; } });
+      await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
+      await d.keychain.set('tic-telegram-bot-token', TOKEN);
+      stops.push(startTelegram(TIC, d));
+      await until(() => taken);
+      const typing = () => telegram.of('sendChatAction');
+      expect(typing()).toHaveLength(1);
+      expect(typing()[0]!.body).toMatchObject({ chat_id: OWNER, action: 'typing' });
+      vi.advanceTimersByTime(4_000);
+      expect(typing()).toHaveLength(2);
+      release();
+      await until(() => telegram.of('sendMessage').some((call) => call.body.text === 'Hi.'));
+      const after = typing().length;
+      vi.advanceTimersByTime(12_000);
+      expect(typing()).toHaveLength(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe('token and status', () => {
   it('rejects a malformed token without calling Telegram', async () => {
     const telegram = fakeTelegram();

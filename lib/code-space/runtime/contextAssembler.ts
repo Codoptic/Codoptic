@@ -24,6 +24,9 @@ export function buildStablePrefix(input: ContextPrefixInput): string {
   ].filter(Boolean).join('\n');
 }
 
+/** Closes the attached file bodies in a seed, so a shrink step can cut them without touching what follows. */
+export const EVIDENCE_END = '--- end of attached evidence ---';
+
 export function buildJitSeed(input: {
   task: string;
   fileIndex: string[];
@@ -34,7 +37,7 @@ export function buildJitSeed(input: {
     `Task: ${input.task}`,
     'Repository file index (read files on demand; do not assume bodies):',
     input.fileIndex.slice(0, 400).map((file) => `- ${file}`).join('\n') || '- (empty)',
-    input.mentionedSkeletons?.length ? `Mentioned file skeletons:\n${input.mentionedSkeletons.join('\n\n')}` : '',
+    input.mentionedSkeletons?.length ? `Mentioned file skeletons:\n${input.mentionedSkeletons.join('\n\n')}\n${EVIDENCE_END}` : '',
     input.memoryTree ? `Memory tree:\n${input.memoryTree}` : 'Memory tree: none.',
   ].filter(Boolean).join('\n\n');
 }
