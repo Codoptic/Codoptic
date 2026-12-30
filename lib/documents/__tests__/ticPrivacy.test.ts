@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { makeDocumentTicTool } from '../ticTool';
 import { readState } from '@/lib/tic/store';
@@ -52,5 +53,34 @@ describe('a Tic file keeps the mark of the conversation it was made in', () => {
     const read = await tool.run({ action: 'read', path: 'Made by Tic edited.docx' }, { ticId: TIC, via: 'app', private: false } as never);
     expect(read.private).toBe(false);
     expect((await readState(TIC)).madeFiles).toBeDefined();
+  });
+});
+
+describe('the record of made files stays small', () => {
+  let folder = '';
+  let state = '';
+  beforeEach(async () => {
+    folder = await tempDir();
+    state = await tempDir();
+    process.env.CODOPTIC_STATE_DIR = state;
+  });
+  afterEach(() => {
+    delete process.env.CODOPTIC_STATE_DIR;
+  });
+
+  it('drops entries whose file is gone and keeps at most 500 entries', async () => {
+    const { updateState } = await import('@/lib/tic/store');
+    const gone: Record<string, { private: boolean }> = {};
+    for (let i = 0; i < 600; i += 1) gone[path.join(folder, `gone ${i}.docx`)] = { private: false };
+    await updateState(TIC, (s) => {
+      s.madeFiles = gone;
+    });
+    const tool = makeDocumentTicTool(folder);
+    const made = await tool.run(SPEC, { ticId: TIC, via: 'app', private: false } as never);
+    expect(made.failed).toBeFalsy();
+    const kept = Object.keys((await readState(TIC)).madeFiles ?? {});
+    expect(kept.length).toBeLessThanOrEqual(500);
+    expect(kept.some((p) => p.includes('gone '))).toBe(false);
+    expect(kept.some((p) => p.endsWith('Made by Tic.docx'))).toBe(true);
   });
 });

@@ -2,6 +2,10 @@
 import type { TicTool, ToolOutcome } from '@/lib/tic/tool';
 import { MAKE_DOCUMENT_SPEC, describeAction, runMakeDocument } from './tool';
 import { readState, updateState } from '@/lib/tic/store';
+import { existsSync } from 'node:fs';
+
+/** The most made files the record keeps. Older ones are dropped; a dropped file reads back as the person's own. */
+const MADE_FILES_MAX = 500;
 
 export function makeDocumentTicTool(folder: string): TicTool {
   return {
@@ -13,9 +17,13 @@ export function makeDocumentTicTool(folder: string): TicTool {
       // A file Tic made keeps the mark of the conversation it was made in, so reading it back does not change that conversation.
       if (made.length && out.failed !== true && input.action !== 'read') {
         await updateState(context.ticId, (state) => {
-          const madeFiles = { ...(state.madeFiles ?? {}) };
-          for (const file of made) madeFiles[file.path] = { private: context.private === true };
-          state.madeFiles = madeFiles;
+          // Entries whose file is gone are dropped, and the newest MADE_FILES_MAX are kept, so the record never grows for ever.
+          const kept = new Map(Object.entries(state.madeFiles ?? {}).filter(([file]) => existsSync(file)));
+          for (const file of made) {
+            kept.delete(file.path);
+            kept.set(file.path, { private: context.private === true });
+          }
+          state.madeFiles = Object.fromEntries([...kept].slice(-MADE_FILES_MAX));
         });
       }
       if (input.action === 'read' && out.read) {
