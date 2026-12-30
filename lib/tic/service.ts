@@ -18,6 +18,7 @@ import { allAgentCards, type AgentCard } from './agents/agentView';
 import { pauseAgentForFailures } from './agents/failurePause';
 import { withHandled } from './agents/handled';
 import { withSkills } from './agents/agentSkills';
+import { runExampleThroughLoop } from './agents/tryRun';
 import { inOccurrence } from './agents/occurrence';
 import { connectServerTools } from './tools/connectServer';
 import { findServerTools } from './tools/findServer';
@@ -129,7 +130,7 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   const tools: TicTool[] = [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools }), ...connectServerTools(), ...(await serverTools())];
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     tools,

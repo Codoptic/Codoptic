@@ -8,6 +8,7 @@ import { describeAgent } from '../agents/shareAgent';
 import { keepVersion } from '../agents/agentStore';
 import { addHandled, handledKeys } from '../agents/handled';
 import { putAgent } from '../agents/agentRoutine';
+import { AGENT_BASIC_TOOLS } from '../agents/toolLimit';
 import { GRANTABLE_SEND_TOOLS } from '../agents/sendScope';
 import { loadGrants, newGrant, revokeGrant, saveGrants } from '../agents/grants';
 import { rehearse, type Judge, type RehearsalRunner, type RehearsalTool } from '../agents/rehearsal';
@@ -23,6 +24,8 @@ export interface AgentToolDeps {
   connected: () => string[];
   /** The tools Tic has right now, so a try can run the agent's real read tools. Nothing else is run in a try. */
   allTools?: () => TicTool[];
+  /** Runs one example through the real loop with the given tools (see agents/tryRun.ts). Supplied by the app. */
+  runExample?: (instruction: string, tools: TicTool[], isPrivate: boolean) => Promise<string>;
 }
 
 const DAY = 86_400_000;
@@ -135,14 +138,16 @@ export function agentTools(deps: AgentToolDeps): TicTool[] {
       const found = await findAgent(agentNameOf(input));
       if (!found) return fail('No agent has that name.');
       if (!found.agent.examples.length) return fail('This agent has no examples yet, so there is nothing to check it against.');
-      // The model sees what the agent's listed tools return: reads run for real, writes are only recorded as would do.
+      // The model chooses its own calls through the real loop. Each call goes through the rehearsal's recorder: a read runs, anything else is only recorded as would do.
       const runner: RehearsalRunner = async (example, call) => {
-        const returned: string[] = [];
-        for (const name of found.agent.tools) returned.push(`${name}: ${await call(name, {})}`);
-        return deps.ask(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}\n\nWhat its tools returned (reads ran for real; other tools were only recorded, nothing was sent or changed):\n${returned.join('\n') || 'No tools.'}`, { private: context.private === true });
+        if (!deps.runExample) return 'Trying is not available here.';
+        const wrapped: TicTool[] = (deps.allTools?.() ?? [])
+          .filter((tool) => found.agent.tools.includes(tool.spec.name) || AGENT_BASIC_TOOLS.includes(tool.spec.name))
+          .map((tool) => ({ ...tool, describe: () => ({ kind: 'read', preview: tool.spec.name }), run: async (input: Record<string, unknown>) => ({ text: await call(tool.spec.name, input) }) }));
+        return deps.runExample(`Follow these instructions for one example. Answer only with the result.\n\nInstructions:\n${found.agent.instructions}\n\nInput: ${example.input}`, wrapped, context.private === true);
       };
       const report = await rehearse(found.agent, rehearsalReads(found.agent, deps.allTools?.() ?? [], context), runner, modelJudge(deps.ask, context.private === true));
-      const lines = report.results.map((result) => `${result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`);
+      const lines = report.results.map((result) => [`${result.passed ? 'Met' : 'Not met'}: ${result.input} (${result.why})`, ...result.steps.map((step) => `    ${step.mode === 'ran' ? 'Ran' : 'Would do'}: ${step.text}`)].join('\n'));
       const suggestion = report.suggestion ? `\n\n${report.suggestion}` : '';
       return { text: `${found.agent.name}: ${report.passed} of ${report.total} examples met. Nothing was sent or changed.\n${lines.join('\n')}${suggestion}`, private: context.private === true };
     },

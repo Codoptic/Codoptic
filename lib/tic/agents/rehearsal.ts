@@ -4,6 +4,7 @@
  * The real tools are never called in a rehearsal, so nothing leaves this Mac and nothing is changed. Nothing here reads a
  * grant either: a rehearsal sends nothing, so no agreement is needed.
  */
+import { toolWords } from './words';
 import type { ActionKind } from '../policy';
 import type { AgentExample, AgentFile } from './agentFile';
 
@@ -105,5 +106,5 @@ export async function rehearse(agent: AgentFile, tools: readonly RehearsalTool[]
 function previewOf(name: string, input: Record<string, unknown>): string {
   const who = Array.isArray(input.to) ? input.to.filter((item): item is string => typeof item === 'string').join(', ') : typeof input.to === 'string' ? input.to : '';
   const target = who ? ` to ${who}` : '';
-  return `${name}${target}`;
+  return `${toolWords(name)}${target}`;
 }

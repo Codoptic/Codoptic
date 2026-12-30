@@ -44,7 +44,7 @@ describe('try it: a rehearsal', () => {
     expect(send).not.toHaveBeenCalled();
     expect(list).toHaveBeenCalled();
     const sendStep = report.results[0]?.steps.find((step) => step.tool === 'mail.send');
-    expect(sendStep).toEqual({ tool: 'mail.send', kind: 'send', mode: 'would do', text: 'mail.send to sam@example.com' });
+    expect(sendStep).toEqual({ tool: 'mail.send', kind: 'send', mode: 'would do', text: 'Mail send to sam@example.com' });
     expect(report.passed).toBe(2);
   });
 
