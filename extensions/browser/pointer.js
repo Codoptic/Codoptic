@@ -21,6 +21,7 @@
   const send = (message) => { try { chrome.runtime.sendMessage({ codopticPoint: message }); } catch { /* the extension is reloading */ } };
 
   let active = false;
+  let focusTimer = null;
   let hovered = null;
   let selected = null;
   let noteFor = null;
@@ -146,11 +147,20 @@
     if (el) openNote(el);
   }
 
-  /** Focus moved into a frame from another site: its clicks are not ours to see, so say so once. Same-site frames have their own picker. */
-  function onBlur() {
+  /**
+   * A click in a frame from another site goes to that frame, and no event of this page sees it. Focus is where it lands, so the
+   * top window looks at it while pointing is on, and says so once for each such frame. Same-site frames have their own picker.
+   */
+  let noticedFrame = null;
+  function checkFocus() {
     if (!active || noteFor || window !== window.top) return;
     const frame = document.activeElement;
-    if (frame && frame.tagName === 'IFRAME' && frame.contentDocument === null) send({ kind: 'notice', why: 'otherSite' });
+    if (frame && frame.tagName === 'IFRAME' && frame.contentDocument === null) {
+      if (frame !== noticedFrame) send({ kind: 'notice', why: 'otherSite' });
+      noticedFrame = frame;
+    } else {
+      noticedFrame = null;
+    }
   }
 
   function onKey(event) {
@@ -196,13 +206,15 @@
     for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'auxclick', 'contextmenu', 'dblclick']) on(type, onPointer, { capture: true });
     on('keydown', onKey, { capture: true });
     on('scroll', reflow, { capture: true, passive: true });
-    on('blur', onBlur);
+    focusTimer = setInterval(checkFocus, 250);
     on('resize', reflow, { passive: true });
   }
 
   /** Takes the picker away. `tell` is set when the person ended it, so the extension can say so to Codoptic. */
   function end(tell) {
     for (const [type, fn, options] of listeners.splice(0)) window.removeEventListener(type, fn, options);
+    clearInterval(focusTimer);
+    focusTimer = null;
     if (host) host.remove();
     host = null;
     active = false;
