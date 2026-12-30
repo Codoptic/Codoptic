@@ -54,6 +54,7 @@ import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
 import { WorkflowRunCard } from './WorkflowRunCard';
+import { SaveRunAsWorkflow } from './SaveRunAsWorkflow';
 import { markConversationReviewed, ReviewFixLinks } from './ReviewFixLinks';
 import { StudyCards } from '@/components/reverse/StudyCards';
 import { PlanRevisionPanel } from './PlanRevisionPanel';
@@ -1595,6 +1596,7 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
+              {projectRootPath && session?.runCursor && <SaveRunAsWorkflow projectRoot={projectRootPath} runId={session.runCursor.runId} feed={session.runFeed} busy={isRunning} />}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
               {session?.copyBranch && !isRunning && projectRootPath && (
