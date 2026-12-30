@@ -96,8 +96,9 @@ export function coreTools(deps: Partial<CoreToolDeps> = {}): TicTool[] {
           const result = await updateState(ticId, (state) => {
             const existing = state.memory.find((item) => sameWords(item.text) === sameWords(body));
             if (existing) {
+              // The stored fact keeps its own mark. This call is private only when it holds private words itself.
               if (isPrivate) existing.private = true;
-              return { id: existing.id, added: false, private: existing.private === true };
+              return { id: existing.id, added: false, private: isPrivate };
             }
             if (state.memory.length >= MEMORY_MAX) return null;
             const item: MemoryItem = { id: newId('m'), text: body, at: Date.now(), origin: 'tic', ...(isPrivate ? { private: true } : {}) };

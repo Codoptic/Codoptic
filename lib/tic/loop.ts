@@ -2,6 +2,7 @@
  * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
+import { FailureStreak } from './toolFailures';
 import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
 import { agentToolLimit } from './agents/toolLimit';
@@ -175,6 +176,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   const personStarted = via !== 'routine' && via !== 'checkin' && via !== 'tic';
   /** Choices offered before the question was written: they go on the next words. */
   let held: Choices | undefined;
+  /** The same tool failure in a row, counted over this turn. */
+  const failures = new FailureStreak();
   for (let step = 0; step < MAX_STEPS; step += 1) {
     // The last call of the turn may only speak, so a turn that runs out of steps still ends with words.
     if (step === MAX_STEPS - 1) wordsOnly = true;
@@ -263,7 +266,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
           await attachChoices(ticId, stepEntry.id, choices);
           last = { ...stepEntry, choices };
         } else if (choices) held = choices;
-        await reply(outcome);
+        // The same slip three times in a row: the model is told the cause and what to do instead, with this result.
+        let hint: string | undefined;
+        if (outcome.failed) hint = failures.note(call.name, outcome.text);
+        else failures.success(call.name);
+        await reply(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome);
         // Files go to the channel the request came from; the app shows them in the chat itself.
         if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
       }
