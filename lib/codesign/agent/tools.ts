@@ -36,7 +36,7 @@ export interface ToolPort {
   /** Draws a filled layout board in the browser and returns the words that overflow. Without it, boards are not measured. */
   measureFilled?(filled: FillOk): Promise<Overflow[]>;
   /** Builds a checked plan: its boards are filled side by side and shown as each is ready. Returns one summary line per board. */
-  buildPlan?(plan: DesignPlan, notes: string[]): Promise<string>;
+  buildPlan?(plan: DesignPlan): Promise<string>;
   /** Saves what has been applied so far, so a board shows on the canvas as soon as it is ready. */
   publish?(): Promise<void>;
 }

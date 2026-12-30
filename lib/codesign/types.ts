@@ -58,6 +58,8 @@ export interface FillRecord {
   theme: string;
   size: string;
   content: Record<string, unknown>;
+  /** Slots whose words are sample words the brief did not give. Listed once for the person to check. */
+  samples?: string[];
 }
 
 export interface Board {

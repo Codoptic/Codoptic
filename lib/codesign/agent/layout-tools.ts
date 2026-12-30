@@ -43,7 +43,7 @@ export const LAYOUT_TOOL_SPECS: ToolSpec[] = [
   },
   {
     name: 'fill_board',
-    description: 'Add one board from a layout, filled with words. content keys are slot names: a text slot is a string; a list is an array of strings; a figure is an array of {value, label}; a chart is {kind: bars|line|donut, labels, values}; a table is {columns, rows}; a picture is {asset, alt} with an asset id already in the design. Leave out an optional slot. An error names the slot to change: send that board again with only that change.',
+    description: 'Add one board from a layout, filled with words. content keys are slot names: a text slot is a string; a list is an array of strings; a figure is an array of {value, label}; a chart is {kind: bars|line|donut, labels, values}; a table is {columns, rows}; a picture is {asset, alt} with an asset id already in the design. Leave out an optional slot. If a required slot has no fact in the brief, write plain sample words and name that slot in samples. An error names the slot to change: send that board again with only that change.',
     input: {
       type: 'object',
       properties: {
@@ -52,6 +52,7 @@ export const LAYOUT_TOOL_SPECS: ToolSpec[] = [
         theme: { type: 'string' },
         size: { type: 'string', enum: sizeNames },
         content: { type: 'object' },
+        samples: { type: 'array', items: { type: 'string' } },
       },
       required: ['layout', 'content'],
     },
@@ -114,7 +115,8 @@ function missingPictures(d: Design, content: Record<string, unknown>): string[] 
   return out;
 }
 
-export async function fillBoardTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read()): Promise<ToolOutput> {
+/** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
+export async function fillBoardTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read(), place?: { x: number }): Promise<ToolOutput> {
   const layoutId = text(input.layout);
   const layout = findLayout(layoutId);
   if (!layout) return err(`There is no layout "${layoutId}". Use one of: ${layoutIds().join(', ')}.`);
@@ -132,12 +134,14 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   if (tokens.clash) return err(`This design already has another look (token ${tokens.clash} differs). Use the theme ${d.boards.find((b) => b.fill)?.fill?.theme ?? 'the design uses'}, or change the look of every board with switch_layout and a theme.`);
   const name = text(input.name) || layout.id;
   const id = port.newId();
-  const board = boardFromFill(filled, { id, name, page: d.pages[0]?.id ?? 'p1', x: nextX(d), y: 0, record: { layout: filled.layout, theme: filled.theme, size: filled.size, content } });
+  const samples = Array.isArray(input.samples) ? input.samples.filter((s): s is string => typeof s === 'string' && s in content) : undefined;
+  const board = boardFromFill(filled, { id, name, page: d.pages[0]?.id ?? 'p1', x: place?.x ?? nextX(d), y: 0, record: { layout: filled.layout, theme: filled.theme, size: filled.size, content, ...(samples?.length ? { samples } : {}) } });
   const res = port.apply(request(d, [...tokens.ops, { op: 'board.add', board }], `Added ${name}`, port));
   if (!res.ok) return err(`The board was not added: ${res.why === 'stale' ? 'the design changed while it was drawn' : res.detail ?? res.why}. Send it again.`);
   await port.publish?.();
   const left = filled.omitted.length ? ` Left out: ${filled.omitted.join(', ')}.` : '';
-  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${left}` };
+  const sampleNote = samples?.length ? ` Sample words in: ${samples.join(', ')}.` : '';
+  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${left}${sampleNote}` };
 }
 
 export async function switchLayoutTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read()): Promise<ToolOutput> {
@@ -171,7 +175,7 @@ export async function planDesignTool(input: Record<string, unknown>, port: ToolP
   const checked = checkPlan(input);
   if (!checked.ok) return err(`${checked.errors.join('\n')}\nSend the whole plan again with those fields changed.`);
   if (!port.buildPlan) return err('Building a plan is not available right now. Say so in your reply.');
-  const summary = await port.buildPlan(checked.plan, checked.notes);
+  const summary = await port.buildPlan(checked.plan);
   return { text: [summary, ...checked.notes].join('\n') };
 }
 

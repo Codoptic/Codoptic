@@ -127,15 +127,27 @@ export function remapContent(content: Record<string, unknown>, from: Layout, to:
   const out: Record<string, unknown> = {};
   const names = new Set(to.slots.map((s) => s.name));
   for (const [key, value] of Object.entries(content)) if (names.has(key)) out[key] = value;
-  const spare = from.slots.filter((s) => s.kind === 'text' && !names.has(s.name) && typeof content[s.name] === 'string');
+  // Words that can be said in one line: text as it is, a list or figures joined. Pictures, charts and tables stay where they are.
+  const words = (slot: SlotSpec): string | undefined => {
+    const v = content[slot.name];
+    if (slot.kind === 'text') return typeof v === 'string' && v.trim() ? v : undefined;
+    if (slot.kind === 'list' && Array.isArray(v)) return v.length ? v.join('. ') : undefined;
+    if (slot.kind === 'figure') {
+      const figures = (Array.isArray(v) ? v : [v]) as Array<{ value?: unknown; label?: unknown }>;
+      const said = figures.filter((f) => f && typeof f.value === 'string').map((f) => `${f.value} ${typeof f.label === 'string' ? f.label : ''}`.trim());
+      return said.length ? said.join('. ') : undefined;
+    }
+    return undefined;
+  };
+  const spare = from.slots.filter((s) => !names.has(s.name) && words(s) !== undefined);
   const moved: string[] = [];
   for (const slot of to.slots) {
     if (slot.kind !== 'text' || !slot.required || out[slot.name] !== undefined) continue;
     const source = spare.shift();
     if (!source) break;
-    out[slot.name] = content[source.name];
+    out[slot.name] = words(source);
     moved.push(`${source.name} to ${slot.name}`);
   }
-  const left = [...spare.map((s) => s.name), ...Object.keys(content).filter((k) => !names.has(k) && !from.slots.some((s) => s.name === k && s.kind === 'text'))];
+  const left = [...spare.map((s) => s.name), ...Object.keys(content).filter((k) => !names.has(k) && !from.slots.some((s) => s.name === k))];
   return { content: out, moved, left };
 }
