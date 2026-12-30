@@ -1157,6 +1157,8 @@ export async function createFiles(
   // The text each existing target holds now: replacing it whole is one edit whose SEARCH is all of it, so it goes
   // through the same freshness check, ledger, checkpoint and review as any edit.
   const current = new Map<string, string>();
+  // Lines a part left out because the end of the file already had them, reported in the result so a repeat that was meant can be added.
+  const alreadyThere: string[] = [];
   for (const file of files) {
     const existing = ctx.proposedLedger.get(file.path)?.afterContent ?? (await readDisk(ctx, file.path));
     if (existing == null) continue;
@@ -1167,6 +1169,9 @@ export async function createFiles(
       const repeated = overlapLines(existing, file.content);
       // Sending the end of the file shows the model knows it, so the join does not wait for a read.
       if (repeated) {
+        const repeatedLines = file.content.split('\n').slice(0, repeated);
+        const shown = repeatedLines.slice(0, 3).map((line) => `"${line.slice(0, 80)}"`).join(', ');
+        alreadyThere.push(`${file.path}: ${repeated} line${repeated === 1 ? '' : 's'} at the start of this part ${repeated === 1 ? 'was' : 'were'} already the end of the file, so ${repeated === 1 ? 'it was' : 'they were'} not written again (${shown}${repeated > 3 ? `, and ${repeated - 3} more` : ''}). If the repeat was meant, add ${repeated === 1 ? 'it' : 'them'} with edit_file.`);
         const rest = file.content.split('\n').slice(repeated).join('\n');
         // The file may stop without ending its last line; what follows still starts on a line of its own.
         file.content = rest && !existing.endsWith('\n') ? `\n${rest}` : rest;
@@ -1219,7 +1224,7 @@ export async function createFiles(
     ctx,
   );
   if (result.isError) return result;
-  const notes: string[] = [];
+  const notes: string[] = [...alreadyThere];
   if (heldFor && ctx.heldWrite) {
     notes.push(`${heldFor.path} starts with the held text: ${ctx.heldWrite.text.length.toLocaleString('en-AU')} characters${ctx.heldWrite.finished ? ', the whole file' : `, ending with:\n${ctx.heldWrite.text.trimEnd().split('\n').slice(-4).join('\n')}\nGo on from there`}.`);
     ctx.heldWrite = undefined;
