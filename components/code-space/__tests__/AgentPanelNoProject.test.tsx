@@ -19,7 +19,7 @@ function createSession(): CodeSpaceAgentSession {
     projectId: 'project-1',
     title: 'New conversation',
     status: 'planning',
-    mode: 'build',
+    mode: 'code',
     messages: [],
     toolCalls: [],
     plan: [],
@@ -48,7 +48,7 @@ function panelProps(overrides: Partial<React.ComponentProps<typeof AgentPanel>> 
     pendingDiffs: [],
     appliedDiffs: [],
     providerSummary: 'foundry/gpt-5-mini',
-    agentMode: 'build' as CodeSpaceAgentMode,
+    agentMode: 'code' as CodeSpaceAgentMode,
     executionPolicy: 'manual' as CodeSpaceExecutionPolicy,
     onOpenModelConfig: vi.fn(),
     onGenerateDiagram: vi.fn(),
@@ -85,7 +85,7 @@ function editor(host: HTMLElement): HTMLDivElement {
 
 function typeIntoEditor(host: HTMLElement, text: string) {
   act(() => {
-    const made = (editor(host) as HTMLElement & { editor: Editor }).editor;
+    const made = (editor(host) as unknown as HTMLElement & { editor: Editor }).editor;
     made.commands.focus('end');
     made.view.dispatch(made.state.tr.insertText(text));
   });

@@ -50,7 +50,7 @@ describe('AgentPanel for a message that was not sent', () => {
       projectId: 'project-1',
       title: 'New conversation',
       status: 'blocked',
-      mode: 'build',
+      mode: 'code',
       messages: [{ id: 'u1', role: 'user', content: 'hello offline', createdAt: Date.now(), metadata: { notSent: true } }],
       toolCalls: [],
       plan: [],
@@ -81,7 +81,7 @@ describe('AgentPanel for a message that was not sent', () => {
           pendingDiffs={[]}
           appliedDiffs={[]}
           providerSummary="foundry/gpt-5-mini"
-          agentMode={'build' as CodeSpaceAgentMode}
+          agentMode={'code' as CodeSpaceAgentMode}
           executionPolicy={'manual' as CodeSpaceExecutionPolicy}
           onOpenModelConfig={vi.fn()}
           onGenerateDiagram={vi.fn()}
