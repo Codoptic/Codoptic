@@ -35,6 +35,10 @@ function isAbsent(v: unknown): boolean {
 function slotSchema(slot: SlotSpec): z.ZodType {
   switch (slot.kind) {
     case 'text': {
+      if (slot.choices) {
+        const picks = slot.choices as [string, ...string[]];
+        return z.enum(picks, { error: `${slot.name} must be one of: ${picks.join(', ')}.` });
+      }
       const cap = capacityAt(slot.max, MAX_STEPS);
       return z.string({ error: `${slot.name} must be a line of text.` }).trim()
         .min(1, { error: `${slot.name} is empty. Give it a line of text, or leave it out if it is optional.` })

@@ -31,6 +31,8 @@ describe('samples are whole and reach the board unchanged', () => {
             checked += 1;
             const shown = new Set(leaves(result.root as DesignElement));
             for (const [key, value] of Object.entries(content)) {
+              // A choice field picks a drawing or a style; it is never printed, so it is not checked as words.
+              if (layout.slots.some((s) => s.name === key && s.kind === 'text' && s.choices)) continue;
               const given: string[] = [];
               if (typeof value === 'string') given.push(value);
               else if (Array.isArray(value)) {

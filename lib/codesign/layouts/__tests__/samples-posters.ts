@@ -36,6 +36,7 @@ const TEXTS: Record<string, Texts> = {
     cta: ['Book your ride', 'Book now'],
   },
   'poster-drawing': {
+    drawing: ['music', 'food', 'sport', 'market', 'talk', 'garden', 'sea', 'winter', 'sun'],
     kicker: ['Lantern Fair'],
     title: ['Three nights, one river', 'Three nights'],
     lead: ['Music, food and boats along the wharf, free to enter.', 'Music and food, free.'],

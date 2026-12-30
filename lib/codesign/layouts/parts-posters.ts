@@ -80,41 +80,132 @@ export function fitSize(text: string, w: number, h: number, cap: number, lineHei
   return 24;
 }
 
-/** The four motifs a poster illustration can take. Anything else draws the sun. */
-export const MOTIFS = ['sun', 'stack', 'plant', 'wheel'] as const;
+/** The drawings a poster can take: four abstract ones and eight for common events. Anything else draws the sun. */
+export const MOTIFS = ['sun', 'stack', 'plant', 'wheel', 'music', 'food', 'sport', 'market', 'talk', 'garden', 'sea', 'winter'] as const;
 export type Motif = (typeof MOTIFS)[number];
 
-/** One large illustration on a 1000 by 1000 grid, drawn in theme colours. `size` is its width and height in px. */
+type Adder = (s: Shape, key: string, paint: Style) => void;
+
+const solid = (name: string): Style => ({ fill: colour(name) });
+const line = (name: string, width: number): Style => ({ fill: 'none', stroke: colour(name), 'stroke-width': String(width), 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
+
+/** Each drawing on a 1000 by 1000 grid: a few large shapes in theme colours, with no words and no gradients. */
+const DRAWINGS: Record<Motif, (add: Adder) => void> = {
+  sun(add) {
+    add({ t: 'circle', cx: 500, cy: 360, r: 230 }, 'sun', solid('accent-2'));
+    add({ t: 'path', d: 'M0 560 C 120 480 240 480 360 560 S 600 640 720 560 S 900 480 1000 540 L1000 1000 L0 1000 Z' }, 'wave-a', solid('accent'));
+    add({ t: 'path', d: 'M0 700 C 130 630 260 630 380 700 S 630 770 760 700 S 920 640 1000 690 L1000 1000 L0 1000 Z' }, 'wave-b', solid('accent-3'));
+    add({ t: 'path', d: 'M0 840 C 150 780 300 780 430 840 S 700 900 840 840 S 960 800 1000 820 L1000 1000 L0 1000 Z' }, 'wave-c', solid('ink'));
+  },
+  stack(add) {
+    add({ t: 'rect', x: 120, y: 620, w: 760, h: 240 }, 'base', solid('accent'));
+    add({ t: 'rect', x: 230, y: 400, w: 540, h: 220 }, 'mid', solid('accent-2'));
+    add({ t: 'circle', cx: 500, cy: 250, r: 150 }, 'top', solid('accent-3'));
+    add({ t: 'path', d: 'M120 880 L880 880 L880 920 L120 920 Z' }, 'floor', solid('ink'));
+  },
+  plant(add) {
+    add({ t: 'rect', x: 330, y: 700, w: 340, h: 220, rx: 18 }, 'pot', solid('accent-3'));
+    add({ t: 'path', d: 'M500 700 C 500 500 500 380 500 170' }, 'stem', line('ink', 18));
+    add({ t: 'path', d: 'M500 480 C 380 470 260 400 240 250 C 380 240 480 320 500 480 Z' }, 'leaf-l', solid('accent'));
+    add({ t: 'path', d: 'M500 360 C 600 350 740 280 760 120 C 620 130 520 220 500 360 Z' }, 'leaf-r', solid('accent-2'));
+  },
+  wheel(add) {
+    add({ t: 'circle', cx: 500, cy: 440, r: 330 }, 'tyre', { fill: 'none', stroke: colour('ink'), 'stroke-width': '40' });
+    add({ t: 'circle', cx: 500, cy: 440, r: 290 }, 'rim', { fill: 'none', stroke: colour('accent'), 'stroke-width': '12' });
+    add({ t: 'path', d: 'M500 440 L500 130 M500 440 L782 603 M500 440 L218 603 M500 440 L790 280 M500 440 L210 280 M500 440 L500 750' }, 'spokes', { fill: 'none', stroke: colour('muted'), 'stroke-width': '8' });
+    add({ t: 'circle', cx: 500, cy: 440, r: 48 }, 'hub', solid('accent-2'));
+    add({ t: 'path', d: 'M40 900 L960 900 L960 940 L40 940 Z' }, 'ground', solid('ink'));
+  },
+  music(add) {
+    add({ t: 'circle', cx: 330, cy: 730, r: 150 }, 'head-a', solid('accent'));
+    add({ t: 'circle', cx: 690, cy: 600, r: 150 }, 'head-b', solid('accent-2'));
+    add({ t: 'path', d: 'M470 730 L470 200 L830 110 L830 600' }, 'stems', line('ink', 40));
+    add({ t: 'path', d: 'M470 200 L830 110 L830 240 L470 330 Z' }, 'beam', solid('ink'));
+    add({ t: 'path', d: 'M60 920 L940 920 L940 960 L60 960 Z' }, 'stage', solid('accent-3'));
+  },
+  food(add) {
+    add({ t: 'circle', cx: 500, cy: 600, r: 400 }, 'plate', solid('accent-3'));
+    add({ t: 'circle', cx: 500, cy: 600, r: 290 }, 'plate-inner', solid('paper'));
+    add({ t: 'path', d: 'M380 430 C 340 340 420 300 380 200' }, 'steam-a', line('ink', 24));
+    add({ t: 'path', d: 'M500 410 C 460 320 540 280 500 170' }, 'steam-b', line('ink', 24));
+    add({ t: 'path', d: 'M620 430 C 580 340 660 300 620 200' }, 'steam-c', line('ink', 24));
+    add({ t: 'path', d: 'M390 560 C 430 500 570 500 610 560 C 570 640 430 640 390 560 Z' }, 'bowl', solid('accent'));
+  },
+  sport(add) {
+    add({ t: 'circle', cx: 500, cy: 500, r: 380 }, 'ball', solid('accent-2'));
+    add({ t: 'path', d: 'M500 120 C 380 300 380 700 500 880' }, 'seam-a', line('ink', 28));
+    add({ t: 'path', d: 'M500 120 C 620 300 620 700 500 880' }, 'seam-b', line('ink', 28));
+    add({ t: 'path', d: 'M140 420 C 320 470 680 470 860 420' }, 'seam-c', line('ink', 28));
+    add({ t: 'path', d: 'M140 580 C 320 530 680 530 860 580' }, 'seam-d', line('ink', 28));
+  },
+  market(add) {
+    add({ t: 'rect', x: 120, y: 240, w: 190, h: 170 }, 'stripe-a', solid('accent'));
+    add({ t: 'rect', x: 310, y: 240, w: 190, h: 170 }, 'stripe-b', solid('paper'));
+    add({ t: 'rect', x: 500, y: 240, w: 190, h: 170 }, 'stripe-c', solid('accent'));
+    add({ t: 'rect', x: 690, y: 240, w: 190, h: 170 }, 'stripe-d', solid('paper'));
+    add({ t: 'circle', cx: 215, cy: 410, r: 95 }, 'scallop-a', solid('accent'));
+    add({ t: 'circle', cx: 405, cy: 410, r: 95 }, 'scallop-b', solid('paper'));
+    add({ t: 'circle', cx: 595, cy: 410, r: 95 }, 'scallop-c', solid('accent'));
+    add({ t: 'circle', cx: 785, cy: 410, r: 95 }, 'scallop-d', solid('paper'));
+    add({ t: 'rect', x: 150, y: 500, w: 700, h: 380 }, 'shop', solid('surface'));
+    add({ t: 'rect', x: 360, y: 620, w: 280, h: 200 }, 'basket', solid('accent-2'));
+    add({ t: 'circle', cx: 420, cy: 600, r: 50 }, 'fruit-a', solid('accent-3'));
+    add({ t: 'circle', cx: 500, cy: 585, r: 50 }, 'fruit-b', solid('accent'));
+    add({ t: 'circle', cx: 580, cy: 600, r: 50 }, 'fruit-c', solid('accent-3'));
+    add({ t: 'rect', x: 60, y: 880, w: 880, h: 40 }, 'kerb', solid('ink'));
+  },
+  talk(add) {
+    add({ t: 'rect', x: 120, y: 180, w: 520, h: 330, rx: 60 }, 'bubble-a', solid('accent'));
+    add({ t: 'path', d: 'M220 510 L200 640 L360 510 Z' }, 'tail-a', solid('accent'));
+    add({ t: 'rect', x: 380, y: 420, w: 500, h: 330, rx: 60 }, 'bubble-b', solid('accent-2'));
+    add({ t: 'path', d: 'M760 750 L800 880 L640 750 Z' }, 'tail-b', solid('accent-2'));
+    add({ t: 'circle', cx: 530, cy: 585, r: 26 }, 'dot-a', solid('paper'));
+    add({ t: 'circle', cx: 630, cy: 585, r: 26 }, 'dot-b', solid('paper'));
+    add({ t: 'circle', cx: 730, cy: 585, r: 26 }, 'dot-c', solid('paper'));
+  },
+  garden(add) {
+    add({ t: 'rect', x: 330, y: 700, w: 340, h: 220, rx: 18 }, 'pot', solid('accent-3'));
+    add({ t: 'path', d: 'M500 700 L500 360' }, 'stem', line('ink', 18));
+    add({ t: 'circle', cx: 500, cy: 200, r: 80 }, 'petal-a', solid('accent-2'));
+    add({ t: 'circle', cx: 420, cy: 265, r: 80 }, 'petal-b', solid('accent-2'));
+    add({ t: 'circle', cx: 580, cy: 265, r: 80 }, 'petal-c', solid('accent-2'));
+    add({ t: 'circle', cx: 500, cy: 300, r: 80 }, 'petal-d', solid('accent-2'));
+    add({ t: 'circle', cx: 500, cy: 255, r: 60 }, 'centre', solid('accent'));
+    add({ t: 'path', d: 'M500 540 C 380 530 300 460 290 380 C 390 380 480 440 500 540 Z' }, 'leaf-l', solid('accent'));
+    add({ t: 'path', d: 'M500 460 C 600 450 690 390 710 320 C 610 320 520 370 500 460 Z' }, 'leaf-r', solid('accent-2'));
+  },
+  sea(add) {
+    add({ t: 'path', d: 'M480 160 L480 640 L240 640 Z' }, 'sail-a', solid('accent-2'));
+    add({ t: 'path', d: 'M530 260 L530 640 L760 640 Z' }, 'sail-b', solid('accent'));
+    add({ t: 'path', d: 'M160 660 L840 660 L760 760 L240 760 Z' }, 'hull', solid('ink'));
+    add({ t: 'path', d: 'M0 820 C 120 780 240 780 360 820 S 600 860 720 820 S 920 780 1000 820 L1000 1000 L0 1000 Z' }, 'wave-a', solid('accent-3'));
+    add({ t: 'path', d: 'M0 900 C 150 860 300 860 450 900 S 750 940 1000 900 L1000 1000 L0 1000 Z' }, 'wave-b', solid('ink'));
+  },
+  winter(add) {
+    add({ t: 'circle', cx: 500, cy: 720, r: 190 }, 'body-low', solid('accent-3'));
+    add({ t: 'circle', cx: 500, cy: 470, r: 140 }, 'body-high', solid('accent-3'));
+    add({ t: 'rect', x: 380, y: 160, w: 240, h: 110 }, 'hat', solid('ink'));
+    add({ t: 'rect', x: 330, y: 265, w: 340, h: 30 }, 'brim', solid('ink'));
+    add({ t: 'circle', cx: 460, cy: 440, r: 18 }, 'eye-a', solid('ink'));
+    add({ t: 'circle', cx: 540, cy: 440, r: 18 }, 'eye-b', solid('ink'));
+    add({ t: 'path', d: 'M500 480 L590 505 L500 520 Z' }, 'nose', solid('accent'));
+    add({ t: 'circle', cx: 150, cy: 200, r: 20 }, 'flake-a', solid('accent'));
+    add({ t: 'circle', cx: 850, cy: 170, r: 20 }, 'flake-b', solid('accent'));
+    add({ t: 'circle', cx: 120, cy: 520, r: 20 }, 'flake-c', solid('accent'));
+    add({ t: 'circle', cx: 880, cy: 480, r: 20 }, 'flake-d', solid('accent'));
+    add({ t: 'path', d: 'M0 900 C 200 870 400 870 500 900 S 800 930 1000 900 L1000 1000 L0 1000 Z' }, 'snow', solid('surface'));
+  },
+};
+
+/** One drawing on a 1000 by 1000 grid, drawn in theme colours. `size` is its width and height in px. */
 export function motif(id: string, which: string, size: number): DesignElement {
   const m: Motif = (MOTIFS as readonly string[]).includes(which) ? (which as Motif) : 'sun';
   const kids: DesignNode[] = [];
-  const fill = (name: string) => ({ fill: colour(name) });
-  const add = (s: Shape & { fillName?: string; strokeName?: string; sw?: number }, key: string, paint: Style) => {
+  const add: Adder = (s, key, paint) => {
     if (s.t === 'path') kids.push(el(`${id}-${key}`, 'path', paint, [], { d: s.d }));
     else if (s.t === 'circle') kids.push(el(`${id}-${key}`, 'circle', paint, [], { cx: String(s.cx), cy: String(s.cy), r: String(s.r) }));
     else kids.push(el(`${id}-${key}`, 'rect', paint, [], { x: String(s.x), y: String(s.y), width: String(s.w), height: String(s.h), rx: String(s.rx ?? 0) }));
   };
-  if (m === 'sun') {
-    add({ t: 'circle', cx: 500, cy: 360, r: 230 }, 'sun', fill('accent-2'));
-    add({ t: 'path', d: 'M0 560 C 120 480 240 480 360 560 S 600 640 720 560 S 900 480 1000 540 L1000 1000 L0 1000 Z' }, 'wave-a', fill('accent'));
-    add({ t: 'path', d: 'M0 700 C 130 630 260 630 380 700 S 630 770 760 700 S 920 640 1000 690 L1000 1000 L0 1000 Z' }, 'wave-b', fill('accent-3'));
-    add({ t: 'path', d: 'M0 840 C 150 780 300 780 430 840 S 700 900 840 840 S 960 800 1000 820 L1000 1000 L0 1000 Z' }, 'wave-c', fill('ink'));
-  } else if (m === 'stack') {
-    add({ t: 'rect', x: 120, y: 620, w: 760, h: 240 }, 'base', fill('accent'));
-    add({ t: 'rect', x: 230, y: 400, w: 540, h: 220 }, 'mid', fill('accent-2'));
-    add({ t: 'circle', cx: 500, cy: 250, r: 150 }, 'top', fill('accent-3'));
-    add({ t: 'path', d: 'M120 880 L880 880 L880 920 L120 920 Z' }, 'floor', fill('ink'));
-  } else if (m === 'plant') {
-    add({ t: 'rect', x: 330, y: 700, w: 340, h: 220, rx: 18 }, 'pot', fill('accent-3'));
-    add({ t: 'path', d: 'M500 700 C 500 500 500 380 500 170' }, 'stem', { fill: 'none', stroke: colour('ink'), 'stroke-width': '18', 'stroke-linecap': 'round' });
-    add({ t: 'path', d: 'M500 480 C 380 470 260 400 240 250 C 380 240 480 320 500 480 Z' }, 'leaf-l', fill('accent'));
-    add({ t: 'path', d: 'M500 360 C 600 350 740 280 760 120 C 620 130 520 220 500 360 Z' }, 'leaf-r', fill('accent-2'));
-  } else {
-    add({ t: 'circle', cx: 500, cy: 440, r: 330 }, 'tyre', { fill: 'none', stroke: colour('ink'), 'stroke-width': '40' });
-    add({ t: 'circle', cx: 500, cy: 440, r: 290 }, 'rim', { fill: 'none', stroke: colour('accent'), 'stroke-width': '12' });
-    add({ t: 'path', d: 'M500 440 L500 130 M500 440 L782 603 M500 440 L218 603 M500 440 L790 280 M500 440 L210 280 M500 440 L500 750' }, 'spokes', { fill: 'none', stroke: colour('muted'), 'stroke-width': '8' });
-    add({ t: 'circle', cx: 500, cy: 440, r: 48 }, 'hub', fill('accent-2'));
-    add({ t: 'path', d: 'M40 900 L960 900 L960 940 L40 940 Z' }, 'ground', fill('ink'));
-  }
+  DRAWINGS[m](add);
   return el(id, 'svg', { width: px(size), height: px(size), display: 'block', 'flex-shrink': '0' }, kids, { viewBox: '0 0 1000 1000' });
 }

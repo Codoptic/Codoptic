@@ -18,10 +18,10 @@ function m2(c: BuildCtx): number {
 }
 
 /** The size at which one unwrapped line fills `width`, capped at `cap` and never below 40 px. */
-function lineFit(text: unknown, width: number, cap: number): number {
+function lineFit(text: unknown, width: number, cap: number, perChar = 0.56): number {
   const s = typeof text === 'string' ? text : '';
   if (!s) return cap;
-  return Math.max(40, Math.min(cap, Math.floor(width / (s.length * 0.56))));
+  return Math.max(40, Math.min(cap, Math.floor(width / (s.length * perChar))));
 }
 
 /** A pill-shaped button holding one line of words. */
@@ -40,10 +40,10 @@ function pill(c: BuildCtx, id: string, text: DesignElement | undefined): DesignE
 export const POSTER_LAYOUTS: Layout[] = [
   defineLayout({
     id: 'poster-type', family: 'poster', sizes: [...SIZES_POSTER], defaultSize: 'poster', density: 'open',
-    purpose: 'Type only: the title fills the full width in three sizes, the largest line first.',
+    purpose: 'Type only, centred: the title set huge in two lines, the last line beneath, the where and when on the foot.',
     avoidWhen: 'The first line is longer than 14 characters, or the poster needs a picture or a date block.',
     slots: [
-      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32, role: 'label' },
+      { kind: 'text', name: 'kicker', required: false, hint: 'A short label on the foot, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'first', required: true, hint: 'The first line, up to 14 characters. It fills the width.', max: 14, role: 'hero' },
       { kind: 'text', name: 'second', required: false, hint: 'The second line, up to 24 characters. It fills the width.', max: 24, role: 'title' },
       { kind: 'text', name: 'third', required: false, hint: 'The last line, up to 60 characters. It wraps.', max: 60, role: 'heading' },
@@ -51,49 +51,48 @@ export const POSTER_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const inner = c.size.w - c.size.margin * 2;
-      const first = c.text('first', 'hero', { extra: { 'font-size': px(lineFit(c.content.first, inner, Math.min(c.scale.hero.size * 2, c.size.h * 0.3))), 'line-height': '0.95', 'white-space': 'nowrap' } });
-      const second = c.text('second', 'title', { extra: { 'font-size': px(lineFit(c.content.second, inner, Math.min(c.scale.title.size * 2, c.size.h * 0.12))), 'line-height': '1', 'white-space': 'nowrap' } });
+      const first = c.text('first', 'hero', { extra: { 'font-size': px(lineFit(c.content.first, inner, Math.min(c.scale.hero.size * 2, c.size.h * 0.3), c.size.key === 'poster-wide' ? 0.56 : 0.5)), 'line-height': '1.02', 'white-space': 'nowrap', 'text-align': 'center' } });
+      const second = c.text('second', 'title', { extra: { 'font-size': px(lineFit(c.content.second, inner, Math.min(c.scale.title.size * 2.4, c.size.h * 0.16), c.size.key === 'poster-wide' ? 0.56 : 0.5)), 'line-height': '1', 'white-space': 'nowrap', 'text-align': 'center' } });
+      const third = c.text('third', 'heading', { colour: colour('muted'), extra: { 'text-align': 'center' } });
       return root(c, [
-        c.text('kicker', 'label', { colour: colour('accent') }),
-        body('type', [first, second, c.text('third', 'heading', { colour: colour('muted') })], { 'justify-content': 'center', gap: px(28) }),
-        footer('foot', c.text('foot', 'lead', { colour: colour('muted') }), undefined),
+        body('type', [first, second, third], { gap: px(56) }),
+        footer('foot', c.text('kicker', 'label', { colour: colour('accent') }), c.text('foot', 'lead', { colour: colour('muted') })),
       ], { justify: 'space-between' });
     },
   }),
 
   defineLayout({
     id: 'poster-arch', family: 'poster', sizes: [...SIZES_POSTER], defaultSize: 'poster', density: 'open',
-    purpose: 'A large circle with a picture, the title above and the date and place around it.',
+    purpose: 'A tall arch-topped window holding the picture, with the date set large under it and the title and place beside.',
     avoidWhen: 'The title is longer than 50 characters, or the poster has no date.',
     slots: [
-      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32, role: 'label' },
+      { kind: 'text', name: 'kicker', required: false, hint: 'A short label, up to 32 characters.', max: 32, role: 'label' },
       { kind: 'text', name: 'title', required: true, hint: 'The title, up to 50 characters.', max: 50, role: 'heading' },
-      { kind: 'picture', name: 'picture', required: false, hint: 'The picture inside the circle. Give it alt text.' },
+      { kind: 'picture', name: 'picture', required: false, hint: 'The picture inside the arch. Give it alt text.' },
       { kind: 'text', name: 'date', required: true, hint: 'The date, up to 40 characters.', max: 40, role: 'heading' },
       { kind: 'text', name: 'place', required: false, hint: 'The place, up to 60 characters.', max: 60, role: 'lead' },
       { kind: 'text', name: 'time', required: false, hint: 'The times, up to 60 characters.', max: 60, role: 'lead' },
     ],
     build(c) {
       const wide = c.size.key === 'poster-wide';
-      const d = Math.round(Math.min(c.size.w - c.size.margin * 2, c.size.h * (wide ? 0.62 : 0.5)));
-      const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', d, d);
-      const disc = frame('disc', c.theme, 'circle', pic, d);
-      const details = [
-        c.text('date', 'heading', { colour: colour('accent') }),
+      const m = c.size.margin;
+      // The arch: a window with a round top, as wide as it is tall over two-thirds of the height on the wide poster.
+      const archH = wide ? c.size.h - m * 2 : Math.round(c.size.h * 0.46);
+      const archW = wide ? Math.round(archH * 0.62) : c.size.w - m * 2;
+      const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', archW, archH);
+      const arch = withStyle(frame('arch-frame', c.theme, 'arch', pic, archW), { width: px(archW), height: px(archH) });
+      const date = c.text('date', 'title', { colour: colour('accent'), extra: { 'font-size': px(Math.min(c.scale.title.size, wide ? c.size.h * 0.09 : c.size.w * 0.09)), 'line-height': '1' } });
+      const words = [
+        c.text('kicker', 'label', { colour: colour('accent') }),
+        c.text('title', 'heading'),
+        date,
         c.text('place', 'lead', { colour: colour('muted') }),
         c.text('time', 'lead', { colour: colour('muted') }),
       ];
       if (wide) {
-        return root(c, [
-          col('text', [c.text('kicker', 'label', { colour: colour('accent') }), c.text('title', 'title', { extra: { 'font-size': px(fitSize(String(c.content.title ?? ''), (c.size.w - c.size.margin * 2 - d - c.size.gutter * 2), c.size.h * 0.5, 200, 1.1)), 'line-height': '1.1' } }), ...details], 28, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'space-between' }),
-          disc,
-        ], { direction: 'row', justify: 'space-between', align: 'center', gap: c.size.gutter * 2 });
+        return root(c, [col('text', words, 24, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'center' }), arch], { direction: 'row', justify: 'space-between', align: 'center', gap: m });
       }
-      return root(c, [
-        col('top', [c.text('kicker', 'label', { colour: colour('accent') }), c.text('title', 'heading')], 16),
-        disc,
-        col('bottom', details, 14),
-      ], { justify: 'space-between', align: 'center' });
+      return root(c, [arch, col('words', words, 14, { 'justify-content': 'flex-end' })], { justify: 'space-between', align: 'stretch' });
     },
   }),
 
@@ -152,16 +151,18 @@ export const POSTER_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'poster-drawing', family: 'poster', sizes: [...SIZES_POSTER], defaultSize: 'poster', density: 'open',
-    purpose: 'One large drawn sun over waves that bleeds off the edge, with a title.',
+    purpose: 'One large drawing chosen by event (music, food, sport and so on) bleeding off three sides, with the title set at the foot.',
     avoidWhen: 'The poster needs a real picture or more than two lines of details.',
     slots: [
-      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title, up to 32 characters.', max: 32, role: 'label' },
-      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 40 characters.', max: 40, role: 'title' },
+      { kind: 'text', name: 'drawing', required: false, hint: 'The drawing, one of: sun, stack, plant, wheel, music, food, sport, market, talk, garden, sea, winter. Not printed. Leave out for sun.', max: 10, choices: ['sun', 'stack', 'plant', 'wheel', 'music', 'food', 'sport', 'market', 'talk', 'garden', 'sea', 'winter'] },
+      { kind: 'text', name: 'kicker', required: false, hint: 'A label above the drawing, up to 32 characters.', max: 32, role: 'label' },
+      { kind: 'text', name: 'title', required: true, hint: 'The title, up to 40 characters. It is set at the foot.', max: 40, role: 'title' },
       { kind: 'text', name: 'lead', required: false, hint: 'One line under the title, up to 90 characters.', max: 90, role: 'lead' },
       { kind: 'text', name: 'foot', required: false, hint: 'Where and when, up to 80 characters.', max: 80, role: 'lead' },
     ],
     build(c) {
-      // The drawing is always the sun: no drawing name is an input, so no name can reach the page.
+      // The drawing is picked from a fixed list; its name is never printed, so no name can reach the page as words.
+      const which = String(c.content.drawing ?? 'sun');
       const m = c.size.margin;
       const kicker = c.text('kicker', 'label', { colour: colour('accent') });
       const lead = c.text('lead', 'lead', { colour: colour('muted') });
@@ -172,17 +173,18 @@ export const POSTER_LAYOUTS: Layout[] = [
         const colW = c.size.w - frameW - m * 2;
         const titleSize = fitSize(String(c.content.title ?? ''), colW, c.size.h * 0.42, c.scale.hero.size, 1);
         const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
-        const art = withStyle(motif('art', 'sun', c.size.h), { 'flex-shrink': '0' });
+        const art = withStyle(motif('art', which, c.size.h), { 'flex-shrink': '0' });
         const frame = group('drawing', { width: px(frameW), height: px(c.size.h), overflow: 'hidden', display: 'flex', 'justify-content': 'center', 'align-items': 'flex-start', 'flex-shrink': '0' }, [art]);
         const text = col('text', [kicker, title, lead, foot], 28, { flex: '1 1 0', 'min-width': '0', 'justify-content': 'space-between', padding: `0 ${px(m * 0.6)} 0 ${px(m)}` });
         return root(c, [text, frame], { pad: [m, 0], direction: 'row', justify: 'space-between', align: 'stretch', gap: m * 0.8 });
       }
-      // Upright: the title at the top, the drawing bleeding off both sides across the middle, the words at the foot.
-      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - m * 2, c.size.h * 0.22, c.scale.hero.size, 1);
+      // Upright: the drawing bleeds off the top, left and right across the upper part, and the title is set at the foot.
+      const artH = Math.round(c.size.h * 0.5);
+      const art = withStyle(motif('art', which, c.size.w), { 'flex-shrink': '0' });
+      const frame = group('drawing', { height: px(artH), width: px(c.size.w), overflow: 'hidden', display: 'flex', 'align-items': 'flex-start', 'flex-shrink': '0', margin: `${px(-m)} ${px(-m)} 0` }, [art]);
+      const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - m * 2, c.size.h * 0.2, c.scale.hero.size, 1);
       const title = c.text('title', 'title', { extra: { 'font-size': px(titleSize), 'line-height': '1' } });
-      const art = withStyle(motif('art', 'sun', c.size.w), { 'flex-shrink': '0' });
-      const frame = group('drawing', { height: px(Math.round(c.size.h * 0.44)), width: px(c.size.w), overflow: 'hidden', display: 'flex', 'align-items': 'flex-start', 'flex-shrink': '0', margin: `0 ${px(-m)}` }, [art]);
-      return root(c, [col('head', [kicker, title], 20), frame, col('foot-col', [lead, foot], 16)], { pad: [m, m], justify: 'space-between' });
+      return root(c, [frame, col('foot-col', [kicker, title, lead, foot], 16)], { pad: [m, m], justify: 'space-between' });
     },
   }),
 
@@ -262,13 +264,13 @@ export const POSTER_LAYOUTS: Layout[] = [
         ]);
         return root(c, [visual, band], { pad: 0, direction: 'row', justify: 'flex-start', align: 'stretch', gap: 0 });
       }
-      const h = Math.round(c.size.h * 0.66);
+      const h = Math.round(c.size.h * 0.6);
       const pic = c.picture('picture', { id: 'picture', position: 'center 40%' }) ?? placeholder('picture', c.size.w, h);
       const picBox = group('visual', { height: px(h), display: 'flex', 'flex-shrink': '0' }, [pic]);
-      const band = group('band', stack(16, { background: colour('surface'), padding: `${px(c.size.margin * 0.8)} ${px(c.size.margin)}`, 'justify-content': 'center', flex: '1 1 auto' }), [
-        c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'heading'),
+      const band = group('band', stack(16, { background: colour('surface'), padding: px(c.size.margin), 'justify-content': 'center', flex: '1 1 auto' }), [
+        c.text('title', 'title', { extra: { 'font-size': px(Math.min(c.scale.title.size, c.size.w * 0.085)), 'line-height': '1.05' } }),
         c.text('lead', 'lead', { colour: colour('muted') }),
+        c.text('kicker', 'label', { colour: colour('accent') }),
       ]);
       return root(c, [picBox, band], { pad: 0, justify: 'flex-start', gap: 0 });
     },

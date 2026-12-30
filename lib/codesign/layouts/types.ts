@@ -88,6 +88,8 @@ export interface TextSlot {
   /** Characters that fit at the largest size. Up to two steps down the type scale may hold more. */
   max: number;
   role?: Role;
+  /** A fixed list of choices, not words: the value picks a design option and is never printed on the board. */
+  choices?: readonly string[];
 }
 export interface ListSlot {
   kind: 'list';
