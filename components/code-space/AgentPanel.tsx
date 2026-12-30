@@ -725,14 +725,15 @@ export function AgentPanel({
     setPromptMentions(saved?.mentions ?? []);
     replacePictures(saved?.pictures ?? []);
   }, [session?.id, replacePictures]);
-  // "Ask in Code" from the Plugins page: the words go after this conversation's unsent draft, once, with the caret at the end. Taken only once a conversation is shown.
+  // "Ask in Code" from the Plugins page: the words go after the unsent draft in this composer, once, with the caret at the end.
   useEffect(() => {
-    if (!session?.id) return;
     const asked = takeAsk('code');
     if (asked === null) return;
     setPrompt((current) => draftWithAsk(current, asked));
     requestAnimationFrame(() => focusAtEnd(composerForm.current));
-  }, [session?.id]);
+    // Mounted once: the composer shows before a conversation or folder is open, so the words are taken at that point.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => {
     composerDrafts.set(composerOwner.current, composerNow.current);
   }, []);
