@@ -39,20 +39,24 @@ export function SidePanel(props: Props) {
   return (
     <aside aria-label="Design panel" className="flex h-full min-h-0 w-full flex-col border-l border-ink-800 bg-ink-900 md:w-[340px]">
       <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-2 py-1">
-        <div role="tablist" aria-label="Panel" className="flex min-w-0 gap-1 overflow-x-auto">
+        <div role="tablist" aria-label="Panel" className="flex min-w-0 flex-wrap gap-1">
           {PANELS.map((t) => {
             const Icon = t.icon;
+            const open = current.id === t.id;
+            // Icons with a tooltip and an accessible name; only the open tab shows its name, so the row never runs sideways.
             return (
               <button
                 key={t.id}
                 role="tab"
                 type="button"
-                aria-selected={current.id === t.id}
+                aria-selected={open}
+                aria-label={t.label}
+                title={t.label}
                 onClick={() => onTab(t.id)}
-                className={`flex min-h-9 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-sm md:min-h-0 ${current.id === t.id ? 'bg-ink-800 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
+                className={`flex min-h-9 min-w-9 items-center justify-center gap-1 whitespace-nowrap rounded-md px-2 text-sm focus-visible:outline-2 focus-visible:outline-accent md:min-h-9 ${open ? 'bg-ink-800 text-ink-100' : 'text-ink-400 hover:text-ink-100'}`}
               >
-                <Icon size={14} strokeWidth={1.8} aria-hidden />
-                {t.label}
+                <Icon size={16} strokeWidth={1.8} aria-hidden />
+                {open ? <span>{t.label}</span> : null}
               </button>
             );
           })}
