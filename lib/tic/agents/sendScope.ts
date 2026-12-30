@@ -20,6 +20,7 @@ export const REVIEWED_SEND_SOURCES: Record<string, string> = {
   'lib/tic/tools/core.ts': 'message to the person (toOwner) is never a grant; it is already allowed by its own rule',
   'lib/tic/tools/browser.ts': 'every page action is once-only and excluded',
   'lib/tic/tools/computer.ts': 'use of a Mac app is once-only and excluded',
+  'lib/tic/meetings/tools.ts': 'meeting_send_draft is not grantable: each follow-up draft asks first, with its words and recipient shown',
 };
 
 /** Local parts that name a group, a shared box or a list rather than a person. */

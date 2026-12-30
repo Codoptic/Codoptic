@@ -44,7 +44,14 @@ import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
+import { tidyTools } from './tidy/tools';
+import { withCalendarUndo } from './undo/calendar';
+import { withReminderUndo } from './undo/reminders';
+import { runOsascript } from './connectors/apple';
+import { meetingTools } from './meetings/tools';
+import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
+import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
@@ -131,8 +138,8 @@ const askAgentModel = (settings: TicSettings) => async (prompt: string, context:
 
 async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
-  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...appleTools(settings.apple?.on === true), ...googleTools(settings.google?.on === true),
-      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
+  const tools: TicTool[] = [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools({ ticId }), ...googleTools(settings.google?.on === true),
+      ...workTools(), ...findServerTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...agentTools({ ask: askAgentModel(settings), connected: knownToolNames, allTools: () => tools, runExample: (instruction, exampleTools, isPrivate) => runExampleThroughLoop({ instruction, tools: exampleTools, model: modelFor(settings), private: isPrivate }) }), ...connectServerTools(), ...(await serverTools())];
   return {
     tokensToday: ticTokensToday,
     tools,
@@ -353,6 +360,8 @@ export async function recoverHands(): Promise<void> {
       await settleHand(tic.id, hand.id, `Codoptic restarted before ${hand.toName} finished, so the task may not have been done: ${hand.task.slice(0, 200)}.`, { private: hand.private, untrusted: false });
     }
   }
+  // A tidy-up a restart cut off is offered in the chat with Finish and Put it back (tidy/restart.ts).
+  if (tics[0]) await offerCutOffTidyUps(tics[0].id).catch(() => 0);
   // Messages queued while a turn ran were in memory only before; any still waiting is run (drain stops at pause).
   for (const tic of tics) {
     if ((await readState(tic.id)).queue?.length) afterTurn(tic.id);
@@ -665,6 +674,7 @@ export interface TicView {
   routines: Routine[];
   /** Watches Codoptic checks on a timer, newest last. */
   watches: Watch[];
+  watching: WatchingView;
   history: RoutineRun[];
   settings: TicSettings;
   busy: boolean;
@@ -716,7 +726,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics: tics.filter(isVisibleTic), agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics: tics.filter(isVisibleTic), agents: await allAgentCards(knownToolNames()), connections: await listConnections(), tic, settings, routines, watches, watching: await watchingView(tic.id, Date.now()), history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation

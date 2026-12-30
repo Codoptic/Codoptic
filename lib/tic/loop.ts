@@ -20,6 +20,12 @@ import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import type { SkillRef } from './skillFacts';
 
+/** The first line of what was asked, for the record in the conversation. The person has just read the whole of it on the card. */
+const inShort = (preview: string): string => {
+  const line = preview.trim().split('\n')[0]!.trim();
+  return line.length > 160 ? `${line.slice(0, 159).trimEnd()}…` : line;
+};
+
 export const MAX_STEPS = 16;
 
 /** A model that may read this: `private` sends it only to a model on this Mac. */
@@ -342,7 +348,7 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     if (!claimed.approval) return { ok: false, why: claimed.gone === 'lapsed' ? 'That request lapsed. Ask Tic again.' : 'That request was already answered.' };
     const approval = claimed.approval;
     if (!yes) {
-      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${approval.preview}`, approvalId });
+      await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${inShort(approval.preview)}`, approvalId });
       return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
     }
     const tool = deps.tools.find((item) => item.spec.name === approval.tool);
@@ -357,12 +363,18 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     await appendEntry(ticId, {
       role: 'note', approvalId,
       text: `The person approved: ${approval.preview}\n${outcome.failed ? 'It failed' : 'Result'}: ${outcome.text}`,
-      shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${approval.preview}`,
+      shown: `${outcome.failed ? 'Approved, but it failed' : 'Approved and done'}: ${inShort(approval.preview)}`,
       ...('private' in outcome && outcome.private ? { private: true } : {}), ...('untrusted' in outcome && outcome.untrusted ? { untrusted: true } : {}),
       ...(outcome.files?.length ? { files: outcome.files } : {}),
     });
     // Files from an approved result go to the channel too, as files from a tool that needed no yes do.
     if (!outcome.failed && outcome.files?.length) await deliverFiles(ticId, opts.via, outcome.files).catch(() => undefined);
-    return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+    const reply = await work(ticId, opts.via, deps, signal);
+    // The result's choices (such as Put it back) go under the words that report it, as they do for a result that needed no yes.
+    if (outcome.choices && reply) {
+      await attachChoices(ticId, reply.id, outcome.choices);
+      return { ok: true, reply: { ...reply, choices: outcome.choices } };
+    }
+    return { ok: true, reply };
   });
 }
