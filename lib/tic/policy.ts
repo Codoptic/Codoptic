@@ -111,6 +111,7 @@ function builtIn(action: Action, thread: ThreadFacts, rules: readonly StandingRu
   // A standing rule was given for a routine the person knew. Once outside words are in play, the content may not be theirs.
   if (allowed && !thread.untrusted) return ALLOW;
   const why = action.tool === 'browse_click' || action.tool === 'browse_fill' ? 'This acts on a website, and may send or change something there.'
+    : action.tool === 'agree_agent' ? agreementWhy(action.input)
     : kind === 'send' ? 'This goes to someone else.' : 'This gives someone else access.';
   return ask(thread.untrusted ? `${why} ${READ_SOMEONE_ELSE}, so check the content too.` : why, target !== undefined && !thread.untrusted && !action.once);
 }
@@ -178,3 +179,14 @@ export function actionDigest(tool: string, input: unknown): string {
 export const APPROVAL_LASTS_MS = 30 * 60_000;
 /** What a routine asked while the person was away waits longer. */
 export const ROUTINE_APPROVAL_LASTS_MS = 24 * 3_600_000;
+
+/** Says what an email agreement allows, in the person's terms: the people, the daily count and the last day. */
+export function agreementWhy(input: unknown): string {
+  const data = (input && typeof input === 'object' ? input : {}) as { people?: unknown; daily?: unknown; days?: unknown };
+  const people = Array.isArray(data.people) ? data.people.filter((item): item is string => typeof item === 'string') : [];
+  const daily = typeof data.daily === 'number' && data.daily >= 1 ? Math.round(data.daily) : 1;
+  const days = typeof data.days === 'number' && data.days >= 1 ? Math.round(data.days) : 30;
+  const until = new Date(Date.now() + days * 86_400_000).toLocaleDateString('en-AU', { day: 'numeric', month: 'long', year: 'numeric' });
+  if (!people.length) return 'It may not email anyone until you name who.';
+  return `It may email ${people.join(', ')} up to ${daily} ${daily === 1 ? 'time' : 'times'} a day until ${until}.`;
+}

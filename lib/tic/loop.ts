@@ -67,7 +67,8 @@ export function skillNote(skill: SkillRef): string {
 const ENDING_WAITING = 'Something is waiting for your yes below.';
 const ENDING_STOPPED = 'I stopped before finishing. Ask me to carry on and I will pick up from here.';
 
-const WAITING = 'This needs the person’s yes. Under your reply they see a card saying exactly what will happen, with buttons to allow or decline it. Do not call it again; finish your reply by saying what is waiting.';
+/** Shown to the person in chat while an action waits for a yes. It is only words for the person: no instruction for the model. */
+export const WAITING = 'Waiting for your yes. The card below says exactly what will happen, with buttons to allow or decline it.';
 
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
