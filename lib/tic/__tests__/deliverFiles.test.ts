@@ -81,6 +81,19 @@ describe.each(CHANNELS)('delivering a file to $via', ({ via, send, words, name }
   });
 });
 
+describe('a document with its first-page picture', () => {
+  it('sends the document only: the picture of page 1 is not a file of its own', async () => {
+    await writeFile(path.join(folder, 'plan.pdf'), '%PDF-1.4 x');
+    await writeFile(path.join(folder, 'plan.pdf page 1.png'), PNG);
+    await deliverFiles('tic_1', 'telegram', [
+      { path: path.join(folder, 'plan.pdf'), mime: 'application/pdf', name: 'plan.pdf' },
+      { path: path.join(folder, 'plan.pdf page 1.png'), mime: 'image/png', name: 'plan.pdf page 1.png' },
+    ], folder);
+    expect(fakes.telegramSend).toHaveBeenCalledTimes(1);
+    expect(fakes.telegramSend.mock.calls[0]?.[1]).toMatchObject({ file: { name: 'plan.pdf' } });
+  });
+});
+
 describe('a channel that is not one of the four', () => {
   it('does nothing', async () => {
     await writeFile(path.join(folder, 'images', 'fox-3.png'), PNG);

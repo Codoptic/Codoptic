@@ -39,6 +39,8 @@ export interface TicFile {
   path: string;
   mime: string;
   name: string;
+  /** Bytes, when the tool that made the file knows them. */
+  size?: number;
 }
 
 export interface Entry {
