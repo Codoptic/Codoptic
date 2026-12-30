@@ -624,7 +624,9 @@ describe('replies and events that go wrong', () => {
     await pairOwner();
     const first = messageEvent({ text: 'remind me' });
     await mkdir(ticFolder(TIC), { recursive: true });
-    await writeFile(path.join(ticFolder(TIC), 'slack-seen.json'), JSON.stringify({ keys: [first.payload.event_id], open: first.payload.event_id }));
+    await writeFile(path.join(ticFolder(TIC), 'slack-seen.json'), JSON.stringify({ keys: [first.payload.event_id] }));
+    // Open when the last process ended: the shared open list holds it (openMessages.ts).
+    await writeFile(path.join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: `sl:${first.payload.event_id}`, channel: 'slack', target: DM, at: 1 }] }));
     connect(deps);
     await until(() => server.connected);
     server.send(first);

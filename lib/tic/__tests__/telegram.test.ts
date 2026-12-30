@@ -569,7 +569,9 @@ describe('replies and updates that go wrong', () => {
     const { join } = await import('node:path');
     const { ticFolder } = await import('../store');
     await mkdir(ticFolder(TIC), { recursive: true });
-    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10], open: 10 }));
+    await writeFile(join(ticFolder(TIC), 'telegram-seen.json'), JSON.stringify({ ids: [10] }));
+    // The message was open when the last process ended: it is in the shared open list (openMessages.ts).
+    await writeFile(join(ticFolder(TIC), 'open-messages.json'), JSON.stringify({ open: [{ key: 'tg:10', channel: 'telegram', target: String(OWNER), at: 1 }] }));
     const { d, telegram } = await runBatches([[privateMessage(10, OWNER, 'remind me')]]);
     await until(() => telegram.of('sendMessage').some((call) => String(call.body.text).includes('Tic restarted')));
     expect(d.asks).toHaveLength(0);

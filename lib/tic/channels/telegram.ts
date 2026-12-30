@@ -21,6 +21,7 @@ import type { Approval, LearnedFact } from '../types';
 import { takeMedia, type FileRef, type MediaDeps, type PhotoSize } from './telegramMedia';
 import { shared } from '../shared';
 import { registerChannelSender } from '../channelReplies';
+import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
 
 const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
 
@@ -51,6 +52,9 @@ export interface TelegramStatus {
 }
 
 /** Everything the channel reaches out to. Tests replace these; production uses the real ones. */
+/** Said once to the owner for a message that was cut off by a restart. */
+const INTERRUPTED_WORDS = 'Tic restarted while working on your last message. Send it again if you still need it.';
+
 export interface TelegramDeps {
   fetch: typeof fetch;
   keychain: Pick<SecretKeychain, 'get' | 'set' | 'remove'>;
@@ -453,7 +457,7 @@ interface Delivery { delivery: Promise<void> }
 /** Updates whose reply is still being made in this process, keyed by Tic and update id. */
 const inFlight = shared('telegram.inFlight', () => new Set<string>());
 
-async function handleMessage(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps): Promise<Delivery | undefined> {
+async function handleMessage(ticId: string, token: string, message: TelegramMessage, deps: TelegramDeps, key: string): Promise<Delivery | undefined> {
   if (message.chat.type !== 'private') return undefined;
   const chatId = message.chat.id;
   const owner = (await readSettings(ticId)).telegram?.chatId;
@@ -488,7 +492,7 @@ async function handleMessage(ticId: string, token: string, message: TelegramMess
 
   const started = deps.now();
   // Not awaited here: while Tic works, a stop or a change of direction is read as soon as it arrives.
-  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) } }, deps.ask);
+  const handled = await channelMessage(ticId, body, 'telegram', facts, { sayFailure: true, replyTo: { channel: 'telegram', target: String(chatId) }, openKey: key }, deps.ask);
   if (handled.text) await sendText(deps, token, chatId, handled.text);
   if (!handled.reply) return undefined;
   return { delivery: deliverReply(ticId, token, chatId, handled.reply, started, deps) };
@@ -590,21 +594,18 @@ async function handleCallback(ticId: string, token: string, query: CallbackQuery
   await settleMessage(deps, token, owner, query.message, result.ok ? (match[2] === 'y' ? 'Approved.' : 'Declined.') : (result.why ?? 'That was already answered.'));
 }
 
-/**
- * Remembers an update before it is handled, so a replay does nothing. 'interrupted' is one Tic stopped in the middle of: it is
- * not run again, and its owner is told.
- */
-async function claimUpdate(ticId: string, updateId: number): Promise<'new' | 'done' | 'interrupted'> {
-  const saved = await readJsonFile<{ ids: number[]; open?: number }>(seenFile(ticId));
+/** Takes an update once: seen before, it is skipped. Its answer is open until it is sent (openMessages.ts). */
+async function claimUpdate(ticId: string, updateId: number, chatId: number | undefined): Promise<'new' | 'done'> {
+  const saved = await readJsonFile<{ ids: number[] }>(seenFile(ticId));
   const seen = saved?.ids ?? [];
-  if (seen.includes(updateId)) return saved?.open === updateId ? 'interrupted' : 'done';
-  await writeJsonFile(seenFile(ticId), { ids: [...seen, updateId].slice(-SEEN_KEPT), open: updateId });
+  if (seen.includes(updateId)) return 'done';
+  await writeJsonFile(seenFile(ticId), { ids: [...seen, updateId].slice(-SEEN_KEPT) });
+  if (chatId !== undefined) await openMessage(ticId, { key: `tg:${updateId}`, channel: 'telegram', target: String(chatId), at: Date.now() });
   return 'new';
 }
 
-async function closeUpdate(ticId: string): Promise<void> {
-  const ids = (await readJsonFile<{ ids: number[] }>(seenFile(ticId)))?.ids ?? [];
-  await writeJsonFile(seenFile(ticId), { ids });
+async function closeUpdate(ticId: string, updateId: number): Promise<void> {
+  await closeOpen(ticId, `tg:${updateId}`);
 }
 
 /** Tells the owner, in their own chat, that a message could not be handled, so no message goes unanswered in silence. */
@@ -651,6 +652,11 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
   }
   // A reply to a message queued before a restart goes back to its chat through this poller.
   registerChannelSender('telegram', ticId, (target, text) => sendText(deps, token, Number(target), text).then(() => undefined));
+  // Messages open when the last process ended: those still in Tic's queue are answered as usual; the rest are said once here.
+  const owner = (await readSettings(ticId)).telegram?.chatId;
+  for (const cut of await takeCutOff(ticId, (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
+    if (cut.channel === 'telegram' && owner !== undefined && String(owner) === cut.target) await sendText(deps, token, owner, INTERRUPTED_WORDS).catch(() => false);
+  }
   const me = await callApi<TelegramUser>(deps, token, 'getMe', {}, signal).catch(() => null);
   if (signal.aborted) return;
   if (me?.ok) statusByTic.set(ticId, { state: 'running', username: me.result.username });
@@ -676,27 +682,27 @@ async function pollLoop(ticId: string, deps: TelegramDeps, signal: AbortSignal):
         // Still being answered in this process: a second delivery of it is skipped, not reported as interrupted.
         const flightKey = `${ticId}:${update.update_id}`;
         if (inFlight.has(flightKey)) continue;
-        const claim = await claimUpdate(ticId, update.update_id);
-        if (claim === 'interrupted') await sayUnhandled(ticId, token, update, deps, 'Tic restarted while working on your last message. Send it again if you still need it.').catch(() => undefined);
+        const claim = await claimUpdate(ticId, update.update_id, update.message?.chat.id ?? update.callback_query?.message?.chat.id);
         if (claim === 'new') {
           let delivery: Promise<void> | undefined;
           try {
-            if (update.message) delivery = (await handleMessage(ticId, token, update.message, deps))?.delivery;
+            if (update.message) delivery = (await handleMessage(ticId, token, update.message, deps, `tg:${update.update_id}`))?.delivery;
             else if (update.callback_query) await handleCallback(ticId, token, update.callback_query, deps);
           } catch (error) {
             // One bad update must not stop the others; the error text is kept short and never shows the token.
             fail('running', `A message could not be handled: ${(error instanceof Error ? error.message : 'unknown error').slice(0, 120)}`);
             await sayUnhandled(ticId, token, update, deps).catch(() => undefined);
           }
-          // A reply still being made closes the update when it is sent, so a restart in the meantime reports it as interrupted.
+          // A reply still being made closes the update when it is sent; a restart in the meantime says so once.
           if (delivery) {
             inFlight.add(flightKey);
             // A reply that failed is said to the owner, as an unhandled message is.
-            void delivery
+            const sent = delivery
               .catch(() => sayUnhandled(ticId, token, update, deps).catch(() => undefined))
-              .then(() => closeUpdate(ticId))
+              .then(() => closeUpdate(ticId, update.update_id))
               .finally(() => inFlight.delete(flightKey));
-          } else await closeUpdate(ticId);
+            trackReply(ticId, sent);
+          } else await closeUpdate(ticId, update.update_id);
         }
         // Moves past the update once it is handled, so a restart does not fetch it again.
         await writeJsonFile(offsetFile(ticId), { offset: update.update_id + 1 });

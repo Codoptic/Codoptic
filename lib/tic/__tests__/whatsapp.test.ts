@@ -360,7 +360,9 @@ describe('answers', () => {
     const { deps, sockets, asks } = makeDeps();
     const tic = newTic();
     await mkdir(ticFolder(tic), { recursive: true });
-    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'], open: 'm6' }));
+    await writeFile(path.join(ticFolder(tic), 'whatsapp-seen.json'), JSON.stringify({ ids: ['m6'] }));
+    // Open when the last process ended: the shared open list holds it (openMessages.ts).
+    await writeFile(path.join(ticFolder(tic), 'open-messages.json'), JSON.stringify({ open: [{ key: 'wa:m6', channel: 'whatsapp', target: OWN, at: 1 }] }));
     await saveCredentials(path.join(stateDir, 'whatsapp'), { registered: true, me: { id: OWN_DEVICE, lid: OWN_LID } });
     stops.push(startWhatsApp(tic, deps));
     await until(() => sockets.length === 1);
