@@ -121,25 +121,55 @@ async function placeElement(a: PlaceArgs): Promise<void> {
     report.shapes += 1;
   }
   if (text.length > 0) {
+    const te = inheritedView(visit);
     const colour = (box.colour ? parseColour(box.colour) : undefined) ?? resolveColour(el.style.color, a.design.tokens) ?? [0, 0, 0];
     const family = firstFamily(box.font);
     const size = box.size ?? 16;
     const lineHeight = box.lines && box.lines > 0 ? (box.h / box.lines) * PT_PER_PX : undefined;
-    slide.addText(el.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text, {
-      ...pos,
+    // A one-line box gets a little room and no wrapping, so a wider fallback font keeps its line instead of breaking it.
+    const single = box.lines === 1;
+    const grown = single ? growWidth(pos, alignOf(te)) : pos;
+    slide.addText(te.style['text-transform'] === 'uppercase' ? text.toUpperCase() : text, {
+      ...grown,
       fontFace: family,
       fontSize: Math.round(size * PT_PER_PX * 10) / 10,
       color: toHex(colour).slice(1),
-      bold: isBold(el),
-      align: alignOf(el),
+      bold: isBold(te),
+      align: alignOf(te),
       valign: 'top',
       margin: 0,
-      wrap: true,
-      charSpacing: letterSpacingPt(el, size),
+      wrap: !single,
+      charSpacing: letterSpacingPt(te, size),
       ...(lineHeight ? { lineSpacing: Math.round(lineHeight * 10) / 10 } : {}),
     });
     report.textBoxes += 1;
   }
+}
+
+/** Text properties that are inherited: the nearest ancestor that sets one, as the browser would apply it. */
+const INHERITED = ['text-align', 'font-weight', 'letter-spacing', 'text-transform'] as const;
+
+function inheritedView(visit: Visit): DesignElement {
+  const style: Record<string, string> = { ...visit.el.style };
+  for (const key of INHERITED) {
+    if (style[key] !== undefined) continue;
+    for (let i = visit.ancestors.length - 1; i >= 0; i -= 1) {
+      const value = visit.ancestors[i]!.style[key];
+      if (value !== undefined) {
+        style[key] = value;
+        break;
+      }
+    }
+  }
+  return { ...visit.el, style };
+}
+
+/** Widens a one-line box by 8%, keeping its alignment edge where it was. */
+function growWidth(pos: { x: number; y: number; w: number; h: number }, align: string | undefined): typeof pos {
+  const extra = pos.w * 0.08;
+  if (align === 'right') return { ...pos, x: pos.x - extra, w: pos.w + extra };
+  if (align === 'center') return { ...pos, x: pos.x - extra / 2, w: pos.w + extra };
+  return { ...pos, w: pos.w + extra };
 }
 
 async function pictureOf(a: PlaceArgs, reason: string): Promise<void> {
