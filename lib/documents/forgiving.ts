@@ -77,6 +77,17 @@ function forgiveSheet(sheet: unknown, index = 0): unknown {
   return out;
 }
 
+/** The first page's leading headings that only repeat the document title (or start with it) are dropped: the title is drawn once. */
+function dropTitleEcho(page: unknown, title: unknown): unknown {
+  if (!isObject(page) || !Array.isArray(page.blocks) || typeof title !== 'string' || !title.trim()) return page;
+  const t = title.trim().toLowerCase();
+  let blocks = page.blocks as Loose[];
+  while (blocks.length && isObject(blocks[0]) && blocks[0].type === 'heading' && typeof blocks[0].text === 'string' && blocks[0].text.trim().toLowerCase().startsWith(t)) {
+    blocks = blocks.slice(1);
+  }
+  return { ...page, blocks };
+}
+
 /** The whole document, read leniently. A `document` that is not an object is returned unchanged for the validator. */
 /**
  * The document of a make_document call. A model often puts kind, theme, title, pages or sheets beside `document`
@@ -96,7 +107,9 @@ export function forgiveDocument(input: unknown): unknown {
   const doc = unwrapText(input);
   if (!isObject(doc)) return doc;
   const out: Loose = { ...doc };
-  if (Array.isArray(doc.pages)) out.pages = doc.pages.map(forgivePage);
+  if (Array.isArray(doc.pages)) {
+    out.pages = doc.pages.map((page, i) => (i === 0 ? dropTitleEcho(forgivePage(page), doc.title) : forgivePage(page)));
+  }
   if (Array.isArray(doc.sheets)) out.sheets = doc.sheets.map((sheet, i) => forgiveSheet(sheet, i));
   // A sheet document sent with its columns and rows at the top level: they become its one sheet.
   else if (doc.kind === 'sheet' && (Array.isArray(doc.columns) || Array.isArray(doc.rows))) {

@@ -3,7 +3,7 @@ import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { runMakeDocument, type PageLook } from '../tool';
-import { forgivePage } from '../forgiving';
+import { forgiveDocument, forgivePage } from '../forgiving';
 
 const nothingDrawn: PageLook = async () => ({ pictures: [], partial: 'not drawn in this test' });
 const plan = { kind: 'report', title: 'Garden note', theme: 'plain', pages: [{ title: 'One', blocks: [{ type: 'text', text: 'Invented words.' }] }] };
@@ -74,5 +74,14 @@ describe('make_document takes what a small model sends, read as the names it mea
     const page = { title: 'Ellery Street Garden Brief', blocks: [{ type: 'heading', text: 'Ellery Street Garden Brief' }, { type: 'text', text: 'Invented words.' }] };
     const out = forgivePage(page) as { blocks: { type: string }[] };
     expect(out.blocks.map((b) => b.type)).toEqual(['text']);
+  });
+
+  it('draws the document title once: leading headings that repeat it are dropped on the first page', () => {
+    const doc = {
+      kind: 'report', title: 'Grant letter', theme: 'plain',
+      pages: [{ title: 'Grant letter', blocks: [{ type: 'heading', text: 'Grant letter' }, { type: 'heading', text: 'Grant letter to Grants Team' }, { type: 'text', text: 'Invented words.' }] }],
+    };
+    const out = forgiveDocument(doc) as { pages: { blocks: { type: string; text?: string }[] }[] };
+    expect(out.pages[0].blocks.map((b) => b.text ?? b.type)).toEqual(['Invented words.']);
   });
 });
