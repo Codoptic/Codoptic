@@ -191,8 +191,10 @@ export function slidePlans(page: Page, index: number, deckTitle: string, picture
   if (quoted) plans.push({ layout: 'slide-quote-initials', content: { quote: quoted.text, initials: initials(quoted.by.split(',')[0]!), name: quoted.by, role: '' } });
   if (list) plans.push({ layout: 'slide-agenda-rows', content: { title, items: list.items } });
   if (picture) plans.push({ layout: 'slide-picture-band', content: { picture: { asset: picture, alt: title }, kicker: '', title, lead: words.join('\n') } });
-  // The colour panel is never left empty: it carries the section number and the deck's name, both from the document.
-  plans.push({ layout: 'slide-colour-edge', content: { kicker: `Section ${index + 1}`, title, lead: words.join('\n'), meta: deckTitle } });
+  // The colour panel is never left empty: it carries the section number, and the deck's name when that adds something to the title.
+  const deckName = deckTitle.trim().toLowerCase();
+  const nameAdds = deckName.length > 0 && !title.toLowerCase().includes(deckName) && !deckName.includes(title.toLowerCase());
+  plans.push({ layout: 'slide-colour-edge', content: { kicker: `Section ${index + 1}`, title, lead: words.join('\n'), meta: nameAdds ? deckTitle : '' } });
   // A section divider's large number sits over its title, so a title longer than the divider's 40 characters is not put there.
   if (title.length <= 40) plans.push({ layout: 'slide-section', content: { index: String(index + 1), title, lead: words.join('\n') } });
   return plans;
@@ -431,9 +433,10 @@ async function drawDeck(doc: DocumentModel, pictures: Map<string, PictureInfo>, 
     if (picture && !res.layout.startsWith('slide-picture') && !res.layout.startsWith('poster-picture')) notes.push(`Picture on page ${i + 1} is not on the page: the layout has no place for it.`);
     // Every line the person gave is on the page or named here: a line the layout cannot hold is left out in plain words.
     const left = leftOutLines(page, content, poster ? [doc.title] : []);
-    if (left.length) notes.push(`Left out of page ${i + 1}: ${left.map((line) => `"${line}"`).join(', ')}. The layout has no room for ${left.length === 1 ? 'it' : 'them'}; shorten ${left.length === 1 ? 'it' : 'them'} or move ${left.length === 1 ? 'it' : 'them'} to another page.`);
+    // A line the layout cannot show is kept in the speaker notes of its slide, so the file still holds every line of the document.
+    if (left.length) notes.push(`Left out of page ${i + 1}: ${left.map((line) => `"${line}"`).join(', ')}. The layout has no room for ${left.length === 1 ? 'it' : 'them'}, so ${left.length === 1 ? 'it is' : 'they are'} in the speaker notes of this slide; shorten ${left.length === 1 ? 'it' : 'them'} or move ${left.length === 1 ? 'it' : 'them'} to another page.`);
     for (const t of res.tokens) tokens.set(t.name, t);
-    boards.push({ id: `board-${n + 1}`, name: continued ? `${page.title || `Page ${i + 1}`} (continued)` : page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: page.notes });
+    boards.push({ id: `board-${n + 1}`, name: continued ? `${page.title || `Page ${i + 1}`} (continued)` : page.title || `Page ${i + 1}`, page: 'page-1', kind: res.kind, x, y: 0, w: res.w, h: res.h, root: res.root, fluid: res.fluid, notes: [page.notes, ...left].filter(Boolean).join('\n') || undefined });
     x += res.w + 80;
   }
   const now = Date.now();

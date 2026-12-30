@@ -3,7 +3,7 @@ import { slidePlans } from '../codesignSlides';
 import type { Page } from '../model';
 
 /** Invented page with two facts and no kicker, so the plan that uses the colour panel has nothing else to show. */
-const page: Page = { title: 'Site facts', blocks: [{ type: 'text', text: 'Beds: 7200' }, { type: 'text', text: 'Tank: 2400' }] };
+const page: Page = { title: 'Costs', blocks: [{ type: 'text', text: 'Beds: 7200' }, { type: 'text', text: 'Tank: 2400' }] };
 
 describe('the colour panel of a slide has real words', () => {
   it('gives the colour-edge slide a section number and the deck name, never an empty panel', () => {
