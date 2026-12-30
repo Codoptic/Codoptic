@@ -141,9 +141,12 @@ function slidePlans(page: Page, index: number, deckTitle: string, picture?: stri
 
 interface Part { page: Page; i: number; continued: boolean }
 
-/** Table chunks of two to four rows: a table of n rows is cut into the fewest chunks that keep each at most four rows, evenly. */
+/** Most rows one table slide holds at 14 points or more. A table with more is cut into the fewest slides that keep each at most this many, evenly. */
+export const TABLE_ROWS_PER_SLIDE = 10;
+
+/** Table chunks: a table of n rows is cut into the fewest chunks that keep each at most TABLE_ROWS_PER_SLIDE rows, evenly. */
 function chunkRows<T>(rows: T[]): T[][] {
-  const n = Math.ceil(rows.length / 4);
+  const n = Math.ceil(rows.length / TABLE_ROWS_PER_SLIDE);
   const size = Math.ceil(rows.length / n);
   const out: T[][] = [];
   for (let k = 0; k < rows.length; k += size) out.push(rows.slice(k, k + size));
@@ -167,7 +170,7 @@ function splitPage(page: Page, index: number): Part[] {
   for (const p of pages) {
     const table = first(p.page.blocks, 'table');
     const withoutTable = p.page.blocks.filter((b) => b !== table);
-    if (!table || (table.rows.length >= 2 && table.rows.length <= 4)) { out.push({ page: p.page, i: index, continued: p.continued }); continue; }
+    if (!table || (table.rows.length >= 2 && table.rows.length <= TABLE_ROWS_PER_SLIDE)) { out.push({ page: p.page, i: index, continued: p.continued }); continue; }
     if (table.rows.length === 1) {
       const row = table.rows[0]!;
       const items = table.header.map((h, k) => `${h}: ${row[k] ?? ''}`);

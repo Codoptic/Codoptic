@@ -110,12 +110,12 @@ export const SLIDE_LAYOUTS: Layout[] = [
 
   defineLayout({
     id: 'slide-table', family: 'slide', sizes: [...sizes], defaultSize: 'slide', density: 'dense', ground: 'paper',
-    purpose: 'A plain table of two to four rows, with a title saying what to see in it.',
-    avoidWhen: 'The data is a single series (use a chart), or there are more than four rows.',
+    purpose: 'A plain table of two to ten rows, with a title saying what to see in it.',
+    avoidWhen: 'The data is a single series (use a chart), or there are more than ten rows.',
     slots: [
       { kind: 'text', name: 'kicker', required: false, hint: 'A label above the title.', max: 32 },
       { kind: 'text', name: 'title', required: true, hint: 'What the table shows, up to 70 characters.', max: 70 },
-      { kind: 'table', name: 'table', required: true, hint: 'Columns (2 to 5) and rows (2 to 4). Each cell up to 22 characters.', columns: [2, 5], rows: [2, 4], max: 22 },
+      { kind: 'table', name: 'table', required: true, hint: 'Columns (2 to 5) and rows (2 to 10). Each cell up to 22 characters.', columns: [2, 5], rows: [2, 10], max: 22 },
       { kind: 'text', name: 'source', required: false, hint: 'Where the numbers come from.', max: 60 },
     ],
     build(c) {
