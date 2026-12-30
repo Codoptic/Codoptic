@@ -207,3 +207,11 @@ describe('one picture program for the whole app', () => {
   });
 });
 
+
+describe('a set-up step whose program is missing', () => {
+  it('ends with a failure code and no crash, so the set up says which step failed', async () => {
+    const { runStep } = await import('../localSetup');
+    const code = await runStep(['/nonexistent-codoptic/bin/python', '-m', 'venv'], () => undefined, new AbortController().signal);
+    expect(code).toBe(127);
+  });
+});
