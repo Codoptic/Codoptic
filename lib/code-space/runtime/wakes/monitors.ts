@@ -61,6 +61,8 @@ export const DEBOUNCE_MS = 5_000;
 export const MAX_BATCH_MS = 30_000;
 const RETRY_MS = 60_000;
 const FILE_SETTLE_MS = 2_000;
+/** How often a file monitor tries again to watch a folder that is not there yet. */
+const WATCH_RETRY_MS = 5_000;
 
 export type WakeOutcome = 'started' | 'busy' | 'gone' | 'needs_key';
 export interface MonitorDeps {
@@ -174,22 +176,49 @@ function listen(monitor: Monitor, deps: MonitorDeps): void {
     void readJob(monitor.id);
     return;
   }
-  // The folder is watched, as the wait does: editors replace a file.
+  // The folder is watched, as the wait does: editors replace a file. A folder that is not there yet is tried again on a timer,
+  // and once it is watched the file is checked, so a change made while it was missing still wakes the conversation.
   let settle: ReturnType<typeof setTimeout> | undefined;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let watcher: FSWatcher | undefined;
-  try {
-    const target = path.join(monitor.projectRoot, monitor.path!);
-    watcher = watch(path.dirname(target), { persistent: false }, (_event, name) => {
-      if (name && name !== path.basename(target)) return;
-      clearTimeout(settle);
-      settle = setTimeout(() => void checkFile(monitor.id), FILE_SETTLE_MS);
-      settle.unref?.();
-    });
-    watcher.on('error', () => undefined);
-  } catch {
-    // Not there: the monitor stays until it is stopped.
-  }
-  entry.stops.push(() => { clearTimeout(settle); watcher?.close(); });
+  let stopped = false;
+  let missed = false;
+  const retryLater = () => {
+    if (stopped) return;
+    missed = true;
+    retry = setTimeout(arm, WATCH_RETRY_MS);
+    retry.unref?.();
+  };
+  const arm = () => {
+    if (stopped) return;
+    try {
+      const target = path.join(monitor.projectRoot, monitor.path!);
+      watcher = watch(path.dirname(target), { persistent: false }, (_event, name) => {
+        if (name && name !== path.basename(target)) return;
+        clearTimeout(settle);
+        settle = setTimeout(() => void checkFile(monitor.id), FILE_SETTLE_MS);
+        settle.unref?.();
+      });
+      watcher.on('error', () => {
+        watcher?.close();
+        watcher = undefined;
+        retryLater();
+      });
+      if (missed) {
+        missed = false;
+        void checkFile(monitor.id);
+      }
+    } catch {
+      retryLater();
+    }
+  };
+  arm();
+  entry.stops.push(() => {
+    stopped = true;
+    clearTimeout(settle);
+    clearTimeout(retry);
+    watcher?.close();
+  });
 }
 
 /** Reads what a job printed since the last read, and ends the monitor when the job has ended. */
