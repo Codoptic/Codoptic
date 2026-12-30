@@ -148,11 +148,11 @@ describe('file cards', () => {
     ]} />));
     expect(host.querySelectorAll('img[alt="fox-2.png"]')).toHaveLength(1);
     expect(host.querySelector('img[alt="fox.png"]')).toBeNull();
-    expect(host.querySelector('[aria-label="Show the earlier version fox.png"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Version 1"]')).not.toBeNull();
     // Choosing the earlier version shows it large, and the newest becomes the small choice.
-    act(() => (host.querySelector('[aria-label="Show the earlier version fox.png"]') as HTMLButtonElement).click());
+    act(() => (host.querySelector('[aria-label="Version 1"]') as HTMLButtonElement).click());
     expect(host.querySelector('img[alt="fox.png"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Show the earlier version fox-2.png"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Version 2"]')).not.toBeNull();
   });
 
   it('a picture whose job is gone shows the picture alone: no Try again, no Change it', async () => {

@@ -27,6 +27,9 @@ export interface PictureProgressProps {
 
 const GONE = 'This picture is no longer known here.';
 
+/** One size for every action under a picture: 44 px to touch on a phone, and the same text size as the rest of the row. */
+export const ROW_ACTION = 'min-h-[44px] min-w-[44px] justify-center px-2 text-[13px] md:min-h-9 md:min-w-0';
+
 /** The picture a finished job made, as a file for the message box. Reads the job's own output only. */
 export async function pictureFileOf(job: JobView): Promise<File> {
   const res = await fetch(`${pictureRoute()}/jobs/${encodeURIComponent(job.id)}/picture/1`);
@@ -160,11 +163,11 @@ export function PictureProgress({ jobId, quietWhenGone = false, followsAgain = t
   const stopped = job.status === 'cancelled';
   if (variant === 'row' && done) {
     return (
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex flex-wrap items-center gap-2">
         {onChangeIt ? (
-          <Button icon={Pencil} tone="plain" onClick={() => void attach(onChangeIt)} className="min-h-[44px] px-2 md:min-h-9"><span className="sr-only md:not-sr-only">Change it</span></Button>
+          <Button icon={Pencil} tone="plain" onClick={() => void attach(onChangeIt)} className={ROW_ACTION}><span className="sr-only md:not-sr-only">Change it</span></Button>
         ) : null}
-        <Button icon={RotateCcw} tone="plain" busy={busy} onClick={() => void again()} className="min-h-[44px] px-2 md:min-h-9"><span className="sr-only md:not-sr-only">Try again</span></Button>
+        <Button icon={RotateCcw} tone="plain" busy={busy} onClick={() => void again()} className={ROW_ACTION}><span className="sr-only md:not-sr-only">Try again</span></Button>
         {note ? <p role="status" className="text-[13px] text-danger">{note}</p> : null}
       </div>
     );

@@ -71,7 +71,7 @@ function PictureGroup({ versions, onUse, onAgain, onPictureChange, onPictureUse 
         <ul aria-label="Earlier versions" className="flex flex-wrap gap-1">
           {earlier.map((file) => (
             <li key={file.path}>
-              <button type="button" onClick={() => setPicked(file.path)} aria-label={`Show the earlier version ${file.name}`} className="block h-12 w-12 overflow-hidden rounded border border-ink-700 bg-ink-900">
+              <button type="button" onClick={() => setPicked(file.path)} title={`Version ${versions.indexOf(file) + 1}`} aria-label={`Version ${versions.indexOf(file) + 1}`} className="block h-12 w-12 overflow-hidden rounded border border-ink-700 bg-ink-900 hover:ring-2 hover:ring-accent focus-visible:ring-2 focus-visible:ring-accent">
                 {/* eslint-disable-next-line @next/next/no-img-element -- served by Tic's own route */}
                 <img src={ticFileUrl(file)} alt="" className="h-full w-full object-cover" />
               </button>
@@ -79,7 +79,9 @@ function PictureGroup({ versions, onUse, onAgain, onPictureChange, onPictureUse 
           ))}
         </ul>
       ) : null}
-      <PictureCard key={shown.path} file={shown} onUse={onUse} onAgain={onAgain} onPictureChange={onPictureChange} onPictureUse={onPictureUse} />
+      <div className="rounded-lg ring-2 ring-accent" aria-current="true" title={`Version ${versions.indexOf(shown) + 1}`}>
+        <PictureCard key={shown.path} file={shown} onUse={onUse} onAgain={onAgain} onPictureChange={onPictureChange} onPictureUse={onPictureUse} />
+      </div>
     </div>
   );
 }
@@ -115,17 +117,18 @@ function PictureCard({ file, onUse, onAgain, onPictureChange, onPictureUse }: { 
     }
   };
   if (gone) return <p role="status" className="rounded-lg border border-ink-700 px-3 py-2 text-[12px] text-ink-400">{GONE}</p>;
-  const action = 'inline-flex min-h-[44px] items-center gap-1 rounded px-2 hover:bg-raised md:min-h-9';
+  // The same size as the row's Change it and Try again: 44 px to touch on a phone.
+  const action = 'inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded px-2 text-[13px] hover:bg-raised md:min-h-9 md:min-w-0';
   return (
-    <figure className="flex w-fit max-w-full flex-col gap-1">
-      <button type="button" onClick={() => setBig(true)} aria-label={`Enlarge ${file.name}`} className="block max-w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
+    <figure className="flex w-fit min-w-[15rem] max-w-full flex-col gap-1 md:min-w-[25rem]">
+      <button type="button" onClick={() => setBig(true)} aria-label={`Enlarge ${file.name}`} className="block w-full overflow-hidden rounded-lg border border-ink-700 bg-ink-900">
         {/* eslint-disable-next-line @next/next/no-img-element -- served by Tic's own route, not an optimised asset */}
-        <img src={url} alt={file.name} onError={() => setGone(true)} className="block h-auto max-h-72 max-w-full" />
+        <img src={url} alt={file.name} onError={() => setGone(true)} className="mx-auto block h-auto max-h-72 max-w-full" />
       </button>
-      <div className="flex flex-wrap items-center gap-1 text-[12px] text-ink-400">
+      <div className="flex w-0 min-w-full flex-wrap items-center gap-1 text-[13px] text-ink-400">
         {file.job ? <PictureProgress variant="row" jobId={file.job} quietWhenGone followsAgain={false} onAgainStarted={(job) => onAgain?.(job.id)} onChangeIt={onPictureChange} onUse={onPictureUse} /> : null}
-        <a href={url} download={file.name} className={action}><Download size={14} aria-hidden /><span className="sr-only md:not-sr-only">Save</span></a>
-        <button type="button" aria-expanded={more} onClick={() => setMore((open) => !open)} className={action}><MoreHorizontal size={14} aria-hidden /><span className="sr-only md:not-sr-only">More</span></button>
+        <a href={url} download={file.name} className={action}><Download size={16} aria-hidden /><span className="sr-only md:not-sr-only">Save</span></a>
+        <button type="button" aria-expanded={more} onClick={() => setMore((open) => !open)} className={action}><MoreHorizontal size={16} aria-hidden /><span className="sr-only md:not-sr-only">More</span></button>
       </div>
       {more ? (
         <ul aria-label="More actions" className="flex flex-col items-start gap-1 rounded-lg border border-ink-700 bg-ink-900 p-1 text-[13px]">
