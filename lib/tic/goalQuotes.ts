@@ -21,30 +21,38 @@ const plain = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[^
 /** Tic's own files and its own earlier words prove nothing about a page. */
 const fromOutside = (page: ReadPage) => !/^(?:file_|search_history$|remember|recall|make_document)/u.test(page.tool);
 
+/** An address as it is compared: no scheme, no "www", no fragment and no last slash. */
+const bare = (address: string) => address.toLowerCase().replace(/^https?:\/\/(?:www\.)?/u, '').replace(/#.*$/u, '').replace(/[/.,;]+$/u, '');
+
 const ASKS_DIFFERENT = /\b(?:different|separate|distinct|unique)\s+(?:[\w-]+\s+){0,2}?(?:pages?|sources?|sites?|websites?|articles?|links?|addresses|urls?)\b/iu;
 
-/** Two notes about the same page, when the finish line asks for a different one each. Null when it does not ask, or none are. */
-export async function samePageProblem(condition: string, folder: string): Promise<string | null> {
-  if (!ASKS_DIFFERENT.test(condition)) return null;
+/** Two notes about the same page, when the finish line asks for a different one each. Nothing is said when it does not ask. */
+export async function checkSamePage(condition: string, folder: string): Promise<QuoteCheck> {
+  if (!ASKS_DIFFERENT.test(condition)) return { problem: null, told: null };
   const names = (await readdir(folder).catch(() => [] as string[])).filter((name) => /\.(?:md|txt)$/iu.test(name)).sort();
   const at = new Map<string, { address: string; names: string[] }>();
   for (const name of names) {
     const address = ADDRESS.exec(await readFile(path.join(folder, name), 'utf8').catch(() => ''))?.[1];
     if (!address) continue;
-    const key = address.toLowerCase().replace(/^https?:\/\/(?:www\.)?/u, '').replace(/#.*$/u, '').replace(/\/$/u, '');
+    const key = bare(address);
     at.set(key, { address, names: [...(at.get(key)?.names ?? []), name] });
   }
   const twice = [...at.values()].filter((item) => item.names.length > 1);
-  if (!twice.length) return null;
-  return `${twice.slice(0, SHOWN).map((item) => `${item.names.join(' and ')} are about the same page (${item.address})`).join('; ')}. Keep one and write the others about pages not used yet.`;
+  if (!twice.length) return { problem: null, told: at.size > 1 ? `The ${at.size} notes that give an address each give a different one` : null };
+  return { told: null, problem: `${twice.slice(0, SHOWN).map((item) => `${item.names.join(' and ')} are about the same page (${item.address})`).join('; ')}. Keep one and write the others about pages not used yet.` };
 }
 
-/** What is wrong with the quotes in a folder's notes, in plain words, or null. Null too when the finish line asks for none. */
-export async function quoteProblem(condition: string, folder: string, pages: readonly ReadPage[]): Promise<string | null> {
-  if (!ASKS_EXACT.test(condition)) return null;
+/** What is wrong with the quotes in a folder's notes, and what was found to be right, which is told to the final check as evidence. */
+export interface QuoteCheck { problem: string | null; told: string | null }
+
+/** Nothing is said when the finish line does not ask for exact quotes, or no note has a quote beside an address. */
+export async function checkQuotes(condition: string, folder: string, pages: readonly ReadPage[]): Promise<QuoteCheck> {
+  if (!ASKS_EXACT.test(condition)) return { problem: null, told: null };
   const names = (await readdir(folder).catch(() => [] as string[])).filter((name) => /\.(?:md|txt)$/iu.test(name)).sort();
-  const read = pages.filter(fromOutside).map((page) => ` ${plain(page.text)} `);
+  const read = pages.filter(fromOutside).map((page) => ({ words: ` ${plain(page.text)} `, raw: page.text.toLowerCase() }));
   const wrong: string[] = [];
+  let right = 0;
+  let sameAddress = 0;
   for (const name of names) {
     const body = await readFile(path.join(folder, name), 'utf8').catch(() => '');
     const quote = QUOTE.exec(body)?.[1];
@@ -52,9 +60,15 @@ export async function quoteProblem(condition: string, folder: string, pages: rea
     // A quote with no address may come from anywhere, such as a file the person gave.
     if (!quote || !address) continue;
     const parts = quote.split(/\s*(?:…|\.{3}|\[[^\]]*\])\s*/u).map(plain).filter((part) => part.split(' ').length >= MIN_WORDS);
-    if (parts.length && !parts.every((part) => read.some((page) => page.includes(` ${part} `)))) wrong.push(`${name} (${address})`);
+    if (!parts.length) continue;
+    const holds = (page: { words: string }) => parts.every((part) => page.words.includes(` ${part} `));
+    if (!parts.every((part) => read.some((page) => page.words.includes(` ${part} `)))) { wrong.push(`${name} (${address})`); continue; }
+    right += 1;
+    if (read.some((page) => page.raw.includes(bare(address)) && holds(page))) sameAddress += 1;
   }
-  if (!wrong.length) return null;
+  // The final check sees only what a tool returned in the last turn, so what code compared has to be said.
+  const told = right ? `Codoptic compared the quotes in the notes with the text of the web pages opened in this conversation: ${right} of ${right + wrong.length} are there word for word, and for ${sameAddress} of them the page is the one at the note's address, so that address opened.` : null;
+  if (!wrong.length) return { problem: null, told };
   const more = wrong.length > SHOWN ? ` and ${wrong.length - SHOWN} more` : '';
-  return `The quote is not in any page opened here for ${wrong.slice(0, SHOWN).join(', ')}${more}. Open each page and copy one sentence exactly as it stands there, or use another page that opens.`;
+  return { told, problem: `The quote is not in any page opened here for ${wrong.slice(0, SHOWN).join(', ')}${more}. Open each page and copy one sentence exactly as it stands there, or use another page that opens.` };
 }

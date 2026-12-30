@@ -7,7 +7,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { countOf } from './goalCount';
 import { groupProblem } from './goalGroups';
-import { quoteProblem, samePageProblem, type ReadPage } from './goalQuotes';
+import { checkQuotes, checkSamePage, type ReadPage } from './goalQuotes';
 
 export interface FactCheck {
   /** True when every fact the finish line asks for holds. */
@@ -27,6 +27,8 @@ const FILE = /(?:^|[\s“"'(])((?:[\w.-]+\/)*[\w-]+\.(?:md|txt|csv|json|docx|xls
 const FOLDER = /(?:^|[\s“"'(])((?:[\w.-]+\/)+[\w.-]+)(?=$|[\s”"').,;:!?])/gu;
 const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/gu;
 const COUNT = /\b(\d+)\s+(?:different\s+|numbered\s+|separate\s+|new\s+|more\s+|other\s+)*(?:[\w-]+\s+){0,2}?(?:ideas|items|herbs|invoices|lines|rows|entries|files|names|points|steps|tips|options|ledgers)\b/iu;
+const CITES = /\bcit(?:es?|ing|ations?)\b[^.]*\[1\]\s*(?:to|through|-|–)\s*\[(\d{1,3})\]/iu;
+const WORDS = /\b(\d[\d,]*)\s*(?:to|-|–|and)\s*(\d[\d,]*)\s+words\b/iu;
 const LAST_LINE = /last line (?:says|reads|is)\s+[“"]([^”"]+)[”"]/iu;
 
 function fileNamesIn(condition: string): string[] {
@@ -253,10 +255,12 @@ export async function checkFacts(condition: string, folder: string, pages?: () =
     const uneven = dir && progress.done >= progress.total ? await groupProblem(condition, folder, dir) : null;
     if (uneven) problems.push(uneven);
     const full = dir ? inside(folder, dir) : null;
-    const misquoted = full && pages && progress.done >= progress.total ? await quoteProblem(condition, full, await pages()) : null;
-    if (misquoted) problems.push(misquoted);
-    const samePage = full && progress.done >= progress.total ? await samePageProblem(condition, full) : null;
-    if (samePage) problems.push(samePage);
+    const quoted = full && pages && progress.done >= progress.total ? await checkQuotes(condition, full, await pages()) : null;
+    if (quoted?.told) quotes.push(quoted.told);
+    if (quoted?.problem) problems.push(quoted.problem);
+    const samePage = full && progress.done >= progress.total ? await checkSamePage(condition, full) : null;
+    if (samePage?.told) quotes.push(samePage.told);
+    if (samePage?.problem) problems.push(samePage.problem);
   }
   if (count && reports.size) {
     const wanted = Number(count[1]);
@@ -281,6 +285,31 @@ export async function checkFacts(condition: string, folder: string, pages?: () =
       found.push(lastLine.toLowerCase().includes(last[1]!.toLowerCase()) ? null : `The last line of ${file} is “${lastLine}”, not “${last[1]}”.`);
     }
     oneOf(found);
+  }
+
+  // A length: "300 to 700 words". Told to the final check either way, which cannot count words.
+  const length = WORDS.exec(condition);
+  if (length && reports.size) {
+    const [least, most] = [Number(length[1]!.replace(/,/gu, '')), Number(length[2]!.replace(/,/gu, ''))];
+    oneOf([...reports].map(([file, body]) => {
+      const words = (body.match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu) ?? []).length;
+      quotes.push(`${file} is ${words} words long`);
+      return words >= least && words <= most ? null : `${file} is ${words} words long, but the goal asks for ${least} to ${most}.`;
+    }));
+  }
+
+  // Citations: "cites every note by its number, like [1] to [15]". "[2, 6]" and "[3-5]" count as each of their numbers.
+  const cites = CITES.exec(condition);
+  if (cites && reports.size) {
+    oneOf([...reports].map(([file, body]) => {
+      const cited = new Set([...body.matchAll(/\[(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)\]/gu)].flatMap((match) => match[1]!.split(',').flatMap((part) => {
+        const [from, to] = part.split(/[–-]/u).map(Number) as [number, number?];
+        return to === undefined ? [from] : Array.from({ length: Math.max(0, Math.min(to, 999) - from + 1) }, (_, i) => from + i);
+      })));
+      const missing = Array.from({ length: Number(cites[1]) }, (_, i) => i + 1).filter((n) => !cited.has(n));
+      quotes.push(missing.length ? `${file} does not cite ${missing.map((n) => `[${n}]`).join(', ')}` : `${file} cites each of [1] to [${cites[1]}]`);
+      return missing.length ? `${file} does not cite ${missing.map((n) => `[${n}]`).join(', ')}.` : null;
+    }));
   }
 
   // Dates: each ISO date the goal names must appear in the files it names.
