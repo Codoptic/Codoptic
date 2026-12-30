@@ -118,6 +118,7 @@ export const VIA_WORDS: Record<Via, string> = {
   whatsapp: 'From WhatsApp',
   email: 'From email',
   routine: 'From a routine',
+  goal: 'Working on your goal',
   checkin: 'From a check-in',
   tic: 'From another Tic',
 };

@@ -60,6 +60,9 @@ describe('the face', () => {
     expect(faceStateOf({ ...base, busy: true, recording: true })).toBe('thinking');
     expect(faceStateOf({ ...base, recording: true })).toBe('listening');
     expect(faceStateOf({ ...base, replied: true })).toBe('done');
+    // A goal between two of its turns is still work: the screen must not say Ready.
+    expect(faceStateOf({ ...base, replied: true, jobs: true })).toBe('working');
+    expect(faceStateOf({ ...base, asking: true, jobs: true })).toBe('asking');
     expect(faceStateOf(base)).toBe('idle');
   });
 });

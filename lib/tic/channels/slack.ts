@@ -17,6 +17,9 @@ import { messagePieces, type MessagePiece } from '@/lib/outbound/diagramImage';
 import { escapeSlack, slackBlocks, slackText, SLACK_PIECE_LIMIT, splitSlack } from '@/lib/outbound/slack';
 import { ask, answer as answerApproval, channelMessage } from '../service';
 import { closeOpen, openMessage, queuedOpenKey, takeCutOff, trackReply } from '../openMessages';
+import { registerProgressPort } from '../jobProgress';
+import { registerChannelSender } from '../channelReplies';
+import { stopJob, takeJobNotices } from '../jobs';
 import { forgetLearned, keepLearned } from '../learn';
 import { readSettings, saveSettings } from '../settings';
 import { readState, ticFolder } from '../store';
@@ -598,6 +601,14 @@ export async function sendSlackToOwner(ticId: string, text: string, options: Par
   return true;
 }
 
+/** A job's message: its line, and a Stop button while the job is still going. */
+function progressBlocks(text: string, jobId: string, live: boolean): unknown[] {
+  return [
+    { type: 'section', text: { type: 'plain_text', text: text.slice(0, 2_900) } },
+    ...(live ? [{ type: 'actions', elements: [{ type: 'button', action_id: `js:${jobId}`, text: { type: 'plain_text', text: 'Stop' }, value: jobId }] }] : []),
+  ];
+}
+
 /** Checks the event's source against the pairing before the words are used. */
 function isOwner(slack: NonNullable<Awaited<ReturnType<typeof readSettings>>['slack']>, userId: string | undefined, teamId: string | undefined): boolean {
   return slack.userId !== undefined && userId === slack.userId && (slack.teamId === undefined || teamId === slack.teamId);
@@ -852,6 +863,12 @@ async function handleInteractive(ticId: string, token: string, payload: Interact
     await update(deps, token, ticId, channel, ts, outcome, [...kept, { type: 'context', elements: [{ type: 'mrkdwn', text: outcome }] }]);
     return;
   }
+  // A running job's Stop button: the job is stopped, and its message says so when it ends (jobProgress.ts).
+  const stopMatch = /^js:(job_[A-Za-z0-9_-]{1,80})$/.exec(action?.action_id ?? '');
+  if (stopMatch) {
+    await stopJob(ticId, stopMatch[1]!);
+    return;
+  }
   const match = /^ap:([A-Za-z0-9_-]{1,80}):([yn])$/.exec(action?.action_id ?? '');
   if (!match || !channel || !ts) return;
   const approvalId = match[1]!;
@@ -897,6 +914,10 @@ async function reportCutOffOnce(ticId: string, token: string, deps: SlackDeps): 
   for (const cut of await takeCutOff(ticId, 'slack', (key) => queuedOpenKey(ticId, key)).catch(() => [])) {
     await post(deps, token, ticId, cut.target, 'Tic restarted while working on your last message. Send it again if you still need it.', cut.thread ? { thread_ts: cut.thread } : {}).catch(() => undefined);
   }
+  // One notice per job cut off by a restart, in the chat the job came from (jobs.ts). Words only for now: no buttons here yet.
+  for (const notice of await takeJobNotices(ticId, 'slack').catch(() => [])) {
+    if (notice.job.channel) await post(deps, token, ticId, notice.job.channel.target, notice.text).catch(() => undefined);
+  }
 }
 
 /**
@@ -926,6 +947,14 @@ async function socketLoop(ticId: string, deps: SlackDeps, signal: AbortSignal): 
     pollers.delete(ticId);
     return;
   }
+    // A job's progress is one message in the chat, changed in place as it goes (jobProgress.ts). Slack keeps changes about three seconds apart.
+    registerProgressPort('slack', ticId, {
+      gapMs: 3_000,
+      send: (target, text, options) => post(deps, bot, ticId, target, text, { ...(options.thread ? { thread_ts: options.thread } : {}), blocks: progressBlocks(text, options.jobId, options.live) }),
+      edit: (target, ref, text, options) => update(deps, bot, ticId, target, ref, text, progressBlocks(text, options.jobId, options.live)),
+    });
+    // A finished job's result is a new message in the chat it came from, formatted as an answer is (sendReply).
+    registerChannelSender('slack', ticId, (target, text) => sendReply(deps, bot, ticId, target, undefined, text));
   let backoff = BACKOFF_START_MS;
   const wait = async (ms: number) => { await deps.sleep(ms, signal); };
   while (!signal.aborted) {

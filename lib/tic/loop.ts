@@ -2,14 +2,16 @@
  * Tic's turn: take what arrived, let the model work with the tools, and judge every action before it runs. Anything that
  * needs the person's yes is kept with its exact arguments and runs only when they give it.
  */
+import { FailureStreak } from './toolFailures';
 import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
 import { agentToolLimit } from './agents/toolLimit';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
+import { pickMemory } from './memoryPick';
 import { feedbackFacts } from './feedback';
 import { actionDigest, addressesIn, APPROVAL_LASTS_MS, decide, ROUTINE_APPROVAL_LASTS_MS } from './policy';
-import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
+import { addToEntry, appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate, readState, readThread, updateState } from './store';
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
@@ -20,6 +22,8 @@ import { readSettings } from './settings';
 import { refreshEarlier } from './checkpoint';
 import type { SkillRef } from './skillFacts';
 
+/** Offered after a declined public search: the same research run privately, on this Mac, with the folders the person names. */
+const PRIVATE_RUN_OFFER = 'I did not search the web. I can still research it on this Mac: the local model reads only the folders or files you name, with no web search, and nothing leaves this Mac. Say “keep it private” and name them, or ask me again for the public search.';
 /** The first line of what was asked, for the record in the conversation. The person has just read the whole of it on the card. */
 const inShort = (preview: string): string => {
   const line = preview.trim().split('\n')[0]!.trim();
@@ -79,6 +83,10 @@ export const WAITING = 'Waiting for your yes. The card below says exactly what w
 /** The result the model gets for a call that waits. The person never sees it (a tool's words stay out of the chat). */
 export const WAITING_FOR_MODEL = 'Not done yet: this needs the person’s yes on the card below. Do not call this tool again for it, and do not try another way. Say in one plain sentence that a yes is needed.';
 
+/** Tools that only read the page at an address. In a goal, an address no search or page listed is turned back rather than asked about. */
+const READS_AN_ADDRESS = new Set(['fetch_page', 'browse_open']);
+export const UNLISTED_ADDRESS = 'Not opened: no search result or page listed this address in this conversation. Copy an address exactly as a result shows it, or search again and pick from the new results. Do not ask the person.';
+
 async function profile(ticId: string) {
   const tic = (await listTics()).find((item) => item.id === ticId);
   if (!tic) throw new Error('Unknown Tic.');
@@ -97,7 +105,7 @@ export async function lapseApprovals(ticId: string, now = Date.now()): Promise<A
 async function request(ticId: string, tool: TicTool, call: ToolCall, action: ToolAction, why: string, canRemember: boolean, via: Via, deps: TicDeps): Promise<void> {
   const now = deps.now?.() ?? Date.now();
   const digest = actionDigest(tool.spec.name, call.input);
-  const away = via === 'routine' || via === 'checkin';
+  const away = via === 'routine' || via === 'goal' || via === 'checkin';
   const to = call.input.to;
   const recipients = Array.isArray(to) && to.length > 1 && to.every((item) => typeof item === 'string') ? (to as string[]) : undefined;
   const detail = await tool.detail?.(call.input).catch(() => undefined);
@@ -154,6 +162,20 @@ async function perform(ticId: string, tool: TicTool, input: Record<string, unkno
 const ids = (state: TicState) => new Set([...state.memory, ...state.tasks].map((item) => item.id));
 /** Calls taken from one reply; a model that asks for more is told to send the rest after. */
 const CALLS_PER_STEP = 10;
+/** Files read at once. Reading back 120 files ten at a time cost twelve replies, and most calls of each were refused (trial, 31 Dec 2026). */
+const READS_PER_STEP = 200;
+
+/** Tools that set up work for later. In the middle of a goal they are a way of not doing it. */
+const STANDING_TOOLS: ReadonlySet<string> = new Set(['make_agent', 'change_agent', 'start_agent', 'try_agent']);
+const STANDING_WORK = /\b(agents?|routines?|schedul\w*|daily|weekly|monthly|hourly|every\s+(day|morning|evening|night|week|month|hour))\b/i;
+
+/**
+ * Whether a goal's turn leaves out the tools that make an agent. Asked for 120 files, Tic drafted an agent to write them instead,
+ * twice in 14 trials (31 Dec 2026). A goal that speaks of an agent or a schedule keeps them.
+ */
+export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
+  return via === 'goal' && !STANDING_WORK.test(asked ?? '');
+}
 
 /** The model works until it answers without asking for a tool. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
@@ -162,7 +184,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
   const mayUse = await agentToolLimit(ticId, via);
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  const noAgents = via === 'goal' && leavesOutAgents(via, (await readThread(ticId)).findLast((entry) => entry.role === 'you' && entry.via === 'goal')?.text);
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && !(noAgents && STANDING_TOOLS.has(tool.spec.name)) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
   const specs = offered.map((tool) => tool.spec);
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
@@ -170,9 +193,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   /** Something was put to the person for a yes during this turn. */
   let askedYes = false;
   // A turn the person started must end with words; a routine or a hand-off from another Tic is left as it is.
-  const personStarted = via !== 'routine' && via !== 'checkin' && via !== 'tic';
+  const personStarted = via !== 'routine' && via !== 'goal' && via !== 'checkin' && via !== 'tic';
   /** Choices offered before the question was written: they go on the next words. */
   let held: Choices | undefined;
+  /** The same tool failure in a row, counted over this turn. */
+  const failures = new FailureStreak();
   for (let step = 0; step < MAX_STEPS; step += 1) {
     // The last call of the turn may only speak, so a turn that runs out of steps still ends with words.
     if (step === MAX_STEPS - 1) wordsOnly = true;
@@ -186,7 +211,9 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     const state = await readState(ticId);
     // Memory and tasks that came from private things go only where private things may go.
     // Memories from outside wait for the person to confirm them, so they are not put in the prompt.
-    const memory = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private));
+    // Facts that were replaced stay as history only. What is shown is chosen for the person's latest message (see memoryPick.ts).
+    const kept = state.memory.filter((item) => item.origin !== 'outside' && (facts.private || !item.private) && !item.replacedBy);
+    const picked = pickMemory(kept, window.findLast((entry) => entry.role === 'you')?.text ?? '');
     // A task noted from outside words is listed only once such words are in the conversation; until then it is a count.
     const shown = state.tasks.filter((task) => facts.private || !task.private);
     const tasks = shown.filter((task) => facts.untrusted || !task.outside);
@@ -205,7 +232,7 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
     signal?.throwIfAborted();
     // What the person said was wrong with earlier replies holds across conversations.
     const feedback = feedbackFacts(keptThread(thread), { cloud: !facts.private });
-    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
+    const system = systemPrompt({ tic, now: new Date(deps.now?.() ?? Date.now()), memory: picked.shown, memoryMore: picked.left, tasks, heldTasks, earlier, feedback, briefPreferences: deps.briefPreferences });
     const turn = await deps.model([{ role: 'system', content: system }, ...messagesOf(window)], wordsOnly ? [] : specs, { private: facts.private }, signal);
     signal?.throwIfAborted();
     if (wordsOnly) turn.toolCalls = [];
@@ -236,7 +263,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
         stepEnd(ticId, call.id, value.failed === true);
         return saved;
       };
-      if (index >= CALLS_PER_STEP) { await reply({ text: `Not run: only ${CALLS_PER_STEP} steps at a time. Ask for the rest next.`, failed: true }); continue; }
+      const most = call.name === 'file_read' ? READS_PER_STEP : CALLS_PER_STEP;
+      if (index >= most) { await reply({ text: `Not run: only ${most} steps at a time. Ask for the rest next.`, failed: true }); continue; }
       if (!tool) { await reply({ text: twice.has(call.name) ? `Two tools are called ${call.name}, so neither is used.` : `There is no tool called ${call.name}.`, failed: true }); continue; }
       // A tool that cannot say what it would do is treated as the most careful kind.
       const nowFacts = factsOf(segment(await readThread(ticId)));
@@ -247,6 +275,10 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
       if (verdict.verdict === 'refuse') {
         await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
         await reply({ text: `Refused: ${verdict.why}`, failed: true });
+      } else if (verdict.verdict === 'ask' && via === 'goal' && nowFacts.untrusted && !nowFacts.private && action.kind === 'reach' && !action.sends && READS_AN_ADDRESS.has(call.name)) {
+        // Nobody may be there to answer for hours, and a page the search listed does as well. The address is not opened.
+        await writeAudit(ticId, { at: Date.now(), tool: call.name, kind: action.kind, target: action.target, by: 'refused', digest: actionDigest(call.name, call.input), ok: false });
+        await reply({ text: `${UNLISTED_ADDRESS}${failures.note(call.name, UNLISTED_ADDRESS) ? ' Search for the page by its title.' : ''}`, failed: true });
       } else if (verdict.verdict === 'ask') {
         waiting = true;
         // The result comes first so the call is answered even if asking fails.
@@ -261,7 +293,11 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
           await attachChoices(ticId, stepEntry.id, choices);
           last = { ...stepEntry, choices };
         } else if (choices) held = choices;
-        await reply(outcome);
+        // The same slip three times in a row: the model is told the cause and what to do instead, with this result.
+        let hint: string | undefined;
+        if (outcome.failed) hint = failures.note(call.name, outcome.text);
+        else failures.success(call.name);
+        await reply(hint ? { ...outcome, text: `${outcome.text}\n${hint}` } : outcome);
         // Files go to the channel the request came from; the app shows them in the chat itself.
         if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
       }
@@ -358,7 +394,13 @@ export function answerApproval(ticId: string, approvalId: string, yes: boolean, 
     const approval = claimed.approval;
     if (!yes) {
       await appendEntry(ticId, { role: 'note', text: `The person declined: ${approval.preview}\nDo not do it, and do not try another way.`, shown: `Declined: ${inShort(approval.preview)}`, approvalId });
-      return { ok: true, reply: await work(ticId, opts.via, deps, signal) };
+      const reply = await work(ticId, opts.via, deps, signal);
+      // A declined public search is offered the private run in the same reply, so the person can ask for it at once.
+      if (approval.tool === 'deep_research' && reply) {
+        await addToEntry(ticId, reply.id, PRIVATE_RUN_OFFER);
+        return { ok: true, reply: { ...reply, text: `${reply.text}\n\n${PRIVATE_RUN_OFFER}` } };
+      }
+      return { ok: true, reply };
     }
     const tool = deps.tools.find((item) => item.spec.name === approval.tool);
     const matches = tool && actionDigest(approval.tool, approval.input) === approval.digest;

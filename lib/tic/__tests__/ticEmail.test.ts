@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -18,6 +18,7 @@ import { checkEmailNow, settleEmailReplies, emailStatus, EMAIL_ACCOUNT, provenBy
 import type { ask } from '../service';
 import { parseHeaders } from '@/lib/alerts/replies';
 import { endTurn, startTurn } from '../live';
+import { readOpen } from '../openMessages';
 import { readSettings } from '../settings';
 import { readThread, ticFolder } from '../store';
 import type { Entry } from '../types';
@@ -595,6 +596,51 @@ describe('stop and change of direction by mail', () => {
     } finally {
       endTurn(ticId, running, 'stopped');
     }
+  });
+});
+
+describe('Tic mailbox: open mail and restarts', () => {
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  it('says a message cut off by a restart once, in its own thread, when the mailbox is next checked', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await mkdir(ticFolder(ticId), { recursive: true });
+    await writeFile(path.join(ticFolder(ticId), 'open-messages.json'), JSON.stringify({ open: [{ key: 'em:9', channel: 'email', target: OWNER, thread: '<m9@example.com>', at: 1 }] }));
+    await checkAgain(box);
+    expect(box.sent).toEqual([expect.objectContaining({ to: OWNER, inReplyTo: '<m9@example.com>', text: expect.stringContaining('Tic restarted') })]);
+    // Said once: a later check does not say it again.
+    await checkAgain(box);
+    expect(box.sent).toHaveLength(1);
+    expect(await readOpen(ticId)).toEqual([]);
+  });
+
+  it('after a restart, tells the owner once what a cut-off job had got to, by mail', async () => {
+    const box = fakeBox();
+    await setUp(box);
+    await mkdir(ticFolder(ticId), { recursive: true });
+    const lost = { id: 'job_em1', name: 'Grid storage', kind: 'research', state: 'lost', progress: 'Reading sources.', startedAt: 1, updatedAt: 2, trail: [], channel: { channel: 'email', target: OWNER }, request: 'Grid storage costs?', safe: true, pendingNotice: true };
+    await writeFile(path.join(ticFolder(ticId), 'jobs.json'), JSON.stringify({ jobs: [lost] }));
+    await checkAgain(box);
+    expect(box.sent.filter((message) => String(message.text).includes('Tic restarted while “Grid storage”'))).toHaveLength(1);
+    await checkAgain(box);
+    expect(box.sent.filter((message) => String(message.text).includes('Tic restarted while'))).toHaveLength(1);
+  });
+
+  it('keeps the owner’s mail on the open list while Tic is still answering it, and closes it once the answer is sent', async () => {
+    const box = fakeBox();
+    let release: (entry: Entry) => void = () => undefined;
+    box.deps.ask = (() => new Promise<Entry>((resolve) => { release = resolve; })) as unknown as typeof ask;
+    await setUp(box);
+    box.messages.push(raw(2));
+    const pass = checkEmailNow(ticId, box.deps);
+    await sleep(50);
+    expect(await readOpen(ticId)).toEqual([expect.objectContaining({ key: 'em:2', channel: 'email', target: OWNER, thread: '<m2@example.com>' })]);
+    release({ id: 'e', at: 0, role: 'tic', text: 'Moved it to 4pm.' } satisfies Entry);
+    await pass;
+    await settleEmailReplies();
+    expect(box.sent).toHaveLength(1);
+    expect(await readOpen(ticId)).toEqual([]);
   });
 });
 

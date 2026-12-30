@@ -1,0 +1,67 @@
+// @vitest-environment node
+/**
+ * Research goals: the first and last files of a range are part of the count, and a quote that must be word for word is compared
+ * with the pages that were opened. Nothing is asked of a goal that does not ask for exact quotes.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { checkFacts, progressOf } from '../goalFacts';
+import { quoteProblem } from '../goalQuotes';
+
+const GOAL = 'trial/sources holds 3 notes, source-01.md to source-03.md, each about a different web page. Each note has a line “URL: <address>” and a line “Quote: <one sentence copied word for word from the page>”. And trial/report.md answers the question.';
+const page = (text: string) => ({ tool: 'fetch_page', text });
+
+let folder = '';
+const note = (n: number, quote: string) => writeFile(path.join(folder, 'trial', 'sources', `source-0${n}.md`), `Title: Page ${n}\nURL: https://pages.example/${n}\nQuote: ${quote}\nPoint: It helps.\n`);
+beforeEach(async () => {
+  folder = await mkdtemp(path.join(os.tmpdir(), 'tic-quotes-'));
+  await mkdir(path.join(folder, 'trial', 'sources'), { recursive: true });
+  await writeFile(path.join(folder, 'trial', 'report.md'), 'The answer [1] [2] [3].\n');
+  await note(1, '“Trees shade the street — and cool the air.”');
+  await note(2, 'Light paving stays cooler … than dark paving in the sun.');
+  await note(3, 'Planners may use a mix of many cooling measures.');
+});
+afterEach(() => rm(folder, { recursive: true, force: true }));
+
+describe('a range of files', () => {
+  it('counts its first and last file, which the finish line names', async () => {
+    expect(await progressOf(GOAL, folder)).toEqual({ done: 3, total: 3, noun: 'notes' });
+    expect((await checkFacts(GOAL, folder)).ok).toBe(true);
+  });
+
+  it('still leaves out a file of another kind that the finish line names', async () => {
+    await writeFile(path.join(folder, 'trial', 'sources', 'index.md'), 'All of them.\n');
+    expect(await progressOf(`${GOAL} And trial/sources/index.md lists them.`, folder)).toMatchObject({ done: 3 });
+  });
+});
+
+describe('quotes copied word for word', () => {
+  const pages = [page('Trees shade the street - and cool the air. Light paving stays cooler, tests show, than dark paving in\nthe sun.')];
+
+  it('names the note whose quote is on no page that was opened, and passes true ones whatever their dashes and gaps', async () => {
+    const facts = await checkFacts(GOAL, folder, async () => pages);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('source-03.md (https://pages.example/3)');
+    expect(facts.problems.join(' ')).not.toMatch(/source-0[12]/u);
+  });
+
+  it('does not take Tic’s own file, or a search of its own words, as the page', async () => {
+    const own = [...pages, { tool: 'file_read', text: 'Quote: Planners may use a mix of many cooling measures.' }, { tool: 'search_history', text: 'Planners may use a mix of many cooling measures.' }];
+    expect(await quoteProblem(GOAL, path.join(folder, 'trial', 'sources'), own)).toContain('source-03.md');
+  });
+
+  it('is met once the page holds the words', async () => {
+    expect((await checkFacts(GOAL, folder, async () => [...pages, page('Planners may use a mix of many cooling measures.')])).ok).toBe(true);
+  });
+
+  it('asks nothing when the finish line does not ask for exact words, or a quote has no web address', async () => {
+    const dir = path.join(folder, 'trial', 'sources');
+    expect(await quoteProblem('trial/sources holds 3 notes with a quote each', dir, [])).toBeNull();
+    await rm(dir, { recursive: true });
+    await mkdir(dir);
+    await writeFile(path.join(dir, 'a.md'), 'Quote: The words of a person in a meeting.\n');
+    expect(await quoteProblem(GOAL, dir, [])).toBeNull();
+  });
+});
