@@ -19,14 +19,28 @@
   }
 
   /** Each blank as a rectangle inside the picture: page pixels less the region's corner, times the picture's scale. */
-  function blankRegions(blanks, region, scale) {
+  function blankRegions(blanks, region, scale, scaleY = scale) {
     return blanks.map((b) => ({
       x: Math.round((b.x - region.x) * scale),
-      y: Math.round((b.y - region.y) * scale),
+      y: Math.round((b.y - region.y) * scaleY),
       width: Math.round(b.width * scale),
-      height: Math.round(b.height * scale),
+      height: Math.round(b.height * scaleY),
     }));
   }
 
-  return { MARGIN, pictureRegion, blankRegions };
+  /**
+   * Where a region of the page sits in the captured picture. The capture is the visible page at the device pixel ratio, so each
+   * axis has its own scale (captured size over the page size), and the cut is clipped to the capture.
+   */
+  function cutIn(region, view, captured) {
+    const sx = captured.width / view.width;
+    const sy = captured.height / view.height;
+    const x = Math.min(captured.width, Math.max(0, Math.round(region.x * sx)));
+    const y = Math.min(captured.height, Math.max(0, Math.round(region.y * sy)));
+    const right = Math.min(captured.width, Math.round((region.x + region.width) * sx));
+    const bottom = Math.min(captured.height, Math.round((region.y + region.height) * sy));
+    return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y), sx, sy };
+  }
+
+  return { MARGIN, pictureRegion, blankRegions, cutIn };
 });

@@ -704,14 +704,14 @@ async function pictureOf(tabId, windowId, pick) {
   try { shown = await chrome.tabs.captureVisibleTab(windowId, { format: 'jpeg', quality: 80 }); }
   finally { await overlay(true); }
   const bitmap = await createImageBitmap(await (await fetch(shown)).blob());
-  const scale = bitmap.width / view.width;
-  const cut = { x: Math.round(region.x * scale), y: Math.round(region.y * scale), w: Math.round(region.width * scale), h: Math.round(region.height * scale) };
+  // Each axis has its own scale: the capture is the visible page at the device pixel ratio, so a picture is cut where the element is.
+  const cut = self.CodopticPicture.cutIn(region, view, { width: bitmap.width, height: bitmap.height });
   const k = Math.min(1, 900 / Math.max(cut.w, cut.h, 1));
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(cut.w * k)), Math.max(1, Math.round(cut.h * k)));
   const context = canvas.getContext('2d');
   context.drawImage(bitmap, cut.x, cut.y, cut.w, cut.h, 0, 0, canvas.width, canvas.height);
   context.fillStyle = '#1f2937';
-  for (const b of self.CodopticPicture.blankRegions(pick.blanks, region, scale * k)) context.fillRect(b.x, b.y, b.width, b.height);
+  for (const b of self.CodopticPicture.blankRegions(pick.blanks, region, cut.sx * k, cut.sy * k)) context.fillRect(b.x, b.y, b.width, b.height);
   bitmap.close?.();
   const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.72 });
   if (blob.size > PICK_PICTURE_MAX) return null;
