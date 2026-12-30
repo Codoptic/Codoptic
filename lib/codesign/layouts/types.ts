@@ -177,7 +177,7 @@ export interface BuildCtx {
   steps: Record<string, number>;
   has(name: string): boolean;
   text(name: string, role?: Role, o?: TextOpts): DesignElement | undefined;
-  figure(name: string, o?: FigureOpts): DesignElement | undefined;
+  figures(name: string, o?: FigureOpts): DesignElement[];
   list(name: string, role?: Role, o?: TextOpts): DesignElement[];
   picture(name: string, o?: PictureOpts): DesignElement | undefined;
   chart(name: string, o?: ChartOpts): DesignElement | undefined;
@@ -196,7 +196,11 @@ export interface TextOpts {
 export interface FigureOpts {
   colour?: string;
   align?: 'left' | 'center' | 'right';
+  /** The role of the number. Default: figure. */
   role?: Role;
+  /** The role of the label under it. Default: small. */
+  labelRole?: Role;
+  labelColour?: string;
   id?: string;
 }
 export interface PictureOpts {
