@@ -4,6 +4,7 @@
  */
 import { nextMidnight } from './usage';
 import { grantCheckFor, runCountingSend } from './agents/grantRun';
+import { agentToolLimit } from './agents/toolLimit';
 import type { AssistantTurn, ChatMessage, ToolSpec } from '@/lib/agent/providers/types';
 import { factsOf, messagesOf, recent, segment, systemPrompt } from './context';
 import { feedbackFacts } from './feedback';
@@ -150,7 +151,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   // Two tools under one name could let a harmless-looking one stand in for another, so neither is offered.
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  const mayUse = await agentToolLimit(ticId, via);
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
   const specs = offered.map((tool) => tool.spec);
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
