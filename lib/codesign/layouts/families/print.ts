@@ -334,7 +334,7 @@ export const PRINT_LAYOUTS = [
     ],
     build(c) {
       const titleSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * c.size.margin, [40, 36, 32, 28]);
-      const table = c.table('table', { id: 'table' });
+      const table = c.table('table', { id: 'table', rowPad: c.size.gutter * 0.4 });
       return root(c, [
         col('head', [label(c, 'kicker'), c.text('title', 'title', sized(titleSize)), c.text('lead', 'lead', { colour: colour('muted') })], G),
         group('visual', { display: 'flex', 'flex-direction': 'column', flex: '1 1 auto', gap: px(G * 6), 'min-height': '0' }, [

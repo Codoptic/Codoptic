@@ -36,7 +36,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
       const kpis = c.figures('dash_kpis', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const kpiRow = group('kpis', grid('repeat(4, minmax(0, 1fr))', 24), kpis.map((k) => withStyle(k, card(c)) as DesignElement));
       // The charts take the height the screen has left: a tall pair when there is no table below them, a shorter pair when there is.
-      const table = c.table('dash_table', { id: 'dash-table' });
+      const table = c.table('dash_table', { id: 'dash-table', rowPad: c.size.gutter * 0.4 });
       const chartHeight = table ? OVERVIEW_FILL.height : OVERVIEW_TALL.height;
       const trendEl = c.has('dash_trend') ? trendChart('dash-trend', c.content['dash_trend'] as never, c.theme, c.size, { ...OVERVIEW_FILL, height: chartHeight }) : undefined;
       const bars = c.has('dash_bars') ? trendChart('dash-bars', c.content['dash_bars'] as never, c.theme, c.size, { ...OVERVIEW_FILL, width: 420, height: chartHeight }) : undefined;
@@ -93,7 +93,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
       const kpis = c.figures('split_kpis', { role: 'heading', labelRole: 'small', colour: colour('ink'), labelColour: colour('muted') });
       const side = col('split-side', kpis.map((k) => withStyle(k, { ...card(c), flex: '1 1 0' }) as DesignElement), 16, { flex: '0 0 360px', 'min-height': '0' });
       const trendEl = trendChart('split-trend', c.content['split_trend'] as never, c.theme, c.size, { ...FILL, width: 900, height: 300 });
-      const table = c.table('split_table', { id: 'split-table' });
+      const table = c.table('split_table', { id: 'split-table', rowPad: c.size.gutter * 0.4 });
       const main = col('split-main', [
         group('split-trend-card', card(c, { flex: '1 1 0' }), [trendEl]),
         table ? group('split-table-card', card(c), [table]) : undefined,
@@ -120,7 +120,7 @@ export const DASHBOARD_LAYOUTS: Layout[] = [
       const title = c.text('grid_title', 'heading');
       const trendEl = trendChart('grid-trend', c.content['grid_trend'] as never, c.theme, c.size, { ...FILL, width: 640, height: 240 });
       const barsEl = trendChart('grid-bars', c.content['grid_bars'] as never, c.theme, c.size, { ...FILL, width: 640, height: 240 });
-      const table = c.table('grid_table', { id: 'grid-table' });
+      const table = c.table('grid_table', { id: 'grid-table', rowPad: c.size.gutter * 0.4 });
       const alerts = c.list('grid_alerts', 'body', { colour: colour('ink') });
       const alertCard = alerts.length ? group('grid-alerts-card', card(c), [
         col('grid-alerts', alerts, 12),
