@@ -19,6 +19,27 @@ import {
   slugifyMarkdownHeading,
 } from '@/lib/code-space/markdownPaths';
 
+/** Link definitions alone in a block show nothing; they are passed on to the text after them, so the links in it still resolve. */
+const DEFINITIONS_ONLY = /^(\s*\[[^\]\n]+\]:[^\n]*(\n|$))+$/;
+function withDefinitionsCarried(parts: ReturnType<typeof markdownParts>): ReturnType<typeof markdownParts> {
+  const out: ReturnType<typeof markdownParts> = [];
+  let carried = '';
+  for (const part of parts) {
+    if (part.kind === 'markdown' && DEFINITIONS_ONLY.test(part.text)) {
+      carried += part.text.endsWith('\n') ? part.text : `${part.text}\n`;
+      continue;
+    }
+    if (carried) {
+      out.push(part.kind === 'markdown' ? { ...part, text: `${carried}\n${part.text}` } : { kind: 'markdown', text: carried, start: part.start });
+      carried = '';
+      if (part.kind === 'markdown') continue;
+    }
+    out.push(part);
+  }
+  if (carried) out.push({ kind: 'markdown', text: carried, start: parts.at(-1)?.start ?? 0 });
+  return out;
+}
+
 function flattenText(children: ReactNode): string {
   if (typeof children === 'string' || typeof children === 'number') return String(children);
   if (Array.isArray(children)) return children.map(flattenText).join('');
@@ -110,6 +131,8 @@ export function MarkdownRenderer({
       h6: ({ children }) => renderHeading(6, children),
       p: ({ children }) => <p className="my-3 leading-7 text-ink-200">{children}</p>,
       a: ({ children, href = '' }) => {
+        // A javascript: link (react-markdown empties its address) is not a link: its words stay, without a clickable element that does nothing.
+        if (!href.trim() || /^\s*javascript:/i.test(href)) return <span>{children}</span>;
         const target = resolveMarkdownLinkTarget(currentFilePath, href);
         const isInternalFile = target?.kind === 'file';
         const isAnchor = target?.kind === 'anchor';
@@ -205,7 +228,7 @@ export function MarkdownRenderer({
     return merged;
   }, [components, componentsOverride, theme, references, onReference]);
 
-  const parts = useMemo(() => markdownParts(markdown), [markdown]);
+  const parts = useMemo(() => withDefinitionsCarried(markdownParts(markdown)), [markdown]);
   const remarkPlugins = useMemo(
     () => [[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])] as Pluggable[],
     [asTyped, references],

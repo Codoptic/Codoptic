@@ -87,3 +87,18 @@ describe('MarkdownRenderer', () => {
     expect(container.querySelector('[data-testid="mermaid-diagram"]')).toBeTruthy();
   });
 });
+
+describe('links', () => {
+  it('keeps a link whose definition sits in its own block above the text', () => {
+    const { container } = renderMarkdown('[1]: https://example.com/docs\n\nSee [1].');
+    const link = Array.from(container.querySelectorAll('a')).find((item) => item.textContent === '1');
+    expect(link?.getAttribute('href')).toBe('https://example.com/docs');
+  });
+
+  it('shows a javascript: link as plain text, not as an empty link that reloads the page', () => {
+    const { container } = renderMarkdown('Click [x](javascript:alert(1)) now.');
+    expect(container.querySelector('a[href=""]')).toBeNull();
+    expect(container.querySelectorAll('a')).toHaveLength(0);
+    expect(container.textContent).toContain('x');
+  });
+});
