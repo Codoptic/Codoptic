@@ -68,7 +68,7 @@ describe('pictures for the model', () => {
 
 describe('what the composer says when pointing stops', () => {
   it('says why in one plain line for each reason that needs a word', () => {
-    expect(POINT_NOTICES.otherSite).toBe('That part of the page is in a frame from another site, so Codoptic cannot point at it.');
+    expect(POINT_NOTICES.otherSite).toBe('That part of the page is in a frame from another site, so Codoptic cannot point at it. Click elsewhere on the page to carry on.');
     expect(POINT_NOTICES.left).toBe('The page was left or reloaded, so pointing stopped.');
     expect(POINT_NOTICES.closed).toBe('The tab was closed, so pointing stopped.');
     expect(POINT_NOTICES.paused).toBe('Pause all is on, so pointing stopped.');

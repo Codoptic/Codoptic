@@ -16,7 +16,7 @@ export const POINT_PICTURE_CHARS_MAX = 600_000;
 
 /** What the composer says when pointing stops for a reason the person should know about. Ending by Escape or by asking says nothing. */
 export const POINT_NOTICES: Record<string, string> = {
-  otherSite: 'That part of the page is in a frame from another site, so Codoptic cannot point at it.',
+  otherSite: 'That part of the page is in a frame from another site, so Codoptic cannot point at it. Click elsewhere on the page to carry on.',
   left: 'The page was left or reloaded, so pointing stopped.',
   closed: 'The tab was closed, so pointing stopped.',
   paused: 'Pause all is on, so pointing stopped.',
