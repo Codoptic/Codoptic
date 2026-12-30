@@ -2,6 +2,7 @@
  * Tic's Telegram bot: long polling with plain fetch, no library. One owner chat per Tic. The bot token lives only in the
  * macOS Keychain and is never written to a file or a log. Pairing is a short code shown in the app, stored as a salted hash.
  */
+import { limitMb, type CheckedFile } from '../files';
 import { createHash, randomBytes, randomInt, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -273,6 +274,29 @@ export async function telegramStatus(ticId: string, options: Partial<TelegramDep
 }
 
 /** Sends text to the owner's chat. Returns false when there is no token or no paired chat. */
+/**
+ * A checked file to the paired chat: a picture as a photo, anything else as a document. The size limit is checked by the
+ * caller, who says so in words when a file is too large.
+ */
+export async function sendFileToOwner(ticId: string, file: Extract<CheckedFile, { ok: true }>, options: Partial<TelegramDeps> = {}): Promise<boolean> {
+  const deps = withDeps(options);
+  const [token, settings] = await Promise.all([readToken(deps), readSettings(ticId)]);
+  const chatId = settings.telegram?.chatId;
+  if (!token || chatId === undefined) return false;
+  if (file.size > limitMb('telegram', file.mime) * 1024 * 1024) return false;
+  const picture = file.mime.startsWith('image/');
+  const form = new FormData();
+  form.append('chat_id', String(chatId));
+  form.append(picture ? 'photo' : 'document', new Blob([new Uint8Array(file.bytes)], { type: file.mime }), file.file.name);
+  try {
+    const response = await deps.fetch(`${API}/bot${token}/${picture ? 'sendPhoto' : 'sendDocument'}`, { method: 'POST', body: form });
+    const json = (await response.json().catch(() => null)) as { ok?: boolean } | null;
+    return json?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendToOwner(ticId: string, text: string, options: Partial<TelegramDeps> = {}): Promise<boolean> {
   const deps = withDeps(options);
   const [token, settings] = await Promise.all([readToken(deps), readSettings(ticId)]);

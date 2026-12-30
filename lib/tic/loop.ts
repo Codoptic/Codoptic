@@ -11,6 +11,7 @@ import { appendEntry, attachChoices, inTurn, listTics, newId, purgeEndedPrivate,
 import { keptThread } from './conversations';
 import { settleText, stepEnd, stepStart } from './live';
 import type { TicTool, ToolAction, ToolContext, ToolOutcome } from './tool';
+import { deliverFiles } from './deliverFiles';
 import type { Approval, AuditRow, Entry, TicState, ToolCall, Via, Choices } from './types';
 import { writeAudit } from './audit';
 import { readSettings } from './settings';
@@ -243,6 +244,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
           last = { ...stepEntry, choices };
         } else if (choices) held = choices;
         await reply(outcome);
+        // Files go to the channel the request came from; the app shows them in the chat itself.
+        if (outcome.files?.length) await deliverFiles(ticId, via, outcome.files).catch(() => undefined);
       }
     }
     // A question with its choices is complete: another reply would only say it twice.

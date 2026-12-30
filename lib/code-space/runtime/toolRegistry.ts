@@ -817,16 +817,18 @@ export function createDefaultToolRegistry(): ToolRegistry {
       }),
     );
   }
-  registry.register(
-    baseTool({
-      name: 'generate_image',
-      description: 'Generate a JPEG with FreeRouter (Cloudflare FLUX) and save it in the workspace.',
-      inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, size: { type: 'string' } }, ['prompt', 'path']),
-      riskLevel: 'medium',
-      permission: 'approval_required',
-      timeoutMs: 120_000,
-    }),
-  );
+  for (const name of ['image_gen', 'generate_image']) {
+    registry.register(
+      baseTool({
+        name,
+        description: 'Make a picture (PNG, JPEG or WebP) from words or from reference pictures and save it in the workspace. generate_image is the old name.',
+        inputSchema: objectSchema({ prompt: { type: 'string' }, path: { type: 'string' }, model: { type: 'string' }, size: { type: 'string' }, count: { type: 'number' }, reference_paths: { type: 'array' } }, ['prompt', 'path']),
+        riskLevel: 'medium',
+        permission: 'approval_required',
+        timeoutMs: 180_000,
+      }),
+    );
+  }
   // Names the specs offer but this registry did not hold. An unregistered name is now denied (toolExecutor.decide),
   // so each one needs an explicit entry. The input schema lives in tools/specs.ts, which imports this module, so
   // the entry carries only the permission record and a permissive placeholder schema (audit Phase 0).

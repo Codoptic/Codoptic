@@ -604,3 +604,19 @@ export async function sendWhatsAppToOwner(ticId: string, text: string, options: 
   if (!link || (await readSettings(ticId)).whatsapp?.on !== true) return false;
   return sendText(ticId, link, deps, text);
 }
+
+/** A checked file to the owner's WhatsApp chat: a picture as an image, anything else as a document. */
+export async function sendFileToOwnerWhatsApp(ticId: string, file: { file: { name: string }; bytes: Buffer; mime: string }): Promise<boolean> {
+  const link = links.get(ticId);
+  const settings = await readSettings(ticId);
+  if (!link || settings.whatsapp?.on !== true || !settings.whatsapp.jid) return false;
+  const content: Obj = file.mime.startsWith('image/')
+    ? { image: file.bytes, caption: file.file.name }
+    : { document: file.bytes, mimetype: file.mime, fileName: file.file.name };
+  try {
+    await sendToOwn(link, settings.whatsapp.jid, content, `tic-file-${Date.now().toString(36)}`);
+    return true;
+  } catch {
+    return false;
+  }
+}
