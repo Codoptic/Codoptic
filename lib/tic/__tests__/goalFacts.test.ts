@@ -120,3 +120,33 @@ describe('other finish lines are checked the same way', () => {
     expect(facts.problems.join(' ')).toContain('Total: 4');
   });
 });
+
+describe('a counted file the goal names is an example, not the report', () => {
+  const GOAL = 'trial/ledgers holds 3 ledgers, ledger-001.txt to ledger-003.txt. Each ledger has a line “Month: <month>” and a last line “Total: <amount>”. And trial/report.md has a table with one row for each month and its total, and a last row “Grand total”, all matching the ledgers.';
+  async function finished(january: string): Promise<void> {
+    await mkdir(path.join(folder, 'trial', 'ledgers'), { recursive: true });
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-001.txt'), 'Month: January\nItem: 100.00\nTotal: 100.00\n');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-002.txt'), 'Month: January\nItem: 200.25\nTotal: 200.25\n');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-003.txt'), 'Month: February\nItem: 50.00\nTotal: 50.00\n');
+    await writeFile(path.join(folder, 'trial', 'report.md'), `| Month | Total |\n|---|---|\n| January | ${january} |\n| February | 50.00 |\n| Grand total | 350.25 |\n`);
+  }
+
+  it('finished work holds: no monthly row is asked of a ledger', async () => {
+    await finished('300.25');
+    expect((await checkFacts(GOAL, folder)).problems).toEqual([]);
+  });
+
+  it('a wrong month in the real report is still caught', async () => {
+    await finished('301.25');
+    expect((await checkFacts(GOAL, folder)).problems.join(' ')).toContain('trial/report.md gives 301.25 for January');
+  });
+
+  it('a last line asked of one of two named files holds when one of them has it', async () => {
+    await writeFile(path.join(folder, 'trial', 'plan.md'), 'A plan\n');
+    await writeFile(path.join(folder, 'trial', 'list.md'), 'One\nTotal: 40\n');
+    const goal = 'trial/plan.md has a plan and trial/list.md is a list whose last line says “Total: 40”';
+    expect((await checkFacts(goal, folder)).problems).toEqual([]);
+    await writeFile(path.join(folder, 'trial', 'list.md'), 'One\nTotal: 39\n');
+    expect((await checkFacts(goal, folder)).ok).toBe(false);
+  });
+});

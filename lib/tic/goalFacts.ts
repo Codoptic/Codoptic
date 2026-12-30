@@ -139,6 +139,15 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     checked.push(file);
   }
 
+  // A named file that is one of the things counted (ledger-001.txt of 120 ledgers) is an example, not the report: what the goal
+  // says about a report's rows, last line or dates is never asked of it. On 31 Dec 2026 a finished goal was refused eight times
+  // because ledger-001.txt "had no row for January", and correct work was rewritten to satisfy it.
+  const thing = countOf(condition)?.noun.replace(/s$/u, '');
+  const isReport = (file: string) => !thing || !ONE_FILE_EACH.test(thing) || !path.basename(file).toLowerCase().includes(thing);
+  const reports = new Map([...bodies].filter(([file]) => isReport(file)));
+  /** A rule the goal states once is met when one of its files meets it: with several files, code cannot tell which one was meant. */
+  const oneOf = (found: Array<string | null>) => { if (found.length && !found.includes(null)) problems.push(found[0]!); };
+
   // A count: "40 different numbered ideas" in a named file must have 40 numbered lines.
   const count = COUNT.exec(condition);
   // A count with a folder: the folder must hold that many files, so a count that is short is never met.
@@ -149,25 +158,29 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     if (progress.done < progress.total) problems.push(`${progress.done} ${progress.noun} are in the folder, but the goal asks for ${progress.total}.`);
     else checked.push(`${progress.total} ${progress.noun}`);
   }
-  if (count && bodies.size) {
+  if (count && reports.size) {
     const wanted = Number(count[1]);
-    for (const [file, body] of bodies) {
+    const found: Array<string | null> = [];
+    for (const [file, body] of reports) {
       const numbered = body.split('\n').filter((line) => /^\s*\d+[.)]\s+\S/u.test(line));
       if (!numbered.length) continue;
       quotes.push(`${file}: ${numbered.length} numbered lines`);
-      if (numbered.length !== wanted) problems.push(`${file} has ${numbered.length} numbered lines, but the goal asks for ${wanted}.`);
+      found.push(numbered.length === wanted ? null : `${file} has ${numbered.length} numbered lines, but the goal asks for ${wanted}.`);
     }
+    oneOf(found);
   }
 
   // A last line: "its last line says “Total: 40”" must be the last line of the named file.
   const last = LAST_LINE.exec(condition);
-  if (last && bodies.size) {
-    for (const [file, body] of bodies) {
+  if (last && reports.size) {
+    const found: Array<string | null> = [];
+    for (const [file, body] of reports) {
       const lines = body.split('\n').map((line) => line.trim()).filter(Boolean);
       const lastLine = lines.at(-1) ?? '';
       quotes.push(`${file}, last line: ${lastLine}`);
-      if (!lastLine.toLowerCase().includes(last[1]!.toLowerCase())) problems.push(`The last line of ${file} is “${lastLine}”, not “${last[1]}”.`);
+      found.push(lastLine.toLowerCase().includes(last[1]!.toLowerCase()) ? null : `The last line of ${file} is “${lastLine}”, not “${last[1]}”.`);
     }
+    oneOf(found);
   }
 
   // Dates: each ISO date the goal names must appear in the files it names.
@@ -213,7 +226,7 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
 
   // A monthly table: each month row in a named report must equal the total of the ledgers for that month (their Month lines).
   if (/\bmonth/iu.test(condition)) {
-    const reportName = files.find((file) => bodies.has(file) && /\.(md|txt|csv|html)$/iu.test(file));
+    const reportName = files.find((file) => reports.has(file) && /\.(md|txt|csv|html)$/iu.test(file));
     const reportBody = reportName ? bodies.get(reportName) : undefined;
     const folders = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
     if (reportName && reportBody !== undefined) {

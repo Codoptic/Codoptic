@@ -109,7 +109,7 @@ export function goalPrompt(state: GoalState): string {
     `Keep working until: “${state.condition}”.`,
     state.inTurn ? `A turn may have been cut off by a restart while it was: ${state.inTurn}. Check what already happened before doing it again. Do not repeat any send, purchase, deletion or change whose result you do not know: check first, or ask.` : '',
     state.lastReason ? `The last check said: ${state.lastReason}` : '',
-    state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried.' : '',
+    state.changedApproach ? 'The last three checks gave the same reason. Change your approach: try something different, and say what you tried. Leave work that is already right as it is.' : '',
     ...(state.decided?.length ? [`Already decided, do not ask again: ${state.decided.slice(-10).map((item) => `${item.question} ${item.answer}`).join(' ')}`] : []),
     'Work only towards that. Show what you checked: quote the result that proves it. If only the person can decide something, end with one line starting “DECISION:” and the question, and stop.',
   ].filter(Boolean).join('\n');
@@ -186,6 +186,12 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     return true;
   };
 
+  /** What the model that checks makes of the work when the facts keep saying no. Null when it cannot be asked now. */
+  const secondOpinion = async (result: TurnResult, quotes: string[]): Promise<GoalVerdict | null> => {
+    const evidence = [result.evidence, ...quotes].filter(Boolean).join('\n');
+    return deps.judge({ condition: state.condition, summary: result.text, evidence, checklist: state.checklist, private: result.private }, signal).catch(() => null);
+  };
+
   // A goal that was waiting for an answer when Tic stopped still waits for it first.
   if (state.modelWait) {
     // The model wait is retried by itself: a restart does not ask the person anything for it.
@@ -258,7 +264,9 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     await modelBack();
     if (verdict?.checklist) state.checklist = verdict.checklist;
     const reason = verdict?.reason ?? 'The check could not decide yet.';
-    state.repeats = state.lastReason === reason ? (state.repeats ?? 0) + 1 : 0;
+    // Amounts move from turn to turn while the complaint stays the same, so the figures do not make it a new reason.
+    const gist = (words?: string) => words?.replace(/[\d.,]+/gu, '#');
+    state.repeats = gist(state.lastReason) === gist(reason) ? (state.repeats ?? 0) + 1 : 0;
     state.lastReason = reason;
     state.tried = [...(state.tried ?? []), result.text.slice(0, 120)].slice(-20);
     if (result.counts) state.counts = result.counts;
@@ -267,7 +275,14 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
     if (verdict?.met) state.lastReason = NOT_SHOWN;
 
     if ((state.repeats ?? 0) >= SAME_REASON_LIMIT) {
-      if (!state.changedApproach) {
+      // Code reads the finish line by pattern and can misread it. When the model that checks says the work is done, the person
+      // settles it: telling Tic to try something else would spoil finished work.
+      const second = fact && !fact.ok ? await secondOpinion(result, fact.quotes) : null;
+      if (second?.met) {
+        if (!(await askAndWait(`The work looks finished, but my check of the files says: ${reason} Is it done? Say yes to finish, or tell me what to fix.`))) return end('stopped');
+        if (/^\s*(yes|yep|yeah|done|finished|it is|correct)\b/iu.test(state.decided?.at(-1)?.answer ?? '')) return end('met');
+        state.changedApproach = false;
+      } else if (!state.changedApproach) {
         // The same reason three times: try a different approach before anything else.
         state.changedApproach = true;
         state.repeats = 0;

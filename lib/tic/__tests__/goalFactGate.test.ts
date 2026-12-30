@@ -42,4 +42,25 @@ describe('a goal is met only when the computed facts hold', () => {
     expect(state.ended).toBe('met');
     expect(judged).toHaveLength(1);
   });
+
+  it('when the facts keep saying no and the model says the work is done, the person settles it and the work is left alone', async () => {
+    let n = 0;
+    const { deps, start } = harness({ ok: false, problems: [], quotes: [] });
+    const prompts: string[] = [];
+    const asked: string[] = [];
+    const state = await runGoal(start, {
+      ...deps,
+      maxTurns: 50,
+      turn: async (prompt) => { prompts.push(prompt); return { text: 'All done.', evidence: 'file_read: the ledger' }; },
+      // The figures in the complaint move each turn; it is the same complaint.
+      facts: async () => ({ ok: false, problems: [`ledger.md gives ${(n += 1)}.00 and has no row for January.`], quotes: [] }),
+      waiting: (question) => { asked.push(question); },
+      waitForAnswer: async () => 'Yes, it is done',
+    }, new AbortController().signal);
+    expect(state.ended).toBe('met');
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('no row for January');
+    expect(prompts.join('\n')).not.toContain('Change your approach');
+    expect(state.turns).toBeLessThanOrEqual(5);
+  });
 });
