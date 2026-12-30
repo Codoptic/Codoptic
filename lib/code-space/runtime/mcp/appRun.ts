@@ -93,12 +93,24 @@ export class AppRun {
     private readonly rules: ReadonlyMap<string, AppToolRule>,
     private readonly connectedNames: readonly string[],
     private readonly signedOut: () => ReadonlySet<string>,
-    private readonly appIds: ReadonlySet<string> = new Set(),
+    private readonly appIdSet: ReadonlySet<string> = new Set(),
   ) {}
+
+  private readonly suggested = new Set<string>();
 
   /** Whether a server is an app on the person's Plugins page (its sign-in can be fixed there). */
   isApp(server: string): boolean {
-    return this.appIds.has(server);
+    return this.appIdSet.has(server);
+  }
+
+  /** Every app on the person's Plugins page, connected or not, by id. */
+  appIds(): string[] {
+    return [...this.appIdSet];
+  }
+
+  /** Apps this run suggested connecting. A later run is told about any of them that is connected by then. */
+  noteSuggested(ids: readonly string[]): void {
+    for (const id of ids) this.suggested.add(id);
   }
 
   gateFor(name: string, autonomy: AutonomyLevel): AppGate {
