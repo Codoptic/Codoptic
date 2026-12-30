@@ -9,6 +9,7 @@ import { execFile } from 'node:child_process';
 import { z } from 'zod';
 import type { ActionKind } from '../policy';
 import { object, type TicTool, type ToolAction, type ToolContext, type ToolOutcome } from '../tool';
+import { EMAIL, addressList } from './recipients';
 
 /** Runs a script with one JSON argument and returns what it printed. Injected so tests never run osascript. */
 export type JxaRunner = (script: string, args: string[], signal?: AbortSignal) => Promise<string>;
@@ -24,11 +25,9 @@ const runOsascript: JxaRunner = (script, args, signal) =>
     child.stdin?.end(script);
   });
 
-const EMAIL = /^[^\s@<>"',;]+@[^\s@<>"',;]+$/;
 const iso = z.string().trim().min(1).max(40).refine((value) => !Number.isNaN(Date.parse(value)), 'Give a date and time, such as 2026-12-28T09:00:00+10:00.');
 const line = (max: number) => z.string().trim().min(1).max(max).refine((value) => !/[\r\n]/.test(value), 'Keep this to one line.');
 const address = z.string().trim().max(254).refine((value) => EMAIL.test(value), 'Give an email address.');
-const addressList = z.array(address).min(1).max(20).transform((list) => [...new Set(list)]);
 const DAY_MS = 86_400_000;
 /** Longest text a tool returns to the model. */
 const TEXT_OUT_LIMIT = 20_000;
@@ -227,7 +226,7 @@ function define<S extends z.ZodType>(def: Def<S>, runner: JxaRunner): TicTool {
     } } : {}),
     async run(input, ctx) {
       const parsed = def.schema.safeParse(input);
-      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, private: true };
+      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, notSent: true, private: true };
       try {
         const outcome = await def.run(parsed.data as z.output<S>, runner, ctx);
         return { ...outcome, text: outcome.text.slice(0, TEXT_OUT_LIMIT) };
@@ -440,6 +439,8 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       },
       app: 'Mail',
       async run(data, run, ctx) {
+        // A bad address is refused before Mail is asked to do anything, so the count is given back.
+        if (!data.to.every((address) => /^[^\s@<>"',;]+@[^\s@<>"',;]+$/.test(address))) return { text: 'Give email addresses only.', failed: true, notSent: true };
         await callApp(run, SCRIPTS.mailSend, data, ctx.signal);
         return { text: `Sent “${data.subject}” to ${data.to.join(', ')}.`, private: true };
       },

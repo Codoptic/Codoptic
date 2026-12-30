@@ -95,7 +95,7 @@ describe('without a session', () => {
       expect(answer.headers['set-cookie']).toBeUndefined();
       expect(answer.headers['content-security-policy']).toContain("script-src 'self';");
     }
-    for (const address of ['/code', '/api/phone/home', '/api/phone/stream', '/api/code-space/agent', '/_next/static/chunks/main.js', '/settings', '/api/remote']) expect((await call(address)).status).toBe(401);
+    for (const address of ['/code', '/api/phone/home', '/api/phone/stream', '/api/code-space/agent', '/_next/static/chunks/main.js', '/settings', '/api/remote', '/api/phone/code-space/pictures/run-abc123/pic-abc123']) expect((await call(address)).status).toBe(401);
     expect(seen).toEqual([]);
   });
 

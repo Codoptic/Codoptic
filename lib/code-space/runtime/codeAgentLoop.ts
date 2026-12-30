@@ -1293,7 +1293,7 @@ export class CodeAgentLoop {
         // The run created exactly one file that is still empty: that is the file the lost reply was filling (re-bench sys10
         // and sys11 both created SPEC.md empty, then lost two whole-spec replies each). It continues as plain replies now,
         // without waiting for the model to ask for that with more: true, which it did not.
-        const open = Array.from(ctx.ledger.entries()).filter(([, entry]) => !entry.existedBefore && !entry.deleted && !entry.afterContent.trim());
+        const open = Array.from(ctx.ledger.entries()).filter(([, entry]) => !entry.existedBefore && !entry.deleted && !entry.sha256 && !entry.afterContent.trim());
         if (open.length === 1 && !ctx.longWrite) {
           const [openPath] = open[0]!;
           ctx.longWrite = { path: openPath, reason: `Write ${openPath}`, replies: 0 };
@@ -2452,6 +2452,7 @@ export class CodeAgentLoop {
       recoverable: result.isError && result.recoverable ? true : undefined,
       ...(result.media ? { media: result.media } : {}),
       ...(result.undo ? { undo: result.undo } : {}),
+      ...(result.saved ? { saved: result.saved } : {}),
     });
     await ctx.emitRuntime(result.isError && !result.recoverable ? 'tool.failed' : 'tool.completed', { tool: call.name, recoverable: result.recoverable, command: result.command, ...(result.isError ? { error: result.content.slice(0, 300) } : {}) });
     return { result, stuck };

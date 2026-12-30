@@ -2,6 +2,7 @@
 
 import { Dialog, Segmented } from '@/components/ui';
 import { ActivityPanel } from './ActivityPanel';
+import { AgentsPanel } from './AgentsPanel';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { MemoryPanel } from './MemoryPanel';
 import { UndoNotice } from '@/components/ui/UndoNotice';
@@ -21,6 +22,7 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
   { id: 'tasks', label: 'Tasks' },
   { id: 'jobs', label: 'Jobs' },
   { id: 'routines', label: 'Routines' },
+  { id: 'agents', label: 'Agents' },
   { id: 'memory', label: 'Memory' },
   { id: 'skills', label: 'Skills' },
   { id: 'usage', label: 'Usage' },
@@ -31,6 +33,8 @@ const PANELS: ReadonlyArray<{ id: PanelTab; label: string }> = [
 export interface TicPanelProps {
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
+  /** Puts text in Tic's message box for the person to finish. Nothing is sent. */
+  onWrite?: (text: string) => void;
   onClose: () => void;
   view: TicView;
   /** The run going on now, as the screen follows it. */
@@ -47,7 +51,7 @@ export interface TicPanelProps {
 }
 
 /** Tasks, routines, memory and settings for one Tic. A dialog: a centred one on a wide screen, a sheet on a phone. */
-export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow }: TicPanelProps) {
+export function TicPanel({ tab, onTab, onWrite, onClose, view, working, live, act, onNewTic, mac, onExport, onShowHow }: TicPanelProps) {
   const tic = view.tic;
   const open = view.tasks.filter((task) => task.status !== 'done').length;
   return (
@@ -65,6 +69,7 @@ export function TicPanel({ tab, onTab, onClose, view, working, live, act, onNewT
         {tab === 'tasks' && <TasksPanel tic={tic} tasks={view.tasks} live={live} act={act} />}
         {tab === 'jobs' && <JobsPanel tic={tic} jobs={view.jobs} live={live} act={act} />}
         {tab === 'routines' && <RoutinesPanel tic={tic} routines={view.routines} watches={view.watches} history={view.history} channels={view.channels} research={view.settings.research ?? null} briefPreferences={view.briefPreferences} live={live} act={act} />}
+        {tab === 'agents' && <AgentsPanel ticId={tic.id} agents={view.agents} connections={view.connections} live={live} act={act} onWrite={(text) => onWrite?.(text)} />}
         {tab === 'memory' && <MemoryPanel tic={tic} memory={view.memory} live={live} act={act} onExport={onExport} />}
         {tab === 'skills' && <SkillsPanel tic={tic} skills={view.skills} live={live} act={act} onShowHow={onShowHow} />}
         {tab === 'usage' && <UsagePanel usage={view.usage} />}

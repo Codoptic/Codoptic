@@ -4,6 +4,7 @@
  */
 import { appendFile, mkdir, readFile, rm } from 'node:fs/promises';
 import { createHash, randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { writeFileAtomic } from '@/lib/code-space/runtime/atomicWrite';
@@ -66,6 +67,21 @@ export function firstTic(): Promise<TicProfile> {
   });
 }
 
+/** Sets or clears the agent on a Tic. Clearing is explicit: saveTic keeps an agent it is not given. */
+export function setTicAgent(id: string, agent: TicProfile['agent'] | null): Promise<TicProfile> {
+  return inTurn(profilesFile(), async () => {
+    const tics = await listTics();
+    const found = tics.find((other) => other.id === id);
+    if (!found) throw new Error('Unknown Tic.');
+    const saved: TicProfile = { ...found };
+    delete saved.agent;
+    if (agent) saved.agent = agent;
+    await writeJson(profilesFile(), tics.map((other) => (other.id === id ? saved : other)));
+    changed();
+    return saved;
+  });
+}
+
 export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: string }): Promise<TicProfile> {
   return inTurn(profilesFile(), async () => {
     const tics = await listTics();
@@ -73,7 +89,9 @@ export function saveTic(tic: Omit<TicProfile, 'id' | 'createdAt'> & { id?: strin
     if (!name) throw new Error('A Tic needs a name.');
     if (tics.some((other) => other.id !== tic.id && other.name.toLowerCase() === name.toLowerCase())) throw new Error(`There is already a Tic called ${name}.`);
     const found = tics.find((other) => other.id === tic.id);
-    const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000) };
+    const agent = tic.agent ?? found?.agent;
+    const temporary = tic.temporary ?? found?.temporary;
+    const saved: TicProfile = { id: found?.id ?? newId('tic'), createdAt: found?.createdAt ?? Date.now(), name, colour: tic.colour, about: tic.about.slice(0, 4_000), ...(agent ? { agent } : {}), ...(temporary ? { temporary: true } : {}) };
     await writeJson(profilesFile(), found ? tics.map((other) => (other.id === saved.id ? saved : other)) : [...tics, saved]);
     changed();
     return saved;
@@ -164,7 +182,8 @@ export async function markMadeFile(id: string, file: string, mark: { private: bo
   const hash = await digestOf(file);
   if (!hash) return;
   await updateState(id, (state) => {
-    const kept = new Map(Object.entries(state.madeFiles ?? {}));
+    // Entries whose file is gone are dropped, and the newest MADE_FILES_MAX are kept, so the record never grows for ever.
+    const kept = new Map(Object.entries(state.madeFiles ?? {}).filter(([name]) => existsSync(name)));
     kept.delete(file);
     kept.set(file, { private: mark.private === true, hash });
     state.madeFiles = Object.fromEntries([...kept].slice(-MADE_FILES_MAX));

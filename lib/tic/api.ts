@@ -1,6 +1,11 @@
 /** Everything the Mac page and the phone can ask of Tic, checked in one place. */
 import { z } from 'zod';
 import { TimingSchema } from '@/lib/code-space/runtime/schedules/timing';
+import { importAgentFile, restoreAgentVersion, setAgentPaused, takeBackAgreement, dropAgent } from './agents/agentActions';
+import { saveConnectionToken } from './connectors/remoteServer';
+import { removeConnection, testConnection } from './connectors/connections';
+import { defaultConnectDeps } from './tools/connectServer';
+import { defaultTokenStore } from '@/lib/code-space/runtime/mcp/oauth';
 import { clearBriefPreferences, createRoutine, removeRoutine, runRoutineNow, setRoutineChannel, setRoutineEnabled } from './routines';
 import { addPolicy, answer, changeSettings, confirmMemory, draftHowTo, draftRecordedHowTo, editMemory, finishTask, forgetMemory, rateTic, redirect, removePolicy, removeRule, removeTask, runRoutine, say, startFresh, stop, ticConversation, ticExport, ticView, unqueue } from './service';
 import { RULE_KINDS } from './policy';
@@ -67,6 +72,15 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   z.object({ do: z.literal('routine.enable'), tic: id, id, enabled: z.boolean() }).strict(),
   z.object({ do: z.literal('routine.remove'), tic: id, id }).strict(),
   z.object({ do: z.literal('routine.run'), tic: id, id }).strict(),
+  z.object({ do: z.literal('agent.pause'), tic: id, paused: z.boolean() }).strict(),
+  z.object({ do: z.literal('agent.takeBack'), tic: id }).strict(),
+  z.object({ do: z.literal('agent.import'), tic: id, text: z.string().min(1).max(64_000), acknowledged: z.boolean() }).strict(),
+  z.object({ do: z.literal('agent.remove'), tic: id }).strict(),
+  // Connections belong to the person, not to one Tic. `tic` is the Tic whose screen sent it, and is not used.
+  z.object({ do: z.literal('connection.token'), tic: id, name: z.string().min(1).max(40), token: z.string().min(1).max(4096) }).strict(),
+  z.object({ do: z.literal('connection.test'), tic: id, name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('connection.remove'), tic: id, name: z.string().min(1).max(40) }).strict(),
+  z.object({ do: z.literal('agent.restore'), tic: id, version: z.number().int().min(1).max(100_000) }).strict(),
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
@@ -85,7 +99,7 @@ export const TicActionSchema = z.discriminatedUnion('do', [
 
 export type TicAction = z.infer<typeof TicActionSchema>;
 export type TicReply =
-  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string }
+  | { ok: true; tic?: string; queued?: boolean; returned?: string[]; draft?: SkillDraftView; recording?: RecordingView | null; note?: string; text?: string }
   | { ok: false; error: string; code?: string; tabs?: SharedTab[] };
 
 /** A drafted how-to on its way to the screen: the words to check, and the flags that Keep will carry. */
@@ -152,6 +166,31 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.enable': await setRoutineEnabled(action.tic, action.id, action.enabled); return { ok: true };
       case 'routine.remove': await removeRoutine(action.tic, action.id); return { ok: true };
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
+      case 'agent.pause': await setAgentPaused(action.tic, action.paused); return { ok: true };
+      case 'agent.takeBack': await takeBackAgreement(action.tic); return { ok: true };
+      case 'agent.import': {
+        const imported = await importAgentFile(action.text, action.acknowledged);
+        return imported.ok ? { ok: true } : { ok: false, error: imported.reason };
+      }
+      case 'agent.remove': await dropAgent(action.tic); return { ok: true };
+      case 'connection.token': {
+        // The person’s own save: the changed definition is approved and checked in this action, not later.
+        const deps = defaultConnectDeps();
+        const saved = await saveConnectionToken(deps.file, action.name, action.token, defaultTokenStore(), { approve: (name, fingerprint) => deps.approve(deps.root, name, fingerprint), check: (spec) => deps.check(spec, deps.root) });
+        return saved.ok ? { ok: true, text: `It can use: ${(saved.tools ?? []).join(', ')}.` } : { ok: false, error: saved.reason };
+      }
+      case 'connection.test': {
+        const tested = await testConnection(action.name);
+        return tested.ok ? { ok: true, text: `It can use: ${tested.tools.join(', ')}.` } : { ok: false, error: tested.reason };
+      }
+      case 'connection.remove': {
+        await removeConnection(action.name).catch(() => undefined);
+        return { ok: true };
+      }
+      case 'agent.restore': {
+        const restored = await restoreAgentVersion(action.tic, action.version);
+        return restored.ok ? { ok: true } : { ok: false, error: restored.reason };
+      }
       case 'brief.preferences.clear': await clearBriefPreferences(action.tic, action.id); return { ok: true };
       case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
       case 'skill.draft': {

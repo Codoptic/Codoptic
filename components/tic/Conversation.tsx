@@ -12,6 +12,8 @@ import type { ChoiceEntry, LiveTurn, Queued } from './liveTypes';
 import { Starters } from './Starters';
 import { ThreadItems, type ThreadActions } from './Thread';
 import type { TicSettings } from '@/lib/tic/types';
+import { PictureProgress } from '@/components/media/PictureProgress';
+import type { JobView } from '@/lib/media/jobView';
 
 /** What the person sees above the box: who decides what. Shown on every Tic, so it is never a surprise. */
 export const TRUST_LINE = 'Tic asks before it acts. Private mail and messages are read only on this Mac.';
@@ -28,6 +30,9 @@ export interface ConversationProps {
   pending: PendingMessage[];
   queued: Queued[];
   live: LiveTurn | null;
+  /** Change it and Use it on a picture line: the picture goes to the message box. */
+  onPictureChange?: (job: JobView, file: File) => void;
+  onPictureUse?: (job: JobView, file: File) => void;
   busy: boolean;
   /** No progress for a while: say so and offer Stop. */
   slow: boolean;
@@ -163,6 +168,11 @@ export function Conversation(props: ConversationProps) {
                 <LiveReply name={name} live={live} state={face.state} colour={face.colour} look={face.look} />
               </li>
             )}
+            {live?.jobs?.map((jobId) => (
+              <li key={jobId} className="max-w-[86%]">
+                <PictureProgress jobId={jobId} onChangeIt={props.onPictureChange} onUse={props.onPictureUse} />
+              </li>
+            ))}
             {queued.map((item) => (
               <li key={item.id} className="flex flex-col items-end">
                 <div className="max-w-[86%] break-words rounded-2xl rounded-br-md border border-dashed border-accent/60 px-4 py-2.5 text-[16px] leading-6 text-ink-100 [&_p]:whitespace-pre-wrap">
