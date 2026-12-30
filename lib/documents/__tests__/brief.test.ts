@@ -5,6 +5,7 @@ import path from 'node:path';
 import unzipper from 'unzipper';
 import { createDocument } from '../index';
 import type { DocumentModel } from '../model';
+import { themeFor } from '../themes';
 
 const brief: DocumentModel = { kind: 'report', form: 'brief', title: 'Garden brief', theme: 'editorial', pages: [{ title: 'The case in one page', blocks: [
   { type: 'text', text: 'A shared garden pays for itself in its second year.' },
@@ -47,6 +48,29 @@ describe('one-page brief', () => {
     expect(layout.match(/<w:tc>/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     expect(layout).toContain('Forty households are waiting');
     expect(layout).toContain('$12,400');
+  }, 120_000);
+
+  it('fills the page when there is no table or chart: the detail rows reach the foot, not two thirds down', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'brief-'));
+    const words = { ...brief, pages: [{ title: 'The case in one page', blocks: [
+      { type: 'text', text: 'A shared garden pays for itself in its second year.' },
+      { type: 'stat', value: '$12,400', label: 'Total first year' },
+      { type: 'bullets', items: ['Forty households are waiting', 'The grant closes in March'] },
+      { type: 'heading', text: 'Why now', level: 2 },
+      { type: 'text', text: 'Invented words for the brief.' },
+    ] }] };
+    const r = await createDocument(words, dir, 'brief-fill');
+    expect(r.ok).toBe(true);
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'word/document.xml')!.buffer()).toString('utf8');
+    // The page's usable height in twips: A4 less the top and bottom margins of the theme.
+    const usable = (11.69 - 2 * themeFor(brief.theme).margin) * 1440;
+    const minimums = [...xml.matchAll(/<w:trHeight[^>]*\/>/g)]
+      .map((m) => m[0])
+      .filter((tag) => tag.includes('w:hRule="atLeast"'))
+      .map((tag) => Number(/w:val="(\d+)"/.exec(tag)![1]));
+    // The title and lead are not minimums, so the detail rows must reserve most of the rest; the drawn page is checked in the trials.
+    expect(minimums.reduce((sum, h) => sum + h, 0)).toBeGreaterThanOrEqual(usable * 0.6);
   }, 120_000);
 
   it('fills the page: the columns have a minimum height and the notes sit in a band at the foot', async () => {

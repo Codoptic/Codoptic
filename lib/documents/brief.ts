@@ -75,13 +75,16 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
   const topHeight = 3.3;
   const bandHeight = notes ? 1.1 : 0;
   // The columns take their height; a full-width row holds any table, and it fills what is left above the band.
-  const columnsHeight = Math.max(2.4, (usable - topHeight - bandHeight) * 0.45);
-  const wideHeight = Math.max(1.5, usable - topHeight - bandHeight - columnsHeight - 0.2);
+  // Without a table or chart the columns take all the height left; with one, they share it with the wide row.
+  const bodyHeight = usable - topHeight - bandHeight - 0.2;
+  const columnsHeight = Math.max(2.4, parts.wide.length ? bodyHeight * 0.45 : bodyHeight);
+  const wideHeight = Math.max(1.5, bodyHeight - columnsHeight);
   const rows: TableRow[] = [];
   if (parts.facts.length) {
     rows.push(new TableRow({ children: [new TableCell({ columnSpan: 2, width: { size: 100, type: WidthType.PERCENTAGE }, margins: { top: 0, bottom: 240, left: 0, right: 0 }, children: [factRow(parts.facts, theme)] })] }));
   }
   rows.push(new TableRow({
+    height: { value: Math.round(columnsHeight * TWIPS), rule: HeightRule.ATLEAST },
     children: [column(parts.left, theme, pictures, 56), column(page?.aside ?? [], theme, pictures, 44)],
   }));
   if (parts.wide.length) {
@@ -92,7 +95,7 @@ export async function writeBrief(doc: DocumentModel, pictures: Map<string, Pictu
     }));
   }
   if (notes) {
-    rows.push(new TableRow({ children: [new TableCell({
+    rows.push(new TableRow({ height: { value: Math.round(bandHeight * TWIPS), rule: HeightRule.ATLEAST }, children: [new TableCell({
       columnSpan: 2,
       width: { size: 100, type: WidthType.PERCENTAGE },
       shading: { type: ShadingType.CLEAR, color: 'auto', fill: hex(theme.colors.surface) },
