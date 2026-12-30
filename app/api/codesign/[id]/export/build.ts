@@ -7,7 +7,7 @@ import { exportBoardImage } from '@/lib/codesign/export/raster';
 import { exportPptx } from '@/lib/codesign/export/pptx';
 import { readAsset } from '@/lib/codesign/store';
 import type { Design } from '@/lib/codesign/types';
-import { countWord, exportFileName, exportNotes, formatById, type ExportFormatId } from '@/components/codesign/export/formats';
+import { countWord, exportFileName, exportNotes, formatById, sizeGroups, sizeSplitNote, type ExportFormatId } from '@/components/codesign/export/formats';
 
 export interface BuiltExport {
   bytes: Buffer;
@@ -41,6 +41,17 @@ function uniqueNames(names: string[]): string[] {
   });
 }
 
+/**
+ * A web page opened on a phone: it needs a viewport tag or the phone lays it out at desktop width, each board takes the phone
+ * width on a narrow screen (the design's own boards are not changed; only the written page), and each element gets a real id
+ * next to its data-cid so an in-page link such as #menu can reach it.
+ */
+export function fitToPhone(html: string): string {
+  const rule = '<style>@media (max-width: 800px){section[data-board],section[data-board] > :first-child{width:100%!important;max-width:100%!important}}</style>';
+  const withIds = html.replace(/data-cid="([A-Za-z0-9_-]{1,64})"/g, (match, id: string) => `id="${id}" ${match}`);
+  return withIds.replace('</head>', `<meta name="viewport" content="width=device-width, initial-scale=1">${rule}</head>`);
+}
+
 export interface BuildInput {
   design: Design;
   format: ExportFormatId;
@@ -56,15 +67,30 @@ export async function buildExport({ design, format, boardIds, assets, browser }:
   const single = boardIds.length === 1;
 
   if (format === 'html') {
-    return { bytes: Buffer.from(designHtml(design, boardIds, { assets, title: design.title }), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [] };
+    return { bytes: Buffer.from(fitToPhone(designHtml(design, boardIds, { assets, title: design.title })), 'utf8'), filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [] };
   }
 
   if (format === 'pptx') {
-    const { bytes, report } = await exportPptx(design, boardIds, { assets, browser });
-    // PowerPoint keeps one slide size for the whole file, so boards of different sizes cannot each keep theirs.
-    const sizes = new Set(boardIds.map((id) => { const b = design.boards.find((x) => x.id === id)!; return `${b.w}x${b.h}`; }));
-    const sizeNote = sizes.size > 1 ? ['The boards are different sizes, but PowerPoint uses one slide size for the whole file, so some slides may be cropped or have space around them.'] : [];
-    return { bytes, filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: [...sizeNote, ...exportNotes(report)] };
+    // PowerPoint keeps one slide size for the whole file, so boards of different sizes each get their own file in one ZIP.
+    // The person is told before exporting (see the export menu); this only makes the file.
+    const groups = sizeGroups(design.boards, boardIds);
+    if (groups.length <= 1) {
+      const { bytes, report } = await exportPptx(design, boardIds, { assets, browser });
+      return { bytes, filename: exportFileName(design.title, spec.extension), mime: spec.mime, notes: exportNotes(report) };
+    }
+    const files: Array<{ name: string; bytes: Buffer; notes: string[] }> = [];
+    for (const group of groups) {
+      const { bytes, report } = await exportPptx(design, group, { assets, browser });
+      files.push({ name: '', bytes, notes: exportNotes(report) });
+    }
+    const names = uniqueNames(groups.map((group) => exportFileName(design.title, 'pptx', group.map(boardName).filter(Boolean).join(', '))));
+    const zip = makeZip(files.map((f, i) => ({ name: names[i]!, bytes: f.bytes })));
+    return {
+      bytes: zip,
+      filename: exportFileName(design.title, 'zip'),
+      mime: 'application/zip',
+      notes: [sizeSplitNote('pptx', groups.length)!, ...files.flatMap((f) => f.notes)],
+    };
   }
 
   if (format === 'pdf') {

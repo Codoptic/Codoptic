@@ -129,7 +129,9 @@ describe('the export route: files', () => {
     const before = (await readDesign(made.id))!;
     await applyChange(made.id, { base: before.revision, by: 'person', ops: [{ op: 'board.add', board: { id: 'wide2', name: 'Wide', page: before.pages[0]!.id, kind: 'screen', x: 600, y: 0, w: 900, h: 500, root: { id: 'wide2-root', tag: 'div', style: {}, children: [] } } as never }], requestId: 'seed-mixed-deck' });
     const res = await post(made.id, { format: 'pptx' });
-    expect(notesOf(res)[0]).toMatch(/^The boards are different sizes, but PowerPoint uses one slide size/);
+    // One PowerPoint per size, inside one ZIP, and the note says so before the file is read.
+    expect(res.headers.get('content-type')).toContain('application/zip');
+    expect(notesOf(res)[0]).toMatch(/^These boards are in Two sizes\. PowerPoint keeps one slide size per file/);
   }, 120_000);
 
   it('makes a web page with no script and no outside address', async () => {
