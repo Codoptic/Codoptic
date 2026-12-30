@@ -39,9 +39,10 @@ describe('insertPoint', () => {
     expect(insertPoint({ w: 400, h: 300 }, { x: 400, y: 300 }, { w: 160, h: 100 })).toEqual({ x: 240, y: 200 });
   });
 
-  it('stays put when nothing starts at the spot, and steps down and right past elements that do', () => {
-    expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0 }])).toEqual({ x: 100, y: 100 });
-    expect(freeSpot({ x: 100, y: 100 }, [{ x: 100, y: 100 }])).toEqual({ x: 124, y: 124 });
-    expect(freeSpot({ x: 100, y: 100 }, [{ x: 100, y: 100 }, { x: 124, y: 124 }])).toEqual({ x: 148, y: 148 });
+  it('stays put when the new element would cover nothing, and steps down and right past what it would cover', () => {
+    const size = { w: 50, h: 50 };
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 0, y: 0, w: 50, h: 50 }], size)).toEqual({ x: 100, y: 100 });
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 90, y: 90, w: 50, h: 50 }], size)).toEqual({ x: 148, y: 148 });
+    expect(freeSpot({ x: 100, y: 100 }, [{ x: 90, y: 90, w: 50, h: 50 }, { x: 148, y: 148, w: 10, h: 10 }], size)).toEqual({ x: 172, y: 172 });
   });
 });

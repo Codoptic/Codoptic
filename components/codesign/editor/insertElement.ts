@@ -55,12 +55,13 @@ export function insertPoint(board: { w: number; h: number }, centre: { x: number
 }
 
 /**
- * A spot for a new element: `at`, or the next spot down and to the right while an element already starts there, so a new
- * element never lands exactly on the last one. Gives up after a dozen steps.
+ * A spot for a new element of `size`: `at`, or the next spot down and to the right while it would cover an element already on
+ * the board, so a new element never lands on the last one. Gives up after a dozen steps.
  */
-export function freeSpot(at: { x: number; y: number }, taken: Array<{ x: number; y: number }>, step = 24): { x: number; y: number } {
+export function freeSpot(at: { x: number; y: number }, taken: Array<{ x: number; y: number; w: number; h: number }>, size: { w: number; h: number }, step = 24): { x: number; y: number } {
+  const covers = (p: { x: number; y: number }) => taken.some((t) => p.x < t.x + t.w && t.x < p.x + size.w && p.y < t.y + t.h && t.y < p.y + size.h);
   let p = at;
-  for (let i = 0; i < 12 && taken.some((t) => Math.abs(t.x - p.x) < 8 && Math.abs(t.y - p.y) < 8); i += 1) {
+  for (let i = 0; i < 12 && covers(p); i += 1) {
     p = { x: p.x + step, y: p.y + step };
   }
   return p;

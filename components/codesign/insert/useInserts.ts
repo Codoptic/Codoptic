@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
-import type { Design, DesignElement, DesignOp } from '@/lib/codesign/types';
+import type { Board, Design, DesignElement, DesignOp } from '@/lib/codesign/types';
 import { newRequestId } from '../client/planChange';
 import { freeSpot, insertPoint } from '../editor/insertElement';
 import { iconElement } from './icons';
@@ -22,6 +22,11 @@ export interface InsertContext {
   select: (board: string, id: string) => void;
   /** Applies a change to the design, as one History step. */
   act: (ops: DesignOp[], label: string) => void;
+}
+
+/** The boxes of the elements on a board, from their left and top and the size they were given. */
+function takenBoxes(board: Board): Array<{ x: number; y: number; w: number; h: number }> {
+  return board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0, w: parseFloat(ch.style.width ?? '') || 0, h: parseFloat(ch.style.height ?? '') || 0 }] : []));
 }
 
 /**
@@ -57,7 +62,7 @@ export function useInserts(ctx: InsertContext) {
     }
     const size = pictureSize(await naturalSize(file), board.w);
     const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
-    const spot = freeSpot(first, board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0 }] : [])));
+    const spot = freeSpot(first, takenBoxes(board), size);
     const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
     const assetId = newAssetId();
     const id = newRequestId().slice(0, 12);
@@ -91,8 +96,7 @@ export function useInserts(ctx: InsertContext) {
     }
     const first = insertPoint(board, { x: centre.x - board.x, y: centre.y - board.y }, size);
     // Where the elements of the board already start, so the new one steps aside rather than covering the last.
-    const taken = board.root.children.flatMap((ch) => ('tag' in ch ? [{ x: parseFloat(ch.style.left ?? '') || 0, y: parseFloat(ch.style.top ?? '') || 0 }] : []));
-    const spot = freeSpot(first, taken);
+    const spot = freeSpot(first, takenBoxes(board), size);
     const at = { x: Math.min(spot.x, Math.max(0, board.w - size.w)), y: Math.min(spot.y, Math.max(0, board.h - size.h)) };
     const id = newRequestId().slice(0, 12);
     c.act([{ op: 'insert', board: board.id, at: { parent: board.root.id, index: board.root.children.length }, element: build(id, at) }], `Added ${label}`);
