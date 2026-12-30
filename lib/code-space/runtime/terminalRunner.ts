@@ -184,6 +184,15 @@ export class TerminalRunner {
     }
 
     if (options.tempDir) await mkdir(options.tempDir, { recursive: true, mode: 0o700 }).catch(() => undefined);
+    // A stop that came while the folder was being made: the abort listener is not attached yet, so nothing would stop the command.
+    if (signal?.aborted) {
+      return {
+        command: displayCommand,
+        status: 'skipped',
+        output: 'Command skipped because the run was cancelled.',
+        durationMs: Date.now() - startedAt,
+      };
+    }
     const cwd = resolveCommandCwd(root, command.cwd, options.extraDirs);
     if (!cwd) {
       return {
