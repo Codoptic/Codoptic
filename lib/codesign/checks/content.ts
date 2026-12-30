@@ -3,9 +3,9 @@ import type { Finding } from '../types';
 import { advice, fault, label, directTextOf, type Ctx } from './context';
 import { parseColour, resolveColour, toHex } from './colour';
 
-const LOREM = /lorem ipsum|click to add|your text here|\blorem\b/i;
+const LOREM = /lorem ipsum|click to add|your text here|\blorem\b|\b(?:photo|image|picture|logo|video) here\b|\binsert [a-z ]+ here\b/i;
 /** A bracketed marker, a template tag or a made-up percentage. None of these may reach a board: a missing fact is left out or sampled. */
-export const MARKER = /\[[^\]]*PLACEHOLDER[^\]]*\]|\{\{[^}]*\}\}|\bXX%|\[(?:TBC|TBD|INSERT)[^\]]*\]/i;
+export const MARKER = /\[[^\]\n]{2,}\]|\{\{[^}]*\}\}|\bXX%/i;
 /** The text of a change or a board that carries a marker, or null when it is clean. Used to refuse writes. */
 export function markerIn(text: string): string | null {
   if (LOREM.test(text)) return text.match(LOREM)![0];
