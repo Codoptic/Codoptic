@@ -61,6 +61,8 @@ export interface GoalDeps {
   sleep(ms: number, signal: AbortSignal): Promise<void>;
   turn(prompt: string, signal: AbortSignal): Promise<TurnResult | null>;
   judge(input: { condition: string; summary: string; evidence: string; checklist?: string[]; private?: boolean }, signal: AbortSignal): Promise<GoalVerdict | null>;
+  /** The facts the files give for the finish line, worked out by code (goalFacts.ts). A failed fact is never met. */
+  facts?(signal: AbortSignal): Promise<{ ok: boolean; problems: string[]; quotes: string[] }>;
   /** The person's next message in the chat, or null when the goal is stopped first. */
   waitForAnswer(signal: AbortSignal): Promise<string | null>;
   waiting?(question: string): void | Promise<void>;
@@ -203,17 +205,24 @@ export async function runGoal(start: GoalState, deps: GoalDeps, signal: AbortSig
       continue;
     }
 
-    // A rate limit on the check waits and asks again; the turn just taken is not spent twice.
+    // The facts the files give come first: a claim they contradict is not met, and the model is not asked about it.
+    const fact = deps.facts ? await deps.facts(signal) : null;
     let verdict: GoalVerdict | null = null;
-    for (;;) {
-      try {
-        verdict = await deps.judge({ condition: state.condition, summary: result.text, evidence: result.evidence, checklist: state.checklist, private: result.private }, signal);
-        break;
-      } catch (error) {
-        if (signal.aborted) return end('stopped');
-        if (isOutage(error)) { await waitOut(); continue; }
-        if (isNoLocalModel(error)) { await modelWait(); continue; }
-        return end('failed', reasonOf(error));
+    if (fact && !fact.ok) {
+      verdict = { met: false, reason: fact.problems.join(' ') };
+    } else {
+      // A rate limit on the check waits and asks again; the turn just taken is not spent twice.
+      for (;;) {
+        try {
+          const evidence = fact ? [result.evidence, ...fact.quotes].filter(Boolean).join('\n') : result.evidence;
+          verdict = await deps.judge({ condition: state.condition, summary: result.text, evidence, checklist: state.checklist, private: result.private }, signal);
+          break;
+        } catch (error) {
+          if (signal.aborted) return end('stopped');
+          if (isOutage(error)) { await waitOut(); continue; }
+          if (isNoLocalModel(error)) { await modelWait(); continue; }
+          return end('failed', reasonOf(error));
+        }
       }
     }
     await modelBack();

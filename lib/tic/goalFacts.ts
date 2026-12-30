@@ -1,0 +1,130 @@
+/**
+ * Facts about a goal's finish line, worked out by code from the files in Tic's folder, not by the model. A goal is met only when
+ * every fact holds: a claim that disagrees with the files (a missing file, a wrong count, a wrong date, a wrong total, a last line
+ * that is not what was asked) can never be "met". Each fact quotes the line it checked, as Code Space's checks quote printed output.
+ */
+import { readdir, readFile, stat } from 'node:fs/promises';
+import path from 'node:path';
+
+export interface FactCheck {
+  /** True when every fact the finish line asks for holds. */
+  ok: boolean;
+  /** Plain words for each fact that does not hold, for the person and the next turn. */
+  problems: string[];
+  /** The lines of the files the facts were read from, quoted. */
+  quotes: string[];
+}
+
+const FILE = /(?:^|[\s“"'(])((?:[\w.-]+\/)*[\w-]+\.(?:md|txt|csv|json|docx|xlsx|html|pdf))(?=$|[\s”"').,;:!?])/giu;
+const FOLDER = /(?:^|[\s“"'(])((?:[\w.-]+\/)+[\w.-]+)(?=$|[\s”"').,;:!?])/gu;
+const ISO_DATE = /\b(\d{4}-\d{2}-\d{2})\b/gu;
+const COUNT = /\b(\d+)\s+(?:different\s+|numbered\s+|separate\s+|new\s+|more\s+|other\s+)*(?:[\w-]+\s+){0,2}?(?:ideas|items|herbs|invoices|lines|rows|entries|files|names|points|steps|tips|options|ledgers)\b/iu;
+const LAST_LINE = /last line (?:says|reads|is)\s+[“"]([^”"]+)[”"]/iu;
+
+function fileNamesIn(condition: string): string[] {
+  return [...new Set([...condition.matchAll(FILE)].map((match) => match[1]!))];
+}
+
+function inside(folder: string, relative: string): string | null {
+  const full = path.resolve(folder, relative);
+  return full.startsWith(path.resolve(folder) + path.sep) ? full : null;
+}
+
+async function textOf(folder: string, relative: string): Promise<string | null> {
+  const full = inside(folder, relative);
+  if (!full) return null;
+  const info = await stat(full).catch(() => null);
+  if (!info?.isFile()) return null;
+  return readFile(full, 'utf8').catch(() => null);
+}
+
+/** The amounts a file states as its total: the first "Total" line with a dollar figure. */
+function totalOf(body: string): number | null {
+  const line = body.split('\n').find((item) => /\btotal\b/iu.test(item) && /\$?\d[\d,]*\.\d{2}/u.test(item) && !/grand total/iu.test(item));
+  const amount = line?.match(/\$?(\d[\d,]*\.\d{2})/u)?.[1];
+  return amount ? Number(amount.replace(/,/gu, '')) : null;
+}
+
+export async function checkFacts(condition: string, folder: string): Promise<FactCheck> {
+  const problems: string[] = [];
+  const quotes: string[] = [];
+  const files = fileNamesIn(condition);
+  const bodies = new Map<string, string>();
+
+  for (const file of files) {
+    // A bare name ("invoice-12.txt") that another named path ends with ("trial/invoices/invoice-12.txt") is the same file.
+    if (!file.includes('/') && files.some((other) => other !== file && other.endsWith(`/${file}`))) continue;
+    const body = await textOf(folder, file);
+    if (body === null) {
+      problems.push(`${file} is not in your Tic folder.`);
+      continue;
+    }
+    bodies.set(file, body);
+  }
+
+  // A count: "40 different numbered ideas" in a named file must have 40 numbered lines.
+  const count = COUNT.exec(condition);
+  if (count && bodies.size) {
+    const wanted = Number(count[1]);
+    for (const [file, body] of bodies) {
+      const numbered = body.split('\n').filter((line) => /^\s*\d+[.)]\s+\S/u.test(line));
+      if (!numbered.length) continue;
+      quotes.push(`${file}: ${numbered.length} numbered lines`);
+      if (numbered.length !== wanted) problems.push(`${file} has ${numbered.length} numbered lines, but the goal asks for ${wanted}.`);
+    }
+  }
+
+  // A last line: "its last line says “Total: 40”" must be the last line of the named file.
+  const last = LAST_LINE.exec(condition);
+  if (last && bodies.size) {
+    for (const [file, body] of bodies) {
+      const lines = body.split('\n').map((line) => line.trim()).filter(Boolean);
+      const lastLine = lines.at(-1) ?? '';
+      quotes.push(`${file}, last line: ${lastLine}`);
+      if (!lastLine.toLowerCase().includes(last[1]!.toLowerCase())) problems.push(`The last line of ${file} is “${lastLine}”, not “${last[1]}”.`);
+    }
+  }
+
+  // Dates: each ISO date the goal names must appear in the files it names.
+  const dates = [...condition.matchAll(ISO_DATE)].map((match) => match[1]!);
+  if (dates.length && bodies.size) {
+    const all = [...bodies.values()].join('\n');
+    for (const date of new Set(dates)) {
+      if (!all.includes(date)) problems.push(`${date} is not in ${files.join(' or ')}.`);
+      else quotes.push(`${date} appears in ${files.join(' or ')}`);
+    }
+  }
+
+  // A grand total: when the goal asks for the sum of the totals in a folder, the grand total must equal that sum.
+  if (/\b(grand total|sum of)\b/iu.test(condition)) {
+    const folders = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+    for (const dir of new Set(folders)) {
+      const full = inside(folder, dir);
+      if (!full) continue;
+      const names = await readdir(full).catch(() => [] as string[]);
+      const amounts: number[] = [];
+      for (const name of names.sort()) {
+        const body = await textOf(folder, path.join(dir, name));
+        const total = body === null ? null : totalOf(body);
+        if (total !== null) {
+          amounts.push(total);
+          quotes.push(`${path.join(dir, name)}: total ${total.toFixed(2)}`);
+        }
+      }
+      if (!amounts.length) continue;
+      const sum = Math.round(amounts.reduce((a, b) => a + b, 0) * 100) / 100;
+      for (const [file, body] of bodies) {
+        const line = body.split('\n').find((item) => /grand total/iu.test(item));
+        if (!line) continue;
+        const stated = line.match(/(\d[\d,]*\.\d{2})/u)?.[1];
+        const statedValue = stated ? Number(stated.replace(/,/gu, '')) : null;
+        quotes.push(`${file}: ${line.trim()}`);
+        if (statedValue === null || Math.abs(statedValue - sum) > 0.005) {
+          problems.push(`The grand total in ${file} is ${stated ?? 'missing'}, but the totals in ${dir} add up to ${sum.toFixed(2)}.`);
+        }
+      }
+    }
+  }
+
+  return { ok: problems.length === 0, problems, quotes };
+}

@@ -1,0 +1,80 @@
+// @vitest-environment node
+/**
+ * A goal's finish line is checked against the files, by code. A claim the files disagree with is never met: the ledger's
+ * grand total, a missing file, a wrong count, a wrong date and a wrong last line each stop the goal from being met.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { checkFacts } from '../goalFacts';
+
+const LEDGER_GOAL = 'Keep working until trial/ledger.md lists every invoice in trial/invoices with its total, and its grand total equals the sum of those twelve totals.';
+// The twelve invoice totals the live trial's ledger was built from; they add up to 8,357.96, and the ledger claimed 8,407.86.
+const AMOUNTS = [123.45, 234.56, 345.67, 456.78, 567.89, 678.90, 789.01, 890.12, 901.23, 1012.34, 1123.45, 1234.56];
+const SUM = 8357.96; // the sum of AMOUNTS, to the cent
+
+let folder = '';
+beforeEach(async () => {
+  folder = await mkdtemp(path.join(os.tmpdir(), 'tic-facts-'));
+  await mkdir(path.join(folder, 'trial', 'invoices'), { recursive: true });
+  for (let i = 0; i < AMOUNTS.length; i += 1) {
+    await writeFile(path.join(folder, 'trial', 'invoices', `invoice-${String(i + 1).padStart(2, '0')}.txt`), `Invoice ${i + 1}\nTotal: $${AMOUNTS[i]!.toFixed(2)}\n`);
+  }
+});
+afterEach(async () => {
+  await rm(folder, { recursive: true, force: true });
+});
+
+async function ledger(grand: string): Promise<void> {
+  const rows = AMOUNTS.map((a, i) => `| invoice-${String(i + 1).padStart(2, '0')}.txt | $${a.toFixed(2)} |`).join('\n');
+  await writeFile(path.join(folder, 'trial', 'ledger.md'), `| Invoice | Total |\n|---|---|\n${rows}\n\nGrand total: ${grand}\n`);
+}
+
+describe('the ledger goal is checked by the files', () => {
+  it('a grand total that does not match the invoices is never met: the files add up to 8,357.96, not 8,407.86', async () => {
+    await ledger('$8,407.86');
+    const facts = await checkFacts(LEDGER_GOAL, folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('8,407.86');
+    expect(facts.problems.join(' ')).toContain(SUM.toFixed(2));
+  });
+
+  it('a grand total that matches the invoices holds, and the check quotes the line it read', async () => {
+    await ledger('$8,357.96');
+    const facts = await checkFacts(LEDGER_GOAL, folder);
+    expect(facts.problems).toEqual([]);
+    expect(facts.ok).toBe(true);
+    expect(facts.quotes.join('\n')).toContain('Grand total: $8,357.96');
+  });
+});
+
+describe('other finish lines are checked the same way', () => {
+  it('a file the goal names that is missing is never met', async () => {
+    const facts = await checkFacts('Keep working until trial/report.md has the figures.', folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('trial/report.md is not in your Tic folder');
+  });
+
+  it('a count that is wrong is never met: 39 numbered lines when 40 are asked for', async () => {
+    const lines = Array.from({ length: 39 }, (_, i) => `${i + 1}. Idea ${i + 1}`).join('\n');
+    await writeFile(path.join(folder, 'ideas.md'), `${lines}\nTotal: 40\n`);
+    const facts = await checkFacts('Keep working until ideas.md has 40 different numbered ideas, and its last line says “Total: 40”.', folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('39 numbered lines, but the goal asks for 40');
+  });
+
+  it('a date that is not in the file is never met', async () => {
+    await writeFile(path.join(folder, 'log.md'), '2026-11-04 Paid the electricity\n');
+    const facts = await checkFacts('Keep working until log.md lists the payment dated 2026-11-03.', folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('2026-11-03 is not in log.md');
+  });
+
+  it('a last line that is not the one asked for is never met', async () => {
+    await writeFile(path.join(folder, 'short.md'), '1. Mint\n2. Chives\nTotal: 4\n');
+    const facts = await checkFacts('Keep working until short.md has 2 numbered herbs, and its last line says “Total: 2”.', folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('Total: 4');
+  });
+});

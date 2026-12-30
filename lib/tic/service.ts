@@ -38,6 +38,7 @@ import { isStopWords } from './channelWords';
 import { answerJobWords, jobWords } from './jobWords';
 import { jobViews, listJobs, recoverJobs, registerRestart, startJob, saveGoal, type Job, type TicJobView } from './jobs';
 import { DEFAULT_GOAL_HOURS, DEFAULT_GOAL_TURNS, extendGoal, goalBudgetsOf, goalName, goalOutcomeWords, goalSession, parseDecision, resumeGoalState, runGoal, waitForGoalAnswer, answerGoal, type GoalState } from './goal';
+import { checkFacts } from './goalFacts';
 import { judgeGoal } from '@/lib/code-space/runtime/goalJudge';
 import { setGoalExtender, setGoalStarter } from './jobWords';
 import { closeOpen } from './openMessages';
@@ -47,7 +48,7 @@ import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
 import { coreTools } from './tools/core';
 import { learnedChannel } from './learnedRoute';
-import { workTools } from './tools/work';
+import { ticFilesFolder, workTools } from './tools/work';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
@@ -952,6 +953,8 @@ export async function startGoal(ticId: string, condition: string, options: { res
           if ('refused' in choice) throw new NoLocalModel();
           return judgeGoal(choice.session, { condition: input.condition, request: input.condition, summary: input.summary, filesChanged: [], messages: [], evidence: input.evidence, checklist: input.checklist }, signal);
         },
+        // The files the finish line names are read by code at each check: a claim they contradict is never met.
+        facts: () => checkFacts(condition, ticFilesFolder()),
         waitForAnswer: (signal) => waitForGoalAnswer(ticId, signal),
         waiting: (question) => run.waiting(question),
         resumed: () => run.resumed(),
