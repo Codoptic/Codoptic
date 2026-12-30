@@ -28,4 +28,28 @@ describe('figures said in a paragraph', () => {
     };
     expect(checked(doc).findings.some((f) => f.check === 'figures-in-text')).toBe(false);
   });
+
+  it('flags a total said in the text that the table does not give', () => {
+    const doc = {
+      kind: 'report', title: 'Costs', theme: 'plain',
+      pages: [{ title: 'Costs', blocks: [
+        { type: 'text', text: 'The total estimated cost is $10,600.' },
+        { type: 'table', header: ['Item', 'Cost'], rows: [['Beds', '$7,200'], ['Tank', '$2,400'], ['Seed', '$1,500']] },
+      ] }],
+    };
+    const finding = checked(doc).findings.find((f) => f.check === 'figure-mismatch');
+    expect(finding?.detail).toMatch(/10,600/);
+    expect(finding?.detail).toMatch(/11,100/);
+  });
+
+  it('does not flag a total that the table gives', () => {
+    const doc = {
+      kind: 'report', title: 'Costs', theme: 'plain',
+      pages: [{ title: 'Costs', blocks: [
+        { type: 'text', text: 'The total estimated cost is $11,100.' },
+        { type: 'table', header: ['Item', 'Cost'], rows: [['Beds', '$7,200'], ['Tank', '$2,400'], ['Seed', '$1,500']] },
+      ] }],
+    };
+    expect(checked(doc).findings.some((f) => f.check === 'figure-mismatch')).toBe(false);
+  });
 });

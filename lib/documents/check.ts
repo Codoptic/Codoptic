@@ -8,7 +8,7 @@ import { pageBoxes, posterBoxes, boxProblems, SLIDE_H, SLIDE_W } from './layout'
 import { themeFor, type Theme } from './themes';
 
 export interface Finding {
-  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text';
+  check: 'contrast' | 'min-size' | 'overflow' | 'outside' | 'overlap' | 'placeholder' | 'empty-page' | 'formula' | 'chart-data' | 'empty-title' | 'title-claim' | 'repeated-title' | 'title-wrap' | 'figures-in-text' | 'figure-mismatch';
   where: string;
   detail: string;
 }
@@ -21,7 +21,7 @@ export interface CheckReport {
 }
 
 /** Findings that are reported to the agent to act on, but do not stop a file from being written. */
-export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap', 'figures-in-text'];
+export const NON_BLOCKING: Finding['check'][] = ['title-claim', 'repeated-title', 'title-wrap', 'figures-in-text', 'figure-mismatch'];
 
 const RISE = /\b(rises?|rising|rose|grew|grows?|growth|increases?|increasing)\b/i;
 const FALL = /\b(falls?|falling|fell|drops?|dropped|declines?|declining|decreases?|decreasing)\b/i;
@@ -135,6 +135,38 @@ function blockStrings(block: Block): string[] {
   }
 }
 
+/** A total said in a paragraph ("total ... $10,600") must be one the document's tables give: a row value or a column sum. */
+function figureMismatchFindings(doc: DocumentModel): Finding[] {
+  const tables: number[][] = [];
+  const sumList: number[] = [];
+  const texts: { where: string; text: string }[] = [];
+  (doc.pages ?? []).forEach((page, i) => {
+    for (const b of page.blocks as { type: string; text?: string; header?: string[]; rows?: (string | number)[][] }[]) {
+      if (b.type === 'table' && b.rows) {
+        const cols = (b.rows[0] ?? []).length;
+        const values = b.rows.map((r) => r.map((c) => Number(String(c).replace(/[$,%\s]/g, ''))));
+        tables.push(...Array.from({ length: cols }, (_, c) => values.map((r) => r[c]).filter((v) => Number.isFinite(v))));
+        const sums = Array.from({ length: cols }, (_, c) => values.reduce((sum, r) => sum + (Number.isFinite(r[c]) ? r[c] : 0), 0));
+        tables.push(sums.filter((x) => x > 0));
+        sumList.push(...sums.filter((x) => x > 0));
+      }
+      if (b.type === 'text' && typeof b.text === 'string') texts.push({ where: `page ${i + 1}`, text: b.text });
+    }
+  });
+  if (tables.length === 0) return [];
+  const known = new Set(tables.flat().map((v) => Math.round(v * 100)));
+  const out: Finding[] = [];
+  for (const { where, text } of texts) {
+    for (const m of text.matchAll(/total[^$\d]{0,40}\$?([\d,]+(?:\.\d+)?)/gi)) {
+      const value = Number(m[1]!.replace(/,/g, ''));
+      if (Number.isFinite(value) && value > 0 && !known.has(Math.round(value * 100))) {
+        out.push({ check: 'figure-mismatch', where, detail: `the text says the total is ${m[1]}, but the table column totals are ${[...new Set(sumList)].map((x) => x.toLocaleString('en-AU')).join(', ')}; check both agree` });
+      }
+    }
+  }
+  return out;
+}
+
 export function checkDocument(doc: DocumentModel): CheckReport {
   const theme = themeFor(doc.theme);
   const findings: Finding[] = [];
@@ -205,5 +237,6 @@ export function checkDocument(doc: DocumentModel): CheckReport {
       if (sizes.some((s) => s < theme.scale.min)) findings.push({ check: 'min-size', where, detail: `text under ${theme.scale.min} pt` });
     }
   });
+  findings.push(...figureMismatchFindings(doc));
   return { ok: findings.every((f) => NON_BLOCKING.includes(f.check)), findings, numbers };
 }
