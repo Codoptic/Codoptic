@@ -3,6 +3,7 @@ import type { SubagentResult, SubagentSpawnRequest } from '../subagentRunner';
 import type { Workflow, WorkflowStep } from './workflowFormat';
 import { isLimit, isRetryable, parseList, renderPrompt, reviewPrompt, verdictOf } from './workflowPrompt';
 import { limitFromError, type LimitSignal } from './workflowLimits';
+import { withKeptWork } from '../helperOutcome';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { mergeWorkBranches, type MergeDeps, type MergeEnd } from './workflowMerge';
 import { combineBranches, type BaseSource, type BaseStart } from './workflowBase';
@@ -411,7 +412,7 @@ export async function runWorkflow(options: WorkflowOptions): Promise<WorkflowOut
     if (writes) {
       const unsaved = !reply.branch && reply.success ? reply.unsaved : undefined;
       // A try that left its own earlier work as it was has nothing new to commit, so it names no branch. That work still counts.
-      if (own) reply = { ...reply, branch: reply.branch ?? own.branch, changedFiles: [...new Set([...own.files, ...(reply.changedFiles ?? [])])] };
+      if (own) reply = { ...reply, branch: reply.branch ?? own.branch, changedFiles: [...new Set([...own.files, ...(reply.changedFiles ?? [])])], ...(reply.branch ? {} : { summary: withKeptWork(reply.summary ?? '', own.branch, own.files) }) };
       node.changedFiles = reply.changedFiles;
       if (unsaved) return { ok: false, reason: `Failed: the step's files could not be saved: ${unsaved}`, branch: reply.branch, typed: true, retryable: false };
     }
