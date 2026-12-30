@@ -160,6 +160,18 @@ const CALLS_PER_STEP = 10;
 /** Files read at once. Reading back 120 files ten at a time cost twelve replies, and most calls of each were refused (trial, 31 Dec 2026). */
 const READS_PER_STEP = 200;
 
+/** Tools that set up work for later. In the middle of a goal they are a way of not doing it. */
+const STANDING_TOOLS: ReadonlySet<string> = new Set(['make_agent', 'change_agent', 'start_agent', 'try_agent']);
+const STANDING_WORK = /\b(agents?|routines?|schedul\w*|daily|weekly|monthly|hourly|every\s+(day|morning|evening|night|week|month|hour))\b/i;
+
+/**
+ * Whether a goal's turn leaves out the tools that make an agent. Asked for 120 files, Tic drafted an agent to write them instead,
+ * twice in 14 trials (31 Dec 2026). A goal that speaks of an agent or a schedule keeps them.
+ */
+export function leavesOutAgents(via: Via, asked: string | undefined): boolean {
+  return via === 'goal' && !STANDING_WORK.test(asked ?? '');
+}
+
 /** The model works until it answers without asking for a tool. */
 async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal): Promise<Entry | null> {
   const tic = await profile(ticId);
@@ -167,7 +179,8 @@ async function work(ticId: string, via: Via, deps: TicDeps, signal?: AbortSignal
   const twice = new Set(deps.tools.map((tool) => tool.spec.name).filter((name, index, all) => all.indexOf(name) !== index));
   // A check-in reports through checkin_report, which follows the alert settings, so it is not also given tell_person's push.
   const mayUse = await agentToolLimit(ticId, via);
-  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
+  const noAgents = via === 'goal' && leavesOutAgents(via, (await readThread(ticId)).findLast((entry) => entry.role === 'you' && entry.via === 'goal')?.text);
+  const offered = deps.tools.filter((tool) => !twice.has(tool.spec.name) && mayUse(tool.spec.name) && !(noAgents && STANDING_TOOLS.has(tool.spec.name)) && tool.spec.name !== (via === 'checkin' ? 'tell_person' : 'checkin_report'));
   const specs = offered.map((tool) => tool.spec);
   let last: Entry | null = null;
   /** Set once something is waiting: the model then only says so. */
