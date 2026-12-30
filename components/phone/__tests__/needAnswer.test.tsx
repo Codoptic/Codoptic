@@ -123,7 +123,11 @@ describe('answering in Needs you on the phone', () => {
     const { fetchMock } = await mount(item({ id: 'merge:r1', kind: 'delivery_ready', answers: { projectRoot: '/work/p', key: 'k1', choices: ['review', 'draft'] } }), async () => json({ ok: true, said: 'Opened for review.' }));
     expect(button('Open as draft')).toBeTruthy();
     expect(button('Start a fix')).toBeUndefined();
+    // Others can see a pull request, so the first tap only says what will happen.
     await press('Open for review');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(host!.textContent).toContain('opens a pull request');
+    await press('Open it');
     expect(fetchMock.mock.calls[0]![0]).toBe('/api/phone/needs/delivery');
     expect(sentBody(fetchMock)).toMatchObject({ projectRoot: '/work/p', key: 'k1', choice: 'review' });
   });

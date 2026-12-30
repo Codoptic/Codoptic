@@ -30,6 +30,7 @@ export function NeedAnswer({ item, onDetails, onLeave, onReload }: { item: NeedI
   const [note, setNote] = useState<Note | null>(null);
   const [picks, setPicks] = useState<string[]>([]);
   const [own, setOwn] = useState('');
+  const [opening, setOpening] = useState<'review' | 'draft' | null>(null);
   const again = useRef<(() => void) | null>(null);
 
   const decide = item.decide && item.decide.fingerprint ? { toolCallId: item.decide.toolCallId, fingerprint: item.decide.fingerprint } : null;
@@ -69,6 +70,7 @@ export function NeedAnswer({ item, onDetails, onLeave, onReload }: { item: NeedI
   const approve = () => decide && void send('/api/phone/needs/answer', { id: item.id, decision: 'approve', fingerprint: decide.fingerprint });
   const decline = () => decide && void send('/api/phone/needs/answer', { id: item.id, decision: 'decline', fingerprint: decide.fingerprint });
   const answer = (chosen: string[], typed: string) => ask && void send('/api/phone/needs/answer', { id: item.id, runId: ask.runId, questionId: ask.questionId, picks: chosen, ...(typed ? { text: typed } : {}) });
+  const deliver = (choice: 'review' | 'draft' | 'fix') => delivery && void send('/api/phone/needs/delivery', { projectRoot: delivery.projectRoot, key: delivery.key, choice });
   const toggle = (label: string) => setPicks((current) => (current.includes(label) ? current.filter((value) => value !== label) : [...current, label]));
 
   return (
@@ -111,12 +113,22 @@ export function NeedAnswer({ item, onDetails, onLeave, onReload }: { item: NeedI
           </form>
         </div>
       )}
-      {delivery && (
+      {delivery && !opening && (
         <div className="flex flex-wrap gap-2">
           {DELIVERY.filter((option) => delivery.choices.includes(option.choice)).map((option) => (
-            <Button key={option.choice} tone="go" filled={option.choice !== 'draft'} className="min-h-11" busy={sending} disabled={off} onClick={() => void send('/api/phone/needs/delivery', { projectRoot: delivery.projectRoot, key: delivery.key, choice: option.choice })}>{option.label}</Button>
+            <Button key={option.choice} tone="go" filled={option.choice !== 'draft'} className="min-h-11" busy={sending} disabled={off} onClick={() => (option.choice === 'fix' ? deliver('fix') : setOpening(option.choice))}>{option.label}</Button>
           ))}
         </div>
+      )}
+      {delivery && opening && (
+        <>
+          {/* Others can see a pull request, so it takes a second, plain yes. */}
+          <p className="text-[15px] leading-6 text-ink-100">This sends the branch to GitHub and opens a pull request{opening === 'draft' ? ' as a draft' : ''}. Others with access to the repository can see it.</p>
+          <div className="flex gap-2">
+            <Button tone="go" filled className="min-h-11 flex-1" busy={sending} disabled={off} onClick={() => deliver(opening)}>{opening === 'draft' ? 'Open the draft' : 'Open it'}</Button>
+            <Button className="min-h-11 flex-1" disabled={off} onClick={() => setOpening(null)}>Not now</Button>
+          </div>
+        </>
       )}
       {note && (
         <p role={note.tone === 'alert' ? 'alert' : 'status'} aria-live="polite" className={note.tone === 'alert' ? 'flex flex-wrap items-center gap-3 text-[13px] leading-5 text-danger' : 'rounded-lg bg-ink-800 px-3 py-2 text-[15px] leading-6 text-ink-100'}>
