@@ -33,7 +33,7 @@ const CHECK = 'Check the words and figures on each board before you use it.';
 /** A sentence that says a board was made or saved. Dropped when nothing was saved. */
 const CLAIM = /\b(done|saved|finished|complete|completed|ready|made|created|added|updated|changed)\b/i;
 /** The model's own sample lines. The code writes the samples line, so these are dropped. */
-const OWN_SAMPLE_LINE = /\b(samples to replace|check these)\b/i;
+const OWN_SAMPLE_LINE = /\b(samples to replace|sample words to replace|check these)\b/i;
 
 /** The sentences of a text. A sentence ends at . ! or ? followed by a space or the end. */
 function sentencesOf(text: string): string[] {
@@ -62,6 +62,19 @@ export interface ReplyInput extends TurnChanges {
   pictureNote?: string;
 }
 
+/** "Problem: facts", "Problem: figure" and "Prices: Rye" read as "Problem (facts and figure), Prices (Rye)". */
+export function samplesByBoard(samples: readonly string[]): string {
+  const boards = new Map<string, string[]>();
+  for (const sample of samples) {
+    const cut = sample.indexOf(': ');
+    const [board, what] = cut > 0 ? [sample.slice(0, cut), sample.slice(cut + 2)] : [sample, ''];
+    const list = boards.get(board) ?? [];
+    if (what && !list.includes(what)) list.push(what);
+    boards.set(board, list);
+  }
+  return [...boards].map(([board, list]) => (list.length ? `${board} (${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0]})` : board)).join(', ');
+}
+
 /** The reply for a turn: the model's words, or a short one from the changes, with the picture note, the sample line and a check line. */
 export function turnReply(input: ReplyInput): string {
   const changed = input.made.length + input.changed.length > 0;
@@ -80,7 +93,7 @@ export function turnReply(input: ReplyInput): string {
   if (input.missing?.length) parts.push(`Not drawn yet: ${input.missing.join(', ')}. Ask for ${input.missing.length === 1 ? 'it' : 'them'} and I will try again.`);
   if (input.pictureNote) parts.push(input.pictureNote);
   // Invented facts, named by board, replace the generic line. Declared sample words keep their own line.
-  const sampleLine = input.invented || (input.samples.length ? `Check these: ${input.samples.join('; ')} (sample words).` : '');
+  const sampleLine = input.invented || (input.samples.length ? `Sample words to replace: ${samplesByBoard(input.samples)}.` : '');
   if (sampleLine) parts.push(sampleLine);
   if (saved && changed && !own.includes('Check')) parts.push(CHECK);
   return parts.join(' ');

@@ -19,7 +19,7 @@ export const LAYOUT_TOOL_SPECS: ToolSpec[] = [
   {
     name: 'plan_design',
     description: [
-      'Plan a whole new design before any board is drawn: kind, title, and for each board a name, a purpose (the one thing it says) and a layout id from the list below. Leave out layout to let the library choose. Sizes of one thing share campaign and words. Boards are then drawn side by side, and you are told the result. Use fill_board for one more board in a design that exists.',
+      'Plan a whole new design before any board is drawn: kind, title, and for each board a name, a purpose (the one thing it says) and a layout id from the list below. Each topic the person lists gets its own board, plus a cover. Leave out layout to let the library choose. Sizes of one thing share campaign and words. Use fill_board for one more board in a design that exists.',
       'Layouts:',
       ...toolLines(),
     ].join('\n'),
