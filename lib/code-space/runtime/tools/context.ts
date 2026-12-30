@@ -214,6 +214,8 @@ export interface CodeAgentContext {
     inspectedFiles: string[];
     status: 'ready' | 'needs_review';
   };
+  /** Called for everything the model stream gives (words, thinking, a tool call being written, a status), so a working helper never counts as silent. */
+  noteModelActivity?: () => void;
   /** True inside a helper subagent: its text is shown as a status line, not as chat messages. */
   isSubagent?: boolean;
   /**

@@ -13,11 +13,18 @@ import { TerminalRunner } from '../terminalRunner';
 import type { CodeAgentContext } from '../toolExecutor';
 import { alreadyRead } from './alreadyRead';
 
+/** How many pieces of thinking the fake model gives, 50 ms apart, before it answers. */
+const thinks = vi.hoisted(() => ({ steps: 0 }));
+
 vi.mock('@/lib/agent/providers', () => {
   const chatTurnWithTools = vi.fn();
   return {
     chatTurnWithTools,
     chatTurnWithToolsStream: async function* (...args: unknown[]) {
+      for (let i = 0; i < thinks.steps; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        yield { type: 'reasoning_delta', delta: 'still thinking ' };
+      }
       yield { type: 'final', turn: await chatTurnWithTools(...args) };
     },
   };
@@ -46,6 +53,7 @@ beforeEach(async () => {
   runners = [];
   seq = 0;
   mocked.mockReset();
+  thinks.steps = 0;
   mocked.mockImplementation(async () => finish('default done'));
 });
 afterEach(async () => {
@@ -158,6 +166,16 @@ it('ends a silent helper and tries it once more from its last save', async () =>
   expect(mocked).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(mocked.mock.calls[1]![1])).toContain('went silent');
   expect(done.text).toContain('second try done');
+});
+
+it('leaves a helper alone while its model is still thinking, well past the silence limit', async () => {
+  thinks.steps = 30;
+  mocked.mockImplementation(async () => finish('thought it through'));
+  const made = runner({ stallAfterMs: 600 });
+  await made.spawn({ role: 'explorer', task: 'look', background: true });
+  const done = await made.wait(['h1'], { mode: 'all', timeoutMs: 20_000 });
+  expect(mocked).toHaveBeenCalledTimes(1);
+  expect(done.text).toContain('thought it through');
 });
 
 it('stops a helper that goes silent twice, and says what is left', async () => {

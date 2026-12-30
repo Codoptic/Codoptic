@@ -1280,6 +1280,11 @@ export class SubagentRunner implements HelperControls {
       // A helper keeps its own journal and command record. Sharing the parent session would load the parent's journal.
       journalId: `${this.parentCtx.sessionId ?? this.parentCtx.runId}/helper/${helper.id}`,
       autonomy: helper.autonomy,
+      // Some models think for many minutes before their first word, and a long file is written as one tool call: both are output.
+      noteModelActivity: () => {
+        const act = this.activity.get(helper.id);
+        if (act) act.lastAt = Date.now();
+      },
       // A background helper's last step is what the panel shows; its events still go to the run as before.
       emit: (event) => {
         this.noteStep(helper.id, event);
