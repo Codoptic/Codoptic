@@ -131,10 +131,10 @@ describe('fill: text over its limit steps down, then is refused with the charact
   });
 
   it('a list with too few items says how many it needs', () => {
-    const cmp = findLayout('slide-comparison')!;
-    const r = fillLayout(cmp.id, { theme: 'paper-serif', content: { title: 'A or B', left_heading: 'A', left_points: ['one'], right_heading: 'B', right_points: ['x', 'y'] } });
+    const cmp = findLayout('slide-before-after')!;
+    const r = fillLayout(cmp.id, { theme: 'paper-serif', content: { before_label: 'Before', before_items: ['one'], after_label: 'After', after_items: ['x', 'y'] } });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.errors.join(' ')).toMatch(/left_points needs at least 2 items/);
+    if (!r.ok) expect(r.errors.join(' ')).toMatch(/before_items needs at least 2 items/);
   });
 
   it('an empty optional slot is left out and listed as omitted, with nothing drawn for it', () => {

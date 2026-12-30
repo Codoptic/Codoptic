@@ -45,21 +45,26 @@ function themeFor(facts: BriefFacts, seed: number): string {
 }
 
 function slidePools(f: BriefFacts): { open: string[]; dense: string[] } {
-  const open = ['slide-section', 'slide-statement', 'slide-big-number', 'slide-quote'];
-  const dense = ['slide-comparison'];
-  if (f.hasPictures) open.push('slide-picture-text-a', 'slide-picture-text-b');
-  if (f.hasNumbers) dense.push('slide-three-numbers');
-  if (f.hasSteps) dense.push('slide-timeline', 'slide-process');
-  if (f.hasChart) dense.push('slide-chart-takeaway');
-  if (f.hasTable) dense.push('slide-table');
-  if (f.hasPeople) open.push('slide-team');
-  if (f.hasQuote === false) open.splice(open.indexOf('slide-quote'), 1);
+  const open = ["slide-section", "slide-colour-edge", "slide-giant-word"];
+  const dense = ["slide-card-grid", "slide-before-after"];
+  if (f.hasPictures) open.push("slide-picture-band");
+  if (f.hasNumbers) open.push("slide-dark-metric");
+  if (f.hasQuote) open.push("slide-quote-initials");
+  if (f.hasSteps) dense.push("slide-steps-icons", "slide-agenda-rows");
+  if (f.hasChart) dense.push("slide-chart-hero");
+  if (f.hasTable) dense.push("slide-table");
+  if (f.hasPeople) open.push("slide-team");
   return { open, dense };
+}
+
+/** The background a layout shows, so a deck never repeats one back to back. */
+function groundOf(id: string | undefined): string | undefined {
+  return id ? findLayout(id)?.ground : undefined;
 }
 
 function deckSteps(f: BriefFacts, seed: number): string[] {
   const total = Math.min(20, Math.max(4, f.slides ?? 8));
-  const cover = f.hasPictures ? 'slide-cover-split' : ['slide-cover-centre', 'slide-cover-bleed'][seed % 2]!;
+  const cover = f.hasPictures ? "slide-cover-split" : ["slide-cover-centre", "slide-cover-bleed"][seed % 2]!;
   const pools = slidePools(f);
   const seq: string[] = [cover];
   const used = new Map<string, number>();
@@ -68,17 +73,21 @@ function deckSteps(f: BriefFacts, seed: number): string[] {
     const primary = wantDense ? pools.dense : pools.open;
     const other = wantDense ? pools.open : pools.dense;
     const last = seq[seq.length - 1];
+    const lastGround = groundOf(last);
     const pick = (list: string[]) => {
-      const fresh = list.filter((id) => id !== last && !used.has(id));
+      const notLast = list.filter((id) => id !== last);
+      // Prefer a layout whose background differs from the board before it, then one not used yet.
+      const contrast = notLast.filter((id) => groundOf(id) !== lastGround);
+      const pool = contrast.length ? contrast : notLast;
+      const fresh = pool.filter((id) => !used.has(id));
       if (fresh.length) return fresh[(seed + i) % fresh.length]!;
-      const least = [...list.filter((id) => id !== last)].sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0));
-      return least[0];
+      return [...pool].sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))[0];
     };
-    const next = pick(primary) ?? pick(other) ?? 'slide-statement';
+    const next = pick(primary) ?? pick(other) ?? "slide-section";
     used.set(next, (used.get(next) ?? 0) + 1);
     seq.push(next);
   }
-  seq.push('slide-closing-ask');
+  seq.push("slide-closing-action");
   return seq;
 }
 

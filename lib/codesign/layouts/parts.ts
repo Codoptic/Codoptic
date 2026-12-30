@@ -123,8 +123,9 @@ export function sparkline(id: string, values: number[], w: number, h: number, o:
     const y = h - pad - ((v - lo) / span) * (h - pad * 2);
     return `${x.toFixed(1)},${y.toFixed(1)}`;
   }).join(' ');
+  const d = 'M ' + pts.replace(/ /g, ' L ');
   return el(id, 'svg', { width: px(w), height: px(h), display: 'block', overflow: 'visible', 'flex-shrink': '0' }, [
-    el(`${id}-line`, 'polyline', { fill: 'none', stroke: colour(o.colourName ?? 'accent'), 'stroke-width': px(o.weight ?? 3), 'stroke-linecap': 'round' }, [], { points: pts }),
+    el(`${id}-line`, 'path', { fill: 'none', stroke: colour(o.colourName ?? 'accent'), 'stroke-width': px(o.weight ?? 3), 'stroke-linecap': 'round' }, [], { d }),
   ], { viewBox: `0 0 ${w} ${h}` });
 }
 
@@ -164,12 +165,20 @@ export function frame(id: string, theme: Theme, shape: 'rect' | 'arch' | 'circle
   return el(id, 'div', style, [child]);
 }
 
-/** A quiet stand-in for a missing picture: a field of the surface colour with a few diagonal lines in the line colour. */
+/** A quiet stand-in for a missing picture: a field of the surface colour with a few diagonal lines in the line colour. Every line stays inside the box. */
 export function placeholder(id: string, w: number, h: number, colourName = 'line'): DesignElement {
   const step = Math.max(24, Math.round(Math.min(w, h) / 9));
   const lines: DesignNode[] = [];
-  for (let x = -h; x < w; x += step) {
-    lines.push(el(`${id}-l${x + h}`, 'line', { stroke: colour(colourName), 'stroke-width': '1', opacity: '0.6' }, [], { x1: String(x), y1: String(h), x2: String(x + h), y2: '0' }));
+  const add = (x1: number, y1: number, x2: number, y2: number) => {
+    lines.push(el(`${id}-l${lines.length}`, 'line', { stroke: colour(colourName), 'stroke-width': '1', opacity: '0.6' }, [], { x1: String(x1), y1: String(y1), x2: String(x2), y2: String(y2) }));
+  };
+  for (let x0 = 0; x0 <= w; x0 += step) {
+    const x2 = Math.min(x0 + h, w);
+    add(x0, h, x2, h - (x2 - x0));
+  }
+  for (let y0 = step; y0 < h; y0 += step) {
+    const t = Math.min(y0, w);
+    add(0, y0, t, y0 - t);
   }
   return el(id, 'svg', { width: px(w), height: px(h), display: 'block', background: colour('surface'), 'flex-shrink': '0' }, lines, { viewBox: `0 0 ${w} ${h}` });
 }

@@ -167,6 +167,10 @@ export interface Layout {
   avoidWhen: string;
   /** Dense layouts carry data or many words; open ones carry one idea. Rhythm alternates them. */
   density: 'open' | 'dense';
+  /** A quiet layout is one that carries very little on purpose (a closing line, a divider). It is exempt from the coverage rule. */
+  quiet?: boolean;
+  /** The background a slide shows: a deck never repeats a background back to back. Split is two colours side by side. */
+  ground?: 'paper' | 'accent' | 'ink' | 'picture' | 'split';
   slots: SlotSpec[];
   build(c: BuildCtx): DesignElement;
 }

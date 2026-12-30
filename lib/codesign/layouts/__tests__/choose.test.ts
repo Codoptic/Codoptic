@@ -22,10 +22,16 @@ describe('choose: decks', () => {
       for (let i = 1; i < steps.length; i++) expect(steps[i]!.layout).not.toBe(steps[i - 1]!.layout);
     });
 
+    it(`never shows two boards in a row on the same background (${label})`, () => {
+      const { steps } = choose(facts);
+      const grounds = steps.map((s) => findLayout(s.layout)!.ground);
+      for (let i = 1; i < grounds.length; i++) expect(grounds[i], `${steps[i]!.layout} after ${steps[i - 1]!.layout}`).not.toBe(grounds[i - 1]);
+    });
+
     it(`opens on a cover and closes on the ask (${label})`, () => {
       const { steps } = choose(facts);
       expect(steps[0]!.layout.startsWith('slide-cover')).toBe(true);
-      expect(steps[steps.length - 1]!.layout).toBe('slide-closing-ask');
+      expect(steps[steps.length - 1]!.layout).toBe('slide-closing-action');
       expect(steps.length).toBe(Math.min(20, Math.max(4, facts.slides ?? 8)));
     });
 

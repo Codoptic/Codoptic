@@ -6,23 +6,23 @@ import { LAYOUTS } from './catalogue';
 import type { Family } from './types';
 
 const SHORT: Record<string, string> = {
-  'slide-cover-split': 'cover with a picture beside the title',
+  'slide-colour-edge': 'title across a colour block edge',
+  'slide-giant-word': 'one word or number that runs off the board',
+  'slide-picture-band': 'picture with words on a calm band',
+  'slide-card-grid': 'uneven cards: large, two small, tall',
+  'slide-dark-metric': 'dark board, bright number, sparkline',
+  'slide-chart-hero': 'chart two thirds wide, takeaway beside it',
+  'slide-steps-icons': 'three icon steps joined by a line',
+  'slide-before-after': 'before and after split in two colours',
+  'slide-quote-initials': 'large quote, round initials badge',
+  'slide-agenda-rows': 'numbered agenda rows across the full width',
+  'slide-closing-action': 'closing ask as one large action',
+  'slide-cover-split': 'cover with a picture beside it',
   'slide-cover-centre': 'cover, centred title, no picture',
   'slide-cover-bleed': 'cover on a full accent field',
   'slide-section': 'section divider with a big index',
-  'slide-statement': 'one sentence alone on the board',
-  'slide-big-number': 'one large number and its meaning',
-  'slide-three-numbers': 'two to four numbers in a row',
-  'slide-comparison': 'two options side by side',
-  'slide-timeline': 'three to five dated steps',
-  'slide-process': 'three to five numbered steps',
-  'slide-quote': 'one quotation with its speaker',
-  'slide-picture-text-a': 'picture left, text right',
-  'slide-picture-text-b': 'picture across the top, points below',
-  'slide-chart-takeaway': 'a chart drawn from numbers, with its point',
   'slide-table': 'a table of two to five rows',
   'slide-team': 'two to four people with roles',
-  'slide-closing-ask': 'the ask, next steps, contact',
   'report-summary': 'key figures, a chart and commentary',
   'report-chart': 'a chart and table with the finding',
   'report-memo': 'a memo with a label column and sections',
@@ -51,7 +51,7 @@ const SHORT: Record<string, string> = {
   'dashboard-status': 'figures, alerts and a table',
   'price-list': 'single column of item and price rows',
   'price-menu': 'two priced sections side by side',
-  'certificate-classic': 'framed certificate, centred, two signatures',
+  'certificate-classic': 'framed certificate, two signatures',
   'certificate-award': 'award with an accent band and a rule',
 };
 
@@ -68,9 +68,9 @@ export function toolLines(): string[] {
 }
 
 export const TOOL_DESCRIPTION = [
-  "Build a board by choosing a layout and filling its named slots with words. Never write HTML.",
-  "fill(layout, theme, size?, content): content keys are slot names. Text: string. list: string[]. figure: {value,label}[]. chart: {kind:'bars'|'line'|'donut', labels, values}. table: {columns, rows}. picture: {asset, alt}.",
-  "Leave out an optional slot and the layout closes up. A text over its limit is refused with the number of characters to cut.",
-  "Use only words and numbers the user gave you. Never invent figures, names or claims.",
+  "Build a board: choose a layout and fill its named slots with words. Never write HTML.",
+  "fill(layout, theme, size?, content): keys are slot names. Text: string. list: string[]. figure: {value,label}[]. chart: {kind:'bars'|'line'|'donut', labels, values}. table: {columns, rows}. picture: {asset, alt}.",
+  "Leave out an optional slot and the layout closes up. Over-long text is refused with the count to cut.",
+  "Use only the user's words and numbers. Never invent figures, names or claims.",
   ...toolLines(),
 ].join("\n");

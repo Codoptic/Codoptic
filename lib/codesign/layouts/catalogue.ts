@@ -4,12 +4,14 @@ import { PHONE_LAYOUTS } from './families/phone';
 import { POSTER_LAYOUTS } from './families/poster';
 import { PRINT_LAYOUTS } from './families/print';
 import { SLIDE_LAYOUTS } from './families/slides';
+import { SLIDE_DESIGNED_LAYOUTS } from './families/slides-designed';
 import { SOCIAL_LAYOUTS } from './families/social';
 import { WEB_LAYOUTS } from './families/web';
 import type { Family, Layout } from './types';
 
 export const LAYOUTS: Layout[] = [
   ...SLIDE_LAYOUTS,
+  ...SLIDE_DESIGNED_LAYOUTS,
   ...PRINT_LAYOUTS.filter((l) => l.family === 'report'),
   ...POSTER_LAYOUTS,
   ...SOCIAL_LAYOUTS,
