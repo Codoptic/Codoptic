@@ -22,6 +22,8 @@ export interface LiveTurn {
   via: Via;
   /** Set when the run is stopped to take the person's new message next. */
   redirected: boolean;
+  /** Set when a check-in is stopped because the person wrote: it is not their stop, and it runs again at its next time. */
+  aside?: boolean;
   /** Words of the model reply being written now. Cleared when that reply is saved. */
   text: string;
   steps: LiveStep[];
@@ -145,6 +147,14 @@ export function stopTurn(ticId: string, options: { redirect?: boolean } = {}): v
   const turn = turns.get(ticId);
   if (!turn) return;
   if (options.redirect) turn.redirected = true;
+  turn.controller.abort();
+}
+
+/** Stops a check-in that is running, so the person's message does not wait behind Tic's own looking-around. */
+export function standAsideFor(ticId: string, via: Via): void {
+  const turn = turns.get(ticId);
+  if (turn?.via !== 'checkin' || via === 'checkin' || via === 'routine' || via === 'tic') return;
+  turn.aside = true;
   turn.controller.abort();
 }
 

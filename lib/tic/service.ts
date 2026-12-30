@@ -19,7 +19,7 @@ import { rateReply, type RateResult } from './feedback';
 import { readSettings, saveSettings, type TicSettingsChange } from './settings';
 import { appendEntry, firstTic, listTics, newId, purgeEndedPrivate, readState, readThread, setEntryDigest, updateState } from './store';
 import { RULE_KINDS } from './policy';
-import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
+import { busy, changed, endTurn, liveDelta, liveOf, settleText, recentRunsOf, type RunOutcome, standAsideFor, startTurn, stopTurn, type LiveSnapshot, type LiveTurn, type RunRecord } from './live';
 import { conversationEntries, conversationGroups, pastConversations, visibleEntries, type PastConversation } from './conversations';
 import { browserTools } from './tools/browser';
 import { computerTools } from './tools/computer';
@@ -187,7 +187,8 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
   } catch (error) {
     if (live.controller.signal.aborted) {
       outcome = live.redirected ? 'redirected' : 'stopped';
-      await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
+      if (live.aside) stoodAside.add(ticId);
+      else await stoppedNote(ticId, live.startedAt, live.redirected).catch(() => undefined);
     } else {
       outcome = 'failed';
       const why = error instanceof NoLocalModel ? error.message : plainWords(error instanceof Error ? error.message : undefined, "I couldn't finish that. Try again in a moment.");
@@ -199,6 +200,9 @@ async function turn<T>(ticId: string, via: Via, work: (signal: AbortSignal) => P
     endTurn(ticId, live, outcome);
   }
 }
+
+/** Tics whose running check-in was stopped to answer the person. */
+const stoodAside = new Set<string>();
 
 /** What a Tic may hand on: the chain this run belongs to, and the way to hand a task on from it. */
 function handoffFor(ticId: string, chain: string[]): NonNullable<TicDeps['handoff']> {
@@ -364,6 +368,7 @@ export async function say(ticId: string, message: string, via: Via, skillId?: st
       if (queue.length >= QUEUE_MAX) throw new Error(`Tic already has ${QUEUE_MAX} messages waiting. Let them run first.`);
       state.queue = [...queue, { id: newId('q'), text: words, at: Date.now(), via, ...(chosen ? { skill: chosen } : {}), ...(interrupted ? { interrupted } : {}), ...(clientId ? { clientId } : {}) }];
     });
+    standAsideFor(ticId, via);
     // The turn may have ended while this was being saved, with nothing left to run it.
     if (!busy(ticId)) afterTurn(ticId);
     return { queued: true };
@@ -410,6 +415,7 @@ export async function unqueue(ticId: string, id: string): Promise<void> {
 /** A message answered before this returns: what channels send back. */
 export async function ask(ticId: string, message: string, via: Via, facts: { private?: boolean; untrusted?: boolean } = {}, options: { preferences?: string[]; sayFailure?: boolean } = {}): Promise<Entry | null> {
   if ((await readSettings(ticId)).paused) return pausedReply(ticId);
+  standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     const report: { outcome?: RunOutcome } = {};
     const reply = await turn(ticId, via, async (signal) => runTic(ticId, { text: message.slice(0, 20_000), via, ...facts }, { ...(await deps(ticId)), ...(options.preferences?.length ? { briefPreferences: options.preferences } : {}) }, signal), report);
@@ -426,6 +432,7 @@ export async function ask(ticId: string, message: string, via: Via, facts: { pri
 
 export async function answer(ticId: string, approvalId: string, yes: boolean, remember: boolean, via: Via, only?: string[]): Promise<{ ok: boolean; why?: string }> {
   if ((await readSettings(ticId)).paused) return { ok: false, why: PAUSED_ANSWER };
+  standAsideFor(ticId, via);
   return inSlot(ticId, async () => {
     // An approved hand-off keeps the chain it was asked in: its loop and hop limits still hold.
     const chain = (await readState(ticId)).approvals.find((item) => item.id === approvalId)?.chain;
@@ -760,7 +767,9 @@ export const runRoutine: RunRoutine = async (ticId, routine) => {
   const notice: Notice = routine.kind === 'brief' ? 'brief' : routine.kind === 'checkin' ? 'checkin' : 'routine';
   const started = Date.now();
   const facts = routine.kind === 'brief' ? await gatherBrief(ticId, routine) : null;
+  stoodAside.delete(ticId);
   const reply = await backgroundTurn(ticId, routine, facts);
+  if (!reply && routine.kind === 'checkin' && stoodAside.delete(ticId)) return { outcome: 'skipped', note: 'You wrote to Tic, so this check-in stood aside.' };
   if (!reply) return { outcome: 'failed', note: 'Tic could not finish it.' };
   // Marked so a thumbs-down on it can set the reason for the next brief.
   if (routine.kind === 'brief') await setEntryDigest(ticId, reply.id, 'brief');
