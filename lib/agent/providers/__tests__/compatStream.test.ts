@@ -504,3 +504,35 @@ describe('a key rejected as invalid while streaming', () => {
     warn.mockRestore();
   });
 });
+
+describe('stream end without a finish_reason or [DONE]', () => {
+  const run = async (frames: string[]) => {
+    vi.stubGlobal('fetch', vi.fn(async () => sseResponse(frames)));
+    const provider = new FreeRouterProvider({ apiKey: 'sk-fr-test' });
+    const events = await collect(provider.chatWithToolsStream!({ model: 'fr-code', messages: [{ role: 'user', content: 'hi' }], tools: [] }));
+    const final = events.find((event) => event.type === 'final');
+    return final && final.type === 'final' ? final.turn.stopReason : null;
+  };
+
+  it('treats a text reply cut off before any finish as truncated, not finished', async () => {
+    expect(await run([frame({ choices: [{ delta: { content: 'The answer is in the midd' } }] })])).toBe('max_tokens');
+  });
+
+  it('keeps a reply that sends finish_reason but no [DONE] as finished', async () => {
+    expect(await run([frame({ choices: [{ delta: { content: 'Done.' }, finish_reason: 'stop' }] })])).toBe('end_turn');
+  });
+
+  it('keeps a reply that sends [DONE] but no finish_reason as finished', async () => {
+    expect(await run([frame({ choices: [{ delta: { content: 'Done.' } }] }), 'data: [DONE]\n\n'])).toBe('end_turn');
+  });
+});
+
+describe('readSseData done marker', () => {
+  it('reports [DONE] only when the stream sent it', async () => {
+    const { readSseData: read } = await import('../sse');
+    const seen: string[] = [];
+    for await (const _ of read(sseResponse(['data: {"a":1}\n\n', 'data: [DONE]\n\n']).body!, { onDone: () => seen.push('done') })) void _;
+    for await (const _ of read(sseResponse(['data: {"a":1}\n\n']).body!, { onDone: () => seen.push('done') })) void _;
+    expect(seen).toEqual(['done']);
+  });
+});
