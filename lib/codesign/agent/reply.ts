@@ -30,20 +30,54 @@ export function turnChanges(before: Design, after: Design): TurnChanges {
 }
 
 const CHECK = 'Check the words and figures on each board before you use it.';
+/** A sentence that says a board was made or saved. Dropped when nothing was saved. */
+const CLAIM = /\b(done|saved|finished|complete|completed|ready|made|created|added|updated|changed)\b/i;
+/** The model's own sample lines. The code writes the samples line, so these are dropped. */
+const OWN_SAMPLE_LINE = /\b(samples to replace|check these)\b/i;
 
-/** The reply for a turn: the model's words, or a short one from the changes, with the sample line and a check line. */
-export function turnReply(input: TurnChanges & { text: string; invented?: string }): string {
-  const own = input.text.trim();
+/** The sentences of a text. A sentence ends at . ! or ? followed by a space or the end. */
+function sentencesOf(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+}
+
+/** A text the stream cut off: its last whole sentence only. A text that ends cleanly is kept as it is. */
+export function completeSentences(text: string): string {
+  const t = text.trim();
+  if (/[.!?)"”’]$/.test(t)) return t;
+  return sentencesOf(t).slice(0, -1).join(' ');
+}
+
+export interface ReplyInput extends TurnChanges {
+  /** The model's words. */
+  text: string;
+  /** The samples line, written by code from the design. Replaces any the model wrote. */
+  invented?: string;
+  /** The model's stream broke or was stopped, so its last sentence may be cut off. */
+  broken?: boolean;
+  /** Whether a change was saved to the design this turn. Defaults to whether any board was made or changed. */
+  saved?: boolean;
+  /** A line written by code about the pictures (for example, that an attached picture was not read). */
+  pictureNote?: string;
+}
+
+/** The reply for a turn: the model's words, or a short one from the changes, with the picture note, the sample line and a check line. */
+export function turnReply(input: ReplyInput): string {
+  const changed = input.made.length + input.changed.length > 0;
+  const saved = input.saved ?? changed;
+  let text = input.broken ? completeSentences(input.text) : input.text.trim();
+  // The model's own sample lines go, and any sentence that claims a save goes when nothing was saved.
+  const own = sentencesOf(text).filter((s) => !OWN_SAMPLE_LINE.test(s) && (saved || !CLAIM.test(s))).join(' ');
   const parts: string[] = [];
   if (own) parts.push(own);
+  else if (!saved) parts.push('Nothing was changed.');
   else {
     if (input.made.length) parts.push(`Made ${input.made.join(', ')}.`);
     if (input.changed.length) parts.push(`Changed ${input.changed.join(', ')}.`);
-    if (parts.length === 0) parts.push('Changed the design.');
   }
+  if (input.pictureNote) parts.push(input.pictureNote);
   // Invented facts, named by board, replace the generic line. Declared sample words keep their own line.
   const sampleLine = input.invented || (input.samples.length ? `Check these: ${input.samples.join('; ')} (sample words).` : '');
-  if (sampleLine && !own.includes('Check these') && !own.includes('Samples to replace')) parts.push(sampleLine);
-  if (!own || (input.made.length + input.changed.length > 0 && !own.includes('Check'))) parts.push(CHECK);
+  if (sampleLine) parts.push(sampleLine);
+  if (saved && changed && !own.includes('Check')) parts.push(CHECK);
   return parts.join(' ');
 }

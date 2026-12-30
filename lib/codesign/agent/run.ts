@@ -102,7 +102,8 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   // One key for the whole turn, so the sample marks join the turn's own History step.
   const historyKey = input.historyKey ?? `turn-${designId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const out = await runTurn(designId, { ...input, historyKey }, emit, signal, stream, pictures);
-  if (!before || out.reason === 'stopped' || out.saved?.ok !== true) return out;
+  // What the reply may say is what the store holds: a stopped turn keeps the boards it saved, and a turn that saved nothing says so.
+  if (!before) return out;
   const after = await readDesign(designId);
   if (!after) return out;
   // Invented facts: every sample on the design is marked, and the reply names the ones this turn's boards hold.
@@ -113,7 +114,10 @@ export async function runAgentTurn(designId: string, input: TurnInput, emit: (e:
   await markSamples(designId, after, samples, historyKey, (input.historyLabel ?? input.message).replace(/\s+/g, ' ').trim().slice(0, 60) || 'Changed the design');
   const changes = turnChanges(before, after);
   const invented = samplesLine(samples);
-  return { ...out, text: turnReply({ text: out.text, ...changes, invented }) };
+  const picturesNotRead = out.refusals?.some((r) => r.startsWith('The model could not see the attached picture')) ?? false;
+  const pictureNote = picturesNotRead ? 'The attached picture was not read, so no colours were taken from it.' : undefined;
+  const broken = out.reason === 'stopped' || out.reason === 'error';
+  return { ...out, text: turnReply({ text: out.text, ...changes, invented, broken, saved: changes.made.length + changes.changed.length > 0, pictureNote }) };
 }
 
 /** The words the person gave in this design: their message, their earlier messages in the history, and attached text. */
