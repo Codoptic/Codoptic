@@ -171,18 +171,18 @@ export function PluginDetail({ app, run, onClose }: { app: ConnectedApp; run: Ru
         <section aria-label="Advanced" className="border-t border-ink-700 pt-4">
           <details>
             <summary className="cursor-pointer text-[13px] font-medium text-ink-300">Advanced</summary>
-          <div className="flex flex-col gap-3 pt-3">
-            <div className="flex flex-col gap-1">
-              <span className="text-[13px] font-medium text-ink-300">Address</span>
-              <code className="break-all font-mono text-[13px] text-ink-200">{app.where}</code>
+            <div className="flex flex-col gap-3 pt-3">
+              <div className="flex flex-col gap-1">
+                <span className="text-[13px] font-medium text-ink-300">Address</span>
+                <code className="break-all font-mono text-[13px] text-ink-200">{app.where}</code>
+              </div>
+              {app.catalogue?.docs && (
+                <a href={app.catalogue.docs} target="_blank" rel="noopener noreferrer" className="w-fit text-accent underline underline-offset-2">
+                  Open {app.name}&apos;s docs
+                </a>
+              )}
+              <p className="text-[13px] text-ink-400">{app.catalogue ? 'From the Codoptic list.' : 'Added by address or command.'}</p>
             </div>
-            {app.catalogue?.docs && (
-              <a href={app.catalogue.docs} target="_blank" rel="noopener noreferrer" className="w-fit text-accent underline underline-offset-2">
-                {app.name}&apos;s own page
-              </a>
-            )}
-            <p className="text-[13px] text-ink-400">{app.catalogue ? 'From the Codoptic list.' : 'Added by address or command.'}</p>
-          </div>
           </details>
         </section>
       </div>
