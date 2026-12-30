@@ -27,8 +27,20 @@ describe('one-page brief', () => {
     const tables = xml.split('<w:tbl>').slice(1);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     const layout = tables[0] ?? '';
-    expect(layout.match(/<w:tc>/g)?.length ?? 0).toBe(2);
+    expect(layout.match(/<w:tc>/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
     expect(layout).toContain('Forty households are waiting');
     expect(layout).toContain('$12,400');
+  }, 120_000);
+
+  it('fills the page: the columns have a minimum height and the notes sit in a band at the foot', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'brief-'));
+    const withNotes = { ...brief, pages: [{ ...brief.pages![0]!, notes: 'Invented note for the foot band.' }] };
+    const r = await createDocument(withNotes, dir, 'brief-notes');
+    expect(r.ok).toBe(true);
+    const zip = await unzipper.Open.buffer(await readFile(r.path!));
+    const xml = (await zip.files.find((f) => f.path === 'word/document.xml')!.buffer()).toString('utf8');
+    expect(xml).toContain('Invented note for the foot band.');
+    expect(xml).toMatch(/<w:trHeight [^>]*w:hRule="atLeast"/);
+    expect(xml).toMatch(/<w:gridSpan w:val="2"\/>/);
   }, 120_000);
 });

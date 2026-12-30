@@ -50,8 +50,8 @@ function table(block: Extract<Block, { type: 'table' }>, theme: Theme): Table {
   const figureColumn = (i: number) => block.rows.length > 0 && block.rows.every((r) => isFigure(String(r[i] ?? '')));
   // Cells keep their words off the rules: side padding, and more on the right of a figure column so figures do not touch the next column.
   // Each column is as wide as its longest entry, within limits, so a short column does not break its words.
-  const longest = block.header.map((h, i) => Math.max(String(h).length, ...block.rows.map((r) => String(r[i] ?? '').length)));
-  const weights = longest.map((n) => Math.min(40, Math.max(6, n)));
+  // Headers are bold, so they count at 1.4 characters each; no column is narrower than 12.
+  const weights = block.header.map((h, i) => Math.min(40, Math.max(12, Math.ceil(String(h).length * 1.4), ...block.rows.map((r) => String(r[i] ?? '').length))));
   const total = weights.reduce((a, b) => a + b, 0);
   const pct = weights.map((w) => Math.floor((w / total) * 100));
   pct[0] = (pct[0] ?? 0) + (100 - pct.reduce((a, b) => a + b, 0));
