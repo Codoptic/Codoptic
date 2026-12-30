@@ -191,7 +191,10 @@ const WATCH_ACCOUNT: Record<'gmail' | 'apple' | 'tic', string> = { gmail: 'Gmail
 /** What a watch looks for, in plain words. */
 export function watchWords(watch: Watch): string {
   const source = watch.source;
-  if (source.kind === 'page') return `Page: ${source.url}`;
+  if (source.kind === 'page') return `Page: ${source.url}${source.partFrom ? ` · part from “${source.partFrom}”` : ''}`;
+  if (source.kind === 'number') return `Price or number “${source.label}” on ${source.url}`;
+  if (source.kind === 'folder') return `Folder: ${source.path}${source.groups?.length ? ` · ${source.groups.join(', ')}` : ''}`;
+  if (source.kind === 'calendar') return `Calendar changes, next ${source.days} days`;
   const who = source.sender ? `from ${source.sender}` : '';
   const about = source.subject ? `about ${source.subject}` : '';
   return [`${WATCH_ACCOUNT[source.account]}`, who, about].filter(Boolean).join(' · ');

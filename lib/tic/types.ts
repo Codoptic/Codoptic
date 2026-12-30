@@ -376,7 +376,12 @@ export interface RoutineRun {
 /** A mail watch reads one account's recent mail for a sender and/or subject. `tic` is Tic's own mailbox. */
 export type MailSource = { kind: 'mail'; account: 'gmail' | 'apple' | 'tic'; sender?: string; subject?: string };
 /** A page watch hashes the readable text of one public address the person gave. */
-export type WatchSource = MailSource | { kind: 'page'; url: string };
+export type WatchSource =
+  | MailSource
+  | { kind: 'page'; url: string; partFrom?: string; partTo?: string }
+  | { kind: 'number'; url: string; label: string }
+  | { kind: 'folder'; path: string; groups?: string[] }
+  | { kind: 'calendar'; days: number };
 
 /**
  * A watch: checked on a timer by code, never by a model. Only a new match wakes Tic, once per new thing. Stored in the
@@ -407,4 +412,8 @@ export interface Watch {
   held?: string[];
   /** Mail watches hold the person's mail, so a model that reads them must run on this Mac. */
   private?: boolean;
+  /** A number watch's value at the last check, as written on the page. */
+  lastValue?: string;
+  /** True once the person has been told about the current run of failures, so it is said once. */
+  failureTold?: boolean;
 }
