@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { answerApproval, runTic } from '../loop';
 import { firstTic, readState, readThread } from '../store';
 import { call, clock, makeTool, type Run, scripted, turn, useStateDir } from './adversary-harness';
+import { visibleEntries } from '../conversations';
 
 useStateDir();
 
@@ -34,8 +35,12 @@ describe('a result that needed a yes keeps its choices', () => {
     const saved = (await readThread(id)).find((entry) => entry.id === (answered.ok ? answered.reply?.id : ''));
     expect(saved?.choices).toEqual({ options: ['Put it back'], multi: false });
     // The conversation records the yes in one line; the whole plan ran together there as one paragraph. The model still reads all of it.
-    const record = (await readThread(id)).find((entry) => entry.approvalId === approval.id && entry.shown);
+    const thread = await readThread(id);
+    const record = thread.filter((entry) => entry.approvalId === approval.id && entry.shown).at(-1);
     expect(record?.shown).toBe('Approved and done: Plan for Downloads: 2 to move.');
     expect(record?.text).toContain('b.jpg \u2192 Photos/b.jpg');
+    // The line that said a yes was awaited goes once it is answered.
+    const seen = visibleEntries(thread).filter((entry) => entry.role === 'note').map((entry) => entry.text);
+    expect(seen).toEqual(['Approved and done: Plan for Downloads: 2 to move.']);
   });
 });

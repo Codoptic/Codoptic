@@ -25,6 +25,9 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
   const out: Entry[] = [];
   // The background turn being read through (a check-in or routine).
   let away: Entry['via'];
+  // The latest note about each request for a yes. An earlier one ("Waiting for your yes") is out of date once it is answered.
+  const latest = new Map<string, Entry>();
+  for (const entry of entries) if (entry.role === 'note' && entry.approvalId) latest.set(entry.approvalId, entry);
   for (const entry of entries) {
     if (entry.role === 'you' || entry.role === 'note') {
       const asked = isAwayAsk(entry);
@@ -38,6 +41,7 @@ export function visibleEntries(entries: readonly Entry[]): Entry[] {
       continue;
     }
     if (!(entry.shown ?? entry.text).trim()) continue;
+    if (entry.role === 'note' && entry.approvalId && latest.get(entry.approvalId) !== entry) continue;
     // A reply made in the turn has no origin of its own. A check-in's are working notes: what it has to tell the person, like a
     // reminder or a digest, is written into the chat with its origin, and that always shows.
     const reply = entry.role === 'tic' && !entry.via;
