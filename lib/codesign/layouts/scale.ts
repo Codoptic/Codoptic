@@ -30,7 +30,7 @@ export const SCALES: Record<ScaleKey, ScaleTable> = {
     quote: { size: 56, line: 1.2, face: 'display' },
   },
   page: {
-    hero: { size: 46, line: 1.0, face: 'display' },
+    hero: { size: 60, line: 1.0, face: 'display' },
     title: { size: 30, line: 1.1, face: 'display' },
     heading: { size: 17, line: 1.25, face: 'body' },
     lead: { size: 14.5, line: 1.45, face: 'body' },

@@ -4,7 +4,7 @@
  * Colours and fonts are tokens (var(--colour-ink)), so a person can change a theme in one place.
  */
 import type { DesignElement, DesignNode, ElementTag } from '../types';
-import { roleAt, SCALES, SIZES } from './scale';
+import { roleAt, SCALES } from './scale';
 import type {
   BuildCtx, ChartData, ChartOpts, FigureData, FigureOpts, Content, Layout, PictureData, PictureOpts, Role, RoleStyle,
   SizeSpec, TableData, TableOpts, TextOpts, Theme,
