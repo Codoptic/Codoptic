@@ -311,12 +311,12 @@ describe('buttons after an answer on Telegram', () => {
 
 describe('approval buttons that were not settled', () => {
   const approvalAt = (status: Approval['status']): Approval => ({ id: 'apr_abc123', tool: 'mail_send', kind: 'send', input: {}, digest: 'd', preview: 'Send to sam', why: 'sending', canRemember: false, createdAt: 1, expiresAt: Date.now() + 60_000, status });
-  const press = (status: Approval['status'], answer: { ok: boolean; why?: string }) => ({ update_id: 91, callback_query: { id: 'cbu', from: { id: OWNER }, data: 'ap:apr_abc123:y', message: { message_id: 556, text: 'Waiting for your yes:\n\nsend 10 files', chat: { id: OWNER, type: 'private' } } } });
+  const press = () => ({ update_id: 91, callback_query: { id: 'cbu', from: { id: OWNER }, data: 'ap:apr_abc123:y', message: { message_id: 556, text: 'Waiting for your yes:\n\nsend 10 files', chat: { id: OWNER, type: 'private' } } } });
 
   async function pressedWith(status: Approval['status'], answer: { ok: boolean; why?: string }) {
     const { updateState } = await import('../store');
     await updateState(TIC, (state) => { state.approvals.push(approvalAt(status)); });
-    const telegram = servingBatches([[press(status, answer)]]);
+    const telegram = servingBatches([[press()]]);
     const d = deps({ telegram, answer: async () => answer });
     await saveSettings(TIC, { telegram: { on: true, chatId: OWNER } });
     await d.keychain.set('tic-telegram-bot-token', TOKEN);
