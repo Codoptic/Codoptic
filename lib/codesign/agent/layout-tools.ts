@@ -104,15 +104,21 @@ function findBoard(d: Design, ref: string): Board | undefined {
   return d.boards.find((b) => b.id.toLowerCase() === key) ?? d.boards.find((b) => b.name.toLowerCase() === key);
 }
 
-/** Picture slots must name a picture the design already holds. Checked here, because the library only checks the id's form. */
-function missingPictures(d: Design, content: Record<string, unknown>): string[] {
-  const out: string[] = [];
+/**
+ * A picture slot that names a picture the design does not hold is left out of the board, so no broken image is drawn. Returns
+ * the slots left out and the content without them. The reply names each one.
+ */
+function withoutMissingPictures(d: Design, content: Record<string, unknown>): { content: Record<string, unknown>; left: string[] } {
+  const out: Record<string, unknown> = { ...content };
+  const left: string[] = [];
   for (const [name, value] of Object.entries(content)) {
     if (!value || typeof value !== 'object' || Array.isArray(value) || !('asset' in value)) continue;
     const asset = String((value as { asset: unknown }).asset);
-    if (!d.assets[asset]) out.push(`${name} names the picture "${asset}", which is not in the design. Use an id from the design's pictures, or leave ${name} out.`);
+    if (d.assets[asset]) continue;
+    delete out[name];
+    left.push(`${asset} is not in the design, so ${name} is left out`);
   }
-  return out;
+  return { content: out, left };
 }
 
 /** `place` fixes where the board goes on the canvas; a builder uses it to keep the planned order when boards finish out of order. */
@@ -127,9 +133,8 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   if (!input.content || typeof input.content !== 'object' || Array.isArray(input.content)) {
     return err(`content must be an object that maps slot names to words, numbers or pictures. The slots of ${layout.id} are in its description. Send the board again.`);
   }
-  const content = input.content as Record<string, unknown>;
-  const pictures = missingPictures(d, content);
-  if (pictures.length) return err(pictures.join('\n'));
+  const picked = withoutMissingPictures(d, input.content as Record<string, unknown>);
+  const content = picked.content;
   const theme = themeFor(text(input.theme), d, layout.family);
   // A size named in the words ("LinkedIn banner") decides the size when the call gives none, if the layout comes in it.
   const named = text(input.size) || sizeFromWords(wanted);
@@ -147,8 +152,9 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   if (!res.ok) return err(`The board was not added: ${res.why === 'stale' ? 'the design changed while it was drawn' : res.detail ?? res.why}. Send it again.`);
   await port.publish?.();
   const left = filled.omitted.length ? ` Left out: ${filled.omitted.join(', ')}.` : '';
+  const pictureNote = picked.left.length ? ` Left out the picture: ${picked.left.join('; ')}.` : '';
   const sampleNote = samples?.length ? ` Sample words in: ${samples.join(', ')}.` : '';
-  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${left}${sampleNote}` };
+  return { text: `Added ${id} "${name}" as ${filled.kind} ${filled.w}×${filled.h} with ${layout.id}.${left}${pictureNote}${sampleNote}` };
 }
 
 export async function switchLayoutTool(input: Record<string, unknown>, port: ToolPort, d: Design = port.read()): Promise<ToolOutput> {
