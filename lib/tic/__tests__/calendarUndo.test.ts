@@ -107,7 +107,7 @@ describe('calendar undo', () => {
   it('keeps only 30 days: an older change is not offered', async () => {
     await addEvent();
     clock += (CHANGE_UNDO_DAYS + 1) * 86_400_000;
-    expect(await openChange(TIC, undefined, clock)).toBeUndefined();
+    expect(await openChange(TIC, undefined, clock, 'calendar')).toBeUndefined();
     expect((await tool('calendar_undo').run({}, ctx)).text).toMatch(/Nothing to take back/);
   });
 

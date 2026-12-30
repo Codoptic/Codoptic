@@ -13,7 +13,7 @@ const DAY = 86_400_000;
 export interface ChangeEntry {
   id: string;
   at: number;
-  kind: 'calendar_added' | 'calendar_removed';
+  kind: 'calendar_added' | 'calendar_removed' | 'reminder_added' | 'reminder_done';
   /** The event's id now (for an add) or the id it had (for a removal). */
   eventId: string;
   /** For a removal: the copy taken before it was removed. */
@@ -52,9 +52,9 @@ export async function recordChange(ticId: string, entry: Omit<ChangeEntry, 'id' 
   return made;
 }
 
-/** The change to take back: the one named, or the newest one still open within 30 days. */
-export async function openChange(ticId: string, id: string | undefined, now: number): Promise<ChangeEntry | undefined> {
-  const live = (await readChanges(ticId)).filter((item) => item.state === 'open' && now - item.at <= CHANGE_UNDO_DAYS * DAY);
+/** The change to take back: the one named, or the newest one still open within 30 days, of one kind ('calendar' or 'reminder'). */
+export async function openChange(ticId: string, id: string | undefined, now: number, kind: 'calendar' | 'reminder'): Promise<ChangeEntry | undefined> {
+  const live = (await readChanges(ticId)).filter((item) => item.state === 'open' && item.kind.startsWith(kind) && now - item.at <= CHANGE_UNDO_DAYS * DAY);
   if (id) return live.find((item) => item.id === id);
   return live[live.length - 1];
 }

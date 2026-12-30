@@ -34,6 +34,8 @@ import { learnedChannel } from './learnedRoute';
 import { workTools } from './tools/work';
 import { tidyTools } from './tidy/tools';
 import { withCalendarUndo } from './undo/calendar';
+import { withReminderUndo } from './undo/reminders';
+import { runOsascript } from './connectors/apple';
 import { meetingTools } from './meetings/tools';
 import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
@@ -122,7 +124,7 @@ async function deps(ticId: string): Promise<TicDeps> {
   const settings = await readSettings(ticId);
   return {
     tokensToday: ticTokensToday,
-    tools: [...coreTools(), ...routineTools(), ...withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), ...meetingTools(), ...googleTools(settings.google?.on === true),
+    tools: [...coreTools(), ...routineTools(), ...withReminderUndo(ticId, withCalendarUndo(ticId, appleTools(settings.apple?.on === true)), { runner: runOsascript }), ...meetingTools(), ...googleTools(settings.google?.on === true),
       ...workTools(), ...browserTools(), ...computerTools(settings.mac?.on === true), ...watchTools(), ...imageTools(), ...handoffTools(), ...tidyTools(), ...(await serverTools())],
     model: modelFor(settings, {
       onDelta: (delta) => liveDelta(ticId, delta),

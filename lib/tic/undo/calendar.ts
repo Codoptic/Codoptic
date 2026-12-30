@@ -69,7 +69,7 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
     },
     describe: () => ({ kind: 'change', preview: 'Take back the last calendar change.' }),
     async assess(input): Promise<ToolAction> {
-      const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now());
+      const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now(), 'calendar');
       if (!change) return { kind: 'read', preview: `Nothing to take back in the calendar from the last ${CHANGE_UNDO_DAYS} days.` };
       if (change.kind === 'calendar_added') {
         return { kind: 'delete', target: change.eventId, preview: `Delete the event Tic added: “${change.label}”.${change.invited ? ' Invitations already sent cannot be taken back.' : ''}` };
@@ -77,7 +77,7 @@ export function withCalendarUndo(ticId: string, tools: TicTool[], deps: Calendar
       return { kind: 'change', preview: `Add back the event Tic removed: “${change.label}”. It gets a new id.` };
     },
     async run(input: Record<string, unknown>, context: ToolContext): Promise<ToolOutcome> {
-      const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now());
+      const change = await openChange(ticId, typeof input.change === 'string' ? input.change : undefined, now(), 'calendar');
       if (!change) return { text: `Nothing to take back in the calendar from the last ${CHANGE_UNDO_DAYS} days.`, failed: true, private: true };
       if (change.kind === 'calendar_added') {
         const current = await snapshot(change.eventId).catch(() => undefined);

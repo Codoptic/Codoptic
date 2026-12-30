@@ -15,7 +15,7 @@ export type JxaRunner = (script: string, args: string[], signal?: AbortSignal) =
 
 const TIMEOUT_MS = 30_000;
 
-const runOsascript: JxaRunner = (script, args, signal) =>
+export const runOsascript: JxaRunner = (script, args, signal) =>
   new Promise((resolve, reject) => {
     const child = execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-', ...args], { timeout: TIMEOUT_MS, maxBuffer: 8_000_000, signal }, (error, stdout, stderr) => {
       if (!error) return resolve(stdout.trim());
@@ -126,6 +126,41 @@ const SCRIPTS = {
   rem.defaultList().reminders.push(r);
   return JSON.stringify({id: r.id()});
 }`,
+  reminderFind: `/* reminder-find */ function run(argv) {
+  const a = JSON.parse(argv[0]);
+  for (const list of Application('Reminders').lists()) {
+    const found = list.reminders.whose({id: a.id})();
+    if (found.length) {
+      const r = found[0];
+      const due = r.dueDate();
+      return JSON.stringify({id: a.id, title: r.name() || '', due: due ? due.toISOString() : '', notes: (r.body() || '').slice(0, 5000), list: list.name(), completed: r.completed()});
+    }
+  }
+  return JSON.stringify({});
+}`,
+  reminderDelete: `/* reminder-delete */ function run(argv) {
+  const a = JSON.parse(argv[0]);
+  for (const list of Application('Reminders').lists()) {
+    const found = list.reminders.whose({id: a.id})();
+    if (found.length) {
+      const title = found[0].name() || '';
+      Application('Reminders').delete(found[0]);
+      return JSON.stringify({deleted: true, title: title});
+    }
+  }
+  return JSON.stringify({deleted: false});
+}`,
+  reminderReopen: `/* reminder-reopen */ function run(argv) {
+  const a = JSON.parse(argv[0]);
+  for (const list of Application('Reminders').lists()) {
+    const found = list.reminders.whose({id: a.id})();
+    if (found.length) {
+      found[0].completed = false;
+      return JSON.stringify({reopened: true, title: found[0].name() || ''});
+    }
+  }
+  return JSON.stringify({reopened: false});
+}`,
   reminderDone: `function run(argv) {
   const a = JSON.parse(argv[0]);
   for (const list of Application('Reminders').lists()) {
@@ -202,6 +237,32 @@ export async function calendarSnapshot(id: string, runner: JxaRunner = runOsascr
   const found = (await callApp(runner, SCRIPTS.calendarFind, { id })) as Partial<CalendarSnapshot>;
   if (!found.title && !found.start) return undefined;
   return { id, title: found.title ?? '', start: found.start ?? '', end: found.end ?? '', location: found.location ?? '', notes: found.notes ?? '', calendar: found.calendar ?? '' };
+}
+
+/** A reminder as it is now, completed or not, or undefined when no reminder has that id. */
+export interface ReminderSnapshot {
+  id: string;
+  title: string;
+  due: string;
+  notes: string;
+  list: string;
+  completed: boolean;
+}
+
+export async function reminderSnapshot(id: string, runner: JxaRunner = runOsascript): Promise<ReminderSnapshot | undefined> {
+  const found = (await callApp(runner, SCRIPTS.reminderFind, { id })) as Partial<ReminderSnapshot>;
+  if (!found.title && !found.list) return undefined;
+  return { id, title: found.title ?? '', due: found.due ?? '', notes: found.notes ?? '', list: found.list ?? '', completed: found.completed === true };
+}
+
+/** Deletes a reminder by its id. Used only to take back a reminder Tic made. */
+export async function reminderRemove(id: string, runner: JxaRunner = runOsascript): Promise<boolean> {
+  return ((await callApp(runner, SCRIPTS.reminderDelete, { id })) as { deleted: boolean }).deleted;
+}
+
+/** Marks a reminder not done again. Used only to take back a reminder Tic marked done. */
+export async function reminderReopenById(id: string, runner: JxaRunner = runOsascript): Promise<boolean> {
+  return ((await callApp(runner, SCRIPTS.reminderReopen, { id })) as { reopened: boolean }).reopened;
 }
 
 function failure(app: string, error: unknown): ToolOutcome {
