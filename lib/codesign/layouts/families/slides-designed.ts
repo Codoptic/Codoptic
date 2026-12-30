@@ -243,7 +243,10 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       // fits beside the chart, so neither runs up over the title.
       const W = c.size.w - 2 * c.size.margin;
       const inner = c.size.h - 2 * c.size.margin;
-      const titleH = bodyHeight(String(c.content.title ?? ''), c.scale.heading.size, W);
+      // The title keeps the title role, and steps down only until it takes at most two lines.
+      const titleText = String(c.content.title ?? '');
+      const titleSize = [c.scale.title.size, 72, 64, 56, 48].find((s) => linesOf(titleText, s, W) <= 2) ?? 48;
+      const titleH = displayHeight(titleText, titleSize, W);
       const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE : 0;
       const rowH = inner - SLACK - kickerH - titleH - 28 * ((c.has('kicker') ? 1 : 0) + 1);
       // A bar chart draws 52 px under its bars for the value and the label, and a line chart about 42 px, so the drawing is that much shorter.
@@ -260,7 +263,7 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       ]);
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'title'),
+        c.text('title', 'title', { extra: { 'font-size': px(titleSize) } }),
         region('figure-row', { display: 'flex', 'flex-direction': 'row', gap: px(56), flex: '1 1 auto', 'min-height': '0', 'align-items': 'flex-end' }, [
           region('chart-wrap', { flex: '2 1 0', display: 'flex', 'align-items': 'flex-end', 'min-width': '0' }, [chart]),
           side,
