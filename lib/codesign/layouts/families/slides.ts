@@ -1,7 +1,5 @@
 /** Slides: 1280 by 720. The classic covers, a section divider, a table and a team. The designed compositions are in slides-designed.ts. Each composition closes up when an optional slot is empty. */
-import { colour, el, group, px, stack, table as tableEl, token, words } from '../build';
-import type { TableData } from '../types';
-import { STEP_FACTOR } from '../scale';
+import { colour, el, group, px, stack, token, words } from '../build';
 import type { DesignElement } from '../../types';
 import type { Layout } from '../types';
 import { fitSize } from '../parts-posters';
@@ -149,12 +147,17 @@ export const SLIDE_LAYOUTS: Layout[] = [
     build(c) {
       const lead = String(c.content.lead ?? '');
       const inner = c.size.w - 2 * M;
-      const titleSize = fitSize(String(c.content.title ?? ''), inner, c.size.h * 0.32, 84, 1.05);
-      // Each line the writer broke takes its own row, so the size is the largest at which the longest line and all the rows fit.
+      const title = String(c.content.title ?? '');
+      const titleSize = fitSize(title, inner, c.size.h * 0.32, 84, 1.05);
+      // Each line the writer broke takes its own row. The lead steps down until the title, the rule, the lead and the kicker
+      // all fit the slide's height with their gaps, so the longest wording never runs past the foot.
       const rows = lead.split('\n').filter(Boolean);
-      const lineCount = (size: number) => rows.reduce((sum, row) => sum + Math.max(1, Math.ceil((row.length * size * 0.55) / (inner * 0.92))), 0);
+      const leadH = (size: number) => rows.reduce((sum, row) => sum + Math.max(1, linesOf(row, size, inner * 0.92)), 0) * size * 1.4;
+      const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE + 32 : 0;
+      const fixedH = kickerH + displayHeight(title, titleSize, inner) + c.theme.weight.heavy + 36 * 2;
+      const budget = c.size.h - 2 * M - SLACK - fixedH;
       let leadSize = 40;
-      while (leadSize > 20 && lineCount(leadSize) * leadSize * 1.4 > c.size.h * 0.44) leadSize -= 2;
+      while (leadSize > 20 && leadH(leadSize) > budget) leadSize -= 2;
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
         // The title and its words are one group, so a short point never leaves a hole between them.
@@ -179,34 +182,65 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const titleText = String(c.content.title ?? '');
-      const titleStyle = c.scale.title;
-      const usable = c.size.w - 2 * c.size.margin;
-      const lines = Math.min(3, Math.max(1, Math.ceil((titleText.length * 0.55 * titleStyle.size) / usable)));
-      const titleBox = c.text('title', 'title', { extra: { 'min-height': px(lines * titleStyle.size * titleStyle.line) } });
-      // Up to six rows read at 16 to 18 pt, seven or eight at 14 pt, nine or more at 12 pt, so ten rows fit beneath a one-line title.
-      const rowCount = (c.content.table as { rows?: unknown[] } | undefined)?.rows?.length ?? 0;
-      // A few rows read larger (18 pt for up to four rows), so a short table does not look lost on the slide.
+      const grid = c.content.table as { columns: string[]; rows: string[][] };
+      const W = c.size.w - 2 * c.size.margin;
+      const inner = c.size.h - 2 * c.size.margin;
+      const rowCount = grid.rows.length;
+      // Type steps by rows (px, 0.75 pt each): up to 4 rows 24 px, 5 to 6 rows 21.33, 7 to 8 rows 18.67, more 16. A short table reads larger.
       const few = rowCount <= 4;
       const dense = rowCount >= 9;
+      const basePad = few ? 14 : dense ? 6 : 9;
+      const baseBody = rowCount <= 4 ? 24 : rowCount <= 6 ? 21.33 : rowCount <= 8 ? 18.67 : 16;
+      // Each step down the type ladder is one step, and nothing goes under 16 px.
+      const ladder = [24, 21.33, 18.67, 16].filter((b) => b <= baseBody);
+      const labelSize = c.scale.label.size;
+      // The table lays its columns out to their content (auto layout): each column takes its widest text, and the columns share
+      // the width in that proportion when they are too wide for the slide. Each cell keeps a gutter for its padding.
+      const pad0 = c.size.gutter * 1.5;
+      const colInner = (body: number): number[] => {
+        const need = grid.columns.map((t, i) => Math.max(t.length * labelSize * 1.17 * 0.6, ...grid.rows.map((r) => String(r[i] ?? '').length * body * 0.6)) + pad0);
+        const sum = need.reduce((a, b) => a + b, 0);
+        return need.map((n) => (sum > W ? (n * W) / sum : n + (W - sum) / need.length) - pad0);
+      };
+      // The real height of the table: a header line of labels, then each row's lines at its size at line 1.25, and the padding above and below each row.
+      const tableH = (pad: number, body: number) => {
+        const widths = colInner(body);
+        const headLines = Math.max(1, ...grid.columns.map((t, i) => linesOf(t.toUpperCase(), labelSize * 1.17, widths[i]!)));
+        const head = headLines * labelSize * 1.3 + 2 * pad;
+        const rows = grid.rows.reduce((sum, r) => sum + Math.max(1, ...r.map((cell, i) => linesOf(String(cell), body, widths[i]!))) * body * 1.25 + 2 * pad + 1, 0);
+        return head + rows;
+      };
+      const source = String(c.content.source ?? '');
+      const sourceH = source ? bodyHeight(source, c.scale.small.size, W) : 0;
+      // The title steps down first, then the row padding, then the row type, one step at a time.
+      const titles = [c.scale.title.size, 72, 64, 56, 48];
+      const pads = [basePad, Math.max(4, Math.round(basePad / 2)), 4];
+      const choices = [
+        ...titles.map((title) => ({ title, pad: basePad, body: baseBody })),
+        ...pads.slice(1).map((pad) => ({ title: 48, pad, body: baseBody })),
+        ...ladder.slice(1).map((body) => ({ title: 48, pad: 4, body })),
+      ];
+      const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE + 28 : 0;
+      const gaps = 28 * (1 + (sourceH ? 1 : 0));
+      const totalAt = (o: { title: number; pad: number; body: number }) =>
+        kickerH + displayHeight(titleText, o.title, W) + tableH(o.pad, o.body) + sourceH + gaps;
+      const picked = choices.find((o) => totalAt(o) <= inner - SLACK) ?? choices[choices.length - 1]!;
+      // Rows spread to a pitch by their count, but never less than their real height, and never past the room under the title and source.
       const pitch = few ? 96 : 64;
-      // A two-line title leaves more room above the table, so its last line does not touch the header.
-      const above = lines >= 2 ? 40 : 28;
-      // The table asks for a row pitch, and no more than the room under the title and above the bottom margin, so the rows spread to fill the slide.
-      const room = c.size.h - 2 * c.size.margin - lines * titleStyle.size * titleStyle.line - above - 40;
-      const height = Math.max(0, Math.min(rowCount * pitch + 48, room));
-      // Type steps by rows, in px (0.75 pt per px): up to 4 rows 18 pt, 5 to 6 rows 16 pt, 7 to 8 rows 14 pt, 9 or more 12 pt.
-      const bodySize = rowCount <= 4 ? 24 : rowCount <= 6 ? 21.33 : rowCount <= 8 ? 18.67 : 16;
-      const table = c.table('table', { id: 'table', dense: true, bodySize, rowPad: few ? 14 : dense ? 6 : 9, extra: { 'max-width': '100%', 'font-size': 'inherit', height: px(height) } });
+      const room = inner - SLACK - kickerH - displayHeight(titleText, picked.title, W) - sourceH - gaps;
+      const natural = tableH(picked.pad, picked.body);
+      const height = Math.max(natural, Math.min(rowCount * pitch + 48, room));
+      const table = c.table('table', { id: 'table', dense: true, bodySize: picked.body, rowPad: picked.pad, extra: { 'max-width': '100%', 'font-size': 'inherit', height: px(height) } });
       // A source that repeats the title (or is the title) is left out, so the caption does not say the title twice.
-      const title = String(c.content.title ?? '').trim().toLowerCase();
-      const source = String(c.content.source ?? '').trim().toLowerCase();
-      const repeats = source.length > 0 && title.length > 0 && (title.includes(source) || source.includes(title));
+      const title = titleText.trim().toLowerCase();
+      const sourceKey = source.trim().toLowerCase();
+      const repeats = sourceKey.length > 0 && title.length > 0 && (title.includes(sourceKey) || sourceKey.includes(title));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        // The title keeps the height of the lines it may take, so the table starts below them even when the words wrap further than the browser drew them.
-        titleBox,
-        group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0', 'padding-top': px(lines >= 2 ? above - 28 : 0) }, [table]),
-        ...(repeats ? [] : [foot('foot', c.text('source', 'small', { colour: colour('muted') }))]),
+        c.text('title', 'title', { extra: { 'font-size': px(picked.title) } }),
+        group('table-wrap', { flex: '1 1 auto', display: 'flex', 'flex-direction': 'column', 'justify-content': 'center', 'min-height': '0' }, [table]),
+        // The source sits under the table, on the root's own margin: no second indent, so it never lies over the rows.
+        ...(repeats ? [] : [c.text('source', 'small', { colour: colour('muted') })]),
       ], { justify: 'flex-start', gap: 28 });
     },
   }),
@@ -227,7 +261,10 @@ export const SLIDE_LAYOUTS: Layout[] = [
       const n = Math.max(1, people.length);
       const gap = c.size.gutter * 2;
       const colW = (W - (n - 1) * gap) / n;
-      const titleH = bodyHeight(String(c.content.title ?? ''), c.scale.heading.size, W);
+      // The title keeps the title role, and steps down only until it takes at most two lines.
+      const titleText = String(c.content.title ?? '');
+      const titleSize = [c.scale.title.size, 72, 64, 56, 48].find((s) => linesOf(titleText, s, W) <= 2) ?? 48;
+      const titleH = displayHeight(titleText, titleSize, W);
       const kickerH = c.has('kicker') ? c.scale.label.size * BODY_LINE : 0;
       // The people take the room the title and kicker leave; their gaps are the root's gap of 48 px.
       const roomH = inner - SLACK - kickerH - titleH - 48 * ((c.has('kicker') ? 1 : 0) + 1);
@@ -254,7 +291,7 @@ export const SLIDE_LAYOUTS: Layout[] = [
       });
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
-        c.text('title', 'title'),
+        c.text('title', 'title', { extra: { 'font-size': px(titleSize) } }),
         people.length
           ? group('people', { display: 'grid', 'grid-template-columns': `repeat(${n}, minmax(0, 1fr))`, 'grid-auto-rows': '1fr', gap: px(gap), flex: '1 1 auto', 'min-height': '0' }, cards)
           : undefined,
