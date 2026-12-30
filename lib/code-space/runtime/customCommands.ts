@@ -241,7 +241,7 @@ export interface CommandListing {
   name: string;
   description: string;
   argumentHint?: string;
-  origin: 'project' | 'user' | 'skill' | 'mcp';
+  origin: 'project' | 'user' | 'skill' | 'mcp' | 'workflow';
 }
 
 /** The skills that can be called by name: a command of the same name wins, and a name a command cannot have is left out. */

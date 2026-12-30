@@ -1,0 +1,170 @@
+/**
+ * Folds a run's stored `workflow.*` events into what the conversation card shows. It is pure and reads only the events, so
+ * a page rebuilt after a reload shows the same card the live page did.
+ */
+
+export interface WorkflowEventLike {
+  id: string;
+  type: string;
+  payload: unknown;
+  createdAt: number;
+}
+
+export type WorkflowStepState = 'pending' | 'running' | 'done' | 'failed' | 'skipped' | 'stopped';
+
+export interface WorkflowStepView {
+  id: string;
+  state: WorkflowStepState;
+  /** For a step that runs once per item: how many of its items are done, and how many there are. */
+  items?: { done: number; total: number };
+  /** The failure reason, cut to one sentence. Set only when the step failed. */
+  reason?: string;
+  startedAt?: number;
+}
+
+export type WorkflowRunStatus = 'running' | 'waiting' | 'done' | 'failed' | 'stopped' | 'paused_limit' | 'refused' | 'interrupted';
+
+export interface WorkflowRunView {
+  runId: string;
+  workflow: string;
+  status: WorkflowRunStatus;
+  steps: WorkflowStepView[];
+  /** The step that is running now, if any. */
+  current?: string;
+  /** The first step that is not finished, which is where Resume goes on from. */
+  resumeFrom?: string;
+  startedAt: number;
+  endedAt?: number;
+  /** A model limit wait: how long, and why, in one sentence. */
+  waiting?: { ms: number; detail: string };
+  /** The first failed step, named with its reason, for the card's one-line failure note. */
+  failure?: { step: string; reason: string };
+  merged: string[];
+  held: Array<{ node: string; branch: string; reason: string }>;
+  summary?: string;
+  /** Helper steps that finished in this run (a run with two or more can be saved as a workflow). */
+  finishedHelpers: number;
+}
+
+const WORKFLOW_TYPES = new Set(['workflow.started', 'workflow.step', 'workflow.waiting', 'workflow.finished']);
+
+function firstSentence(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  const end = clean.search(/[.!?](\s|$)/);
+  const cut = end >= 0 ? clean.slice(0, end + 1) : clean;
+  return cut.length > 180 ? `${cut.slice(0, 177)}…` : cut;
+}
+
+/** Node ids are a step id, or `step.N` for one item of a per-item step. */
+export function stepOfNode(node: string): string {
+  return node.replace(/\.\d+$/, '');
+}
+
+interface Parsed {
+  runId: string;
+  workflow: string;
+  type: string;
+  payload: Record<string, unknown>;
+  createdAt: number;
+  id: string;
+}
+
+function parse(event: WorkflowEventLike): Parsed | null {
+  if (!WORKFLOW_TYPES.has(event.type)) return null;
+  const payload = (event.payload && typeof event.payload === 'object' ? event.payload : {}) as Record<string, unknown>;
+  const runId = typeof payload.workflowRunId === 'string' ? payload.workflowRunId : '';
+  if (!runId) return null;
+  return { runId, workflow: typeof payload.workflow === 'string' ? payload.workflow : 'workflow', type: event.type, payload, createdAt: event.createdAt, id: event.id };
+}
+
+/** One card per run, in the order the runs started. `live` is false when the session is no longer running. */
+export function foldWorkflowRuns(events: WorkflowEventLike[], options: { live: boolean }): WorkflowRunView[] {
+  const seen = new Set<string>();
+  const byRun = new Map<string, Parsed[]>();
+  for (const event of events) {
+    const parsed = parse(event);
+    if (!parsed || seen.has(parsed.id)) continue;
+    seen.add(parsed.id);
+    const list = byRun.get(parsed.runId) ?? [];
+    list.push(parsed);
+    byRun.set(parsed.runId, list);
+  }
+  const runs: WorkflowRunView[] = [];
+  for (const [runId, list] of byRun) {
+    list.sort((a, b) => a.createdAt - b.createdAt);
+    const started = list.find((item) => item.type === 'workflow.started');
+    const declared = Array.isArray(started?.payload.steps) ? (started!.payload.steps as Array<{ id: string }>).map((step) => step.id) : [];
+    const nodeStates = new Map<string, Map<string, { state: string; detail?: string; at?: number }>>();
+    const order: string[] = [...declared];
+    let waiting: WorkflowRunView['waiting'];
+    let finished: Parsed | undefined;
+    for (const item of list) {
+      if (item.type === 'workflow.waiting') {
+        waiting = { ms: Number(item.payload.ms ?? 0), detail: firstSentence(String(item.payload.detail ?? 'Waiting for a model limit to reset.')) };
+      } else if (item.type === 'workflow.finished') {
+        finished = item;
+        waiting = undefined;
+      } else if (item.type === 'workflow.step') {
+        const node = String(item.payload.node ?? '');
+        const step = stepOfNode(node);
+        if (!order.includes(step)) order.push(step);
+        const map = nodeStates.get(step) ?? new Map();
+        map.set(node, { state: String(item.payload.state ?? ''), detail: typeof item.payload.detail === 'string' ? item.payload.detail : undefined, at: Number(item.payload.at ?? item.createdAt) });
+        nodeStates.set(step, map);
+        waiting = undefined;
+      }
+    }
+
+    const steps: WorkflowStepView[] = order.map((id) => {
+      const nodes = [...(nodeStates.get(id)?.entries() ?? [])];
+      const states = nodes.map(([, value]) => value.state);
+      const failedNode = nodes.find(([, value]) => value.state === 'failed');
+      const total = nodes.filter(([name]) => name !== id).length;
+      const doneItems = nodes.filter(([name, value]) => name !== id && (value.state === 'done' || value.state === 'reused')).length;
+      let state: WorkflowStepState = 'pending';
+      if (failedNode) state = 'failed';
+      else if (states.some((value) => value === 'running' || value === 'retrying')) state = 'running';
+      else if (states.some((value) => value === 'stopped')) state = 'stopped';
+      else if (states.length && states.every((value) => value === 'done' || value === 'reused')) state = 'done';
+      else if (states.some((value) => value === 'skipped')) state = 'skipped';
+      const startedAt = nodes.reduce<number | undefined>((best, [, value]) => (value.at !== undefined && (best === undefined || value.at < best) ? value.at : best), undefined);
+      return {
+        id,
+        state,
+        ...(total > 0 ? { items: { done: doneItems, total } } : {}),
+        ...(failedNode ? { reason: firstSentence(failedNode[1].detail ?? 'This step failed.') } : {}),
+        ...(startedAt !== undefined ? { startedAt } : {}),
+      };
+    });
+
+    const current = steps.find((step) => step.state === 'running')?.id;
+    const resumeFrom = steps.find((step) => step.state !== 'done')?.id;
+    const failure = steps.find((step) => step.state === 'failed');
+    const endPayload = finished?.payload ?? {};
+    const status: WorkflowRunStatus = finished
+      ? (String(endPayload.status) as WorkflowRunStatus)
+      : !options.live
+        ? 'interrupted'
+        : waiting
+          ? 'waiting'
+          : 'running';
+    const helpersDone = list.filter((item) => item.type === 'workflow.step' && item.payload.state === 'done').length;
+    runs.push({
+      runId,
+      workflow: started?.workflow ?? list[0]!.workflow,
+      status,
+      steps,
+      ...(current ? { current } : {}),
+      ...(resumeFrom && status !== 'done' ? { resumeFrom } : {}),
+      startedAt: started?.createdAt ?? list[0]!.createdAt,
+      ...(finished ? { endedAt: finished.createdAt } : {}),
+      ...(waiting ? { waiting } : {}),
+      ...(failure && failure.reason ? { failure: { step: failure.id, reason: failure.reason } } : {}),
+      merged: Array.isArray(endPayload.merged) ? (endPayload.merged as string[]) : [],
+      held: Array.isArray(endPayload.held) ? (endPayload.held as WorkflowRunView['held']) : [],
+      ...(typeof endPayload.summary === 'string' ? { summary: endPayload.summary } : {}),
+      finishedHelpers: helpersDone,
+    });
+  }
+  return runs;
+}
