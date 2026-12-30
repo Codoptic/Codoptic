@@ -6,18 +6,33 @@ const deck = {
   title: 'Brightwell Labs seed round',
   boards: [
     { name: 'Cover', purpose: 'Brightwell Labs raises $2.4m', layout: 'slide-cover-centre' },
-    { name: 'Problem', purpose: 'Orchards lose fruit to frost they cannot see', layout: 'slide-statement' },
-    { name: 'Traction', purpose: 'Fourteen paying farms', layout: 'slide-big-number' },
-    { name: 'Ask', purpose: 'We are raising the next round', layout: 'slide-closing-ask' },
+    { name: 'Problem', purpose: 'Orchards lose fruit to frost they cannot see', layout: 'slide-giant-word' },
+    { name: 'Traction', purpose: 'Fourteen paying farms', layout: 'slide-dark-metric' },
+    { name: 'Ask', purpose: 'We are raising the next round', layout: 'slide-closing-action' },
   ],
 };
 
 describe('plan_design checks a plan before any board is drawn', () => {
+  it('draws a board at the size its words name, not the layout default', () => {
+    const r = checkPlan({
+      kind: 'social',
+      title: 'Bakery launch',
+      boards: [
+        { name: 'Instagram square', purpose: 'Fresh sourdough on Friday', layout: 'social-announce' },
+        { name: 'LinkedIn banner', purpose: 'Fresh sourdough on Friday', layout: 'social-announce' },
+        { name: 'Story', purpose: 'Open late on Friday', layout: 'social-announce' },
+      ],
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.boards.map((b) => b.size)).toEqual(['square', 'wide', 'story']);
+  });
+
   it('accepts a deck with real layout ids and resolves the theme', () => {
     const r = checkPlan(deck);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.boards.map((b) => b.layout)).toEqual(['slide-cover-centre', 'slide-statement', 'slide-big-number', 'slide-closing-ask']);
+    expect(r.plan.boards.map((b) => b.layout)).toEqual(['slide-cover-centre', 'slide-giant-word', 'slide-dark-metric', 'slide-closing-action']);
     expect(r.plan.boards[0]?.size).toBe('slide');
     expect(typeof r.plan.theme).toBe('string');
   });
@@ -40,8 +55,8 @@ describe('plan_design checks a plan before any board is drawn', () => {
     const r = checkPlan({
       ...deck,
       boards: [
-        { name: 'A', purpose: 'One', layout: 'slide-statement' },
-        { name: 'B', purpose: 'Two', layout: 'slide-statement' },
+        { name: 'A', purpose: 'One', layout: 'slide-giant-word' },
+        { name: 'B', purpose: 'Two', layout: 'slide-giant-word' },
       ],
     });
     expect(r.ok).toBe(false);
@@ -50,7 +65,7 @@ describe('plan_design checks a plan before any board is drawn', () => {
   });
 
   it('asks for a purpose and a name on every board', () => {
-    const r = checkPlan({ ...deck, boards: [{ name: '', purpose: '', layout: 'slide-statement' }] });
+    const r = checkPlan({ ...deck, boards: [{ name: '', purpose: '', layout: 'slide-giant-word' }] });
     expect(r.ok).toBe(false);
     if (r.ok) return;
     expect(r.errors.join('\n')).toMatch(/Board 1 needs a name/);
@@ -83,7 +98,7 @@ describe('plan_design checks a plan before any board is drawn', () => {
   });
 
   it('keeps the plan to twenty boards at most', () => {
-    const boards = Array.from({ length: 21 }, (_, i) => ({ name: `S${i}`, purpose: 'x', layout: i % 2 ? 'slide-statement' : 'slide-quote' }));
+    const boards = Array.from({ length: 21 }, (_, i) => ({ name: `S${i}`, purpose: 'x', layout: i % 2 ? 'slide-giant-word' : 'slide-quote-initials' }));
     const r = checkPlan({ ...deck, boards });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors.join('\n')).toMatch(/at most 20 boards/);

@@ -3,7 +3,7 @@
  * drawn from the library's named slots, so a small model writes words and numbers and never HTML. Errors name the field to
  * change, and only that board is sent again.
  */
-import { choose, findLayout, layoutIds, toolLines } from '../layouts';
+import { choose, findLayout, layoutIds, sizeFromWords, toolLines } from '../layouts';
 import type { BriefFacts, FillOk, Family, SizeKey } from '../layouts';
 import type { Board, ChangeRequest, Design, DesignOp, Token } from '../types';
 import { boardFromFill, contentOfBoard, fillBoardContent, remapContent } from './fill';
@@ -131,7 +131,9 @@ export async function fillBoardTool(input: Record<string, unknown>, port: ToolPo
   const pictures = missingPictures(d, content);
   if (pictures.length) return err(pictures.join('\n'));
   const theme = themeFor(text(input.theme), d, layout.family);
-  const size = (text(input.size) || undefined) as SizeKey | undefined;
+  // A size named in the words ("LinkedIn banner") decides the size when the call gives none, if the layout comes in it.
+  const named = text(input.size) || sizeFromWords(wanted);
+  const size = (named && layout.sizes.includes(named as SizeKey) ? named : undefined) as SizeKey | undefined;
   const filled = await fillBoardContent({ layout: layout.id, theme, size, content }, port.measureFilled ? (f) => port.measureFilled!(f) : undefined);
   if (!filled.ok) return err(`${filled.errors.join('\n')}\nSend this board again with only those slots changed.`);
   // A design with no boards has only its starting tokens, so its first board sets the look. After that a clash is refused.

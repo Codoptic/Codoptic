@@ -3,7 +3,7 @@
  * its layout. Checked in code, so a bad layout id or a repeated slide comes back as one line that names the field to change.
  * Layouts left out are chosen by choose(), the same chooser the library uses, so the model is never asked to set the rhythm.
  */
-import { choose, findLayout, layoutsOf, themeById, THEMES } from '../layouts';
+import { choose, findLayout, layoutsOf, sizeFromWords, themeById, THEMES } from '../layouts';
 import type { BriefFacts } from '../layouts';
 import type { Family, Mood, SizeKey } from '../layouts';
 
@@ -90,7 +90,10 @@ export function checkPlan(input: Record<string, unknown>): PlanCheck {
       errors.push(`Board ${n} uses ${layout.id}, which is a ${layout.family} layout; a ${kind} board needs a ${family} layout: ${layoutsOf(family).map((l) => l.id).join(', ')}.`);
       return;
     }
-    const size = (text(raw.size) || layout.defaultSize) as SizeKey;
+    // A size the words name ("LinkedIn banner") decides the board's size when the layout comes in it. Otherwise the explicit size, then the default.
+    const explicit = (text(raw.size) || layout.defaultSize) as SizeKey;
+    const named = sizeFromWords(`${name} ${purpose}`);
+    const size = named && layout.sizes.includes(named) && layout.sizes.includes(explicit) ? named : explicit;
     if (!layout.sizes.includes(size)) {
       errors.push(`Board ${n}: ${layout.id} comes in ${layout.sizes.join(', ')}, not "${size}". Change size.`);
       return;
