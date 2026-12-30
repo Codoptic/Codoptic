@@ -177,7 +177,7 @@ function Learned({ facts, readOnly, onKeep, onForget }: { facts: LearnedFact[]; 
 }
 
 /** Tic's options as big buttons. Several can be ticked, then sent together. "Or type your own" goes to the box. */
-function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose?: (text: string) => void; onOwnAnswer?: () => void }) {
+export function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose?: (text: string) => void; onOwnAnswer?: () => void }) {
   const [ticked, setTicked] = useState<string[]>([]);
   const toggle = (option: string) => setTicked((now) => (now.includes(option) ? now.filter((item) => item !== option) : [...now, option]));
   return (
@@ -189,7 +189,7 @@ function Choose({ choices, onChoose, onOwnAnswer }: { choices: Choices; onChoose
             <span className="min-w-0 break-words">{option}</span>
           </button>
         ) : (
-          <button key={option} type="button" onClick={() => onChoose?.(option)} className="ui-target min-h-11 w-full rounded-2xl border border-accent/60 bg-ink-900 px-4 text-left text-[16px] leading-6 text-ink-100 active:bg-accent/15">
+          <button key={option} type="button" onClick={() => onChoose?.(option)} className="ui-target inline-flex min-h-11 max-w-full items-center self-start rounded-full border border-accent bg-accent/10 px-5 text-left text-[16px] font-medium leading-6 text-ink-100 transition-colors hover:bg-accent/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-ink-950 active:bg-accent/25">
             {option}
           </button>
         )
