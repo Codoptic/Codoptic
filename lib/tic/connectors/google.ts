@@ -458,16 +458,21 @@ function define<S extends z.ZodType>(def: Def<S>, env: Env): TicTool {
       : {}),
     async run(input) {
       const parsed = def.schema.safeParse(input);
-      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, private: true };
+      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, notSent: true, private: true };
       try {
         const outcome = await def.run(parsed.data as z.output<S>, env);
         return { ...outcome, text: outcome.text.slice(0, TEXT_OUT_LIMIT) };
       } catch (error) {
-        return failure(error);
+        // Only errors raised before any request leaves are certain: the count is then given back.
+        const outcome = failure(error);
+        return error instanceof GoogleError && CERTAIN_BEFORE_SEND.has(error.code) ? { ...outcome, notSent: true } : outcome;
       }
     },
   };
 }
+
+/** Google errors raised before any request is sent: a bad header, no sign-in, or a refused token refresh. */
+const CERTAIN_BEFORE_SEND: ReadonlySet<string> = new Set(['header', 'not_connected', 'not_configured', 'revoked', 'token']);
 
 const targetOf = (list: string[]) => [...list].sort().join(', ');
 const ISO = (description: string) => ({ type: 'string', description });

@@ -227,7 +227,7 @@ function define<S extends z.ZodType>(def: Def<S>, runner: JxaRunner): TicTool {
     } } : {}),
     async run(input, ctx) {
       const parsed = def.schema.safeParse(input);
-      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, private: true };
+      if (!parsed.success) return { text: parsed.error.issues[0]?.message ?? 'Check the details and try again.', failed: true, notSent: true, private: true };
       try {
         const outcome = await def.run(parsed.data as z.output<S>, runner, ctx);
         return { ...outcome, text: outcome.text.slice(0, TEXT_OUT_LIMIT) };
@@ -440,6 +440,8 @@ export function appleTools(settingsOn: boolean, runner: JxaRunner = runOsascript
       },
       app: 'Mail',
       async run(data, run, ctx) {
+        // A bad address is refused before Mail is asked to do anything, so the count is given back.
+        if (!data.to.every((address) => /^[^\s@<>"',;]+@[^\s@<>"',;]+$/.test(address))) return { text: 'Give email addresses only.', failed: true, notSent: true };
         await callApp(run, SCRIPTS.mailSend, data, ctx.signal);
         return { text: `Sent “${data.subject}” to ${data.to.join(', ')}.`, private: true };
       },

@@ -8,7 +8,7 @@ import type { ToolOutcome } from '../tool';
 import type { ActionKind } from '../policy';
 import type { TicProfile } from '../types';
 import { type AgentFile } from './agentFile';
-import { checkGrant, fingerprintAgent, loadGrants, NotSentError, reserveSend, settleSend, type Grant, type GrantCheck } from './grants';
+import { checkGrant, fingerprintAgent, loadGrants, reserveSend, settleSend, type Grant, type GrantCheck } from './grants';
 import { addressesIn, grantableSend } from './sendScope';
 
 /** The channel every agreed send uses. A grant names it, and a send by another channel asks. */
@@ -82,10 +82,11 @@ export async function runCountingSend(ticId: string, action: SendAction, input: 
   if (!reserved.ok) return { text: `Not sent: ${reserved.why}`, failed: true };
   try {
     const outcome = await run();
-    await settleSend(ticId, grant.id, reserved.reservation, outcome.failed ? 'unknown' : 'sent');
+    // Only a send that certainly did not leave gives its count back. A failure that is unclear keeps it.
+    await settleSend(ticId, grant.id, reserved.reservation, outcome.notSent ? 'not sent' : outcome.failed ? 'unknown' : 'sent');
     return outcome;
   } catch (error) {
-    await settleSend(ticId, grant.id, reserved.reservation, error instanceof NotSentError ? 'not sent' : 'unknown');
+    await settleSend(ticId, grant.id, reserved.reservation, 'unknown');
     throw error;
   }
 }

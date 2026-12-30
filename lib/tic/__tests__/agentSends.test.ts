@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { blankAgent, type AgentSpec } from '../agents/agentFile';
-import { loadGrants, newGrant, NotSentError, reserveSend, revokeGrant, saveGrants, type Grant } from '../agents/grants';
+import { loadGrants, newGrant, reserveSend, revokeGrant, saveGrants, type Grant } from '../agents/grants';
 import { dayKeyOf, runCountingSend } from '../agents/grantRun';
 import { GRANTABLE_SEND_TOOLS, grantableSend, personAddress, REVIEWED_SEND_SOURCES } from '../agents/sendScope';
 import { saveTic } from '../store';
@@ -120,8 +120,8 @@ describe('a counted send', () => {
 
   it('gives the count back only when the send certainly did not leave', async () => {
     await agentWithGrant();
-    const refused = await runCountingSend(ticId, send, input, clean, 'routine', async () => { throw new NotSentError('refused before connecting'); }).catch((error: Error) => error);
-    expect(refused).toBeInstanceOf(NotSentError);
+    const refused = await runCountingSend(ticId, send, input, clean, 'routine', async () => ({ text: 'refused before connecting', failed: true, notSent: true })).catch((error: Error) => error);
+    expect(refused).toMatchObject({ failed: true });
     const next = await runCountingSend(ticId, send, input, clean, 'routine', ok());
     expect(next.failed).toBeUndefined();
   });

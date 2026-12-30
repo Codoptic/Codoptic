@@ -134,13 +134,7 @@ export function revokeGrant(grant: Grant, now: number): Grant {
   return grant.revokedAt === undefined ? { ...grant, revokedAt: now } : grant;
 }
 
-/** Thrown by a send that certainly did not leave: refused before it connected. Any other error means it may have gone. */
-export class NotSentError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'NotSentError';
-  }
-}
+export { NotSentError } from './notSent';
 
 const grantsFile = (ticId: string) => path.join(ticFolder(ticId), 'agents', 'grants.json');
 const lockKey = (ticId: string) => `grants:${ticId}`;
