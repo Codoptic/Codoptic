@@ -6,6 +6,7 @@
 import path from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { createDocument, changePage, checkDocument, validateDocument, MIME, type FileKind } from './index';
+import { drawPages } from './pagePictures';
 import { THEME_NAMES } from './themes';
 
 export interface MakeDocumentOutcome {
@@ -45,7 +46,15 @@ export function describeAction(input: Record<string, unknown>): string {
 }
 
 /** Runs one action. `folder` is where new files go; a change only touches a file that already sits in it. */
-export async function runMakeDocument(input: Record<string, unknown>, folder: string): Promise<MakeDocumentOutcome> {
+/** Draws page one of a new file so the picture can go back with it. Injected in tests, which must not run Quick Look. */
+export type FirstPagePreview = (file: string, outDir: string) => Promise<string | undefined>;
+
+export const drawFirstPage: FirstPagePreview = async (file, outDir) => {
+  const drawn = await drawPages(file, outDir, 1);
+  return drawn.ok ? drawn.pictures[0] : undefined;
+};
+
+export async function runMakeDocument(input: Record<string, unknown>, folder: string, preview: FirstPagePreview = drawFirstPage): Promise<MakeDocumentOutcome> {
   const action = input.action;
   if (action === 'check') {
     const valid = validateDocument(input.document);
@@ -64,7 +73,9 @@ export async function runMakeDocument(input: Record<string, unknown>, folder: st
       const extra = result.report ? ` Fix these and try again: ${result.report.findings.map((f) => `${f.where}: ${f.detail}`).join('; ')}` : '';
       return fail(`The file was not made. ${(result.errors ?? []).join('; ')}${extra}`);
     }
-    return { text: `Made ${path.basename(result.path)} with ${result.report?.numbers.pages ?? 0} pages. Checks passed.`, files: [outcomeFile(result.path, result.kind)] };
+    const picture = await preview(result.path, path.join(folder, '.previews', path.basename(result.path))).catch(() => undefined);
+    const files = [outcomeFile(result.path, result.kind), ...(picture ? [{ path: picture, mime: 'image/png', name: `${path.basename(result.path)} page 1.png` }] : [])];
+    return { text: `Made ${path.basename(result.path)} with ${result.report?.numbers.pages ?? 0} pages. Checks passed.${picture ? ' A picture of page 1 is attached.' : ''}`, files };
   }
 
   if (action === 'change') {

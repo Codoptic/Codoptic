@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { runMakeDocument } from '../tool';
 
+const MIME_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
 const plan = {
   kind: 'report',
   title: 'Invented notes',
@@ -17,7 +19,7 @@ const plan = {
 describe('make_document', () => {
   it('creates a file and returns it in files with its mime type', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
-    const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder);
+    const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, async () => undefined);
     expect(out.failed).toBeFalsy();
     const file = out.files?.[0];
     expect(out.files).toHaveLength(1);
@@ -36,7 +38,7 @@ describe('make_document', () => {
 
   it('changes one page of an earlier file and keeps the first file', async () => {
     const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
-    await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder);
+    await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, async () => undefined);
     const out = await runMakeDocument({ action: 'change', name: 'Notes.docx', page: 2, replacement: { title: 'Two again', blocks: [{ type: 'text', text: 'Changed.' }] } }, folder);
     expect(out.failed).toBeFalsy();
     expect(out.files?.[0]?.name).toBe('Notes changed.docx');
@@ -54,5 +56,12 @@ describe('make_document', () => {
     expect(out.failed).toBeFalsy();
     expect(out.text).toMatch(/Nothing was saved/);
     expect(out.files).toBeUndefined();
+  });
+
+  it('attaches a picture of page one with the file when one can be drawn', async () => {
+    const folder = await mkdtemp(path.join(os.tmpdir(), 'mdoc-'));
+    const out = await runMakeDocument({ action: 'create', name: 'Notes', document: plan }, folder, async () => '/fake/page-01.png');
+    expect(out.files?.map((f) => f.mime)).toEqual([MIME_DOCX, 'image/png']);
+    expect(out.text).toMatch(/picture of page 1 is attached/);
   });
 });
