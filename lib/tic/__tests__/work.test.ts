@@ -446,10 +446,21 @@ describe('several files in one write', () => {
     expect(result.text).toContain('empty.txt:');
   });
 
-  it('refuses a list that is too long, and shows every name before it writes', async () => {
-    const files = Array.from({ length: 41 }, (_, index) => ({ path: `f${index}.txt`, content: 'x' }));
-    expect((await run(tools().file_write!, { files })).failed).toBe(true);
+  it('writes the first 200 of a longer list and says how many are left, and shows every name before it writes', async () => {
+    const files = Array.from({ length: 203 }, (_, index) => ({ path: `f${index}.txt`, content: 'x' }));
+    const long = await run(tools().file_write!, { files });
+    expect(long).toMatchObject({ failed: true, text: expect.stringMatching(/200 of 200 files saved[\s\S]*The last 3: at most 200 files/) });
     expect(tools().file_write!.describe!({ files: files.slice(0, 2) })).toMatchObject({ target: 'f0.txt, f1.txt' });
+  });
+
+  it('saves the complete files of a list that breaks off, and says where to go on', async () => {
+    const whole = JSON.stringify([{ path: 'l/1.txt', content: 'Item: "a" {1}\nTotal: 2' }, { path: 'l/2.txt', content: '2' }]);
+    for (const list of [`${whole.slice(0, -1)}, {"path": "l/list_files</path>}]`, `${whole.slice(0, -1)}, {"path": "l/3.txt", "content": "ha`]) {
+      const result = await run(tools().file_write!, { files: list });
+      expect(result).toMatchObject({ failed: true, text: expect.stringMatching(/2 of 2 files saved[\s\S]*after l\/2\.txt/) });
+      expect((await run(tools().file_read!, { path: 'l/1.txt' })).text).toContain('Item: "a" {1}');
+    }
+    expect((await run(tools().file_write!, { files: 'not a list' })).text).toMatch(/Give path and content/);
   });
 
   it('reads a list sent as text', async () => {

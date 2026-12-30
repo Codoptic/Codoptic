@@ -52,7 +52,7 @@ export interface WorkDeps {
 const FILE_MAX_BYTES = 1_000_000;
 const WRITE_MAX_CHARS = 1_000_000;
 /** Files in one write. One file a call made 120 small files cost 120 replies (trial, 31 Dec 2026). */
-const WRITE_MAX_FILES = 40;
+const WRITE_MAX_FILES = 200;
 const TEXT_MAX_CHARS = 20_000;
 const LIST_MAX = 300;
 const PART_CHARS = 9_000;
@@ -240,12 +240,47 @@ export function fileArgs(input: Record<string, unknown>): Record<string, unknown
   return { ...input, ...(named !== undefined ? { path: named } : {}), ...(body !== undefined ? { content: body } : {}) };
 }
 
+/**
+ * The complete items of a list sent as text that breaks off or is garbled part way. One bad entry after 83 good files threw all
+ * of them away, and the minute and a half it took to write them (trial, 31 Dec 2026).
+ */
+function wholeItems(list: string): unknown[] | undefined {
+  const items: unknown[] = [];
+  let start = -1;
+  let depth = 0;
+  let quoted = false;
+  for (let at = 0; at < list.length; at += 1) {
+    const char = list[at];
+    if (quoted) {
+      if (char === '\\') at += 1;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') quoted = true;
+    else if (char === '{') {
+      if (depth === 0) start = at;
+      depth += 1;
+    } else if (char === '}') {
+      depth -= 1;
+      if (depth < 0) break;
+      if (depth === 0) {
+        try { items.push(JSON.parse(list.slice(start, at + 1))); } catch { break; }
+      }
+    }
+  }
+  return items.length ? items : undefined;
+}
+
+/** True when the list came as text that could not be read to its end. */
+function brokeOff(input: Record<string, unknown>): boolean {
+  if (typeof input.files !== 'string') return false;
+  try { JSON.parse(input.files); return false; } catch { return true; }
+}
+
 /** The files a write asks for: the list, or the one file named by path and content. */
 export function filesToWrite(input: Record<string, unknown>): Record<string, unknown>[] {
   let list = input.files;
   // Some models send the list as a string of JSON.
   if (typeof list === 'string') {
-    try { list = JSON.parse(list); } catch { list = undefined; }
+    try { list = JSON.parse(list); } catch { list = wholeItems(String(list)); }
   }
   if (Array.isArray(list) && list.length) return list.map((item) => (item && typeof item === 'object' ? fileArgs(item as Record<string, unknown>) : {}));
   const one = fileArgs(input);
@@ -374,10 +409,11 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
         return { kind: 'change', target: names.join(', '), preview: `Write ${files.length} files in your Tic folder: ${names.join(', ')}. Any old copies are kept.` };
       },
       async run(raw, context) {
-        const files = filesToWrite(raw);
-        if (files.length > WRITE_MAX_FILES) return failed(`Write at most ${WRITE_MAX_FILES} files in one call.`);
+        const asked = filesToWrite(raw);
+        const files = asked.slice(0, WRITE_MAX_FILES);
+        const broken = brokeOff(raw);
         if (files.length === 0) return failed('Give path and content, or files as a list of { path, content }.');
-        if (files.length === 1) return writeTicFile(files[0]!, context);
+        if (files.length === 1 && !broken) return writeTicFile(files[0]!, context);
         const saved: string[] = [];
         const problems: string[] = [];
         for (const file of files) {
@@ -385,6 +421,8 @@ export function workTools(deps: WorkDeps = {}): TicTool[] {
           if (outcome.failed) problems.push(`${text(file.path) || 'a file with no path'}: ${outcome.text}`);
           else saved.push(outcome.text);
         }
+        if (asked.length > files.length) problems.push(`The last ${asked.length - files.length}: at most ${WRITE_MAX_FILES} files go in one call. Send them in the next.`);
+        if (broken) problems.push(`Whatever came after ${text(files.at(-1)!.path) || 'the last one'}: the list could not be read from there on. Send the rest in the next call.`);
         const words = [saved.length ? `${saved.length} of ${files.length} files saved.\n${saved.join('\n')}` : '', problems.length ? `Not saved:\n${problems.join('\n')}` : ''].filter(Boolean).join('\n');
         return problems.length ? failed(words) : { text: words };
       },
