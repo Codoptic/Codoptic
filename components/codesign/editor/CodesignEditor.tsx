@@ -37,6 +37,7 @@ import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
 import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
+import { boardNameRect } from './boardNames';
 import { loadView, saveView } from './savedView';
 import { INSERT_LABEL, INSERT_SIZE, insertPoint, newElement } from './insertElement';
 import { alignOps, distributeOps, duplicateBoard, nudgeOps, type AlignMode } from '../canvas/arrange';
@@ -589,6 +590,8 @@ export function CodesignEditor({ id }: { id: string }) {
           return [{ x: at.x + b.x * view.zoom, y: at.y + b.y * view.zoom, w: b.w * view.zoom, h: b.h * view.zoom }];
         })
       : design.boards.filter((b) => b.page === page && !chosen.includes(b)).map((b) => boardScreenRect(b, view));
+  // The bars keep off every board name on the page, so a name is never covered.
+  const nameRects: Rect[] = !barSelected ? [] : design.boards.filter((b) => b.page === page).map((b) => boardNameRect(boardScreenRect(b, view)));
   const barSlotList = barSelected ? barSlots(barState) : [];
   // A single text element gets the text bar over it: the element's own tools (duplicate, delete) stay on the selection bar.
   const textTarget = ((): { board: string; element: DesignElement; box: BoxReport; anchor: Rect } | null => {
@@ -785,7 +788,10 @@ export function CodesignEditor({ id }: { id: string }) {
             room={size}
             onPlaced={setTextBox}
             onMenuOpen={setTextMenuOpen}
-            avoid={design.boards.filter((b) => b.page === page && b.id !== textTarget.board).map((b) => boardScreenRect(b, view))}
+            avoid={design.boards.filter((b) => b.page === page).flatMap((b) => {
+              const at = boardScreenRect(b, view);
+              return b.id === textTarget.board ? [boardNameRect(at)] : [at, boardNameRect(at)];
+            })}
             linkTargets={design.boards.filter((b) => b.page === page).map((b) => ({ label: b.name, href: `#${b.root.id}` }))}
             apply={(ops, label, merge) => act(ops, label, merge)}
           />
@@ -793,7 +799,7 @@ export function CodesignEditor({ id }: { id: string }) {
         <SelectionBar
           anchor={textMenuOpen ? null : barAnchor}
           room={size}
-          others={textTarget && textBox ? [...barOthers, textBox] : barOthers}
+          others={[...nameRects, ...(textTarget && textBox ? [...barOthers, textBox] : barOthers)]}
           slots={barSlotList}
           lockedAll={barLocked}
           away={panel !== null}
