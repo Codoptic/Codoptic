@@ -56,3 +56,16 @@ export function listElement(el: DesignElement, kind: ListKind): DesignElement {
   const item: DesignElement = { id: `${el.id}-item`, tag: 'li', style: {}, children: el.children };
   return { ...el, tag: LIST_TAG[kind], style, children: [item] };
 }
+
+export function isItalic(style: Record<string, string>): boolean {
+  return style['font-style'] === 'italic';
+}
+
+export function italicSet(style: Record<string, string>): Record<string, string> {
+  return { 'font-style': isItalic(style) ? 'normal' : 'italic' };
+}
+
+/** The text choices made by hand. An empty value removes the property, so the element falls back to what its board draws. */
+export function resetTextSet(): Record<string, string> {
+  return { 'font-family': '', 'font-size': '', 'font-weight': '', 'font-style': '', color: '', 'text-align': '', 'line-height': '' };
+}
