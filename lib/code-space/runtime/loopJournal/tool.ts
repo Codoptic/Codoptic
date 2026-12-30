@@ -17,7 +17,9 @@ export async function loopJournalTool(call: ToolCall, ctx: CodeAgentContext): Pr
   const input = call.input;
   const sessionId = ctx.journalId ?? ctx.sessionId;
   if (!sessionId) return refuse('This run has no conversation to keep a journal in.');
-  const action = str(input.do);
+  // A stage and a summary sent with "next" are a record under the wrong word. Answering only with the stage due dropped
+  // them silently, and a model went round the same ten stages without saving one.
+  const action = str(input.do) === 'next' && str(input.stage) && str(input.summary) ? 'record' : str(input.do);
   const now = Date.now();
   if (action === 'next') {
     const answer = nextAnswer(await loadJournal(sessionId, now), now);

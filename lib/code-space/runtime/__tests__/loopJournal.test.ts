@@ -168,6 +168,17 @@ describe('the tool, on disk', () => {
     expect((await call({ do: 'dance' })).isError).toBe(true);
   });
 
+  it('records a stage sent as "next", so a model that uses the wrong word does not loop', async () => {
+    noteRunCommand(SESSION, 'npm test', 0, Date.now());
+    const sent = await call({ do: 'next', stage: 'Investigate', summary: summary('Investigate') });
+    expect(sent.content).toMatch(/Recorded Investigate in round 1/);
+    expect((await loadJournal(SESSION)).rounds[0]!.entries.map((entry) => entry.stage)).toEqual(['Investigate']);
+    // Asking what is due, with no summary, records nothing; a wrong stage is refused out loud.
+    expect((await call({ do: 'next', stage: 'Design' })).content).not.toMatch(/Recorded/);
+    expect((await call({ do: 'next', stage: 'Test', summary: summary('Test') })).isError).toBe(true);
+    expect((await loadJournal(SESSION)).rounds[0]!.entries).toHaveLength(1);
+  });
+
   it('decide through the tool refuses before a Revalidate', async () => {
     const out = await call({ do: 'decide' });
     expect(out.isError).toBe(true);
