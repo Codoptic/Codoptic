@@ -892,7 +892,8 @@ export function applyOps(design: Design, ops: DesignOp[], options: { undo?: bool
     }
   } catch (error) {
     if (error instanceof OpError) return { ok: false, why: error.why, detail: error.message };
-    throw error;
+    // A malformed operation from a model must be refused with a reason, never crash the change.
+    return { ok: false, why: 'invalid', detail: 'One of the changes is malformed, so none of them were applied.' };
   }
   const undo = inverses.reverse().flat();
   return { ok: true, design: draft.design, applied, undo, touched: [...draft.touched] };
