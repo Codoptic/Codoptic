@@ -425,7 +425,6 @@ describe('applyOps: speed', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.design.boards[0]!.root.children.length).toBe(302);
-    // eslint-disable-next-line no-console
     console.info(`applyOps: 300 inserts took ${took.toFixed(2)} ms`);
     expect(took).toBeLessThan(20);
   });
