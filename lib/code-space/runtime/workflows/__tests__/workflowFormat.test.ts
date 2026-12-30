@@ -203,3 +203,41 @@ Say {{mystery}}.
     ]);
   });
 });
+
+describe('command checks', () => {
+  const head = `---
+name: cmd
+description: Command checks
+---
+`;
+
+  it('reads check: command: as a command check on the step', () => {
+    const parsed = parseWorkflow(`${head}\n## write\n- mode: write\n- check: command: npm test\nAdd the feature.\n`);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.workflow.steps[0]!.check).toEqual({ kind: 'command', commands: ['npm test'] });
+  });
+
+  it('reads a workflow-level check from the front matter', () => {
+    const parsed = parseWorkflow(`---\nname: cmd\ndescription: Command checks\ncheck: command: npm test\n---\n\n## write\n- mode: write\nAdd the feature.\n`);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.workflow.finalChecks).toEqual(['npm test']);
+  });
+
+  it('keeps several check: command: lines, in order', () => {
+    const parsed = parseWorkflow(`${head}\n## write\n- mode: write\n- check: command: npm run build\n- check: command: npm test\nAdd the feature.\n`);
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) expect(parsed.workflow.steps[0]!.check).toEqual({ kind: 'command', commands: ['npm run build', 'npm test'] });
+  });
+
+  it('refuses a check: command: line with no command', () => {
+    const parsed = parseWorkflow(`${head}\n## write\n- check: command: npm test\n- check: command:\nAdd the feature.\n`);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.errors.map((error) => error.reason)).toContain('check: command: needs a command after it');
+  });
+
+  it('refuses an empty command', () => {
+    const parsed = parseWorkflow(`${head}\n## write\n- check: command:\nAdd the feature.\n`);
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.errors.map((error) => error.reason)).toContain('check must be text, list, or review: <what to check>');
+  });
+});

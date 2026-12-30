@@ -54,6 +54,7 @@ import { useOffline } from './workspace/useOffline';
 import type { PendingToolApproval } from '@/lib/code-space/toolApprovals';
 import { PlanLink } from './PlanLink';
 import { WorkflowRunCard } from './WorkflowRunCard';
+import { SaveRunAsWorkflow } from './SaveRunAsWorkflow';
 import { markConversationReviewed, ReviewFixLinks } from './ReviewFixLinks';
 import { StudyCards } from '@/components/reverse/StudyCards';
 import { PlanRevisionPanel } from './PlanRevisionPanel';
@@ -319,7 +320,7 @@ function renderMessageLink(children: React.ReactNode, href = '', onOpen?: (menti
   );
 }
 
-const COMPACT_MARKDOWN_COMPONENTS = {
+export const COMPACT_MARKDOWN_COMPONENTS = {
   h1: ({ children }: { children?: React.ReactNode }) => (
     <h1 className="mb-2 mt-1 text-[15px] font-semibold leading-6 text-inherit">{children}</h1>
   ),
@@ -347,11 +348,15 @@ const COMPACT_MARKDOWN_COMPONENTS = {
       {children}
     </pre>
   ),
-  code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="rounded border border-ink-700 bg-ink-950 px-1 py-0.5 [overflow-wrap:anywhere] font-mono text-[0.92em] text-accent">
-      {children}
-    </code>
-  ),
+  // A fenced block's code has a language class and sits in the block's own box: only words in a line get the small inline box.
+  code: ({ children, className }: { children?: React.ReactNode; className?: string }) =>
+    className ? (
+      <code className={`${className} font-mono`}>{children}</code>
+    ) : (
+      <code className="rounded border border-ink-700 bg-ink-950 px-1 py-0.5 [overflow-wrap:anywhere] font-mono text-[0.92em] text-accent">
+        {children}
+      </code>
+    ),
 };
 
 const PATCH_WORD: Record<string, string> = { applied: 'Applied', pending: 'Waiting', failed: 'Not applied', rejected: 'Undone' };
@@ -1447,7 +1452,7 @@ export function AgentPanel({
     }
 
     if (item.kind === 'workflow_run') {
-      return <WorkflowRunCard key={item.id} run={item.run} disabled={isRunning} onStop={askStop} onSend={(text) => onSubmitPrompt(text, [])} />;
+      return <WorkflowRunCard key={item.id} run={item.run} projectRoot={projectRootPath} refreshKey={agentTimeline.length} disabled={isRunning} onStop={askStop} onSend={(text, shownAs) => onSubmitPrompt(text, [], shownAs ? { shownAs } : undefined)} />;
     }
 
     return (
@@ -1595,6 +1600,7 @@ export function AgentPanel({
                   {renderTimelineItem(item)}
                 </div>
               ))}
+              {projectRootPath && session?.runCursor && <SaveRunAsWorkflow projectRoot={projectRootPath} runId={session.runCursor.runId} feed={session.runFeed} busy={isRunning} />}
               {projectRootPath && <FolderMergeBanner projectRoot={projectRootPath} running={isRunning} onSettled={projectBar?.onBranchSwitched} />}
               {projectRootPath && <MergeQueuePanel projectRoot={projectRootPath} />}
               {session?.copyBranch && !isRunning && projectRootPath && (

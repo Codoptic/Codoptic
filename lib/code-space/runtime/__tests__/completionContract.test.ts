@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
 import type { AgentSSEEvent } from '@/lib/code-space/agent/types';
 import { CodeAgentLoop } from '../codeAgentLoop';
-import { ToolBudget } from '../toolBudget';
+import { LONG_WORK_TURNS, ToolBudget } from '../toolBudget';
 import type { CodeAgentContext } from '../toolExecutor';
 import { createDefaultToolRegistry } from '../toolRegistry';
 import { PermissionManager } from '../permissionManager';
@@ -169,6 +169,11 @@ describe('a reply that calls no tool, in a mode that answers in text', () => {
   });
 });
 
+/** Makes folders `prefix0` .. `prefix{count-1}` under root, so each listing in a test is of a folder that is there. */
+async function makeFolders(root: string, prefix: string, count: number): Promise<void> {
+  for (let i = 0; i < count; i += 1) await mkdir(path.join(root, `${prefix}${i}`), { recursive: true });
+}
+
 describe('a helper that must finish through attempt_completion', () => {
   it('is sent back when it only narrates, then goes on to finish', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
@@ -310,15 +315,41 @@ describe('a helper that must finish through attempt_completion', () => {
     expect((await loadJournal('s')).rounds).toEqual([]);
   });
 
-  it('holds a helper that has already worked eight turns until its own journal records a complete round', async () => {
+  it('lets a helper that worked ten turns finish without a journal', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
-    const helperSession = 's/helper/h-long';
-    const reads = Array.from({ length: 8 }, (_, i) => turn({ toolCalls: [{ id: `l${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    const helperSession = 's/helper/h-ten';
+    const reads = Array.from({ length: 10 }, (_, i) => turn({ toolCalls: [{ id: `l${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Done.' } }] });
     let call = 0;
     mockedTurn.mockImplementation(async () => {
       call += 1;
-      if (call > 9) {
+      return turn(call <= 10 ? reads[call - 1]! : finish);
+    });
+    const ctx = {
+      root: tmpDir, runId: 'run-help-ten', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
+      emit: (_event: AgentSSEEvent) => {}, emitRuntime: async () => {},
+      ledger: new Map(), proposedFiles: new Set(), proposedLedger: new Map(), editFailures: new Map(), readFiles: new Set(), artifacts: new Map(), checkpoints: [],
+      registry: createDefaultToolRegistry(), permission: new PermissionManager(), terminal: new TerminalRunner(), todoBoard: new TodoBoard('run-help-ten'),
+    } as unknown as CodeAgentContext;
+    const loop = new CodeAgentLoop();
+    loop.seed('System contract.', 'Task: keep going until the work is finished');
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 30), task: 'keep going', requireCompletionCall: true });
+    expect(result.success).toBe(true);
+    expect((await loadJournal(helperSession)).rounds).toEqual([]);
+    expect(loop.messages.some((message) => message.role === 'user' && /loop journal is already open/.test(message.content))).toBe(false);
+  }, 30_000);
+
+  it('holds a helper that has already worked as long as a long run until its own journal records a complete round', async () => {
+    await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
+    const helperSession = 's/helper/h-long';
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
+    const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `l${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Done.' } }] });
+    let call = 0;
+    mockedTurn.mockImplementation(async () => {
+      call += 1;
+      if (call > LONG_WORK_TURNS + 1) {
         await changeJournal(helperSession, (journal) => {
           const round = journal.rounds.at(-1);
           if (round) {
@@ -327,7 +358,7 @@ describe('a helper that must finish through attempt_completion', () => {
           }
         });
       }
-      return turn(call <= 8 ? reads[call - 1]! : finish);
+      return turn(call <= LONG_WORK_TURNS ? reads[call - 1]! : finish);
     });
     const ctx = {
       root: tmpDir, runId: 'run-help-long-journal', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
@@ -337,7 +368,7 @@ describe('a helper that must finish through attempt_completion', () => {
     } as unknown as CodeAgentContext;
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: keep going until the work is finished');
-    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 20), task: 'keep going', requireCompletionCall: true });
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, LONG_WORK_TURNS + 12), task: 'keep going', requireCompletionCall: true });
     const held = loop.messages.flatMap((message) => message.toolResults ?? []).map((item) => item.content).filter((text) => /still open: record Investigate next/.test(text));
     expect(held.length).toBeGreaterThanOrEqual(1);
     expect(result.success).toBe(true);
@@ -346,16 +377,18 @@ describe('a helper that must finish through attempt_completion', () => {
     expect(loop.messages.some((message) => message.role === 'user' && /loop journal is already open/.test(message.content))).toBe(true);
   }, 30_000);
 
-  it('opens a helper journal at eight turns even when the helper has not tried to finish', async () => {
+  it('opens a helper journal at as long as a long run even when the helper has not tried to finish', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-open';
-    const reads = Array.from({ length: 8 }, (_, i) => turn({ toolCalls: [{ id: `o${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
+    const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `o${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Done.' } }] });
     let call = 0;
     mockedTurn.mockImplementation(async () => {
       call += 1;
-      if (call === 9) expect((await loadJournal(helperSession)).rounds[0]?.n).toBe(1);
-      if (call > 9) {
+      if (call === LONG_WORK_TURNS + 1) expect((await loadJournal(helperSession)).rounds[0]?.n).toBe(1);
+      if (call > LONG_WORK_TURNS + 1) {
         await changeJournal(helperSession, (journal) => {
           const round = journal.rounds.at(-1);
           if (round) {
@@ -364,7 +397,7 @@ describe('a helper that must finish through attempt_completion', () => {
           }
         });
       }
-      return turn(call <= 8 ? reads[call - 1]! : call === 9 ? reads[0]! : finish);
+      return turn(call <= LONG_WORK_TURNS ? reads[call - 1]! : call === LONG_WORK_TURNS + 1 ? reads[0]! : finish);
     });
     const ctx = {
       root: tmpDir, runId: 'run-help-open-journal', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
@@ -374,21 +407,23 @@ describe('a helper that must finish through attempt_completion', () => {
     } as unknown as CodeAgentContext;
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: keep going until the work is finished');
-    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 20), task: 'keep going', requireCompletionCall: true });
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, LONG_WORK_TURNS + 12), task: 'keep going', requireCompletionCall: true });
     expect(result.success).toBe(true);
     expect((await loadJournal(helperSession)).rounds[0]?.n).toBe(1);
     expect((await loadJournal('s')).rounds).toEqual([]);
   }, 30_000);
 
-  it('holds a critic that has already worked eight turns until its own journal records a complete round', async () => {
+  it('holds a critic that has already worked as long as a long run until its own journal records a complete round', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-critic';
-    const reads = Array.from({ length: 8 }, (_, i) => turn({ toolCalls: [{ id: `c${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
+    const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `c${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const verdict = turn({ toolCalls: [{ id: 'v1', name: 'record_verdict', input: { verdict: 'pass' } }] });
     let call = 0;
     mockedTurn.mockImplementation(async () => {
       call += 1;
-      if (call > 9) {
+      if (call > LONG_WORK_TURNS + 1) {
         await changeJournal(helperSession, (journal) => {
           const round = journal.rounds.at(-1);
           if (round) {
@@ -397,7 +432,7 @@ describe('a helper that must finish through attempt_completion', () => {
           }
         });
       }
-      return turn(call <= 8 ? reads[call - 1]! : verdict);
+      return turn(call <= LONG_WORK_TURNS ? reads[call - 1]! : verdict);
     });
     const ctx = {
       root: tmpDir, runId: 'run-help-critic-journal', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
@@ -409,7 +444,7 @@ describe('a helper that must finish through attempt_completion', () => {
     loop.seed('System contract.', 'Task: review the work');
     const result = await loop.run(ctx, {
       session: { id: 'openai', model: 'test', apiKey: '' },
-      budget: new ToolBudget(10, 20),
+      budget: new ToolBudget(10, LONG_WORK_TURNS + 12),
       task: 'review',
       requireCompletionCall: true,
       finalTool: { name: 'record_verdict', done: () => ctx.recordedVerdict !== undefined, note: 'Record your verdict now.', report: () => 'Verdict: pass.' },
@@ -422,15 +457,17 @@ describe('a helper that must finish through attempt_completion', () => {
     expect((await loadJournal('s')).rounds).toEqual([]);
   }, 30_000);
 
-  it('holds a reviewer that has already worked eight turns until its own journal records a complete round', async () => {
+  it('holds a reviewer that has already worked as long as a long run until its own journal records a complete round', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-review';
-    const reads = Array.from({ length: 8 }, (_, i) => turn({ toolCalls: [{ id: `r${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
+    const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `r${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const report = turn({ toolCalls: [{ id: 'f1', name: 'report_findings', input: { findings: [] } }] });
     let call = 0;
     mockedTurn.mockImplementation(async () => {
       call += 1;
-      if (call > 9) {
+      if (call > LONG_WORK_TURNS + 1) {
         await changeJournal(helperSession, (journal) => {
           const round = journal.rounds.at(-1);
           if (round) {
@@ -439,7 +476,7 @@ describe('a helper that must finish through attempt_completion', () => {
           }
         });
       }
-      return turn(call <= 8 ? reads[call - 1]! : report);
+      return turn(call <= LONG_WORK_TURNS ? reads[call - 1]! : report);
     });
     const ctx = {
       root: tmpDir, runId: 'run-help-review-journal', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
@@ -452,7 +489,7 @@ describe('a helper that must finish through attempt_completion', () => {
     loop.seed('System contract.', 'Task: review the change');
     const result = await loop.run(ctx, {
       session: { id: 'openai', model: 'test', apiKey: '' },
-      budget: new ToolBudget(10, 20),
+      budget: new ToolBudget(10, LONG_WORK_TURNS + 12),
       task: 'review',
       requireCompletionCall: true,
       finalTool: { name: 'report_findings', done: () => ctx.review?.findings !== undefined, note: 'Report your findings now.', report: () => 'No findings.' },
@@ -468,10 +505,12 @@ describe('a helper that must finish through attempt_completion', () => {
   it('does not open a helper journal when the helper cannot run a command', async () => {
     await writeFile(path.join(tmpDir, 'README.md'), '# x\n', 'utf8');
     const helperSession = 's/helper/h-read';
-    const reads = Array.from({ length: 8 }, (_, i) => turn({ toolCalls: [{ id: `e${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
+    // Each listing is of a folder that exists, so it is real work rather than a repeat of a failed call.
+    await makeFolders(tmpDir, 'd', LONG_WORK_TURNS);
+    const reads = Array.from({ length: LONG_WORK_TURNS }, (_, i) => turn({ toolCalls: [{ id: `e${i}`, name: 'list_files', input: { path: `d${i}` } }] }));
     const finish = turn({ toolCalls: [{ id: 'd1', name: 'attempt_completion', input: { success: true, summary: 'Read the tree.' } }] });
     let call = 0;
-    mockedTurn.mockImplementation(async () => turn(call++ < 8 ? reads[call - 1]! : finish));
+    mockedTurn.mockImplementation(async () => turn(call++ < LONG_WORK_TURNS ? reads[call - 1]! : finish));
     const ctx = {
       root: tmpDir, runId: 'run-help-read-journal', projectId: 'p', sessionId: 's', journalId: helperSession, autonomy: 'full_access_local', isSubagent: true,
       allowedToolNames: new Set(['list_files', 'attempt_completion', 'loop_journal']),
@@ -481,7 +520,7 @@ describe('a helper that must finish through attempt_completion', () => {
     } as unknown as CodeAgentContext;
     const loop = new CodeAgentLoop();
     loop.seed('System contract.', 'Task: read the tree');
-    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, 20), task: 'read', requireCompletionCall: true });
+    const result = await loop.run(ctx, { session: { id: 'openai', model: 'test', apiKey: '' }, budget: new ToolBudget(10, LONG_WORK_TURNS + 12), task: 'read', requireCompletionCall: true });
     expect(result.success).toBe(true);
     expect((await loadJournal(helperSession)).rounds).toEqual([]);
     expect((await loadJournal('s')).rounds).toEqual([]);

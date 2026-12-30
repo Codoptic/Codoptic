@@ -2,6 +2,8 @@ import type { ToolImage } from '@/lib/agent/providers/types';
 import type { CodeSpaceAgentMode } from './agentModes';
 
 export interface CodeSpacePromptOptions {
+  /** The short label the conversation shows for this message, when the message itself is a command (a workflow's resume). */
+  shownAs?: string;
   modeOverride?: CodeSpaceAgentMode;
   buildPlanPath?: string;
   agentPrompt?: string;

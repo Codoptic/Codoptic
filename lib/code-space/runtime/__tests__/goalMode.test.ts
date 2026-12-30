@@ -12,7 +12,7 @@ import { resumeGoals } from '../goalResume';
 import { goalDir, goalFromRequest, goalTimeLeft, loadGoal, loadRun, updateGoal } from '../goalStore';
 import { loadSessionThread } from '../sessionThreadStore';
 import { loadJournal } from '../loopJournal/store';
-import { LONG_WORK_TURNS } from '../run/codeMode';
+import { LONG_WORK_TURNS } from '../toolBudget';
 import { STAGES } from '../loopJournal/journal';
 
 // Goal mode: the person sets a finish condition, and a separate model decides whether it holds each time the agent stops.

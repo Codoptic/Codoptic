@@ -228,7 +228,8 @@ export function MarkdownRenderer({
     return merged;
   }, [components, componentsOverride, theme, references, onReference]);
 
-  const parts = useMemo(() => withDefinitionsCarried(markdownParts(markdown)), [markdown]);
+  // The save marker a workflow draft leaves for the next reply is for the app, not the person: it is not shown.
+  const parts = useMemo(() => withDefinitionsCarried(markdownParts(markdown.replace(/<!-- workflow-save-pending \{[\s\S]*?\} -->/g, ''))), [markdown]);
   const remarkPlugins = useMemo(
     () => [[remarkGfm, { singleTilde: false }], remarkLiteralIntraword, asTyped ? remarkAsTyped : remarkHtmlAsText, ...(references ? [remarkReferences(references)] : [])] as Pluggable[],
     [asTyped, references],

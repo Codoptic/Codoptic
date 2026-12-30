@@ -317,6 +317,10 @@ export class WorkTracker {
       else if (input.proposing) return this.markOne(id, { ...input, status: 'unchecked', reason: CHECKED_AFTER_KEEP });
       else return { ok: false, error: `${id} is not marked met. ${source.path} is source code, and this project has a check that can run (for example \`npm test\`). Run it after your last edit to ${source.path} and cite it as evidence, or mark ${id} unchecked with the reason.` };
     }
+    // Files listed beside the evidence are part of the claim: "npm test passed", with README.md listed and no README.md on disk,
+    // was taken as proof of a README that was never written (textkit run of 31 December 2026).
+    const listed = this.absentOf(files);
+    if (listed.length) return { ok: false, error: `${id} is not marked met. There is no ${listed.join(', ')} in the project. Write ${listed.length === 1 ? 'it' : 'them'}, then mark ${id} again.` };
     const absent = this.namedButAbsent(requirement.text);
     if (absent.length) {
       return { ok: false, error: `${id} is not marked met. It names ${absent.join(', ')}, and there is no such file. Do what it says at that path, even where another file would also do. If it cannot be done, mark ${id} unchecked with the reason, so the person is told.` };
@@ -333,13 +337,21 @@ export class WorkTracker {
    * the last commit held is left out, since the requirement may be to delete or rename it.
    */
   private namedButAbsent(text: string): string[] {
+    const named = [...text.matchAll(/(?<![\w@.:/~*-])(?:\.\/)?((?:[\w@.-]+\/)+[\w@.-]*\.[A-Za-z]\w{0,7})(?![\w/*])/g)].map((match) => normalizePath(match[1]!));
+    // A document at the top of the project is named without a folder (README.md). Other bare names are left: "Node.js" is no file.
+    const documents = [...text.matchAll(/(?<![\w@.:/~*-])(?:\.\/)?([\w-]+\.md)(?![\w/*])/g)].map((match) => match[1]!);
+    return this.absentOf([...named, ...documents]);
+  }
+
+  private absentOf(files: string[]): string[] {
     const root = this.root;
     if (!root) return [];
-    const named = [...text.matchAll(/(?<![\w@.:/~*-])(?:\.\/)?((?:[\w@.-]+\/)+[\w@.-]*\.[A-Za-z]\w{0,7})(?![\w/*])/g)].map((match) => normalizePath(match[1]!));
     const edited = Object.keys(this.state.editSeq);
-    return [...new Set(named)].filter((file) => {
+    return [...new Set(files)].filter((file) => {
       if (existsSync(path.join(root, file)) || edited.some((one) => one === file || one.endsWith(`/${file}`))) return false;
-      return spawnSync('git', ['cat-file', '-e', `HEAD:./${file}`], { cwd: root }).status !== 0;
+      if (spawnSync('git', ['cat-file', '-e', `HEAD:./${file}`], { cwd: root }).status === 0) return false;
+      // A name without a folder may mean the file of that name in a package.
+      return file.includes('/') || !spawnSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '--', `:(glob)**/${file}`], { cwd: root }).stdout?.toString().trim();
     });
   }
 
@@ -441,7 +453,7 @@ export class WorkTracker {
    * The gate on a successful completion: open requirements and an unpassed reproduction hold it, twice at most. Returns the
    * message to send back, or null to let the completion through (the blockers then go to the supervisor).
    */
-  completionHold(success: boolean, proposing = false): string | null {
+  completionHold(success: boolean, proposing = false, summary = ''): string | null {
     if (!success) return null;
     const s = this.state;
     if (!this.declared() && !s.declarationAsked && Object.keys(s.editSeq).some((file) => !isNonCode(file))) {
@@ -456,7 +468,7 @@ export class WorkTracker {
       for (const item of s.contract.requirements) if (item.status === 'open') Object.assign(item, { status: 'unchecked', reason: CHECKED_AFTER_KEEP, evidence: [] });
       this.touch();
     }
-    const problems = this.problems(proposing);
+    const problems = [...this.problems(proposing), ...(proposing ? [] : this.claimedButAbsent(summary))];
     if (!problems.length || this.state.completionHolds >= MAX_COMPLETION_HOLDS) return null;
     this.state.completionHolds += 1;
     this.save();
@@ -496,9 +508,19 @@ export class WorkTracker {
     return Boolean(this.state.contract.taskKind) || this.state.contract.requirements.length > 0;
   }
 
+  /** Files the closing words say were written that are not there. */
+  private claimedButAbsent(summary: string): string[] {
+    const claimed = [...summary.matchAll(/\b(?:created|added|wrote|written)\s+(?:a |an |the |new )*`?((?:[\w@.-]+\/)*[\w@-][\w@.-]*\.[A-Za-z]\w{0,7})`?(?![\w/])/giu)]
+      // "I have not created a README.md" and "you could add notes.md" claim nothing.
+      .filter((match) => !/\b(?:not|never|no|without|cannot|could|would|should|can|may|might|if|to be|was already|already)\b|n't\b/iu.test(summary.slice(0, match.index).split(/[.;:!?]\s|\n/).at(-1)!))
+      .map((match) => normalizePath(match[1]!));
+    return this.absentOf(claimed).filter((file) => file.includes('/') || /\.(?:md|txt|json|ya?ml|toml|html|css|csv|sh|py)$/iu.test(file)).map((file) => `Your summary says ${file} was written, and there is no such file. Write it, or correct the summary.`);
+  }
+
   private problems(proposing = false): string[] {
     const s = this.state;
     const out = s.contract.requirements.filter((item) => item.status === 'open').map((item) => `${item.id}: ${item.text}`);
+    if (!proposing) for (const item of s.contract.requirements) if (item.status === 'met') out.push(...this.namedButAbsent(item.text).map((file) => `${item.id}: it names ${file}, and there is no such file.`));
     const gap = proposing ? null : this.reproductionGap();
     if (gap) out.push(gap);
     return out;

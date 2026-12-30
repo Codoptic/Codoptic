@@ -7,6 +7,7 @@ import { writeWorkflowKeepingTrust } from './workflowTrust';
 import { defaultNameForRun, draftFromRunHelpers, helpersOfRun } from './workflowFromRun';
 import { allRunRecords } from '../runIndex';
 import { getEventStore } from '../eventStore';
+import { redoWorkflowRun, undoWorkflowRun } from './workflowUndo';
 
 /**
  * Turns a chat message into a workflow action, with no model involved: list them, ask one question for a missing input,
@@ -19,6 +20,8 @@ export interface WorkflowRunCall {
   inputs: Record<string, string>;
   resume?: string;
   rerunFrom?: string;
+  /** Command checks the person approved on this resume, by their keys from the run record. */
+  approved?: string[];
 }
 
 export type FlowPlan = { kind: 'answer'; text: string } | { kind: 'run'; call: WorkflowRunCall };
@@ -26,6 +29,7 @@ export type FlowPlan = { kind: 'answer'; text: string } | { kind: 'run'; call: W
 const PENDING = /<!-- workflow-pending (\{[\s\S]*?\}) -->/;
 const SAVE_PENDING = /<!-- workflow-save-pending (\{[\s\S]*?\}) -->/;
 const SAVE_CALL = /^\/save-workflow\s+(\S+)\s*$/;
+const UNDO_CALL = /^\/(undo|redo)-workflow\s+(\S+)\s*$/;
 const SAVE_HERE = /^save (?:this|that|it|the run) as a workflow\.?$/i;
 const NAME = /^[a-z][a-z0-9-]{1,40}$/;
 
@@ -62,6 +66,14 @@ export async function planWorkflowFlow(options: {
     const why = findings.find((finding) => finding.includes(`${named}.md`) || finding.startsWith(`${named}:`));
     if (why) return { kind: 'answer', text: `/${named} could not be loaded: ${why}` };
   }
+  const undo = UNDO_CALL.exec(typed);
+  if (undo) {
+    const runId = undo[2]!;
+    if (!RUN_ID.test(runId)) return { kind: 'answer', text: `"${runId.slice(0, 40)}" is not a workflow run id.` };
+    const runs = workflowRunsDir(options.projectRoot);
+    const result = undo[1] === 'undo' ? undoWorkflowRun(options.projectRoot, runs, runId) : redoWorkflowRun(options.projectRoot, runs, runId);
+    return { kind: 'answer', text: result.status === 'undone' ? `${result.why} Send /redo-workflow ${runId} to put it back.` : result.why };
+  }
   const saved = await saveDraftFlow(typed, options);
   if (saved) return saved;
   if (SAVE_HERE.test(typed)) return draftFromLatestRun(options);
@@ -85,8 +97,19 @@ export async function planWorkflowFlow(options: {
     }
   }
 
-  const call = parseWorkflowCall(typed, workflows);
+  // `approve=N` says the Nth command of the run's record is approved: the key is looked up there, never typed by the person.
+  const approving = /\s+approve=([a-z0-9][a-z0-9.-]{0,79})\s*$/.exec(typed);
+  const call = parseWorkflowCall(approving ? typed.slice(0, approving.index) : typed, workflows);
   if (!call) return null;
+  if (approving && call.kind === 'run' && call.resume !== undefined) {
+    const record = loadRun(workflowRunsDir(options.projectRoot), call.resume);
+    const pending = record?.run.approvals ?? [];
+    // By step name (what the card's Approve sends), or by number as it is listed on the run record.
+    const word = approving[1]!;
+    const chosen = /^\d+$/.test(word) ? pending[Number(word) - 1] : pending.find((item) => item.node === word);
+    if (!chosen) return { kind: 'answer', text: `There is no command waiting for your OK in this run for ${word}.` };
+    return { kind: 'run', call: { workflow: call.workflow, inputs: call.inputs, resume: call.resume, approved: [chosen.key], ...(call.rerunFrom !== undefined ? { rerunFrom: call.rerunFrom } : {}) } };
+  }
   if (call.kind === 'list') return { kind: 'answer', text: listText(workflows) };
   if (call.kind === 'refused') {
     if (call.missing.length) return { kind: 'answer', text: questionFor(call.name, call.missing, call.inputs) };

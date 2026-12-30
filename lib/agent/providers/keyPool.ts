@@ -282,6 +282,7 @@ export class KeyPool {
           404,
         );
         err.code = 'model_not_entitled';
+        (err as KeyPoolExhaustedError & { model?: string }).model = model;
         throw err;
       }
       if (!usable.length) {

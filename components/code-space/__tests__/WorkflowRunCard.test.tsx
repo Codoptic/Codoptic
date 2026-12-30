@@ -47,6 +47,61 @@ function button(el: HTMLElement, label: string): HTMLButtonElement | undefined {
 }
 
 describe('WorkflowRunCard', () => {
+  it('says a step is trying again, with the failed check, while its repair runs', () => {
+    const el = render(run({ steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'running', retrying: 'The check failed: tidy/a.md must contain SUMMARY-OK.' }], current: 'write-up' }));
+    expect(el.textContent).toContain('Trying again');
+    expect(el.textContent).toContain('The check failed: tidy/a.md must contain SUMMARY-OK.');
+    expect(el.textContent).not.toContain('Running now');
+  });
+
+  it('shows the last lines a failed check printed under its step', () => {
+    const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails', checkOutput: ['tidy/summary.md must contain SUMMARY-OK'] }] }));
+    expect(el.textContent).toContain('tidy/summary.md must contain SUMMARY-OK');
+  });
+
+  it('does not say Failed twice in the line under the run', () => {
+    const el = render(run({ status: 'failed', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } }));
+    expect(el.textContent).toContain('Failed at write-up: `node check.mjs` fails');
+    expect(el.textContent).not.toContain('Failed: Failed');
+    expect(el.textContent).not.toContain('Failed at write-up: Failed:');
+  });
+
+  it('says it waits for an OK, not just Stopped, when a command waits for approval', () => {
+    const el = render(run({ status: 'stopped', steps: [{ id: 'gather', state: 'done' }, { id: 'check', state: 'stopped', waitingCommand: 'ssh -V' }] }));
+    expect(el.querySelector('[role="status"]')?.textContent).toContain('Waiting for your OK');
+  });
+
+  it('says plainly that the model is not available just now, and when it tries again', () => {
+    const el = render(run({ status: 'waiting', waiting: { ms: 300_000, detail: 'The model fr-code is not available just now.', kind: 'model_missing', model: 'fr-code' } }));
+    expect(el.textContent).toContain('The model fr-code is not available just now.');
+    expect(el.textContent).toContain('tries again in 5 min');
+    expect(el.textContent).not.toContain('for a model limit to reset');
+    expect(button(el, 'Stop')).toBeDefined();
+  });
+
+  it('sends Resume once, then shows it is busy so a second press does nothing', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: undefined, steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'pending' }] }), { onSend });
+    const resume = button(el, 'Resume')!;
+    act(() => resume.click());
+    act(() => resume.click());
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const busy = button(el, 'Resuming…');
+    expect(busy?.disabled).toBe(true);
+    expect(busy?.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('sends Approve once, then shows it is busy so a second press does nothing', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: 'check', steps: [{ id: 'check', state: 'stopped', waitingCommand: 'ssh -V' }] }), { onSend });
+    const approve = button(el, 'Approve check')!;
+    act(() => approve.click());
+    act(() => approve.click());
+    expect(onSend).toHaveBeenCalledTimes(1);
+    const busy = el.querySelector<HTMLButtonElement>('button[aria-label="Approve check"]');
+    expect(busy?.textContent).toBe('Approving…');
+    expect(busy?.disabled).toBe(true);
+  });
   it('lists the steps in order, marks the running one, and offers Stop while it runs', () => {
     const onStop = vi.fn();
     const el = render(run({}), { onStop });
@@ -58,15 +113,26 @@ describe('WorkflowRunCard', () => {
     expect(button(el, 'Resume')).toBeUndefined();
   });
 
+  it('does not offer Resume on a failed run: the failed step has its own Run again from here', () => {
+    const failedRun = run({ status: 'failed', current: undefined, resumeFrom: 'write-up', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'failed', reason: 'Failed: `node check.mjs` fails' }], failure: { step: 'write-up', reason: 'Failed: `node check.mjs` fails' } });
+    const el = render(failedRun, { onSend: vi.fn() });
+    expect(button(el, 'Resume')).toBeUndefined();
+    expect(button(el, 'Run again from write-up')).toBeDefined();
+  });
+
   it('sends the run id with Resume after a stop, and with a step for Run again from here', () => {
     const onSend = vi.fn();
     const el = render(run({ status: 'stopped', current: undefined }), { onSend });
     act(() => button(el, 'Resume')!.click());
-    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1');
+    // The command goes to the run; the conversation shows a short label, not the command.
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1', 'Resumed research-question');
     expect(button(el, 'Run again from gather')).toBeUndefined();
+    // The menu button is a 44 px target, so it can be pressed on a touch screen.
+    expect(button(el, 'Actions for gather')!.className).toContain('min-h-11');
+    expect(button(el, 'Actions for gather')!.className).toContain('min-w-11');
     act(() => button(el, 'Actions for gather')!.click());
     act(() => button(el, 'Run again from gather')!.click());
-    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather');
+    expect(onSend).toHaveBeenLastCalledWith('/research-question run=wf-run-1 from=gather', 'Ran research-question again from gather');
   });
 
   it('shows a failed step with its reason, and offers Save as workflow after a finished run with two helpers', () => {
@@ -83,5 +149,53 @@ describe('WorkflowRunCard', () => {
   it('keeps Resume disabled while another run is going in the conversation', () => {
     const el = render(run({ status: 'stopped' }), { disabled: true });
     expect(button(el, 'Resume')!.disabled).toBe(true);
+  });
+
+  it('offers Undo on a finished run that merged work, and sends the undo command', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'done', current: undefined, resumeFrom: undefined, merged: ['write-up'], endedAt: Date.UTC(2026, 11, 30, 9, 5, 0), steps: [{ id: 'write-up', state: 'done' }] }), { onSend });
+    act(() => button(el, 'Undo')!.click());
+    expect(onSend).toHaveBeenCalledWith('/undo-workflow wf-run-1', 'Undid research-question');
+  });
+
+  it('does not offer Undo when the run merged nothing', () => {
+    const el = render(run({ status: 'done', current: undefined, resumeFrom: undefined, merged: [], steps: [{ id: 'write-up', state: 'done' }] }));
+    expect(button(el, 'Undo')).toBeUndefined();
+  });
+
+  it('shows Undone and Redo when the repository says the run is undone, and sends the redo command', async () => {
+    const onSend = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ ok: true, state: 'undone' }), { status: 200 })));
+    const view = run({ status: 'done', current: undefined, resumeFrom: undefined, merged: ['write-up'], steps: [{ id: 'write-up', state: 'done' }] });
+    await act(async () => {
+      act(() => root!.render(<WorkflowRunCard run={view} disabled={false} onStop={() => {}} onSend={onSend} projectRoot="/tmp/project" />));
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(container!.textContent).toContain('Undone');
+    expect(button(container!, 'Undo')).toBeUndefined();
+    act(() => button(container!, 'Redo')!.click());
+    expect(onSend).toHaveBeenCalledWith('/redo-workflow wf-run-1', 'Put back research-question');
+    vi.unstubAllGlobals();
+  });
+
+  it('says in words what each step made, the state and the wait, with the model under details', () => {
+    const el = render(run({ steps: [{ id: 'gather', state: 'done', made: 'Found three sources.', model: 'a-small-model' }, { id: 'write-up', state: 'pending' }], current: 'write-up', waiting: { ms: 60_000, detail: 'The limit resets soon.' } }));
+    expect(el.textContent).toContain('Gather');
+    expect(el.textContent).toContain('Found three sources.');
+    expect(el.textContent).toContain('Waiting for a model limit to reset');
+    expect(el.textContent).not.toContain('model a-small-model');
+    act(() => button(el, 'Show details')!.click());
+    expect(el.textContent).toContain('model a-small-model');
+    expect(button(el, 'Hide details')!.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('shows what a stopped step waits for, with Approve that resumes with that step named', () => {
+    const onSend = vi.fn();
+    const el = render(run({ status: 'stopped', current: undefined, resumeFrom: 'write-up', steps: [{ id: 'gather', state: 'done' }, { id: 'write-up', state: 'stopped', waitingCommand: 'npm test' }] }), { onSend });
+    expect(el.textContent).toContain('Waiting for your OK to run npm test.');
+    act(() => button(el, 'Approve write-up')!.click());
+    expect(onSend).toHaveBeenCalledWith('/research-question run=wf-run-1 approve=write-up', 'Approved write-up');
   });
 });
