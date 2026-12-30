@@ -17,7 +17,7 @@ export const AGENT_VERSION_MAX = 10_000;
 
 const NAME_OF_THING = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const ADDRESS = /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+$/;
-const START = /^(asked|weekdays \d{2}:\d{2}|daily \d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
+const START = /^(asked|weekdays \d{2}:\d{2}|weekly \d{2}:\d{2}|daily \d{2}:\d{2}|watch [\w .:-]{1,60}|message [\w .:-]{1,40})$/;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface AgentExample {
