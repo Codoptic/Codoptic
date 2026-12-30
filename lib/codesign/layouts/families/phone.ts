@@ -17,7 +17,7 @@ const HOME_AREA = 34;
 /** A phone screen: the content down the page, a clear status bar at the top and a home-indicator area at the foot. */
 function screen(c: BuildCtx, children: Array<DesignElement | undefined | false | null>, o: { justify?: 'flex-start' | 'center' | 'space-between'; gap?: number } = {}): DesignElement {
   const home = el('home-area', 'div', { height: px(HOME_AREA), 'flex-shrink': '0' });
-  return root(c, [...children, home], { pad: [STATUS_TOP, 22], justify: o.justify ?? 'flex-start', gap: o.gap ?? 18 });
+  return withStyle(root(c, [...children, home], { pad: [STATUS_TOP, 22], justify: o.justify ?? 'flex-start', gap: o.gap ?? 18 }), { padding: `${px(STATUS_TOP)} ${px(22)} 0` })!;
 }
 
 /** A full-width button of the accent colour, 56 px high. */
@@ -52,7 +52,7 @@ function tabBar(c: BuildCtx, tabs: string[], icons: string[]): DesignElement | u
 function field(c: BuildCtx, id: string, pair: Pair, o: { error?: boolean } = {}): DesignElement {
   const box = group(`${id}-box`, {
     display: 'flex', 'align-items': 'center', 'min-height': px(56), 'box-sizing': 'border-box', padding: `0 ${px(16)}`,
-    border: `${o.error ? 2 : c.theme.weight.hairline}px solid ${colour(o.error ? 'accent' : 'line')}`, 'border-radius': px(c.theme.radius.md), background: colour('surface'),
+    border: `${o.error ? 2 : c.theme.weight.hairline}px solid ${colour(o.error ? 'danger' : 'line')}`, 'border-radius': px(c.theme.radius.md), background: colour('surface'),
   }, [words(`${id}-value`, 'body', pair.value, c.theme, c.scale, 0, { colour: colour('ink') })]);
   return group(id, { display: 'flex', 'flex-direction': 'column', gap: px(8), 'align-self': 'stretch' }, [
     words(`${id}-label`, 'small', pair.label, c.theme, c.scale, 0, { colour: colour('muted') }),
@@ -119,6 +119,7 @@ export const PHONE_LAYOUTS: Layout[] = [
     avoidWhen: 'Each row needs more than a name and one value (use phone-detail), or there are more than five rows.',
     slots: [
       { kind: 'text', name: 'ph_list_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
+      { kind: 'text', name: 'ph_list_group', required: false, hint: 'A group heading over the rows, up to 30 characters.', max: 30, role: 'label' },
       { kind: 'text', name: 'ph_list_search', required: false, hint: 'The search field text, up to 30 characters.', max: 30, role: 'body' },
       { kind: 'figure', name: 'ph_list_rows', required: true, hint: 'Two to five rows: value up to 10 characters, label (the row name) up to 36.', max: 10, labelMax: 36, items: [2, 5] },
     ],
@@ -132,6 +133,7 @@ export const PHONE_LAYOUTS: Layout[] = [
       return screen(c, [
         c.text('ph_list_title', 'title'),
         searchBox,
+        col('ph-rows-head', [c.text('ph_list_group', 'label', { colour: colour('muted') })], 0),
         col('ph-rows', rows, 0),
       ]);
     },
@@ -166,14 +168,14 @@ export const PHONE_LAYOUTS: Layout[] = [
     slots: [
       { kind: 'text', name: 'ph_form_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
       { kind: 'figure', name: 'ph_form_fields', required: true, hint: 'Two to four fields: value is what is entered (up to 30 characters), label the field name (up to 24).', max: 30, labelMax: 24, items: [2, 4] },
-      { kind: 'text', name: 'ph_form_error', required: false, hint: 'An error under the last field, up to 60 characters.', max: 60, role: 'small' },
+      { kind: 'text', name: 'ph_form_error', required: false, hint: 'An error about the last field, under it, up to 60 characters.', max: 60, role: 'small' },
       { kind: 'text', name: 'ph_form_cta', required: false, hint: 'The main button, up to 20 characters.', max: 20 },
     ],
     build(c) {
       const hasError = c.has('ph_form_error');
-      const errorLine = c.text('ph_form_error', 'small', { colour: colour('accent') });
+      const errorLine = c.text('ph_form_error', 'small', { colour: colour('danger'), weight: 600 });
       const error = errorLine ? group('form-error', { display: 'flex', 'flex-direction': 'row', gap: px(8), 'align-items': 'center' }, [
-        icon('form-error-icon', 'alert', { size: 18, colourName: 'accent' }), errorLine,
+        icon('form-error-icon', 'alert', { size: 20, colourName: 'danger' }), errorLine,
       ]) : undefined;
       const fields = fieldsOf(c, 'ph_form_fields', hasError);
       return screen(c, [
@@ -232,6 +234,7 @@ export const PHONE_LAYOUTS: Layout[] = [
     avoidWhen: 'An option needs a value picked from many choices (use a list), or an option needs more than 40 characters.',
     slots: [
       { kind: 'text', name: 'ph_settings_title', required: true, hint: 'The screen heading, up to 30 characters.', max: 30, role: 'title' },
+      { kind: 'text', name: 'ph_settings_group', required: false, hint: 'A group heading over the options, up to 30 characters.', max: 30, role: 'label' },
       { kind: 'list', name: 'ph_settings_items', required: true, hint: 'Three to six options, up to 40 characters each.', max: 40, items: [3, 6] },
       { kind: 'text', name: 'ph_settings_note', required: false, hint: 'A note at the foot, up to 80 characters.', max: 80, role: 'small' },
     ],
@@ -240,10 +243,11 @@ export const PHONE_LAYOUTS: Layout[] = [
       const rows = items.map((item, i) => {
         const on = i % 2 === 0;
         const knob = el(`switch-${i}-knob`, 'div', { width: px(26), height: px(26), 'border-radius': '50%', background: colour('paper'), 'flex-shrink': '0' });
-        const sw = group(`switch-${i}`, {
+        const track = group(`switch-${i}-track`, {
           width: px(52), height: px(32), 'border-radius': px(16), background: colour(on ? 'accent' : 'line'), display: 'flex', 'align-items': 'center',
           'justify-content': on ? 'flex-end' : 'flex-start', padding: px(3), 'box-sizing': 'border-box', 'flex-shrink': '0',
         }, [knob]);
+        const sw = group(`switch-${i}`, { width: px(52), height: px(44), display: 'flex', 'align-items': 'center', 'flex-shrink': '0' }, [track]);
         return group(`option-${i}`, {
           display: 'flex', 'flex-direction': 'row', 'align-items': 'center', 'justify-content': 'space-between', gap: px(12),
           'min-height': px(56), 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'align-self': 'stretch',
@@ -251,6 +255,7 @@ export const PHONE_LAYOUTS: Layout[] = [
       });
       return screen(c, [
         c.text('ph_settings_title', 'title'),
+        col('ph-options-head', [c.text('ph_settings_group', 'label', { colour: colour('muted') })], 0),
         col('ph-options', rows, 0),
         c.text('ph_settings_note', 'small', { colour: colour('muted') }),
       ]);
@@ -268,7 +273,7 @@ export const PHONE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const header = group('chat-header', { display: 'flex', 'flex-direction': 'row', 'align-items': 'center', gap: px(12), 'min-height': px(48), 'border-bottom': `${c.theme.weight.hairline}px solid ${colour('line')}`, 'padding-bottom': px(12) }, [
-        icon('chat-back', 'chevron-right', { size: 24, colourName: 'accent' }),
+        group('chat-back', { width: px(44), height: px(44), display: 'flex', 'align-items': 'center', 'justify-content': 'center', 'flex-shrink': '0', margin: `0 ${px(-10)} 0 ${px(-10)}` }, [withStyle(icon('chat-back-icon', 'chevron-right', { size: 24, colourName: 'accent' }), { transform: 'rotate(180deg)' })])!,
         c.text('ph_chat_title', 'heading'),
       ]);
       const bubbles = c.list('ph_chat_messages', 'body', { colour: colour('ink') }).map((m, i) => {
@@ -304,7 +309,7 @@ export const PHONE_LAYOUTS: Layout[] = [
     build(c) {
       const link = c.text('ph_signin_link', 'small', { colour: colour('accent'), align: 'center', weight: 600 });
       return screen(c, [
-        body('signin-head', [c.text('ph_signin_title', 'title'), c.text('ph_signin_lead', 'body', { colour: colour('muted') })], { 'justify-content': 'flex-start', gap: px(10), 'align-items': 'flex-start' }),
+        col('signin-head', [c.text('ph_signin_title', 'title'), c.text('ph_signin_lead', 'body', { colour: colour('muted') })], 10, { 'align-items': 'flex-start' }),
         col('signin-fields', fieldsOf(c, 'ph_signin_fields'), 18),
         button(c, 'ph_signin_cta'),
         link,

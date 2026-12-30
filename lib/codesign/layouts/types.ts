@@ -69,6 +69,8 @@ export interface Theme {
     onAccent2: string;
     accent3: string;
     onAccent3: string;
+    /** An error: words and marks that say something is wrong. Passes 4.5 to 1 on paper and surface. */
+    danger: string;
     /** Six chart colours, each clearly visible on the paper (3:1 or more). */
     chart: string[];
   };

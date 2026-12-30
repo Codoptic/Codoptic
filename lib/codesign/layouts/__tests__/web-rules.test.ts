@@ -44,6 +44,10 @@ describe('no word is broken across lines', () => {
     expect(found[0]!.text).toContain('Opening');
   });
 
+  it('does not report Japanese breaking between characters, which the language allows', () => {
+    expect(screen('おはようございます', ['おはようご']).filter((f) => f.rule === 'word-split')).toEqual([]);
+  });
+
   it('does not report a whole word moved to the next line', () => {
     expect(screen('Opening hours', undefined).filter((f) => f.rule === 'word-split')).toEqual([]);
   });

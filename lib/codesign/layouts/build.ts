@@ -209,7 +209,7 @@ export function themeTokens(theme: Theme): Array<{ name: string; value: string; 
   const colours: Array<[string, string]> = [
     ['colour-paper', c.paper], ['colour-surface', c.surface], ['colour-ink', c.ink], ['colour-muted', c.muted], ['colour-line', c.line],
     ['colour-accent', c.accent], ['colour-on-accent', c.onAccent], ['colour-accent-2', c.accent2], ['colour-on-accent-2', c.onAccent2],
-    ['colour-accent-3', c.accent3], ['colour-on-accent-3', c.onAccent3],
+    ['colour-accent-3', c.accent3], ['colour-on-accent-3', c.onAccent3], ['colour-danger', c.danger],
     ...c.chart.map((v, i): [string, string] => [`colour-chart-${i + 1}`, v]),
   ];
   return [

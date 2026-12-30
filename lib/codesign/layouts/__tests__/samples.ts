@@ -555,7 +555,8 @@ function listFor(slot: { name: string; items: [number, number]; max: number }, v
 
 function figuresFor(slot: { name: string; items?: [number, number]; max: number; labelMax: number }, variant: Variant): unknown {
   const web = webSample(slot.name);
-  const source = Array.isArray(web) && web.length && typeof web[0] === 'object' && 'value' in web[0] ? (web as Array<{ value: string; label: string }>) : NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }];
+  const single = web && !Array.isArray(web) && typeof web === 'object' && 'value' in web ? [web as { value: string; label: string }] : undefined;
+  const source = single ?? (Array.isArray(web) && web.length && typeof web[0] === 'object' && 'value' in web[0] ? (web as Array<{ value: string; label: string }>) : NUMBERS[slot.name] ?? [{ value: '7', label: 'invented figure' }]);
   const count = slot.items ? (variant === 'short' ? slot.items[0] : Math.min(slot.items[1], Math.max(slot.items[0], source.length))) : 1;
   const pick = Array.from({ length: count }, (_, i) => source[i % source.length]!);
   const label = (v: string) => (v.length <= slot.labelMax ? v : longestFitting([v, ...SHORT], slot.labelMax));
