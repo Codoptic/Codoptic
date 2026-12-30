@@ -22,7 +22,8 @@ export interface RunMeta {
 }
 
 export type JournalEntry =
-  | { t: 'intent'; i: number; from: string; to: string; size: number; mtimeMs: number; made: string[]; isDir?: boolean; digest?: string; toAbsolute?: string }
+  /** `ino` is the original's inode: a move keeps it, so undo finishes a step only for the file the plan saw. */
+  | { t: 'intent'; i: number; from: string; to: string; size: number; mtimeMs: number; ino?: number; made: string[]; isDir?: boolean; digest?: string; toAbsolute?: string }
   /** The new name's size and time, once the step is done: undo compares with these, since a copy's time is kept only to the second. */
   | { t: 'done'; i: number; size?: number; mtimeMs?: number }
   | { t: 'skip'; i: number; name: string; why: string; code?: string }

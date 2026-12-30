@@ -305,7 +305,8 @@ async function runSteps(runId: string, plan: Plan, finished: Set<number>, hooks:
         made = await makeFolders(plan.root, path.dirname(toRel));
       }
       // The step is written before it happens, so a crash after this line is found and finished later.
-      const intent = (): JournalEntry => ({ t: 'intent', i: index, from: move.from, to: toRel, size: move.size, mtimeMs: move.mtimeMs, made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}), ...(toAbs ? { toAbsolute: toAbs } : {}) });
+      const srcIno = (await lstat(src).catch(() => null))?.ino;
+      const intent = (): JournalEntry => ({ t: 'intent', i: index, from: move.from, to: toRel, size: move.size, mtimeMs: move.mtimeMs, ...(srcIno !== undefined ? { ino: srcIno } : {}), made, ...(move.isDir ? { isDir: true, digest: move.digest } : {}), ...(toAbs ? { toAbsolute: toAbs } : {}) });
       await write(runId, intent());
       intentWritten = true;
       await hook(() => hooks.beforeMove?.(index, dst));
@@ -447,6 +448,16 @@ function latestIntents(entries: JournalEntry[]): Extract<JournalEntry, { t: 'int
   return [...byStep.values()];
 }
 
+const sameInode = (info: { ino: number }, entry: { ino?: number }): boolean => entry.ino === undefined || info.ino === entry.ino;
+
+/**
+ * True only for the file the plan saw at the new name: a move keeps its size, its exact modification time and its inode. A file of
+ * the same size that the person saved later has a newer time and another inode, so it is left alone.
+ */
+export function isMovedFile(info: { isFile(): boolean; size: number; mtimeMs: number; ino: number }, entry: { size: number; mtimeMs: number; ino?: number }): boolean {
+  return info.isFile() && info.size === entry.size && info.mtimeMs === entry.mtimeMs && sameInode(info, entry);
+}
+
 /**
  * Writes the done line again for a move whose line a crash cut off: the original is gone and the new name holds the file, so the
  * move finished. Only that is written; a step with its original still in place is left alone, since undo never moves a file forward.
@@ -461,8 +472,8 @@ async function recordFinishedMoves(runId: string, plan: Plan, entries: JournalEn
     const info = await lstat(dst).catch(() => null);
     if (!info) continue;
     if (entry.isDir) {
-      if (info.isDirectory() && (await walkSubtree(dst)).digest === entry.digest) await write(runId, { t: 'done', i: entry.i });
-    } else if (info.isFile() && info.size === entry.size) {
+      if (info.isDirectory() && sameInode(info, entry) && (await walkSubtree(dst)).digest === entry.digest) await write(runId, { t: 'done', i: entry.i });
+    } else if (isMovedFile(info, entry)) {
       await write(runId, { t: 'done', i: entry.i, size: info.size, mtimeMs: info.mtimeMs });
     }
   }
@@ -494,8 +505,9 @@ async function finishInterrupted(runId: string, plan: Plan, entries: JournalEntr
     }
     const srcMatches = srcInfo !== null && sameAs(srcInfo, entry.size, entry.mtimeMs);
     // A copy's time may differ from the original's, so a copy is judged by its size and its bytes when the original is still there.
-    const dstMatches = dstInfo !== null && dstInfo.isFile() && dstInfo.size === entry.size && (srcInfo ? await sameContent(src, dst).catch(() => false) : true);
-    if (!srcInfo && dstMatches) {
+    const dstMatches = dstInfo !== null && dstInfo.isFile() && dstInfo.size === entry.size && (srcInfo ? await sameContent(src, dst).catch(() => false) : false);
+    // With the original gone, only the file the plan saw counts as finished: a same-size file saved since is not this step.
+    if (!srcInfo && dstInfo !== null && isMovedFile(dstInfo, entry)) {
       await write(runId, { t: 'done', i: entry.i, size: dstInfo!.size, mtimeMs: dstInfo!.mtimeMs });
     } else if (srcMatches && !dstInfo) {
       // The step never reached the new name: it is made now.
