@@ -1,16 +1,17 @@
 'use client';
 
-import { AudioLines, Brain, BookOpen, CalendarClock, ChevronDown, Ellipsis, Gauge, History, ListChecks, Pause, Play, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
+import { AudioLines, Brain, BookOpen, CalendarClock, ChevronDown, Ellipsis, Eye, Gauge, History, ListChecks, Pause, Play, Plus, SlidersHorizontal, SquarePen } from 'lucide-react';
 import { IconButton, Menu } from '@/components/ui';
 import type { TicProfile } from '@/lib/tic/types';
 import { Face, type FaceLook, type FaceState } from './Face';
 import { COLOURS } from './labels';
 
-export type PanelTab = 'tasks' | 'routines' | 'memory' | 'skills' | 'usage' | 'settings' | 'activity';
+export type PanelTab = 'tasks' | 'routines' | 'watching' | 'memory' | 'skills' | 'usage' | 'settings' | 'activity';
 
 const PANELS: ReadonlyArray<{ id: PanelTab; label: string; icon: typeof ListChecks }> = [
   { id: 'tasks', label: 'Tasks', icon: ListChecks },
   { id: 'routines', label: 'Routines', icon: CalendarClock },
+  { id: 'watching', label: 'Watching', icon: Eye },
   { id: 'memory', label: 'Memory', icon: Brain },
   { id: 'skills', label: 'Skills', icon: BookOpen },
   { id: 'usage', label: 'Usage', icon: Gauge },

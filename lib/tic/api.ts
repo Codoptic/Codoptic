@@ -17,6 +17,7 @@ import { offerUndo, undoMemory } from './memoryUndo';
 import { dropHandsTo } from './service';
 import type { SkillWordsShape } from './skillFacts';
 import { plainWords } from './plainWords';
+import { pauseRule, pauseWatch, putBackTidyUp, resumeRule, resumeWatch, stopRule } from './watchingActions';
 
 const id = z.string().regex(/^[a-z0-9_-]{1,64}$/i);
 const colour = z.enum(['blue', 'violet', 'teal', 'amber', 'rose', 'green']);
@@ -66,6 +67,13 @@ export const TicActionSchema = z.discriminatedUnion('do', [
   // Clears one reason given for a thumbs-down on a morning brief, or all of them when no id is sent.
   z.object({ do: z.literal('brief.preferences.clear'), tic: id, id: id.optional() }).strict(),
   z.object({ do: z.literal('watch.remove'), tic: id, id }).strict(),
+  // The Watching list: pause and resume a watch or a keep-tidy rule, stop a rule, and put a tidy-up back.
+  z.object({ do: z.literal('watch.pause'), tic: id, id }).strict(),
+  z.object({ do: z.literal('watch.resume'), tic: id, id }).strict(),
+  z.object({ do: z.literal('rule.pause'), tic: id, id }).strict(),
+  z.object({ do: z.literal('rule.resume'), tic: id, id }).strict(),
+  z.object({ do: z.literal('rule.stop'), tic: id, id }).strict(),
+  z.object({ do: z.literal('tidy.putback'), tic: id, run: id }).strict(),
   // Saved how-tos. Drafting writes nothing; only skill.keep (a new one) and skill.edit change the folder, and the limits are checked in lib/tic/skills.ts.
   z.object({ do: z.literal('skill.draft'), tic: id, entry: id }).strict(),
   z.object({ do: z.literal('skill.keep'), tic: id, draft: id, name: z.string().max(400), when: z.string().max(2_000), steps: z.string().max(20_000), private: z.boolean().optional() }).strict(),
@@ -137,6 +145,12 @@ export async function performTicAction(action: TicAction, via: Extract<Via, 'pho
       case 'routine.run': void runRoutineNow(action.tic, action.id, runRoutine).catch(() => undefined); return { ok: true };
       case 'brief.preferences.clear': await clearBriefPreferences(action.tic, action.id); return { ok: true };
       case 'watch.remove': await removeWatch(action.tic, action.id); return { ok: true };
+      case 'watch.pause': await pauseWatch(action.tic, action.id); return { ok: true };
+      case 'watch.resume': await resumeWatch(action.tic, action.id); return { ok: true };
+      case 'rule.pause': return (await pauseRule(action.id)) ? { ok: true } : { ok: false, error: 'That rule is gone.' };
+      case 'rule.resume': return (await resumeRule(action.id)) ? { ok: true } : { ok: false, error: 'That rule is gone, or it was stopped.' };
+      case 'rule.stop': return (await stopRule(action.id)) ? { ok: true } : { ok: false, error: 'That rule is gone.' };
+      case 'tidy.putback': return putBackTidyUp(action.run);
       case 'skill.draft': {
         const made = await draftHowTo(action.tic, action.entry);
         return made.ok ? { ok: true, draft: made.draft } : { ok: false, error: made.error };

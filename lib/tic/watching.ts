@@ -18,6 +18,7 @@ export interface WatchingRule {
   /** Plain words: what the rule does. */
   what: string;
   stopped: boolean;
+  paused: boolean;
   lastRunAt?: number;
   problem?: string;
 }
@@ -27,12 +28,16 @@ export interface WatchingWatch {
   title: string;
   what: string;
   enabled: boolean;
+  /** Paused by the person: not checked until resumed. */
+  paused: boolean;
   lastCheckedAt: number | null;
   problem: string | null;
 }
 
 export interface WatchingTidyUp {
   runId: string;
+  /** The folder's name, as the person knows it. */
+  folder: string;
   at: number;
   status: RunMeta['status'];
   moved: number;
@@ -57,13 +62,15 @@ export async function watchingView(ticId: string, now: number): Promise<Watching
     folder: rule.root,
     what: ruleWhat(rule),
     stopped: rule.stopped === true,
+    paused: rule.paused === true && rule.stopped !== true,
     ...(rule.lastRunAt === undefined ? {} : { lastRunAt: rule.lastRunAt }),
-  })), (error: Error) => [{ id: 'rules-problem', folder: '', what: error.message, stopped: false, problem: error.message }]);
+  })), (error: Error) => [{ id: 'rules-problem', folder: '', what: error.message, stopped: false, paused: false, problem: error.message }]);
   const watches = (await listWatches(ticId)).map((watch): WatchingWatch => ({
     id: watch.id,
     title: watch.title,
     what: describeSource(watch.source),
     enabled: watch.enabled,
+    paused: !watch.enabled,
     lastCheckedAt: watch.lastCheckedAt,
     problem: watch.error,
   }));
@@ -76,6 +83,7 @@ export async function watchingView(ticId: string, now: number): Promise<Watching
     const at = meta.appliedAt ?? meta.startedAt;
     tidyUps.push({
       runId: meta.runId,
+      folder: path.basename(meta.root) || meta.root,
       at,
       status: meta.status,
       moved,

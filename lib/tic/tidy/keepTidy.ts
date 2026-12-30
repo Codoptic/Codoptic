@@ -22,6 +22,8 @@ export interface KeepTidyRule {
   digest: string;
   createdAt: number;
   stopped?: boolean;
+  /** Paused by the person: kept, but not run until resumed. */
+  paused?: boolean;
   /** When a scheduled run last looked at the folder. */
   lastRunAt?: number;
 }
@@ -89,6 +91,17 @@ export async function createKeepTidy(folder: string, leaveOut: string[], home: s
   return rule;
 }
 
+/** Pauses or resumes a live rule. A stopped rule cannot be resumed: its record stays, and a new yes makes a new rule. */
+export async function setKeepTidyPaused(id: string, paused: boolean): Promise<boolean> {
+  return locked(async () => {
+    const rules = await readRules();
+    const rule = rules.find((item) => item.id === id);
+    if (!rule || rule.stopped) return false;
+    await writeRules(rules.map((item) => (item.id === id ? { ...item, paused } : item)));
+    return true;
+  });
+}
+
 export async function stopKeepTidy(id: string): Promise<boolean> {
   return locked(async () => {
     const rules = await readRules();
@@ -129,7 +142,7 @@ export async function runKeepTidy(rule: KeepTidyRule, home: string, now: number,
 const ruleProblems = new Map<string, string>();
 
 export async function runKeepTidyDue(home: string, now: number, hooks: ApplyHooks = {}): Promise<string[]> {
-  const due = await locked(async () => (await readRules()).filter((rule) => !rule.stopped && (rule.lastRunAt === undefined || now - rule.lastRunAt >= KEEP_TIDY_EVERY_MS)));
+  const due = await locked(async () => (await readRules()).filter((rule) => !rule.stopped && rule.paused !== true && (rule.lastRunAt === undefined || now - rule.lastRunAt >= KEEP_TIDY_EVERY_MS)));
   const lines: string[] = [];
   for (const rule of due) {
     // A rule fails alone: its problem is said once, it waits for its next time, and the rules after it still run.

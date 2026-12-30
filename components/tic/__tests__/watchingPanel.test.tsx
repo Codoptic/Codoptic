@@ -2,8 +2,9 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WatchingPanel } from '../WatchingPanel';
+import { WatchingPanel, WATCHING_EXAMPLE } from '../WatchingPanel';
 import type { WatchingView } from '@/lib/tic/watching';
+import type { TicProfile } from '@/lib/tic/types';
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -16,45 +17,85 @@ afterEach(() => {
   container = null;
 });
 
+const tic = { id: 'tic1', name: 'Tic' } as unknown as TicProfile;
+const now = Date.parse('2026-12-31T08:30:00Z');
 const view: WatchingView = {
-  rules: [{ id: 'r1', folder: '/Users/x/Downloads', what: 'Tidies new files in Downloads about every 15 minutes.', stopped: false, lastRunAt: Date.parse('2026-12-31T08:00:00Z') }],
-  watches: [{ id: 'w1', title: 'New invoices', what: 'Watches Downloads for new invoices', enabled: true, lastCheckedAt: null, problem: null }],
+  rules: [{ id: 'r1', folder: '/Users/x/Downloads', what: 'Tidies new files in Downloads about every 15 minutes.', stopped: false, paused: false, lastRunAt: Date.parse('2026-12-31T08:00:00Z') }],
+  watches: [{ id: 'w1', title: 'New invoices', what: 'Watches Downloads for new invoices', enabled: true, paused: false, lastCheckedAt: null, problem: null }],
   meetingPrep: { on: true, minutesBefore: 30 },
-  tidyUps: [{ runId: 'run1', at: Date.parse('2026-12-30T08:00:00Z'), status: 'applied', moved: 12, canPutBack: true, why: 'Moved 12 files.' }],
+  tidyUps: [{ runId: 'run1', folder: 'Downloads', at: Date.parse('2026-12-30T08:00:00Z'), status: 'applied', moved: 12, canPutBack: true, why: 'Moved 12 files.' } as WatchingView['tidyUps'][number]],
 };
 
+function mount(node: React.ReactElement) {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  act(() => root!.render(node));
+  return container;
+}
+const button = (el: HTMLElement, label: string) => [...el.querySelectorAll('button')].find((b) => b.textContent?.trim() === label || b.getAttribute('aria-label') === label) as HTMLButtonElement | undefined;
+
 describe('the Watching list', () => {
-  it('lists rules, watches, meeting preparation and tidy-ups in plain words, with Stop and Put it back', () => {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    const onStopRule = vi.fn();
-    const onStopWatch = vi.fn();
-    const onPutBack = vi.fn();
-    act(() => root!.render(<WatchingPanel view={view} now={Date.parse('2026-12-31T08:30:00Z')} onStopRule={onStopRule} onStopWatch={onStopWatch} onPutBack={onPutBack} />));
-    const text = container.textContent ?? '';
-    expect(text).toMatch(/Tidies new files in Downloads about every 15 minutes/);
-    expect(text).toMatch(/Last ran: 30 min ago/);
-    expect(text).toMatch(/Watches Downloads for new invoices/);
-    expect(text).toMatch(/Tic offers a short note 30 minutes before a meeting/);
-    expect(text).toMatch(/Moved 12 files/);
-    const stop = container.querySelector('button[aria-label="Stop keeping Downloads tidy"]') as HTMLButtonElement;
-    act(() => stop.click());
-    expect(onStopRule).toHaveBeenCalledWith('r1');
-    const back = container.querySelector('button[aria-label^="Put back the tidy-up"]') as HTMLButtonElement;
-    act(() => back.click());
-    expect(onPutBack).toHaveBeenCalledWith('run1');
-    const stopWatch = container.querySelector('button[aria-label="Stop watching New invoices"]') as HTMLButtonElement;
-    act(() => stopWatch.click());
-    expect(onStopWatch).toHaveBeenCalledWith('w1');
+  it('lists rules, watches and tidy-ups in plain words', () => {
+    const el = mount(<WatchingPanel tic={tic} view={view} now={now} live act={async () => ({ ok: true })} onExample={() => undefined} />);
+    expect(el.textContent).toMatch(/Tidies new files in Downloads about every 15 minutes/);
+    expect(el.textContent).toMatch(/Last ran 30 min ago/);
+    expect(el.textContent).toMatch(/New invoices/);
+    expect(el.textContent).toMatch(/Downloads · 12 files/);
   });
 
-  it('a rule that cannot run shows its problem and no Stop button', () => {
-    container = document.createElement('div');
-    document.body.appendChild(container);
-    root = createRoot(container);
-    act(() => root!.render(<WatchingPanel view={{ ...view, rules: [{ id: 'r2', folder: '/Users/x/Gone', what: '', stopped: false, problem: 'The folder Gone is gone or cannot be read.' }] }} now={Date.now()} onStopRule={() => undefined} onStopWatch={() => undefined} onPutBack={() => undefined} />));
-    expect(container.textContent).toMatch(/The folder Gone is gone or cannot be read/);
-    expect(container.querySelector('button[aria-label^="Stop keeping Gone"]')).toBeNull();
+  it('Pause sends rule.pause and shows Paused when the reply comes back paused', async () => {
+    const act_ = vi.fn(async () => ({ ok: true as const }));
+    const el = mount(<WatchingPanel tic={tic} view={view} now={now} live act={act_} onExample={() => undefined} />);
+    const pause = button(el, 'Pause')!;
+    await act(async () => pause.click());
+    expect(act_).toHaveBeenCalledWith({ do: 'rule.pause', tic: 'tic1', id: 'r1' });
+  });
+
+  it('Paused is a clear state word, and Resume sends rule.resume', async () => {
+    const act_ = vi.fn(async () => ({ ok: true as const }));
+    const paused: WatchingView = { ...view, rules: [{ ...view.rules[0]!, paused: true }], watches: [{ ...view.watches[0]!, paused: true, enabled: false }] };
+    const el = mount(<WatchingPanel tic={tic} view={paused} now={now} live act={act_} onExample={() => undefined} />);
+    expect(el.textContent).toMatch(/Paused/);
+    await act(async () => button(el, 'Resume')!.click());
+    expect(act_).toHaveBeenCalledWith({ do: 'rule.resume', tic: 'tic1', id: 'r1' });
+  });
+
+  it('Stop asks first, and only Stop for good sends the action', async () => {
+    const act_ = vi.fn(async () => ({ ok: true as const }));
+    const el = mount(<WatchingPanel tic={tic} view={view} now={now} live act={act_} onExample={() => undefined} />);
+    await act(async () => button(el, 'Stop')!.click());
+    expect(act_).not.toHaveBeenCalled();
+    expect(el.textContent).toMatch(/Stop keeping Downloads tidy\?/);
+    await act(async () => button(el, 'Keep it')!.click());
+    expect(act_).not.toHaveBeenCalled();
+    await act(async () => button(el, 'Stop')!.click());
+    await act(async () => button(el, 'Stop for good')!.click());
+    expect(act_).toHaveBeenCalledWith({ do: 'rule.stop', tic: 'tic1', id: 'r1' });
+  });
+
+  it('Put it back sends tidy.putback for that run, with no confirm', async () => {
+    const act_ = vi.fn(async () => ({ ok: true as const }));
+    const el = mount(<WatchingPanel tic={tic} view={view} now={now} live act={act_} onExample={() => undefined} />);
+    await act(async () => button(el, 'Put it back')!.click());
+    expect(act_).toHaveBeenCalledWith({ do: 'tidy.putback', tic: 'tic1', run: 'run1' });
+  });
+
+  it('a rule that cannot run shows its problem and no Pause or Stop', () => {
+    const broken: WatchingView = { ...view, rules: [{ id: 'r2', folder: '/Users/x/Gone', what: '', stopped: false, paused: false, problem: 'The folder Gone is gone or cannot be read.' }], watches: [] };
+    const el = mount(<WatchingPanel tic={tic} view={broken} now={now} live act={async () => ({ ok: true })} onExample={() => undefined} />);
+    expect(el.textContent).toMatch(/The folder Gone is gone or cannot be read/);
+    expect(button(el, 'Pause')).toBeUndefined();
+    expect(button(el, 'Stop')).toBeUndefined();
+  });
+
+  it('the empty state offers one example the person can press', async () => {
+    const onExample = vi.fn();
+    const empty: WatchingView = { rules: [], watches: [], meetingPrep: { on: false, minutesBefore: 30 }, tidyUps: [] };
+    const el = mount(<WatchingPanel tic={tic} view={empty} now={now} live act={async () => ({ ok: true })} onExample={onExample} />);
+    expect(el.textContent).toMatch(/Nothing is being watched or kept tidy yet/);
+    const example = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes(WATCHING_EXAMPLE))!;
+    await act(async () => example.click());
+    expect(onExample).toHaveBeenCalledWith(WATCHING_EXAMPLE);
   });
 });

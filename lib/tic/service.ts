@@ -39,6 +39,7 @@ import { runOsascript } from './connectors/apple';
 import { meetingTools } from './meetings/tools';
 import { offerCutOffTidyUps } from './tidy/restart';
 import { liveWatchDeps, listWatches, startWatchScheduler, watchTools } from './watches';
+import { watchingView, type WatchingView } from './watching';
 import { POLICY_MAX, QUEUE_MAX, TIC_USAGE_PROJECT, type Approval, type AuditRow, type BriefPreference, type Entry, type HandOut, type ReplyTo, type HandedFrom, type LearnedFact, type MemoryItem, type PolicyRule, type Queued, type Routine, type RoutineChannel, type RoutineRun, type TicProfile, type TicSettings, type TicState, type Via, type Watch } from './types';
 import type { WatchNotice } from './watches';
 import { pushToPhones } from '@/lib/remote/push';
@@ -649,6 +650,7 @@ export interface TicView {
   routines: Routine[];
   /** Watches Codoptic checks on a timer, newest last. */
   watches: Watch[];
+  watching: WatchingView;
   history: RoutineRun[];
   settings: TicSettings;
   busy: boolean;
@@ -700,7 +702,7 @@ export async function ticView(wanted?: string): Promise<TicView> {
   const groups = conversationGroups(thread);
   const current = groups.at(-1) ?? [];
   return {
-    tics, tic, settings, routines, watches, history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
+    tics, tic, settings, routines, watches, watching: await watchingView(tic.id, Date.now()), history, busy: busy(tic.id), live: liveOf(tic.id), recent: recentRunsOf(tic.id), private: factsOf(segment(thread)).private,
     incognito: factsOf(segment(thread)).incognito, policy: state.policy ?? [], toolNames: knownToolNames(), briefPreferences: preferences, memoryUndo: currentUndo(tic.id),
     activity: (await readAudit(tic.id, 50)).slice().reverse(),
     // Tool results stay on the Mac's disk; the screen gets what was said and what is waiting. Only the current conversation
