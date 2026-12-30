@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { ToolCall } from '@/lib/agent/providers';
 import type { CodeAgentContext } from '../toolExecutor';
 import { runCommand } from '../tools/terminalTools';
+import { readOnlyShellAvailable } from '../sandboxRuntime';
 
 // Nothing runs: the runner is replaced by a stub that records its options and never finishes, so no job completes.
 describe('a background run_command gets the same folders and protections as a foreground one', () => {
@@ -39,5 +40,13 @@ describe('a background run_command gets the same folders and protections as a fo
     const runOptions = runStreaming.mock.calls[0]![4] as Record<string, unknown>;
     expect(runOptions.extraDirs).toEqual([extra]);
     expect(runOptions.protectProject).toBe(true);
+  });
+
+  it('runs approved inline code offline in the background, as the foreground form does', async () => {
+    const { ctx, host, runStreaming } = build('auto_safe_tools');
+    const call = { id: 'bg2', name: 'run_command', input: { command: 'node -e "console.log(1)"', cwd: extra, background: true } } as ToolCall;
+    await runCommand(host, call, ctx);
+    const runOptions = runStreaming.mock.calls[0]![4] as Record<string, unknown>;
+    expect(Boolean(runOptions.offline)).toBe(readOnlyShellAvailable());
   });
 });
