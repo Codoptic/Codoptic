@@ -517,7 +517,7 @@ async function runCode(
     .catch(() => []);
   ctx.customAgents = customAgents;
   // Helpers that an earlier process of this run started are read from its events, so their ids are not reused.
-  const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0) });
+  const subagentRunner = new SubagentRunner(ctx, session, request.projectName, { loadEvents: (id) => getEventStore().list(id, 0), resuming: options.resumed === true });
   ctx.spawnSubagent = (subRequest) => subagentRunner.spawn(subRequest);
   // A saved workflow runs its steps through this run's helper runner, and the run ends here: no model loop follows.
   if (options.workflow) {

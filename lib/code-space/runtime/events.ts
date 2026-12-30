@@ -84,6 +84,7 @@ export type AgentEventType =
   | 'workflow.waiting'
   | 'workflow.finished'
   | 'subagent.started'
+  | 'subagent.queued'
   | 'subagent.message'
   | 'subagent.completed'
   | 'subagent.progress'

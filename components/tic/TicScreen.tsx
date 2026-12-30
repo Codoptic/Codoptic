@@ -5,7 +5,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { sendToMac, type Transcribe } from '@/components/code-space/voice/useVoiceInput';
 import { plainSpeech } from '@/components/phone/parts';
 import { ErrorLine, IconButton } from '@/components/ui';
-import type { Approval } from '@/lib/tic/types';
+import type { Approval, TicFile } from '@/lib/tic/types';
+import { ticFileUrl } from './FileCards';
 import type { SkillDraftView } from '@/lib/tic/api';
 import type { SkillWordsShape } from '@/lib/tic/skillFacts';
 import { SkillForm } from './SkillForm';
@@ -143,6 +144,13 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
   }, [endpoint, ticId]);
   const attach = useAttachDraft(endpoint === '/api/tic' ? null : stage);
   const drop = useFileDrop((files) => void attach.add(files));
+  // A file a tool made goes into the message the same way a picked file does: its bytes are read, then checked by the draft.
+  const stageTicFile = useCallback(async (file: TicFile) => {
+    const response = await fetch(ticFileUrl(file));
+    if (!response.ok) return;
+    const blob = await response.blob();
+    await attach.add([new File([blob], file.name, { type: file.mime })]);
+  }, [attach]);
 
   const setDraft = useCallback((text: string) => {
     draftNow.current = text;
@@ -395,6 +403,7 @@ export function TicScreen({ endpoint, live: reachable = true, transcribe, onUnau
             savingSkill={drafting}
             onKeepFact={(factId) => void run({ do: 'learned.keep', tic: tic.id, id: factId })}
             onForgetFact={(factId) => void run({ do: 'learned.forget', tic: tic.id, id: factId })}
+            onUseFile={(file) => void stageTicFile(file)}
           />
           {view.private && <p className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-400">Private conversation: read only by the model on this Mac.</p>}
           {view.incognito && <p role="status" className="shrink-0 px-4 pt-1 text-[13px] leading-5 text-ink-300">Private chat: Tic does not learn from it or keep memories from it.</p>}

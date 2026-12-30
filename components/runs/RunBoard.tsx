@@ -1,7 +1,8 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, CalendarClock, CircleAlert, FileSearch, FilterX, GitCompare, ListChecks, RotateCw, Search, WifiOff } from 'lucide-react';
+import { Activity, BookOpen, CalendarClock, CircleAlert, FileSearch, FilterX, GitCompare, GitPullRequest, ListChecks, RotateCw, Search, WifiOff } from 'lucide-react';
+import { DeliveryBoard } from './DeliveryBoard';
 import { PauseAllSwitch } from './PauseAllSwitch';
 import { IconButton, Segmented, field } from '@/components/ui';
 import { ComparisonsPanel } from './Comparisons';
@@ -19,7 +20,7 @@ import { isOffline } from '@/lib/code-space/client/networkWake';
 const BUSY_MS = 3_000;
 const IDLE_MS = 15_000;
 
-type Tab = 'runs' | 'schedules' | 'reviews' | 'comparisons' | 'lessons' | 'research';
+type Tab = 'runs' | 'schedules' | 'reviews' | 'comparisons' | 'lessons' | 'research' | 'issues';
 
 const hasActivity = (board: Board) =>
   board.runs.some((run) => run.live) ||
@@ -36,7 +37,7 @@ export function RunBoard() {
   useEffect(() => {
     const open = () => {
       const asked = window.location.hash.slice(1).split('/')[0]!;
-      if (['schedules', 'reviews', 'comparisons', 'lessons', 'research'].includes(asked)) setTab(asked as Tab);
+      if (['schedules', 'reviews', 'comparisons', 'lessons', 'research', 'issues'].includes(asked)) setTab(asked as Tab);
     };
     open();
     window.addEventListener('hashchange', open);
@@ -148,6 +149,8 @@ export function RunBoard() {
   const counts: Record<Tab, number> = {
     runs: runs.filter(needsYou).length,
     schedules: scheduleAttention,
+    // Issues count what needs a yes or a fix on the Issues page; they are read there, not here.
+    issues: 0,
     reviews: board?.reviews.filter(reviewNeedsLook).length ?? 0,
     comparisons: board?.comparisons.filter(comparisonNeedsDecision).length ?? 0,
     lessons: lessonAttention,
@@ -236,6 +239,7 @@ export function RunBoard() {
             { id: 'reviews', label: 'Reviews', icon: ListChecks, count: counts.reviews },
             { id: 'comparisons', label: 'Comparisons', icon: GitCompare, count: counts.comparisons },
             { id: 'lessons', label: 'Lessons', icon: BookOpen, count: counts.lessons },
+            { id: 'issues', label: 'Issues', icon: GitPullRequest, count: counts.issues },
           ]}
         />
 
@@ -273,6 +277,7 @@ export function RunBoard() {
         )}
         {tab === 'schedules' && <ScheduledRuns projects={projects} onAttention={setScheduleAttention} />}
         {tab === 'research' && <ResearchPanel onAttention={setResearchAttention} />}
+        {tab === 'issues' && <DeliveryBoard projects={projects} />}
         {tab === 'reviews' && <ReviewsPanel reviews={board?.reviews ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
         {tab === 'comparisons' && <ComparisonsPanel comparisons={board?.comparisons ?? null} loading={reading} projects={projects} busy={busy} act={act} onStarted={refresh} />}
         {tab === 'lessons' && <LearningPanel projects={projects} onAttention={setLessonAttention} />}

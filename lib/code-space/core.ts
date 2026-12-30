@@ -522,6 +522,11 @@ export function dedupeCodeSpaceProjects(projects: CodeSpaceProject[]): {
   return { kept: Array.from(byKey.values()), removed };
 }
 
+/** The project id a folder always gets, so that opening it again finds its conversations. */
+export function projectIdForRoot(rootPath: string, fallback: string = String(Date.now())): string {
+  return `project:${rootPath.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || fallback}`;
+}
+
 export function createCodeSpaceProject(input: {
   name: string;
   sourceType: CodeSpaceProjectSourceType;
@@ -532,7 +537,7 @@ export function createCodeSpaceProject(input: {
   const now = Date.now();
   const stableKey = input.rootPath ?? input.repoRef ?? input.name;
   return {
-    id: `project:${stableKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || now}`,
+    id: input.rootPath ? projectIdForRoot(input.rootPath, String(now)) : `project:${stableKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || now}`,
     name: input.name,
     sourceType: input.sourceType,
     rootPath: input.rootPath,

@@ -16,21 +16,8 @@ import type { ContextUse } from '@/lib/code-space/runtime/contextControl';
 import { useDiagramStore } from '@/lib/state/store';
 import { resolveApiKey, resolveModel } from './workspace/runProvider';
 import pkg from '@/package.json';
+import { SHORTCUTS } from '@/lib/code-space/client/shortcuts';
 
-/** Shortcuts this page actually uses. `/keybindings` lists them; it does not change them. */
-export const KEYBINDINGS: ReadonlyArray<{ keys: string; does: string }> = [
-  { keys: '⌘B', does: 'Show or hide conversations' },
-  { keys: '⌘I', does: 'Show or hide changes, files and the terminal' },
-  { keys: '⌘S', does: 'Save the open file' },
-  { keys: '⌘;', does: 'Ask about this run on the side' },
-  { keys: '↵', does: 'Send' },
-  { keys: '⌘↵', does: 'Send now, without waiting for the current step' },
-  { keys: '⌥V', does: 'Speak instead of typing' },
-  { keys: 'Ctrl+B', does: 'Send the command this run is waiting on to the background' },
-  { keys: 'Ctrl+T', does: 'Show or hide the task list' },
-  { keys: 'Esc', does: 'Stop a running agent, or discard a recording' },
-  { keys: 'Esc Esc', does: 'Go back to your last message' },
-];
 
 export interface Conversation {
   sessionId: string;
@@ -565,7 +552,7 @@ export function KeybindingsDialog({ onClose }: { onClose: () => void }) {
   return (
     <Dialog title="Keybindings" description="Shortcuts this page uses." onClose={onClose} width={520}>
       <ul className="divide-y divide-ink-700">
-        {KEYBINDINGS.map((item) => (
+        {SHORTCUTS.map((item) => (
           <li key={item.keys} className="flex items-baseline justify-between gap-4 py-2 text-[13px]">
             <span className="font-mono text-ink-100">{item.keys}</span>
             <span className="text-right text-ink-400">{item.does}</span>

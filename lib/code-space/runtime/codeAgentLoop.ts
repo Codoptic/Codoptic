@@ -56,6 +56,7 @@ import { InstructionLoader } from './instructionLoader';
 import { ASK_MODE_TOOL_SPECS, resolveToolAlias } from './toolExecutor';
 import { isMarkdownPath, outlineNote, repeatedHeadingsNote } from './markdownOutline';
 import { takeCompactRequest } from './contextControl';
+import { rerunDeclaredReproduction } from './reproductionRerun';
 import { applyLayeredCompact, PINNED_CHARS_BUDGET, compactThresholdTokens, toolOutputTrimThresholdTokens, CONSTITUTION_HEADER, type WorkState, constitutionPrefix, estimateThreadTokens, measuredThreadTokens, fitThreadToBudget, hardContextLimitTokens, repairToolPairing, structuredCompactSummary, wipeOldToolResults, buildWorkState, carryWork, pathsOfCall } from './compactionEngine';
 import { formatMissionBlock, loadMission, MISSION_BLOCK_START, updateMission, type MissionLimits, type MissionRecord } from './missionStore';
 import { runScript } from './scriptSandbox';
@@ -503,7 +504,9 @@ export class CodeAgentLoop {
    * after the system contract. A fresh thread (system contract and brief) is left as it is.
    */
   private async restoreMissionBlock(opts: CodeAgentLoopOptions): Promise<void> {
-    if (!opts.mission || this.messages.length <= 2) return;
+    // A new conversation is the contract and the first request. What the harness adds beside them (the project memory) is not counted:
+    // counted, it made a conversation the person had gone back on look continued, and the words they took back were shown to the agent.
+    if (!opts.mission || this.messages.filter((message) => message.harness !== 'reload').length <= 2) return;
     const mission = await this.syncMission(opts, opts.mission);
     const block = formatMissionBlock(mission, opts.mission.limits);
     // A block already in the thread is from an earlier compaction, so what was decided since is not in it. It is replaced, not kept (QA M3).
@@ -1717,6 +1720,7 @@ export class CodeAgentLoop {
             ...turnEffort(ctx, this.skipThinking),
             ...(ctx.longWrite?.path ? { begin: `${LONG_WRITE_START}\n` } : {}),
       })) {
+        ctx.noteModelActivity?.();
         if (event.type === 'status') {
           if (firstOutputAt === undefined) attemptStartedAt = Date.now();
           await ctx.emit({
@@ -1986,9 +1990,16 @@ export class CodeAgentLoop {
           // Missing success is not success: a completion must say so (GM-4).
           const success = call.input?.success === true;
           // Open requirements and an unpassed bug-fix reproduction hold a successful completion, twice at most (workTracker.ts).
+          // The declared reproduction is run here, after the last edit, so the agent need not ask for it in another reply. Nothing is
+          // asked of the person: the run is made with nothing asked, and a run that would need approval is not counted.
+          const rerun = success && !ctx.isSubagent && ctx.autonomy !== 'suggest_only' && ctx.work
+            ? await rerunDeclaredReproduction(ctx.work, call.id, (inner) => this.executor.execute(inner, Object.create(ctx, { nothingAsked: { value: true } }) as CodeAgentContext))
+            : '';
           const completionWorkHold = ctx.isSubagent ? null : (ctx.work?.completionHold(success, ctx.autonomy === 'suggest_only') ?? null);
           if (completionWorkHold) {
-            toolResults.push({ toolCallId: call.id, isError: true, content: completionWorkHold });
+            // The check sends the work back, so it says what the request was, as well as what is open.
+            const asked = opts.task?.trim() ? `The request: "${opts.task.trim().slice(0, 300)}"\n` : '';
+            toolResults.push({ toolCallId: call.id, isError: true, content: `${asked}${rerun}${completionWorkHold}` });
             continue;
           }
           // The model's own task list is the obligation: a successful completion with items still open is held once, so the
@@ -2812,10 +2823,10 @@ function buildCodeModeContract(projectName: string, instructionFiles: string[], 
       ? ''
       : "- After changing code, run the relevant checks (run_validation_matrix, or the project's own test command) and fix what fails. Never claim something works without running it; if a check cannot run, say why.",
     '- For work of more than three steps, keep a short todo list with todo_write and update it as you go. A small change (one or two edits and a check) needs no list.',
-    '- When the check passes after a small change, report and stop. Do not re-read files you already read in this session, and do not re-run a check that passed after your last edit, because the result is already in the conversation (a standing instruction from earlier in the session stays in the thread; you need not re-read the code to re-verify it).',
+    '- When the check passes after a small change, report and stop. Do not re-read files or re-run a check that passed after your last edit: the result is already in the conversation, and a standing instruction from earlier stays in the thread.',
     '- When you already asked and the person has replied, do not ask again, even if the reply leaves a part open ("Cache it in Redis" without saying which function). Use what the reply settled, take the most reasonable reading of the code for the rest (the option you listed first, or the one with the most effect), go on, and say what you assumed so the person can correct it.',
     '- Build what the request describes and no more. A function described as "returns { port }" returns it; it does not also open a socket, start a listener or a timer, or run in the background, because that keeps a process alive and changes what the person gets. A "few lines" request is a few lines. Add a behaviour the request did not name only when it cannot work without it, and say so.',
-    '- Use the exact spelling the request gives for a flag, a name, a path or an output shape, and run that exact command before you finish. `--format json` is two arguments: handling only `--format=json` is a different interface. If you also accept another spelling, accept the requested one first. Unless the request fixes the order, a new command-line option works in any position among the arguments, before or after the file or other positional ones, as it does in the tools people already use.',
+    '- Use the exact spelling the request gives for a flag, a name, a path or an output shape, and run that exact command before you finish. `--format json` is two arguments: handling only `--format=json` is a different interface. If you also accept another spelling, accept the requested one first. Unless the request fixes the order, a new command-line option works in any position among the arguments, before or after the file or other positional ones.',
     '- In your summary, name the package you installed. When your tests replace a real service (Redis, a database, a network call) with a mock, fake or stub, say that the real service was not exercised, so a passing test run is not read as proof it works against the service.',
     "- If the request is genuinely ambiguous and a wrong guess would waste work, ask with ask_clarifying_questions before editing. A short request that does not say where or what (\"Add caching.\" when several functions could be cached, \"make it faster\" with no target) is ambiguous: look at the code briefly, then ask, with options drawn from what you found, and make no edit until the person answers: choosing one function yourself and building it, with its tests, is the wrong guess this rule is about. Otherwise choose sensibly from the code's conventions and say what you chose.",
     '- If the user only asks a question, answer it from the code without changing any file. Trace each value to where it is actually set: a default can be overridden by a caller, a config file or the environment, so search for the callers (search_text) before you answer, and work any arithmetic through step by step.',
