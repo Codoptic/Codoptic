@@ -10,6 +10,12 @@ export const PRESENT_WIDTHS = [
   { id: 'phone', label: 'Phone', w: 390 },
 ] as const;
 
+/**
+ * The space the bars take at the top and bottom of the stage (a bar is 60 px tall), plus a 24 px gap, so the board never touches
+ * the window edge or sits under a bar.
+ */
+export const BAR_ZONE = 84;
+
 /** Boards with a phone or narrow size are shown in a device frame when they are prototyped. */
 export const DEVICE_FRAME_MAX_W = 500;
 
