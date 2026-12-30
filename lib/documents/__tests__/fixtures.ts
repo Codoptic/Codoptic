@@ -35,12 +35,17 @@ export const DECK = {
       title: 'Slide one title',
       blocks: [
         { type: 'text', text: 'Body text on the first slide.' },
-        { type: 'table', header: ['Quarter', 'Sales'], rows: [['Q1', 3], ['Q2', 4]] },
         { type: 'chart', kind: 'bar', categories: ['Q1', 'Q2'], series: [{ name: 'Sales', values: [3, 4] }] },
       ],
       notes: 'A speaker note for slide one.',
     },
-    { title: 'Slide two title', blocks: [{ type: 'text', text: 'Second slide body.' }] },
+    {
+      title: 'Slide two title',
+      blocks: [
+        { type: 'text', text: 'Second slide body.' },
+        { type: 'table', header: ['Quarter', 'Sales'], rows: [['Q1', 3], ['Q2', 4]] },
+      ],
+    },
   ],
 };
 

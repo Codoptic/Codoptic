@@ -26,7 +26,10 @@ describe('reading Word, PowerPoint and Excel', () => {
     expect(out.text).toContain('Body text on the first slide.');
     expect(out.text).toMatch(/\[s1\] \[chart[^\]]*\] bar; categories Q1, Q2; Sales: 3, 4/);
     expect(out.text).toContain('[s1 notes] A speaker note for slide one.');
-    expect(out.text).toContain('[s2 p1] Second slide body.');
+    // The title is paragraph 1 on every slide, so the body is 2: the editor uses the same numbers.
+    expect(out.text).toContain('[s2 p2] Second slide body.');
+    expect(out.text).toContain('[s2 p3 table 1 r1 c1] Quarter');
+    expect(out.text).toContain('[s2 p8 table 1 r3 c2] 4');
     expect(out.text.indexOf('[s1]')).toBeLessThan(out.text.indexOf('[s2]'));
   });
 
