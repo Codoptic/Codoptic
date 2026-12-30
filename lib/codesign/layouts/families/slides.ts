@@ -79,14 +79,17 @@ export const SLIDE_LAYOUTS: Layout[] = [
     ],
     build(c) {
       const on = colour('on-accent');
+      // The kicker, the rule, two lines of subtitle and the foot take a little over half the height; the title fits in the rest,
+      // at the 1.28 em a line the display faces are drawn with.
+      const heroSize = fitSize(String(c.content.title ?? ''), c.size.w - 2 * M, c.size.h * 0.48, c.scale.hero.size, 1.28);
       return root(c, [
         group('top', { padding: `${px(M)} ${px(M)} 0`, 'box-sizing': 'border-box' }, [c.text('kicker', 'label', { colour: on })]),
         // With no kicker above it, the title centres in the free height instead of sinking to the foot and leaving the top empty.
         body('title-block', [
-          c.text('title', 'hero', { colour: on }),
+          c.text('title', 'hero', { colour: on, extra: { 'font-size': px(heroSize) } }),
           bar('rule', '160px', c.theme.weight.heavy, 'on-accent'),
           c.text('subtitle', 'lead', { colour: on }),
-        ], { 'justify-content': c.has('kicker') ? 'flex-end' : 'center', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)}`, 'box-sizing': 'border-box' }),
+        ], { 'justify-content': c.has('kicker') ? 'flex-end' : 'center', gap: px(36), 'align-items': 'flex-start', padding: `0 ${px(M)} ${c.has('meta') ? '0' : px(M)}`, 'box-sizing': 'border-box' }),
         foot('foot', c.text('meta', 'small', { colour: on })),
       ], { paper: 'accent', ink: 'on-accent', pad: 0, gap: 0, justify: 'flex-start' });
     },

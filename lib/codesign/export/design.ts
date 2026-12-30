@@ -2,11 +2,12 @@
 import type { Design } from '../types';
 import { makeZip, readZip } from './zip';
 import { designHtml } from './html';
+import { boardIdsInOrder } from '../order';
 
 export async function designZip(design: Design, assets: Record<string, string>): Promise<Buffer> {
   const files = [
     { name: 'design.json', bytes: Buffer.from(JSON.stringify(design, null, 2), 'utf8') },
-    { name: 'index.html', bytes: Buffer.from(designHtml(design, design.boards.map((b) => b.id), { assets, paged: true }), 'utf8') },
+    { name: 'index.html', bytes: Buffer.from(designHtml(design, boardIdsInOrder(design), { assets, paged: true }), 'utf8') },
   ];
   for (const [id, url] of Object.entries(assets)) {
     const m = /^data:image\/(png|jpeg|gif|webp);base64,(.*)$/.exec(url);

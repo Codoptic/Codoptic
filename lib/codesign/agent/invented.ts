@@ -154,7 +154,7 @@ function quoteLabel(opts: FactOpts): string {
   return /customer|client|testimonial/i.test(opts.label ?? '') ? 'the customer quotation' : 'the quotation';
 }
 
-/** A figure with its unit, or a bare count. Leading zeros, years, ordinals and index numbers are not facts. */
+/** A figure with its unit, or a bare count. Leading zeros, this year, ordinals and index numbers are not facts. */
 function figure(m: RegExpMatchArray, rest: string, whole: string): Fact | undefined {
   const index = m.index ?? 0;
   const before = rest.slice(Math.max(0, index - 12), index);
@@ -166,7 +166,8 @@ function figure(m: RegExpMatchArray, rest: string, whole: string): Fact | undefi
   const currency = (m[2] ?? '') !== '';
   const bare = !currency && unit === '' && dec === '';
   if (bare && digits.length > 1 && digits.startsWith('0')) return undefined;
-  if (bare && /^(19|20)\d\d$/.test(digits)) return undefined;
+  // The year now is on every footer. Another year is a date the words must give: a cover said "Seed Round 2024" of nothing.
+  if (bare && /^(19|20)\d\d$/.test(digits) && (Number(digits) === new Date().getFullYear() || /©\s*$|copyright\s*$/i.test(before))) return undefined;
   if (bare && digits.length === 1 && whole.trim() === digits) return undefined;
   let mult = 1;
   if (/billion|bn/.test(unit)) mult = 1e9;

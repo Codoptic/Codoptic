@@ -66,12 +66,12 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'text', name: 'caption', required: false, hint: 'A small caption under the word, up to 80 characters.', max: 80 },
     ],
     build(c) {
-      // The word is as large as the width allows (about 0.6 em a letter), or 62% of the height, whichever is smaller. It sits
+      // The word is as large as the width allows (at most 0.61 em a letter), or the free height, whichever is smaller. It sits
       // at the optical centre of the free height, so a short word fills the slide rather than hanging from the top.
       const word = String(c.content.word ?? '');
-      const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.6));
-      // Drawn letters take up to 1.4 em of height in the fallback faces, and the caption, the kicker and their gaps about 130 px.
-      const byHeight = Math.floor((c.size.h - 2 * M - 130) / 1.4);
+      const byWidth = Math.floor((c.size.w - 2 * M) / (Math.max(1, word.length) * 0.61));
+      // Drawn letters take up to 1.46 em of height in the tallest face, and the caption, the kicker and their gaps about 140 px.
+      const byHeight = Math.floor((c.size.h - 2 * M - 140) / 1.46);
       const size = Math.max(120, Math.min(480, byWidth, byHeight));
       return root(c, [
         c.text('kicker', 'label', { colour: colour('accent') }),
@@ -294,14 +294,27 @@ export const SLIDE_DESIGNED_LAYOUTS: Layout[] = [
       { kind: 'list', name: 'after_items', required: true, hint: 'Two to four points for the second side, up to 60 characters each.', max: 60, items: [2, 4] },
     ],
     build(c) {
+      // Both halves take the same sizes: the role's own, or smaller when a long heading and four points would run off the slide.
+      const wide = c.size.w / 2 - 2 * M * 0.8;
+      const linesAt = (text: string, size: number) => Math.max(1, Math.ceil((text.length * size * 0.54) / wide));
+      const tall = (side: 'before' | 'after', f: number) => {
+        const head = c.has(`${side}_head`) ? String(c.content[`${side}_head`]) : '';
+        const items = (c.content[`${side}_items`] ?? []) as string[];
+        const h = c.scale.heading.size * f;
+        const l = c.scale.lead.size * f;
+        return 2 * M + 50 + (head ? linesAt(head, h) * h * c.scale.heading.line + 28 : 0) + items.reduce((sum, item) => sum + linesAt(item, l) * l * c.scale.lead.line, 0) + 20 * (items.length - 1);
+      };
+      let fit = 1;
+      while (fit > 0.68 && Math.max(tall('before', fit), tall('after', fit)) > c.size.h - 24) fit -= 0.04;
+      const sized = (role: 'heading' | 'lead') => (fit < 1 ? { extra: { 'font-size': px(Math.round(c.scale[role].size * fit)) } } : {});
       const half = (id: string, label: DesignElement | undefined, head: DesignElement | undefined, items: DesignElement[], bg: string, fg: string) =>
         region(id, { flex: '1 1 0', background: colour(bg), padding: `${px(M)} ${px(M * 0.8)}`, 'box-sizing': 'border-box', display: 'flex', 'flex-direction': 'column', gap: px(28), 'min-width': '0' }, [
           inColour(label, colour(fg)),
           inColour(head, colour(fg)),
           group(`${id}-items`, { display: 'flex', 'flex-direction': 'column', 'justify-content': 'space-evenly', flex: '1 1 auto', gap: px(20) }, items.map((i) => inColour(i, colour(fg))).filter((k): k is DesignElement => Boolean(k))),
         ]);
-      const before = half('before', c.text('before_label', 'label'), c.text('before_head', 'heading'), c.list('before_items', 'lead'), 'surface', 'ink');
-      const after = half('after', c.text('after_label', 'label'), c.text('after_head', 'heading'), c.list('after_items', 'lead'), 'accent', 'on-accent');
+      const before = half('before', c.text('before_label', 'label'), c.text('before_head', 'heading', sized('heading')), c.list('before_items', 'lead', sized('lead')), 'surface', 'ink');
+      const after = half('after', c.text('after_label', 'label'), c.text('after_head', 'heading', sized('heading')), c.list('after_items', 'lead', sized('lead')), 'accent', 'on-accent');
       return root(c, [region('split', { display: 'flex', 'flex-direction': 'row', flex: '1 1 auto', 'min-height': '0' }, [before, after])], { pad: 0, gap: 0, justify: 'flex-start' });
     },
   }),

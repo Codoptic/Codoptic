@@ -30,6 +30,8 @@ export interface BuildDeps {
   /** The person's words for this turn, with any reference text the route adds. */
   brief: string;
   signal?: AbortSignal;
+  /** Where the plan's boards go, by name, when an earlier try of the same plan already chose. */
+  places?: ReadonlyMap<string, number>;
   /** One line of progress when a board is on the canvas. */
   report?: (line: string) => void;
 }
@@ -41,7 +43,8 @@ type Outcome =
 /** Fills every planned board and returns the summary the main model reads. Never throws: a board that fails is named in the summary. */
 export async function buildPlan(plan: DesignPlan, deps: BuildDeps): Promise<string> {
   const d = deps.port.read();
-  const positions = plannedPositions(plan.boards, d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0), d.boards.length > 0);
+  const free = plannedPositions(plan.boards, d.boards.reduce((right, b) => Math.max(right, b.x + b.w), 0), d.boards.length > 0);
+  const positions = plan.boards.map((b, i) => deps.places?.get(b.name) ?? free[i]!);
   const results: Outcome[] = new Array(plan.boards.length);
   // Without shared words in the plan, the first board of each campaign is written first; its words then go to the rest of it.
   const openers = new Map<string, number>();

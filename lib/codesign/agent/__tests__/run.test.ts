@@ -9,6 +9,7 @@ import { applyChange, createDesign, readDesign, readHistory } from '../../store'
 import type { Board, DesignElement, DesignNode, DesignOp } from '../../types';
 import { runAgentTurn } from '../run';
 import { runTurnWithRepair } from '../repair';
+import { readingOrder } from '../../order';
 import type { AgentEvent, TurnStream } from '../loop';
 
 /** The store writes under CODOPTIC_STATE_DIR; each run uses its own temporary folder, never the person's state. */
@@ -184,4 +185,40 @@ describe('what the person is told at the end of a turn', () => {
     expect(outcome.missing).toEqual(['Ask']);
     expect(outcome.text).toContain('Not drawn yet: Ask.');
   }, 60_000);
+
+  it('puts a board drawn on the second try in its planned place in the row', async () => {
+    const made = await createDesign({ title: 'Brightwell' });
+    let planned = false;
+    let tries = 0;
+    const stream: TurnStream = async function* (messages) {
+      const system = messages[0]?.content ?? '';
+      const say = (text: string, toolCalls: ToolCall[] = []) => ({ type: 'final', turn: { text, toolCalls, stopReason: toolCalls.length ? 'tool_use' : 'end_turn' } as AssistantTurn }) as ChatWithToolsStreamEvent;
+      const board = /"(Opening|Problem)"/.exec(system)?.[1];
+      if (board) {
+        if (board === 'Opening') tries += 1;
+        yield board === 'Problem' || tries > 3 ? say('', [call(`w${board}${tries}`, 'fill_board', { content: { title: board === 'Problem' ? 'Growers water blind' : 'Soil sensors' } })]) : say('Not yet.');
+      } else if (!planned) {
+        planned = true;
+        yield say('', [call('c1', 'plan_design', { kind: 'deck', title: 'Brightwell', theme: 'ink-mint', boards: [{ name: 'Opening', purpose: 'The cover', layout: 'slide-section', size: 'slide' }, { name: 'Problem', purpose: 'The problem', layout: 'slide-section', size: 'slide' }] })]);
+      } else yield say('Your deck is ready.');
+    };
+    const outcome = await runAgentTurn(made.id, { message: 'A short pitch deck for soil sensors' }, () => undefined, undefined, stream);
+    const boards = (await readDesign(made.id))!.boards;
+    expect(outcome.missing).toEqual([]);
+    expect(boards.map((b) => b.name)).toEqual(['Problem', 'Opening']);
+    expect(readingOrder(boards).map((b) => b.name)).toEqual(['Opening', 'Problem']);
+  }, 60_000);
+
+  it('answers with the last words of the turn, and keeps the words between changes as their own paragraphs', async () => {
+    const design = await savedDesign();
+    const { stream } = scripted([
+      { text: 'I will change the accent.', calls: [call('c1', 'set_tokens', { tokens: { 'colour-accent': '#aa3311' } })] },
+      { text: 'The accent is warmer now.' },
+    ]);
+    let streamed = '';
+    const outcome = await runAgentTurn(design.id, { message: 'Make the accent warmer' }, (e) => { if (e.type === 'text') streamed += e.delta; }, undefined, stream);
+    expect(streamed).toContain('I will change the accent.\n\nThe accent is warmer now.');
+    expect(outcome.text).not.toContain('I will change');
+    expect(outcome.text).toContain('The accent is warmer now.');
+  });
 });

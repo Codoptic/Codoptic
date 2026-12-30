@@ -14,7 +14,7 @@ import { fillLayout } from '../fill';
 import { THEMES } from '../themes';
 import { sampleContent, type Variant } from './samples';
 
-const LAYOUT_IDS = ['slide-dark-metric', 'slide-wall-facts'];
+const LAYOUT_IDS = ['slide-dark-metric', 'slide-wall-facts', 'slide-giant-word', 'slide-before-after', 'slide-cover-bleed'];
 const VARIANTS: Variant[] = ['short', 'typical', 'limit'];
 const FAULT_RULES = new Set(['overlap', 'clipped', 'outside', 'overflow', 'covered']);
 
@@ -44,4 +44,23 @@ describe('slide faults, measured in every theme', () => {
       }
     }
   }
+
+  it('keeps the words of a full before-and-after slide, and of a cover with no footer, off the foot of the slide', async () => {
+    const items = ['14 paying farms deployed across key regions', '$2.4M seed capital successfully raised', 'High retention and proven grower returns', 'Three field trials running this season'];
+    const cases = [
+      { id: 'slide-before-after', content: { before_label: 'Past', before_head: 'Where we started', before_items: items, after_label: 'Traction', after_head: 'Growing momentum in commercial orchards', after_items: items } },
+      { id: 'slide-cover-bleed', content: { kicker: 'Brightwell Labs', title: 'See beneath the surface.', subtitle: 'Continuous multi-depth soil intelligence for modern orchards.' } },
+    ];
+    for (const theme of THEMES) {
+      for (const { id, content } of cases) {
+        const r = fillLayout(id, { theme: theme.id, size: 'slide', content });
+        if (!r.ok) throw new Error(r.errors.join(' | '));
+        const board: Board = { id: 'board', name: id, page: 'page-1', kind: r.kind, x: 0, y: 0, w: r.w, h: r.h, root: r.root, fluid: r.fluid };
+        const design: Design = { ...newDesign('foot', id, 'empty', 0), boards: [board], tokens: r.tokens.map((t) => ({ ...t })) };
+        const drawn = await drawBoard(design, 'board', { browser });
+        const found = checkDesign({ design, measured: [drawn.boxes], covers: { board: drawn.covers } }).filter((f) => f.rule === 'edge' || FAULT_RULES.has(f.rule));
+        expect(found.map((f) => `${theme.id} ${id} ${f.rule}: ${f.text}`)).toEqual([]);
+      }
+    }
+  }, 120_000);
 });

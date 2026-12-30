@@ -1,3 +1,4 @@
+import { boardIdsInOrder } from '@/lib/codesign/order';
 import { z } from 'zod';
 import { notFound } from '@/lib/codesign/api';
 import { closeBrowser, openBrowser } from '@/lib/codesign/look/draw';
@@ -45,7 +46,7 @@ export async function POST(req: Request, { params }: Params) {
   if (!isExportFormat(format)) {
     return plain(`Choose one of these formats: ${EXPORT_FORMATS.map((f) => f.label.split(',')[0]).join(', ')}.`, 400);
   }
-  const boardIds = boards && boards.length > 0 ? boards : design.boards.map((b) => b.id);
+  const boardIds = boards && boards.length > 0 ? boards : boardIdsInOrder(design);
   if (boardIds.length === 0) return plain('This design has no boards to export.', 400);
   for (const boardId of boardIds) {
     if (!design.boards.some((b) => b.id === boardId)) return plain(`There is no board "${boardId}" in this design.`, 400);

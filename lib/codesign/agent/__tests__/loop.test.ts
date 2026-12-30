@@ -67,7 +67,9 @@ describe('the design turn loop', () => {
       { text: 'The button is now red.' },
     ]);
     expect(result.reason).toBe('answered');
-    expect(result.text).toBe('I will read the board first. The button is now red.');
+    // The words beside the tool call are streamed as their own paragraph; the answer is what was said last.
+    expect(events.filter((e) => e.type === 'text').map((e) => (e as { delta: string }).delta).join('')).toBe('I will read the board first. \n\nThe button is now red.');
+    expect(result.text).toBe('The button is now red.');
     expect(events.filter((e) => e.type === 'tool')).toEqual([expect.objectContaining({ name: 'read_board', ok: true })]);
     // The second model call sees the tool result against the first call's id.
     const second = seen[1]!;

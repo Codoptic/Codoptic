@@ -35,6 +35,7 @@ import { IconPicker } from '../insert/IconPicker';
 import { InsertEditor } from '../insert/InsertEditor';
 import { insertMenuItems } from '../insert/insertItems';
 import { HelpSheet } from './HelpSheet';
+import { readingOrder } from '@/lib/codesign/order';
 import { jumpTarget, KIND_NAME, newBoardFrom, nextBoardPlace, wrapRows } from '../canvas/boards';
 import { boardView, LABEL_ROOM, openingView, sheetView } from '../canvas/openingView';
 import { loadView, saveView } from './savedView';
@@ -672,7 +673,7 @@ export function CodesignEditor({ id }: { id: string }) {
           ))}
         </div>
       </div>
-      {design ? <ExportMenu designId={design.id} boards={design.boards.map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
+      {design ? <ExportMenu designId={design.id} boards={readingOrder(design.boards, design.pages).map((b) => ({ id: b.id, name: b.name, w: b.w, h: b.h }))} open={exporting} onOpenChange={setExporting} /> : null}
       {design && handing ? <HandToCode designId={design.id} title={design.title} onClose={() => setHanding(false)} /> : null}
       {chosen.length > 0 ? (
         <div role="toolbar" aria-label="Selection" className="flex flex-wrap items-center gap-1 border-b border-ink-800 bg-ink-900 px-3 py-1">
