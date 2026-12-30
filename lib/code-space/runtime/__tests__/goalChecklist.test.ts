@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AssistantTurn, ChatMessage } from '@/lib/agent/providers';
 import { chatTurnWithTools } from '@/lib/agent/providers';
-import { judgeGoal } from '../goalJudge';
+import { judgeGoal, askedPoints } from '../goalJudge';
 
 // The goal judge derives its checklist once per goal and keeps it, so later checks judge the same numbered items.
 vi.mock('@/lib/agent/providers', () => {
@@ -84,5 +84,23 @@ describe('a point the independent check could not settle', () => {
     mocked.mockReset();
     mocked.mockResolvedValue(call('goal_verdict', { unmet: [], reason: 'Shown.' }));
     expect((await judgeGoal(session, { ...input, unsettled: undefined, printed }))?.met).toBe(true);
+  });
+});
+
+describe('which unsettled points the request asks for', () => {
+  const session = { id: 'openai', model: 'test', apiKey: '' } as never;
+  const input = { condition: 'Fix one input.', request: '', points: ['the input parses', 'bare digits are minutes'] };
+
+  it('asks about each point on its own and drops those the user did not ask for', async () => {
+    mocked.mockReset();
+    mocked.mockImplementation(async (...args: unknown[]) => ({ text: '', stopReason: 'tool_use', toolCalls: [{ id: 't', name: 'point_asked', input: { user_asked_for_it: !JSON.stringify(args[1]).includes('bare digits') } }] }));
+    expect(await askedPoints(session, input)).toEqual(['the input parses']);
+    expect(mocked).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps every point when no model gives an answer', async () => {
+    mocked.mockReset();
+    mocked.mockResolvedValue({ text: 'no idea', stopReason: 'end_turn', toolCalls: [] });
+    expect(await askedPoints(session, input)).toEqual(input.points);
   });
 });

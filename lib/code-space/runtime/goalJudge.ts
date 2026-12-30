@@ -204,6 +204,28 @@ function deriveList(session: ProviderSession, input: { condition: string; reques
   return askModels(session, signal, CHECKLIST_INSTRUCTIONS, [`Condition:\n${input.condition}`, requestBlock(input, 'The request it refers to:'), filesBlock(input.projectFiles)].filter(Boolean).join('\n\n'), CHECKLIST_TOOL, readItems);
 }
 
+const POINT_ASKED_TOOL: ToolSpec = {
+  name: 'point_asked',
+  description: 'Whether the user asked for this.',
+  inputSchema: { type: 'object', properties: { user_asked_for_it: { type: 'boolean' } }, required: ['user_asked_for_it'] },
+};
+const POINT_ASKED_INSTRUCTIONS = `A user asked for a change. Somebody else now wants one more thing to be true of the result. Say whether the user asked for it. If the user would be surprised to be told their request included it, the answer is false. Call point_asked once.`;
+
+/**
+ * The unsettled points the request asks for, each asked about on its own. An invented demand sent back to the agent broke working
+ * code: asked to make one input parse, it was told that bare digits are minutes, and dropped seconds to make that true (30 Dec
+ * 2026). The free model, given all nine points at once, kept them all, or a different lot each time; asked one by one it dropped the
+ * invented ones every time. A point is kept when no model answers, so an outage drops nothing.
+ */
+export async function askedPoints(session: ProviderSession, input: { condition: string; request: string; points: string[] }, signal?: AbortSignal): Promise<string[]> {
+  const request = [`The user's request, all of it:\n${clip(input.condition, REQUEST_CHARS)}`, requestBlock(input, 'What the user wrote:')].filter(Boolean).join('\n\n');
+  const kept = await Promise.all(input.points.map(async (point) => {
+    const { value } = await askModels(session, signal, POINT_ASKED_INSTRUCTIONS, `${request}\n\nThe thing wanted:\n${point}`, POINT_ASKED_TOOL, (row) => (typeof row?.user_asked_for_it === 'boolean' ? { asked: row.user_asked_for_it } : null));
+    return value?.asked ?? true;
+  }));
+  return input.points.filter((_point, index) => kept[index]);
+}
+
 /** The items a separate check could not settle: reading the code again is not what settles them. */
 function unsettledBlock(numbers: number[], quoted: boolean): string {
   if (!numbers.length) return '';

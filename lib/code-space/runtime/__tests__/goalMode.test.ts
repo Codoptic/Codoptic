@@ -525,6 +525,30 @@ describe('waiting out a provider outage', () => {
     expect(await loadGoal('s-goal')).toMatchObject({ status: 'met', checklist: ['The tests pass.', 'A tab clef.'], checks: [{ met: false }, { met: false }, { met: true }] });
   });
 
+  it('does not send the agent back for an unsettled point the request never asked for', async () => {
+    const { driveToGoal } = await import('../run/goalDriver');
+    const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };
+    const points = ["parseDuration('1h30m') returns 5400.", 'Digits with no unit are minutes.'].map((requirement, index) => ({ id: `P${index + 1}`, requirement, example: 'e', expected: 'x' }));
+    let asked = 0;
+    mocked.mockImplementation(async (...args: unknown[]) => {
+      expect((args[2] as Array<{ name: string }>)[0]!.name).toBe('point_asked');
+      expect(JSON.stringify(args[1])).toContain("Fix parseDuration('1h30m')");
+      asked += 1;
+      return call('point_asked', { user_asked_for_it: false });
+    });
+    const goal = await openedGoal({ condition: "Fix parseDuration('1h30m') so it returns 5400.", maxMs: 60_000, root, request: request('x') });
+    const continueWith = vi.fn(async () => ok);
+    const judge = async () => ({ met: true, reason: 'shown', checklist: ['The tests pass.'] });
+    const ctx = { runId: 'r', ledger: new Map(), agreedPoints: points, emit: vi.fn(), emitRuntime: vi.fn(async () => undefined) };
+    const independent = async () => ({ mark: '', rounds: 1, result: { status: 'passed', points, held: ['P1'], faults: [], open: ['P2'], probes: {}, outputs: {} } });
+    await driveToGoal({ goal, loop: { run: async () => ok, continueWith, exportThread: () => [], startAfresh: () => undefined, failingTests: () => '' } as never, ctx: ctx as never, options: {} as never, session: { id: 'openai', model: 'test', apiKey: '' } as never, prompt: 'x', newBudget: () => ({}) as never, judge: judge as never, independent: independent as never, waitUnitMs: 0.01 });
+    expect(asked).toBe(1);
+    expect(continueWith).not.toHaveBeenCalled();
+    const saved = await loadGoal('s-goal');
+    expect(saved).toMatchObject({ status: 'met', checks: [{ met: true, reason: expect.stringContaining('the request does not ask for') }] });
+    expect(saved!.checklist ?? []).not.toContain('Digits with no unit are minutes.');
+  });
+
   it('does not pass on a verdict of the condition as one piece when it can still be taken apart', async () => {
     const { driveToGoal } = await import('../run/goalDriver');
     const ok = { completed: true, success: true, summary: 'Done.', stopReason: 'completed' as const };

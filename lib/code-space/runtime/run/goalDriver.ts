@@ -1,7 +1,7 @@
 import type { ProviderSession } from '@/lib/agent/providers';
 import { abortableSleep, shortFailure, type CodeAgentLoop, type CodeAgentLoopOptions, type CodeAgentLoopResult } from '../codeAgentLoop';
 import type { AgentEventType } from '../events';
-import { goalChecklist, isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
+import { askedPoints, goalChecklist, isOutage, isPermanentQuota, judgeGoal, type GoalVerdict } from '../goalJudge';
 import { providerFailureKind } from '@/lib/agent/providers/retry';
 import { listRepositoryFiles } from '../repoMap';
 import { closeRunTime, goalView, loadGoal, updateGoal, updateRun, type GoalRecord, type GoalStatus } from '../goalStore';
@@ -269,6 +269,8 @@ export async function driveToGoal(input: {
   // Kept from the first check: the judge derives the checklist once per goal and reuses it (goalJudge.ts).
   let checklist = goal.checklist;
   let unsettledNow = goal.unsettled;
+  // Unsettled points the request does not ask for: asked about once, never sent back.
+  const notAsked = new Set<string>();
   for (;;) {
     if (signal?.aborted || result.stopReason === 'aborted') return result;
     if (result.stopReason === 'awaiting_user') {
@@ -412,7 +414,11 @@ export async function driveToGoal(input: {
         // A point nobody settled is not met. It joins the judge's checklist, so the agent has to show it, and the judge settles it
         // from that. One already on the list was just judged as shown.
         const list = checklist ?? checked.checklist ?? [goal.condition];
-        const unshown = outcome.open.filter((point) => !list.includes(point));
+        // Only a point the request asks for can send the agent back: the check writes some of its own.
+        const unlisted = outcome.open.filter((point) => !list.includes(point) && !notAsked.has(point));
+        const unshown = unlisted.length ? await askedPoints(input.session, { condition: goal.condition, request: input.prompt, points: unlisted }, signal) : [];
+        if (signal?.aborted) return { ...result, stopReason: 'aborted' };
+        for (const point of unlisted) if (!unshown.includes(point)) notAsked.add(point);
         // Asked to show a point, the agent has to run something: the judge's word on the same output settles nothing.
         const asked = unsettledNow?.points.filter((point) => outcome.open!.includes(point)) ?? [];
         const idleOnThem = asked.length && ctx.goalEvidence && !ctx.goalEvidence.ranSince(unsettledNow!.after);
@@ -421,7 +427,7 @@ export async function driveToGoal(input: {
           const named = unshown.map((point) => `- ${point}`).join('\n');
           unsettledNow = { points: [...asked, ...unshown], after: ctx.goalEvidence?.mark() ?? 0, asked: 0 };
           checked = { ...checked, met: false, reason: `The rest is shown, but these points could not be settled by the independent check:\n${named}`.slice(0, 3_000) };
-          sendBack = `The goal is not met yet. The independent check of your result could not settle these points:\n${named}\n\nFor each one, run a command whose output shows that it holds, and fix it if it does not. Then call attempt_completion again.`;
+          sendBack = `The goal is not met yet. The independent check of your result could not settle these points:\n${named}\n\nFor each one, run a command whose output shows that it holds, and fix it if it does not. A separate check wrote these points: change nothing the request itself does not ask for. Then call attempt_completion again.`;
         } else if (idleOnThem) {
           const named = asked.map((point) => `- ${point}`).join('\n');
           checked = { ...checked, met: false, reason: `Nothing has been run since these points were named, so they are not shown:\n${named}`.slice(0, 3_000) };
@@ -430,7 +436,9 @@ export async function driveToGoal(input: {
           else sendBack = `The goal is not met yet. Nothing was run to show these points:\n${named}\n\nFor each one, run a command or check whose output shows that it holds. If none can show it, say so and why.`;
           unsettledNow = { ...unsettledNow!, asked: needsLook ? 0 : unsettledNow!.asked + 1 };
         } else {
-          checked = { ...checked, reason: `${checked.reason}\nThe independent check could not settle these points; what the agent ran shows them: ${outcome.open.join('; ')}.`.slice(0, 3_000) };
+          const ran = outcome.open.filter((point) => !notAsked.has(point));
+          const extra = outcome.open.filter((point) => notAsked.has(point));
+          checked = { ...checked, reason: [checked.reason, ran.length ? `The independent check could not settle these points; what the agent ran shows them: ${ran.join('; ')}.` : '', extra.length ? `It could not settle these either, which the request does not ask for, so nothing was changed for them: ${extra.join('; ')}.` : ''].filter(Boolean).join('\n').slice(0, 3_000) };
         }
       } else if (outcome.kind === 'not_checkable' && checked.met) {
         // Said plainly, so a goal met without a check does not read as one that was checked.
