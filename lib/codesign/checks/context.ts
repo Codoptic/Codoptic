@@ -21,6 +21,8 @@ export interface Ctx {
   visits: Map<string, Visit[]>;
   /** Every element id in the design, hidden or not. */
   allIds: Set<string>;
+  /** board id -> text element id -> ids of elements the browser drew on top of its words. Absent when not measured. */
+  covers: Map<string, Map<string, string[]>>;
 }
 
 export type Rule = (ctx: Ctx) => Finding[];
@@ -78,7 +80,7 @@ export function collectIds(root: DesignElement, into: Set<string>): void {
   for (const child of root.children) if (isElement(child)) collectIds(child, into);
 }
 
-export function buildCtx(design: Design, measured: BoardBoxes[]): Ctx {
+export function buildCtx(design: Design, measured: BoardBoxes[], covers: Record<string, Record<string, string[]>> = {}): Ctx {
   const measuredMap = new Map<string, Map<string, Box>>();
   for (const m of measured) measuredMap.set(m.board, new Map(Object.entries(m.boxes)));
   const visits = new Map<string, Visit[]>();
@@ -87,7 +89,9 @@ export function buildCtx(design: Design, measured: BoardBoxes[]): Ctx {
     visits.set(b.id, walkVisible(b.root));
     collectIds(b.root, allIds);
   }
-  return { design, boards: design.boards, measured: measuredMap, visits, allIds };
+  const coverMap = new Map<string, Map<string, string[]>>();
+  for (const [board, byElement] of Object.entries(covers)) coverMap.set(board, new Map(Object.entries(byElement)));
+  return { design, boards: design.boards, measured: measuredMap, visits, allIds, covers: coverMap };
 }
 
 /** Each measured, visible element of a board with its box, in document order. */

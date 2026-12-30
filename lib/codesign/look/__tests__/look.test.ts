@@ -3,6 +3,7 @@ import type { Browser } from 'playwright';
 import type { Board, Design, DesignElement, DesignNode, Finding } from '../../types';
 import { closeBrowser, drawBoard, openBrowser } from '../draw';
 import { lookAndFix, MAX_LOOK_ROUNDS } from '../fix';
+import { checkDesign } from '../../checks';
 
 const el = (id: string, tag: DesignElement['tag'], children: DesignNode[] = [], extra: Partial<DesignElement> = {}): DesignElement => ({ id, tag, style: {}, children, ...extra });
 const txt = (text: string): DesignNode => ({ text });
@@ -82,7 +83,7 @@ describe('lookAndFix', () => {
     let asks = 0;
     const result = await lookAndFix({
       read: () => current,
-      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => ({ ...r.boxes, covers: r.covers })),
       askAgent: async ({ faults }) => {
         asks++;
         expect(faults.length).toBeGreaterThan(0);
@@ -100,7 +101,7 @@ describe('lookAndFix', () => {
     let asks = 0;
     const result = await lookAndFix({
       read: () => current,
-      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => ({ ...r.boxes, covers: r.covers })),
       askAgent: async () => {
         asks++;
         return { changed: true };
@@ -115,10 +116,26 @@ describe('lookAndFix', () => {
   it('stops at once when the agent makes no change, rather than looping', async () => {
     const result = await lookAndFix({
       read: () => badTitle(),
-      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => r.boxes),
+      draw: (d) => drawBoard(d, 'b1', { browser }).then((r) => ({ ...r.boxes, covers: r.covers })),
       askAgent: async () => ({ changed: false }),
     }, 'b1');
     expect(result.status).toBe('no-change');
     expect(result.rounds).toBe(1);
   }, 60_000);
 });
+
+describe('text covered by a shape, from the browser hit test', () => {
+  it('reports the shape drawn on top of a heading, and not a shape drawn under it', async () => {
+    const top = el('plate', 'div', [], { style: { position: 'absolute', left: '0px', top: '0px', width: '200px', height: '60px', background: '#222222' } });
+    const under = el('under', 'div', [], { style: { position: 'absolute', left: '0px', top: '100px', width: '200px', height: '60px', background: '#eeeeee' } });
+    const heading = el('title', 'h1', [txt('Hello there')], { style: { position: 'absolute', left: '0px', top: '0px', margin: '0', 'font-size': '24px' } });
+    // The heading is drawn before `plate`, so the plate covers it; `under` is drawn first and sits below nothing.
+    const d = design(el('b1-root', 'div', [under, heading, top], { style: { position: 'relative', width: '200px', height: '200px' } }), 'screen', 200, 200);
+    const drawn = await drawBoard(d, 'b1', { browser });
+    expect(drawn.covers.title).toEqual(['plate']);
+    expect(drawn.covers.under).toBeUndefined();
+    const findings = checkDesign({ design: d, measured: [drawn.boxes], covers: { b1: drawn.covers } });
+    expect(findings).toContainEqual(expect.objectContaining({ rule: 'covered', level: 'fault', element: 'title' }));
+  }, 60_000);
+});
+

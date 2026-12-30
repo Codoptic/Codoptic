@@ -3,13 +3,16 @@
  * changes the design itself; the agent does, through its tools, and the loop only reads the result again.
  */
 import type { BoardBoxes, Design, Finding } from '../types';
+
+/** What drawing a board gives: its measured boxes, and what the browser drew over each text element. */
+export type DrawnBoard = BoardBoxes & { covers?: Record<string, string[]> };
 import { checkDesign } from '../checks';
 
 export const MAX_LOOK_ROUNDS = 3;
 
 export interface LookPorts {
   read(): Design;
-  draw(design: Design): Promise<BoardBoxes>;
+  draw(design: Design): Promise<DrawnBoard>;
   /** Optional picture of the board, for a model that can see pictures. */
   picture?(design: Design): Promise<Buffer | undefined>;
   /** The agent makes its changes here. `changed` is false when it made none, which ends the loop. */
@@ -30,7 +33,8 @@ export async function lookAndFix(ports: LookPorts, boardId: string): Promise<Loo
   for (;;) {
     const design = ports.read();
     const boxes = await ports.draw(design);
-    const findings = checkDesign({ design, measured: [boxes] }).filter((f) => f.board === boardId);
+    const covers = boxes.covers ? { [boxes.board]: boxes.covers } : undefined;
+    const findings = checkDesign({ design, measured: [boxes], covers }).filter((f) => f.board === boardId);
     const faults = findings.filter((f) => f.level === 'fault');
     const advice = findings.filter((f) => f.level === 'advice');
     if (faults.length === 0) return { status: 'clean', rounds, faults, advice };

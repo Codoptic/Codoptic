@@ -23,6 +23,8 @@ export interface DrawResult {
   png?: Buffer;
   /** The height of the drawn content, in CSS px. */
   height: number;
+  /** Text element id -> ids of the elements the browser draws on top of its words (its own hit test). */
+  covers: Record<string, string[]>;
 }
 
 /** Headless Chromium. Playwright's own build first; the installed Chrome when that is missing. */
@@ -65,8 +67,9 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
       const boxes: BoardBoxes = { board: boardId, revision: design.revision, boxes: measured };
       const height = await page.evaluate(() => Math.ceil(document.querySelector('main')?.getBoundingClientRect().height ?? 0));
       const cut = board.fluid ? Math.max(1, Math.min(height, FLUID_VIEWPORT_H)) : Math.round(board.h);
+      const covers = (await page.evaluate(COVER_IN_PAGE)) as Record<string, string[]>;
       const png = options.picture ? await page.screenshot({ type: 'png', clip: { x: 0, y: 0, width: Math.round(board.w), height: cut } }) : undefined;
-      return { boxes, png, height };
+      return { boxes, png, height, covers };
     } finally {
       await page.close();
     }
@@ -74,6 +77,43 @@ export async function drawBoard(design: Design, boardId: string, options: DrawOp
     await owned?.close();
   }
 }
+
+/**
+ * Runs inside the page: for each element with words of its own, asks the browser what is drawn over five points of its box.
+ * An element stacked above it (not its parent or child) covers its words. Written as text, like MEASURE_IN_PAGE.
+ */
+export const COVER_IN_PAGE = `(() => {
+  const main = document.querySelector('main') || document.querySelector('section[data-board]');
+  if (!main) return {};
+  const out = {};
+  for (const el of main.querySelectorAll('[data-cid]')) {
+    // The words' own line boxes, not the element's box: a box wider than its words must not count as covered.
+    const rects = [];
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.textContent.trim()) continue;
+      const range = document.createRange();
+      range.selectNodeContents(n);
+      for (const r of range.getClientRects()) if (r.width >= 1 && r.height >= 1) rects.push(r);
+    }
+    if (rects.length === 0) continue;
+    const i = 2;
+    const points = [];
+    for (const r of rects) points.push([r.left + r.width / 2, r.top + r.height / 2], [r.left + i, r.top + i], [r.right - i, r.top + i], [r.left + i, r.bottom - i], [r.right - i, r.bottom - i]);
+    const id = el.getAttribute('data-cid');
+    for (const [x, y] of points) {
+      const stack = document.elementsFromPoint(x, y);
+      const at = stack.indexOf(el);
+      if (at < 0) continue;
+      for (const above of stack.slice(0, at)) {
+        const cid = above.getAttribute && above.getAttribute('data-cid');
+        if (!cid || above.contains(el) || el.contains(above)) continue;
+        out[id] = out[id] || [];
+        if (!out[id].includes(cid)) out[id].push(cid);
+      }
+    }
+  }
+  return out;
+})()`;
 
 /**
  * Runs inside the page. Written as one function so it can be sent as text. A family that is not installed is reported as the

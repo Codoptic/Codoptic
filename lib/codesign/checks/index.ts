@@ -8,6 +8,7 @@ import { overflow, outside, overlap } from './geometry';
 import { contrast, font, smallText } from './text';
 import { smallTarget } from './targets';
 import { empty, image, link, placeholder, strayValue } from './content';
+import { composition, covered, footerName, spacing } from './layout';
 
 export { minTextPx } from './text';
 export { overlapShare } from './geometry';
@@ -27,17 +28,23 @@ export const RULES: Array<{ rule: Finding['rule']; run: (ctx: Ctx) => Finding[] 
   { rule: 'font', run: font },
   { rule: 'image', run: image },
   { rule: 'link', run: link },
+  { rule: 'composition', run: composition },
+  { rule: 'spacing', run: spacing },
+  { rule: 'footer-name', run: footerName },
+  { rule: 'covered', run: covered },
 ];
 
 export interface CheckInput {
   design: Design;
   /** One entry per board that was drawn in the preview. A board not measured gets only the box-free rules. */
   measured: BoardBoxes[];
+  /** Per board: which elements the browser drew on top of each text element. From the look step's hit test. */
+  covers?: Record<string, Record<string, string[]>>;
 }
 
 /** Every finding, faults first, then advice; in the order the rules run inside each level. */
 export function checkDesign(input: CheckInput): Finding[] {
-  const ctx = buildCtx(input.design, input.measured);
+  const ctx = buildCtx(input.design, input.measured, input.covers);
   const findings = RULES.flatMap((r) => r.run(ctx));
   return [...findings.filter((f) => f.level === 'fault'), ...findings.filter((f) => f.level === 'advice')];
 }
