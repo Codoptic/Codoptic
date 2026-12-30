@@ -1,6 +1,6 @@
 'use client';
 
-import { Check, CheckCheck, FileDiff, Fingerprint, Laptop, ListChecks, Play, ShieldAlert, ShieldCheck, Square, Undo2, X } from 'lucide-react';
+import { Check, FileDiff, Fingerprint, Laptop, ListChecks, Play, ShieldAlert, Square, Undo2, X } from 'lucide-react';
 import { useState } from 'react';
 import { ServerQuestionForm } from '@/components/code-space/ServerQuestionForm';
 import { Button, Dialog, IconButton } from '@/components/ui';
@@ -37,7 +37,8 @@ function OneDecision({ need, live, onClose, onDone, onChanges, onReview }: { nee
 
   const off = !live || busy !== null;
   const words = own.trim();
-  const approve = (site: boolean) => run(site ? 'site' : 'approve', { do: 'approve', toolCallId: need.toolCallId, ...(site ? { site } : {}) }, need.critical ? need.toolCallId : undefined);
+  // Once, for this request only. "Always", "until this work ends" and a site are set at the Mac.
+  const approve = () => run('approve', { do: 'approve', toolCallId: need.toolCallId }, need.critical ? need.toolCallId : undefined);
   const left = need.expiresAt ? need.expiresAt - now : null;
 
   const actions = (() => {
@@ -56,17 +57,10 @@ function OneDecision({ need, live, onClose, onDone, onChanges, onReview }: { nee
       case 'approval':
         return (
           <div className="flex w-full flex-col gap-2">
-            {need.site && !need.atMac && <Button tone="good" className="w-full" busy={busy === 'site'} disabled={off} onClick={() => void approve(true)}>Approve, and allow this site for this work</Button>}
             <div className="flex gap-3">
               <Button icon={X} className="flex-1" busy={busy === 'decline'} disabled={off} onClick={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })}>Decline</Button>
-              {!need.atMac && <Button icon={need.critical ? Fingerprint : Check} tone="good" filled className="flex-[1.4]" busy={busy === 'approve'} disabled={off} onClick={() => void approve(false)}>Approve</Button>}
+              {!need.atMac && <Button icon={need.critical ? Fingerprint : Check} tone="good" filled className="flex-[1.4]" busy={busy === 'approve'} disabled={off} onClick={() => void approve()}>Approve</Button>}
             </div>
-            {(need.forRun || need.rule) && (
-              <div className="flex flex-wrap gap-x-3">
-                {need.forRun && <Button icon={CheckCheck} className="min-h-11 flex-1" busy={busy === 'run'} disabled={off} onClick={() => void run('run', { do: 'approve', toolCallId: need.toolCallId, keep: 'run' }, need.critical ? need.toolCallId : undefined)}>Until this work ends</Button>}
-                {need.rule && <Button icon={ShieldCheck} className="min-h-11 flex-1" busy={busy === 'always'} disabled={off} onClick={() => void run('always', { do: 'approve', toolCallId: need.toolCallId, keep: 'always' }, need.critical ? need.toolCallId : undefined)}>Always here</Button>}
-              </div>
-            )}
             {/* Quiet on purpose: turning Full access on is a choice for the whole Mac, not the first thing to reach for. */}
             {!need.atMac && <button type="button" disabled={off} onClick={() => void run('full', { do: 'access', full: true, toolCallId: 'full-access' }, 'full-access')} className="min-h-11 self-center px-3 text-sm text-ink-300 underline underline-offset-4 disabled:opacity-50">Stop asking: turn on Full access</button>}
           </div>
@@ -104,7 +98,6 @@ function OneDecision({ need, live, onClose, onDone, onChanges, onReview }: { nee
         {need.form && !other && <ServerQuestionForm question={need.form} disabled={off} onSend={(values) => void run('approve', { do: 'approve', toolCallId: need.toolCallId, values })} onDecline={() => void run('decline', { do: 'decline', toolCallId: need.toolCallId })} />}
         {message.body && !need.form && <p className="whitespace-pre-line break-words text-ink-100">{message.body}</p>}
         {message.detail && <pre className="max-h-[40dvh] overflow-auto whitespace-pre-wrap rounded-lg bg-ink-850 p-3 font-mono text-[13px] leading-5 text-ink-100 [overflow-wrap:anywhere]">{message.detail}</pre>}
-        {need.rule && <p className="break-words text-sm leading-5 text-ink-400">“Always here” saves the rule <span className="font-mono text-[13px]">{need.rule}</span> for this project.</p>}
         {need.kind === 'review' && <div className="flex justify-center gap-2"><IconButton icon={FileDiff} label="Read the changes" tip="Read the changes" tone="change" className="!h-11 !w-11" onClick={onChanges} />{onReview && <IconButton icon={ListChecks} label="Review these changes" tip="Review" tone="change" className="!h-11 !w-11" onClick={onReview} />}</div>}
         {dropping && <p role="alert" className="rounded-xl border border-danger/50 bg-danger/10 px-3.5 py-2.5 text-[15px] leading-[22px] text-ink-100">Dropping them undoes these changes. Are you sure?</p>}
 

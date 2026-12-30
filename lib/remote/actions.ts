@@ -64,7 +64,8 @@ export const ACCESS_REQUEST = 'full-access';
 export const POLICY_REQUEST = 'changes-auto';
 
 export const ActSchema = z.discriminatedUnion('do', [
-  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, site: z.boolean().optional(), /** For longer than once: until the run ends, or a rule kept for the project. */ keep: z.enum(['run', 'always']).optional(), values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
+  // Once, always: the phone never grants for later. A site, "until this work ends" or a rule is set at the Mac, so those fields are refused here.
+  z.strictObject({ do: z.literal('approve'), requestId, toolCallId: id, values: z.record(z.string().max(200), z.union([z.string().max(2_000), z.number(), z.boolean()])).optional() }),
   z.strictObject({ do: z.literal('decline'), requestId, toolCallId: id, say: text.optional() }),
   // Takes back a memory save or forget the run made, inside its few seconds. The server checks the memory is still as it was.
   z.strictObject({ do: z.literal('memory.undo'), requestId, runId: id, token: z.string().regex(/^[a-f0-9]{32}$/) }),
@@ -161,10 +162,8 @@ export async function act(action: Act, confirmed: string | null): Promise<ActRes
       if (!call) return no('gone', 'That is no longer waiting for an answer.');
       if (call.setup) return no('at_mac', 'This has to be set up at your Mac.');
       if (confirmed !== action.toolCallId && isCritical(call, await projectRootForRun(call.runId))) return no('confirm', 'Confirm this one with your passkey.');
-      if (action.site && !call.grant) return no('not_possible', 'This can only be approved once.');
-      if (action.keep && (call.everyTime || call.grant || (action.keep === 'always' && !call.suggestedRule))) return no('not_possible', 'This can only be approved once.');
-      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: action.keep === 'always' ? 'always' : action.site || action.keep ? 'session' : 'once', ...(action.values ? { values: action.values } : {}) });
-      return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : action.site ? 'Approved. The site is allowed for this run.' : action.keep === 'always' ? 'Approved, and always in this project.' : action.keep ? 'Approved until this work ends.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
+      const answer = await answerToolCall(action.toolCallId, { decision: 'approved', scope: 'once', ...(action.values ? { values: action.values } : {}) });
+      return answer.status === 200 && answer.body.approved !== false ? yes(action.values ? 'Sent.' : 'Approved.') : no('gone', String(answer.body.error ?? answer.body.reason ?? 'That was not approved.'));
     }
     case 'memory.undo': {
       const root = await projectRootForRun(action.runId);
