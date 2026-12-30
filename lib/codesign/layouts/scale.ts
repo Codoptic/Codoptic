@@ -15,6 +15,7 @@ export const SIZES: Record<SizeKey, SizeSpec> = {
   phone: { key: 'phone', name: 'Phone', w: 390, h: 844, kind: 'screen', scale: 'phone', margin: 24, gutter: 14 },
   web: { key: 'web', name: 'Web section', w: 1440, h: 900, fluid: true, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
   screen: { key: 'screen', name: 'Screen', w: 1440, h: 900, kind: 'screen', scale: 'web', margin: 96, gutter: 32 },
+  'web-phone': { key: 'web-phone', name: 'Web section, phone', w: 390, h: 844, fluid: true, kind: 'screen', scale: 'phone', margin: 20, gutter: 14 },
 };
 
 export const SCALES: Record<ScaleKey, ScaleTable> = {

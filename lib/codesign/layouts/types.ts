@@ -6,7 +6,7 @@ import type { BoardKind, DesignElement } from '../types';
 
 export type Family = 'slide' | 'report' | 'poster' | 'social' | 'phone' | 'web' | 'dashboard' | 'price' | 'certificate';
 
-export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'screen';
+export type SizeKey = 'slide' | 'page' | 'page-landscape' | 'poster' | 'square' | 'story' | 'wide' | 'phone' | 'web' | 'web-phone' | 'screen';
 
 /** One type scale per board family. Social has one per size, because a wide banner is not a story. */
 export type ScaleKey = 'slide' | 'page' | 'poster' | 'social-square' | 'social-story' | 'social-wide' | 'phone' | 'web';
