@@ -151,5 +151,40 @@ export async function checkFacts(condition: string, folder: string): Promise<Fac
     }
   }
 
+  // A monthly table: each month row in a named report must equal the total of the ledgers for that month (their Month lines).
+  if (/\bmonth/iu.test(condition)) {
+    const reportName = files.find((file) => bodies.has(file) && /\.(md|txt|csv|html)$/iu.test(file));
+    const reportBody = reportName ? bodies.get(reportName) : undefined;
+    const folders = [...condition.matchAll(FOLDER)].map((match) => match[1]!).filter((item) => !/\.[a-z0-9]{1,5}$/iu.test(item));
+    if (reportName && reportBody !== undefined) {
+      for (const dir of new Set(folders)) {
+        const full = inside(folder, dir);
+        if (!full) continue;
+        const names = await readdir(full).catch(() => [] as string[]);
+        const byMonth = new Map<string, number>();
+        for (const name of names.sort()) {
+          const body = await textOf(folder, path.join(dir, name));
+          const month = body?.match(/^\s*Month:\s*([A-Za-z]+)/mu)?.[1];
+          const total = body === null ? null : totalOf(body);
+          if (!month || total === null) continue;
+          byMonth.set(month.toLowerCase(), Math.round(((byMonth.get(month.toLowerCase()) ?? 0) + total) * 100) / 100);
+        }
+        if (!byMonth.size) continue;
+        const rows = new Map<string, { text: string; value: number }>();
+        for (const line of reportBody.split('\n')) {
+          const row = line.match(/^\|\s*\**([A-Za-z]+)\b[^|]*\|\s*\**\$?(\d[\d,]*\.\d{2})\**\s*\|/u);
+          if (row && byMonth.has(row[1]!.toLowerCase())) rows.set(row[1]!.toLowerCase(), { text: line.trim(), value: Number(row[2]!.replace(/,/gu, '')) });
+        }
+        for (const [month, sum] of byMonth) {
+          const row = rows.get(month);
+          const shown = month.charAt(0).toUpperCase() + month.slice(1);
+          if (!row) { problems.push(`${reportName} has no row for ${shown}, but ${dir} has ledgers for it.`); continue; }
+          quotes.push(`${reportName}: ${row.text}`);
+          if (Math.abs(row.value - sum) > 0.005) problems.push(`${reportName} gives ${row.value.toFixed(2)} for ${shown}, but the ${dir} ledgers for ${shown} add up to ${sum.toFixed(2)}.`);
+        }
+      }
+    }
+  }
+
   return { ok: problems.length === 0, problems, quotes };
 }

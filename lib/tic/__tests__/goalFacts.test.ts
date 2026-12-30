@@ -49,6 +49,32 @@ describe('the ledger goal is checked by the files', () => {
   });
 });
 
+describe('a monthly table is checked against the ledgers it sums', () => {
+  const MONTH_GOAL = 'Keep working until trial/report.md has a table of the months with the total of each month\'s ledgers in trial/ledgers, and its grand total equals the sum of all the ledger totals.';
+  async function monthly(report: string): Promise<void> {
+    await mkdir(path.join(folder, 'trial', 'ledgers'), { recursive: true });
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-01.txt'), 'Month: January\nItem: Rent 100.00\nTotal: $100.00\n');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-02.txt'), 'Month: January\nItem: Food 200.25\nTotal: $200.25\n');
+    await writeFile(path.join(folder, 'trial', 'ledgers', 'ledger-03.txt'), 'Month: February\nItem: Fuel 50.00\nTotal: $50.00\n');
+    await writeFile(path.join(folder, 'trial', 'report.md'), report);
+  }
+
+  it('a month row that does not match its ledgers is never met, even when the grand total is right', async () => {
+    await monthly('| Month | Total |\n|---|---|\n| January 2026 | 300.25 |\n| February 2026 | 60.00 |\n| **Grand Total** | **360.25** |\n');
+    const facts = await checkFacts(MONTH_GOAL, folder);
+    expect(facts.ok).toBe(false);
+    expect(facts.problems.join(' ')).toContain('February');
+    expect(facts.problems.join(' ')).toContain('60.00');
+  });
+
+  it('a monthly table that matches its ledgers holds', async () => {
+    await monthly('| Month | Total |\n|---|---|\n| January 2026 | 300.25 |\n| February 2026 | 50.00 |\n| **Grand Total** | **350.25** |\n');
+    const facts = await checkFacts(MONTH_GOAL, folder);
+    expect(facts.problems).toEqual([]);
+    expect(facts.ok).toBe(true);
+  });
+});
+
 describe('a bare file name is found where it lives', () => {
   it('ledger-01.txt named by the goal, kept in trial/ledgers, is found and is not reported missing', async () => {
     await mkdir(path.join(folder, 'trial', 'ledgers'), { recursive: true });
