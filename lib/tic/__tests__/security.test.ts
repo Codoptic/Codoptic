@@ -95,6 +95,23 @@ describe('loop: private data and outside words', () => {
     expect((await readState(id)).approvals.some((item) => item.tool === 'web_search' && item.status === 'waiting')).toBe(true);
   });
 
+  it('tells a task its conversation is private, so the approval can say the words leave this Mac', async () => {
+    const id = (await firstTic()).id;
+    const runs: Run[] = [];
+    const seen: Array<{ private?: boolean } | undefined> = [];
+    const coding: TicTool = {
+      ...makeTool('code_task', 'delete', runs),
+      assess: async (_input, facts) => {
+        seen.push(facts);
+        return { kind: 'delete', preview: 'Hand this task on' };
+      },
+    };
+    const tools = [makeTool('mac_apps', 'read', runs, { outcome: () => ({ text: 'Calendar, Mail', private: true }) }), coding];
+    const { model } = scripted([turn('', [call('c1', 'mac_apps')]), turn('', [call('c2', 'code_task', { project: 'Site', instruction: 'Fix it' })]), turn('Waiting for your yes.')]);
+    await runTic(id, { text: 'fix the site', via: 'phone' }, { tools, model, now: () => Date.now() });
+    expect(seen).toEqual([{ private: true }]);
+  });
+
   it('a link listed by an untrusted page does not make a form fill free in a private conversation', async () => {
     const id = (await firstTic()).id;
     const runs: Run[] = [];
