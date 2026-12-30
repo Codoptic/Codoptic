@@ -23,7 +23,7 @@
  */
 
 export type StepMode = 'read' | 'write';
-export type StepCheck = { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string };
+export type StepCheck = { kind: 'text' } | { kind: 'list' } | { kind: 'review'; what: string } | { kind: 'command'; command: string };
 
 export interface WorkflowStep {
   id: string;
@@ -56,6 +56,8 @@ export interface Workflow {
   description: string;
   inputs: WorkflowInput[];
   steps: WorkflowStep[];
+  /** A command run once on the merged result, before it goes into the project (front matter: check: command: <command>). */
+  finalCheck?: string;
 }
 
 export interface WorkflowProblem {
@@ -71,7 +73,7 @@ const INPUT_NAME = /^[a-z][a-z0-9_]{0,31}$/;
 const FIELD = /^-\s+([a-z]+):\s*(.*)$/;
 const HEADING = /^##\s+(.*?)\s*$/;
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
-const FRONT_KEYS = new Set(['name', 'description', 'inputs']);
+const FRONT_KEYS = new Set(['name', 'description', 'inputs', 'check']);
 const STEP_FIELDS = new Set(['needs', 'each', 'mode', 'files', 'check']);
 export const MAX_WORKFLOW_STEPS = 40;
 export const MAX_INSTRUCTION_CHARS = 8_000;
@@ -95,19 +97,26 @@ export function parseWorkflow(source: string): ParseResult {
 
   let name = '';
   let description = '';
+  let finalCheck: string | undefined;
   const inputs: WorkflowInput[] = [];
   lines.slice(1, close).forEach((line, index) => {
     const at = index + 2;
     if (!line.trim()) return;
     const match = /^([a-z]+):\s*(.*)$/.exec(line);
     if (!match || !FRONT_KEYS.has(match[1]!)) {
-      errors.push({ line: at, reason: `unknown front matter line "${line.slice(0, 40)}" (use name, description or inputs)` });
+      errors.push({ line: at, reason: `unknown front matter line "${line.slice(0, 40)}" (use name, description, inputs or check)` });
       return;
     }
     const key = match[1]!;
     const value = match[2]!.trim();
     if (key === 'name') name = value;
     else if (key === 'description') description = value;
+    else if (key === 'check') {
+      const command = /^command:\s*(.+)$/.exec(value)?.[1]?.trim();
+      if (!command) errors.push({ line: at, reason: 'check must be command: <command>, run on the merged result' });
+      else if (finalCheck !== undefined) errors.push({ line: at, reason: 'check is given more than once' });
+      else finalCheck = command;
+    }
     else {
       for (const part of value.split(',').map((item) => item.trim()).filter(Boolean)) {
         const optional = part.endsWith('?');
@@ -186,7 +195,7 @@ export function parseWorkflow(source: string): ParseResult {
   if (errors.length > 0 || !WORKFLOW_NAME.test(name) || !description || steps.length === 0) {
     return { ok: false, errors: errors.sort((a, b) => a.line - b.line) };
   }
-  return { ok: true, workflow: { name, description, inputs, steps } };
+  return { ok: true, workflow: { name, description, inputs, steps, ...(finalCheck ? { finalCheck } : {}) } };
 }
 
 /** Reads one step. Always returns a step, so a bad field does not make every reference to it look unknown too. */
@@ -234,9 +243,11 @@ function readStep(raw: RawStep, errors: WorkflowProblem[]): WorkflowStep {
   let check: StepCheck = { kind: 'text' };
   const checkField = field('check')?.value ?? 'text';
   const review = /^review:\s*(.+)$/.exec(checkField);
+  const command = /^command:\s*(.+)$/.exec(checkField);
   if (checkField === 'text') check = { kind: 'text' };
   else if (checkField === 'list') check = { kind: 'list' };
   else if (review) check = { kind: 'review', what: review[1]!.trim() };
+  else if (command && command[1]!.trim()) check = { kind: 'command', command: command[1]!.trim() };
   else {
     errors.push({ line: lineOf('check'), reason: 'check must be text, list, or review: <what to check>' });
   }
