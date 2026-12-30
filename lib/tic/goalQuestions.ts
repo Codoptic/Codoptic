@@ -1,7 +1,7 @@
 /**
  * Routes a question a goal's turn asks before it reaches the person. Code decides, in this order: a question already decided
  * (the same words, nearly) takes its answer; money, sending, deleting, private words and a real choice between options go to
- * the person; a question the files of the finish line already answer takes the file's line; anything else is decided by Tic
+ * the person; a question about a fault that code has just found in Tic's own files is Tic's to put right; a question the files of the finish line already answer takes the file's line; anything else is decided by Tic
  * inside the finish line, and the goal goes on.
  */
 
@@ -50,8 +50,11 @@ export function routeQuestion(question: string, input: RouteInput): QuestionRout
   if (same) return { kind: 'decided', answer: same.answer, why: 'decided earlier' };
   if (sensitive) return { kind: 'person' };
   if (HANDS_BACK.test(question)) return { kind: 'self', why: 'it is Tic’s own work' };
-  if (CHOICE.test(question)) return { kind: 'person' };
   const subject = subjectWords(question);
+  // "Shall I change the report or the ledgers?" of a difference code has just named: the finish line says which must match which,
+  // and the next turn is told what to put right. On 31 Dec 2026 a goal stopped to ask this with nobody there to answer.
+  if (input.facts?.problems.some((problem) => [...subject].filter((word) => subjectWords(problem).has(word)).length >= 2)) return { kind: 'self', why: 'the files show what to put right' };
+  if (CHOICE.test(question)) return { kind: 'person' };
   const line = input.facts?.ok ? input.facts.quotes.find((quote) => [...subject].filter((word) => subjectWords(quote).has(word)).length >= 2) : undefined;
   if (line) return { kind: 'decided', answer: `The files already say: ${line.trim()}`, why: 'the files answer it' };
   return { kind: 'self', why: 'inside the finish line' };

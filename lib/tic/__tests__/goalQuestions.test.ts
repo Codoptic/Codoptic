@@ -124,4 +124,14 @@ describe('runGoal and the questions a turn asks', () => {
     expect(waiting).toEqual(['May I send the report by email?']);
     expect(state.decided?.[0]).toEqual({ question: 'May I send the report by email?', answer: 'Yes, send it.' });
   });
+
+  it('which of its own files to put right is not asked, when code has named the fault', () => {
+    const facts = { ok: false, quotes: [], problems: ['trial/report.md gives 4500.00 for March, but the trial/ledgers ledgers for March add up to 4650.00. The totals in trial/ledgers add up to 9000.00.'] };
+    const question = 'Do you want me to update the ledger files to match the report totals, or update the report to match the ledger totals?';
+    expect(routeQuestion(question, { decided: [], facts })).toMatchObject({ kind: 'self' });
+    // With no fault found, or about something else, or about sending, it is still the person's choice.
+    expect(routeQuestion(question, { decided: [], facts: { ok: true, quotes: [], problems: [] } })).toEqual({ kind: 'person' });
+    expect(routeQuestion('Do you want the table in blue or green?', { decided: [], facts })).toEqual({ kind: 'person' });
+    expect(routeQuestion('Shall I email the report totals or the ledgers?', { decided: [], facts })).toEqual({ kind: 'person' });
+  });
 });
